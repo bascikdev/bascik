@@ -125,7 +125,7 @@ import { MERMAID_PROMPT, mermaidFence } from "@bascik/ai/mermaid";
 
 const fences = { mermaid: mermaidFence() };
 yield * renderStream(reply, catalog, { fences });
-// And tell the model: catalogPrompt(catalog, { fences: { mermaid: MERMAID_PROMPT } })
+// And tell the model: catalogPrompt(catalog, { fencePrompts: { mermaid: MERMAID_PROMPT } })
 ```
 
 The renderer holds the fence back until it closes, then yields one `<figure class="diagram">` with an inline SVG, drawn in Node by [beautiful-mermaid](https://github.com/lukilabs/beautiful-mermaid). No script runs in the browser and nothing is fetched. It draws flowcharts, sequence, state, class, and entity diagrams, and XY charts; anything else (a Gantt chart, a typo) is shown as the code it is.
@@ -272,11 +272,11 @@ A tool part is sent as `<div class="part" data-state="…">`. What is inside com
 
 ### Approval is a stored state, not client state
 
-A tool marked `approval: true` does not run when the model calls it. The turn stops, the message is stored as `awaiting: "approval"`, and the part is drawn as a form with two buttons. The answer is a `POST /api/approve` (39 lines): it records `approved` or `denied` on the part and redirects to the page, which carries the same turn on, runs the call if it was allowed, and tells the model what happened either way. Close the tab and come back tomorrow and the question is still there. Send another message instead and the call is refused.
+A tool marked `approval: true` does not run when the model calls it. The turn stops, the message is stored as `awaiting: "reader"`, and the part is drawn as a form with two buttons. The answer is a `POST /api/approve`: it records `approved` or `denied` on the part and redirects to the page, which carries the same turn on, runs the call if it was allowed, and tells the model what happened either way. Close the tab and come back tomorrow and the question is still there. Send another message instead and the call is refused.
 
 ### A client tool is a form a script may answer
 
-Some things only the reader's side knows: their local time, a choice, a file. A tool marked `client: true` has no `run`. The turn stops at the call, and the app draws it as a form that posts the result to `/api/result`. With scripts on, the component's script fills the form in and sends it, and the reader sees the answer arrive. With scripts off, the reader types it and presses Send. Either way the server gets one form post, stores it on the part as the tool's output, and carries the turn on. `local_time` is the example: "Is the shop open now?" in the bookshop.
+Some things only the reader's side knows: their local time, a choice, a file. A tool marked `client: true` has no `run`. The turn stops at the call, and the app draws it as a form that posts the result to `/api/result`, which `chat.answer` serves. With scripts on, the component's script fills the form in and sends it, and the reader sees the answer arrive. With scripts off, the reader types it and presses Send. Either way the server gets one form post, stores it on the part as the tool's output, and carries the turn on. `local_time` is the example: "Is the shop open now?" in the bookshop.
 
 ### A reply belongs to the conversation, not the connection
 
@@ -409,7 +409,7 @@ A reply takes about 700 ms on its own here because the offline model paces its o
 
 **Not fixed, because it is in Bascik:** rendering many components inside one parent grows faster than linearly: 100 cards took 31 ms, 500 took 371 ms, and 990 took 1,171 ms, while 800 instances spread over 200 yields took 127 ms. The renderer's 300-component cap keeps one reply to about 120 ms. It was reproduced without this workspace and is fixed in [bascikdev/bascik#299](https://github.com/bascikdev/bascik/pull/299), where 990 cards in one grid render in about 140 ms and 100 to 990 cards grow linearly; once that is merged, the cap is a budget choice and no longer a workaround.
 
-**Not tested here:** how reliably a real model follows the format. No API key was available where this was built. `stress/adherence.ts` asks Claude thirty questions across the three apps, ten of them hostile or awkward, and reports unknown tags, undeclared props, unclosed elements, tool calls, and timings. Its `--offline` flag is a free dry run of the script itself.
+**Not tested here:** how reliably a real model follows the format. No API key was available where this was built. `stress/adherence.ts` asks a model forty questions across the four apps, ten per app and some of them hostile or awkward, and reports unknown tags, undeclared props, unclosed elements, tool calls, and timings. It asks Claude by default; `--provider` and `--model` pick another provider the demo offers (Ollama, LM Studio, Azure, an OpenAI-compatible server), so the OpenAI adapters can be scored too. Its `--offline` flag is a free dry run of the script itself.
 
 **Known gaps in the demo:** a model-written SQL query runs on the server's main thread with no time limit (it is read-only and capped at 200 rows, but a huge join would block other requests), and conversations are stored as files.
 

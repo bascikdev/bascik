@@ -290,7 +290,7 @@ export function storedTurns(
       project = await loading;
     } catch (error) {
       // An empty thread says nothing: the page says where to look.
-      yield html`<p data-chat-part="failed" data-testid="chat-setup-failed">
+      yield html`<p data-testid="chat-setup-failed">
         This chat is not set up yet. The server's log says what is missing.
       </p>`;
       throw error;

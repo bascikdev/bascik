@@ -51,6 +51,7 @@ export default defineConfig({
       DEMO_MODEL_DELAY_MS: "60",
       // Every spec sends from 127.0.0.1, and each is a new reader.
       GENUI_IP_SENDS: "10000",
+      GENUI_IP_UPLOADS: "10000",
       GENUI_IP_READERS: "10000",
     },
   },

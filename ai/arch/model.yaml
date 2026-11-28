@@ -172,7 +172,8 @@ nodes:
     status: built
     summary: >-
       The optional client runtime: it takes the chat's forms, shows the message at once, streams the answer into the
-      open page, and offers Stop; when anything goes wrong it falls back to the ordinary form post.
+      open page, and offers Stop; each chat writes one reply at a time, and when anything goes wrong it falls back to
+      the ordinary form post.
     diagram: |
       flowchart LR
         take["Take a post form inside this chat"] --> echo["Echo the message and a waiting dot"]
@@ -246,8 +247,9 @@ nodes:
     kind: component
     status: built
     summary: >-
-      A plain form with a text box and a Send button, with room for other parts such as attachments and voice, which
-      add their own lines above or below the box.
+      A plain form with a text box of at most four thousand characters (the most the server keeps) and a Send
+      button, with room for other parts such as attachments and voice, which add their own lines above or below the
+      box; with files chosen, a message can be only files.
     diagram: |
       flowchart LR
         type(["Type, then Send or Enter"]):::human --> form["The composer: a plain post form"]
@@ -501,11 +503,12 @@ nodes:
     status: built
     summary: >-
       Adds the reader's message to their open conversation and stores it, taking turns with every other write to
-      the same conversation so two writes at once never lose one.
+      the same conversation on this server so two writes at once never lose one; across servers nothing queues
+      them, and a message that would pass the size cap is refused.
     diagram: |
       flowchart LR
         add["Add the reader's message"]
-        queue["Wait for the other writes to this conversation"]
+        queue["Wait for this server's other writes to this conversation"]
         fresh["Read it fresh"]
         refuse["Deny any tool call still waiting"]
         room{"Room left?"}
@@ -541,7 +544,7 @@ nodes:
     diagram: |
       flowchart LR
         limit["Keep each reader to a count and a size"]
-        trim["Too long: drop the oldest messages"]
+        trim["A reply took it past the size cap: drop the oldest messages"]
         room["At the count: delete the oldest conversation"]
         in_memory[("In this process's memory")]:::data
         one_file[("One JSON file each")]:::data
@@ -631,7 +634,8 @@ nodes:
     status: built
     summary: >-
       On the server that holds the claim, runs the model's turn, sends each piece of HTML to the pages here and to
-      the other servers, watches for Stop and keeps its claim alive, and stores the finished message exactly once.
+      the other servers, watches for Stop and keeps its claim alive, and stores the finished message exactly once;
+      a reply cut off by the time limit ends with a line that says so.
     diagram: |
       flowchart LR
         start["A fresh turn id, and its record"]
@@ -708,7 +712,7 @@ nodes:
     status: built
     summary: >-
       The reader presses Stop and the reply ends where it is, on whichever server writes it; what was written so
-      far is stored before the answer comes back.
+      far is stored as it is before the answer comes back.
     diagram: |
       flowchart LR
         button(["The reader presses Stop"]):::human
@@ -717,7 +721,7 @@ nodes:
         remote["Written elsewhere: set its stop key"]
         watch["The writer's watch sees the key"]
         stored[("What was written is stored")]:::data
-        answer["204, or 404 when nothing was being written"]
+        answer["204, or 404 when nothing was being written or it did not stop in time"]
         button --> check --> local --> stored
         check --> remote --> watch --> stored
         stored --> answer
@@ -807,7 +811,8 @@ nodes:
     status: built
     summary: >-
       Files a reader attaches to a message: checked by their real contents before any is kept, stored for that
-      reader alone, served back only to them, and read to the model a few recent ones at a time.
+      reader alone, served back only to them, and read to the model a few recent ones at a time, within the app's
+      byte budget; deleting a conversation leaves its files for the project to sweep.
     diagram: |
       flowchart LR
         pick(["The reader attaches files"]):::human
@@ -929,7 +934,7 @@ nodes:
         accept --> pause --> answer -- "next turn carries on" --> resume
         ask -. "past the round limit" .-> limit
         %% @link ask ai/src/turn.ts#runTurn
-        %% @link accept ai/src/model.ts#invalidToolInput
+        %% @link accept ai/src/model.ts#checkToolCall
         %% @link answer ai/src/turn.ts#decideToolCall
         %% @link pause ai/src/turn.ts#answerToolCall
         %% @link resume ai/src/turn.ts#runTurn
@@ -969,6 +974,7 @@ nodes:
         [
           "ai/src/model.ts#roundsOf",
           "ai/src/model.ts#toolResult",
+          "ai/src/model.ts#checkToolCall",
           "ai/src/model.ts#invalidToolInput",
         ]
 
@@ -1078,7 +1084,8 @@ nodes:
     status: built
     summary: >-
       The things a model may call: the app's own, the reader's memory and a search of their past conversations; some
-      run on the server, some wait for the reader's yes, and some are answered by the reader's browser.
+      run on the server, some wait for the reader's yes, and some are answered by the reader's browser; createChat
+      refuses a list no reply could use.
     diagram: |
       flowchart LR
         app_tools["The app's own tools"]:::code
@@ -1146,12 +1153,13 @@ nodes:
     kind: feature
     status: built
     summary: >-
-      Scripts run by hand against real models that ask the kinds of things people ask and measure how well the replies
-      follow the component format, and whether a spoken "show me another way" really changes the view.
+      Scripts run by hand against real models (Claude by default, or any provider the demo offers) that ask the kinds
+      of things people ask and measure how well the replies follow the component format, and whether a spoken "show
+      me another way" really changes the view.
     diagram: |
       flowchart LR
         questions["Ordinary and hostile questions per app"]:::data
-        claude(["Claude"]):::model
+        claude(["Claude, or another provider the demo offers"]):::model
         loop["The tool loop"]:::code
         gui_format_check
         report[("A table and the raw replies")]:::data
@@ -1245,7 +1253,7 @@ nodes:
         buffer["Hold back half a tag, marker or line"]:::code
         gui_tag_reader
         prose["Prose: escape, bold, code, headings, bullets"]:::code
-        frames["Open components held until they close"]:::code
+        frames["Components with a slot held until they close"]:::code
         fence_lines["Fence lines: code, or held to be drawn"]:::code
         budget["Limits: depth, size, component count"]:::code
         out["Whole HTML out"]
@@ -1292,8 +1300,9 @@ nodes:
     kind: component
     status: built
     summary: >-
-      Measures how well a reply followed the format (unknown tags, dropped attributes, tags left open), for evaluating
-      a model or a prompt, or logging drift in production.
+      Measures how well a reply followed the format (unknown tags, names in the wrong case, dropped attributes, tags
+      left open), judging by what the renderer itself would show, for evaluating a model or a prompt, or logging
+      drift in production.
     anchors:
       files: [ai/src/analyze.ts]
       functions: ["ai/src/analyze.ts#analyzeReply"]
@@ -1623,7 +1632,7 @@ nodes:
       One number, the same for both providers, for how long the reader may stop to think before the model takes
       their turn as over.
     anchors:
-      files: [ai/src/voice/pause.ts]
+      files: [ai/src/voice/pause.ts, ai/src/voice/seconds.ts]
       functions:
         [
           "ai/src/voice/pause.ts#pauseMsOf",
@@ -1690,7 +1699,8 @@ nodes:
     status: built
     summary: >-
       The call button in the message box: it connects, plays the model's voice with captions, writes both sides into
-      the thread, and hands tool calls, forms and stored turns to the server.
+      the thread, and hands tool calls, forms and stored turns to the server; while a call is on, a typed message is
+      said to the model and the composer never posts.
     diagram: |
       flowchart LR
         press(["Press: connect within twenty seconds"]):::human
@@ -1948,7 +1958,8 @@ nodes:
     status: built
     summary: >-
       Without a call, the browser's own voice can read each reply as it streams, captions can pace it on screen with
-      no sound, and dictation can listen for the next message; it all steps aside while a call is on.
+      no sound, and dictation can listen for the next message, listening again when the browser stops after a
+      silence; it all steps aside while a call is on.
     diagram: |
       flowchart LR
         reply["The reply as it streams"]:::code
@@ -1972,6 +1983,7 @@ nodes:
         - ai/components/chat/chat-voice/captions.ts
         - ai/components/chat/chat-voice/settings.ts
         - ai/components/chat/chat-voice/types.ts
+        - ai/components/chat/chat-voice/listening.ts
 
   # ───── Quality: tests, demo and examples (quality) ─────
   quality:
@@ -2234,6 +2246,7 @@ nodes:
           ai/live/voice-live.spec.ts,
           ai/voice-lab/speech.ts,
           ai/voice-lab/words.ts,
+          ai/live/ports.ts,
         ]
       functions:
         [
@@ -2446,6 +2459,7 @@ nodes:
         - ai/examples/cloudflare/src/lib/env.ts
         - ai/examples/cloudflare/src/lib/guards.ts
         - ai/examples/cloudflare/src/lib/limits.ts
+        - ai/examples/cloudflare/src/lib/file-limits.ts
         - ai/examples/cloudflare/src/api/approve.ts
         - ai/examples/cloudflare/src/api/file.ts
         - ai/examples/cloudflare/src/api/forget.ts
@@ -2508,7 +2522,8 @@ tours:
       Follow one typed message across every part of the package, then a voice call, then how it is all tested, and
       pick the area tour to take next.
     steps:
-      - view: bascik_ai
+      - id: start-the-reader-presses-send
+        view: bascik_ai
         focus: [reader, chat_ui]
         title: The reader presses Send
         text: The package is a chat a website adds, whose model answers with page pieces. It starts with a reader typing in the chat's message box.
@@ -2518,7 +2533,8 @@ tours:
           [[reader, chat_ui]] Let us follow one message. The reader types into the message box and presses Send. The
           message box is an ordinary web form, so this works with no JavaScript at all. When the chat's optional script
           is on, it sends the same form in the background, and nothing reloads.
-      - view: bascik_ai
+      - id: the-server-kit-stores-the
+        view: bascik_ai
         focus: [chat_ui, server_kit]
         title: The server kit stores the message
         text: The send route stores the message and sends the browser back to the page. The page load that follows is what starts the reply.
@@ -2528,7 +2544,8 @@ tours:
           back to the page. It does not ask the model anything. The page load that follows sees a message with no answer
           yet, claims the conversation, and starts the reply. That is why a reload, or a second tab, joins the same reply
           instead of starting another.
-      - view: server_kit
+      - id: one-reply-per-conversation
+        view: server_kit
         focus: [srv_live_turns, srv_conversations]
         title: One reply per conversation
         text: Whichever page or server claims the conversation first writes the reply. Every other page follows it, and the reply is stored once.
@@ -2536,9 +2553,10 @@ tours:
           [[srv_live_turns]] A reply belongs to the conversation, not to the page that asked for it. The first page to
           find a message waiting claims the conversation, with a short lease in a store every server shares, and writes
           the reply. Any other page, on this server or another, reads that same reply from its start. [[srv_conversations]]
-          When the reply is done, it is stored once, in turn with every other write to the conversation, so nothing the
-          reader sent meanwhile is lost.
-      - view: models_tools
+          When the reply is done, it is stored once, in turn with every other write this server makes to the
+          conversation, so nothing the reader sent meanwhile is lost.
+      - id: the-model-is-asked-and
+        view: models_tools
         focus: [mdl_prompt, mdl_tools, mdl_turn, mdl_providers]
         title: The model is asked, and tools run
         text: The tool loop asks the model one round at a time, runs the tools it calls, and stops when it is done or a tool needs the reader's yes.
@@ -2549,7 +2567,8 @@ tours:
           round, checks every tool call it makes, runs the safe ones, and asks again, until the model is done, or a tool
           needs the reader to say yes first. [[mdl_providers]] The same loop works with Claude, with OpenAI, and with a
           local model, because each company's way of talking is hidden behind a small adapter.
-      - view: generative_ui
+      - id: text-with-tags-becomes-safe
+        view: generative_ui
         focus: [models_tools, gui_renderer, gui_catalog, chat_ui]
         title: Text with tags becomes safe HTML
         text: The model writes text with component tags in it. The renderer keeps only the tags the catalog knows and sends out finished HTML as it streams.
@@ -2559,7 +2578,8 @@ tours:
           [[gui_catalog]] A tag survives only when the catalog, a folder of ordinary component files, knows its name, and
           only with the props it declares. Anything else is shown as harmless text. [[chat_ui]] What comes out is always
           finished HTML, so each piece can go to the page the moment it exists.
-      - view: chat_ui
+      - id: back-in-the-chat
+        view: chat_ui
         focus: [ui_thread, ui_data_parts, ui_runtime]
         title: Back in the chat
         text: The reply streams into the thread. A reload draws the stored turns the same way, through the data parts.
@@ -2570,7 +2590,8 @@ tours:
           loads the same page. [[ui_data_parts]] On a reload, the data parts read the stored conversation on the server
           and draw it the same way, so a reply looks the same live and afterwards. If the reply holds a form, pressing
           it sends the reader's next message, and the loop goes round again.
-      - view: voice
+      - id: a-voice-call-starts
+        view: voice
         focus: [reader, vox_call_ui, vox_session, vox_gemini, vox_azure]
         title: A voice call starts
         text: The call button asks the server for a one-use ticket. Gemini Live is reached directly; Azure goes through a relay on our server.
@@ -2580,7 +2601,8 @@ tours:
           that is good for one call and never holds the secret key. [[vox_gemini]] For Gemini Live, the ticket is a
           token from Google, and the browser's audio goes straight to Google. [[vox_azure]] Azure has no such token, so
           the audio goes through a small relay that runs inside our own server.
-      - view: voice
+      - id: the-server-still-decides
+        view: voice
         focus: [vox_tools, vox_turns]
         title: The server still decides
         text: A tool the speech model calls is checked and run by the server, as in a typed reply, and every spoken turn is stored as ordinary messages.
@@ -2590,7 +2612,8 @@ tours:
           reply. Anything the model shows is drawn by the same renderer. [[vox_turns]] At the end of each turn, the
           browser sends what was said, and the server stores it in the conversation as ordinary messages, so a reload
           shows the whole call.
-      - view: bascik_ai
+      - id: how-it-is-proved-and
+        view: bascik_ai
         focus: [quality, server_kit, models_tools, generative_ui, voice]
         title: How it is proved, and where to go next
         text: Unit tests, real browser tests against the demo with scripts off and on, a voice lab that tests calls as sound, and a hand-run live lane. Each area has its own tour.
@@ -2626,7 +2649,8 @@ tours:
     title: The chat as parts
     summary: What each part is, how the parts find each other with no framework, and how a project outgrows the one tag.
     steps:
-      - view: chat_ui
+      - id: one-tag-is-the-whole
+        view: chat_ui
         focus: [ui_app_frame]
         title: One tag is the whole chat
         text: A page that is nothing but the chat app tag already runs a full chat.
@@ -2634,7 +2658,8 @@ tours:
           This is the chat a reader sees in the browser. [[reader]] A reader opens a page, [[ui_app_frame]] and that page
           can be a single tag, the chat app. The chat app has no logic of its own. It is only the other parts, placed
           with their defaults, so everything that follows is something you can see, copy, and change.
-      - view: chat_ui
+      - id: three-layout-parts
+        view: chat_ui
         focus: [ui_thread, ui_message_box, ui_sidebar]
         title: Three layout parts
         text: The conversation, the message box and the sidebar are layout parts with no data of their own.
@@ -2643,7 +2668,8 @@ tours:
           [[ui_message_box]] The composer is the message box: a plain web form with a text box and a Send button.
           [[ui_sidebar]] And the sidebar holds new chat, search, and the list of conversations. None of these three reads
           any data. They are shapes waiting to be filled.
-      - view: ui_data_parts
+      - id: data-parts-fill-them
+        view: ui_data_parts
         focus: [module, d_turns, d_conv]
         title: Data parts fill them
         text: Each data part reads the project's chat on every request and prints a layout part.
@@ -2653,7 +2679,8 @@ tours:
           prints a layout part, filled in: the turns of this conversation, or the reader's list of conversations.
           [[d_find, d_models, d_mem]] Search, the model picker and the memory list work the same way. A data part takes
           no settings on its tag, because a script that runs at request time cannot receive them.
-      - view: ui_contract
+      - id: finding-each-other-without-a
+        view: ui_contract
         focus: [from, root, marked]
         title: Finding each other without a framework
         text: A script looks for a part from its own nearest chat root, by a shared attribute.
@@ -2663,7 +2690,8 @@ tours:
           part by name, using a shared attribute such as thread, composer or stop. [[hook, outside]] If that fails it tries
           the older test hook, and then a part that belongs to no chat at all, like a sidebar placed beside it. Because the
           search starts from the nearest root, two chats on one page do not see each other's parts.
-      - view: ui_contract
+      - id: state-and-events
+        view: ui_contract
         focus: [state, events]
         title: State and events
         text: The runtime writes the chat's state on the root and announces what happens with bubbling events.
@@ -2672,7 +2700,8 @@ tours:
           streaming, and the message box shows Stop from that alone, with no script of its own. [[events]] And four
           events bubble up from the root: a send, the start of a reply, a stop, and the end of a reply. A project listens
           for those instead of editing its copy of a part.
-      - view: ui_app_frame
+      - id: replace-a-whole-part
+        view: ui_app_frame
         focus: [slot_sidebar, slot_composer, replace]
         title: Replace a whole part
         text: A slot replaces a whole part; the one tag cannot add to a part.
@@ -2682,7 +2711,8 @@ tours:
           whole part, so to add voice buttons you write the whole message box again, with voice inside it. There is no
           way to add one button to a part from outside, because the build tool does not pass a slot through to a part
           nested inside another.
-      - view: ui_app_frame
+      - id: outgrow-the-one-tag
+        view: ui_app_frame
         focus: [copy, slot_composer, runtime_spot]
         title: Outgrow the one tag
         text: Copy the chat app's template into the page, and keep its order.
@@ -2691,7 +2721,8 @@ tours:
           easy to lose. [[slot_composer]] The message box comes first in the source, so the reader can use it while the
           reply is still streaming, and a style rule moves it below the thread. [[runtime_spot]] And the client runtime
           sits before the thread, so the browser starts it before a long reply has finished arriving.
-      - view: chat_ui
+      - id: back-to-the-whole
+        view: chat_ui
         focus: [ui_runtime, server_kit]
         title: Back to the whole
         text: The message box posts, the server answers with a page, and the runtime streams it in.
@@ -2705,15 +2736,18 @@ tours:
     title: One message, sent and streamed
     summary: A message from the reader's Send to the last word of the reply, first with no script and then with the client runtime.
     steps:
-      - view: chat_ui
+      - id: the-reader-presses-send
+        view: chat_ui
         focus: [reader, ui_message_box]
         title: The reader presses Send
         text: The message box is a plain form, so Send is a normal form post.
         say: >-
           Let us follow one message. [[reader, ui_message_box]] The reader types into the message box and presses Send,
-          or the Enter key. The message box is an ordinary web form, so before any script is involved, Send is simply
-          the browser posting that form to the send route.
-      - view: ui_no_script
+          or the Enter key. The box takes up to four thousand characters, the most the server keeps of one message.
+          It is an ordinary web form, so before any script is involved, Send is simply the browser posting that form
+          to the send route.
+      - id: with-no-script-a-page
+        view: ui_no_script
         focus: [post, store, redirect]
         title: With no script, a page load
         text: The server stores the message and redirects to the conversation's page.
@@ -2721,7 +2755,8 @@ tours:
           Start with no JavaScript at all. [[post, store]] The form arrives at the server, which stores the message.
           [[redirect]] Then the server redirects the browser to the conversation's own page, so the address always names
           the conversation, and reloading never sends the message twice.
-      - view: ui_no_script
+      - id: the-page-streams-as-the
+        view: ui_no_script
         focus: [stream, ready, live]
         title: The page streams as the model writes
         text: Stream scripts print the stored turns, then the live reply, while the page is still loading.
@@ -2730,7 +2765,8 @@ tours:
           [[ready]] Then comes an empty ready marker, and the page's head tells the browser not to paint until it has
           seen it, so the reader never sees half a conversation. [[live]] After it, the live turn keeps arriving as the
           model writes. [[pin]] A scroller that runs bottom to top keeps the newest words in view, with no script.
-      - view: ui_runtime
+      - id: with-the-runtime-no-page
+        view: ui_runtime
         focus: [take, echo, fetch]
         title: With the runtime, no page load
         text: The runtime takes the form, echoes the message at once, and sends it with fetch.
@@ -2739,7 +2775,8 @@ tours:
           form is marked native, as the sidebar's forms are. [[echo]] It shows the reader's message at once, with a small
           pulsing dot for the reply on its way. [[fetch]] Then it sends the same form with fetch, the browser's way of
           making a request from a script, to the very same route.
-      - view: ui_runtime
+      - id: when-the-server-says-no
+        view: ui_runtime
         focus: [fetch, refused, ui_no_script]
         title: When the server says no
         text: A refused file is explained in the notice line; any other failure falls back to the plain form post.
@@ -2748,7 +2785,8 @@ tours:
           status four twenty two, and the runtime writes the server's reason in the notice line, keeping the reader's
           words and files. That is also why a message with files is echoed only once the server accepts it. [[ui_no_script]]
           Any other failure sends the form again the ordinary way, so the reader still gets the page load from before.
-      - view: ui_runtime
+      - id: streaming-into-the-open-page
+        view: ui_runtime
         focus: [mirror, swap]
         title: Streaming into the open page
         text: The answer page is parsed as it arrives, and its thread replaces the old one once the ready marker is in.
@@ -2757,7 +2795,8 @@ tours:
           document, and copies what has arrived into the open page. Scripts in the reply are created fresh, once each is
           complete, so each runs exactly once. [[swap]] The new thread replaces the old one only after the ready marker
           arrives, so the swap never shows half the conversation.
-      - view: ui_thread
+      - id: the-caret-and-the-markers
+        view: ui_thread
         focus: [live, writing, done]
         title: The caret and the markers
         text: Empty markers tell the thread's styles when a reply starts and when it ends.
@@ -2766,16 +2805,20 @@ tours:
           [[writing]] The first chunk of a reply is an empty writing marker, which shows the turn and its blinking caret.
           [[done]] The last chunk is an empty done marker, which takes the caret away. The same markers work for the
           server, for the runtime, and for a voice call.
-      - view: ui_runtime
+      - id: stop-and-the-end
+        view: ui_runtime
         focus: [stop, finish]
         title: Stop, and the end
-        text: Stop asks the server to end the reply; then the sidebar is replaced and the end is announced.
+        text: Stop asks the server to end the reply; then the sidebar is replaced, the end is announced, and any form pressed meanwhile is sent.
         say: >-
-          [[stop]] While the reply streams, Stop takes Send's place. Pressing it asks the server to end the reply, so
-          what was written is stored, and if the server cannot be asked, closing the connection ends it too.
-          [[finish]] At the end the runtime swaps in the answer's sidebar, keeping open whatever the reader had open,
-          and announces the end exactly once for every send, even after a failure.
-      - view: chat_ui
+          [[stop]] While the reply streams, Stop takes Send's place, and Enter sends nothing, leaving the words in the
+          box. Pressing Stop asks the server to end the reply, so what was written is stored, and if the server cannot
+          be asked, closing the connection ends it too. [[finish]] At the end the runtime swaps in the answer's
+          sidebar, keeping open whatever the reader had open, and announces the end exactly once for every send, even
+          after a failure. Any other form pressed in this chat meanwhile is then sent, one at a time, in order. A
+          second chat on the same page streams on its own.
+      - id: same-page-two-ways
+        view: chat_ui
         focus: [ui_runtime, ui_thread, ui_sidebar]
         title: Same page, two ways
         text: With or without the runtime, the reader gets the same page from the same routes.
@@ -2789,7 +2832,8 @@ tours:
     title: Follow one message through the server
     summary: From the reader pressing Send to the reply being stored, and what a reload and Stop do on the way.
     steps:
-      - view: server_kit
+      - id: two-requests-not-one
+        view: server_kit
         focus: [reader, srv_handlers, srv_live_turns]
         title: Two requests, not one
         text: Sending a message and watching the reply are two separate requests. The first stores the message; the second, a page load, makes the reply happen.
@@ -2800,7 +2844,8 @@ tours:
           anything. It stores the message and sends the browser back to the page. [[srv_page_parts, srv_live_turns]]
           The reply happens on the page load that follows: the page sees a message with no answer yet, and that is
           what starts the reply.
-      - view: srv_handlers
+      - id: the-send-route
+        view: srv_handlers
         focus: [srv_forms, srv_sessions, send, redirect]
         title: The send route
         text: The form is read with a size limit, checked for coming from this site, and tied to the reader by their cookies. Then the message is added and the browser is redirected.
@@ -2811,19 +2856,22 @@ tours:
           default that comes from two cookies, and a project with a sign-in replaces it. [[send]] The send route
           turns the form into the reader's message, keeps any attached files, and adds the message. [[redirect]]
           Its answer is a three oh three back to the page, so pressing reload never sends the message twice.
-      - view: srv_conversations
+      - id: one-write-at-a-time
+        view: srv_conversations
         focus: [add, queue, fresh, refuse, room, save]
         title: One write at a time
-        text: Writes to one conversation take turns, so a message sent while a reply is being stored is never lost.
+        text: Writes to one conversation take turns on one server, so a message sent while a reply is being stored is never lost there.
         say: >-
           Several things write to the same conversation: a new message, a finished reply, an approval, a spoken
           turn. [[add, queue]] So each write waits for the one before it, then [[fresh]] reads the conversation
           again from the store, changes it, and saves it before the next one reads. [[refuse]] Adding a message
           also denies any tool call that was still waiting for the reader, because they moved on. [[room]] And a
-          conversation has a size cap: a message that would take it past the cap is refused with a four thirteen.
-          This queue lives in one server's memory, so on a host that turns it off, the store itself is what has to
-          keep two writes apart.
-      - view: srv_live_turns
+          conversation has one size cap, two mebibytes by default: a message that would take it past the cap is
+          refused with a four thirteen, and only a reply that grows past it loses its oldest messages. This queue
+          lives in one server's memory. Across servers, or on a host that turns it off, nothing queues the writes,
+          and two at once can lose one, because the store's save simply replaces.
+      - id: the-page-load-starts-the
+        view: srv_live_turns
         focus: [thread, following, claim]
         title: The page load starts the reply
         text: The page asks for the thread. If no reply is being written and a message is waiting, it claims the conversation and starts one.
@@ -2835,7 +2883,8 @@ tours:
           [[srv_shared]] The shared store is the small piece of state every server agrees on. On one server it is
           just memory. Whoever wins the claim reads the conversation once more, and only starts a reply if a
           message is still waiting.
-      - view: srv_turn_writer
+      - id: writing-the-reply
+        view: srv_turn_writer
         focus: [model, loop, generative_ui, broadcast, channel]
         title: Writing the reply
         text: The model's turn is run, each piece is drawn as HTML, and the HTML goes to every page here and to the other servers.
@@ -2846,18 +2895,21 @@ tours:
           part that turns the model's component tags into the page. [[broadcast]] The HTML goes into a broadcast,
           a list that every page on this server reads from the very start, [[channel]] and it is published on a
           channel so pages on other servers can read it too.
-      - view: srv_turn_writer
+      - id: watching-and-storing-once
+        view: srv_turn_writer
         focus: [watch, store]
         title: Watching, and storing once
         text: Twice a second the writer checks for Stop and keeps its claim alive. At the end it stores the message, merged with anything written meanwhile.
         say: >-
           While it writes, the reply keeps watch. [[watch]] Every half second it looks for a stop signal, and
           every five seconds it renews its claim. If the claim was lost to another server, it gives up and does not
-          store anything, so the reply is stored once, by whoever holds the conversation. [[store]] When the turn
+          store anything, so the reply is stored once, by whoever holds the conversation. If the time limit, two
+          minutes by default, ends the reply, it closes with a line saying it took too long and was stopped. [[store]] When the turn
           ends, the message is stored in turn with the other writes, at the place the reply began, so a message
           the reader sent in the meantime stays. Only then does it send the end, delete its record, and let the
           claim go.
-      - view: srv_live_turns
+      - id: a-reload-joins-the-same
+        view: srv_live_turns
         focus: [following, srv_turn_follower]
         title: A reload joins the same reply
         text: A reload, a second tab or another server finds the reply under way and reads it from the start, instead of starting another.
@@ -2867,7 +2919,8 @@ tours:
           broadcast, from its first piece. On another server, it follows the channel instead. If the channel goes
           quiet, it asks whether the writer's record is still there, and only after two looks that find it gone
           does it tell the reader to reload. Either way, a reply is written once, however many pages watch it.
-      - view: srv_stop
+      - id: stop
+        view: srv_stop
         focus: [button, check, local, remote, watch, stored]
         title: Stop
         text: Stop reaches the writer wherever it is, and answers only once what was written is stored.
@@ -2876,9 +2929,11 @@ tours:
           site, and that the reply belongs to the reader's own conversation. [[local]] If this server is writing
           it, the reply is aborted directly. [[remote]] If another server is, the route sets a stop key in the
           shared store, [[watch]] and the writer's half second watch picks it up. [[stored]] Either way the route
-          waits until what was written is stored, then answers two oh four. A model that throws when it is
-          aborted, as the real providers do, needs care here, which is one of the gaps in this area.
-      - view: server_kit
+          waits until what was written is stored, as it is, then answers two oh four. A real provider throws when it
+          is stopped, and that is not taken for a failure, so no apology is added. [[answer]] If a reply on another
+          server has still not stopped after fifteen seconds, the route answers four oh four, and the error is logged.
+      - id: back-to-the-page
+        view: server_kit
         focus: [srv_store, srv_page_parts]
         title: Back to the page
         text: The stored conversation is what the next page load draws, through the data parts.
@@ -2893,7 +2948,8 @@ tours:
     title: When the reply waits, remembers, or reads a file
     summary: Approval for tools that change something, the chat's memory, and attachments joining the conversation.
     steps:
-      - view: server_kit
+      - id: what-joins-a-reply
+        view: server_kit
         focus: [srv_live_turns, srv_memory, srv_attachments]
         title: What joins a reply
         text: Besides the reader's words, a reply can stop for the reader's approval, use what the chat remembers, and read attached files.
@@ -2902,7 +2958,8 @@ tours:
           wait for the reader's say so. [[srv_memory]] It can use and change what the chat remembers about the
           reader. [[srv_attachments]] And it can read files the reader attached. This tour follows those three,
           starting with the wait.
-      - view: srv_approval
+      - id: a-tool-that-changes-something
+        view: srv_approval
         focus: [call, accept, wait]
         title: A tool that changes something waits
         text: A tool marked for approval does not run. The reply stops and the message is stored as waiting for the reader.
@@ -2912,7 +2969,8 @@ tours:
           answer is a client tool. Either kind does not run now. [[wait]] The reply ends, and the message is
           stored, marked as waiting for the reader. Because it is stored, closing the tab loses nothing: the
           question is still there tomorrow.
-      - view: srv_approval
+      - id: the-answer-carries-the-same
+        view: srv_approval
         focus: [card, approve, carry, run]
         title: The answer carries the same reply on
         text: The approve route records the verdict, and the next page load sees the message waiting for the model and carries the turn on.
@@ -2923,7 +2981,8 @@ tours:
           waiting for the model counts as a reply to write. [[run]] So the page load carries the same turn on: it
           runs an allowed call, tells the model about a refused one, and asks it to go on. A client tool's result
           comes back the same way, through the result route.
-      - view: srv_approval
+      - id: moving-on-refuses-the-question
+        view: srv_approval
         focus: [moved, denied]
         title: Moving on refuses the question
         text: If the reader sends a new message instead, every call still waiting is denied, so nothing runs later.
@@ -2931,7 +2990,8 @@ tours:
           [[moved]] Sometimes the reader ignores the question and types something else. [[denied]] Adding that
           message denies every call that was still waiting, so the model is told, and nothing runs behind the
           reader's back later.
-      - view: srv_memory
+      - id: what-the-chat-remembers
+        view: srv_memory
         focus: [prompt, model, tools, approval, notes]
         title: What the chat remembers
         text: The prompt lists the reader's newest notes as quoted data; the model saves, finds and removes notes with three tools.
@@ -2941,8 +3001,10 @@ tours:
           [[model, tools]] The model gets three tools built for this reader alone: remember, recall, and forget.
           [[approval]] By default a save shows in the reply and can be undone; a project can make remember and
           forget wait for approval, exactly like any other tool that changes something. [[notes]] The limits are
-          the library's, not the store's: one line of at most five hundred characters, and two hundred notes.
-      - view: srv_memory
+          the library's, not the store's: one line of at most five hundred characters, and two hundred notes. A
+          reader's changes take turns on one server, so two saves in one round never keep the same note twice.
+      - id: the-reader-can-forget
+        view: srv_memory
         focus: [reader, list, forget_route]
         title: The reader can forget
         text: The memory list shows each note, and the forget route removes one and sends the reader back.
@@ -2950,7 +3012,8 @@ tours:
           [[reader, list]] The reader sees what is remembered through the memory list part. [[forget_route]] Each
           note has a Forget button that posts to the forget route, which removes it and sends the reader back to
           the page they were on, but only to a path on this site. Forgetting twice is not an error.
-      - view: srv_attachments
+      - id: attachments-are-checked-before-anything
+        view: srv_attachments
         focus: [pick, body, check, put]
         title: Attachments are checked before anything is kept
         text: Files are counted, sized and sniffed by their contents; either all are stored, or none.
@@ -2960,16 +3023,19 @@ tours:
           not what the name claims. Markup such as HTML or SVG is never let in. [[put]] Then every file is stored
           under a fresh id, for this reader alone. If one fails, the ones already stored are removed, and nothing
           is sent.
-      - view: srv_attachments
+      - id: files-join-the-conversation
+        view: srv_attachments
         focus: [part, read, mdl_files, serve]
         title: Files join the conversation
         text: The message keeps only a note of each file. The model is given the recent ones; the file route serves each back to its own reader.
         say: >-
           [[part]] The message itself keeps only a short part for each file: its id, name, type and size.
           [[read, mdl_files]] When a reply is written, the model reads the files of the last few messages that
-          have them, within a byte budget, and older files are named instead of sent. [[serve]] The file route
-          serves a file back only to the reader it belongs to; anyone else gets a four oh four.
-      - view: server_kit
+          have them, within the byte budget the app set, and older files are named instead of sent. [[serve]] The
+          file route serves a file back only to the reader it belongs to; anyone else gets a four oh four. Deleting
+          a conversation does not delete its files: a project that needs them gone sweeps the file store itself.
+      - id: all-of-it-goes-through
+        view: server_kit
         focus: [srv_live_turns, srv_conversations]
         title: All of it goes through one place
         text: Approvals, memory and files all end as changes to one stored conversation, written one at a time.
@@ -2981,7 +3047,8 @@ tours:
     title: One reply, first token to last tool result
     summary: Follow a single reply through the tool loop, including a pause for the reader's yes.
     steps:
-      - view: models_tools
+      - id: a-reply-is-asked-for
+        view: models_tools
         focus: [server_kit, mdl_prompt, mdl_tools]
         title: A reply is asked for
         text: The server kit starts a reply with a prompt, the conversation and a set of tools.
@@ -2989,9 +3056,11 @@ tours:
           This is the part of the package that talks to the language model. [[server_kit]] The server kit, which handles the
           web requests, decides a reply is needed and hands this part three things. [[mdl_prompt]] First, the system
           prompt: the instructions the model reads before the conversation. [[mdl_tools]] Second, the tools: actions
-          the model may ask for, like searching the catalog or remembering something. And third, the conversation so
-          far.
-      - view: mdl_prompt
+          the model may ask for, like searching the catalog or remembering something. Create chat checks that list
+          once, when the chat is made, and refuses two tools with one name, a tool named like the memory or history
+          tools it adds, and a tool that nothing could answer. And third, the conversation so far.
+      - id: what-the-model-is-told
+        view: mdl_prompt
         focus: [app_text, format, memory]
         title: What the model is told
         text: The app's words come first, then the component format, then what is known about the reader.
@@ -3001,7 +3070,8 @@ tours:
           that teaches the model how to answer with components instead of plain text. [[voice_format]] In a voice call
           that section is swapped for one that says: speak briefly, and put anything visual on screen with a tool.
           [[memory]] Last, if the app keeps a memory, the notes about this reader are listed as quoted data.
-      - view: mdl_turn
+      - id: ask-the-model-one-round
+        view: mdl_turn
         focus: [ask]
         title: Ask the model one round
         text: The loop asks the model once and reads what streams back.
@@ -3010,7 +3080,8 @@ tours:
           streamed answer. Words arrive a few at a time, and each piece is passed straight on, so the reader sees text
           appear while the model is still writing. At the end of the round the model may also have asked for one or
           more tools.
-      - view: mdl_turn
+      - id: every-call-is-checked
+        view: mdl_turn
         focus: [accept]
         title: Every call is checked
         text: A call to an unknown tool, or with input that does not fit, fails without running.
@@ -3019,16 +3090,20 @@ tours:
           the input match the shape the tool declared? If not, the call is marked as failed, and the model is told why
           on the next round, so it can try again. The call also gets an identifier that is safe to put in a web page.
           Then the loop looks at the tool itself, to see if it needs the reader first.
-      - view: mdl_turn
+      - id: run-then-ask-again
+        view: mdl_turn
         focus: [run_calls, ask]
         title: Run, then ask again
         text: Server tools run together, and their results go back to the model.
         say: >-
           [[run_calls]] The calls that may run at once are run together, at the same time. Each one is reported twice,
-          once as running and once with its result, so the page can show progress. [[ask]] Then the model is asked
-          again, with the whole conversation plus these results. This repeats until a round asks for no tools, or until
-          eight rounds have gone by, which is the default limit.
-      - view: mdl_turn
+          once as running and once with its result, so the page can show progress. A tool that ignores Stop or the
+          time limit is not waited for: it is marked as interrupted, and the turn ends. [[ask]] Then the model is
+          asked again, with the whole conversation plus these results. This repeats until a round asks for no tools,
+          or until eight requests have gone by, which is the default limit; a reply carried on after the reader's
+          answer counts from zero again.
+      - id: a-pause-for-the-reader
+        view: mdl_turn
         focus: [pause, answer, resume]
         title: A pause for the reader
         text: A call that needs approval, or the browser's answer, stops the reply until the reader acts.
@@ -3038,7 +3113,8 @@ tours:
           reader's browser can answer, like their local time. [[answer]] When the reader presses allow, or the browser
           sends its answer, it is written onto the saved call. [[resume]] The next turn picks the same reply up, runs
           what was allowed, and asks the model to carry on.
-      - view: models_tools
+      - id: the-reply-leaves-as-parts
+        view: models_tools
         focus: [mdl_turn, generative_ui]
         title: The reply leaves as parts
         text: Text and tool calls go to the renderer, and the finished message is stored.
@@ -3052,7 +3128,8 @@ tours:
     title: The same reply on any provider
     summary: Why the tool loop never needs to know which company's model answered.
     steps:
-      - view: models_tools
+      - id: one-small-contract
+        view: models_tools
         focus: [mdl_contract, mdl_providers]
         title: One small contract
         text: The loop talks to every model through the same shape.
@@ -3061,7 +3138,8 @@ tours:
           function that takes one request and sends back text and tool calls. [[mdl_providers]] Behind that contract sit
           small adapters, one per way of talking. Because the loop owns the tools, every model gets the same checks, the
           same approval step, and the same saved message.
-      - view: mdl_contract
+      - id: the-conversation-is-rebuilt-every
+        view: mdl_contract
         focus: [parts, rounds, result]
         title: The conversation is rebuilt every round
         text: Stored parts are split into rounds and turned back into what the model reads.
@@ -3070,7 +3148,8 @@ tours:
           [[rounds]] Before each request, a reply is split back into the rounds it was written in: some text, then the
           tool calls made after it. [[result]] Each call is turned into a sentence the model reads, such as its output,
           its error, or the fact that the reader declined it. Each adapter then puts those rounds into its own format.
-      - view: mdl_providers
+      - id: claude
+        view: mdl_providers
         focus: [mdl_anthropic]
         title: Claude
         text: The Claude adapter uses Anthropic's library and resends each tool round as it came.
@@ -3079,7 +3158,8 @@ tours:
           remembers Claude's exact answer for that round, which can hold its thinking, and sends it back unchanged next
           round. After a restart, that memory is gone, so it rebuilds the round from the stored parts instead. If Claude
           pauses a long reply, the adapter continues it, and the loop sees just one round.
-      - view: mdl_providers
+      - id: openai-s-two-formats
+        view: mdl_providers
         focus: [mdl_openai_chat, local, mdl_openai_responses, azure]
         title: OpenAI's two formats
         text: One adapter covers local servers on the chat format; another covers OpenAI and Azure on Responses.
@@ -3089,24 +3169,28 @@ tours:
           together, refusing any number that makes no sense. [[mdl_openai_responses, azure]] Some newer models on OpenAI
           and Azure only call tools on the newer Responses format, so a second adapter speaks that, and there a call
           arrives whole.
-      - view: mdl_providers
+      - id: a-stand-in-and-the
+        view: mdl_providers
         focus: [mdl_scripted, mdl_files]
         title: A stand-in, and the files
         text: The scripted model needs no key; the file rules are shared by every real adapter.
         say: >-
           [[mdl_scripted]] The scripted model plays back a written answer, so the demo works offline and tests are
-          repeatable. [[mdl_files]] Every real adapter starts the same way: it asks which attached files to send. Recent
-          pictures go as pictures, text files are pasted in with a fence, and older files are only named. A P D F goes
+          repeatable. [[mdl_files]] Every real adapter starts the same way: it asks which attached files to send,
+          within the byte budget the app set. Recent pictures go as pictures, text files are pasted in with a fence,
+          and older files are only named. A P D F goes
           to Claude as a document, but the two OpenAI adapters only name it.
-      - view: models_tools
+      - id: checking-that-it-holds
+        view: models_tools
         focus: [mdl_stress, mdl_turn]
         title: Checking that it holds
         text: Hand-run scripts measure how well a real model follows the format.
         say: >-
-          [[mdl_stress]] Finally, how do we know a real model writes good components? A stress script is written to ask Claude
-          thirty ordinary and awkward questions across the demo apps, runs each through the real tool loop, and scores every reply: which
-          components it used, which tags it made up, and what it left open. [[mdl_turn]] It only measures Claude today,
-          so the same check for the other providers is still to be written.
+          [[mdl_stress]] Finally, how do we know a real model writes good components? A stress script asks forty
+          ordinary and awkward questions, ten for each of the four demo apps, runs each through the real tool loop,
+          and scores every reply: which components it used, which tags it made up, and what it left open.
+          [[mdl_turn]] It asks Claude by default, and can ask any provider the demo offers, such as a local model, so
+          every adapter can be scored on the same questions.
 
   - id: gui_one_reply
     title: From the model's text to the reader's click
@@ -3114,7 +3198,8 @@ tours:
       Follow one reply through generative UI: what the model is taught, how its streamed text becomes safe HTML, how
       diagrams and small pages are drawn, and how a pressed form becomes the next message.
     steps:
-      - view: generative_ui
+      - id: text-in-a-page-out
+        view: generative_ui
         focus: [models_tools, gui_renderer, chat_ui]
         title: Text in, a page out
         text: The model writes text with component tags in it. The renderer turns that into finished, safe HTML the chat can show while it streams.
@@ -3125,7 +3210,8 @@ tours:
           renderer sits in the middle. It is the one place that decides which tags are real, and it turns everything
           else into harmless text. [[chat_ui]] What comes out is always finished HTML, so the chat can show each piece
           the moment it exists.
-      - view: gui_catalog
+      - id: the-folder-is-the-schema
+        view: gui_catalog
         focus: [folder, describe, prompt]
         title: The folder is the schema
         text: The components a model may write are read from a folder of ordinary component files, and the same list teaches the model and guards the renderer.
@@ -3134,9 +3220,11 @@ tours:
           of ordinary component files, so there is no second schema to keep in step. [[describe]] From each file we
           read four things: the tag name from the file name, the comment that says what it is for, the props it reads,
           and whether it takes content. [[prompt]] Those become a block of the system prompt, with one line per
-          component the model can copy, plus the rules for prose. [[gui_renderer]] The very same list goes to the
+          component the model can copy, plus the rules for prose. A component that needs an element the app does not
+          let through, like the data table without table elements, is left out. [[gui_renderer]] The very same list goes to the
           renderer, so what the model is taught and what the renderer accepts come from one place.
-      - view: gui_renderer
+      - id: the-trust-boundary
+        view: gui_renderer
         focus: [buffer, gui_tag_reader]
         title: The trust boundary
         text: The renderer holds back only what it cannot judge yet. A tag survives only when the catalog knows its name, and only with the props it declares.
@@ -3146,18 +3234,22 @@ tours:
           than sign arrives, the tag reader checks the name against the catalog. A known name keeps only the props that
           component declares, and every value is escaped. An unknown tag, a script, or a stray symbol is shown to the
           reader as literal text, never as markup.
-      - view: gui_renderer
+      - id: prose-streams-components-wait
+        view: gui_renderer
         focus: [prose, frames, budget, out]
         title: Prose streams, components wait
-        text: Prose goes out almost word by word. A component is held until its closing tag, and limits keep every reply in bounds.
+        text: Prose goes out almost word by word. A component that holds content waits for its closing tag; one with no slot is whole at its opening tag. Limits keep every reply in bounds.
         say: >-
           Plain prose streams out almost word by word. [[prose]] It is escaped, and the few marks the model may use,
-          bold, inline code, headings and bullets, become their elements. [[frames]] A component is different: it is
-          held back until its closing tag arrives, so the chat never shows half a card. [[budget]] Limits keep a reply
+          bold, inline code, headings and bullets, become their elements. [[frames]] A component that holds content
+          is different: it is held back until its closing tag arrives, so the chat never shows half a card, and that
+          tag also closes anything still open inside it, as a browser does. A component with no slot, like a bar row,
+          is whole at its opening tag, so the prose after it shows even if the model never closes it. [[budget]] Limits keep a reply
           in bounds: six levels of nesting, a cap on how much may be held, and three hundred components, after which a
           short note says how many were left out. [[out]] Every value that leaves is whole, and slicing the same reply
           differently gives exactly the same HTML.
-      - view: gui_fences
+      - id: fences-that-are-drawn
+        view: gui_fences
         focus: [lookup, gui_mermaid, gui_sandbox, as_code]
         title: Fences that are drawn
         text: A code block in a language the app registered is held until it closes, then drawn as a diagram or a small page.
@@ -3168,7 +3260,8 @@ tours:
           against a short list of safe drawing elements before it is sent. [[gui_sandbox]] An html app block, when the
           app turns it on, becomes a small page in a sandboxed frame. [[as_code]] A block with no drawer, one that is
           too long, and one the drawer refuses are all simply shown as code.
-      - view: gui_sandbox
+      - id: a-small-page-fenced-in
+        view: gui_sandbox
         focus: [doc, frame, token, runtime, suggest]
         title: A small page, fenced in
         text: The model's page runs with no network and its own origin, and talks to the chat only through a private channel.
@@ -3180,7 +3273,8 @@ tours:
           channel is heard. [[runtime, suggest]] The page can ask for its height and offer a reply, but the reply only
           reaches the message box when the reader presses the button under the frame. One known hole remains: a page
           can still leak text by navigating its own frame, which is why this is opt in.
-      - view: gui_turn_render
+      - id: whole-turns-live-and-stored
+        view: gui_turn_render
         focus: [events, tool_call, view, budget]
         title: Whole turns, live and stored
         text: A turn mixes text and tool calls. It is drawn with one component budget, the same way live and after a reload.
@@ -3191,7 +3285,8 @@ tours:
           draws each tool part, or falls back to the tool's short note, and wraps it with its name and state.
           [[budget]] One component budget covers the whole turn, and a stored message is drawn the same way, so a reply
           looks the same live and after a reload.
-      - view: gui_form_reply
+      - id: pressing-a-form
+        view: gui_form_reply
         focus: [reader, send, text_field, answers, show_field]
         title: Pressing a form
         text: Every component that talks back is a plain form. Its fields become the reader's next message, and a show field says what the thread displays.
@@ -3202,7 +3297,8 @@ tours:
           the whole message, which is how a suggestion button and a single choice work. [[answers]] A generated form
           marks its fields as answers, and each one becomes a line with a name and a value. [[show_field]] A show
           field says what the thread shows instead, such as one summary line for a whole swipe deck.
-      - view: generative_ui
+      - id: the-loop-closes
+        view: generative_ui
         focus: [gui_components, gui_form_reply, chat_ui, server_kit]
         title: The loop closes
         text: The chat shows the finished HTML, the server stores the pressed form, and the model answers again.
@@ -3217,7 +3313,8 @@ tours:
     title: One voice call, from press to hang-up
     summary: Follow a call through both providers, a tool that needs approval, the reader cutting in, and the end.
     steps:
-      - view: voice
+      - id: two-kinds-of-voice
+        view: voice
         focus: [reader, vox_call_ui]
         title: Two kinds of voice
         text: A call with a speech model, or the browser's own voice. This tour follows a call.
@@ -3226,7 +3323,8 @@ tours:
           first is a call: a speech model, which hears audio and answers with audio, with no typing in between. The
           second uses the browser's own voice to read replies out, and we come back to it at the end. [[vox_call_ui]]
           Everything starts with one button in the message box, the call button.
-      - view: vox_session
+      - id: the-server-hands-out-a
+        view: vox_session
         focus: [srv_voice_routes, leftover, ticket]
         title: The server hands out a ticket
         text: Press the button, and the server tidies the last call up and makes a one-use ticket.
@@ -3237,7 +3335,8 @@ tours:
           [[prompt]] Then it builds the instructions and the tools, adding two of its own: show, to put components on
           screen, and fill form, to answer a form for the reader. [[ticket]] The provider turns all of that into a
           ticket, good for one call, that never carries the secret key.
-      - view: voice
+      - id: two-providers-two-shapes
+        view: voice
         focus: [vox_gemini, vox_azure]
         title: Two providers, two shapes
         text: Gemini Live hands out its own token; Azure needs a relay on our server.
@@ -3246,7 +3345,8 @@ tours:
           one call, with the instructions sealed inside, so the browser's audio goes straight to Google. [[vox_azure]]
           Azure cannot. Its key would open the whole account to anyone holding it. So for Azure, the audio goes
           through a small relay that runs inside our own server.
-      - view: vox_azure
+      - id: inside-the-azure-relay
+        view: vox_azure
         focus: [ticket, limits, dial, filter]
         title: Inside the Azure relay
         text: The relay checks the ticket and the limits, dials Azure, and filters what the browser says.
@@ -3257,7 +3357,8 @@ tours:
           then lets through what the browser said while it waited. [[filter]] Every message from the browser is
           rebuilt field by field: microphone audio, a typed message, a tool's answer, start or stop a reply. Anything
           else, like a new set of instructions, is dropped.
-      - view: vox_call_ui
+      - id: one-module-per-protocol
+        view: vox_call_ui
         focus: [vox_wires, vox_sound]
         title: One module per protocol
         text: The ticket names the protocol; one small module speaks each, and sound flows both ways.
@@ -3266,7 +3367,8 @@ tours:
           one. They turn every message that comes back into the same few actions: the reader said this, the model said
           that, play this audio, end the turn. [[vox_sound]] Meanwhile the microphone is sent in pieces of a tenth of a
           second, and the model's voice is queued and played, with a caption of six words that follows it.
-      - view: vox_tools
+      - id: a-tool-that-needs-approval
+        view: vox_tools
         focus: [browser, start, approval, card]
         title: A tool that needs approval
         text: The model asks, the server decides. An approval card waits for the reader.
@@ -3276,8 +3378,11 @@ tours:
           call under a lock, so that it can only ever run once, however many copies arrive. [[approval, card]] This
           tool needs the reader's yes, so the server answers with an approval card, the model waits on the line, and
           the status says it is waiting for an answer on screen. When the reader presses Allow, the server runs the
-          call the model made, not anything sent with the button.
-      - view: vox_cut_in
+          call the model made, not anything sent with the button, and the model hears what came of it in the same
+          words a typed reply's model would. If the reader cuts in and Gemini takes the call back, the card counts as
+          Don't allow.
+      - id: the-reader-cuts-in
+        view: vox_cut_in
         focus: [speech, heard, drop, keep]
         title: The reader cuts in
         text: Speaking over the model stops it at once; a reply nobody heard is taken back.
@@ -3287,7 +3392,8 @@ tours:
           really heard it? [[drop]] If less than half a second played, and it showed nothing, the model was answering
           a pause for thought, so the reply is removed and the reader's turn simply goes on. [[keep]] Otherwise the
           reply stays, its turn ends, and a new one begins.
-      - view: vox_turns
+      - id: every-turn-is-stored
+        view: vox_turns
         focus: [browser, dupe, messages, unfinished]
         title: Every turn is stored
         text: At the end of each turn the browser sends what was said; the server stores it once.
@@ -3297,7 +3403,8 @@ tours:
           reader said becomes one message, and what the model said, called and showed becomes another, made of parts,
           so a reload draws the cards again. [[unfinished]] A tool still running when its turn is stored is recorded as
           ended with the call.
-      - view: vox_call_ui
+      - id: hanging-up
+        view: vox_call_ui
         focus: [vox_idle, hang]
         title: Hanging up
         text: The reader hangs up, or a call nobody uses asks, then ends itself.
@@ -3311,7 +3418,8 @@ tours:
     title: Read aloud and dictation, without a call
     summary: How the browser's own voice reads a streaming reply, and listens for the next message.
     steps:
-      - view: voice
+      - id: the-free-voice
+        view: voice
         focus: [vox_reading_aids]
         title: The free voice
         text: No speech model at all; the browser speaks and listens.
@@ -3319,7 +3427,8 @@ tours:
           [[vox_reading_aids]] The second kind of voice needs no provider and costs nothing. A button in the message box
           opens three reading aids: captions, read aloud, and dictate. They use the speech the browser already has
           built in.
-      - view: vox_reading_aids
+      - id: what-is-worth-saying
+        view: vox_reading_aids
         focus: [reply, speak]
         title: What is worth saying
         text: Prose is read; a component is skipped unless it says what it shows.
@@ -3328,7 +3437,8 @@ tours:
           component, like a chart or a row of book cards, is a picture, and reading its markup out helps nobody. So
           it is skipped, unless an element in it carries a data say attribute, which a book card uses to say its
           title.
-      - view: vox_reading_aids
+      - id: one-sentence-at-a-time
+        view: vox_reading_aids
         focus: [sentences, browser_voice, caption]
         title: One sentence at a time
         text: Only whole sentences are spoken, and the caption follows the voice.
@@ -3337,15 +3447,19 @@ tours:
           With read aloud on, the browser's voice says them; with only captions on, the words step by at a reading
           pace, a long word held a little longer. [[caption]] The caption shows six words at a time, the current one in
           bold, and moves with each word the voice reports.
-      - view: vox_reading_aids
+      - id: dictation-is-a-conversation
+        view: vox_reading_aids
         focus: [dictate]
         title: Dictation is a conversation
         text: Listen, send what was heard, speak the reply, listen again.
         say: >-
           [[dictate]] Dictate turns it into a conversation. It listens, puts what it heard into the message box, and
-          sends it. When the reply has been read to its end, it listens again. The microphone is only ever turned on by
-          a press during this visit, never because of a setting remembered from the last one.
-      - view: vox_reading_aids
+          sends it. When the reply has been read to its end, it listens again. A browser also stops listening after a
+          silence, so dictation starts again by itself, and turns itself off, saying why, when there is no microphone
+          or listening keeps failing. The microphone is only ever turned on by a press during this visit, never
+          because of a setting remembered from the last one.
+      - id: stepping-aside-for-a-call
+        view: vox_reading_aids
         focus: [call]
         title: Stepping aside for a call
         text: While a call is on, the reading aids go quiet.
@@ -3358,7 +3472,8 @@ tours:
     title: How a change is proved
     summary: From a quick function check to a real voice call, and which of it runs on every push.
     steps:
-      - view: quality
+      - id: three-rings-of-tests
+        view: quality
         focus: [q_change, qa_unit]
         title: Three rings of tests
         text: A change is checked first by fast unit tests, then in a real browser, then, by hand, against real voice providers.
@@ -3367,7 +3482,8 @@ tours:
           [[qa_unit]] The first ring is the unit tests: small checks of single functions, run by a tool called Vitest, with
           no browser at all. They finish in seconds. A second, slower set packs the built package and imports it the way
           someone else's project would, which catches a broken export before anyone installs it.
-      - view: quality
+      - id: the-browser-lane-uses-the
+        view: quality
         focus: [qa_browser, qa_demo, qa_examples]
         title: The browser lane uses the demo as its test bed
         text: The browser tests drive Chromium against the demo site and the starter project, not against special test pages.
@@ -3377,7 +3493,8 @@ tours:
           fixture pages inside it that hold one part alone. [[qa_examples]] One group opens the starter project instead,
           to prove that a page with nothing but the one chat tag is already a working chat. So the demo is both a showcase
           and the test bed, and a change that breaks the demo breaks the tests.
-      - view: qa_browser
+      - id: five-servers-three-ways-to
+        view: qa_browser
         focus: [q_servers, q_projects]
         title: Five servers, three ways to browse
         text: The config starts five servers, then runs every chat spec with JavaScript off and on, and one voice spec with the browser's own microphone.
@@ -3388,7 +3505,8 @@ tours:
           needed. [[q_projects]] Then every chat spec runs twice: once with JavaScript switched off, because the chat must
           work as plain forms, and once with it on. A third project starts the browser with a sound file in place of a
           microphone.
-      - view: qa_voice_lab
+      - id: sound-in
+        view: qa_voice_lab
         focus: [qa_signal, qa_lab_page, qa_stand_ins]
         title: Sound in
         text: A speech-like signal is said into a lab microphone, and the stand-in's copy is lined up with the original.
@@ -3398,7 +3516,8 @@ tours:
           be told apart. [[qa_lab_page]] A script in the page replaces the microphone with a stream the test speaks into. The
           page's own code still captures it, resamples it, and sends it. [[qa_stand_ins]] The stand-in provider keeps every
           piece it receives, and the test asks for them back.
-      - view: qa_voice_lab
+      - id: sound-out-and-the-numbers
+        view: qa_voice_lab
         focus: [qa_lab_page, q_compare]
         title: Sound out, and the numbers
         text: The same script records what the page plays, and the test measures match, gaps, and how fast the voice stops.
@@ -3408,7 +3527,8 @@ tours:
           compare. Did each quarter second arrive, at the right speed and loudness? Was the voice played whole, with no gap
           or click? When the reader cut in, did the voice stop within seven hundred milliseconds? Every number is written
           into the test report, so a slow drift shows before it becomes a failure.
-      - view: qa_cassettes
+      - id: cassettes-keep-the-stand-ins
+        view: qa_cassettes
         focus: [q_record, q_scrub, q_play]
         title: Cassettes keep the stand-ins honest
         text: A recording of a real session is played back to the browser on every run, for free.
@@ -3418,7 +3538,8 @@ tours:
           them. [[q_scrub]] Keys, tokens and session ids are taken out, and the reader's own audio is kept only as its
           size. [[q_play]] On every run, the stand-in plays each cassette back with its recorded gaps, and the call must
           stay up, play the voice once, show the words, and let go of the microphone at the end.
-      - view: qa_live
+      - id: the-live-lane-needs-keys
+        view: qa_live
         focus: [q_keys, q_speech, q_measure, q_cassette]
         title: The live lane needs keys
         text: Real providers, real speech, run by hand; it measures understanding and timing, and leaves new cassettes.
@@ -3428,7 +3549,8 @@ tours:
           if you made one, or on a Mac, the system voice. [[q_measure]] It checks that the provider wrote down most of the
           words, answered within ten seconds, and stopped talking when cut in on. [[q_cassette]] Each call is saved as a
           cassette, which the free playback lane then replays on every push.
-      - view: quality
+      - id: what-runs-on-every-push
+        view: quality
         focus: [q_ci, q_keys, qa_live]
         title: What runs on every push
         text: CI runs the unit, integration and browser lanes, and the Workers example's own lane; only the live lane waits for a person with keys.
@@ -3443,7 +3565,8 @@ tours:
     title: How the demo and examples are built from the parts
     summary: The demo site, the starter and the Workers example, each made of the package's own parts.
     steps:
-      - view: quality
+      - id: three-projects-one-package
+        view: quality
         focus: [qa_demo, qa_examples]
         title: Three projects, one package
         text: The demo site and two example projects are all made of the package's parts, so they show what a real project would write.
@@ -3452,7 +3575,8 @@ tours:
           four chat apps and is the fullest use of the package. [[qa_examples]] The examples are smaller: a starter, which
           is the least you can write and still have a chat, and the same bookshop chat running on Cloudflare Workers.
           None of them adds behavior the package does not have; they only choose.
-      - view: qa_demo
+      - id: a-page-is-the-chat
+        view: qa_demo
         focus: [q_page, q_route]
         title: A page is the chat tag with two slots filled
         text: Each app page is the package's chat-app with its sidebar and composer replaced; every form posts to a one-line route.
@@ -3461,7 +3585,8 @@ tours:
           sidebar, for the demo's links between apps, and the composer, for the voice parts. A slot is a place in a
           component where a page can put its own content. [[q_route]] Every form on the page posts to an API route, and
           each route file is one line that hands the request to the right handler.
-      - view: qa_demo
+      - id: one-chat-per-app
+        view: qa_demo
         focus: [q_chatfor, srv_create_chat, q_model, q_voice]
         title: One chat per app
         text: A request names its app, the demo keeps one chat per app, and the package's createChat does the rest.
@@ -3471,7 +3596,8 @@ tours:
           function: conversations, sessions, live replies and every handler come from there. [[q_model]] The demo only
           chooses the model, from what the server is set up with, and falls back to an offline script. [[q_voice]] And it
           chooses the voice providers its environment names.
-      - view: qa_demo_apps
+      - id: four-apps
+        view: qa_demo_apps
         focus: [q_books, q_docs, q_data, q_review]
         title: Four apps
         text: Each app is instructions, tools, allowed components and an offline script.
@@ -3481,7 +3607,8 @@ tours:
           [[q_data]] The sales analyst writes read-only database queries, which run in a separate process so a runaway
           query can be stopped. [[q_review]] The knowledge review asks an expert to confirm what was read, with forms made
           for it. Each app has a script that answers when no model is set up, which is what makes the tests repeatable.
-      - view: qa_examples
+      - id: the-starter
+        view: qa_examples
         focus: [qa_starter, q_starter_chat]
         title: The starter
         text: One tag in the page, one chat module, four one-line routes.
@@ -3489,7 +3616,8 @@ tours:
           [[qa_starter]] The starter's page is one tag, the chat app, and nothing else. [[q_starter_chat]] Its chat
           module makes one chat with a scripted model, so it runs without a key, and keeps conversations in a folder on
           disk. That is the whole project. The browser tests open it to prove the parts' defaults add up to a chat.
-      - view: qa_examples
+      - id: the-same-chat-on-workers
+        view: qa_examples
         focus: [q_wrapper, q_generated, q_limits, qa_cloudflare]
         title: The same chat on Workers
         text: A wrapper caps requests per address, the generated Worker routes them, each route counts sends, and the chat runs over Durable Objects.
@@ -3499,7 +3627,8 @@ tours:
           and the routes. [[q_limits]] Each chat route first counts the sends from that address, so no spelling of a path
           gets around the limits. [[qa_cloudflare]] The chat itself is the same bookshop app, but its storage is Durable
           Objects: small stateful servers that Cloudflare runs, one per reader and one per conversation.
-      - view: quality
+      - id: shown-and-tested-at-once
+        view: quality
         focus: [qa_demo, qa_examples, qa_browser]
         title: Shown and tested at once
         text: Because the tests open these projects, what is shown is what is tested.

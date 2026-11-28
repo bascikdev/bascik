@@ -25,7 +25,13 @@ With it, a `method="post"` form inside the `data-chat` element is sent with `fet
 - Scripts in components that arrive in the stream are started.
 - After each answer the sidebar is replaced with the answer's, so a new conversation shows in the list. On a narrow screen it stays open or closed as the reader had it.
 
+It goes before the thread: where a component script runs where it sits (the dev server, or `minify.html: false`), it must be listening before a reply that is still arriving shows a form, or that form is sent as a page load.
+
 It has no props, no slots and no element of its own. Its script imports a module beside it (`chat/chat-root/parts.ts`), so the project needs esbuild: see [Components](/ai/components#chat-and-voice-components).
+
+### Without it
+
+Every form is a page load, and every message is still answered. One thing is lost besides speed: the runtime is also what watches the sandboxed frames of [open-ended pages](/ai/catalog#open-ended-pages) the model writes. Without it such a frame keeps its first height, offers no replies, and is never stopped when it navigates.
 
 ## How it works
 
@@ -39,7 +45,7 @@ If a request fails, the runtime sends the form the ordinary way, so the reader s
 
 The runtime takes every `method="post"` form inside an element marked `data-chat`. On a page that marks no such element, it takes the forms inside `<main>`. A `GET` form, such as the search box, is always the browser's.
 
-A form whose answer is another page must be left alone. Mark it `data-genui="native"`:
+A form whose answer is another page must be left alone. Mark it `data-genui="native"`. The attribute has two roles: on a form it keeps the form out of the runtime, and on a `data-chat` element and `<html>` it is the runtime's state (see [State and events](#state-and-events)).
 
 ```html
 <form method="post" action="/api/shelf" data-genui="native">
@@ -53,16 +59,16 @@ The package's own page-loading forms carry the attribute already: `chat-new`, `c
 
 The runtime looks nothing up by class or by tag. From the form that was sent it goes to the nearest `data-chat` element, and finds each part inside it by its `data-chat-part` value:
 
-| Part       | What the runtime does with it                                                                                                      |
-| :--------- | :--------------------------------------------------------------------------------------------------------------------------------- |
-| `thread`   | Replaces it with the answer's thread, once the answer holds the `ready` marker.                                                    |
-| `composer` | Empties it when it is the form that was sent.                                                                                      |
-| `input`    | The message box inside the composer.                                                                                               |
-| `stop`     | Takes its click, and posts the composer's fields to the button's `formaction` (`/api/stop` for a button with none).                |
-| `notice`   | Writes the server's reason there when it refuses a file, and the composer keeps the text and the files. `chat-attach` provides it. |
-| `sidebar`  | Replaces it after each answer. It can be inside the `data-chat` element or beside it.                                              |
+| Part       | What the runtime does with it                                                                                                       |
+| :--------- | :---------------------------------------------------------------------------------------------------------------------------------- |
+| `thread`   | Replaces it with the answer's thread, once the answer holds the `ready` marker.                                                     |
+| `composer` | Empties it when it is the form that was sent.                                                                                       |
+| `input`    | The message box inside the composer.                                                                                                |
+| `stop`     | Takes its click, and posts the composer's fields, without files, to the button's `formaction` (`/api/stop` for a button with none). |
+| `notice`   | Writes the server's reason there when it refuses a file, and the composer keeps the text and the files. `chat-attach` provides it.  |
+| `sidebar`  | Replaces it after each answer. It can be inside the `data-chat` element or beside it.                                               |
 
-The package's parts carry these marks, so nothing has to be wired. Markup of your own that stands in for a part carries the same value: a thread of your own is any element with `data-chat-part="thread"`. Two chats on one page each have their own `data-chat` element and never reach into the other. On a page with no `data-chat` element the runtime finds the parts by their test ids, across the page.
+The package's parts carry these marks, so nothing has to be wired. Markup of your own that stands in for a part carries the same value: a thread of your own is any element with `data-chat-part="thread"`. Two chats on one page each have their own `data-chat` element and never reach into the other. On a page with no `data-chat` element the runtime finds the parts by `data-chat-part`, then by their test ids, across the page.
 
 In a chat with no `notice`, a send the server refuses is sent again the ordinary way, and the server's page says why.
 
@@ -70,12 +76,16 @@ In a chat with no `notice`, a send the server refuses is sent again the ordinary
 
 The runtime writes two attributes, which is how the parts and your own styles know what it is doing:
 
-| Attribute                            | Where                                        | Meaning                                                                    |
-| :----------------------------------- | :------------------------------------------- | :------------------------------------------------------------------------- |
-| `data-genui="streaming"` or `"idle"` | On the `data-chat` element, and on `<html>`. | Whether this chat's reply is arriving. `chat-composer` shows Stop from it. |
-| `data-pending`                       | On a form.                                   | Its request is on its way.                                                 |
+| Attribute                            | Where                                        | Meaning                                                                                                        |
+| :----------------------------------- | :------------------------------------------- | :------------------------------------------------------------------------------------------------------------- |
+| `data-genui="streaming"` or `"idle"` | On the `data-chat` element, and on `<html>`. | Whether this chat's reply is arriving; on `<html>`, whether any chat's is. `chat-composer` shows Stop from it. |
+| `data-pending`                       | On a form.                                   | Its request is on its way.                                                                                     |
 
-Style on the `data-chat` element's copy: with two chats on a page, only the one that is streaming is marked there. The copy on `<html>` is for a page with no `data-chat` element.
+Style on the `data-chat` element's copy: with two chats on a page, only the one that is streaming is marked there. The copy on `<html>` is for a page with no `data-chat` element, and says `"streaming"` while any chat on the page writes a reply.
+
+## One reply at a time in each chat
+
+A chat writes one reply at a time. While it does, its composer sends nothing: Stop stands where Send was, Enter does nothing, and the words stay in the box. Any other form sent in that chat, such as a component in the reply that sends itself, waits, and every form that waits is sent in order once the reply ends, each as a new `chat:send`. Two chats on one page each write their own reply at the same time.
 
 Four events bubble from the `data-chat` element, or from `document` on a page with none:
 
@@ -118,7 +128,7 @@ Three rules keep an interactive component honest:
 
 `chat-composer`'s Stop button takes Send's place while its chat's reply streams. It posts to `/api/stop`, a route of yours that ends the turn (`chat.stop`) and answers once what it had written is stored. The open response then ends by itself. Stopping this way, and not by closing the connection, means the stored conversation is settled before the reader sends anything else.
 
-The route is the composer's `stop-route` prop. The button carries it as its `formaction`, and the runtime reads it from there: the runtime takes the click of any element marked `data-chat-part="stop"`, so the form is never submitted to that route. Only the chat that is writing a reply has one to stop, so another chat's Stop button on the same page does nothing.
+The route is the composer's `stop-route` prop. The button carries it as its `formaction`, and the runtime posts the composer's fields there, without any files chosen for the next message. It reads the route from the button: the runtime takes the click of any element marked `data-chat-part="stop"`, so the form is never submitted to that route. Only the chat that is writing a reply has one to stop, so another chat's Stop button on the same page does nothing.
 
 If the stop route cannot be reached or answers with an error, the runtime closes the connection itself. When that happens before any of the reply has arrived, the placeholder stays in the thread, empty and ended.
 

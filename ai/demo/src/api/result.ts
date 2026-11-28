@@ -1,6 +1,7 @@
-// POST /api/result: the result of a client tool call, sent by the form the
-// call was drawn as. A script in the reader's browser fills the form in and
-// sends it; without scripts the reader does.
+// POST /api/result, served by the chat's `answer` handler: the result of a
+// client tool call, sent by the form the call was drawn as. A script in the
+// reader's browser fills the form in and sends it; without scripts the
+// reader does.
 //
 //   app=books  call=<the tool call's id>  output=<the result, as text>
 //

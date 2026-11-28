@@ -22,13 +22,12 @@ import {
   say,
 } from "../e2e/lab-helpers.ts";
 import { soundStretches } from "../voice-lab/signal.ts";
+import { RECORDERS } from "./ports.ts";
 import { SENTENCES, SPEECH_RATE, utterance } from "../voice-lab/speech.ts";
 import { wordErrorRate } from "../voice-lab/words.ts";
 
-const RECORDERS: Record<string, number> = {
-  "gemini-live": 4490,
-  "azure-voice-live": 4491,
-};
+/** What the reader types to get a long answer: typed, so never recorded. */
+const STORY = "Tell me a long story about a lighthouse keeper.";
 const providers = (process.env.VOICE_LIVE_PROVIDERS ?? "")
   .split(",")
   .filter(Boolean);
@@ -152,7 +151,7 @@ for (const provider of providers) {
     test("stops talking when the reader cuts in", async ({ page }) => {
       const cutIn = await utterance(SENTENCES.cutIn);
       // Typed, so the long answer starts without waiting on a recognizer.
-      await page.getByTestId("chat-composer-input").fill(SENTENCES.story);
+      await page.getByTestId("chat-composer-input").fill(STORY);
       await page.getByTestId("chat-composer-send").click();
       // The model is well into its story.
       await expect

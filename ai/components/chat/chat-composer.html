@@ -1,5 +1,5 @@
 <!-- @bascik
-The message box: a plain form with a textarea and a Send button, so sending works with no JavaScript. With scripts on, Enter sends and Shift+Enter adds a line; with the client runtime (`chat-enhance`) a Stop button takes Send's place while this chat's reply streams. It holds no attachments, no voice and no model picker of its own: those are parts a page puts in its slots.
+The message box: a plain form with a textarea and a Send button, so sending works with no JavaScript. With scripts on, Enter sends and Shift+Enter adds a line; with the client runtime (`chat-enhance`) a Stop button takes Send's place while this chat's reply streams, and Enter sends nothing then. It holds no attachments, no voice and no model picker of its own: those are parts a page puts in its slots.
 
 Props, all optional: `app` (sent with every message as the `app` field), `route` (where the form posts; `/api/send`), `stop-route` (where Stop posts; `/api/stop`), `placeholder` ("Ask a question…"), `label` (the message box's name for a screen reader; "Message"), `send-label` ("Send"), `stop-label` ("Stop") and `autofocus` (write `data-bascik-prop-autofocus="autofocus"` on the one composer of a page that takes the keyboard when the page opens; without it none does, and any value turns it on). Setting `route`, `stop-route`, `placeholder` or `label` prints one build line each, "Attribute binding conflict … prop wins": that is the prop replacing the default, as meant. Any other attribute on the tag lands on the form: write `enctype="multipart/form-data"` there for a form that sends files.
 
@@ -11,6 +11,8 @@ Slots, each optional, and an unfilled one takes no room:
 A named slot is filled by a wrapper element, never by the attribute on a component's own tag: `<chat-composer><span data-bascik-slot="start"><chat-attach /></span><chat-voice /></chat-composer>`.
 
 Lines: a part in any slot can put an element of its own on a full line above or below the message box by marking it `data-chat-line="above"` or `data-chat-line="below"`. Two more values place a line among those above: `data-chat-line="top"` is the first line of all, which is where captions go, and `data-chat-line="near"` is the last, next to the message box, which is where controls that a button in the row opens go. Lines of the same kind stack in source order. The marked element must be a child of the part's root, and that root must have no box (`display: contents`), so the line is laid out by the composer; `chat-attach`, `chat-voice` and `voice-call` are written this way.
+
+The message box takes up to 4000 characters, the most the server keeps of one message. It is required, so an empty Send does nothing; `chat-attach` lifts that while files are chosen, so a message can be only files.
 
 Around it: a `data-chat` element that also holds the thread. The client runtime writes `data-genui="streaming"` on that element while its reply streams, and this part shows Stop from it, so with two chats on a page only the one that is streaming shows Stop; on a page with no `data-chat` element the state is read from `<html>`. Stop is a submit button that carries its route as `formaction`; the client runtime takes its click, so the form is never sent there. Its parts are marked `data-chat-part`: `composer` (the form), `input`, `send` and `stop`. A part may set `data-dragging` on the form while files are dragged over it. It reads the theme tokens `--border`, `--radius`, `--surface`, `--accent`, `--on-accent` and `--muted`.
 -->
@@ -129,12 +131,16 @@ Around it: a `data-chat` element that also holds the thread. The client runtime 
   <!-- prettier-ignore -->
   <div class="above" data-chat-line="above"><span data-bascik-slot="above"></span></div>
   <div class="start"><span data-bascik-slot="start"></span></div>
+  <!-- The server keeps the first 4000 characters of a message (MAX_MESSAGE
+       in the server kit), so the box takes no more. It is required while no file
+       is chosen; chat-attach lifts that for a message that is only files. -->
   <textarea
     id="input"
     class="input"
     name="text"
     rows="1"
     required
+    maxlength="4000"
     data-bascik-attr-autofocus="autofocus"
     placeholder="Ask a question…"
     data-bascik-attr-placeholder="placeholder"
@@ -172,12 +178,12 @@ Around it: a `data-chat` element that also holds the thread. The client runtime 
   <div class="below" data-chat-line="below"><span data-bascik-slot="below"></span></div>
   <!-- Optional: Enter sends, Shift+Enter adds a line. Without it the Send
        button still works. -->
-  <script>
-    const input = document.getElementById("input");
+  <script type="text/typescript">
+    const input = document.getElementById("input") as HTMLTextAreaElement;
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
-        input.form.requestSubmit();
+        input.form?.requestSubmit();
       }
     });
   </script>

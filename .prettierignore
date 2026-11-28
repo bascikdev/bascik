@@ -57,3 +57,7 @@ ai/examples/cloudflare/.wrangler/
 
 # Temporary checkouts made by coding agents
 .claude/worktrees/
+
+# The spoken tours of the ai package map: fraktul writes voice.json, and formatting it would make every
+# run of map:voice look like a change.
+ai/arch/.fraktul/

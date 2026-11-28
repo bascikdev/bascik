@@ -66,7 +66,7 @@ export interface ChatConversations {
 
 /** A form handler's body, and the files a send attaches. */
 export interface ChatUploads {
-  fileStore: FileStore | undefined;
+  attachmentStore: FileStore | undefined;
   fileLimits: ResolvedFileLimits;
   maxBodyBytes: number;
   formOf(request: Request, notAForm: string): Promise<FormData | Response>;

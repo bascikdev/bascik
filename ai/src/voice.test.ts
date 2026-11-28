@@ -7,7 +7,12 @@ import {
   newConversation,
   type ChatOptions,
 } from "./app.ts";
-import { scriptedModel, type Tool, type ToolPart } from "./model.ts";
+import {
+  scriptedModel,
+  toolResult,
+  type Tool,
+  type ToolPart,
+} from "./model.ts";
 import { renderMessage } from "./render-turn.ts";
 import { relayedClientEvent } from "./azure-voice-live.ts";
 import {
@@ -208,7 +213,10 @@ describe("runVoiceTool", () => {
       catalog,
     );
     expect(refused.state).toBe("denied");
-    expect(refused.output).toContain("declined");
+    // The words a typed reply's model is told, marked as an error.
+    expect(refused.output).toBe(
+      `Error: ${toolResult({ type: "tool", id: "x", name: "x", input: {}, state: "denied" }).text}`,
+    );
     expect(held).toEqual([]);
     expect(
       (

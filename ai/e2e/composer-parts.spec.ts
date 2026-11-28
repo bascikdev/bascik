@@ -466,6 +466,182 @@ test.describe("Stop", () => {
   });
 });
 
+test.describe("one reply at a time in each chat", () => {
+  test.beforeEach(() => {
+    test.skip(
+      !withScripts(),
+      "a reply streams into the page with the client runtime",
+    );
+  });
+
+  /** Hold every request to /parts/send until the test lets it go, and keep them. */
+  async function held(page: Page): Promise<{
+    sent: Request[];
+    open: () => void;
+  }> {
+    const reply = gate();
+    const sent: Request[] = [];
+    await page.route("**/parts/send", async (route) => {
+      sent.push(route.request());
+      await reply.opened;
+      await route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: answer("The long answer."),
+      });
+    });
+    return { sent, open: reply.open };
+  }
+
+  test("a send in one chat while another streams is that chat's own", async ({
+    page,
+  }) => {
+    await page.goto("/parts");
+    const { open } = await held(page);
+    await answered(page, "**/api/send", answer("From the plain chat."));
+    const full = page.getByTestId("parts-full");
+    const plain = page.getByTestId("parts-plain");
+    await full.getByTestId("chat-composer-input").fill("A long answer, please");
+    await full.getByTestId("chat-composer-send").click();
+    await expect(full).toHaveAttribute("data-genui", "streaming");
+
+    await plain.getByTestId("chat-composer-input").fill("Who wrote Dune?");
+    await plain.getByTestId("chat-composer-send").click();
+    // The plain chat echoes its own message and is answered at once.
+    await expect(plain.getByTestId("parts-answer")).toHaveText(
+      "From the plain chat.",
+    );
+    await expect(plain).toHaveAttribute("data-genui", "idle");
+    await expect(plain.getByTestId("chat-composer-input")).toHaveValue("");
+    // The other chat is still writing, and the page still says so.
+    await expect(full).toHaveAttribute("data-genui", "streaming");
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-genui",
+      "streaming",
+    );
+
+    open();
+    await expect(full.getByTestId("parts-answer")).toHaveText(
+      "The long answer.",
+    );
+    await expect(full).toHaveAttribute("data-genui", "idle");
+    await expect(page.locator("html")).toHaveAttribute("data-genui", "idle");
+  });
+
+  test("Enter while the chat's reply streams sends nothing, and keeps the words", async ({
+    page,
+  }) => {
+    await page.goto("/parts");
+    const { sent, open } = await held(page);
+    const full = page.getByTestId("parts-full");
+    const input = full.getByTestId("chat-composer-input");
+    await input.fill("A long answer, please");
+    await full.getByTestId("chat-composer-send").click();
+    await expect(full).toHaveAttribute("data-genui", "streaming");
+    await input.fill("And another");
+    await input.press("Enter");
+    await expect(input).toHaveValue("And another");
+    open();
+    await expect(full).toHaveAttribute("data-genui", "idle");
+    await expect(full.getByTestId("parts-answer")).toHaveText(
+      "The long answer.",
+    );
+    expect(sent.length).toBe(1);
+    await expect(input).toHaveValue("And another");
+  });
+
+  test("every form sent while the reply streams is sent once it ends, in order", async ({
+    page,
+  }) => {
+    await page.goto("/parts");
+    const { sent, open } = await held(page);
+    const full = page.getByTestId("parts-full");
+    await full.getByTestId("chat-composer-input").fill("A long answer, please");
+    await full.getByTestId("chat-composer-send").click();
+    await expect(full).toHaveAttribute("data-genui", "streaming");
+    // Two forms that send themselves, as client tools do, in the same chat.
+    await page.evaluate(`{
+      const chat = document.querySelector('[data-testid="parts-full"]');
+      for (const text of ["first", "second"]) {
+        const form = document.createElement("form");
+        form.method = "post";
+        form.action = "/parts/send";
+        const field = document.createElement("input");
+        field.type = "hidden";
+        field.name = "text";
+        field.value = text;
+        form.append(field);
+        chat.append(form);
+        form.requestSubmit();
+      }
+    }`);
+    expect(sent.length).toBe(1);
+    open();
+    await expect.poll(() => sent.length).toBe(3);
+    expect(sent[1]!.postData()).toContain("first");
+    expect(sent[2]!.postData()).toContain("second");
+    await expect(full).toHaveAttribute("data-genui", "idle");
+  });
+
+  test("Stop posts the composer's fields, not files chosen for the next message", async ({
+    page,
+  }) => {
+    await page.goto("/parts");
+    const { open } = await held(page);
+    const stopped = await answered(page, "**/parts/stop", "ok");
+    const full = page.getByTestId("parts-full");
+    await full.getByTestId("chat-composer-input").fill("A long answer, please");
+    await full.getByTestId("chat-composer-send").click();
+    await expect(full).toHaveAttribute("data-genui", "streaming");
+    await full.getByTestId("chat-composer-files-input").setInputFiles({
+      name: "next-cover.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("For the next message."),
+    });
+    await expect(full.getByTestId("chat-composer-file")).toHaveCount(1);
+    await full.getByTestId("chat-composer-stop").click();
+    await expect.poll(() => stopped.length).toBe(1);
+    expect(stopped[0]!.postData()).toContain("books");
+    expect(stopped[0]!.postData()).not.toContain("next-cover.txt");
+    expect(stopped[0]!.postData()).not.toContain("For the next message.");
+    open();
+    await expect(full).toHaveAttribute("data-genui", "idle");
+  });
+});
+
+test.describe("a message that is only files", () => {
+  test.beforeEach(() => {
+    test.skip(
+      !withScripts(),
+      "with scripts off the message box is required, so a message needs words",
+    );
+  });
+
+  test("is sent with an empty message box, and an empty box alone is not", async ({
+    page,
+  }) => {
+    await page.goto("/parts");
+    const sent = await answered(page, "**/parts/send", answer("A fine cover."));
+    const full = page.getByTestId("parts-full");
+    const input = full.getByTestId("chat-composer-input");
+    await full.getByTestId("chat-composer-send").click();
+    await expect(input).toHaveJSProperty("required", true);
+    expect(sent.length).toBe(0);
+    await full.getByTestId("chat-composer-files-input").setInputFiles({
+      name: "cover.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("A cover."),
+    });
+    await expect(input).toHaveJSProperty("required", false);
+    await full.getByTestId("chat-composer-send").click();
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0]!.postData()).toContain("cover.txt");
+    await expect(full.getByTestId("parts-answer")).toHaveText("A fine cover.");
+    // The form was reset with the files gone: words are needed again.
+    await expect(input).toHaveJSProperty("required", true);
+  });
+});
+
 test.describe("a form part posts to the route its prop names", () => {
   for (const [name, hook, path, field] of [
     ["tool-approval", "tool-approval-allow", "/parts/approve", "call-1"],

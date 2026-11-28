@@ -10,11 +10,11 @@ import type { ConversationStore } from "./types.ts";
  * it: `fileStore` names its folder. Saves take turns by this, so two stores
  * over one folder hold one reader's cap together.
  */
-export const sharedKeys = new WeakMap<ConversationStore, Promise<string>>();
+export const storeNames = new WeakMap<ConversationStore, Promise<string>>();
 
 /**
  * Each store's saves in progress, by reader. It is kept by what the store
- * keeps its conversations in (its `sharedKeys` name) when it has one, and by
+ * keeps its conversations in (its `storeNames` name) when it has one, and by
  * the store object when not, so two chats over one store, or over two file
  * stores of one folder, take turns too.
  */
@@ -27,7 +27,7 @@ const savingByName = new Map<string, Map<string, Promise<unknown>>>();
 export async function savingOf(
   store: ConversationStore,
 ): Promise<Map<string, Promise<unknown>>> {
-  const named = sharedKeys.get(store);
+  const named = storeNames.get(store);
   if (named) {
     const name = await named;
     let saving = savingByName.get(name);

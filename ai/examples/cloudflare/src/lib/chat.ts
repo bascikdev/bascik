@@ -29,6 +29,7 @@ import { booksApp } from "../../../../demo/src/lib/books-app.ts";
 import { CATALOG_ENTRIES } from "./catalog.generated.ts";
 import { liveShared, readerStores } from "./cf-stores.ts";
 import { DEMO_FULL, numberVar, type Env, type RequestContext } from "./env.ts";
+import { FILE_LIMITS } from "./file-limits.ts";
 import { refusal, type Handler } from "./limits.ts";
 
 /** The app's id: its cookie, its forms' `app` field, and its shared keys. */
@@ -36,21 +37,6 @@ export const APP_ID = "books";
 
 /** The model's pace when `DEMO_MODEL_DELAY_MS` is not set. */
 const DELAY_MS = 20;
-
-/** What a reader may attach: two small files a message. */
-export const FILE_LIMITS = {
-  maxFileBytes: 1024 * 1024,
-  maxFiles: 2,
-  maxTotalBytes: 2 * 1024 * 1024,
-  types: [
-    "image/png",
-    "image/jpeg",
-    "image/webp",
-    "text/plain",
-    "text/markdown",
-    "application/pdf",
-  ],
-} as const;
 
 /** The app's words for the welcome: heading, tagline, suggestions. Its model is not used. */
 const WELCOME = booksApp({ delayMs: 0 });

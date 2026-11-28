@@ -85,7 +85,10 @@ Around it: the page's `<body>`, with no margin, and nothing else beside it; it i
       </span>
     </div>
     <!-- The client runtime: answers without a page load. Remove it and
-         every form is a page load, and everything still works. -->
+         every form is a page load and every message is still answered,
+         but html-app frames keep their first height, offer no replies and
+         are not stopped when they navigate. It comes before the thread, so
+         it listens before a reply that is still arriving shows a form. -->
     <chat-enhance />
     <!-- The conversation. chat-turns prints the turns from your chat; a
          notice or a welcome of your own goes before it. -->

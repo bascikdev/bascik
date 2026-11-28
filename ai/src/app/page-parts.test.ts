@@ -304,7 +304,9 @@ describe("storedTurns", () => {
     })();
     await expect(run).rejects.toThrow(/Create src\/lib\/chat\.ts/);
     expect(pieces).toHaveLength(1);
-    expect(pieces[0]).toContain('data-chat-part="failed"');
+    expect(pieces[0]).toContain('data-testid="chat-setup-failed"');
+    // Not a reply that failed: that part is a line in an assistant turn.
+    expect(pieces[0]).not.toContain("data-chat-part");
     expect(pieces[0]).toContain("not set up");
     // Nothing about the server reaches the page.
     expect(pieces[0]).not.toContain("Cannot find module");

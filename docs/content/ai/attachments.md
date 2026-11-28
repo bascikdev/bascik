@@ -125,6 +125,10 @@ export const objectFiles: FileStore = {
 
 `inMemoryFiles()` keeps files in the process, for tests and a first try. `diskFiles(directory)` writes `<directory>/<reader>/<id>.bin` and a `.json` beside it with the name and type. The name is data in that JSON and is never part of a path.
 
+### How long files are kept
+
+The chat never deletes an attached file once its message is stored. When a reader's oldest conversation is deleted to make room for a new one, or a long conversation is saved without its oldest messages, the files those messages named stay in the store. `remove` is called only to undo a send whose files could not all be stored. To reclaim the space, sweep the store from a job of your own. Load each of a reader's conversations through `chat.store` (`summaries` or `list` for the ids, then `load`, since a long list gives older conversations without their messages), collect the ids of their file parts (`filesOf` from `@bascik/ai` returns a message's file parts), and remove every file your storage holds for that reader whose id is not among them. `FileStore` has no listing method, so that last step reads your storage directly.
+
 ## Safety rules and limits
 
 The library enforces these. A route or a component does not have to.

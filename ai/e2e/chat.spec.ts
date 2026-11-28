@@ -1142,6 +1142,66 @@ test.describe("voice", () => {
     );
   });
 
+  test("listens again when the browser stops listening after a silence", async ({
+    page,
+  }) => {
+    test.skip(!withScripts(), "voice is a script");
+    await page.addInitScript(fakeSpeech);
+    // The browser's first listen hears nothing and ends; the next hears a sentence.
+    await page.addInitScript(`
+      const Heard = window.SpeechRecognition;
+      let silent = true;
+      window.SpeechRecognition = window.webkitSpeechRecognition = class extends Heard {
+        start() {
+          if (!silent) return super.start();
+          silent = false;
+          window.__listening = (window.__listening ?? 0) + 1;
+          setTimeout(() => {
+            this.onerror?.({ error: "no-speech" });
+            this.onend?.();
+          }, 20);
+        }
+      };
+    `);
+    await page.reload();
+    await page.getByTestId("chat-voice-summary").click();
+    const talk = page.getByTestId("chat-voice-talk");
+    await talk.click();
+    await expect(page.getByTestId("turn-user")).toHaveText("Recommend a book");
+    expect(
+      Number(await page.evaluate("window.__listening")),
+    ).toBeGreaterThanOrEqual(2);
+    await expect(talk).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("turns Dictate off, and says so, when the microphone is refused", async ({
+    page,
+  }) => {
+    test.skip(!withScripts(), "voice is a script");
+    await page.addInitScript(fakeSpeech);
+    await page.addInitScript(`
+      window.SpeechRecognition = window.webkitSpeechRecognition = class {
+        start() {
+          window.__listening = (window.__listening ?? 0) + 1;
+          setTimeout(() => {
+            this.onerror?.({ error: "not-allowed" });
+            this.onend?.();
+          }, 20);
+        }
+        abort() { this.onend?.(); }
+      };
+    `);
+    await page.reload();
+    await page.getByTestId("chat-voice-summary").click();
+    const talk = page.getByTestId("chat-voice-talk");
+    await talk.click();
+    await expect(talk).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("chat-voice-caption")).toHaveText(
+      "Dictation needs the microphone.",
+    );
+    expect(Number(await page.evaluate("window.__listening"))).toBe(1);
+  });
+
   test("stops dictation while a voice call is on, so nothing is heard twice, and takes it up again after", async ({
     page,
   }) => {
@@ -1357,6 +1417,30 @@ for (const provider of ["gemini-live", "azure-voice-live"]) {
         page.getByTestId("turn-assistant").locator('.part[data-state="done"]'),
       ).toHaveCount(1);
     });
+    test("never posts the composer during a call, even with nothing in it", async ({
+      page,
+    }) => {
+      test.skip(!withScripts(), "a voice call is a script");
+      await page.addInitScript(
+        "navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('no', 'NotAllowedError'); };",
+      );
+      await page.reload();
+      await page.evaluate("window.kept = true");
+      const toggle = page.getByTestId("voice-call-toggle");
+      await toggle.click();
+      await expect(page.getByTestId("voice-call-status")).toHaveText(
+        "No microphone: type to talk.",
+      );
+      // Spaces pass the box's required check, and are still not a message.
+      await page.getByTestId("chat-composer-input").fill("   ");
+      await page.getByTestId("chat-composer-send").click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("turn-user")).toHaveCount(0);
+      await expect(page.getByTestId("turn-assistant")).toHaveCount(0);
+      expect(await page.evaluate("window.kept === true")).toBe(true);
+      await toggle.click();
+    });
+
     test("sends a form for the reader who says their answer, and one they press themselves", async ({
       page,
     }) => {

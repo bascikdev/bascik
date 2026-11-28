@@ -81,11 +81,11 @@ export interface AzureVoiceLiveOptions {
    * session's instructions: keep the store private.
    */
   shared?: Pick<Shared, "set" | "take" | "delete">;
-  /** How long a ticket may be used to start a session, in seconds (default 60). */
+  /** How long a ticket may be used to start a session, in seconds, more than 0 (default 60). */
   startWithinSeconds?: number;
   /**
-   * How long a session may last, in seconds (default 900). A number no timer
-   * can hold, infinity included, is no limit.
+   * How long a session may last, in seconds, more than 0 (default 900). A
+   * number no timer can hold, infinity included, is no limit.
    */
   sessionSeconds?: number;
   /**
@@ -103,9 +103,9 @@ export interface AzureVoiceLiveOptions {
    */
   callIdleSeconds?: number;
   /**
-   * How long the provider has to set a session up once the relay connects
-   * to it, in milliseconds (default 15 000). After that the reader is told
-   * it did not answer.
+   * How long the provider has to set a session up, from when the relay
+   * starts connecting to it, in milliseconds (default 15 000). After that,
+   * whether the connection opened or not, the reader is told it did not answer.
    */
   connectTimeoutMs?: number;
   /** The provider's WebSocket root. Replace it for a test server. */

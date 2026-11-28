@@ -9,6 +9,7 @@
  */
 import type { Tool, ToolInputSchema } from "./model.ts";
 import { pauseMsOf, turnSettingsOf } from "./voice/pause.ts";
+import { positiveSeconds } from "./voice/seconds.ts";
 import type {
   VoiceProvider,
   VoiceSessionConfig,
@@ -35,9 +36,9 @@ export interface GeminiLiveOptions {
    * `turnCoverage`, and the rest. The token locks it in with the prompt.
    */
   realtimeInput?: Record<string, unknown>;
-  /** How long a ticket may be used to start a session, in seconds (default 60). */
+  /** How long a ticket may be used to start a session, in seconds, more than 0 (default 60). */
   startWithinSeconds?: number;
-  /** How long a session may last, in seconds (default 900, the provider's own limit for audio). */
+  /** How long a session may last, in seconds, more than 0 (default 900, the provider's own limit for audio). */
   sessionSeconds?: number;
   /** The provider's HTTP and WebSocket roots. Replace them for a test server or a proxy. */
   httpBase?: string;
@@ -166,6 +167,9 @@ export function geminiLiveVoice(
   // A setting that cannot be used is told to the developer now, not to a reader later.
   const pauseMs = pauseMsOf(options.pauseMs);
   const realtimeInput = turnSettingsOf("realtimeInput", options.realtimeInput);
+  // A token that has lapsed before it is used, or never lapses, is refused.
+  positiveSeconds("startWithinSeconds", startWithinSeconds, { finite: true });
+  positiveSeconds("sessionSeconds", sessionSeconds, { finite: true });
   const send = options.fetch ?? fetch;
   return {
     protocol: "gemini-live",

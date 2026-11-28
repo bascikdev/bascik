@@ -27,7 +27,9 @@ A boxed note for a warning, a limit, or a caveat the reader must not miss: a sho
   A boxed note for a warning, a limit, or a caveat the reader must not miss: a short title, and the note as content. Use it sparingly.
 ```
 
-Adding a component to the folder adds it to the model's vocabulary. Keep the folder to components a model may write: a component your own code writes, such as an approval form, belongs in another folder.
+Adding a component to the folder adds it to the model's vocabulary. Keep the folder to components a model may write: a component your own code writes, such as an approval form, belongs in another folder. The one exception is `tool-note`, the status line a tool's `note` is drawn with: tool notes go through the same renderer, so it has to be in the catalog, and its comment tells the model not to write it.
+
+`data-table` holds a passed-through `<table>`, so `catalogPrompt()` teaches it only when `elements` includes `table`.
 
 ```ts
 import { catalogPrompt, readCatalog } from "@bascik/ai";
@@ -51,11 +53,13 @@ What a model writes is untrusted text. `renderStream()` and `renderText()` pass 
 
 Bascik's request-time renderer then applies its own rules to the tags that survive: a prop is text, a prop bound to a URL is checked, and event handler attributes are never bound. See [Returning component tags](/scripts#security).
 
-The renderer also solves a streaming mismatch. A model's slices end anywhere, in the middle of a word or a tag, and a stream script must yield whole elements. The renderer streams prose as it arrives, holds a component back until its closing tag arrives, and gives the same HTML however the stream is sliced.
+The renderer also solves a streaming mismatch. A model's slices end anywhere, in the middle of a word or a tag, and a stream script must yield whole elements. The renderer streams prose as it arrives, holds a component back until its closing tag arrives, and gives the same HTML however the stream is sliced. A component with no slot is complete at its opening tag, so a model that writes `<bar-row label="a" value="1" max="2">` with no closing tag loses none of what follows. A closing tag closes the component it names and every component still open inside it.
 
 ## Prose
 
 Outside tags, a model writes plain text with a small set of marks: `**bold**`, `` `code` ``, lines that start with `# ` for headings, `- ` for bullets, and fenced code blocks. Line breaks are kept. Anything else is shown as written.
+
+The text inside a component takes `**bold**` and `` `code` `` only, and its line breaks become spaces.
 
 To let a model write a table or a list as HTML, name the elements. They are passed through with every attribute dropped:
 
@@ -75,12 +79,12 @@ import { MERMAID_PROMPT, mermaidFence } from "@bascik/ai/mermaid";
 
 const fences = { mermaid: mermaidFence() };
 yield * renderStream(reply, catalog, { fences });
-// And tell the model: catalogPrompt(catalog, { fences: { mermaid: MERMAID_PROMPT } })
+// And tell the model: catalogPrompt(catalog, { fencePrompts: { mermaid: MERMAID_PROMPT } })
 ```
 
 It needs the `beautiful-mermaid` package installed. It draws flowcharts, sequence, state, class, and entity diagrams, and XY charts; anything else is shown as the code it is. No script runs in the browser and nothing is fetched. The SVG has no colors of its own: it reads `--bg` and `--fg` from the page, so one render serves light and dark themes.
 
-`fences` takes any language. A fence renderer is a function from the fence's text to HTML, or `null` to show the code.
+`fences` takes any language, and so does `fencePrompts`, which holds the sentence that tells the model about each one. A fence renderer is a function from the fence's text to HTML, or `null` to show the code.
 
 ## Open-ended pages
 
@@ -95,7 +99,7 @@ import {
 
 const fences = { [SANDBOX_LANGUAGE]: sandboxFence() };
 yield * renderStream(reply, catalog, { fences });
-// And tell the model: catalogPrompt(catalog, { fences: { [SANDBOX_LANGUAGE]: SANDBOX_PROMPT } })
+// And tell the model: catalogPrompt(catalog, { fencePrompts: { [SANDBOX_LANGUAGE]: SANDBOX_PROMPT } })
 ```
 
 With the server kit, pass the same two to `createChat` as `render.fences` and `fencePrompts`.

@@ -106,6 +106,7 @@
     "!components/**/*.test.ts",
     "LICENSE",
     "README.md",
+    "!arch/**",
     "!demo/**",
     "!e2e/**",
     "!examples/**",

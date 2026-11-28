@@ -16,7 +16,14 @@ import type { ChatSessions, Session } from "./sessions.ts";
  * A reply being written. It belongs to the conversation, not to the request
  * that started it: the page that asked, a reload of it, and a second tab all
  * read the same `html` from its start, and the reply is finished and stored
- * even when the reader has left. Only Stop, or the time limit, ends it early.
+ * even when the reader has left.
+ *
+ * These end it early. Stop and the time limit end it, and what was written is
+ * stored. The tool-round cap (`maxRounds`) ends it with a line saying so,
+ * stored too. Losing the claim to another server, or a shared store that stays
+ * unreachable past the lease, ends it and stores nothing here: the new holder
+ * writes the reply. A page that finds the writer's entry with no turn record
+ * ends it with a notice, since that writer is gone.
  *
  * The server that holds the reply's lease writes it. On any other server,
  * `html` is fed from the shared channel (`ChatOptions.shared`), so a reader
@@ -173,7 +180,11 @@ export interface Chat {
   ): Promise<Conversation>;
   /** A 303 to the page, remembering the open conversation: a form POST ends in a GET, so reload is safe. */
   redirect(session: Session, conversationId: string): Response;
-  /** Stop the conversation's reply, and wait until what it wrote is stored. False when none is being written. */
+  /**
+   * Stop the conversation's reply, and wait until what it wrote is stored.
+   * False when none is being written, or when one written on another server
+   * is still going after `LEASE_MS` (its writer was asked to stop).
+   */
   stopTurn(conversationId: string): Promise<boolean>;
 }
 

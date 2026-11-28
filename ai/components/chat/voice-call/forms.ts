@@ -176,6 +176,12 @@ export interface AnswerFacts {
   chosen?: string;
   /** Whether the reader wrote the message themselves, in a box named `text`. */
   typed?: boolean;
+  /**
+   * Whether every field is an answer under a name the model chose, as an
+   * input-form says with its hidden `fields` field: its `show` field is then
+   * an answer too.
+   */
+  allAnswers?: boolean;
 }
 
 const words = (text: string | null | undefined): string | undefined =>
@@ -187,9 +193,11 @@ const words = (text: string | null | undefined): string | undefined =>
  * wins: its text, or nothing when it is empty. Without one, a button that
  * carries the answer (it has a name) shows its words. `data-answer="message"`
  * on the form shows the message, and `"label"` shows the picked option's
- * words, or the button's.
+ * words, or the button's. A form whose fields are all answers shows its
+ * message. The same rule as chat-enhance's `shownFor`.
  */
 export function shownAnswer(facts: AnswerFacts): string | undefined {
+  if (facts.allAnswers) return undefined;
   if (facts.show !== undefined) return facts.show.trim();
   if (facts.mode === "message") return undefined;
   if (facts.mode === "label") {
@@ -223,11 +231,14 @@ export function shownFor(
     ...(pressed == null ? {} : { pressed }),
     named: Boolean(button?.name),
     ...(chosen == null ? {} : { chosen }),
+    allAnswers: body.get("fields") === "message",
     typed: controlsOf(form).some(
       (control) =>
         (control instanceof HTMLTextAreaElement ||
           (control instanceof HTMLInputElement &&
-            !["hidden", "radio", "checkbox"].includes(control.type))) &&
+            !["hidden", "radio", "checkbox", "submit", "button"].includes(
+              control.type,
+            ))) &&
         control.name === "text" &&
         control.value.trim() !== "",
     ),

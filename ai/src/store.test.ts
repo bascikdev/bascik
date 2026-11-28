@@ -463,7 +463,7 @@ describe("limitConversations", () => {
       const saved = Array.from({ length: 12 }, (_, n) => wide(n + 1));
       for (const entry of saved) await inner.save(READER, entry);
       const one = bytes(saved[0]);
-      expect(one).toBeGreaterThan(1.4 * MAX_CONVERSATION_BYTES);
+      expect(one).toBeGreaterThan(1.4 * 1024 * 1024);
       const { store: seen, seen: counts } = watched(inner);
       const store = limitConversations(seen);
       const listed = await store.list(READER);
@@ -553,8 +553,8 @@ describe("limitConversations", () => {
     const bytes = (value: unknown): number =>
       Buffer.byteLength(JSON.stringify(value));
 
-    it("keeps MAX_CONVERSATION_BYTES, 1 MiB, by default", () => {
-      expect(MAX_CONVERSATION_BYTES).toBe(1024 * 1024);
+    it("keeps MAX_CONVERSATION_BYTES, 2 MiB, by default", () => {
+      expect(MAX_CONVERSATION_BYTES).toBe(2 * 1024 * 1024);
     });
 
     it("drops the oldest messages to fit, starting at something the reader said", async () => {
@@ -613,7 +613,7 @@ describe("limitConversations", () => {
       }
     });
 
-    it("stays within the cap through the chat's voice turns, with no model call", async () => {
+    it("refuses a voice turn at the chat's cap, and never stores past it, with no model call", async () => {
       const directory = await mkdtemp(join(tmpdir(), "genui-voice-"));
       folders.push(directory);
       let calls = 0;
@@ -633,12 +633,14 @@ describe("limitConversations", () => {
         },
         system: "You help.",
         voice,
+        maxConversationBytes: 200_000,
         onError: () => {},
       });
       const opened = { ...newConversation(), messages: [] };
       await chat.store.save(READER, opened);
       const said = "y".repeat(8000);
-      for (let n = 0; n < 60; n += 1) {
+      const statuses: number[] = [];
+      for (let n = 0; n < 20; n += 1) {
         const response = await chat.voiceTurn(
           new Request("http://localhost/api/voice-turn", {
             method: "POST",
@@ -646,14 +648,15 @@ describe("limitConversations", () => {
             body: new URLSearchParams({ reader: said, model: said }),
           }),
         );
-        expect(response.status).toBe(204);
+        statuses.push(response.status);
       }
+      expect(statuses).toContain(204);
+      expect(statuses.at(-1)).toBe(413);
       const file = join(directory, READER, `${opened.id}.json`);
-      expect((await stat(file)).size).toBeLessThanOrEqual(
-        MAX_CONVERSATION_BYTES,
-      );
+      expect((await stat(file)).size).toBeLessThanOrEqual(200_000);
       const kept = (await chat.store.load(READER, opened.id))!.messages;
-      expect(kept.length).toBeLessThan(120);
+      // Refused, not trimmed: the first turn is still there.
+      expect(kept.length).toBe(2 * statuses.filter((s) => s === 204).length);
       expect(kept[0]!.role).toBe("user");
       expect(kept.at(-1)!.role).toBe("assistant");
       expect(calls).toBe(0);

@@ -16,6 +16,8 @@ export interface Call {
   capture?: AudioContext;
   /** Calls that wait for the reader's answer, by id. */
   waiting: Map<string, (decision: string) => void>;
+  /** Calls the provider took back before they waited for the reader: they are denied when they would. */
+  cancelled: Set<string>;
   wire: Wire;
   /** What the status line says when nothing more urgent is going on. */
   base: string;
@@ -93,6 +95,8 @@ export interface WireHooks {
   connected(): void;
   /** Run a tool call, and give back what the model is told. */
   answerTool(tool: ToolRequest): Promise<string>;
+  /** The provider took these calls back: any that waits for the reader is denied. */
+  cancelTools(ids: string[]): void;
   mark(patch: StatusPatch): void;
   /** The reader cut in: stop the model's voice at once. */
   quiet(): void;

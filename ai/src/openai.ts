@@ -185,8 +185,19 @@ export function openAiCompatibleModel(options: OpenAiCompatibleOptions): Model {
   const send = options.fetch ?? fetch;
   const endpoint = `${options.baseUrl.replace(/\/+$/, "")}/chat/completions`;
 
-  return async function* ({ system, messages, tools = [], signal, readFile }) {
-    const attachments = await readAttachments(messages, readFile);
+  return async function* ({
+    system,
+    messages,
+    tools = [],
+    signal,
+    readFile,
+    maxAttachedBytes,
+  }) {
+    const attachments = await readAttachments(
+      messages,
+      readFile,
+      maxAttachedBytes,
+    );
     const response = await send(endpoint, {
       method: "POST",
       signal,

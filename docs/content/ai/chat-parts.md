@@ -194,7 +194,7 @@ Three things in it matter and are easy to lose:
 
 - **The `data-chat` element holds every part.** It is how the parts find each other: see [The contract between parts](#the-contract-between-parts).
 - **The message box comes before the thread in the source.** It is sent before the reply starts streaming, so the reader can use it at once, and CSS `order` shows it below the thread. Keep that order.
-- **`chat-enhance` comes before the thread.** Remove it and every form is a page load, and everything still works.
+- **`chat-enhance` comes before the thread.** Where a component script runs where it sits (the dev server, or `minify.html: false`), the runtime must be listening before a reply that is still arriving shows a form, or that form is sent as a page load. Remove `chat-enhance` and every form is a page load and every message is still answered, but the frames of [open-ended pages](/ai/catalog#open-ended-pages) are no longer watched: see [Client Runtime](/ai/client-runtime#without-it).
 
 The frame's styles are in the same file: a grid with a 16rem column for the sidebar, one column and two rows at 720px and under, a flex column for `main`, and a `column-reverse` scroller that stays pinned to the newest text with no script. Copy the `<style>` block with the markup, as a component of your own or into your page's stylesheet, and keep its class names on the elements above.
 
@@ -289,7 +289,7 @@ The parts know nothing about each other's markup. They share a few attributes an
 
 ### The root
 
-One element marked `data-chat` holds the thread and the message box, and usually the sidebar. Every script finds the other parts from its nearest `data-chat` element, so two chats on one page stay apart. `chat-app`'s root is that element. A page with no `data-chat` element still works: the parts then find each other by their test ids, across the whole page, and the client runtime takes the forms inside `<main>`.
+One element marked `data-chat` holds the thread and the message box, and usually the sidebar. Every script finds the other parts from its nearest `data-chat` element, so two chats on one page stay apart. `chat-app`'s root is that element. A page with no `data-chat` element still works: the parts then find each other by `data-chat-part`, then by their test ids, across the whole page, and the client runtime takes the forms inside `<main>`.
 
 ### Named parts
 
@@ -305,7 +305,7 @@ A script looks a part up by its `data-chat-part` value, and `chat-thread` styles
 | `welcome`        | `chat-welcome`'s root.                                                | `chat-welcome`'s own style hides it once the element marked `thread` holds a reader's turn. |
 | `files`          | The list of a message's attachments.                                  | `chat-thread`'s styles.                                                                     |
 | `earlier`        | The link to older messages.                                           | `chat-thread`'s styles.                                                                     |
-| `failed`         | The line that says a reply failed.                                    | `chat-thread`'s styles.                                                                     |
+| `failed`         | The line in an assistant turn that says a reply failed.               | `chat-thread`'s styles.                                                                     |
 | `composer`       | The message form.                                                     | The client runtime empties it after a send; `voice-call` takes it during a call.            |
 | `input`          | The message box inside it.                                            | `chat-attach` (paste), `chat-voice` (dictation), `voice-call`.                              |
 | `send`           | The Send button.                                                      | Nothing in the package reads it; it is there for your own scripts and styles.               |
@@ -332,14 +332,14 @@ Lines of the same kind stack in source order. The marked element must be a child
 
 ### State
 
-| Attribute                            | Where it is written                                            | Meaning                                                                    |
-| :----------------------------------- | :------------------------------------------------------------- | :------------------------------------------------------------------------- |
-| `data-genui="idle"` or `"streaming"` | By `chat-enhance`, on the `data-chat` element and on `<html>`. | Whether this chat's reply is arriving. `chat-composer` shows Stop from it. |
-| `data-pending`                       | By `chat-enhance`, on a form.                                  | Its request is on its way.                                                 |
-| `data-genui-call="on"`               | By `voice-call`, on the `data-chat` element and on `<html>`.   | A voice call is on. `chat-voice` steps aside.                              |
-| `data-live`                          | On the turn being written.                                     | `chat-thread` draws its caret until the `done` marker.                     |
-| `aria-busy="true"`                   | By `chat-enhance`, on the placeholder turn.                    | The message was sent and no part of the answer has arrived.                |
-| `data-dragging`                      | By `chat-attach`, on the form.                                 | Files are being dragged over it.                                           |
+| Attribute                            | Where it is written                                            | Meaning                                                                                                        |
+| :----------------------------------- | :------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------- |
+| `data-genui="idle"` or `"streaming"` | By `chat-enhance`, on the `data-chat` element and on `<html>`. | Whether this chat's reply is arriving; on `<html>`, whether any chat's is. `chat-composer` shows Stop from it. |
+| `data-pending`                       | By `chat-enhance`, on a form.                                  | Its request is on its way.                                                                                     |
+| `data-genui-call="on"`               | By `voice-call`, on the `data-chat` element and on `<html>`.   | A voice call is on. `chat-voice` steps aside.                                                                  |
+| `data-live`                          | On the turn being written.                                     | `chat-thread` draws its caret until the `done` marker.                                                         |
+| `aria-busy="true"`                   | By `chat-enhance`, on the placeholder turn.                    | The message was sent and no part of the answer has arrived.                                                    |
+| `data-dragging`                      | By `chat-attach`, on the form.                                 | Files are being dragged over it.                                                                               |
 
 Style on the `data-chat` element's copy, so two chats on a page do not share a state. The copy on `<html>` is for a page with no `data-chat` element.
 

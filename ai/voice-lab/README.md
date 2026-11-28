@@ -34,7 +34,8 @@ Every lab spec reports its numbers with the run (`--reporter=list` or the HTML r
 | Nothing held             | Live microphone tracks, open audio contexts and open sockets after a call ends, however it ended.                                                                       | 0, 0 and 0                                                               |
 | Nothing sent while muted | The reader mutes, and a known signal is said into the microphone. The pieces the provider received are counted before and after, and what it has is measured for sound. | 10 to 16 pieces of silence after the press, then none; level under 0.002 |
 | Word error rate (live)   | The provider's own transcript of a spoken sentence against the sentence.                                                                                                | At most 34%                                                              |
-| Answer starts (live)     | From the end of the reader's sentence to the model's first sound.                                                                                                       | Under 10 s                                                               |
+| Barge-in stop (live)     | As the barge-in stop above, in a real call, where the provider's time to notice speech is added.                                                                        | Under 3 s                                                                |
+| Answer starts (live)     | From the end of the reader's spoken question to the model's first sound.                                                                                                | Under 10 s                                                               |
 
 On a developer laptop the stand-in lanes measure a barge-in stop of 50 to 100 ms and a hang-up stop under 30 ms. Those are the page's own share: the provider's time to notice speech is added in a real call, which the live lane measures.
 
@@ -70,6 +71,8 @@ The same script records everything the page sends to an audio output, with an au
 | `lab:garbage`        | Sends a frame that is not JSON and audio that is not base64, then speaks                                                 |
 | `lab:paused`         | Hears a reader who pauses mid-question: two utterances, and a reply to the first that is cut off before it says anything |
 | `lab:paused yep`     | The same, and the reply to the first had begun ("Yep,") but none of it had been heard                                    |
+| `lab:hearing`        | Hears a reader who starts to speak and does not stop (Azure)                                                             |
+| `lab:latewords`      | Hears a reader, answers, and writes down their words only after the answer is over (Azure)                               |
 
 ### The browser's real capture
 
@@ -99,6 +102,17 @@ AZURE_VOICE_LIVE_ENDPOINT=https://<resource>.services.ai.azure.com yarn workspac
 `live/voice-live.spec.ts` holds three short calls with each provider that is set: a spoken question, a long answer the reader cuts in on, and a typed request that makes the model show components. It checks the provider's transcript by word error rate, the wait before the answer, and the barge-in stop, and saves each call as a cassette in `e2e/cassettes/live/`.
 
 The speech is real. `speech.ts` looks for your own recording of each sentence first, and on macOS makes it with the `say` command when there is none. `yarn workspace @bascik/ai voice:sentences` lists the sentences and the file names. Synthesized speech is cleaner than a person's and easier to recognize, so recordings of a real voice, in a real room, are the better test. Recordings in `voice-lab/speech/` are ignored by git unless you remove the `.gitignore` there.
+
+Nothing tests the lane itself: the recorder (`record.ts`), its `POST /__lab/save` and the cassette names run only in a live run. To try a change to them without spending credits, point each recorder at a stand-in with `VOICE_LIVE_UPSTREAM_<provider>` (the provider's name in capitals, dashes as underscores) give the lane a key that is not one, and send the demo's ticket request to the stand-in too (`GEMINI_LIVE_HTTP`):
+
+```sh
+node e2e/fake-live-server.ts 4480 &
+GEMINI_API_KEY=not-a-key GEMINI_LIVE_HTTP=http://127.0.0.1:4480 \
+  VOICE_LIVE_UPSTREAM_GEMINI_LIVE=ws://127.0.0.1:4480 \
+  yarn workspace @bascik/ai e2e:live
+```
+
+A stand-in does not understand speech, so the checks on the transcript and the answer fail there. What such a run shows is that the recorders start, relay a call and are reached by the demo.
 
 ## Adding a test
 

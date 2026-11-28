@@ -45,6 +45,9 @@ export const sender =
     }
   };
 
+/** What the status line says when Gemini Live is about to end the call. */
+export const GOING_AWAY = "The voice service will end the call soon.";
+
 /**
  * Gemini Live. The browser sends the setup the ticket carries, and the
  * reader's speech is told by the microphone's level (`byMeter`).
@@ -75,6 +78,8 @@ export function geminiLive(
   let tooled = false;
   /** Tool calls that have not been answered yet. */
   let answering = 0;
+  /** Calls the provider took back: they get no answer. */
+  const cancelled = new Set<unknown>();
   return {
     byMeter: true,
     begin: () => send(setup),
@@ -99,7 +104,9 @@ export function geminiLive(
         const functionResponses: GeminiFunctionResponse[] = [];
         try {
           for (const tool of message.toolCall.functionCalls ?? []) {
+            if (cancelled.delete(tool.id)) continue;
             const result = await hooks.answerTool(tool);
+            if (cancelled.delete(tool.id)) continue;
             functionResponses.push({
               id: tool.id,
               name: tool.name,
@@ -109,9 +116,28 @@ export function geminiLive(
         } finally {
           answering--;
         }
+        // Every call was taken back: the model is not waiting for an answer.
+        if (!functionResponses.length) return;
         send(geminiToolResponse(functionResponses));
         // The model goes on with what the tools said.
         hooks.mark({ thinking: true });
+        return;
+      }
+      if (message.toolCallCancellation) {
+        // The reader cut in on these calls: one waiting for the reader is
+        // denied, and none of them is answered.
+        const ids: unknown[] = Array.isArray(message.toolCallCancellation.ids)
+          ? message.toolCallCancellation.ids
+          : [];
+        for (const id of ids) cancelled.add(id);
+        hooks.cancelTools(
+          ids.filter((id): id is string => typeof id === "string"),
+        );
+        return;
+      }
+      if (message.goAway) {
+        // The provider will close the connection soon.
+        hooks.mark({ base: GOING_AWAY });
         return;
       }
       if (message.voiceActivity?.type === "ACTIVITY_START") hooks.active();

@@ -11,22 +11,22 @@
  * the root, so a project can react without editing its copy of a part.
  */
 
-/** The parts a script may look up. */
+/**
+ * The parts a script looks up. Other `data-chat-part` values (`welcome`,
+ * `send`, `failed`, `files`, `earlier`, `found`) are read only by styles.
+ */
 export type ChatPart =
   | "thread"
   | "turn"
   | "writing"
   | "done"
   | "ready"
-  | "welcome"
   | "composer"
   | "input"
   | "notice"
-  | "send"
   | "stop"
   | "sidebar"
-  | "view"
-  | "failed";
+  | "view";
 
 /** What is announced from the root, in the order it happens. */
 export type ChatEvent =
@@ -51,15 +51,12 @@ const BEFORE: Readonly<Record<ChatPart, string>> = {
   writing: byTestId("turn-writing"),
   done: byTestId("turn-done"),
   ready: "#thread-ready",
-  welcome: byTestId("chat-welcome"),
   composer: byTestId("chat-composer"),
   input: byTestId("chat-composer-input"),
   notice: byTestId("chat-composer-notice"),
-  send: byTestId("chat-composer-send"),
   stop: byTestId("chat-composer-stop"),
   sidebar: byTestId("chat-sidebar"),
   view: byTestId("voice-view"),
-  failed: byTestId("turn-failed"),
 };
 
 /** The selector for a part as it is marked now. */

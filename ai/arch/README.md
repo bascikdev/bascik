@@ -19,12 +19,21 @@ yarn workspace @bascik/ai map         # the map at http://localhost:8080
 ```
 
 ```bash
-yarn workspace @bascik/ai map:voice   # speak the tours (Apple silicon, uv and ffmpeg); audio goes to .fraktul/, not git
+yarn workspace @bascik/ai map:voice   # speak the tours again after their narration changes (Apple silicon, uv, ffmpeg)
 ```
 
 ```bash
 yarn workspace @bascik/ai map:build   # a static folder, arch/fraktul-dist/
 ```
+
+## The spoken tours
+
+The narration is spoken on your own machine, never in the browser: `map:voice` runs Kokoro (the
+`mlx-community/Kokoro-82M-bf16` model, voice `bf_emma`) through mlx-audio, and writes one MP3 a step to
+`.fraktul/voice/<tour>/<step>.mp3`, with `voice.json` holding each step's length, captions and the times of its
+highlight cues. Those are committed, so the map plays its tours for anyone who opens it, with nothing to install.
+The per-sentence recordings in `.fraktul/voice/cache/` are what makes a second run fast: only changed sentences are
+spoken again. They stay out of git.
 
 ## When the code changes
 
@@ -34,4 +43,4 @@ The map is only worth having while it is right, so it changes in the same pull r
 - A new file: `map:check` lists it as not in the model. Add it to the block it belongs to, or make a block for it.
 - How two parts talk changed: redraw the arrow in the diagram that shows them.
 - A tour step's box is gone, or its narration no longer says what the code does: rewrite the step, then run
-  `map:voice` again (only changed sentences are spoken again).
+  `map:voice` again and commit the audio it changed.
