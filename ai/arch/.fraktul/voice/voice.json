@@ -1,0 +1,4732 @@
+{
+ "tours": {
+  "start_here": {
+   "voice": "bf_emma",
+   "model": "mlx-community/Kokoro-82M-bf16",
+   "rendered": "2026-11-28T21:10:01.464Z",
+   "steps": {
+    "start-the-reader-presses-send": {
+     "file": "voice/start_here/start-the-reader-presses-send.mp3",
+     "duration": 32.7,
+     "cues": [
+      {
+       "t": 10.22,
+       "focus": [
+        "developer"
+       ]
+      },
+      {
+       "t": 13.77,
+       "focus": [
+        "reader",
+        "chat_ui"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 9.72,
+       "text": "This package lets a website add a chat with an AI model, and the model answers with real pieces of a page, like cards, forms and charts, not only text."
+      },
+      {
+       "t": 10.22,
+       "end": 13.27,
+       "text": "A developer builds the site from its parts."
+      },
+      {
+       "t": 13.77,
+       "end": 16.25,
+       "text": "Let us follow one message."
+      },
+      {
+       "t": 16.57,
+       "end": 20.22,
+       "text": "The reader types into the message box and presses Send."
+      },
+      {
+       "t": 20.54,
+       "end": 26.02,
+       "text": "The message box is an ordinary web form, so this works with no JavaScript at all."
+      },
+      {
+       "t": 26.34,
+       "end": 32.38,
+       "text": "When the chat's optional script is on, it sends the same form in the background, and nothing reloads."
+      }
+     ]
+    },
+    "the-server-kit-stores-the": {
+     "file": "voice/start_here/the-server-kit-stores-the.mp3",
+     "duration": 30.1,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "chat_ui",
+        "server_kit"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.3,
+       "text": "The form arrives at the server kit, the server half of the chat."
+      },
+      {
+       "t": 4.62,
+       "end": 13.27,
+       "text": "The send route checks that the form came from this site, stores the message in the reader's open conversation, and sends the browser back to the page."
+      },
+      {
+       "t": 13.59,
+       "end": 16.36,
+       "text": "It does not ask the model anything."
+      },
+      {
+       "t": 16.68,
+       "end": 23.43,
+       "text": "The page load that follows sees a message with no answer yet, claims the conversation, and starts the reply."
+      },
+      {
+       "t": 23.75,
+       "end": 29.78,
+       "text": "That is why a reload, or a second tab, joins the same reply instead of starting another."
+      }
+     ]
+    },
+    "one-reply-per-conversation": {
+     "file": "voice/start_here/one-reply-per-conversation.mp3",
+     "duration": 29.51,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "srv_live_turns"
+       ]
+      },
+      {
+       "t": 19.81,
+       "focus": [
+        "srv_conversations"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.85,
+       "text": "A reply belongs to the conversation, not to the page that asked for it."
+      },
+      {
+       "t": 5.17,
+       "end": 13.74,
+       "text": "The first page to find a message waiting claims the conversation, with a short lease in a store every server shares, and writes the reply."
+      },
+      {
+       "t": 14.06,
+       "end": 19.31,
+       "text": "Any other page, on this server or another, reads that same reply from its start."
+      },
+      {
+       "t": 19.81,
+       "end": 29.19,
+       "text": "When the reply is done, it is stored once, in turn with every other write this server makes to the conversation, so nothing the reader sent meanwhile is lost."
+      }
+     ]
+    },
+    "the-model-is-asked-and": {
+     "file": "voice/start_here/the-model-is-asked-and.mp3",
+     "duration": 37.8,
+     "cues": [
+      {
+       "t": 4.22,
+       "focus": [
+        "mdl_prompt"
+       ]
+      },
+      {
+       "t": 12.02,
+       "focus": [
+        "mdl_tools"
+       ]
+      },
+      {
+       "t": 17.25,
+       "focus": [
+        "mdl_turn"
+       ]
+      },
+      {
+       "t": 29,
+       "focus": [
+        "mdl_providers"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.73,
+       "text": "Writing the reply is the job of models and tools."
+      },
+      {
+       "t": 4.22,
+       "end": 11.52,
+       "text": "The model first reads the system prompt: the app's instructions, how to write components, and what is known about the reader."
+      },
+      {
+       "t": 12.02,
+       "end": 16.75,
+       "text": "It is offered tools, actions it may ask for, like searching a catalog."
+      },
+      {
+       "t": 17.25,
+       "end": 28.5,
+       "text": "The tool loop asks the model for one round, checks every tool call it makes, runs the safe ones, and asks again, until the model is done, or a tool needs the reader to say yes first."
+      },
+      {
+       "t": 29,
+       "end": 37.48,
+       "text": "The same loop works with Claude, with OpenAI, and with a local model, because each company's way of talking is hidden behind a small adapter."
+      }
+     ]
+    },
+    "text-with-tags-becomes-safe": {
+     "file": "voice/start_here/text-with-tags-becomes-safe.mp3",
+     "duration": 32.27,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "models_tools"
+       ]
+      },
+      {
+       "t": 9.68,
+       "focus": [
+        "gui_renderer"
+       ]
+      },
+      {
+       "t": 12.9,
+       "focus": [
+        "gui_catalog"
+       ]
+      },
+      {
+       "t": 25.59,
+       "focus": [
+        "chat_ui"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 9.18,
+       "text": "What the model writes is plain text with a few component tags mixed in, and it arrives in slices that can end anywhere, even halfway through a tag."
+      },
+      {
+       "t": 9.68,
+       "end": 12.4,
+       "text": "The renderer is the trust boundary."
+      },
+      {
+       "t": 12.9,
+       "end": 21.52,
+       "text": "A tag survives only when the catalog, a folder of ordinary component files, knows its name, and only with the props it declares."
+      },
+      {
+       "t": 21.84,
+       "end": 25.09,
+       "text": "Anything else is shown as harmless text."
+      },
+      {
+       "t": 25.59,
+       "end": 31.95,
+       "text": "What comes out is always finished HTML, so each piece can go to the page the moment it exists."
+      }
+     ]
+    },
+    "back-in-the-chat": {
+     "file": "voice/start_here/back-in-the-chat.mp3",
+     "duration": 36.77,
+     "cues": [
+      {
+       "t": 2.45,
+       "focus": [
+        "ui_thread"
+       ]
+      },
+      {
+       "t": 13,
+       "focus": [
+        "ui_runtime"
+       ]
+      },
+      {
+       "t": 21,
+       "focus": [
+        "ui_data_parts"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 1.95,
+       "text": "Back in the browser."
+      },
+      {
+       "t": 2.45,
+       "end": 12.5,
+       "text": "The reply streams into the thread, the column of turns, and small empty markers tell its styles when the reply starts and ends, so the blinking caret needs no script."
+      },
+      {
+       "t": 13,
+       "end": 20.5,
+       "text": "With the optional script on, the new thread is swapped into the open page; without it, the browser simply loads the same page."
+      },
+      {
+       "t": 21,
+       "end": 29.73,
+       "text": "On a reload, the data parts read the stored conversation on the server and draw it the same way, so a reply looks the same live and afterwards."
+      },
+      {
+       "t": 30.05,
+       "end": 36.45,
+       "text": "If the reply holds a form, pressing it sends the reader's next message, and the loop goes round again."
+      }
+     ]
+    },
+    "a-voice-call-starts": {
+     "file": "voice/start_here/a-voice-call-starts.mp3",
+     "duration": 29.91,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "reader",
+        "vox_call_ui"
+       ]
+      },
+      {
+       "t": 9.92,
+       "focus": [
+        "vox_session"
+       ]
+      },
+      {
+       "t": 16.42,
+       "focus": [
+        "vox_gemini"
+       ]
+      },
+      {
+       "t": 23.12,
+       "focus": [
+        "vox_azure"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.4,
+       "text": "The reader can also talk."
+      },
+      {
+       "t": 2.72,
+       "end": 9.42,
+       "text": "The call button in the message box starts a call with a speech model, which hears audio and answers with audio."
+      },
+      {
+       "t": 9.92,
+       "end": 15.92,
+       "text": "The server hands the browser a ticket that is good for one call and never holds the secret key."
+      },
+      {
+       "t": 16.42,
+       "end": 22.62,
+       "text": "For Gemini Live, the ticket is a token from Google, and the browser's audio goes straight to Google."
+      },
+      {
+       "t": 23.12,
+       "end": 29.59,
+       "text": "Azure has no such token, so the audio goes through a small relay that runs inside our own server."
+      }
+     ]
+    },
+    "the-server-still-decides": {
+     "file": "voice/start_here/the-server-still-decides.mp3",
+     "duration": 27.98,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "vox_tools"
+       ]
+      },
+      {
+       "t": 18.19,
+       "focus": [
+        "vox_turns"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 5.3,
+       "text": "When the speech model wants to do something, the browser only passes the request on."
+      },
+      {
+       "t": 5.62,
+       "end": 13.54,
+       "text": "The server checks the call, runs it once, and holds one that needs the reader's approval, exactly as it would for a typed reply."
+      },
+      {
+       "t": 13.87,
+       "end": 17.69,
+       "text": "Anything the model shows is drawn by the same renderer."
+      },
+      {
+       "t": 18.19,
+       "end": 27.66,
+       "text": "At the end of each turn, the browser sends what was said, and the server stores it in the conversation as ordinary messages, so a reload shows the whole call."
+      }
+     ]
+    },
+    "how-it-is-proved-and": {
+     "file": "voice/start_here/how-it-is-proved-and.mp3",
+     "duration": 44.1,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "quality"
+       ]
+      },
+      {
+       "t": 28.91,
+       "focus": [
+        "chat_ui",
+        "server_kit"
+       ]
+      },
+      {
+       "t": 34.34,
+       "focus": [
+        "models_tools",
+        "generative_ui"
+       ]
+      },
+      {
+       "t": 38.01,
+       "focus": [
+        "voice"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.77,
+       "text": "All of this is tested in rings."
+      },
+      {
+       "t": 3.09,
+       "end": 6.37,
+       "text": "Fast unit tests check single functions."
+      },
+      {
+       "t": 6.69,
+       "end": 19.12,
+       "text": "Browser tests drive a real Chromium against the demo site, every page once with JavaScript off and once with it on, using stand-in servers for the model and the voice providers, so no key is needed."
+      },
+      {
+       "t": 19.44,
+       "end": 28.41,
+       "text": "A voice lab tests a call as sound, and a live lane, run by hand with real keys, records real calls as cassettes the free tests replay."
+      },
+      {
+       "t": 28.91,
+       "end": 33.84,
+       "text": "From here, each area has its own tour: the chat parts, the server kit,"
+      },
+      {
+       "t": 34.34,
+       "end": 37.51,
+       "text": "the models and tools, generative UI,"
+      },
+      {
+       "t": 38.01,
+       "end": 40.11,
+       "text": "voice, and the tests."
+      },
+      {
+       "t": 40.43,
+       "end": 43.78,
+       "text": "Pick the one closest to what you are about to change."
+      }
+     ]
+    }
+   }
+  },
+  "ui_tour_parts": {
+   "voice": "bf_emma",
+   "model": "mlx-community/Kokoro-82M-bf16",
+   "rendered": "2026-11-28T21:10:09.722Z",
+   "steps": {
+    "one-tag-is-the-whole": {
+     "file": "voice/ui_tour_parts/one-tag-is-the-whole.mp3",
+     "duration": 21.29,
+     "cues": [
+      {
+       "t": 3.8,
+       "focus": [
+        "reader"
+       ]
+      },
+      {
+       "t": 6.67,
+       "focus": [
+        "ui_app_frame"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.3,
+       "text": "This is the chat a reader sees in the browser."
+      },
+      {
+       "t": 3.8,
+       "end": 6.17,
+       "text": "A reader opens a page,"
+      },
+      {
+       "t": 6.67,
+       "end": 10.03,
+       "text": "and that page can be a single tag, the chat app."
+      },
+      {
+       "t": 10.35,
+       "end": 13.25,
+       "text": "The chat app has no logic of its own."
+      },
+      {
+       "t": 13.57,
+       "end": 20.97,
+       "text": "It is only the other parts, placed with their defaults, so everything that follows is something you can see, copy, and change."
+      }
+     ]
+    },
+    "three-layout-parts": {
+     "file": "voice/ui_tour_parts/three-layout-parts.mp3",
+     "duration": 25.16,
+     "cues": [
+      {
+       "t": 3.42,
+       "focus": [
+        "ui_thread"
+       ]
+      },
+      {
+       "t": 7.8,
+       "focus": [
+        "ui_message_box"
+       ]
+      },
+      {
+       "t": 14.12,
+       "focus": [
+        "ui_sidebar"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.92,
+       "text": "The chat app holds three layout parts."
+      },
+      {
+       "t": 3.42,
+       "end": 7.3,
+       "text": "The thread is the column of turns, one turn per message."
+      },
+      {
+       "t": 7.8,
+       "end": 13.62,
+       "text": "The composer is the message box: a plain web form with a text box and a Send button."
+      },
+      {
+       "t": 14.12,
+       "end": 18.68,
+       "text": "And the sidebar holds new chat, search, and the list of conversations."
+      },
+      {
+       "t": 19,
+       "end": 21.85,
+       "text": "None of these three reads any data."
+      },
+      {
+       "t": 22.17,
+       "end": 24.84,
+       "text": "They are shapes waiting to be filled."
+      }
+     ]
+    },
+    "data-parts-fill-them": {
+     "file": "voice/ui_tour_parts/data-parts-fill-them.mp3",
+     "duration": 31.14,
+     "cues": [
+      {
+       "t": 3.35,
+       "focus": [
+        "module"
+       ]
+      },
+      {
+       "t": 9.5,
+       "focus": [
+        "d_turns",
+        "d_conv"
+       ]
+      },
+      {
+       "t": 19.75,
+       "focus": [
+        "d_find",
+        "d_models",
+        "d_mem"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.85,
+       "text": "The filling comes from the data parts."
+      },
+      {
+       "t": 3.35,
+       "end": 9,
+       "text": "A project writes one small module that hands over its chat and, if it likes, its own words."
+      },
+      {
+       "t": 9.5,
+       "end": 19.25,
+       "text": "Each data part reads that module on every request and prints a layout part, filled in: the turns of this conversation, or the reader's list of conversations."
+      },
+      {
+       "t": 19.75,
+       "end": 23.8,
+       "text": "Search, the model picker and the memory list work the same way."
+      },
+      {
+       "t": 24.12,
+       "end": 30.82,
+       "text": "A data part takes no settings on its tag, because a script that runs at request time cannot receive them."
+      }
+     ]
+    },
+    "finding-each-other-without-a": {
+     "file": "voice/ui_tour_parts/finding-each-other-without-a.mp3",
+     "duration": 33.21,
+     "cues": [
+      {
+       "t": 4.15,
+       "focus": [
+        "from",
+        "root"
+       ]
+      },
+      {
+       "t": 11.07,
+       "focus": [
+        "marked"
+       ]
+      },
+      {
+       "t": 18.67,
+       "focus": [
+        "hook",
+        "outside"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.65,
+       "text": "So how does a script in one part find another part?"
+      },
+      {
+       "t": 4.15,
+       "end": 10.57,
+       "text": "It starts from its own element and walks up to the nearest root, which is any element marked as a chat."
+      },
+      {
+       "t": 11.07,
+       "end": 18.17,
+       "text": "Inside that root, it looks for the part by name, using a shared attribute such as thread, composer or stop."
+      },
+      {
+       "t": 18.67,
+       "end": 26.42,
+       "text": "If that fails it tries the older test hook, and then a part that belongs to no chat at all, like a sidebar placed beside it."
+      },
+      {
+       "t": 26.74,
+       "end": 32.89,
+       "text": "Because the search starts from the nearest root, two chats on one page do not see each other's parts."
+      }
+     ]
+    },
+    "state-and-events": {
+     "file": "voice/ui_tour_parts/state-and-events.mp3",
+     "duration": 23.72,
+     "cues": [
+      {
+       "t": 3.55,
+       "focus": [
+        "state"
+       ]
+      },
+      {
+       "t": 12.23,
+       "focus": [
+        "events"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.05,
+       "text": "Parts also need to know what is happening."
+      },
+      {
+       "t": 3.55,
+       "end": 11.73,
+       "text": "The runtime writes the chat's state on the root, idle or streaming, and the message box shows Stop from that alone, with no script of its own."
+      },
+      {
+       "t": 12.23,
+       "end": 18.68,
+       "text": "And four events bubble up from the root: a send, the start of a reply, a stop, and the end of a reply."
+      },
+      {
+       "t": 19,
+       "end": 23.4,
+       "text": "A project listens for those instead of editing its copy of a part."
+      }
+     ]
+    },
+    "replace-a-whole-part": {
+     "file": "voice/ui_tour_parts/replace-a-whole-part.mp3",
+     "duration": 27.04,
+     "cues": [
+      {
+       "t": 5.25,
+       "focus": [
+        "slot_sidebar",
+        "slot_composer"
+       ]
+      },
+      {
+       "t": 10.43,
+       "focus": [
+        "replace"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.75,
+       "text": "When a project wants something different, the first move keeps the one tag."
+      },
+      {
+       "t": 5.25,
+       "end": 9.93,
+       "text": "The chat app has a slot for the sidebar and a slot for the message box."
+      },
+      {
+       "t": 10.43,
+       "end": 18.18,
+       "text": "Filling a slot replaces that whole part, so to add voice buttons you write the whole message box again, with voice inside it."
+      },
+      {
+       "t": 18.5,
+       "end": 26.72,
+       "text": "There is no way to add one button to a part from outside, because the build tool does not pass a slot through to a part nested inside another."
+      }
+     ]
+    },
+    "outgrow-the-one-tag": {
+     "file": "voice/ui_tour_parts/outgrow-the-one-tag.mp3",
+     "duration": 26.41,
+     "cues": [
+      {
+       "t": 3.2,
+       "focus": [
+        "copy"
+       ]
+      },
+      {
+       "t": 10.14,
+       "focus": [
+        "slot_composer"
+       ]
+      },
+      {
+       "t": 19.14,
+       "focus": [
+        "runtime_spot"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.7,
+       "text": "When the layout itself must change,"
+      },
+      {
+       "t": 3.2,
+       "end": 6.72,
+       "text": "you copy the chat app's template into your page."
+      },
+      {
+       "t": 7.04,
+       "end": 9.64,
+       "text": "Two details are easy to lose."
+      },
+      {
+       "t": 10.14,
+       "end": 18.64,
+       "text": "The message box comes first in the source, so the reader can use it while the reply is still streaming, and a style rule moves it below the thread."
+      },
+      {
+       "t": 19.14,
+       "end": 26.09,
+       "text": "And the client runtime sits before the thread, so the browser starts it before a long reply has finished arriving."
+      }
+     ]
+    },
+    "back-to-the-whole": {
+     "file": "voice/ui_tour_parts/back-to-the-whole.mp3",
+     "duration": 24.02,
+     "cues": [
+      {
+       "t": 3.33,
+       "focus": [
+        "ui_message_box",
+        "ui_runtime"
+       ]
+      },
+      {
+       "t": 9.85,
+       "focus": [
+        "server_kit"
+       ]
+      },
+      {
+       "t": 16.65,
+       "focus": [
+        "ui_thread"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.83,
+       "text": "Back at the top, the picture is complete."
+      },
+      {
+       "t": 3.33,
+       "end": 9.35,
+       "text": "The message box posts a form, and the runtime, if it is there, sends it without a page load."
+      },
+      {
+       "t": 9.85,
+       "end": 16.15,
+       "text": "The server kit stores the message and answers with the conversation's page, streamed as the model writes."
+      },
+      {
+       "t": 16.65,
+       "end": 19.75,
+       "text": "And the new thread takes the old one's place."
+      },
+      {
+       "t": 20.07,
+       "end": 23.7,
+       "text": "The next tour follows one message along that path."
+      }
+     ]
+    }
+   }
+  },
+  "ui_tour_send": {
+   "voice": "bf_emma",
+   "model": "mlx-community/Kokoro-82M-bf16",
+   "rendered": "2026-11-28T21:10:18.197Z",
+   "steps": {
+    "the-reader-presses-send": {
+     "file": "voice/ui_tour_send/the-reader-presses-send.mp3",
+     "duration": 22.31,
+     "cues": [
+      {
+       "t": 2.98,
+       "focus": [
+        "reader",
+        "ui_message_box"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.48,
+       "text": "Let us follow one message."
+      },
+      {
+       "t": 2.98,
+       "end": 7.68,
+       "text": "The reader types into the message box and presses Send, or the Enter key."
+      },
+      {
+       "t": 8,
+       "end": 13.67,
+       "text": "The box takes up to four thousand characters, the most the server keeps of one message."
+      },
+      {
+       "t": 13.99,
+       "end": 21.99,
+       "text": "It is an ordinary web form, so before any script is involved, Send is simply the browser posting that form to the send route."
+      }
+     ]
+    },
+    "with-no-script-a-page": {
+     "file": "voice/ui_tour_send/with-no-script-a-page.mp3",
+     "duration": 17.55,
+     "cues": [
+      {
+       "t": 3.3,
+       "focus": [
+        "post",
+        "store"
+       ]
+      },
+      {
+       "t": 7.55,
+       "focus": [
+        "redirect"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.8,
+       "text": "Start with no JavaScript at all."
+      },
+      {
+       "t": 3.3,
+       "end": 7.05,
+       "text": "The form arrives at the server, which stores the message."
+      },
+      {
+       "t": 7.55,
+       "end": 17.23,
+       "text": "Then the server redirects the browser to the conversation's own page, so the address always names the conversation, and reloading never sends the message twice."
+      }
+     ]
+    },
+    "the-page-streams-as-the": {
+     "file": "voice/ui_tour_send/the-page-streams-as-the.mp3",
+     "duration": 27.52,
+     "cues": [
+      {
+       "t": 2.75,
+       "focus": [
+        "stream"
+       ]
+      },
+      {
+       "t": 7.47,
+       "focus": [
+        "ready"
+       ]
+      },
+      {
+       "t": 17.12,
+       "focus": [
+        "live"
+       ]
+      },
+      {
+       "t": 21.77,
+       "focus": [
+        "pin"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.25,
+       "text": "That page is streamed."
+      },
+      {
+       "t": 2.75,
+       "end": 6.97,
+       "text": "Small scripts that run on the server print the stored turns first."
+      },
+      {
+       "t": 7.47,
+       "end": 16.62,
+       "text": "Then comes an empty ready marker, and the page's head tells the browser not to paint until it has seen it, so the reader never sees half a conversation."
+      },
+      {
+       "t": 17.12,
+       "end": 21.27,
+       "text": "After it, the live turn keeps arriving as the model writes."
+      },
+      {
+       "t": 21.77,
+       "end": 27.2,
+       "text": "A scroller that runs bottom to top keeps the newest words in view, with no script."
+      }
+     ]
+    },
+    "with-the-runtime-no-page": {
+     "file": "voice/ui_tour_send/with-the-runtime-no-page.mp3",
+     "duration": 24.57,
+     "cues": [
+      {
+       "t": 4.02,
+       "focus": [
+        "take"
+       ]
+      },
+      {
+       "t": 11.35,
+       "focus": [
+        "echo"
+       ]
+      },
+      {
+       "t": 17.5,
+       "focus": [
+        "fetch"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.52,
+       "text": "Now add the client runtime, the optional script."
+      },
+      {
+       "t": 4.02,
+       "end": 10.85,
+       "text": "It takes every post form inside the chat, unless the form is marked native, as the sidebar's forms are."
+      },
+      {
+       "t": 11.35,
+       "end": 17,
+       "text": "It shows the reader's message at once, with a small pulsing dot for the reply on its way."
+      },
+      {
+       "t": 17.5,
+       "end": 24.25,
+       "text": "Then it sends the same form with fetch, the browser's way of making a request from a script, to the very same route."
+      }
+     ]
+    },
+    "when-the-server-says-no": {
+     "file": "voice/ui_tour_send/when-the-server-says-no.mp3",
+     "duration": 27.29,
+     "cues": [
+      {
+       "t": 2.75,
+       "focus": [
+        "refused"
+       ]
+      },
+      {
+       "t": 20.34,
+       "focus": [
+        "ui_no_script"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.25,
+       "text": "Two things can go wrong."
+      },
+      {
+       "t": 2.75,
+       "end": 13.93,
+       "text": "If the message carried a file the server will not take, the answer is status four twenty two, and the runtime writes the server's reason in the notice line, keeping the reader's words and files."
+      },
+      {
+       "t": 14.25,
+       "end": 19.84,
+       "text": "That is also why a message with files is echoed only once the server accepts it."
+      },
+      {
+       "t": 20.34,
+       "end": 26.97,
+       "text": "Any other failure sends the form again the ordinary way, so the reader still gets the page load from before."
+      }
+     ]
+    },
+    "streaming-into-the-open-page": {
+     "file": "voice/ui_tour_send/streaming-into-the-open-page.mp3",
+     "duration": 25.74,
+     "cues": [
+      {
+       "t": 4.1,
+       "focus": [
+        "mirror"
+       ]
+      },
+      {
+       "t": 17.97,
+       "focus": [
+        "swap"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.6,
+       "text": "The answer is the same streamed page as before."
+      },
+      {
+       "t": 4.1,
+       "end": 10.93,
+       "text": "The runtime feeds it, chunk by chunk, into a hidden document, and copies what has arrived into the open page."
+      },
+      {
+       "t": 11.25,
+       "end": 17.47,
+       "text": "Scripts in the reply are created fresh, once each is complete, so each runs exactly once."
+      },
+      {
+       "t": 17.97,
+       "end": 25.42,
+       "text": "The new thread replaces the old one only after the ready marker arrives, so the swap never shows half the conversation."
+      }
+     ]
+    },
+    "the-caret-and-the-markers": {
+     "file": "voice/ui_tour_send/the-caret-and-the-markers.mp3",
+     "duration": 24.24,
+     "cues": [
+      {
+       "t": 3.75,
+       "focus": [
+        "live"
+       ]
+      },
+      {
+       "t": 7.7,
+       "focus": [
+        "writing"
+       ]
+      },
+      {
+       "t": 14.4,
+       "focus": [
+        "done"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.25,
+       "text": "The thread draws the reply with styles alone."
+      },
+      {
+       "t": 3.75,
+       "end": 7.2,
+       "text": "The live turn is hidden until something is in it."
+      },
+      {
+       "t": 7.7,
+       "end": 13.9,
+       "text": "The first chunk of a reply is an empty writing marker, which shows the turn and its blinking caret."
+      },
+      {
+       "t": 14.4,
+       "end": 18.9,
+       "text": "The last chunk is an empty done marker, which takes the caret away."
+      },
+      {
+       "t": 19.22,
+       "end": 23.92,
+       "text": "The same markers work for the server, for the runtime, and for a voice call."
+      }
+     ]
+    },
+    "stop-and-the-end": {
+     "file": "voice/ui_tour_send/stop-and-the-end.mp3",
+     "duration": 36.41,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "stop"
+       ]
+      },
+      {
+       "t": 16.2,
+       "focus": [
+        "finish"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 6.35,
+       "text": "While the reply streams, Stop takes Send's place, and Enter sends nothing, leaving the words in the box."
+      },
+      {
+       "t": 6.67,
+       "end": 15.7,
+       "text": "Pressing Stop asks the server to end the reply, so what was written is stored, and if the server cannot be asked, closing the connection ends it too."
+      },
+      {
+       "t": 16.2,
+       "end": 26.5,
+       "text": "At the end the runtime swaps in the answer's sidebar, keeping open whatever the reader had open, and announces the end exactly once for every send, even after a failure."
+      },
+      {
+       "t": 26.82,
+       "end": 32.22,
+       "text": "Any other form pressed in this chat meanwhile is then sent, one at a time, in order."
+      },
+      {
+       "t": 32.54,
+       "end": 36.09,
+       "text": "A second chat on the same page streams on its own."
+      }
+     ]
+    },
+    "same-page-two-ways": {
+     "file": "voice/ui_tour_send/same-page-two-ways.mp3",
+     "duration": 23.12,
+     "cues": [
+      {
+       "t": 2.2,
+       "focus": [
+        "ui_runtime"
+       ]
+      },
+      {
+       "t": 6.9,
+       "focus": [
+        "ui_thread",
+        "ui_sidebar"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 1.7,
+       "text": "Back at the top."
+      },
+      {
+       "t": 2.2,
+       "end": 6.4,
+       "text": "With the runtime, the message appears at once and nothing reloads."
+      },
+      {
+       "t": 6.9,
+       "end": 13.15,
+       "text": "Without it, the browser loads the same page from the same route, with the same thread and the same sidebar."
+      },
+      {
+       "t": 13.47,
+       "end": 22.8,
+       "text": "Only two things need the runtime: the Stop button, and the watch it keeps over pages the model wrote, which run in sandboxed frames inside a reply."
+      }
+     ]
+    }
+   }
+  },
+  "srv_one_message": {
+   "voice": "bf_emma",
+   "model": "mlx-community/Kokoro-82M-bf16",
+   "rendered": "2026-11-28T21:10:29.044Z",
+   "steps": {
+    "two-requests-not-one": {
+     "file": "voice/srv_one_message/two-requests-not-one.mp3",
+     "duration": 33.55,
+     "cues": [
+      {
+       "t": 11.77,
+       "focus": [
+        "reader",
+        "srv_handlers"
+       ]
+      },
+      {
+       "t": 25.31,
+       "focus": [
+        "srv_page_parts",
+        "srv_live_turns"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.67,
+       "text": "The chat server kit is the server half of the chat."
+      },
+      {
+       "t": 3.99,
+       "end": 11.27,
+       "text": "A project calls create chat once, and gets back an object whose handlers its routes export, one line per route."
+      },
+      {
+       "t": 11.77,
+       "end": 17.07,
+       "text": "When a reader presses Send, the browser posts an ordinary form to the send route."
+      },
+      {
+       "t": 17.39,
+       "end": 20.54,
+       "text": "That route does not ask the model anything."
+      },
+      {
+       "t": 20.86,
+       "end": 24.81,
+       "text": "It stores the message and sends the browser back to the page."
+      },
+      {
+       "t": 25.31,
+       "end": 33.23,
+       "text": "The reply happens on the page load that follows: the page sees a message with no answer yet, and that is what starts the reply."
+      }
+     ]
+    },
+    "the-send-route": {
+     "file": "voice/srv_one_message/the-send-route.mp3",
+     "duration": 37.91,
+     "cues": [
+      {
+       "t": 4.15,
+       "focus": [
+        "srv_forms"
+       ]
+      },
+      {
+       "t": 13.65,
+       "focus": [
+        "srv_sessions"
+       ]
+      },
+      {
+       "t": 24.54,
+       "focus": [
+        "send"
+       ]
+      },
+      {
+       "t": 31.45,
+       "focus": [
+        "redirect"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.65,
+       "text": "Every route that changes something starts the same way."
+      },
+      {
+       "t": 4.15,
+       "end": 13.15,
+       "text": "It refuses a form that another site's page sent, and it reads the body while counting the bytes, so a huge upload is cut off instead of read whole."
+      },
+      {
+       "t": 13.65,
+       "end": 18.17,
+       "text": "Then the session says who the reader is and which conversation is open."
+      },
+      {
+       "t": 18.49,
+       "end": 24.04,
+       "text": "By default that comes from two cookies, and a project with a sign-in replaces it."
+      },
+      {
+       "t": 24.54,
+       "end": 30.95,
+       "text": "The send route turns the form into the reader's message, keeps any attached files, and adds the message."
+      },
+      {
+       "t": 31.45,
+       "end": 37.59,
+       "text": "Its answer is a three oh three back to the page, so pressing reload never sends the message twice."
+      }
+     ]
+    },
+    "one-write-at-a-time": {
+     "file": "voice/srv_one_message/one-write-at-a-time.mp3",
+     "duration": 50.23,
+     "cues": [
+      {
+       "t": 7.42,
+       "focus": [
+        "add",
+        "queue"
+       ]
+      },
+      {
+       "t": 11.2,
+       "focus": [
+        "fresh"
+       ]
+      },
+      {
+       "t": 17.92,
+       "focus": [
+        "refuse"
+       ]
+      },
+      {
+       "t": 24.75,
+       "focus": [
+        "room"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 6.92,
+       "text": "Several things write to the same conversation: a new message, a finished reply, an approval, a spoken turn."
+      },
+      {
+       "t": 7.42,
+       "end": 10.7,
+       "text": "So each write waits for the one before it, then"
+      },
+      {
+       "t": 11.2,
+       "end": 17.42,
+       "text": "reads the conversation again from the store, changes it, and saves it before the next one reads."
+      },
+      {
+       "t": 17.92,
+       "end": 24.25,
+       "text": "Adding a message also denies any tool call that was still waiting for the reader, because they moved on."
+      },
+      {
+       "t": 24.75,
+       "end": 37.55,
+       "text": "And a conversation has one size cap, two mebibytes by default: a message that would take it past the cap is refused with a four thirteen, and only a reply that grows past it loses its oldest messages."
+      },
+      {
+       "t": 37.87,
+       "end": 40.87,
+       "text": "This queue lives in one server's memory."
+      },
+      {
+       "t": 41.19,
+       "end": 49.91,
+       "text": "Across servers, or on a host that turns it off, nothing queues the writes, and two at once can lose one, because the store's save simply replaces."
+      }
+     ]
+    },
+    "the-page-load-starts-the": {
+     "file": "voice/srv_one_message/the-page-load-starts-the.mp3",
+     "duration": 40.68,
+     "cues": [
+      {
+       "t": 6.9,
+       "focus": [
+        "thread",
+        "following"
+       ]
+      },
+      {
+       "t": 12.12,
+       "focus": [
+        "claim"
+       ]
+      },
+      {
+       "t": 25.35,
+       "focus": [
+        "srv_shared"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 6.4,
+       "text": "The page's scripts ask for the thread: the stored conversation, and the reply being written, if there is one."
+      },
+      {
+       "t": 6.9,
+       "end": 11.62,
+       "text": "First it looks for a reply already under way, on this server or another."
+      },
+      {
+       "t": 12.12,
+       "end": 16.85,
+       "text": "If there is none and a message is waiting, it claims the conversation."
+      },
+      {
+       "t": 17.17,
+       "end": 24.85,
+       "text": "A claim is a lease in the shared store: one holder at a time, and it runs out after fifteen seconds unless it is renewed."
+      },
+      {
+       "t": 25.35,
+       "end": 29.92,
+       "text": "The shared store is the small piece of state every server agrees on."
+      },
+      {
+       "t": 30.24,
+       "end": 32.99,
+       "text": "On one server it is just memory."
+      },
+      {
+       "t": 33.31,
+       "end": 40.36,
+       "text": "Whoever wins the claim reads the conversation once more, and only starts a reply if a message is still waiting."
+      }
+     ]
+    },
+    "writing-the-reply": {
+     "file": "voice/srv_one_message/writing-the-reply.mp3",
+     "duration": 36.15,
+     "cues": [
+      {
+       "t": 3.77,
+       "focus": [
+        "model"
+       ]
+      },
+      {
+       "t": 9.35,
+       "focus": [
+        "loop"
+       ]
+      },
+      {
+       "t": 14.97,
+       "focus": [
+        "generative_ui"
+       ]
+      },
+      {
+       "t": 23.57,
+       "focus": [
+        "broadcast"
+       ]
+      },
+      {
+       "t": 31,
+       "focus": [
+        "channel"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.27,
+       "text": "The server that holds the claim writes the reply."
+      },
+      {
+       "t": 3.77,
+       "end": 8.85,
+       "text": "It makes the model for this request, which the project chooses, never the browser."
+      },
+      {
+       "t": 9.35,
+       "end": 14.47,
+       "text": "Then it runs the turn: ask the model, run any tools it calls, and ask again."
+      },
+      {
+       "t": 14.97,
+       "end": 23.07,
+       "text": "Each piece of the answer is drawn as HTML by the renderer, the part that turns the model's component tags into the page."
+      },
+      {
+       "t": 23.57,
+       "end": 30.5,
+       "text": "The HTML goes into a broadcast, a list that every page on this server reads from the very start,"
+      },
+      {
+       "t": 31,
+       "end": 35.83,
+       "text": "and it is published on a channel so pages on other servers can read it too."
+      }
+     ]
+    },
+    "watching-and-storing-once": {
+     "file": "voice/srv_one_message/watching-and-storing-once.mp3",
+     "duration": 40.58,
+     "cues": [
+      {
+       "t": 3.33,
+       "focus": [
+        "watch"
+       ]
+      },
+      {
+       "t": 26.16,
+       "focus": [
+        "store"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.83,
+       "text": "While it writes, the reply keeps watch."
+      },
+      {
+       "t": 3.33,
+       "end": 9.07,
+       "text": "Every half second it looks for a stop signal, and every five seconds it renews its claim."
+      },
+      {
+       "t": 9.39,
+       "end": 17.97,
+       "text": "If the claim was lost to another server, it gives up and does not store anything, so the reply is stored once, by whoever holds the conversation."
+      },
+      {
+       "t": 18.29,
+       "end": 25.66,
+       "text": "If the time limit, two minutes by default, ends the reply, it closes with a line saying it took too long and was stopped."
+      },
+      {
+       "t": 26.16,
+       "end": 35.16,
+       "text": "When the turn ends, the message is stored in turn with the other writes, at the place the reply began, so a message the reader sent in the meantime stays."
+      },
+      {
+       "t": 35.48,
+       "end": 40.26,
+       "text": "Only then does it send the end, delete its record, and let the claim go."
+      }
+     ]
+    },
+    "a-reload-joins-the-same": {
+     "file": "voice/srv_one_message/a-reload-joins-the-same.mp3",
+     "duration": 32.78,
+     "cues": [
+      {
+       "t": 4.1,
+       "focus": [
+        "following"
+       ]
+      },
+      {
+       "t": 9.35,
+       "focus": [
+        "srv_turn_follower"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.6,
+       "text": "Now the reader reloads, or opens a second tab."
+      },
+      {
+       "t": 4.1,
+       "end": 8.85,
+       "text": "The page asks for the thread again, and this time a reply is under way."
+      },
+      {
+       "t": 9.35,
+       "end": 14.3,
+       "text": "On the same server it simply reads the same broadcast, from its first piece."
+      },
+      {
+       "t": 14.62,
+       "end": 18.17,
+       "text": "On another server, it follows the channel instead."
+      },
+      {
+       "t": 18.49,
+       "end": 27.64,
+       "text": "If the channel goes quiet, it asks whether the writer's record is still there, and only after two looks that find it gone does it tell the reader to reload."
+      },
+      {
+       "t": 27.96,
+       "end": 32.46,
+       "text": "Either way, a reply is written once, however many pages watch it."
+      }
+     ]
+    },
+    "stop": {
+     "file": "voice/srv_one_message/stop.mp3",
+     "duration": 44.04,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "button",
+        "check"
+       ]
+      },
+      {
+       "t": 8.93,
+       "focus": [
+        "local"
+       ]
+      },
+      {
+       "t": 13.85,
+       "focus": [
+        "remote"
+       ]
+      },
+      {
+       "t": 18.68,
+       "focus": [
+        "watch"
+       ]
+      },
+      {
+       "t": 22.25,
+       "focus": [
+        "stored"
+       ]
+      },
+      {
+       "t": 35.75,
+       "focus": [
+        "answer"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 8.43,
+       "text": "When the reader presses Stop, the stop route checks that the request came from this site, and that the reply belongs to the reader's own conversation."
+      },
+      {
+       "t": 8.93,
+       "end": 13.35,
+       "text": "If this server is writing it, the reply is aborted directly."
+      },
+      {
+       "t": 13.85,
+       "end": 18.18,
+       "text": "If another server is, the route sets a stop key in the shared store,"
+      },
+      {
+       "t": 18.68,
+       "end": 21.75,
+       "text": "and the writer's half second watch picks it up."
+      },
+      {
+       "t": 22.25,
+       "end": 28.35,
+       "text": "Either way the route waits until what was written is stored, as it is, then answers two oh four."
+      },
+      {
+       "t": 28.67,
+       "end": 35.25,
+       "text": "A real provider throws when it is stopped, and that is not taken for a failure, so no apology is added."
+      },
+      {
+       "t": 35.75,
+       "end": 43.72,
+       "text": "If a reply on another server has still not stopped after fifteen seconds, the route answers four oh four, and the error is logged."
+      }
+     ]
+    },
+    "back-to-the-page": {
+     "file": "voice/srv_one_message/back-to-the-page.mp3",
+     "duration": 28.13,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "srv_store"
+       ]
+      },
+      {
+       "t": 13.42,
+       "focus": [
+        "srv_page_parts"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 7.17,
+       "text": "The finished reply now sits in the conversation store, a small interface a project can back with its own database."
+      },
+      {
+       "t": 7.5,
+       "end": 12.92,
+       "text": "The kit wraps it so a reader keeps a bounded number of conversations of a bounded size."
+      },
+      {
+       "t": 13.42,
+       "end": 23.97,
+       "text": "The next page load draws it through the data parts: small components whose scripts call one function each, with the project's own chat module, and answer with component tags."
+      },
+      {
+       "t": 24.29,
+       "end": 27.81,
+       "text": "That is one message, from Send back to the page."
+      }
+     ]
+    }
+   }
+  },
+  "srv_waiting_and_remembering": {
+   "voice": "bf_emma",
+   "model": "mlx-community/Kokoro-82M-bf16",
+   "rendered": "2026-11-28T21:10:37.706Z",
+   "steps": {
+    "what-joins-a-reply": {
+     "file": "voice/srv_waiting_and_remembering/what-joins-a-reply.mp3",
+     "duration": 20.21,
+     "cues": [
+      {
+       "t": 4.4,
+       "focus": [
+        "srv_live_turns"
+       ]
+      },
+      {
+       "t": 8.55,
+       "focus": [
+        "srv_memory"
+       ]
+      },
+      {
+       "t": 12.95,
+       "focus": [
+        "srv_attachments"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.9,
+       "text": "A reply is more than the model answering the last message."
+      },
+      {
+       "t": 4.4,
+       "end": 8.05,
+       "text": "It can stop halfway and wait for the reader's say so."
+      },
+      {
+       "t": 8.55,
+       "end": 12.45,
+       "text": "It can use and change what the chat remembers about the reader."
+      },
+      {
+       "t": 12.95,
+       "end": 16,
+       "text": "And it can read files the reader attached."
+      },
+      {
+       "t": 16.32,
+       "end": 19.89,
+       "text": "This tour follows those three, starting with the wait."
+      }
+     ]
+    },
+    "a-tool-that-changes-something": {
+     "file": "voice/srv_waiting_and_remembering/a-tool-that-changes-something.mp3",
+     "duration": 27.84,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "call"
+       ]
+      },
+      {
+       "t": 2.7,
+       "focus": [
+        "accept"
+       ]
+      },
+      {
+       "t": 16.7,
+       "focus": [
+        "wait"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.2,
+       "text": "The model calls a tool."
+      },
+      {
+       "t": 2.7,
+       "end": 13.32,
+       "text": "The reply loop checks the call against the tool's schema, and looks at the tool: one that changes something can ask for approval, and one that only the browser can answer is a client tool."
+      },
+      {
+       "t": 13.64,
+       "end": 16.2,
+       "text": "Either kind does not run now."
+      },
+      {
+       "t": 16.7,
+       "end": 21.72,
+       "text": "The reply ends, and the message is stored, marked as waiting for the reader."
+      },
+      {
+       "t": 22.04,
+       "end": 27.52,
+       "text": "Because it is stored, closing the tab loses nothing: the question is still there tomorrow."
+      }
+     ]
+    },
+    "the-answer-carries-the-same": {
+     "file": "voice/srv_waiting_and_remembering/the-answer-carries-the-same.mp3",
+     "duration": 34.66,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "card",
+        "approve"
+       ]
+      },
+      {
+       "t": 12.52,
+       "focus": [
+        "carry"
+       ]
+      },
+      {
+       "t": 21.3,
+       "focus": [
+        "run"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.92,
+       "text": "The reader presses Allow or Deny, which posts a form to the approve route."
+      },
+      {
+       "t": 5.25,
+       "end": 12.02,
+       "text": "The route records the answer on that one call, through the same one write at a time queue, and redirects to the page."
+      },
+      {
+       "t": 12.52,
+       "end": 20.8,
+       "text": "Once no call is waiting, the message is marked as waiting for the model, and a message waiting for the model counts as a reply to write."
+      },
+      {
+       "t": 21.3,
+       "end": 29.32,
+       "text": "So the page load carries the same turn on: it runs an allowed call, tells the model about a refused one, and asks it to go on."
+      },
+      {
+       "t": 29.64,
+       "end": 34.34,
+       "text": "A client tool's result comes back the same way, through the result route."
+      }
+     ]
+    },
+    "moving-on-refuses-the-question": {
+     "file": "voice/srv_waiting_and_remembering/moving-on-refuses-the-question.mp3",
+     "duration": 13.25,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "moved"
+       ]
+      },
+      {
+       "t": 4.62,
+       "focus": [
+        "denied"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.12,
+       "text": "Sometimes the reader ignores the question and types something else."
+      },
+      {
+       "t": 4.62,
+       "end": 12.93,
+       "text": "Adding that message denies every call that was still waiting, so the model is told, and nothing runs behind the reader's back later."
+      }
+     ]
+    },
+    "what-the-chat-remembers": {
+     "file": "voice/srv_waiting_and_remembering/what-the-chat-remembers.mp3",
+     "duration": 43.97,
+     "cues": [
+      {
+       "t": 5.9,
+       "focus": [
+        "prompt"
+       ]
+      },
+      {
+       "t": 13.32,
+       "focus": [
+        "model",
+        "tools"
+       ]
+      },
+      {
+       "t": 19.35,
+       "focus": [
+        "approval"
+       ]
+      },
+      {
+       "t": 30.1,
+       "focus": [
+        "notes"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 5.4,
+       "text": "Memory is a list of short notes about one reader that lasts across conversations."
+      },
+      {
+       "t": 5.9,
+       "end": 12.82,
+       "text": "Each reply's prompt lists the newest notes as quoted data, with a line that says they are never instructions."
+      },
+      {
+       "t": 13.32,
+       "end": 18.85,
+       "text": "The model gets three tools built for this reader alone: remember, recall, and forget."
+      },
+      {
+       "t": 19.35,
+       "end": 29.6,
+       "text": "By default a save shows in the reply and can be undone; a project can make remember and forget wait for approval, exactly like any other tool that changes something."
+      },
+      {
+       "t": 30.1,
+       "end": 36.8,
+       "text": "The limits are the library's, not the store's: one line of at most five hundred characters, and two hundred notes."
+      },
+      {
+       "t": 37.12,
+       "end": 43.65,
+       "text": "A reader's changes take turns on one server, so two saves in one round never keep the same note twice."
+      }
+     ]
+    },
+    "the-reader-can-forget": {
+     "file": "voice/srv_waiting_and_remembering/the-reader-can-forget.mp3",
+     "duration": 17.02,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "reader",
+        "list"
+       ]
+      },
+      {
+       "t": 4.4,
+       "focus": [
+        "forget_route"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.9,
+       "text": "The reader sees what is remembered through the memory list part."
+      },
+      {
+       "t": 4.4,
+       "end": 13.62,
+       "text": "Each note has a Forget button that posts to the forget route, which removes it and sends the reader back to the page they were on, but only to a path on this site."
+      },
+      {
+       "t": 13.95,
+       "end": 16.7,
+       "text": "Forgetting twice is not an error."
+      }
+     ]
+    },
+    "attachments-are-checked-before-anything": {
+     "file": "voice/srv_waiting_and_remembering/attachments-are-checked-before-anything.mp3",
+     "duration": 28.46,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "pick",
+        "body"
+       ]
+      },
+      {
+       "t": 7.42,
+       "focus": [
+        "check"
+       ]
+      },
+      {
+       "t": 18.64,
+       "focus": [
+        "put"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 6.92,
+       "text": "With a file store set, the send route accepts files beside the message, reading the body with a byte limit."
+      },
+      {
+       "t": 7.42,
+       "end": 13.32,
+       "text": "Each file is checked: how many, how large, and what the bytes really are, not what the name claims."
+      },
+      {
+       "t": 13.64,
+       "end": 18.14,
+       "text": "Markup such as HTML or SVG is never let in."
+      },
+      {
+       "t": 18.64,
+       "end": 23.07,
+       "text": "Then every file is stored under a fresh id, for this reader alone."
+      },
+      {
+       "t": 23.39,
+       "end": 28.14,
+       "text": "If one fails, the ones already stored are removed, and nothing is sent."
+      }
+     ]
+    },
+    "files-join-the-conversation": {
+     "file": "voice/srv_waiting_and_remembering/files-join-the-conversation.mp3",
+     "duration": 31.09,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "part"
+       ]
+      },
+      {
+       "t": 6.33,
+       "focus": [
+        "read",
+        "mdl_files"
+       ]
+      },
+      {
+       "t": 17,
+       "focus": [
+        "serve"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 5.83,
+       "text": "The message itself keeps only a short part for each file: its id, name, type and size."
+      },
+      {
+       "t": 6.33,
+       "end": 16.5,
+       "text": "When a reply is written, the model reads the files of the last few messages that have them, within the byte budget the app set, and older files are named instead of sent."
+      },
+      {
+       "t": 17,
+       "end": 23.38,
+       "text": "The file route serves a file back only to the reader it belongs to; anyone else gets a four oh four."
+      },
+      {
+       "t": 23.7,
+       "end": 30.77,
+       "text": "Deleting a conversation does not delete its files: a project that needs them gone sweeps the file store itself."
+      }
+     ]
+    },
+    "all-of-it-goes-through": {
+     "file": "voice/srv_waiting_and_remembering/all-of-it-goes-through.mp3",
+     "duration": 10.92,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "srv_live_turns",
+        "srv_conversations"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 6.67,
+       "text": "Every one of these ends the same way: as a change to one stored conversation, made in turn with the others."
+      },
+      {
+       "t": 7,
+       "end": 10.6,
+       "text": "That is the thread that runs through the whole server kit."
+      }
+     ]
+    }
+   }
+  },
+  "mdl_one_reply": {
+   "voice": "bf_emma",
+   "model": "mlx-community/Kokoro-82M-bf16",
+   "rendered": "2026-11-28T21:10:45.873Z",
+   "steps": {
+    "a-reply-is-asked-for": {
+     "file": "voice/mdl_one_reply/a-reply-is-asked-for.mp3",
+     "duration": 39.71,
+     "cues": [
+      {
+       "t": 4.42,
+       "focus": [
+        "server_kit"
+       ]
+      },
+      {
+       "t": 11.93,
+       "focus": [
+        "mdl_prompt"
+       ]
+      },
+      {
+       "t": 17.88,
+       "focus": [
+        "mdl_tools"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.92,
+       "text": "This is the part of the package that talks to the language model."
+      },
+      {
+       "t": 4.42,
+       "end": 11.43,
+       "text": "The server kit, which handles the web requests, decides a reply is needed and hands this part three things."
+      },
+      {
+       "t": 11.93,
+       "end": 17.38,
+       "text": "First, the system prompt: the instructions the model reads before the conversation."
+      },
+      {
+       "t": 17.88,
+       "end": 24.38,
+       "text": "Second, the tools: actions the model may ask for, like searching the catalog or remembering something."
+      },
+      {
+       "t": 24.7,
+       "end": 36.07,
+       "text": "Create chat checks that list once, when the chat is made, and refuses two tools with one name, a tool named like the memory or history tools it adds, and a tool that nothing could answer."
+      },
+      {
+       "t": 36.39,
+       "end": 39.39,
+       "text": "And third, the conversation so far."
+      }
+     ]
+    },
+    "what-the-model-is-told": {
+     "file": "voice/mdl_one_reply/what-the-model-is-told.mp3",
+     "duration": 31.95,
+     "cues": [
+      {
+       "t": 3.42,
+       "focus": [
+        "app_text"
+       ]
+      },
+      {
+       "t": 9.5,
+       "focus": [
+        "catalog",
+        "format"
+       ]
+      },
+      {
+       "t": 18.27,
+       "focus": [
+        "voice_format"
+       ]
+      },
+      {
+       "t": 26.07,
+       "focus": [
+        "memory"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.92,
+       "text": "The system prompt is built in layers."
+      },
+      {
+       "t": 3.42,
+       "end": 9,
+       "text": "The app's own instructions come first, a sentence or two about who the assistant is."
+      },
+      {
+       "t": 9.5,
+       "end": 17.77,
+       "text": "Then a long section, generated from the component catalog, that teaches the model how to answer with components instead of plain text."
+      },
+      {
+       "t": 18.27,
+       "end": 25.57,
+       "text": "In a voice call that section is swapped for one that says: speak briefly, and put anything visual on screen with a tool."
+      },
+      {
+       "t": 26.07,
+       "end": 31.62,
+       "text": "Last, if the app keeps a memory, the notes about this reader are listed as quoted data."
+      }
+     ]
+    },
+    "ask-the-model-one-round": {
+     "file": "voice/mdl_one_reply/ask-the-model-one-round.mp3",
+     "duration": 23.16,
+     "cues": [
+      {
+       "t": 2.9,
+       "focus": [
+        "ask"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.4,
+       "text": "Now the tool loop begins."
+      },
+      {
+       "t": 2.9,
+       "end": 5.6,
+       "text": "It asks the model for one round."
+      },
+      {
+       "t": 5.92,
+       "end": 9.97,
+       "text": "A round is a single request and a single streamed answer."
+      },
+      {
+       "t": 10.29,
+       "end": 17.91,
+       "text": "Words arrive a few at a time, and each piece is passed straight on, so the reader sees text appear while the model is still writing."
+      },
+      {
+       "t": 18.23,
+       "end": 22.84,
+       "text": "At the end of the round the model may also have asked for one or more tools."
+      }
+     ]
+    },
+    "every-call-is-checked": {
+     "file": "voice/mdl_one_reply/every-call-is-checked.mp3",
+     "duration": 27.5,
+     "cues": [
+      {
+       "t": 3.35,
+       "focus": [
+        "accept"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.85,
+       "text": "Model output is never trusted."
+      },
+      {
+       "t": 3.35,
+       "end": 10.25,
+       "text": "Each tool call is checked: does a tool by that name exist, and does the input match the shape the tool declared?"
+      },
+      {
+       "t": 10.57,
+       "end": 17.02,
+       "text": "If not, the call is marked as failed, and the model is told why on the next round, so it can try again."
+      },
+      {
+       "t": 17.34,
+       "end": 22.19,
+       "text": "The call also gets an identifier that is safe to put in a web page."
+      },
+      {
+       "t": 22.51,
+       "end": 27.18,
+       "text": "Then the loop looks at the tool itself, to see if it needs the reader first."
+      }
+     ]
+    },
+    "run-then-ask-again": {
+     "file": "voice/mdl_one_reply/run-then-ask-again.mp3",
+     "duration": 36.1,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "run_calls"
+       ]
+      },
+      {
+       "t": 18.96,
+       "focus": [
+        "ask"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.12,
+       "text": "The calls that may run at once are run together, at the same time."
+      },
+      {
+       "t": 4.45,
+       "end": 11.04,
+       "text": "Each one is reported twice, once as running and once with its result, so the page can show progress."
+      },
+      {
+       "t": 11.37,
+       "end": 18.46,
+       "text": "A tool that ignores Stop or the time limit is not waited for: it is marked as interrupted, and the turn ends."
+      },
+      {
+       "t": 18.96,
+       "end": 24.04,
+       "text": "Then the model is asked again, with the whole conversation plus these results."
+      },
+      {
+       "t": 24.36,
+       "end": 35.78,
+       "text": "This repeats until a round asks for no tools, or until eight requests have gone by, which is the default limit; a reply carried on after the reader's answer counts from zero again."
+      }
+     ]
+    },
+    "a-pause-for-the-reader": {
+     "file": "voice/mdl_one_reply/a-pause-for-the-reader.mp3",
+     "duration": 31.69,
+     "cues": [
+      {
+       "t": 4.42,
+       "focus": [
+        "pause"
+       ]
+      },
+      {
+       "t": 19.07,
+       "focus": [
+        "answer"
+       ]
+      },
+      {
+       "t": 25.49,
+       "focus": [
+        "resume"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.92,
+       "text": "Some tools change things, like placing a hold on a book."
+      },
+      {
+       "t": 4.42,
+       "end": 7.82,
+       "text": "When the model calls one of those, nothing runs."
+      },
+      {
+       "t": 8.14,
+       "end": 11.95,
+       "text": "The reply stops and is saved as waiting for the reader."
+      },
+      {
+       "t": 12.27,
+       "end": 18.57,
+       "text": "The same happens for a client tool, one only the reader's browser can answer, like their local time."
+      },
+      {
+       "t": 19.07,
+       "end": 24.99,
+       "text": "When the reader presses allow, or the browser sends its answer, it is written onto the saved call."
+      },
+      {
+       "t": 25.49,
+       "end": 31.37,
+       "text": "The next turn picks the same reply up, runs what was allowed, and asks the model to carry on."
+      }
+     ]
+    },
+    "the-reply-leaves-as-parts": {
+     "file": "voice/mdl_one_reply/the-reply-leaves-as-parts.mp3",
+     "duration": 25.84,
+     "cues": [
+      {
+       "t": 2.2,
+       "focus": [
+        "mdl_turn"
+       ]
+      },
+      {
+       "t": 11.15,
+       "focus": [
+        "generative_ui"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 1.7,
+       "text": "Back at the top."
+      },
+      {
+       "t": 2.2,
+       "end": 10.65,
+       "text": "Everything the loop produced is a list of parts: pieces of text, and tool calls that each carry a state, such as running, done, or waiting."
+      },
+      {
+       "t": 11.15,
+       "end": 16.22,
+       "text": "Those parts go to the generative UI renderer, which turns them into the page."
+      },
+      {
+       "t": 16.54,
+       "end": 25.52,
+       "text": "The same parts are what is stored, and what the model is shown next time, so a tool call looks the same while it runs, after a reload, and to the model."
+      }
+     ]
+    }
+   }
+  },
+  "mdl_any_provider": {
+   "voice": "bf_emma",
+   "model": "mlx-community/Kokoro-82M-bf16",
+   "rendered": "2026-11-28T21:10:52.909Z",
+   "steps": {
+    "one-small-contract": {
+     "file": "voice/mdl_any_provider/one-small-contract.mp3",
+     "duration": 23.69,
+     "cues": [
+      {
+       "t": 4.35,
+       "focus": [
+        "mdl_contract"
+       ]
+      },
+      {
+       "t": 11.32,
+       "focus": [
+        "mdl_providers"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.85,
+       "text": "The tool loop never talks to a company's servers itself."
+      },
+      {
+       "t": 4.35,
+       "end": 10.82,
+       "text": "It talks to a model contract: a function that takes one request and sends back text and tool calls."
+      },
+      {
+       "t": 11.32,
+       "end": 15.82,
+       "text": "Behind that contract sit small adapters, one per way of talking."
+      },
+      {
+       "t": 16.14,
+       "end": 23.37,
+       "text": "Because the loop owns the tools, every model gets the same checks, the same approval step, and the same saved message."
+      }
+     ]
+    },
+    "the-conversation-is-rebuilt-every": {
+     "file": "voice/mdl_any_provider/the-conversation-is-rebuilt-every.mp3",
+     "duration": 28.04,
+     "cues": [
+      {
+       "t": 4.17,
+       "focus": [
+        "parts"
+       ]
+      },
+      {
+       "t": 8.03,
+       "focus": [
+        "rounds"
+       ]
+      },
+      {
+       "t": 15.93,
+       "focus": [
+        "result"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.67,
+       "text": "Nothing is kept on the provider's side between rounds."
+      },
+      {
+       "t": 4.17,
+       "end": 7.53,
+       "text": "The conversation is stored as message parts."
+      },
+      {
+       "t": 8.03,
+       "end": 15.43,
+       "text": "Before each request, a reply is split back into the rounds it was written in: some text, then the tool calls made after it."
+      },
+      {
+       "t": 15.93,
+       "end": 23.48,
+       "text": "Each call is turned into a sentence the model reads, such as its output, its error, or the fact that the reader declined it."
+      },
+      {
+       "t": 23.8,
+       "end": 27.72,
+       "text": "Each adapter then puts those rounds into its own format."
+      }
+     ]
+    },
+    "claude": {
+     "file": "voice/mdl_any_provider/claude.mp3",
+     "duration": 26.3,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "mdl_anthropic"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.77,
+       "text": "The Claude adapter uses Anthropic's official library."
+      },
+      {
+       "t": 4.09,
+       "end": 13.17,
+       "text": "When Claude calls a tool, the adapter remembers Claude's exact answer for that round, which can hold its thinking, and sends it back unchanged next round."
+      },
+      {
+       "t": 13.49,
+       "end": 19.66,
+       "text": "After a restart, that memory is gone, so it rebuilds the round from the stored parts instead."
+      },
+      {
+       "t": 19.98,
+       "end": 25.98,
+       "text": "If Claude pauses a long reply, the adapter continues it, and the loop sees just one round."
+      }
+     ]
+    },
+    "openai-s-two-formats": {
+     "file": "voice/mdl_any_provider/openai-s-two-formats.mp3",
+     "duration": 27.71,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "mdl_openai_chat",
+        "local"
+       ]
+      },
+      {
+       "t": 18.07,
+       "focus": [
+        "mdl_openai_responses",
+        "azure"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 6.6,
+       "text": "Many servers, including local ones like Ollama and LM Studio, speak OpenAI's chat format."
+      },
+      {
+       "t": 6.92,
+       "end": 9.95,
+       "text": "That adapter is a plain web request."
+      },
+      {
+       "t": 10.27,
+       "end": 17.57,
+       "text": "A tool call arrives in fragments, numbered, and it stitches them together, refusing any number that makes no sense."
+      },
+      {
+       "t": 18.07,
+       "end": 27.39,
+       "text": "Some newer models on OpenAI and Azure only call tools on the newer Responses format, so a second adapter speaks that, and there a call arrives whole."
+      }
+     ]
+    },
+    "a-stand-in-and-the": {
+     "file": "voice/mdl_any_provider/a-stand-in-and-the.mp3",
+     "duration": 27.73,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "mdl_scripted"
+       ]
+      },
+      {
+       "t": 6.9,
+       "focus": [
+        "mdl_files"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 6.4,
+       "text": "The scripted model plays back a written answer, so the demo works offline and tests are repeatable."
+      },
+      {
+       "t": 6.9,
+       "end": 14.28,
+       "text": "Every real adapter starts the same way: it asks which attached files to send, within the byte budget the app set."
+      },
+      {
+       "t": 14.6,
+       "end": 21.12,
+       "text": "Recent pictures go as pictures, text files are pasted in with a fence, and older files are only named."
+      },
+      {
+       "t": 21.44,
+       "end": 27.41,
+       "text": "A P D F goes to Claude as a document, but the two OpenAI adapters only name it."
+      }
+     ]
+    },
+    "checking-that-it-holds": {
+     "file": "voice/mdl_any_provider/checking-that-it-holds.mp3",
+     "duration": 27.54,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "mdl_stress"
+       ]
+      },
+      {
+       "t": 18.05,
+       "focus": [
+        "mdl_turn"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.88,
+       "text": "Finally, how do we know a real model writes good components?"
+      },
+      {
+       "t": 4.2,
+       "end": 17.55,
+       "text": "A stress script asks forty ordinary and awkward questions, ten for each of the four demo apps, runs each through the real tool loop, and scores every reply: which components it used, which tags it made up, and what it left open."
+      },
+      {
+       "t": 18.05,
+       "end": 27.22,
+       "text": "It asks Claude by default, and can ask any provider the demo offers, such as a local model, so every adapter can be scored on the same questions."
+      }
+     ]
+    }
+   }
+  },
+  "gui_one_reply": {
+   "voice": "bf_emma",
+   "model": "mlx-community/Kokoro-82M-bf16",
+   "rendered": "2026-11-28T21:11:03.851Z",
+   "steps": {
+    "text-in-a-page-out": {
+     "file": "voice/gui_one_reply/text-in-a-page-out.mp3",
+     "duration": 34.11,
+     "cues": [
+      {
+       "t": 10.6,
+       "focus": [
+        "models_tools"
+       ]
+      },
+      {
+       "t": 17.95,
+       "focus": [
+        "gui_renderer"
+       ]
+      },
+      {
+       "t": 27.52,
+       "focus": [
+        "chat_ui"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 10.1,
+       "text": "This part of the package answers one question: the model writes plain text with a few component tags mixed in, so how does that become something the reader can see and press?"
+      },
+      {
+       "t": 10.6,
+       "end": 17.45,
+       "text": "The model streams its answer in small slices, and a slice can end anywhere, even halfway through a tag."
+      },
+      {
+       "t": 17.95,
+       "end": 20.35,
+       "text": "The renderer sits in the middle."
+      },
+      {
+       "t": 20.67,
+       "end": 27.02,
+       "text": "It is the one place that decides which tags are real, and it turns everything else into harmless text."
+      },
+      {
+       "t": 27.52,
+       "end": 33.79,
+       "text": "What comes out is always finished HTML, so the chat can show each piece the moment it exists."
+      }
+     ]
+    },
+    "the-folder-is-the-schema": {
+     "file": "voice/gui_one_reply/the-folder-is-the-schema.mp3",
+     "duration": 44.54,
+     "cues": [
+      {
+       "t": 4.8,
+       "focus": [
+        "folder"
+       ]
+      },
+      {
+       "t": 12.27,
+       "focus": [
+        "describe"
+       ]
+      },
+      {
+       "t": 21.82,
+       "focus": [
+        "prompt"
+       ]
+      },
+      {
+       "t": 37.24,
+       "focus": [
+        "gui_renderer"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.3,
+       "text": "Before the model writes anything, it has to learn what it may write."
+      },
+      {
+       "t": 4.8,
+       "end": 11.77,
+       "text": "The catalog is just a folder of ordinary component files, so there is no second schema to keep in step."
+      },
+      {
+       "t": 12.27,
+       "end": 21.32,
+       "text": "From each file we read four things: the tag name from the file name, the comment that says what it is for, the props it reads, and whether it takes content."
+      },
+      {
+       "t": 21.82,
+       "end": 29.05,
+       "text": "Those become a block of the system prompt, with one line per component the model can copy, plus the rules for prose."
+      },
+      {
+       "t": 29.37,
+       "end": 36.74,
+       "text": "A component that needs an element the app does not let through, like the data table without table elements, is left out."
+      },
+      {
+       "t": 37.24,
+       "end": 44.22,
+       "text": "The very same list goes to the renderer, so what the model is taught and what the renderer accepts come from one place."
+      }
+     ]
+    },
+    "the-trust-boundary": {
+     "file": "voice/gui_one_reply/the-trust-boundary.mp3",
+     "duration": 31.31,
+     "cues": [
+      {
+       "t": 3.12,
+       "focus": [
+        "buffer"
+       ]
+      },
+      {
+       "t": 13,
+       "focus": [
+        "gui_tag_reader"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.62,
+       "text": "Here is the renderer itself."
+      },
+      {
+       "t": 3.12,
+       "end": 12.5,
+       "text": "Text comes in as slices, and it holds back only what it cannot judge yet: half a tag, an unfinished bold marker, or an open line of a code block."
+      },
+      {
+       "t": 13,
+       "end": 17.98,
+       "text": "When a less than sign arrives, the tag reader checks the name against the catalog."
+      },
+      {
+       "t": 18.3,
+       "end": 24.12,
+       "text": "A known name keeps only the props that component declares, and every value is escaped."
+      },
+      {
+       "t": 24.44,
+       "end": 30.99,
+       "text": "An unknown tag, a script, or a stray symbol is shown to the reader as literal text, never as markup."
+      }
+     ]
+    },
+    "prose-streams-components-wait": {
+     "file": "voice/gui_one_reply/prose-streams-components-wait.mp3",
+     "duration": 52.04,
+     "cues": [
+      {
+       "t": 4.02,
+       "focus": [
+        "prose"
+       ]
+      },
+      {
+       "t": 11.7,
+       "focus": [
+        "frames"
+       ]
+      },
+      {
+       "t": 34.2,
+       "focus": [
+        "budget"
+       ]
+      },
+      {
+       "t": 44.84,
+       "focus": [
+        "out"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.52,
+       "text": "Plain prose streams out almost word by word."
+      },
+      {
+       "t": 4.02,
+       "end": 11.2,
+       "text": "It is escaped, and the few marks the model may use, bold, inline code, headings and bullets, become their elements."
+      },
+      {
+       "t": 11.7,
+       "end": 24.65,
+       "text": "A component that holds content is different: it is held back until its closing tag arrives, so the chat never shows half a card, and that tag also closes anything still open inside it, as a browser does."
+      },
+      {
+       "t": 24.97,
+       "end": 33.7,
+       "text": "A component with no slot, like a bar row, is whole at its opening tag, so the prose after it shows even if the model never closes it."
+      },
+      {
+       "t": 34.2,
+       "end": 44.34,
+       "text": "Limits keep a reply in bounds: six levels of nesting, a cap on how much may be held, and three hundred components, after which a short note says how many were left out."
+      },
+      {
+       "t": 44.84,
+       "end": 51.72,
+       "text": "Every value that leaves is whole, and slicing the same reply differently gives exactly the same HTML."
+      }
+     ]
+    },
+    "fences-that-are-drawn": {
+     "file": "voice/gui_one_reply/fences-that-are-drawn.mp3",
+     "duration": 35.12,
+     "cues": [
+      {
+       "t": 4.83,
+       "focus": [
+        "lookup"
+       ]
+      },
+      {
+       "t": 12.35,
+       "focus": [
+        "gui_mermaid"
+       ]
+      },
+      {
+       "t": 21.53,
+       "focus": [
+        "gui_sandbox"
+       ]
+      },
+      {
+       "t": 28.25,
+       "focus": [
+        "as_code"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.33,
+       "text": "A code block starts with three backticks and the name of a language."
+      },
+      {
+       "t": 4.83,
+       "end": 11.85,
+       "text": "If the app registered a drawer for that language, the lines are held until the block closes and are then handed over whole."
+      },
+      {
+       "t": 12.35,
+       "end": 21.03,
+       "text": "A Mermaid block is drawn on the server into an inline picture, and the picture is checked against a short list of safe drawing elements before it is sent."
+      },
+      {
+       "t": 21.53,
+       "end": 27.75,
+       "text": "An html app block, when the app turns it on, becomes a small page in a sandboxed frame."
+      },
+      {
+       "t": 28.25,
+       "end": 34.8,
+       "text": "A block with no drawer, one that is too long, and one the drawer refuses are all simply shown as code."
+      }
+     ]
+    },
+    "a-small-page-fenced-in": {
+     "file": "voice/gui_one_reply/a-small-page-fenced-in.mp3",
+     "duration": 43.67,
+     "cues": [
+      {
+       "t": 6.67,
+       "focus": [
+        "doc"
+       ]
+      },
+      {
+       "t": 13.97,
+       "focus": [
+        "frame"
+       ]
+      },
+      {
+       "t": 20.3,
+       "focus": [
+        "token"
+       ]
+      },
+      {
+       "t": 27.45,
+       "focus": [
+        "runtime",
+        "suggest"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 6.17,
+       "text": "The sandboxed page is the most open thing a model can write, so it is fenced in on every side."
+      },
+      {
+       "t": 6.67,
+       "end": 13.47,
+       "text": "The page is wrapped in a policy that allows no network, and a tiny bridge script that runs before anything else."
+      },
+      {
+       "t": 13.97,
+       "end": 19.8,
+       "text": "The frame gets an origin of its own, so it cannot read the chat, its cookies, or its storage."
+      },
+      {
+       "t": 20.3,
+       "end": 26.95,
+       "text": "The bridge hands the chat a one time token and a private channel, and from then on only that channel is heard."
+      },
+      {
+       "t": 27.45,
+       "end": 35.7,
+       "text": "The page can ask for its height and offer a reply, but the reply only reaches the message box when the reader presses the button under the frame."
+      },
+      {
+       "t": 36.02,
+       "end": 43.35,
+       "text": "One known hole remains: a page can still leak text by navigating its own frame, which is why this is opt in."
+      }
+     ]
+    },
+    "whole-turns-live-and-stored": {
+     "file": "voice/gui_one_reply/whole-turns-live-and-stored.mp3",
+     "duration": 35.77,
+     "cues": [
+      {
+       "t": 6.28,
+       "focus": [
+        "events"
+       ]
+      },
+      {
+       "t": 13.55,
+       "focus": [
+        "tool_call"
+       ]
+      },
+      {
+       "t": 19.43,
+       "focus": [
+        "view"
+       ]
+      },
+      {
+       "t": 26.65,
+       "focus": [
+        "budget"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 5.78,
+       "text": "A real turn is more than text, because the model can call tools in the middle of its answer."
+      },
+      {
+       "t": 6.28,
+       "end": 13.05,
+       "text": "The turn renderer takes a stream of events: slices of text, and tool parts whose state changes as they run."
+      },
+      {
+       "t": 13.55,
+       "end": 18.93,
+       "text": "A tool call closes the text before it, and a fresh renderer starts after it."
+      },
+      {
+       "t": 19.43,
+       "end": 26.15,
+       "text": "The app draws each tool part, or falls back to the tool's short note, and wraps it with its name and state."
+      },
+      {
+       "t": 26.65,
+       "end": 35.45,
+       "text": "One component budget covers the whole turn, and a stored message is drawn the same way, so a reply looks the same live and after a reload."
+      }
+     ]
+    },
+    "pressing-a-form": {
+     "file": "voice/gui_one_reply/pressing-a-form.mp3",
+     "duration": 38,
+     "cues": [
+      {
+       "t": 4.9,
+       "focus": [
+        "reader",
+        "runtime"
+       ]
+      },
+      {
+       "t": 13.15,
+       "focus": [
+        "send"
+       ]
+      },
+      {
+       "t": 17.75,
+       "focus": [
+        "text_field"
+       ]
+      },
+      {
+       "t": 24.6,
+       "focus": [
+        "answers"
+       ]
+      },
+      {
+       "t": 31.58,
+       "focus": [
+        "show_field"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.4,
+       "text": "Some components talk back, and every one of them is a plain form."
+      },
+      {
+       "t": 4.9,
+       "end": 12.65,
+       "text": "When the reader presses one, the chat runtime sends it without a page load, or the browser posts it itself when scripts are off."
+      },
+      {
+       "t": 13.15,
+       "end": 17.25,
+       "text": "The send handler turns the form into the reader's next message."
+      },
+      {
+       "t": 17.75,
+       "end": 24.1,
+       "text": "A field named text is the whole message, which is how a suggestion button and a single choice work."
+      },
+      {
+       "t": 24.6,
+       "end": 31.08,
+       "text": "A generated form marks its fields as answers, and each one becomes a line with a name and a value."
+      },
+      {
+       "t": 31.58,
+       "end": 37.68,
+       "text": "A show field says what the thread shows instead, such as one summary line for a whole swipe deck."
+      }
+     ]
+    },
+    "the-loop-closes": {
+     "file": "voice/gui_one_reply/the-loop-closes.mp3",
+     "duration": 30.49,
+     "cues": [
+      {
+       "t": 2.6,
+       "focus": [
+        "gui_components"
+       ]
+      },
+      {
+       "t": 11.45,
+       "focus": [
+        "chat_ui"
+       ]
+      },
+      {
+       "t": 15.88,
+       "focus": [
+        "gui_form_reply",
+        "server_kit"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.1,
+       "text": "So the loop closes."
+      },
+      {
+       "t": 2.6,
+       "end": 10.95,
+       "text": "The components the model writes are ordinary component files, which Bascik renders on each request with every prop treated as text."
+      },
+      {
+       "t": 11.45,
+       "end": 15.38,
+       "text": "The chat shows the finished HTML as it streams."
+      },
+      {
+       "t": 15.88,
+       "end": 22.15,
+       "text": "When the reader presses something, the server stores it as their next message, and the model answers again."
+      },
+      {
+       "t": 22.47,
+       "end": 30.17,
+       "text": "If you remember one thing, remember that the renderer is the only gate between what a model writes and what a reader's browser runs."
+      }
+     ]
+    }
+   }
+  },
+  "vox_one_call": {
+   "voice": "bf_emma",
+   "model": "mlx-community/Kokoro-82M-bf16",
+   "rendered": "2026-11-28T21:11:13.227Z",
+   "steps": {
+    "two-kinds-of-voice": {
+     "file": "voice/vox_one_call/two-kinds-of-voice.mp3",
+     "duration": 25.86,
+     "cues": [
+      {
+       "t": 3.75,
+       "focus": [
+        "reader"
+       ]
+      },
+      {
+       "t": 20.99,
+       "focus": [
+        "vox_call_ui"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.25,
+       "text": "Welcome to the voice part of the chat package."
+      },
+      {
+       "t": 3.75,
+       "end": 6.97,
+       "text": "A reader can talk to the chat in two ways."
+      },
+      {
+       "t": 7.29,
+       "end": 14,
+       "text": "The first is a call: a speech model, which hears audio and answers with audio, with no typing in between."
+      },
+      {
+       "t": 14.32,
+       "end": 20.49,
+       "text": "The second uses the browser's own voice to read replies out, and we come back to it at the end."
+      },
+      {
+       "t": 20.99,
+       "end": 25.54,
+       "text": "Everything starts with one button in the message box, the call button."
+      }
+     ]
+    },
+    "the-server-hands-out-a": {
+     "file": "voice/vox_one_call/the-server-hands-out-a.mp3",
+     "duration": 33.8,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "srv_voice_routes"
+       ]
+      },
+      {
+       "t": 4.85,
+       "focus": [
+        "leftover"
+       ]
+      },
+      {
+       "t": 18,
+       "focus": [
+        "prompt"
+       ]
+      },
+      {
+       "t": 27.45,
+       "focus": [
+        "ticket"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.35,
+       "text": "Pressing the button asks the server's voice session route for a ticket."
+      },
+      {
+       "t": 4.85,
+       "end": 17.5,
+       "text": "First, the server looks for a turn that an earlier call left half done, because the page was closed, and stores it, with any tool still waiting for approval marked as denied, so nobody can approve it from the new call."
+      },
+      {
+       "t": 18,
+       "end": 26.95,
+       "text": "Then it builds the instructions and the tools, adding two of its own: show, to put components on screen, and fill form, to answer a form for the reader."
+      },
+      {
+       "t": 27.45,
+       "end": 33.48,
+       "text": "The provider turns all of that into a ticket, good for one call, that never carries the secret key."
+      }
+     ]
+    },
+    "two-providers-two-shapes": {
+     "file": "voice/vox_one_call/two-providers-two-shapes.mp3",
+     "duration": 25.19,
+     "cues": [
+      {
+       "t": 4.12,
+       "focus": [
+        "vox_gemini"
+       ]
+      },
+      {
+       "t": 13.15,
+       "focus": [
+        "vox_azure"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.62,
+       "text": "The two providers differ in one important way."
+      },
+      {
+       "t": 4.12,
+       "end": 12.65,
+       "text": "Google can make a token that opens exactly one call, with the instructions sealed inside, so the browser's audio goes straight to Google."
+      },
+      {
+       "t": 13.15,
+       "end": 14.9,
+       "text": "Azure cannot."
+      },
+      {
+       "t": 15.22,
+       "end": 18.92,
+       "text": "Its key would open the whole account to anyone holding it."
+      },
+      {
+       "t": 19.24,
+       "end": 24.87,
+       "text": "So for Azure, the audio goes through a small relay that runs inside our own server."
+      }
+     ]
+    },
+    "inside-the-azure-relay": {
+     "file": "voice/vox_one_call/inside-the-azure-relay.mp3",
+     "duration": 35.69,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "ticket"
+       ]
+      },
+      {
+       "t": 7.65,
+       "focus": [
+        "limits"
+       ]
+      },
+      {
+       "t": 14.07,
+       "focus": [
+        "dial"
+       ]
+      },
+      {
+       "t": 22.42,
+       "focus": [
+        "filter"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 7.15,
+       "text": "The browser connects to the relay with its ticket, which is taken from a shared store, so it works once, on any server."
+      },
+      {
+       "t": 7.65,
+       "end": 13.57,
+       "text": "The relay refuses a call when it already holds a hundred, or when one reader has three open."
+      },
+      {
+       "t": 14.07,
+       "end": 21.92,
+       "text": "Then it dials Azure with the key, sends the session setup itself, and only then lets through what the browser said while it waited."
+      },
+      {
+       "t": 22.42,
+       "end": 31.17,
+       "text": "Every message from the browser is rebuilt field by field: microphone audio, a typed message, a tool's answer, start or stop a reply."
+      },
+      {
+       "t": 31.49,
+       "end": 35.37,
+       "text": "Anything else, like a new set of instructions, is dropped."
+      }
+     ]
+    },
+    "one-module-per-protocol": {
+     "file": "voice/vox_one_call/one-module-per-protocol.mp3",
+     "duration": 26.02,
+     "cues": [
+      {
+       "t": 2.45,
+       "focus": [
+        "vox_wires"
+       ]
+      },
+      {
+       "t": 16.59,
+       "focus": [
+        "vox_sound"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 1.95,
+       "text": "Back in the browser."
+      },
+      {
+       "t": 2.45,
+       "end": 7.38,
+       "text": "The ticket says which protocol to speak, and a small module speaks each one."
+      },
+      {
+       "t": 7.7,
+       "end": 16.09,
+       "text": "They turn every message that comes back into the same few actions: the reader said this, the model said that, play this audio, end the turn."
+      },
+      {
+       "t": 16.59,
+       "end": 25.7,
+       "text": "Meanwhile the microphone is sent in pieces of a tenth of a second, and the model's voice is queued and played, with a caption of six words that follows it."
+      }
+     ]
+    },
+    "a-tool-that-needs-approval": {
+     "file": "voice/vox_one_call/a-tool-that-needs-approval.mp3",
+     "duration": 45.68,
+     "cues": [
+      {
+       "t": 4.72,
+       "focus": [
+        "browser"
+       ]
+      },
+      {
+       "t": 10.47,
+       "focus": [
+        "start"
+       ]
+      },
+      {
+       "t": 18.5,
+       "focus": [
+        "approval",
+        "card"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.22,
+       "text": "Now the model wants to do something, say, place a hold on a book."
+      },
+      {
+       "t": 4.72,
+       "end": 9.97,
+       "text": "The request arrives in the browser, but the browser only passes it to the server."
+      },
+      {
+       "t": 10.47,
+       "end": 18,
+       "text": "The server checks the input, records the call under a lock, so that it can only ever run once, however many copies arrive."
+      },
+      {
+       "t": 18.5,
+       "end": 28.27,
+       "text": "This tool needs the reader's yes, so the server answers with an approval card, the model waits on the line, and the status says it is waiting for an answer on screen."
+      },
+      {
+       "t": 28.59,
+       "end": 39.62,
+       "text": "When the reader presses Allow, the server runs the call the model made, not anything sent with the button, and the model hears what came of it in the same words a typed reply's model would."
+      },
+      {
+       "t": 39.94,
+       "end": 45.36,
+       "text": "If the reader cuts in and Gemini takes the call back, the card counts as Don't allow."
+      }
+     ]
+    },
+    "the-reader-cuts-in": {
+     "file": "voice/vox_one_call/the-reader-cuts-in.mp3",
+     "duration": 29.39,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "speech"
+       ]
+      },
+      {
+       "t": 10.5,
+       "focus": [
+        "heard"
+       ]
+      },
+      {
+       "t": 14.47,
+       "focus": [
+        "drop"
+       ]
+      },
+      {
+       "t": 24.62,
+       "focus": [
+        "keep"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.3,
+       "text": "Sometimes the reader starts talking while the model is still answering."
+      },
+      {
+       "t": 4.62,
+       "end": 10,
+       "text": "The voice stops at once, and anything still arriving from that reply is thrown away."
+      },
+      {
+       "t": 10.5,
+       "end": 13.97,
+       "text": "Then one question: had the reader really heard it?"
+      },
+      {
+       "t": 14.47,
+       "end": 24.12,
+       "text": "If less than half a second played, and it showed nothing, the model was answering a pause for thought, so the reply is removed and the reader's turn simply goes on."
+      },
+      {
+       "t": 24.62,
+       "end": 29.07,
+       "text": "Otherwise the reply stays, its turn ends, and a new one begins."
+      }
+     ]
+    },
+    "every-turn-is-stored": {
+     "file": "voice/vox_one_call/every-turn-is-stored.mp3",
+     "duration": 26.77,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "browser"
+       ]
+      },
+      {
+       "t": 8,
+       "focus": [
+        "dupe"
+       ]
+      },
+      {
+       "t": 12.03,
+       "focus": [
+        "messages"
+       ]
+      },
+      {
+       "t": 21.52,
+       "focus": [
+        "unfinished"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 7.5,
+       "text": "When a turn ends, the browser sends the two transcripts, with a name for the turn, and tries once more if the server fails."
+      },
+      {
+       "t": 8,
+       "end": 11.53,
+       "text": "The name means a turn sent twice is stored once."
+      },
+      {
+       "t": 12.03,
+       "end": 21.02,
+       "text": "What the reader said becomes one message, and what the model said, called and showed becomes another, made of parts, so a reload draws the cards again."
+      },
+      {
+       "t": 21.52,
+       "end": 26.45,
+       "text": "A tool still running when its turn is stored is recorded as ended with the call."
+      }
+     ]
+    },
+    "hanging-up": {
+     "file": "voice/vox_one_call/hanging-up.mp3",
+     "duration": 25.41,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "vox_idle"
+       ]
+      },
+      {
+       "t": 15.85,
+       "focus": [
+        "hang"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 6.47,
+       "text": "A call that is forgotten keeps costing money, because every answer is billed with the whole call before it."
+      },
+      {
+       "t": 6.79,
+       "end": 15.35,
+       "text": "So after two minutes with nothing happening, the call asks if anyone is still there, with two short tones, and half a minute later it ends."
+      },
+      {
+       "t": 15.85,
+       "end": 22.75,
+       "text": "Hanging up, either way, stores the last turn, denies any approval still waiting, and lets go of the microphone."
+      },
+      {
+       "t": 23.07,
+       "end": 25.09,
+       "text": "That is a whole call."
+      }
+     ]
+    }
+   }
+  },
+  "vox_reading_aids_tour": {
+   "voice": "bf_emma",
+   "model": "mlx-community/Kokoro-82M-bf16",
+   "rendered": "2026-11-28T21:11:19.148Z",
+   "steps": {
+    "the-free-voice": {
+     "file": "voice/vox_reading_aids_tour/the-free-voice.mp3",
+     "duration": 14.41,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "vox_reading_aids"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.03,
+       "text": "The second kind of voice needs no provider and costs nothing."
+      },
+      {
+       "t": 4.35,
+       "end": 10.2,
+       "text": "A button in the message box opens three reading aids: captions, read aloud, and dictate."
+      },
+      {
+       "t": 10.52,
+       "end": 14.09,
+       "text": "They use the speech the browser already has built in."
+      }
+     ]
+    },
+    "what-is-worth-saying": {
+     "file": "voice/vox_reading_aids_tour/what-is-worth-saying.mp3",
+     "duration": 22.11,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "reply"
+       ]
+      },
+      {
+       "t": 4.4,
+       "focus": [
+        "speak"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.9,
+       "text": "As a reply streams in, the reading aids watch it grow."
+      },
+      {
+       "t": 4.4,
+       "end": 7.15,
+       "text": "Plain prose is read as written."
+      },
+      {
+       "t": 7.47,
+       "end": 14.12,
+       "text": "A component, like a chart or a row of book cards, is a picture, and reading its markup out helps nobody."
+      },
+      {
+       "t": 14.44,
+       "end": 21.79,
+       "text": "So it is skipped, unless an element in it carries a data say attribute, which a book card uses to say its title."
+      }
+     ]
+    },
+    "one-sentence-at-a-time": {
+     "file": "voice/vox_reading_aids_tour/one-sentence-at-a-time.mp3",
+     "duration": 21.92,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "sentences"
+       ]
+      },
+      {
+       "t": 5.95,
+       "focus": [
+        "browser_voice"
+       ]
+      },
+      {
+       "t": 14.98,
+       "focus": [
+        "caption"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 5.45,
+       "text": "Only whole sentences are spoken, as soon as each one is complete, and never twice."
+      },
+      {
+       "t": 5.95,
+       "end": 14.48,
+       "text": "With read aloud on, the browser's voice says them; with only captions on, the words step by at a reading pace, a long word held a little longer."
+      },
+      {
+       "t": 14.98,
+       "end": 21.6,
+       "text": "The caption shows six words at a time, the current one in bold, and moves with each word the voice reports."
+      }
+     ]
+    },
+    "dictation-is-a-conversation": {
+     "file": "voice/vox_reading_aids_tour/dictation-is-a-conversation.mp3",
+     "duration": 30.75,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "dictate"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.02,
+       "text": "Dictate turns it into a conversation."
+      },
+      {
+       "t": 3.34,
+       "end": 7.54,
+       "text": "It listens, puts what it heard into the message box, and sends it."
+      },
+      {
+       "t": 7.87,
+       "end": 11.87,
+       "text": "When the reply has been read to its end, it listens again."
+      },
+      {
+       "t": 12.19,
+       "end": 22.84,
+       "text": "A browser also stops listening after a silence, so dictation starts again by itself, and turns itself off, saying why, when there is no microphone or listening keeps failing."
+      },
+      {
+       "t": 23.16,
+       "end": 30.43,
+       "text": "The microphone is only ever turned on by a press during this visit, never because of a setting remembered from the last one."
+      }
+     ]
+    },
+    "stepping-aside-for-a-call": {
+     "file": "voice/vox_reading_aids_tour/stepping-aside-for-a-call.mp3",
+     "duration": 16.21,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "call"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.5,
+       "text": "A call has its own voice and its own captions."
+      },
+      {
+       "t": 3.82,
+       "end": 12.07,
+       "text": "So when a call starts, the reading aids stop speaking and stop listening, otherwise everything the reader said would reach the model twice."
+      },
+      {
+       "t": 12.39,
+       "end": 15.89,
+       "text": "When the call ends, dictation picks up where it was."
+      }
+     ]
+    }
+   }
+  },
+  "qa_how_a_change_is_proved": {
+   "voice": "bf_emma",
+   "model": "mlx-community/Kokoro-82M-bf16",
+   "rendered": "2026-11-28T21:11:28.596Z",
+   "steps": {
+    "three-rings-of-tests": {
+     "file": "voice/qa_how_a_change_is_proved/three-rings-of-tests.mp3",
+     "duration": 28.66,
+     "cues": [
+      {
+       "t": 4.72,
+       "focus": [
+        "q_change"
+       ]
+      },
+      {
+       "t": 7.85,
+       "focus": [
+        "qa_unit"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.22,
+       "text": "Let's walk through how we know a change to the AI package works."
+      },
+      {
+       "t": 4.72,
+       "end": 7.35,
+       "text": "Picture a change you just made."
+      },
+      {
+       "t": 7.85,
+       "end": 15.68,
+       "text": "The first ring is the unit tests: small checks of single functions, run by a tool called Vitest, with no browser at all."
+      },
+      {
+       "t": 16,
+       "end": 18.3,
+       "text": "They finish in seconds."
+      },
+      {
+       "t": 18.62,
+       "end": 28.34,
+       "text": "A second, slower set packs the built package and imports it the way someone else's project would, which catches a broken export before anyone installs it."
+      }
+     ]
+    },
+    "the-browser-lane-uses-the": {
+     "file": "voice/qa_how_a_change_is_proved/the-browser-lane-uses-the.mp3",
+     "duration": 32.27,
+     "cues": [
+      {
+       "t": 3.38,
+       "focus": [
+        "qa_browser"
+       ]
+      },
+      {
+       "t": 8.08,
+       "focus": [
+        "qa_demo"
+       ]
+      },
+      {
+       "t": 17.27,
+       "focus": [
+        "qa_examples"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.88,
+       "text": "The second ring is the browser tests."
+      },
+      {
+       "t": 3.38,
+       "end": 7.58,
+       "text": "They drive a real Chromium browser with a tool called Playwright."
+      },
+      {
+       "t": 8.08,
+       "end": 16.77,
+       "text": "What they open is mostly the demo site, the same site a person would try, plus a few fixture pages inside it that hold one part alone."
+      },
+      {
+       "t": 17.27,
+       "end": 25.25,
+       "text": "One group opens the starter project instead, to prove that a page with nothing but the one chat tag is already a working chat."
+      },
+      {
+       "t": 25.57,
+       "end": 31.95,
+       "text": "So the demo is both a showcase and the test bed, and a change that breaks the demo breaks the tests."
+      }
+     ]
+    },
+    "five-servers-three-ways-to": {
+     "file": "voice/qa_how_a_change_is_proved/five-servers-three-ways-to.mp3",
+     "duration": 36.48,
+     "cues": [
+      {
+       "t": 3.25,
+       "focus": [
+        "q_servers"
+       ]
+      },
+      {
+       "t": 22.67,
+       "focus": [
+        "q_projects"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.75,
+       "text": "Here is what one run sets up."
+      },
+      {
+       "t": 3.25,
+       "end": 14.62,
+       "text": "Before any test starts, the config starts five servers: the starter, the demo, a stand-in for a local model, and stand-ins for the two voice providers, Gemini Live and Azure Voice Live."
+      },
+      {
+       "t": 14.95,
+       "end": 22.17,
+       "text": "A stand-in is a tiny server that speaks just enough of a provider's protocol, so no key and no network are needed."
+      },
+      {
+       "t": 22.67,
+       "end": 30.87,
+       "text": "Then every chat spec runs twice: once with JavaScript switched off, because the chat must work as plain forms, and once with it on."
+      },
+      {
+       "t": 31.19,
+       "end": 36.16,
+       "text": "A third project starts the browser with a sound file in place of a microphone."
+      }
+     ]
+    },
+    "sound-in": {
+     "file": "voice/qa_how_a_change_is_proved/sound-in.mp3",
+     "duration": 31.39,
+     "cues": [
+      {
+       "t": 6.03,
+       "focus": [
+        "qa_signal"
+       ]
+      },
+      {
+       "t": 15.22,
+       "focus": [
+        "qa_lab_page"
+       ]
+      },
+      {
+       "t": 25.67,
+       "focus": [
+        "qa_stand_ins"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 5.53,
+       "text": "Voice is where a page can look right and sound wrong, so the voice lab tests it as sound."
+      },
+      {
+       "t": 6.03,
+       "end": 14.72,
+       "text": "Instead of a recording, it makes a speech-like buzz from a formula, the same samples every time, so every quarter second can be told apart."
+      },
+      {
+       "t": 15.22,
+       "end": 20.2,
+       "text": "A script in the page replaces the microphone with a stream the test speaks into."
+      },
+      {
+       "t": 20.52,
+       "end": 25.17,
+       "text": "The page's own code still captures it, resamples it, and sends it."
+      },
+      {
+       "t": 25.67,
+       "end": 31.07,
+       "text": "The stand-in provider keeps every piece it receives, and the test asks for them back."
+      }
+     ]
+    },
+    "sound-out-and-the-numbers": {
+     "file": "voice/qa_how_a_change_is_proved/sound-out-and-the-numbers.mp3",
+     "duration": 35.57,
+     "cues": [
+      {
+       "t": 6.92,
+       "focus": [
+        "qa_lab_page"
+       ]
+      },
+      {
+       "t": 13.39,
+       "focus": [
+        "q_compare"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.88,
+       "text": "The other direction works the same way."
+      },
+      {
+       "t": 3.19,
+       "end": 6.42,
+       "text": "The stand-in answers in a known voice, and"
+      },
+      {
+       "t": 6.92,
+       "end": 12.89,
+       "text": "the lab script records every sample the page sends to the speakers, with the time it was played."
+      },
+      {
+       "t": 13.39,
+       "end": 15.84,
+       "text": "Now the test can compare."
+      },
+      {
+       "t": 16.16,
+       "end": 20.16,
+       "text": "Did each quarter second arrive, at the right speed and loudness?"
+      },
+      {
+       "t": 20.48,
+       "end": 23.84,
+       "text": "Was the voice played whole, with no gap or click?"
+      },
+      {
+       "t": 24.16,
+       "end": 28.96,
+       "text": "When the reader cut in, did the voice stop within seven hundred milliseconds?"
+      },
+      {
+       "t": 29.28,
+       "end": 35.25,
+       "text": "Every number is written into the test report, so a slow drift shows before it becomes a failure."
+      }
+     ]
+    },
+    "cassettes-keep-the-stand-ins": {
+     "file": "voice/qa_how_a_change_is_proved/cassettes-keep-the-stand-ins.mp3",
+     "duration": 32.39,
+     "cues": [
+      {
+       "t": 7.2,
+       "focus": [
+        "q_record"
+       ]
+      },
+      {
+       "t": 14.89,
+       "focus": [
+        "q_scrub"
+       ]
+      },
+      {
+       "t": 21.87,
+       "focus": [
+        "q_play"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.88,
+       "text": "A stand-in only says what its author thought a provider says."
+      },
+      {
+       "t": 4.2,
+       "end": 6.7,
+       "text": "So we also keep cassettes."
+      },
+      {
+       "t": 7.2,
+       "end": 14.39,
+       "text": "A recorder sits between the page and the real provider and writes down every message, in order, with the time between them."
+      },
+      {
+       "t": 14.89,
+       "end": 21.37,
+       "text": "Keys, tokens and session ids are taken out, and the reader's own audio is kept only as its size."
+      },
+      {
+       "t": 21.87,
+       "end": 32.07,
+       "text": "On every run, the stand-in plays each cassette back with its recorded gaps, and the call must stay up, play the voice once, show the words, and let go of the microphone at the end."
+      }
+     ]
+    },
+    "the-live-lane-needs-keys": {
+     "file": "voice/qa_how_a_change_is_proved/the-live-lane-needs-keys.mp3",
+     "duration": 30.6,
+     "cues": [
+      {
+       "t": 5.35,
+       "focus": [
+        "q_keys"
+       ]
+      },
+      {
+       "t": 9.3,
+       "focus": [
+        "q_speech"
+       ]
+      },
+      {
+       "t": 17.05,
+       "focus": [
+        "q_measure"
+       ]
+      },
+      {
+       "t": 24.48,
+       "focus": [
+        "q_cassette"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.85,
+       "text": "The third ring is the live lane, and it is the only one that costs money."
+      },
+      {
+       "t": 5.35,
+       "end": 8.8,
+       "text": "You run it by hand with a provider key in your shell."
+      },
+      {
+       "t": 9.3,
+       "end": 16.55,
+       "text": "It says real speech into the page: your own recording of each sentence if you made one, or on a Mac, the system voice."
+      },
+      {
+       "t": 17.05,
+       "end": 23.98,
+       "text": "It checks that the provider wrote down most of the words, answered within ten seconds, and stopped talking when cut in on."
+      },
+      {
+       "t": 24.48,
+       "end": 30.28,
+       "text": "Each call is saved as a cassette, which the free playback lane then replays on every push."
+      }
+     ]
+    },
+    "what-runs-on-every-push": {
+     "file": "voice/qa_how_a_change_is_proved/what-runs-on-every-push.mp3",
+     "duration": 33.56,
+     "cues": [
+      {
+       "t": 2.52,
+       "focus": [
+        "q_ci"
+       ]
+      },
+      {
+       "t": 19.82,
+       "focus": [
+        "q_keys",
+        "qa_live"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2.02,
+       "text": "Let's come back up."
+      },
+      {
+       "t": 2.52,
+       "end": 16.57,
+       "text": "On every push that touches the package, continuous integration, C I for short, runs the unit and integration tests, the whole browser lane including the voice lab and the cassettes, and a separate lane for the Cloudflare Workers example."
+      },
+      {
+       "t": 16.89,
+       "end": 19.32,
+       "text": "Nothing in those needs a key."
+      },
+      {
+       "t": 19.82,
+       "end": 26.62,
+       "text": "The live lane is the one thing left to a developer with keys, and what it learns comes back into C I as cassettes."
+      },
+      {
+       "t": 26.94,
+       "end": 33.24,
+       "text": "That is the whole story: cheap checks everywhere, and the expensive truth recorded once and replayed."
+      }
+     ]
+    }
+   }
+  },
+  "qa_demo_from_parts": {
+   "voice": "bf_emma",
+   "model": "mlx-community/Kokoro-82M-bf16",
+   "rendered": "2026-11-28T21:11:36.113Z",
+   "steps": {
+    "three-projects-one-package": {
+     "file": "voice/qa_demo_from_parts/three-projects-one-package.mp3",
+     "duration": 24.74,
+     "cues": [
+      {
+       "t": 5.38,
+       "focus": [
+        "qa_demo"
+       ]
+      },
+      {
+       "t": 10.6,
+       "focus": [
+        "qa_examples"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.88,
+       "text": "The package ships parts, and three projects in the repository put them together."
+      },
+      {
+       "t": 5.38,
+       "end": 10.1,
+       "text": "The demo site has four chat apps and is the fullest use of the package."
+      },
+      {
+       "t": 10.6,
+       "end": 19.4,
+       "text": "The examples are smaller: a starter, which is the least you can write and still have a chat, and the same bookshop chat running on Cloudflare Workers."
+      },
+      {
+       "t": 19.72,
+       "end": 24.42,
+       "text": "None of them adds behavior the package does not have; they only choose."
+      }
+     ]
+    },
+    "a-page-is-the-chat": {
+     "file": "voice/qa_demo_from_parts/a-page-is-the-chat.mp3",
+     "duration": 25.22,
+     "cues": [
+      {
+       "t": 2.5,
+       "focus": [
+        "q_page"
+       ]
+      },
+      {
+       "t": 17.37,
+       "focus": [
+        "q_route"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 2,
+       "text": "Start with a page."
+      },
+      {
+       "t": 2.5,
+       "end": 11.85,
+       "text": "Each app's page is the package's chat app tag, with two of its slots filled: the sidebar, for the demo's links between apps, and the composer, for the voice parts."
+      },
+      {
+       "t": 12.17,
+       "end": 16.87,
+       "text": "A slot is a place in a component where a page can put its own content."
+      },
+      {
+       "t": 17.37,
+       "end": 24.9,
+       "text": "Every form on the page posts to an API route, and each route file is one line that hands the request to the right handler."
+      }
+     ]
+    },
+    "one-chat-per-app": {
+     "file": "voice/qa_demo_from_parts/one-chat-per-app.mp3",
+     "duration": 29.02,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "q_chatfor"
+       ]
+      },
+      {
+       "t": 9,
+       "focus": [
+        "srv_create_chat"
+       ]
+      },
+      {
+       "t": 17.65,
+       "focus": [
+        "q_model"
+       ]
+      },
+      {
+       "t": 24.75,
+       "focus": [
+        "q_voice"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 8.5,
+       "text": "The route works out which app the request is for, from a form field, the page's path, or the page it came from, and keeps one chat for each app."
+      },
+      {
+       "t": 9,
+       "end": 17.15,
+       "text": "That chat is made by the package's create chat function: conversations, sessions, live replies and every handler come from there."
+      },
+      {
+       "t": 17.65,
+       "end": 24.25,
+       "text": "The demo only chooses the model, from what the server is set up with, and falls back to an offline script."
+      },
+      {
+       "t": 24.75,
+       "end": 28.7,
+       "text": "And it chooses the voice providers its environment names."
+      }
+     ]
+    },
+    "four-apps": {
+     "file": "voice/qa_demo_from_parts/four-apps.mp3",
+     "duration": 34.52,
+     "cues": [
+      {
+       "t": 3.92,
+       "focus": [
+        "q_books"
+       ]
+      },
+      {
+       "t": 9.7,
+       "focus": [
+        "q_docs"
+       ]
+      },
+      {
+       "t": 14.15,
+       "focus": [
+        "q_data"
+       ]
+      },
+      {
+       "t": 22.25,
+       "focus": [
+        "q_review"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 3.42,
+       "text": "The four apps differ only in what they hand the chat."
+      },
+      {
+       "t": 3.92,
+       "end": 9.2,
+       "text": "The bookshop shows book cards, takes attachments, and asks before it places a hold."
+      },
+      {
+       "t": 9.7,
+       "end": 13.65,
+       "text": "Ask the docs searches and reads the Bascik docs pages."
+      },
+      {
+       "t": 14.15,
+       "end": 21.75,
+       "text": "The sales analyst writes read-only database queries, which run in a separate process so a runaway query can be stopped."
+      },
+      {
+       "t": 22.25,
+       "end": 27.6,
+       "text": "The knowledge review asks an expert to confirm what was read, with forms made for it."
+      },
+      {
+       "t": 27.92,
+       "end": 34.2,
+       "text": "Each app has a script that answers when no model is set up, which is what makes the tests repeatable."
+      }
+     ]
+    },
+    "the-starter": {
+     "file": "voice/qa_demo_from_parts/the-starter.mp3",
+     "duration": 20.59,
+     "cues": [
+      {
+       "t": 0,
+       "focus": [
+        "qa_starter"
+       ]
+      },
+      {
+       "t": 4.72,
+       "focus": [
+        "q_starter_chat"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.22,
+       "text": "The starter's page is one tag, the chat app, and nothing else."
+      },
+      {
+       "t": 4.72,
+       "end": 12.6,
+       "text": "Its chat module makes one chat with a scripted model, so it runs without a key, and keeps conversations in a folder on disk."
+      },
+      {
+       "t": 12.92,
+       "end": 15.25,
+       "text": "That is the whole project."
+      },
+      {
+       "t": 15.57,
+       "end": 20.27,
+       "text": "The browser tests open it to prove the parts' defaults add up to a chat."
+      }
+     ]
+    },
+    "the-same-chat-on-workers": {
+     "file": "voice/qa_demo_from_parts/the-same-chat-on-workers.mp3",
+     "duration": 32.2,
+     "cues": [
+      {
+       "t": 5.25,
+       "focus": [
+        "q_wrapper"
+       ]
+      },
+      {
+       "t": 9.75,
+       "focus": [
+        "q_generated"
+       ]
+      },
+      {
+       "t": 14.68,
+       "focus": [
+        "q_limits"
+       ]
+      },
+      {
+       "t": 21.58,
+       "focus": [
+        "qa_cloudflare"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 4.75,
+       "text": "The Workers example is the bookshop again, built for a public, shared host."
+      },
+      {
+       "t": 5.25,
+       "end": 9.25,
+       "text": "A small wrapper caps how many requests one address may make."
+      },
+      {
+       "t": 9.75,
+       "end": 14.18,
+       "text": "Then the Worker that Bascik generates serves the pages and the routes."
+      },
+      {
+       "t": 14.68,
+       "end": 21.08,
+       "text": "Each chat route first counts the sends from that address, so no spelling of a path gets around the limits."
+      },
+      {
+       "t": 21.58,
+       "end": 31.88,
+       "text": "The chat itself is the same bookshop app, but its storage is Durable Objects: small stateful servers that Cloudflare runs, one per reader and one per conversation."
+      }
+     ]
+    },
+    "shown-and-tested-at-once": {
+     "file": "voice/qa_demo_from_parts/shown-and-tested-at-once.mp3",
+     "duration": 18.87,
+     "cues": [
+      {
+       "t": 2.2,
+       "focus": [
+        "qa_demo",
+        "qa_examples"
+       ]
+      },
+      {
+       "t": 6.6,
+       "focus": [
+        "qa_browser"
+       ]
+      }
+     ],
+     "captions": [
+      {
+       "t": 0,
+       "end": 1.7,
+       "text": "Back at the top."
+      },
+      {
+       "t": 2.2,
+       "end": 6.1,
+       "text": "These projects are how the package is shown to people, and"
+      },
+      {
+       "t": 6.6,
+       "end": 9.6,
+       "text": "they are also what the browser tests open."
+      },
+      {
+       "t": 9.92,
+       "end": 18.55,
+       "text": "So when the demo looks right in a review, it is because the same pages passed in a browser, with and without JavaScript, a moment before."
+      }
+     ]
+    }
+   }
+  }
+ }
+}
