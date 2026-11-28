@@ -6,6 +6,7 @@
 import type { Tool } from "../model.ts";
 import type { VoiceSessionConfig } from "../voice.ts";
 import { pauseMsOf } from "../voice/pause.ts";
+import { MAX_VOICE_TOOL_OUTPUT } from "../voice/tool-calls.ts";
 
 const isAzureVoice = (name: string): boolean =>
   /^[a-z]{2,3}-[A-Z]{2}-/.test(name);
@@ -75,6 +76,15 @@ const text = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.length <= max;
 
 /**
+ * The most characters of a tool's result the relay passes on. Twice what the
+ * server kit tells a voice model (`MAX_VOICE_TOOL_OUTPUT`), so a result it cut
+ * always passes.
+ */
+export const MAX_RELAYED_TOOL_OUTPUT = 2 * MAX_VOICE_TOOL_OUTPUT;
+/** What the model is told in place of a result too long to pass on, so it does not wait for one. */
+export const TOO_LONG_TO_RELAY = "Error: the tool's result was too long.";
+
+/**
  * What a browser may say to the provider through the relay, rebuilt field by
  * field: microphone audio, a typed message, a tool's result, and asking for
  * or stopping a reply. `call.active` is said to the relay and goes no
@@ -109,9 +119,17 @@ export function relayedClientEvent(
         content,
       } = item as Record<string, unknown>;
       if (kind === "function_call_output") {
-        return text(call_id, 200) && text(output, 200_000)
-          ? { type, item: { type: kind, call_id, output } }
-          : null;
+        if (!text(call_id, 200) || typeof output !== "string") return null;
+        return {
+          type,
+          item: {
+            type: kind,
+            call_id,
+            output: text(output, MAX_RELAYED_TOOL_OUTPUT)
+              ? output
+              : TOO_LONG_TO_RELAY,
+          },
+        };
       }
       const said = Array.isArray(content)
         ? (content[0] as { text?: unknown } | undefined)?.text

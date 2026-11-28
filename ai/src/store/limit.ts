@@ -15,13 +15,16 @@ import type {
 export const MAX_CONVERSATIONS = 200;
 
 /**
- * The most one conversation holds, as UTF-8 bytes of its JSON. A longer one
- * loses its oldest messages when it is saved. The newest message is always
- * kept, so one conversation can be longer by that message alone: the chat
- * caps a voice turn at `MAX_VOICE_TURN_CHARS` characters, up to three bytes
- * each, about 1.5 MiB.
+ * The most one conversation holds by default, as UTF-8 bytes of its JSON:
+ * 2 MiB. `createChat` passes its `maxConversationBytes` (this, unless set),
+ * so the chat refuses a message that would go past it, and the store's trim
+ * only catches what grows past it otherwise, such as a long reply. A longer
+ * one loses its oldest messages when it is saved. The newest message is
+ * always kept, so one conversation can be longer by that message alone: the
+ * chat caps a voice turn at `MAX_VOICE_TURN_CHARS` characters, up to three
+ * bytes each, about 1.5 MiB.
  */
-export const MAX_CONVERSATION_BYTES = 1024 * 1024;
+export const MAX_CONVERSATION_BYTES = 2 * 1024 * 1024;
 
 /**
  * How much of a reader's conversations the chat's `list` reads whole, as

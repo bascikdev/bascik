@@ -49,7 +49,8 @@ export function chatConversations(base: ChatBase): ChatConversations {
    * Changes to one conversation, one at a time: each reads the conversation
    * afresh and stores it before the next reads, so two writes at once (two
    * tabs sending, a message sent as a reply is stored) never lose one. This
-   * holds within one server; across several, the store has to arbitrate.
+   * holds within one server and with `followLocally`. Without it, writes run
+   * as they come, and two at once can lose one: the store's `save` replaces.
    */
   const writing = new Map<string, Promise<unknown>>();
   function serialized<T>(

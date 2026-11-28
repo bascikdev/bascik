@@ -14,7 +14,10 @@
 import { renderMermaidSVG } from "beautiful-mermaid";
 import type { FenceRenderer } from "./render.ts";
 
-/** What to tell a model about the fence: pass it to `catalogPrompt`'s `fences`. */
+/**
+ * What to tell a model about the fence: pass it under `mermaid` in
+ * `fencePrompts`, of `catalogPrompt` or of `createChat`.
+ */
 export const MERMAID_PROMPT =
   "Write Mermaid in it to show a process with branches, a sequence of messages, states, classes, or entities. Supported diagrams: flowchart (or graph), sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, and xychart-beta. Keep labels short, and put spaces around arrows (`A --> B`).";
 
@@ -239,7 +242,13 @@ export function mermaidFence(options: MermaidFenceOptions = {}): FenceRenderer {
     const text = source.trim();
     if (!text || text.length > maxLength) return null;
     const known = cache.get(text);
-    if (known !== undefined) return known;
+    if (known !== undefined) {
+      // The cache forgets the diagram drawn longest ago, so one drawn again
+      // moves to the end.
+      cache.delete(text);
+      cache.set(text, known);
+      return known;
+    }
     let html: string | null = null;
     try {
       const svg = safeSvg(

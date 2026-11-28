@@ -40,7 +40,8 @@ Every lab test reports its numbers with the run, as `measured` annotations in Pl
 | Nothing held             | Live microphone tracks, open audio contexts, and open sockets after a call ends, however it ended.                                                                      | 0, 0, and 0                                                              |
 | Nothing sent while muted | The reader mutes, and a known signal is said into the microphone. The pieces the provider received are counted before and after, and what it has is measured for sound. | 10 to 16 pieces of silence after the press, then none; level under 0.002 |
 | Word error rate (live)   | The provider's own transcript of a spoken sentence against the sentence.                                                                                                | At most 34%                                                              |
-| Answer starts (live)     | From the end of the reader's sentence to the model's first sound.                                                                                                       | Under 10 s                                                               |
+| Barge-in stop (live)     | As the barge-in stop above, in a real call, where the provider's time to notice speech is added.                                                                        | Under 3 s                                                                |
+| Answer starts (live)     | From the end of the reader's spoken question to the model's first sound.                                                                                                | Under 10 s                                                               |
 
 On a developer laptop the stand-in lanes measure a barge-in stop of 50 to 100 ms and a hang-up stop under 30 ms. Those are the page's own share. In a real call the provider's time to notice speech is added, and the live lane measures that.
 
@@ -76,6 +77,8 @@ Two small servers stand in for the providers: one speaks the Gemini Live protoco
 | `lab:garbage`        | Sends a frame that is not JSON and audio that is not base64, then speaks.                                                                |
 | `lab:paused`         | Hears a reader who pauses in the middle of a question: two utterances, and a reply to the first that is cut off before it says anything. |
 | `lab:paused yep`     | The same, and the reply to the first had begun ("Yep,") but none of it had been heard.                                                   |
+| `lab:hearing`        | Hears a reader who starts to speak and does not stop (Azure).                                                                            |
+| `lab:latewords`      | Hears a reader, answers, and writes down their words only after the answer is over (Azure).                                              |
 
 These are how the failures a reader can meet are tested: a provider that hangs up, a connection that stalls, a reply cut off, a message that cannot be read, a model that answers a pause. What the component does in each case is on [Voice & Captions](/ai/voice#what-the-reader-sees-while-a-call-works).
 

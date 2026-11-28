@@ -11,6 +11,7 @@ import { inProcessShared } from "../shared.ts";
 import type { VoiceTicket } from "../voice.ts";
 import { acceptWebSocket, refuseUpgrade, type ServerSocket } from "../ws.ts";
 import { pauseMsOf, turnSettingsOf } from "../voice/pause.ts";
+import { positiveSeconds } from "../voice/seconds.ts";
 import { azureVoiceLiveSession, relayedClientEvent } from "./protocol.ts";
 import type { AzureVoiceLiveOptions, AzureVoiceLiveProvider } from "./types.ts";
 
@@ -78,7 +79,15 @@ export function azureVoiceLiveVoice(
   // A setting that cannot be used is told to the developer now, not to a reader later.
   pauseMsOf(options.pauseMs);
   const turnDetection = turnSettingsOf("turnDetection", options.turnDetection);
-  const sessionMs = limitMs("sessionSeconds", sessionSeconds);
+  // 0 would end every call, or lapse every ticket, at once: it is refused.
+  const sessionMs = limitMs(
+    "sessionSeconds",
+    positiveSeconds("sessionSeconds", sessionSeconds),
+  );
+  const startWithinMs =
+    positiveSeconds("startWithinSeconds", startWithinSeconds, {
+      finite: true,
+    }) * 1000;
   /** How long a call may be quiet, or null for any time: 0 is never too. */
   const callIdleMs = limitMs("callIdleSeconds", callIdleSeconds) || null;
   const {
@@ -372,12 +381,8 @@ export function azureVoiceLiveVoice(
         }),
         ...(config.owner === undefined ? {} : { owner: config.owner }),
       };
-      await tickets.set(
-        ticketKey(id),
-        JSON.stringify(ticket),
-        startWithinSeconds * 1000,
-      );
-      issued.set(id, now + startWithinSeconds * 1000);
+      await tickets.set(ticketKey(id), JSON.stringify(ticket), startWithinMs);
+      issued.set(id, now + startWithinMs);
       const { port } = server.address() as AddressInfo;
       const base =
         relay.publicUrl ?? `ws://${relay.host ?? "127.0.0.1"}:${port}`;

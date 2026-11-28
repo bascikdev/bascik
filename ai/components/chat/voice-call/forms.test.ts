@@ -131,6 +131,17 @@ describe("shownAnswer", () => {
     expect(shownAnswer({ show: "", mode: "message", named: false })).toBe("");
   });
 
+  test("shows the message of a form whose fields are all answers, show included", () => {
+    expect(
+      shownAnswer({
+        show: "Paperback",
+        pressed: "Send",
+        named: true,
+        allAnswers: true,
+      }),
+    ).toBeUndefined();
+  });
+
   test("shows the message when the form asks for it", () => {
     expect(
       shownAnswer({ mode: "message", named: true, pressed: "Save answer" }),

@@ -14,7 +14,7 @@ const catalog: Catalog = new Map(
 describe("what the show markup may hold", () => {
   const prompt = voicePrompt(catalog, {
     elements: ["table", "tr", "td"],
-    fences: { mermaid: "A diagram." },
+    fencePrompts: { mermaid: "A diagram." },
   });
 
   it("allows what the format offers for code, tables and diagrams", () => {

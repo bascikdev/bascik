@@ -279,7 +279,7 @@ Test ids: `chat-sidebar` (the root, an `aside`), `chat-sidebar-toggle` (the narr
 
 ### chat-enhance
 
-The optional client runtime. Without it every form in the chat is a page load, and everything works. Put it in the page before the thread. See [Client Runtime](/ai/client-runtime).
+The optional client runtime. Without it every form in the chat is a page load, and every message is still answered, but the frames of [open-ended pages](/ai/catalog#open-ended-pages) keep their first height, offer no replies and are never stopped when they navigate. Put it in the page before the thread. See [Client Runtime](/ai/client-runtime).
 
 Props: none. Slots: none. It has no element of its own.
 
@@ -309,7 +309,7 @@ Each part's script is one call to a function from `@bascik/ai/app`, which you ca
 
 ### chat-composer
 
-The message box: a form with a textarea and a Send button, so sending works with no JavaScript. With scripts on, Enter sends and Shift+Enter adds a line. With the client runtime, a Stop button takes Send's place while this chat's reply streams. It holds no attachments, no voice and no model picker: those are parts a page puts in its slots.
+The message box: a form with a textarea and a Send button, so sending works with no JavaScript. With scripts on, Enter sends and Shift+Enter adds a line. With the client runtime, a Stop button takes Send's place while this chat's reply streams, and Enter sends nothing then. The message box takes up to 4000 characters, the most the server keeps of one message. It holds no attachments, no voice and no model picker: those are parts a page puts in its slots.
 
 | Prop          | Default           | What it sets                                                                                                              |
 | :------------ | :---------------- | :------------------------------------------------------------------------------------------------------------------------ |
@@ -346,7 +346,7 @@ Test ids: `chat-composer` (the form), `chat-composer-input`, `chat-composer-send
 
 ### chat-attach
 
-Attachments for a message box: an Attach control, the chosen files as removable chips, and a line that says why a file was refused. The control is a label for a file input named `files`, so with scripts off the form still sends what the reader picked. With scripts on, files can be pasted or dropped, each is checked against the limits before it is added, and an image shows a preview. See [Attachments](/ai/attachments).
+Attachments for a message box: an Attach control, the chosen files as removable chips, and a line that says why a file was refused. The control is a label for a file input named `files`, so with scripts off the form still sends what the reader picked. With scripts on, files can be pasted or dropped, each is checked against the limits before it is added, an image shows a preview, and the message box needs no words while files are chosen, so a message can be only files. With scripts off, a message needs words. See [Attachments](/ai/attachments).
 
 | Prop        | Default                                              | What it sets                                                                    |
 | :---------- | :--------------------------------------------------- | :------------------------------------------------------------------------------ |
@@ -356,7 +356,7 @@ Attachments for a message box: an Attach control, the chosen files as removable 
 | `types`     | PNG, JPEG, WebP, GIF, PDF, plain text, Markdown, CSV | Comma-separated media types. The file picker offers these with scripts off too. |
 | `label`     | "Attach files"                                       | The control's name.                                                             |
 
-Setting `types` prints the build line. The defaults are the server kit's own, and the server checks every file again whatever is set here.
+Setting `types` prints the build line. The defaults are the server kit's own, and the server checks every file again whatever is set here. An app that sets `fileLimits` in `createChat` sets the same limits here, so the reader is told before sending what the server would refuse.
 
 Slots: none.
 

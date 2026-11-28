@@ -3,8 +3,10 @@
  * they share (store, sessions, shared state, prompts, live turns, voice), and
  * returns the `Chat` with its handlers and what a page needs.
  */
+import { SEARCH_TOOL } from "../history.ts";
 import { sharedKeys } from "../keys.ts";
 import { memoryTools } from "../memory.ts";
+import type { Tool } from "../model.ts";
 import type { TurnRenderOptions } from "../render-turn.ts";
 import { inProcessShared } from "../shared.ts";
 import { limitConversations } from "../store.ts";
@@ -12,6 +14,7 @@ import type { ChatBase } from "./context.ts";
 import { chatConversations } from "./conversations.ts";
 import { chatHandlers } from "./handlers.ts";
 import { chatLiveTurns } from "./live-turns.ts";
+import { DEFAULT_MAX_CONVERSATION_BYTES } from "./limits.ts";
 import type { ChatOptions } from "./options.ts";
 import { chatPrompts } from "./prompts.ts";
 import { cookieSessions } from "./sessions.ts";
@@ -19,6 +22,31 @@ import type { Chat } from "./types.ts";
 import { chatUploads } from "./uploads.ts";
 import { chatVoiceHandlers } from "./voice-handlers.ts";
 import { chatVoiceState } from "./voice-state.ts";
+
+/**
+ * Refuse, when the chat is made, tools no reply could use: two with one name
+ * (a provider refuses the list, and only the first would run), one named like
+ * a tool the chat adds itself, and one with neither `run` nor `client`.
+ */
+function checkTools(tools: readonly Tool[], builtIn: readonly string[]): void {
+  const seen = new Set<string>();
+  for (const tool of tools) {
+    if (seen.has(tool.name)) {
+      throw new Error(`createChat: two tools are named ${tool.name}.`);
+    }
+    seen.add(tool.name);
+    if (builtIn.includes(tool.name)) {
+      throw new Error(
+        `createChat: the tool ${tool.name} has the name of one the chat adds itself (memory or history). Give it another name.`,
+      );
+    }
+    if (!tool.run && !tool.client) {
+      throw new Error(
+        `createChat: the tool ${tool.name} has neither run nor client, so nothing could answer it.`,
+      );
+    }
+  }
+}
 
 export function createChat(options: ChatOptions): Chat {
   const {
@@ -39,7 +67,24 @@ export function createChat(options: ChatOptions): Chat {
   ) {
     throw new Error("createChat: maxRounds is a whole number, 1 or more.");
   }
-  const store = limitConversations(options.store, options.maxConversations);
+  checkTools(tools, [
+    ...(memory ? memoryTools(memory, "").map((tool) => tool.name) : []),
+    ...(options.history ? [SEARCH_TOOL] : []),
+  ]);
+  const maxConversationBytes =
+    options.maxConversationBytes ?? DEFAULT_MAX_CONVERSATION_BYTES;
+  if (!Number.isSafeInteger(maxConversationBytes) || maxConversationBytes < 1) {
+    throw new Error(
+      "createChat: maxConversationBytes is a whole number of bytes, 1 or more.",
+    );
+  }
+  // One cap: a message that would pass it is refused, and the store trims
+  // only what a reply or a caller's save takes past it.
+  const store = limitConversations(
+    options.store,
+    options.maxConversations,
+    maxConversationBytes,
+  );
   const sessions =
     options.sessions ??
     cookieSessions(
@@ -86,7 +131,7 @@ export function createChat(options: ChatOptions): Chat {
   const { redirect, loadForCaller, saveForCaller, change, addMessage } =
     conversations;
   const uploads = chatUploads(base);
-  const { fileStore } = uploads;
+  const { attachmentStore } = uploads;
   const liveTurns = chatLiveTurns({
     ...base,
     ...prompts,
@@ -132,7 +177,7 @@ export function createChat(options: ChatOptions): Chat {
     systemPrompt: () => promptFor(false),
     sessions,
     store,
-    files: fileStore,
+    files: attachmentStore,
     session: (request) => sessions.identify(request),
     load: loadForCaller,
     save: saveForCaller,

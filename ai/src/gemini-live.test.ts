@@ -101,3 +101,15 @@ describe("geminiLiveVoice, when the provider misbehaves", () => {
     ).rejects.toThrow("The voice provider answered 403: Key not valid.");
   });
 });
+
+describe("geminiLiveVoice's time limits", () => {
+  it("refuses a token that would lapse at once, or never", () => {
+    for (const name of ["startWithinSeconds", "sessionSeconds"]) {
+      for (const given of [0, -1, Infinity, Number.NaN]) {
+        expect(() => geminiLiveVoice({ [name]: given })).toThrow(
+          new RegExp(`${name} must be a finite number of seconds, more than 0`),
+        );
+      }
+    }
+  });
+});

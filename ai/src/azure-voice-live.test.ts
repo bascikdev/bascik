@@ -8,6 +8,11 @@ import {
   relayedClientEvent,
   type AzureVoiceLiveProvider,
 } from "./azure-voice-live.ts";
+import {
+  MAX_RELAYED_TOOL_OUTPUT,
+  TOO_LONG_TO_RELAY,
+} from "./azure-voice-live/protocol.ts";
+import { MAX_VOICE_TOOL_OUTPUT } from "./voice/tool-calls.ts";
 import type { Tool } from "./model.ts";
 import { inProcessShared } from "./shared.ts";
 import { voiceTools } from "./voice.ts";
@@ -166,6 +171,27 @@ describe("relayedClientEvent", () => {
       type: "conversation.item.create",
       item: { type: "function_call_output", call_id: "call_1", output: "ok" },
     });
+  });
+
+  it("answers a tool result too long to pass on with an error, so the model does not wait", () => {
+    const sent = {
+      type: "conversation.item.create",
+      item: {
+        type: "function_call_output",
+        call_id: "call_1",
+        output: "b".repeat(MAX_RELAYED_TOOL_OUTPUT + 1),
+      },
+    };
+    expect(relayed(sent)).toEqual({
+      type: "conversation.item.create",
+      item: {
+        type: "function_call_output",
+        call_id: "call_1",
+        output: TOO_LONG_TO_RELAY,
+      },
+    });
+    expect(MAX_RELAYED_TOOL_OUTPUT).toBeGreaterThan(MAX_VOICE_TOOL_OUTPUT);
+    expect(relayed({ ...sent, item: { ...sent.item, output: 7 } })).toBeNull();
   });
 
   it("takes the page's word that the call is in use, and nothing sent with it", () => {
@@ -381,9 +407,11 @@ describe("azureVoiceLiveVoice", () => {
     provider = azureVoiceLiveVoice({
       apiKey: "k",
       wsBase: upstream.base,
-      startWithinSeconds: -1,
+      startWithinSeconds: 0.05,
     });
-    const late = browser((await provider.createSession(config)).url);
+    const lapsed = (await provider.createSession(config)).url;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const late = browser(lapsed);
     await late.closed;
     expect(upstream.connections).toHaveLength(1);
   });
@@ -634,6 +662,17 @@ describe("azureVoiceLiveVoice", () => {
           azureVoiceLiveVoice({ [name]: given as unknown as number }),
         ).toThrow(new RegExp(`${name} must be a number of seconds`));
       }
+    }
+  });
+
+  it("refuses a session or a ticket that would end at once", () => {
+    expect(() => azureVoiceLiveVoice({ sessionSeconds: 0 })).toThrow(
+      "sessionSeconds must be a number of seconds, more than 0.",
+    );
+    for (const given of [0, -1, Infinity]) {
+      expect(() => azureVoiceLiveVoice({ startWithinSeconds: given })).toThrow(
+        /startWithinSeconds must be a finite number of seconds/,
+      );
     }
   });
 

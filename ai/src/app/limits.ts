@@ -3,6 +3,7 @@
  * turn or a body is read, and how long a reply's claim, its watch and a voice
  * call's state last in the shared store.
  */
+import { MAX_CONVERSATION_BYTES } from "../store/limit.ts";
 
 /** The most matches a search page shows. */
 export const SEARCH_LIMIT = 20;
@@ -17,8 +18,8 @@ export const MAX_SPEECH = 8000;
 export const MAX_TOOL_INPUT = 64_000;
 export const NO_STORE = { "cache-control": "no-store" };
 
-/** `ChatOptions.maxConversationBytes` when it is not given: 2 MB. */
-export const DEFAULT_MAX_CONVERSATION_BYTES = 2 * 1024 * 1024;
+/** `ChatOptions.maxConversationBytes` when it is not given: the store's own cap, 2 MiB. */
+export const DEFAULT_MAX_CONVERSATION_BYTES = MAX_CONVERSATION_BYTES;
 /** What a multipart body may carry besides its files: the text and the field framing. */
 export const MULTIPART_ROOM = 256 * 1024;
 

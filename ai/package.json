@@ -106,6 +106,7 @@
     "!components/**/*.test.ts",
     "LICENSE",
     "README.md",
+    "!arch/**",
     "!demo/**",
     "!e2e/**",
     "!examples/**",
@@ -131,7 +132,11 @@
     "voice:record": "node voice-lab/record.ts",
     "voice:sentences": "node voice-lab/speech.ts",
     "stress:load": "node stress/load.ts",
-    "stress:adherence": "node stress/adherence.ts"
+    "stress:adherence": "node stress/adherence.ts",
+    "map": "node ${FRAKTUL_HOME:-$HOME/github/fraktul}/bin/fraktul.ts dev arch/model.yaml",
+    "map:check": "node ${FRAKTUL_HOME:-$HOME/github/fraktul}/bin/fraktul.ts check arch/model.yaml --strict",
+    "map:build": "node ${FRAKTUL_HOME:-$HOME/github/fraktul}/bin/fraktul.ts build arch/model.yaml --out arch/fraktul-dist",
+    "map:voice": "node ${FRAKTUL_HOME:-$HOME/github/fraktul}/bin/fraktul.ts voice arch/model.yaml"
   },
   "peerDependencies": {
     "@anthropic-ai/sdk": "^1.9.0",

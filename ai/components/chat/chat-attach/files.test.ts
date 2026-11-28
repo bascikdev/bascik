@@ -1,4 +1,10 @@
 import { describe, expect, test } from "vitest";
+import {
+  DEFAULT_FILE_TYPES,
+  DEFAULT_MAX_FILE_BYTES,
+  DEFAULT_MAX_FILES,
+  DEFAULT_MAX_TOTAL_BYTES,
+} from "../../../src/files/limits.ts";
 import { refusals } from "../../../src/files/uploads.ts";
 import {
   attachLimits,
@@ -21,11 +27,15 @@ const defaults = attachLimits({});
 describe("attachLimits", () => {
   test("are the server's own defaults when a page sets nothing", () => {
     expect(defaults).toEqual({
-      maxBytes: 5 * MB,
-      maxFiles: 4,
-      maxTotal: 10 * MB,
-      types: Object.keys(KNOWN),
+      maxBytes: DEFAULT_MAX_FILE_BYTES,
+      maxFiles: DEFAULT_MAX_FILES,
+      maxTotal: DEFAULT_MAX_TOTAL_BYTES,
+      types: [...DEFAULT_FILE_TYPES],
     });
+  });
+
+  test("names every type the server accepts, and no other", () => {
+    expect(Object.keys(KNOWN)).toEqual([...DEFAULT_FILE_TYPES]);
   });
 
   test("takes what a page set, and trims the list of types", () => {
@@ -48,8 +58,8 @@ describe("attachLimits", () => {
     "falls back to the default for the value %j",
     (value) => {
       expect(attachLimits({ maxFiles: value, maxBytes: value })).toMatchObject({
-        maxFiles: 4,
-        maxBytes: 5 * MB,
+        maxFiles: DEFAULT_MAX_FILES,
+        maxBytes: DEFAULT_MAX_FILE_BYTES,
       });
     },
   );

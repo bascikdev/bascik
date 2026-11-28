@@ -20,8 +20,9 @@
  *   reload shows the conversation, components included.
  *
  * The parts live in `voice/`: `tools.ts` holds what the model is offered,
- * `tool-calls.ts` runs a call, `turn.ts` records the turn and stores it, and
- * `types.ts` holds the shared types.
+ * `tool-calls.ts` runs a call, `turn.ts` records the turn and stores it,
+ * `pause.ts` holds how long a reader may pause, `seconds.ts` checks a
+ * provider's time limits, and `types.ts` holds the shared types.
  */
 export {
   finishVoiceTool,

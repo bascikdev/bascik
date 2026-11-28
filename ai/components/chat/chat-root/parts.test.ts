@@ -225,15 +225,12 @@ describe("selectors", () => {
       "writing",
       "done",
       "ready",
-      "welcome",
       "composer",
       "input",
       "notice",
-      "send",
       "stop",
       "sidebar",
       "view",
-      "failed",
     ] as const;
     for (const part of parts) {
       expect(selectorBefore(part), part).not.toMatch(/(^|[\s,>+~(])\.[\w-]/);

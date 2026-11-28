@@ -526,3 +526,74 @@ describe("OpenAI Responses", () => {
     expect(JSON.stringify(bodies[0]!.input)).toContain("input_image");
   });
 });
+
+describe("the request's maxAttachedBytes", () => {
+  // The newest message's file takes the whole cap, so the older image is
+  // named instead of sent.
+  const messages: ChatMessage[] = [
+    message(PNG),
+    { role: "assistant", content: "A cover." },
+    message(NOTE),
+  ];
+  const fake =
+    (bodies: unknown[]): typeof fetch =>
+    async (_url, init) => {
+      bodies.push(JSON.parse(String(init!.body)));
+      return new Response("data: [DONE]\n\n");
+    };
+  const anthropicClient = (bodies: unknown[]) =>
+    ({
+      beta: {
+        messages: {
+          stream(body: unknown) {
+            bodies.push(body);
+            return {
+              async *[Symbol.asyncIterator]() {},
+              finalMessage: async () => ({
+                stop_reason: "end_turn",
+                content: [],
+              }),
+            };
+          },
+        },
+      },
+    }) as unknown as Anthropic;
+  const adapters = {
+    anthropic: (bodies: unknown[]) =>
+      anthropicModel({ client: anthropicClient(bodies) }),
+    "chat completions": (bodies: unknown[]) =>
+      openAiCompatibleModel({
+        baseUrl: "http://x/v1",
+        model: "m",
+        fetch: fake(bodies),
+      }),
+    responses: (bodies: unknown[]) =>
+      openAiResponsesModel({
+        baseUrl: "http://x/v1",
+        model: "m",
+        fetch: fake(bodies),
+      }),
+  };
+
+  for (const [name, make] of Object.entries(adapters)) {
+    it(`is the cap ${name} reads files up to`, async () => {
+      const sent = async (maxAttachedBytes?: number): Promise<string> => {
+        const bodies: unknown[] = [];
+        for await (const _ of make(bodies)({
+          system: "s",
+          messages,
+          readFile,
+          ...(maxAttachedBytes === undefined ? {} : { maxAttachedBytes }),
+        }) as AsyncIterable<ModelEvent>) {
+          // drained
+        }
+        return JSON.stringify(bodies[0]);
+      };
+      expect(await sent()).toContain(b64("png"));
+      const capped = await sent(NOTE.size);
+      expect(capped).not.toContain(b64("png"));
+      expect(capped).toContain("cover.png");
+      expect(capped).toContain("hello");
+    });
+  }
+});

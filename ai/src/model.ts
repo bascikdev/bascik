@@ -200,6 +200,12 @@ export interface ModelRequest {
    * app takes no attachments.
    */
   readFile?: (part: FilePart) => Promise<Uint8Array | null>;
+  /**
+   * The most bytes of files this request may carry, counted from the newest
+   * file back (`fileLimits.maxAttachedBytes`). An adapter passes it to
+   * `readAttachments`; absent, that uses `MAX_ATTACHED_BYTES`.
+   */
+  maxAttachedBytes?: number;
 }
 
 /**
@@ -230,6 +236,30 @@ export function invalidToolInput(
     if (!ok) return `"${name}" must be a ${property.type}`;
   }
   return null;
+}
+
+/**
+ * What a model's call comes to before anything runs, for typed and spoken
+ * replies alike: the error its part fails with, or whether the reader has to
+ * allow it first. `tool` is the offered tool of that name, if there is one.
+ */
+export function checkToolCall(
+  tool: Tool | undefined,
+  name: string,
+  input: unknown,
+): { error: string } | { approval: boolean } {
+  const invalid = tool
+    ? invalidToolInput(tool.inputSchema, input)
+    : `there is no tool named ${name}`;
+  if (invalid || !tool) return { error: `Invalid call: ${invalid}.` };
+  // Valid input is always an object.
+  const values = input as Record<string, unknown>;
+  return {
+    approval:
+      typeof tool.approval === "function"
+        ? tool.approval(values)
+        : tool.approval === true,
+  };
 }
 
 /** A model asking for a tool to be run. The id is the provider's, when it has one. */

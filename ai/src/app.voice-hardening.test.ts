@@ -119,6 +119,13 @@ function countingStore() {
 }
 
 describe("voiceSession", () => {
+  it("answers 404, not to be cached, when the server has no voice provider", async () => {
+    const { chat } = voiced({ voice: async () => null });
+    const response = await chat.voiceSession(posted({}, undefined));
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
   it("stores no conversation when the provider gives no ticket", async () => {
     const { store, saved } = countingStore();
     const { chat } = voiced({
@@ -260,6 +267,47 @@ describe("voiceTurn", () => {
     await expect(chat.voiceTurn(posted(turn))).rejects.toThrow("transient");
     expect((await chat.voiceTurn(posted(turn))).status).toBe(204);
     expect(await messagesOf(chat)).toHaveLength(2);
+  });
+
+  it("keeps what a turn called and showed when storing it failed", async () => {
+    const inner = memoryStore();
+    let failing = false;
+    const { chat } = voiced({
+      tools: [{ ...hold, approval: false }],
+      store: {
+        ...inner,
+        async save(reader: string, conversation: Conversation) {
+          if (failing) {
+            failing = false;
+            throw new Error("transient");
+          }
+          await inner.save(reader, conversation);
+        },
+      },
+    });
+    await seed(chat);
+    await chat.voiceTool(
+      posted({ id: "c1", name: "place_hold", input: '{"title":"Dune"}' }),
+    );
+    await chat.voiceTool(
+      posted({
+        id: "s1",
+        name: "show",
+        input: JSON.stringify({ markup: '<book-card title="Dune" />' }),
+      }),
+    );
+    const turn = { reader: "Hold Dune", model: "Done.", turn: "turn-1" };
+    failing = true;
+    await expect(chat.voiceTurn(posted(turn))).rejects.toThrow("transient");
+    expect((await chat.voiceTurn(posted(turn))).status).toBe(204);
+    const messages = await messagesOf(chat);
+    expect(messages).toHaveLength(2);
+    const parts = messages[1]!.parts!;
+    expect(parts.find((part) => part.type === "tool")).toMatchObject({
+      id: "c1",
+      state: "done",
+    });
+    expect(JSON.stringify(parts)).toContain("book-card");
   });
 
   it("uses no name that is not a short plain id", async () => {

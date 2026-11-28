@@ -5,7 +5,8 @@
  */
 import type { Catalog } from "../catalog.ts";
 import {
-  invalidToolInput,
+  checkToolCall,
+  toolResult,
   type MessagePart,
   type Tool,
   type ToolPart,
@@ -32,9 +33,11 @@ const componentsIn = (markup: string): string[] =>
   ].sort();
 
 /**
- * The most characters of a tool's result the model is told. A relay drops a
- * longer result whole (Azure Voice Live's passes 200,000), and the model
- * would wait for an answer that never comes, so a long one is cut here.
+ * The most characters of a tool's result the model is told. A relay has a
+ * limit of its own: this package's Azure Voice Live relay passes twice this
+ * (`MAX_RELAYED_TOOL_OUTPUT` in azure-voice-live/protocol.ts) and answers a
+ * longer result with an error. A long one is cut here, so the model hears
+ * the start of it.
  */
 export const MAX_VOICE_TOOL_OUTPUT = 100_000;
 const CUT_SHORT = "\n(The result was too long. This is the start of it.)";
@@ -153,9 +156,7 @@ export function startVoiceTool(
       return { result: ALREADY_CALLED };
     }
     const tool = offered.find((candidate) => candidate.name === request.name);
-    const invalid = tool
-      ? invalidToolInput(tool.inputSchema, request.input)
-      : `there is no tool named ${request.name}`;
+    const checked = checkToolCall(tool, request.name, request.input);
     part = {
       type: "tool",
       id,
@@ -169,14 +170,10 @@ export function startVoiceTool(
     if (!roomFor(turn, part)) return { result: TOO_MUCH };
     turn.parts.push(part);
     turn.calls = [...(turn.calls ?? []), id];
-    if (invalid || !tool) {
+    if ("error" in checked) {
       part.state = "failed";
-      part.error = `Invalid call: ${invalid}.`;
-    } else if (
-      typeof tool.approval === "function"
-        ? tool.approval(part.input)
-        : tool.approval === true
-    ) {
+      part.error = checked.error;
+    } else if (checked.approval) {
       part.state = "approval-requested";
       return {
         result: {
@@ -192,20 +189,16 @@ export function startVoiceTool(
   return { result: voiceToolResult(part, catalog, view) };
 }
 
+/** What the model is told of a finished call: the same words a typed reply's model gets. */
 function voiceToolResult(
   part: ToolPart,
   catalog: Catalog,
   view: TurnRenderOptions,
 ): VoiceToolResult {
+  const { text, failed } = toolResult(part);
   return {
     state: part.state,
-    output: told(
-      part.state === "done"
-        ? (part.output ?? "")
-        : part.state === "denied"
-          ? "The reader declined this action. It was not done."
-          : `Error: ${part.error ?? "the tool failed"}`,
-    ),
+    output: told(failed ? `Error: ${text}` : text),
     html: renderToolPart(part, catalog, view),
   };
 }

@@ -72,6 +72,13 @@ export function createRenderer(
   let drawn: { render: FenceRenderer; lines: string[]; size: number } | null =
     null;
 
+  /**
+   * A tag is complete at its `>` when it closes itself, or when its component
+   * has no slot: it has nowhere to put content, so a model that writes it
+   * like an HTML void element goes on with prose, not with its content.
+   */
+  const complete = (tag: OpenTag): boolean => tag.selfClosed || !tag.entry.slot;
+
   /** True while `partial` (which starts with `<`) could still become a catalog tag. */
   const couldBeTag = (partial: string): boolean => {
     const name = partial.slice(1);
@@ -100,17 +107,49 @@ export function createRenderer(
       }
     }
     if (tag === WAIT && (final || source.length >= MAX_TAG)) return null;
-    if (tag && tag !== WAIT && stack.length >= MAX_DEPTH && !tag.selfClosed) {
+    if (tag && tag !== WAIT && stack.length >= MAX_DEPTH && !complete(tag)) {
       return null;
     }
     return tag;
   };
 
+  /**
+   * Read the closing tag at the start of the buffer. It closes the open
+   * element it names and every element opened inside it, as a browser does.
+   * The closing tag of a component with no slot closes nothing, since such a
+   * component is complete at its opening tag, and is dropped. Returns how
+   * many open elements it closes, null when the `<` is not such a tag, or
+   * WAIT while it could still become one.
+   */
+  const readCloseTag = (
+    source: string,
+    final: boolean,
+  ): { frames: number; end: number } | typeof WAIT | null => {
+    const closing = /^<\/([a-z][a-z0-9-]*)>/.exec(source);
+    if (closing) {
+      const name = closing[1]!;
+      const at = stack.findLastIndex((frame) => frame.entry.name === name);
+      if (at >= 0) return { frames: stack.length - at, end: closing[0].length };
+      if (catalog.get(name)?.slot === false) {
+        return { frames: 0, end: closing[0].length };
+      }
+      return null;
+    }
+    if (final) return null;
+    const partial = /^<\/([a-z0-9-]*)$/.exec(source);
+    if (!partial) return null;
+    const name = partial[1]!;
+    if (stack.some((frame) => frame.entry.name.startsWith(name))) return WAIT;
+    for (const entry of catalog.values()) {
+      if (!entry.slot && entry.name.startsWith(name)) return WAIT;
+    }
+    return null;
+  };
+
   const closeFrame = (frame: Frame): string => {
     const text = frame.text.trim();
     const children = frame.children + (text ? inline(text) : "");
-    // A component with no slot has nowhere to put content, so it is dropped.
-    return `${frame.open}${frame.entry.slot ? children : ""}</${frame.entry.name}>`;
+    return `${frame.open}${children}</${frame.entry.name}>`;
   };
 
   function drain(final: boolean): string {
@@ -249,14 +288,16 @@ export function createRenderer(
           buffer = next < 0 ? "" : source.slice(next);
           continue;
         }
-        const close = `</${frame.entry.name}>`;
-        if (source.startsWith(close)) {
-          stack.pop();
-          deliver(closeFrame(frame), frame.kept);
-          buffer = source.slice(close.length);
+        const closing = readCloseTag(source, final);
+        if (closing === WAIT) break;
+        if (closing) {
+          for (let closed = 0; closed < closing.frames; closed++) {
+            const inner = stack.pop()!;
+            deliver(closeFrame(inner), inner.kept);
+          }
+          buffer = source.slice(closing.end);
           continue;
         }
-        if (!final && close.startsWith(source)) break;
         const tag = readOpenTag(source, final);
         if (tag === WAIT) break;
         if (tag === null) {
@@ -267,7 +308,7 @@ export function createRenderer(
         const before = frame.text.trim();
         if (before) frame.children += inline(before);
         frame.text = "";
-        if (tag.selfClosed) {
+        if (complete(tag)) {
           deliver(`${tag.html}</${tag.entry.name}>`, take(tag.entry.name));
         } else {
           stack.push({
@@ -377,12 +418,18 @@ export function createRenderer(
       }
 
       // character === "<"
+      const closing = readCloseTag(source, final);
+      if (closing === WAIT) break;
+      if (closing) {
+        buffer = source.slice(closing.end);
+        continue;
+      }
       const tag = readOpenTag(source, final);
       if (tag === WAIT) break;
       if (tag === null) {
         text("&lt;");
         buffer = source.slice(1);
-      } else if (tag.selfClosed) {
+      } else if (complete(tag)) {
         deliver(`${tag.html}</${tag.entry.name}>`, take(tag.entry.name));
         buffer = source.slice(tag.end);
       } else {

@@ -1,9 +1,11 @@
 <!-- @bascik
-The optional client runtime. Without it every form in the chat is a page load, and everything works. With it a form is sent with fetch and the page it answers with is streamed into the open one: no reload, an instant echo of the message, a Stop button, and component scripts that start as their component arrives. Put it in the page before the thread. It has no props, no slots and no element of its own.
+The optional client runtime. Without it every form in the chat is a page load, and every message is answered. With it a form is sent with fetch and the page it answers with is streamed into the open one: no reload, an instant echo of the message, a Stop button, and component scripts that start as their component arrives. It also watches the sandboxed frames of `html-app` pages the model writes: without it such a frame keeps its first height, offers no replies, and is never stopped when it navigates (see the catalog's `html-app` fence). Put it in the page before the thread: where a component script runs where it sits (the dev server, or `minify.html: false`), it must be listening before a reply that is still arriving shows a form. It has no props, no slots and no element of its own.
 
-Around it: it takes every `method="post"` form inside a `data-chat` element (inside `<main>` on a page that marks none), unless the form has `data-genui="native"`. It finds the other parts from the form's nearest `data-chat` element, by `data-chat-part`: the `thread` (replaced by the answer's thread once the answer holds the `ready` marker), the `composer` (emptied when it is the form that was sent), its `input` and `stop` button (the runtime takes the button's click and posts the composer's fields to its `formaction`, which `chat-composer` sets from its `stop-route` prop; `/api/stop` for a button with none), the `notice` (the line `chat-attach` provides: when the server refuses a file, its reason is written there and the composer keeps the text and the files; in a chat with no notice a refused send is sent again the ordinary way, and the server's page says why), and the `sidebar` (replaced after each answer). On a page with no `data-chat` element it finds them by their test hooks.
+Around it: it takes every `method="post"` form inside a `data-chat` element (inside `<main>` on a page that marks none), unless the form has `data-genui="native"`. It finds the other parts from the form's nearest `data-chat` element, by `data-chat-part`: the `thread` (replaced by the answer's thread once the answer holds the `ready` marker), the `composer` (emptied when it is the form that was sent), its `input` and `stop` button (the runtime takes the button's click and posts the composer's fields to its `formaction`, which `chat-composer` sets from its `stop-route` prop; `/api/stop` for a button with none), the `notice` (the line `chat-attach` provides: when the server refuses a file, its reason is written there and the composer keeps the text and the files; in a chat with no notice a refused send is sent again the ordinary way, and the server's page says why), and the `sidebar` (replaced after each answer). On a page with no `data-chat` element it looks across the whole page, by `data-chat-part` and then by their test hooks.
 
-State: `data-genui="idle"` or `"streaming"` on the `data-chat` element and on `<html>`; `data-pending` on a form while its request is on its way.
+One reply at a time in each chat: while a chat writes one, its composer sends nothing (the words stay in the box), and any other form sent in it waits, every one in order, until the reply ends. Two chats on a page stream at once.
+
+State: `data-genui="idle"` or `"streaming"` on the `data-chat` element, and on `<html>`, which says `"streaming"` while any chat on the page writes a reply; `data-pending` on a form while its request is on its way. On a form, `data-genui="native"` is not a state: it keeps the form out of the runtime.
 
 Events, bubbling from the `data-chat` element: `chat:send` (`detail.form`) when a form is taken, `chat:reply-start` when the answer's thread is in the page, `chat:stop` when Stop is pressed, and `chat:reply-end` (`detail.stopped`) when the answer is over, once for every `chat:send`, also when the send failed.
 -->
@@ -23,14 +25,21 @@ Events, bubbling from the `data-chat` element: `chat:send` (`detail.form`) when 
 
   const byTestId = (root: ParentNode, id: string): HTMLElement | null =>
     root.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-  const state = document.documentElement.dataset;
-  let stop: AbortController | null = null;
-  /** True once the reader has pressed Stop on the reply being written. */
-  let stopPressed = false;
-  /** The chat whose reply is being written: its root, or <html> when none is marked. */
-  let streaming: Element | null = null;
-  let next: { form: HTMLFormElement; submitter: HTMLElement | null } | null =
-    null;
+  /** A reply being written in one chat. */
+  interface Reply {
+    stop: AbortController;
+    /** True once the reader has pressed Stop on it. */
+    stopPressed: boolean;
+  }
+  /** The reply each chat is writing: by its root, or <html> when none is marked. */
+  const replies = new Map<Element, Reply>();
+  /** A form that was sent while its chat wrote a reply. */
+  interface Queued {
+    form: HTMLFormElement;
+    submitter: HTMLElement | null;
+  }
+  /** The forms each chat sends once its reply ends, in the order they came. */
+  const queues = new WeakMap<Element, Queued[]>();
   /*
    * A form's controls are also its properties, by name, and they win over the
    * form's own: `<input name="method">` makes `form.method` that input. The
@@ -51,7 +60,12 @@ Events, bubbling from the `data-chat` element: `chat:send` (`detail.form`) when 
    * and then filled in, and a script is created fresh, when it is complete,
    * so it runs exactly once.
    */
-  function mirror(final: boolean, sourceRoot: Node, targetRoot: Node): void {
+  function mirror(
+    final: boolean,
+    sourceRoot: Node,
+    targetRoot: Node,
+    { twins, finished }: Copied,
+  ): void {
     const closed = (node: Node): boolean => {
       for (let at: Node | null = node; at && at !== sourceRoot; at = at.parentNode) {
         if (at.nextSibling) return true;
@@ -93,8 +107,11 @@ Events, bubbling from the `data-chat` element: `chat:send` (`detail.form`) when 
     };
     copy(sourceRoot, targetRoot);
   }
-  let twins = new WeakMap<Node, Node>();
-  let finished = new WeakSet<Node>();
+  /** What one answer has copied so far: each node's copy, and the nodes that are complete. */
+  interface Copied {
+    twins: WeakMap<Node, Node>;
+    finished: WeakSet<Node>;
+  }
 
   /** A reply being written that has no end marker: marked as a part, or by its classes as before. */
   const UNFINISHED =
@@ -196,12 +213,14 @@ Events, bubbling from the `data-chat` element: `chat:send` (`detail.form`) when 
   /**
    * Send `form` and stream the answer into `chat`: the form's own chat, or
    * the page when no chat is marked. The form may be in the thread, which is
-   * replaced, so everything after it is sent is found from `chat`.
+   * replaced, so everything after it is sent is found from `chat`. Stop
+   * ends it through `reply`.
    */
   async function send(
     form: HTMLFormElement,
     submitter: HTMLElement | null,
     chat: Element,
+    reply: Reply,
   ) {
     const thread = findPart(chat, "thread");
     if (!thread) throw new Error("no thread");
@@ -213,9 +232,6 @@ Events, bubbling from the `data-chat` element: `chat:send` (`detail.form`) when 
     const own = label !== undefined && typeof body.get("show") === "string";
     if (label !== undefined) body.set("show", label);
     const text = allAnswers(body) ? null : body.get("text");
-    stop = new AbortController();
-    stopPressed = false;
-    streaming = chat;
     setState(chat, "genui", "streaming");
     announce(chat, "chat:send", { form });
     // A message with files is shown only once the server has taken it: it may
@@ -242,7 +258,7 @@ Events, bubbling from the `data-chat` element: `chat:send` (`detail.form`) when 
     const response = await fetch(formGet(form, "action"), {
       method: "POST",
       body,
-      signal: stop.signal,
+      signal: reply.stop.signal,
       headers: { accept: "text/html" },
     });
     if (withFiles && response.status === 422) {
@@ -271,8 +287,7 @@ Events, bubbling from the `data-chat` element: `chat:send` (`detail.form`) when 
     const parsed = document.implementation.createHTMLDocument("");
     const decoder = new TextDecoder();
     let fresh: HTMLElement | null = null;
-    twins = new WeakMap();
-    finished = new WeakSet();
+    const copied: Copied = { twins: new WeakMap(), finished: new WeakSet() };
     const sync = (final: boolean): void => {
       const source = partIn(parsed, "thread");
       if (!source) return;
@@ -281,12 +296,12 @@ Events, bubbling from the `data-chat` element: `chat:send` (`detail.form`) when 
         // the page never shows half of it.
         if (!final && !partIn(parsed, "ready")) return;
         fresh = document.importNode(source, false);
-        mirror(final, source, fresh);
+        mirror(final, source, fresh, copied);
         findPart(chat, "thread")!.replaceWith(fresh);
         arrived();
         announce(chat, "chat:reply-start");
       } else {
-        mirror(final, source, fresh);
+        mirror(final, source, fresh, copied);
       }
     };
     const reader = response.body.getReader();
@@ -336,14 +351,25 @@ Events, bubbling from the `data-chat` element: `chat:send` (`detail.form`) when 
     }
     event.preventDefault();
     const submitter = event.submitter;
-    if (state.genui === "streaming") {
+    const chat = rootOf(form) ?? document.documentElement;
+    if (replies.has(chat)) {
+      // The message box sends nothing while its chat writes a reply: Stop
+      // stands in Send's place, and the words stay in the box.
+      if (isPart(form, "composer")) return;
       // A component that sends itself (a client tool) can arrive while the
       // reply that holds it is still streaming: it is sent when that ends.
-      next = { form, submitter };
+      const queue = queues.get(chat) ?? [];
+      const at = queue.findIndex((queued) => queued.form === form);
+      if (at === -1) queue.push({ form, submitter });
+      else queue[at] = { form, submitter };
+      queues.set(chat, queue);
       return;
     }
-    const chat = rootOf(form) ?? document.documentElement;
-    send(form, submitter, chat)
+    const reply: Reply = { stop: new AbortController(), stopPressed: false };
+    replies.set(chat, reply);
+    /** The form failed and was sent again the ordinary way: a page may be loading. */
+    let handedBack = false;
+    send(form, submitter, chat, reply)
       .catch((error: unknown) => {
         // Stopped by the reader, or failed: keep what arrived, and end the
         // caret, also of the placeholder no answer came to replace.
@@ -353,21 +379,28 @@ Events, bubbling from the `data-chat` element: `chat:send` (`detail.form`) when 
         }
         // A failure: send the form the ordinary way.
         formGet(form, "dataset").genui = "native";
+        handedBack = true;
         resubmit(form, submitter);
       })
       .finally(() => {
         delete formGet(form, "dataset").pending;
-        stop = null;
-        streaming = null;
-        const queued = next;
-        next = null;
+        replies.delete(chat);
         setState(chat, "genui", "idle");
+        // <html> says a reply streams while any chat on the page writes one.
+        if (replies.size) document.documentElement.dataset.genui = "streaming";
         // Also after a failure, when the form is sent again the ordinary
         // way: that may load no page (a form that is no longer valid, or no
         // longer in the page), and whoever heard the send must hear its end.
-        announce(chat, "chat:reply-end", { stopped: stopPressed });
-        if (queued && Reflect.get(Node.prototype, "isConnected", queued.form)) {
-          // Still "streaming" to anything that watches: one reply, two requests.
+        announce(chat, "chat:reply-end", { stopped: reply.stopPressed });
+        const queue = queues.get(chat) ?? [];
+        // A page that is loading would cut off a form sent now, or leave its
+        // answer with no page to show it: the forms that waited are dropped,
+        // and the page that loads shows the conversation as it is.
+        if (handedBack) queue.length = 0;
+        while (queue.length) {
+          const queued = queue.shift()!;
+          if (!Reflect.get(Node.prototype, "isConnected", queued.form)) continue;
+          // A new send: watchers heard this one end, and will hear that one start.
           resubmit(queued.form, queued.submitter);
           return;
         }
@@ -387,20 +420,21 @@ Events, bubbling from the `data-chat` element: `chat:send` (`detail.form`) when 
     // Stop may be a submit button, which is what carries a route: the reply
     // is ended from here, and the form is never sent to that route.
     event.preventDefault();
-    if (!button.form || !stop) return;
     // Only the chat that is writing a reply has one to stop.
-    if ((rootOf(button) ?? document.documentElement) !== streaming) return;
-    const current = stop;
-    stopPressed = true;
+    const reply = replies.get(rootOf(button) ?? document.documentElement);
+    if (!button.form || !reply) return;
+    reply.stopPressed = true;
     announce(button, "chat:stop");
-    fetch(stopRoute(button), {
-      method: "POST",
-      body: new FormData(button.form),
-    })
+    // The route needs the composer's fields, not files chosen for the next message.
+    const body = new FormData(button.form);
+    for (const [name, value] of [...body]) {
+      if (typeof value !== "string") body.delete(name);
+    }
+    fetch(stopRoute(button), { method: "POST", body })
       .then((response) => {
-        if (!response.ok) current.abort();
+        if (!response.ok) reply.stop.abort();
       })
-      .catch(() => current.abort());
+      .catch(() => reply.stop.abort());
   });
 
   /*

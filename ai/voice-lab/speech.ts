@@ -23,12 +23,10 @@ import { fromWav, resample } from "./signal.ts";
 /** The rate the lab's microphone is given speech at. */
 export const SPEECH_RATE = 16_000;
 
-/** What the live specs say. Record these to test with a human voice. */
+/** What the live specs say aloud. Record these to test with a human voice. */
 export const SENTENCES = {
   question: "What is a good book about gardening?",
-  story: "Tell me a long story about a lighthouse keeper.",
   cutIn: "Stop. Wait a moment, please.",
-  yes: "Yes.",
 } as const;
 
 /** The file name a sentence's recording has, without its folder. */

@@ -15,12 +15,8 @@
  * gives the recordings that `yarn e2e` then plays back for nothing.
  */
 import { defineConfig } from "@playwright/test";
+import { DEMO_PORT as PORT, RECORDERS } from "./live/ports.ts";
 
-const PORT = 4478;
-const RECORDERS: Record<string, number> = {
-  "gemini-live": 4490,
-  "azure-voice-live": 4491,
-};
 const set = {
   "gemini-live": Boolean(process.env.GEMINI_API_KEY),
   "azure-voice-live": Boolean(process.env.AZURE_VOICE_LIVE_ENDPOINT),
@@ -35,7 +31,7 @@ if (!providers.length) {
 }
 // The specs read which providers to call, and where their recorders are.
 process.env.VOICE_LIVE_PROVIDERS = providers.join(",");
-/** Stand-in addresses, when the lane itself is being tested (VOICE_LIVE_UPSTREAM_<n>). */
+/** Another address for a recorder to relay to (VOICE_LIVE_UPSTREAM_<n>), such as a stand-in: see voice-lab/README.md. */
 const upstream = (provider: string): string[] => {
   const given =
     process.env[
@@ -70,7 +66,7 @@ export default defineConfig({
       reuseExistingServer: false,
     })),
     {
-      command: `yarn build && cd demo && bascik --build && bascik --server --port ${PORT}`,
+      command: `cd demo && bascik --build && bascik --server --port ${PORT}`,
       url: `http://127.0.0.1:${PORT}/`,
       reuseExistingServer: false,
       env: {

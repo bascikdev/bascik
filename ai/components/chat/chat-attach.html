@@ -1,7 +1,7 @@
 <!-- @bascik
-Attachments for a message box: an Attach control, the chosen files as removable chips, and a line that says why a file was refused. Put it in `chat-composer`'s `start` slot, inside a wrapper element: `<chat-composer enctype="multipart/form-data"><span data-bascik-slot="start"><chat-attach /></span></chat-composer>`. A named slot is filled by a wrapper, never by the attribute on this tag. The control is a label for a file input named `files`, so with scripts off the form still sends whatever the reader picked. With scripts on, files can also be pasted into the message box or dropped on the form, each one is checked against the limits before it is added, an image shows a preview, and the chips are emptied when the form is reset (the client runtime resets it once a message is taken).
+Attachments for a message box: an Attach control, the chosen files as removable chips, and a line that says why a file was refused. Put it in `chat-composer`'s `start` slot, inside a wrapper element: `<chat-composer enctype="multipart/form-data"><span data-bascik-slot="start"><chat-attach /></span></chat-composer>`. A named slot is filled by a wrapper, never by the attribute on this tag. The control is a label for a file input named `files`, so with scripts off the form still sends whatever the reader picked. With scripts on, files can also be pasted into the message box or dropped on the form, each one is checked against the limits before it is added, an image shows a preview, the chips are emptied when the form is reset (the client runtime resets it once a message is taken), and a required message box stops being required while files are chosen, so a message can be only files. With scripts off, a message needs words.
 
-Props, all optional: `max-bytes` (the largest one file may be; 5 MB without it), `max-files` (4), `max-total` (the files of one message together; 10 MB), `types` (comma-separated media types, which the file picker offers with scripts off too; PNG, JPEG, WebP, GIF, PDF, plain text, Markdown and CSV) and `label` (the control's name; "Attach files"). Setting `types` prints one build line, "Attribute binding conflict … prop wins": that is the prop replacing the default, as meant. The defaults are the server kit's own, and the server checks every file again whatever is set here.
+Props, all optional: `max-bytes` (the largest one file may be; 5 MB without it), `max-files` (4), `max-total` (the files of one message together; 10 MB), `types` (comma-separated media types, which the file picker offers with scripts off too; PNG, JPEG, WebP, GIF, PDF, plain text, Markdown and CSV) and `label` (the control's name; "Attach files"). Setting `types` prints one build line, "Attribute binding conflict … prop wins": that is the prop replacing the default, as meant. The defaults are the server kit's own, and the server checks every file again whatever is set here. An app that sets `fileLimits` in `createChat` sets the same limits here, so the reader is told before sending what the server would refuse.
 
 Slots: none.
 
@@ -180,6 +180,8 @@ Around it: a `<form method="post">`, found with `closest("form")`. A form sends 
 
     let chosen: File[] = [];
     const previews = new Map<File, string>();
+    /** Whether the message box was required before any file was chosen. */
+    let boxRequired: boolean | null = null;
 
     function say(message: string): void {
       notice.textContent = message;
@@ -191,6 +193,12 @@ Around it: a `<form method="post">`, found with `closest("form")`. A form sends 
       const held = new DataTransfer();
       for (const file of chosen) held.items.add(file);
       picker.files = held.files;
+      // A message may be only files: a required box needs words only while none is chosen.
+      const box = input();
+      if (box instanceof HTMLTextAreaElement || box instanceof HTMLInputElement) {
+        boxRequired ??= box.required;
+        box.required = boxRequired && chosen.length === 0;
+      }
       for (const [file, url] of previews) {
         if (!chosen.includes(file)) {
           URL.revokeObjectURL(url);

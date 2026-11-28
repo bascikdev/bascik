@@ -22,6 +22,18 @@ Where: `ai/src/voice/pause.ts`
 What it means: `geminiLiveVoice` or `azureVoiceLiveVoice` was given a `pauseMs` that is not a finite number, such as the result of parsing an empty environment variable. The provider throws when it is made.
 What to do: Pass a number of milliseconds, or leave `pauseMs` out for the default of 800. A number outside 200 to 3000 is not an error; it is brought into that range.
 
+### sessionSeconds must be a number of seconds, more than 0.
+
+Where: `ai/src/voice/seconds.ts`
+What it means: `geminiLiveVoice` or `azureVoiceLiveVoice` was given a `sessionSeconds` or `startWithinSeconds` of 0, a negative number, or something that is not a number, which would end every session, or lapse every ticket, at once. The message names the option. Both options must also be finite for Gemini Live, and `startWithinSeconds` for Azure Voice Live. The provider throws when it is made.
+What to do: Pass a number of seconds more than 0, or leave the option out for its default. For Azure Voice Live, `sessionSeconds: Infinity` is no limit.
+
+### Error: the tool's result was too long.
+
+Where: `ai/src/azure-voice-live/protocol.ts`
+What it means: A page sent the Azure relay a tool result longer than 200,000 characters (`MAX_RELAYED_TOOL_OUTPUT`). The relay tells the model this in its place, so the model does not wait for a result that never comes. Through the server kit this does not happen: a result is cut to `MAX_VOICE_TOOL_OUTPUT` first.
+What to do: Cut the result before it is sent, as `runVoiceTool` and `finishVoiceTool` do.
+
 ### No Gemini API key is set.
 
 Where: `ai/src/gemini-live.ts`
@@ -75,7 +87,7 @@ What to do: This may be a temporary provider issue. Try the call again.
 ### The voice provider did not answer in time.
 
 Where: `ai/src/gemini-live.ts`, `ai/src/azure-voice-live/provider.ts`
-What it means: With Gemini Live, the request for a token was not answered within `timeoutMs` (15 seconds by default), and `createSession` throws this. With Azure Voice Live, the relay connected but Azure did not set the session up within `connectTimeoutMs` (15 seconds by default); the call ends with this line and it is logged.
+What it means: With Gemini Live, the request for a token was not answered within `timeoutMs` (15 seconds by default), and `createSession` throws this. With Azure Voice Live, Azure did not set the session up within `connectTimeoutMs` (15 seconds by default) of the relay starting to connect, whether the connection opened or not; the call ends with this line and it is logged.
 What to do: Check the provider's status and the network path from the server. Raise the option only when the provider is known to be slow.
 
 ### The voice provider did not answer.
@@ -99,8 +111,14 @@ What to do: Configure a voice provider in the app options.
 ### Something went wrong while writing this reply.
 
 Where: `ai/src/app/write-turn.ts`
-What it means: The model failed while generating a reply. The specific error is logged via `onError`.
+What it means: The model failed while generating a reply. The specific error is logged via `onError`. Stop and the time limit do not show this, even though a provider's stream rejects when they end it.
 What to do: Check the server logs for the underlying error. This may be a transient model failure.
+
+### This reply took too long and was stopped.
+
+Where: `ai/src/app/write-turn.ts`
+What it means: The reply ran past `turnLimitMs` (two minutes by default), counting the model and every server tool it called. What was written before is kept, and a tool still running is marked as interrupted.
+What to do: Look for a slow tool, or a tool that ignores the signal it is given. Raise `turnLimitMs` if replies are meant to take longer.
 
 ## Sending messages and forms
 
@@ -257,6 +275,18 @@ What it means: At 720px and under the sidebar loads closed, and a search is a pa
 What to do: Add `data-show-found="true"` to the `chat-sidebar` tag. A sidebar printed by a script can set `data-bascik-prop-open="open"` on a search page in its place. See [Narrow screens](/ai/chat-parts#narrow-screens).
 
 ## Tools and approval
+
+### createChat: two tools are named <name>.
+
+Where: `ai/src/app/create-chat.ts`
+What it means: `tools` lists two tools with one name. A provider refuses such a list, so every reply would fail. A tool named `remember`, `recall` or `forget` while `memory` is set, or `search_conversations` while `history` is on, is refused the same way, because the chat adds a tool of that name. So is a tool with neither `run` nor `client`, which nothing could answer.
+What to do: Give each tool its own name, and give every tool a `run` or `client: true`.
+
+### The tool <name> cannot run on the server.
+
+Where: `ai/src/turn.ts`
+What it means: The model called a tool that is in the list but has no `run`. `createChat` refuses a tool with neither `run` nor `client`, so this comes only from `runTurn` called directly.
+What to do: Give the tool a `run`, or mark it `client: true` if the reader's side answers it.
 
 ### There is no tool named <name>.
 
@@ -553,6 +583,12 @@ What to do: Check the shared store configuration and connectivity.
 Where: `ai/src/app/live-turns.ts`
 What it means: The server failed to acquire a lease to start a new reply.
 What to do: Check the shared store configuration and connectivity.
+
+### Stop did not end the reply
+
+Where: `ai/src/app/live-turns.ts`
+What it means: Stop was sent through the shared store to the server writing the reply, and the reply's record was still there 15 seconds later. The writer is alive but has not stopped, for example a model that ignores its signal. `stop` answers 404 and `stopTurn` answers false.
+What to do: Check that the model and the tools pass on the signal they are given.
 
 ### Stop did not reach the shared store
 

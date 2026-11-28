@@ -27,6 +27,7 @@ function fake(answer = async (): Promise<string> => "done") {
   const hooks: WireHooks = {
     connected: log("connected"),
     answerTool: (tool) => (log("answerTool")(tool), answer()),
+    cancelTools: log("cancelTools"),
     mark: log("mark"),
     quiet: log("quiet"),
     heard: log("heard"),

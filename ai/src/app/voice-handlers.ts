@@ -94,11 +94,7 @@ export function chatVoiceHandlers(
       typeof options.voice === "function"
         ? await options.voice(wanted)
         : (options.voice ?? null);
-    if (!voice) {
-      return new Response("This server has no voice provider.", {
-        status: 404,
-      });
-    }
+    if (!voice) return noVoice();
     // A call that ended without storing its last turn (the page was closed,
     // the connection dropped) left it recorded. It is stored now, as ended:
     // its parts are not the new call's, and a call still waiting for the
@@ -201,10 +197,10 @@ export function chatVoiceHandlers(
     }
     const tools = toolsFor(session, conversation.id);
     const catalogNow = await catalog();
-    // Keep what a call shows, and no more than MAX_VOICE_VIEWS of them for
-    // the conversation. Called under the turn's lock.
     // The id the call is recorded under, and its view kept under.
     const call = voiceCallId(callId);
+    // Keep what a call shows, and no more than MAX_VOICE_VIEWS of them for
+    // the conversation. Called under the turn's lock.
     const keepView = async (turn: VoiceTurn, html: string): Promise<void> => {
       if (!html) return;
       await shared.set(viewKey(conversation.id, call), html, VOICE_MS);
@@ -280,6 +276,7 @@ export function chatVoiceHandlers(
       if (!(await voiceOpen(conversation.id))) return noVoice();
       // The turn is taken either way: one with no room is dropped, not kept
       // to be refused again.
+      let taken: VoiceTurn["parts"] = [];
       const messages = await updateVoice(conversation.id, (turn) => {
         if (turnId !== null) {
           if ((turn.stored ?? []).includes(turnId)) return null;
@@ -287,6 +284,7 @@ export function chatVoiceHandlers(
             -MAX_STORED_TURN_IDS,
           );
         }
+        taken = turn.parts;
         return voiceMessages(turn, {
           reader: reader.slice(0, MAX_SPEECH),
           model: model.slice(0, MAX_SPEECH),
@@ -300,12 +298,16 @@ export function chatVoiceHandlers(
           return conversationFull();
         }
       } catch (error) {
-        if (turnId !== null) {
-          // Not stored after all: the same turn sent again is taken.
-          await updateVoice(conversation.id, (turn) => {
+        // Not stored after all: what the turn called and showed is put back,
+        // before anything recorded since, so the same turn sent again, or
+        // the next one, stores it. The round stays: a call of this turn that
+        // finishes later is still not recorded.
+        await updateVoice(conversation.id, (turn) => {
+          if (turnId !== null) {
             turn.stored = (turn.stored ?? []).filter((id) => id !== turnId);
-          }).catch(() => {});
-        }
+          }
+          turn.parts = [...taken, ...turn.parts];
+        }).catch(() => {});
         throw error;
       }
       return new Response(null, { status: 204 });

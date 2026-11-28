@@ -56,14 +56,14 @@ export function chatHandlers(
 ): ChatHandlers {
   const { memory, page, store, sessions } = base;
   const { load, save, redirect, changingOpen, addMessage } = base;
-  const { formOf, fileStore, fileLimits, maxBodyBytes, attach } = base;
+  const { formOf, attachmentStore, fileLimits, maxBodyBytes, attach } = base;
   const { stopTurn } = base;
 
   const send: Chat["send"] = async (request) => {
     // A body past the limit is turned away; past it, nothing more is read.
     const form = await formOf(request, "Not a form.");
     if (form instanceof Response) {
-      if (fileStore && form.status === 413) {
+      if (attachmentStore && form.status === 413) {
         const declared = Number(request.headers.get("content-length"));
         return refusedPage(
           refusals.total(
@@ -118,7 +118,9 @@ export function chatHandlers(
     const { reader } = sessions.identify(request);
     // Looked up under the reader's own key: another reader's file is not found.
     const found =
-      fileStore && isSafeKey(id) ? await fileStore.get(reader, id) : null;
+      attachmentStore && isSafeKey(id)
+        ? await attachmentStore.get(reader, id)
+        : null;
     return found
       ? fileResponse(found)
       : new Response("No such file.", { status: 404, headers: NO_STORE });

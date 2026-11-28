@@ -3,11 +3,11 @@ A spoken conversation with a speech-to-speech model: the reader talks, the model
 
 Put it in `chat-composer`'s default slot (`<chat-composer><voice-call /></chat-composer>`): its buttons join the row of the message box, before Send, and its line (who is on the call, what is happening, the caption) is a line above the message box. It also works on its own, beside the composer in the same `data-chat` element: its line and its buttons are then laid out by whatever holds it.
 
-Props, all optional: `app` (sent to every route as the `app` field), `idle-seconds` (how long a call nobody speaks on stays up; 120, and 0 for never), `idle-warning-seconds` (how long before that it asks; 30), and four routes of yours: `session-route` (answers a ticket for a call; `/api/voice-session`), `tool-route` (runs a tool call the model makes; `/api/voice-tool`), `turn-route` (stores what was said; `/api/voice-turn`) and `view-route` (the page that renders what a tool call shows, fetched with `app` and `call` in its query; `/voice-view`). The routes are carried by hidden, empty links marked `rel="nofollow"` in the template, so the site's `base` applies to them; they are not navigation, and a link checker run over the built pages should skip them. Setting one prints one build line, "Attribute binding conflict … prop wins": that is the prop replacing the default, as meant.
+Props, all optional: `app` (sent to every route as the `app` field), `idle-seconds` (how long nothing may happen on a call before the reader is asked whether they are there; 120, and 0 never asks or ends), `idle-warning-seconds` (how long they then have to answer before the call ends; 30), and four routes of yours: `session-route` (answers a ticket for a call; `/api/voice-session`), `tool-route` (runs a tool call the model makes; `/api/voice-tool`), `turn-route` (stores what was said; `/api/voice-turn`) and `view-route` (the page that renders what a tool call shows, fetched with `app` and `call` in its query; `/voice-view`). The routes are carried by hidden, empty links marked `rel="nofollow"` in the template, so the site's `base` applies to them; they are not navigation, and a link checker run over the built pages should skip them. Setting one prints one build line, "Attribute binding conflict … prop wins": that is the prop replacing the default, as meant.
 
 Slots: none.
 
-Around it: it finds the `thread` (where it adds the reader's turn and the spoken reply, and whose forms it answers during a call), the `composer` and its `input` (a message typed during a call is said to the model) from the nearest `data-chat` element, by `data-chat-part`; on a page with no `data-chat` element, by their test hooks. The view page marks what it shows with `data-chat-part="view"`. In a composer its line carries `data-chat-line="above"` and its root has no box, which is how `chat-composer` lays a slotted part out. It reads the theme tokens `--border`, `--muted`, `--accent`, `--on-accent`, `--bg`, `--text` and `--radius`; the word being said is the highlight `voice-call-word`, which a page can restyle.
+Around it: it finds the `thread` (where it adds the reader's turn and the spoken reply, and whose forms it answers during a call), the `composer` and its `input` (a message typed during a call is said to the model) from the nearest `data-chat` element, by `data-chat-part`; on a page with no `data-chat` element, across the whole page by `data-chat-part` and then by their test hooks. The view page marks what it shows with `data-chat-part="view"`. In a composer its line carries `data-chat-line="above"` and its root has no box, which is how `chat-composer` lays a slotted part out. It reads the theme tokens `--border`, `--muted`, `--accent`, `--on-accent`, `--bg`, `--text` and `--radius`; the word being said is the highlight `voice-call-word`, which a page can restyle.
 
 State and events: while a call is on, `data-genui-call="on"` is set on the `data-chat` element and on `<html>`; `chat:call-start` and `chat:call-end` bubble from the `data-chat` element.
 -->
@@ -645,6 +645,8 @@ State and events: while a call is on, `data-genui-call="on"` is set on the `data
         wait: (id) =>
           call
             ? new Promise<string>((resolve) => {
+                // Taken back by the provider while it was being asked.
+                if (call!.cancelled.delete(id)) return resolve("deny");
                 call!.waiting.set(id, resolve);
                 refresh();
               })
@@ -1119,6 +1121,14 @@ State and events: while a call is on, `data-genui-call="on"` is set on the `data
     const hooksFor = (current: Call): WireHooks => ({
       connected: () => connected(current),
       answerTool,
+      cancelTools: (ids) => {
+        // As if the reader pressed Don't allow: the server records the call as denied.
+        for (const id of ids) {
+          const decide = current.waiting.get(id);
+          if (decide) decide("deny");
+          else current.cancelled.add(id);
+        }
+      },
       mark: (patch) => mark(patch, current),
       quiet,
       heard: (text, piece, whole) => {
@@ -1228,6 +1238,7 @@ State and events: while a call is on, `data-genui-call="on"` is set on the `data
           sources: new Set(),
           nextAt: 0,
           waiting: new Map(),
+          cancelled: new Set(),
           base: "Connecting…",
           hearing: false,
           thinking: false,
@@ -1304,10 +1315,17 @@ State and events: while a call is on, `data-genui-call="on"` is set on the `data
         if (!call || form !== findPart(root, "composer")) return;
         const input =
           partIn<HTMLTextAreaElement>(form, "input") ?? form.querySelector("textarea");
-        const text = input?.value.trim();
-        if (!text || call.socket.readyState !== WebSocket.OPEN) return;
+        // While a call is on, the composer never posts: that would start a
+        // typed reply beside the call, or load a page and end it.
         event.preventDefault();
         event.stopImmediatePropagation();
+        const text = input?.value.trim();
+        if (!text) return;
+        if (call.socket.readyState !== WebSocket.OPEN) {
+          // The words stay in the box, to be sent once the call is on.
+          status.textContent = "Still connecting. Send it again once the call is on.";
+          return;
+        }
         quiet();
         if (reader.trim() || said.trim() || formsSaid.size) endTurn();
         wrote(text);
@@ -1324,7 +1342,20 @@ State and events: while a call is on, `data-genui-call="on"` is set on the `data
       "submit",
       (event) => {
         const form = event.target as HTMLFormElement;
-        if (!call || !thread()?.contains(form) || isApproval(form)) return;
+        if (!call || !thread()?.contains(form)) return;
+        if (isApproval(form)) {
+          // An approval card never loads a page or starts a typed reply
+          // while a call is on. One the call waits for is its answer; any
+          // other, such as a card from before the call, waits for the call to end.
+          event.preventDefault();
+          const id = callOf(form);
+          const decide = id !== undefined && call.waiting.get(id);
+          const answer = (event.submitter as HTMLButtonElement | null)?.value;
+          if (!decide || !answer) return;
+          event.stopImmediatePropagation();
+          decide(answer);
+          return;
+        }
         event.preventDefault();
         event.stopImmediatePropagation();
         const current = call;

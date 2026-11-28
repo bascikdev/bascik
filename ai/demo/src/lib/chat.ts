@@ -60,9 +60,10 @@ export function appFor(request: Request, named?: string | null): ChatApp {
 /* ---- Voice: a spoken conversation with a speech-to-speech model ---- */
 
 /**
- * The voice provider this server is set up with, or null. With
- * GEMINI_API_KEY set it is Gemini Live. The key stays here: a browser gets a
- * one-use ticket from /api/voice-session and connects to the provider itself.
+ * The voice provider this server is set up with, or null when none is: the
+ * one `named` (from ?provider=), or else the first that is set, Azure Voice
+ * Live before Gemini Live. The key stays here: a browser gets a one-use
+ * ticket from /api/voice-session and connects to the provider itself.
  */
 export async function loadVoice(
   named?: string | null,
@@ -167,7 +168,7 @@ function voiceProviders(): Promise<VoiceProvider[]> {
 
 /* ---- Catalog and model ---- */
 
-/** The components a model may write: everything in src/genui. */
+/** The components a model may write: the package's starter catalog and this demo's own, in src/genui. */
 export const loadCatalog = (): Promise<Catalog> =>
   (catalog ??= readCatalog([
     // The catalog the package brings. A project that ran

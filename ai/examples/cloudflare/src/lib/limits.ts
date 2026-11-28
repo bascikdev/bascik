@@ -40,7 +40,7 @@ export const IP_SENDS = 30;
 export const IP_UPLOADS = 10;
 export const IP_READERS = 5;
 
-/** The handlers that start a model turn. */
+/** The handlers that start a model turn (`answer` is the /api/result route). */
 const TURNS = new Set<Handler>(["send", "approve", "answer"]);
 /** The handlers that only act on what a reader already has. */
 const READER_ONLY = new Set<Handler>(["file", "stop"]);

@@ -308,6 +308,30 @@ describe("the model's request", () => {
     ).toBeNull();
   });
 
+  it("carries fileLimits.maxAttachedBytes, as the app set it", async () => {
+    for (const [limits, expected] of [
+      [{}, 20 * 1024 * 1024],
+      [{ maxTotalBytes: 30 * 1024 * 1024 }, 30 * 1024 * 1024],
+      [{ maxTotalBytes: 100, maxAttachedBytes: 100 }, 100],
+      [{ maxAttachedBytes: Infinity }, Infinity],
+    ] as const) {
+      seen.length = 0;
+      const chat = setup({ fileLimits: limits });
+      await chat.send(upload({ text: "see", files: [png()] }));
+      const page = new Request("http://x/books", {
+        headers: {
+          cookie: `visitor=${READER}; chat_t=${(await conversationOf(chat)).id}`,
+        },
+      });
+      await (
+        await chat.thread(page)
+      ).turn?.over;
+      expect(seen.at(-1)!.maxAttachedBytes, JSON.stringify(limits)).toBe(
+        expected,
+      );
+    }
+  });
+
   it("has no readFile when the app takes no attachments", async () => {
     seen.length = 0;
     const chat = setup({ files: undefined });

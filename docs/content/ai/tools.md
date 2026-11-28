@@ -54,6 +54,10 @@ export const tools: Tool[] = [
 
 The model's input is untrusted. A call is checked against the schema before `run` is called, and a call that fails the check, or names a tool that does not exist, is reported to the model as a failed call and never run.
 
+Each tool needs its own name. `createChat` throws when two tools share one, when one has the name of a tool the chat adds itself (`remember`, `recall` and `forget` with `memory`, `search_conversations` with `history`), or when one has neither `run` nor `client`.
+
+`run` gets the turn's `signal`, which aborts on Stop and at the chat's time limit. Pass it on to `fetch` or a database call. A tool that ignores it is not waited for: once the signal aborts, its call is reported as interrupted and the turn ends.
+
 ## Run a turn
 
 `runTurn()` asks the model, runs the tools it calls, and asks again until the model has nothing more to do. `renderTurn()` turns what happens into HTML a stream script can yield:

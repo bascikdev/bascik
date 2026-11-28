@@ -5,7 +5,7 @@ Put it in `chat-composer`'s default slot (`<chat-composer><chat-voice /></chat-c
 
 Props: none. Slots: none.
 
-Around it: it finds the reply being written (the turn with `data-live`, read until its `done` marker) and the composer's `input` (dictation fills and sends it) from the nearest `data-chat` element, by `data-chat-part`; on a page with no `data-chat` element, by their test hooks. It steps aside while `<html>` has `data-genui-call` (a voice call is on). In a composer its caption carries `data-chat-line="top"`, its controls `data-chat-line="near"`, and its root has no box, which is how `chat-composer` lays a slotted part out. It reads the theme tokens `--border`, `--muted`, `--accent`, `--on-accent`, `--bg` and `--radius`.
+Around it: it finds the reply being written (the turn with `data-live`, read until its `done` marker) and the composer's `input` (dictation fills and sends it) from the nearest `data-chat` element, by `data-chat-part`; on a page with no `data-chat` element, across the whole page by `data-chat-part` and then by their test hooks. It steps aside while `<html>` has `data-genui-call` (a voice call is on). In a composer its caption carries `data-chat-line="top"`, its controls `data-chat-line="near"`, and its root has no box, which is how `chat-composer` lays a slotted part out. It reads the theme tokens `--border`, `--muted`, `--accent`, `--on-accent`, `--bg` and `--radius`.
 -->
 <style>
   /* The part has no box of its own: its button and its lines are laid out by
@@ -205,6 +205,7 @@ Around it: it finds the reply being written (the turn with `data-live`, read unt
     import { captionParts, wordAt, wordDelay, wordStarts } from "./chat-voice/captions.ts";
     import { sentenceEnd, sentencesOf, speakable } from "./chat-voice/sentences.ts";
     import { STORE, aidsLabel, isActive, loadSettings, saveSettings } from "./chat-voice/settings.ts";
+    import { afterListening } from "./chat-voice/listening.ts";
     import type { Recognizer } from "./chat-voice/types.ts";
     import { findPart, liveTurn, partIn } from "./chat-root/parts.ts";
 
@@ -375,8 +376,12 @@ Around it: it finds the reply being written (the turn with `data-live`, read unt
     /* ---- Listening: the reader's turn ---- */
 
     let recognizer: Recognizer | null = null;
+    /** How many times in a row listening failed, for the back-off. */
+    let failures = 0;
+    let again = 0;
 
     function listen(): void {
+      window.clearTimeout(again);
       if (!Recognition || recognizer || !settings.talk) return;
       // A voice call hears the reader itself: two listeners would send
       // everything said to the model twice.
@@ -389,19 +394,48 @@ Around it: it finds the reply being written (the turn with `data-live`, read unt
       hearing.interimResults = true;
       root.dataset.state = "listening";
       caption.textContent = "Listening…";
+      let sent = false;
+      let error: string | undefined;
       hearing.onresult = (event) => {
+        failures = 0;
         const results = [...event.results];
         input.value = results.map((result) => result[0]!.transcript).join("");
         caption.textContent = input.value;
         if (results.at(-1)?.isFinal && input.value.trim()) {
+          sent = true;
           hearing.abort();
           input.form!.requestSubmit();
         }
       };
-      hearing.onend = hearing.onerror = () => {
-        if (recognizer === hearing) recognizer = null;
+      hearing.onerror = (event) => {
+        error = event.error ?? "error";
+      };
+      hearing.onend = () => {
+        if (recognizer !== hearing) return;
+        recognizer = null;
         delete root.dataset.state;
         if (!playing) caption.replaceChildren();
+        // A browser stops listening after a silence: Dictate stays a conversation.
+        const next = afterListening({
+          ...(error === undefined ? {} : { error }),
+          sent,
+          talk: settings.talk,
+          calling: Boolean(document.documentElement.dataset.genuiCall),
+          playing,
+          failures,
+        });
+        if (next.next === "again") {
+          failures = next.failures;
+          again = window.setTimeout(() => {
+            if (!playing) listen();
+          }, next.delayMs);
+        } else if (next.next === "off") {
+          failures = 0;
+          settings.talk = false;
+          save();
+          reflect();
+          caption.textContent = next.why;
+        }
       };
       hearing.start();
     }

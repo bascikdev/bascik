@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  GOING_AWAY,
   geminiAudio,
   geminiLive,
   geminiText,
@@ -27,6 +28,7 @@ function fake(answer = async (): Promise<string> => "done") {
   const hooks: WireHooks = {
     connected: log("connected"),
     answerTool: (tool) => (log("answerTool")(tool), answer()),
+    cancelTools: log("cancelTools"),
     mark: log("mark"),
     quiet: log("quiet"),
     heard: log("heard"),
@@ -121,6 +123,65 @@ describe("messages from Gemini Live", () => {
       "mark",
     ]);
     expect(calls.at(-1)).toEqual(["mark", { thinking: true }]);
+  });
+
+  test("a call the provider takes back is denied if it waits, and is not answered", async () => {
+    let give!: (result: string) => void;
+    const { socket, hooks, calls } = fake(
+      () => new Promise<string>((resolve) => (give = resolve)),
+    );
+    const wire = geminiLive({ socket }, {}, hooks);
+    const answering = wire.receive({
+      toolCall: {
+        functionCalls: [
+          { id: "a", name: "place_hold", args: { title: "Kindred" } },
+          { id: "b", name: "search", args: {} },
+        ],
+      },
+    });
+    await wire.receive({ toolCallCancellation: { ids: ["a", "b", 7] } });
+    expect(calls).toContainEqual(["cancelTools", ["a", "b"]]);
+    give("Denied.");
+    await answering;
+    // The second call is never run, and nothing is sent for either.
+    expect(calls.filter(([name]) => name === "answerTool")).toHaveLength(1);
+    expect(socket.sent).toEqual([]);
+    expect(calls).not.toContainEqual(["mark", { thinking: true }]);
+  });
+
+  test("only the calls taken back go unanswered", async () => {
+    const { socket, hooks } = fake(async () => "found");
+    const wire = geminiLive({ socket }, {}, hooks);
+    await wire.receive({ toolCallCancellation: { ids: ["a"] } });
+    await wire.receive({
+      toolCall: {
+        functionCalls: [
+          { id: "a", name: "search", args: {} },
+          { id: "b", name: "search", args: {} },
+        ],
+      },
+    });
+    expect(socket.sent).toEqual([
+      geminiToolResponse([
+        { id: "b", name: "search", response: { result: "found" } },
+      ]),
+    ]);
+  });
+
+  test("a cancellation with no ids takes nothing back", async () => {
+    const { hooks, calls } = fake();
+    await geminiLive({ socket: fake().socket }, {}, hooks).receive({
+      toolCallCancellation: {},
+    });
+    expect(calls).toEqual([["cancelTools", []]]);
+  });
+
+  test("going away says the call is about to end", async () => {
+    const { hooks, calls } = fake();
+    await geminiLive({ socket: fake().socket }, {}, hooks).receive({
+      goAway: { timeLeft: "10s" },
+    });
+    expect(calls).toEqual([["mark", { base: GOING_AWAY }]]);
   });
 
   test("server content is heard, played and spoken in that order", async () => {
