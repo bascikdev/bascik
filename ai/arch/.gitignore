@@ -1,0 +1,3 @@
+# Narration audio is rebuilt from the say: text (yarn workspace @bascik/ai map:voice); built maps are rebuilt from the model.
+.fraktul/
+fraktul-dist/
