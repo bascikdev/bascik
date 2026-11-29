@@ -25,7 +25,10 @@ Every release goes through one pull request and then `yarn release`:
    range such as `^1.0.0` already admits a new minor or patch, so leave it alone
    unless the dependent now needs the newer version, which makes the dependent a
    changed package too. Only a new major needs
-   every range raised. `pkg/e2e/scripts/release-manifests.test.ts` fails when a range
+   every range raised. A prerelease (such as `1.2.0-rc.1`) is not admitted by
+   `^1.0.0` either, so a dependent that ships against one needs a range that names
+   it, such as `^1.2.0-rc.1` (see `docs/content/internals/ci-cd.md`, "Release
+   candidates"). `pkg/e2e/scripts/release-manifests.test.ts` fails when a range
    excludes a version.
    Extension versions are plain `x.y.z`: an even minor publishes to the stable
    Marketplace channel (`ext-v`), an odd minor to pre-release (`ext-pre-v`).

@@ -23,7 +23,8 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
 /** The tracked paths whose changes reach each release artifact. */
 export const SHIPPED = {
-  lsp: ["lsp/src"],
+  // lsp builds with tsc -p ./tsconfig.json; it has no tsconfig.build.json.
+  lsp: ["lsp/src", "lsp/tsconfig.json"],
   pkg: ["pkg/src", "pkg/bin/bascik.js", "pkg/tsconfig.build.json"],
   create: ["create/src", "create/tsconfig.build.json"],
   cloudflare: [
@@ -41,6 +42,7 @@ export const SHIPPED = {
     "extensions/vscode-bascik/build.mjs",
     "extensions/vscode-bascik/.vscodeignore",
     "lsp/src",
+    "lsp/tsconfig.json",
   ],
 };
 
