@@ -18,6 +18,7 @@ import type {
   TurnWriter,
 } from "./context.ts";
 import { LEASE_MS, RENEW_MS, WATCH_MS } from "./limits.ts";
+import { droppedSince } from "./merge.ts";
 import type { Session } from "./sessions.ts";
 import { failedNotice } from "./turn-record.ts";
 import type { HostContext, LiveTurn } from "./types.ts";
@@ -185,8 +186,19 @@ export function turnWriter(
           await serialized(session, conversation.id, async () => {
             const latest =
               (await load(session, conversation.id)) ?? conversation;
-            const at = messages.length - (carriedOn ? 1 : 0);
-            latest.messages.splice(at, carriedOn ? 1 : 0, reply);
+            // The reply goes right after the turn's own messages. A message
+            // sent meanwhile can have trimmed the oldest ones, which moves
+            // them down by as many; when it trimmed them all, the reply is
+            // kept, first, still before what was sent after it.
+            const own = messages.length - (carriedOn ? 1 : 0);
+            const at = Math.min(
+              own - droppedSince(messages, latest.messages, own),
+              latest.messages.length,
+            );
+            // The reply carried on is replaced, unless it was trimmed too.
+            const replaces =
+              carriedOn && latest.messages[at]?.role === "assistant";
+            latest.messages.splice(at, replaces ? 1 : 0, reply);
             await save(session, latest);
           });
         }

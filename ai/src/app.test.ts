@@ -1128,6 +1128,89 @@ describe("thread: a reply is written once and stored", () => {
     expect(contents).toContain("Slow");
   });
 
+  describe("when what the reader sent meanwhile trims the oldest messages", () => {
+    const said = (text: string): ChatMessage => ({
+      role: "user",
+      content: `${text} ${"x".repeat(900)}`,
+    });
+    const shown = (messages: ChatMessage[]) =>
+      messages.map(({ role, content }) => `${role}:${content.split(" ")[0]}`);
+    const slow = () =>
+      scriptedModel(() => "REPLY", { delayMs: 20, chunkSize: 1 });
+
+    it("stores the reply right after the message it answers", async () => {
+      const chat = setup({ maxConversationBytes: 3000, model: slow });
+      await seed(chat, [said("old1"), said("old2"), said("q")]);
+      const state = await chat.thread(page());
+      await chat.send(posted({ text: said("NEW").content }, CONVERSATION));
+      await state.turn!.over;
+      expect(
+        shown((await stored(chat, CONVERSATION)).messages).slice(-3),
+      ).toEqual(["user:q", "assistant:REPLY", "user:NEW"]);
+      // The reader's new message is still waiting for its own reply.
+      await replied(chat, page());
+      expect(shown((await stored(chat, CONVERSATION)).messages).at(-1)).toBe(
+        "assistant:REPLY",
+      );
+    });
+
+    it("replaces the reply it carries on, not the reader's new message", async () => {
+      const chat = setup({ maxConversationBytes: 3000, model: slow });
+      await seed(chat, [
+        { ...said("old1"), content: `old1 ${"x".repeat(600)}` },
+        { ...said("old2"), content: `old2 ${"x".repeat(600)}` },
+        { ...said("q"), content: `q ${"x".repeat(600)}` },
+        {
+          role: "assistant",
+          content: "Looking.",
+          awaiting: "model",
+          parts: [{ type: "text", text: "Looking." }],
+        },
+      ]);
+      const state = await chat.thread(page());
+      await chat.send(posted({ text: said("NEW").content }, CONVERSATION));
+      await state.turn!.over;
+      const { messages } = await stored(chat, CONVERSATION);
+      expect(shown(messages)).toEqual([
+        "user:old2",
+        "user:q",
+        "assistant:Looking.REPLY",
+        "user:NEW",
+      ]);
+      expect(messages[2]!.awaiting).toBeUndefined();
+    });
+
+    it("stores the reply after the message it answers when the conversation repeats itself", async () => {
+      const chat = setup({ maxConversationBytes: 4000, model: slow });
+      const hello: ChatMessage = {
+        role: "assistant",
+        content: `hello ${"x".repeat(600)}`,
+      };
+      const hi = { ...said("hi"), content: `hi ${"x".repeat(600)}` };
+      await seed(chat, [hi, hello, hi, hello, hi]);
+      const state = await chat.thread(page());
+      await chat.send(posted({ text: said("NEW").content }, CONVERSATION));
+      await state.turn!.over;
+      expect(
+        shown((await stored(chat, CONVERSATION)).messages).slice(-3),
+      ).toEqual(["user:hi", "assistant:REPLY", "user:NEW"]);
+    });
+
+    it("keeps the reply, first, when its own messages were trimmed too", async () => {
+      const chat = setup({ maxConversationBytes: 3000, model: slow });
+      await seed(chat, [said("q")]);
+      const state = await chat.thread(page());
+      await chat.send(
+        posted({ text: `NEW ${"x".repeat(2500)}` }, CONVERSATION),
+      );
+      await state.turn!.over;
+      expect(shown((await stored(chat, CONVERSATION)).messages)).toEqual([
+        "assistant:REPLY",
+        "user:NEW",
+      ]);
+    });
+  });
+
   it("carries a turn on after the reader allowed a tool call, running the tool", async () => {
     const run = vi.fn(() => "Held Dune");
     const events: ModelEvent[][] = [["Done."]];
