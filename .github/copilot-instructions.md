@@ -18,6 +18,20 @@ Before changing the starter or a template in `create/src/scaffold.ts` or `create
 
 `CHANGELOG.md` at the repository root is the release notes for every package and the source of the `/releases` docs page (`docs/src/pages/releases.html` renders it at build time). From 1.0.0 on it is maintained in every pull request: **whenever you add a feature, fix a bug, or make any user-visible change** to `pkg/src/`, `create/`, `adapters/`, `lsp/`, the extension, or the public skills, add one bullet under `## [Unreleased]` (create the section at the top when it is absent), grouped under `### Added`, `### Changed`, `### Fixed`, or `### Removed`, naming the package when it is not `@bascik/bascik`. Write for a user of the package, not a contributor: what changed and what to do about it, with a docs link when one exists. Internal refactors, test-only changes, and docs-only changes get no entry. A release moves the `[Unreleased]` bullets under `## [<version>] - <date>` and adds the comparison link at the bottom (see `RELEASING.md`, "Release checklist"). A release without a new `@bascik/bascik` version uses a section named for its package, such as `## [create-bascik 1.1.1] - 2026-11-22`. Never rewrite a released version's section.
 
+## Keeping Package Versions Up to Date
+
+A published package (`@bascik/bascik`, `@bascik/language-server`, `create-bascik`, both adapters, the VS Code extension) gets a new `version` in the **same pull request** that changes what it ships: its non-test source and build config, or a manifest field an installer reads (`dependencies`, `peerDependencies`, `exports`, `bin`, `engines`, and so on). Pair it with the `CHANGELOG.md` bullet that names that version. README, docs, test, fixture, `devDependencies` and `scripts` changes need no new version. The VS Code extension bundles `lsp/src`, so a change there bumps both `@bascik/language-server` and the extension.
+
+`yarn check:versions` (`.github/scripts/version-bumps.mjs`, CI stage 1) enforces this: it fails when a package's version is already released (its release tag is on origin) and what it ships changed since that tag. Its `SHIPPED` list names each package's shipped paths; a new published package gets an entry there and in `PACKAGES` in `.github/scripts/release.mjs`.
+
+**Ranges between first-party packages state the oldest version the dependent needs, as a caret range.** A new minor or patch of a package needs no change to the packages that depend on it, and no release of them: `^1.0.0` already admits 1.1.0, and npm installs the newest matching version. So:
+
+- Do not raise a dependent's range just because the package it depends on released. Raise it only when the dependent starts relying on something the newer version added or fixed; that changes what the dependent ships, so it gets a new version and a changelog bullet in the same pull request.
+- A new major falls outside `^1`, so it needs a range change and a release of each dependent.
+- The exception is what new projects start from: `BASCIK_VERSION` and the ranges in `create/src/scaffold.ts`, and `examples/starter-site/package.json`, name the newest versions so a new project starts on them. Updating those is a `create-bascik` change.
+
+Tests check that each range admits the current workspace version (`pkg/e2e/scripts/release-manifests.test.ts`, `create/src/scaffold.test.ts`), never that it equals it. `RELEASING.md`, "Versions and ranges", is the release-time checklist.
+
 ## Keeping the Compatibility Doc Up to Date
 
 `docs/content/compatibility.md` tracks which CSS and JavaScript patterns Bascik's scoping engine handles. **Whenever a CSS or JS scoping capability is added, changed, or fixed**, update the relevant table row (or add a new one) in that file before finishing the task.
@@ -158,6 +172,10 @@ This project is developed and tested on **Node 26** (the current LTS, pinned in 
 **Practical implication:** `data-bascik-build` and `data-bascik-server` scripts can import `.ts` helper files and Node handles them natively. Bascik does not need to add its own type-stripping layer for server-side or build-time scripts.
 
 ## Agent Environment Notes
+
+### Branch Names
+
+Name a branch for what it changes, in lowercase kebab-case, ending with the date the work started: `request-render-nested-linear-2026-11-24`, `repo-rules-versions-previews-2026-11-29`. No tool or agent prefix (`claude/`, `copilot/`, `codex/`) and no slash: the Shop workflow's `shop-preview` environment admits only branch names without one, so a slashed name fails its deploy job. To fix a badly named branch, push it under a good name, open the pull request from that one, and close the old pull request.
 
 ### Finding Code in pkg
 
