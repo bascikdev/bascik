@@ -58,3 +58,40 @@ export function applyChanges(
   merged.messages = JSON.parse(JSON.stringify(messages)) as ChatMessage[];
   return merged;
 }
+
+/**
+ * How many of the oldest messages of `before` are no longer at the front of
+ * `now`, counting only the first `upTo` of `before`. A save past the cap
+ * drops whole messages from the front, and other writes add theirs at the
+ * end, so a position counted in `before` is this many lower in `now`.
+ * Messages carry no id, so they are matched by content: the count is the
+ * one under which most of what is left of `before` still lines up, the
+ * smallest on a tie, so a write that changed an earlier message does not
+ * move the position. When nothing lines up at all, every one of them is
+ * gone, and the count is `upTo`.
+ */
+export function droppedSince(
+  before: readonly ChatMessage[],
+  now: readonly ChatMessage[],
+  upTo: number,
+): number {
+  const was = before.slice(0, upTo).map((message) => JSON.stringify(message));
+  const is = now.slice(0, upTo).map((message) => JSON.stringify(message));
+  let best = upTo;
+  let most = 0;
+  for (let dropped = 0; dropped < upTo; dropped += 1) {
+    const overlap = Math.min(upTo - dropped, is.length);
+    // Not even a perfect line-up here could beat the best one.
+    if (overlap <= most) break;
+    let matched = 0;
+    for (let i = 0; i < overlap; i += 1) {
+      if (was[dropped + i] === is[i]) matched += 1;
+    }
+    if (matched > most) {
+      best = dropped;
+      most = matched;
+      if (matched === overlap) break;
+    }
+  }
+  return best;
+}

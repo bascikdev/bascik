@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChatMessage } from "../model.ts";
 import type { Conversation } from "../store.ts";
-import { applyChanges } from "./merge.ts";
+import { applyChanges, droppedSince } from "./merge.ts";
 
 const conversation = (
   messages: ChatMessage[],
@@ -75,5 +75,39 @@ describe("applyChanges", () => {
     expect(JSON.stringify(ours)).toBe(before);
     expect(merged).not.toBe(ours);
     expect(merged.messages).not.toBe(latest.messages);
+  });
+});
+
+describe("droppedSince", () => {
+  const before = ["a", "b", "c", "d"].map(said);
+
+  it("is 0 when only messages were added at the end", () => {
+    expect(droppedSince(before, [...before, said("e")], 4)).toBe(0);
+  });
+
+  it("counts the oldest messages a trim dropped", () => {
+    expect(droppedSince(before, [...before.slice(2), said("e")], 4)).toBe(2);
+  });
+
+  it("does not take repeated messages for a trim", () => {
+    const twice = ["hi", "x", "hi", "x"].map(said);
+    expect(droppedSince(twice, [...twice, said("e")], 4)).toBe(0);
+    expect(droppedSince(twice, [...twice.slice(1), said("e")], 4)).toBe(1);
+  });
+
+  it("is not moved by a write that changed an earlier message", () => {
+    const changed = [said("a"), said("B"), said("c"), said("d"), said("e")];
+    expect(droppedSince(before, changed, 4)).toBe(0);
+  });
+
+  it("is every one of them when none is left", () => {
+    expect(droppedSince(before, [said("e")], 4)).toBe(4);
+    expect(droppedSince(before, [], 4)).toBe(4);
+  });
+
+  it("counts only the first upTo messages", () => {
+    // The fourth, a reply being carried on, may have been changed meanwhile.
+    const now = [said("b"), said("c"), said("D"), said("e")];
+    expect(droppedSince(before, now, 3)).toBe(1);
   });
 });
