@@ -1275,7 +1275,6 @@
   "srv_one_message": {
    "voice": "bf_emma",
    "model": "mlx-community/Kokoro-82M-bf16",
-   "rendered": "2026-11-28T21:10:29.044Z",
    "steps": {
     "two-requests-not-one": {
      "file": "voice/srv_one_message/two-requests-not-one.mp3",
@@ -1327,7 +1326,8 @@
        "end": 33.23,
        "text": "The reply happens on the page load that follows: the page sees a message with no answer yet, and that is what starts the reply."
       }
-     ]
+     ],
+     "hash": "97368d630906a09329855b6a"
     },
     "the-send-route": {
      "file": "voice/srv_one_message/the-send-route.mp3",
@@ -1389,11 +1389,12 @@
        "end": 37.59,
        "text": "Its answer is a three oh three back to the page, so pressing reload never sends the message twice."
       }
-     ]
+     ],
+     "hash": "4f39f4d821eb2abefbd34100"
     },
     "one-write-at-a-time": {
      "file": "voice/srv_one_message/one-write-at-a-time.mp3",
-     "duration": 50.23,
+     "duration": 52.86,
      "cues": [
       {
        "t": 7.42,
@@ -1417,7 +1418,7 @@
       {
        "t": 24.75,
        "focus": [
-        "room"
+        "trim"
        ]
       }
      ],
@@ -1444,20 +1445,26 @@
       },
       {
        "t": 24.75,
-       "end": 37.55,
-       "text": "And a conversation has one size cap, two mebibytes by default: a message that would take it past the cap is refused with a four thirteen, and only a reply that grows past it loses its oldest messages."
+       "end": 29.4,
+       "text": "And a conversation has one size cap, two mebibytes by default."
       },
       {
-       "t": 37.87,
-       "end": 40.87,
+       "t": 29.72,
+       "end": 40.17,
+       "text": "Nothing is refused for passing it: a typed message, a spoken turn or a reply that takes it past the cap is stored, and the oldest messages are dropped to make room."
+      },
+      {
+       "t": 40.49,
+       "end": 43.49,
        "text": "This queue lives in one server's memory."
       },
       {
-       "t": 41.19,
-       "end": 49.91,
+       "t": 43.81,
+       "end": 52.54,
        "text": "Across servers, or on a host that turns it off, nothing queues the writes, and two at once can lose one, because the store's save simply replaces."
       }
-     ]
+     ],
+     "hash": "924cd8c85f6dce5afb72525c"
     },
     "the-page-load-starts-the": {
      "file": "voice/srv_one_message/the-page-load-starts-the.mp3",
@@ -1519,7 +1526,8 @@
        "end": 40.36,
        "text": "Whoever wins the claim reads the conversation once more, and only starts a reply if a message is still waiting."
       }
-     ]
+     ],
+     "hash": "0d5348312f0a4cb14c9127b5"
     },
     "writing-the-reply": {
      "file": "voice/srv_one_message/writing-the-reply.mp3",
@@ -1587,7 +1595,8 @@
        "end": 35.83,
        "text": "and it is published on a channel so pages on other servers can read it too."
       }
-     ]
+     ],
+     "hash": "9a7686120fda7bc7637cc0fe"
     },
     "watching-and-storing-once": {
      "file": "voice/srv_one_message/watching-and-storing-once.mp3",
@@ -1637,7 +1646,8 @@
        "end": 40.26,
        "text": "Only then does it send the end, delete its record, and let the claim go."
       }
-     ]
+     ],
+     "hash": "df3a66b116486efe77981226"
     },
     "a-reload-joins-the-same": {
      "file": "voice/srv_one_message/a-reload-joins-the-same.mp3",
@@ -1687,7 +1697,8 @@
        "end": 32.46,
        "text": "Either way, a reply is written once, however many pages watch it."
       }
-     ]
+     ],
+     "hash": "25cc2a60e324ba8c39b6a7be"
     },
     "stop": {
      "file": "voice/srv_one_message/stop.mp3",
@@ -1767,7 +1778,8 @@
        "end": 43.72,
        "text": "If a reply on another server has still not stopped after fifteen seconds, the route answers four oh four, and the error is logged."
       }
-     ]
+     ],
+     "hash": "8b93ab92dedd305d04fc24f2"
     },
     "back-to-the-page": {
      "file": "voice/srv_one_message/back-to-the-page.mp3",
@@ -1807,7 +1819,8 @@
        "end": 27.81,
        "text": "That is one message, from Send back to the page."
       }
-     ]
+     ],
+     "hash": "f26497989bfceb4c65b6473f"
     }
    }
   },
