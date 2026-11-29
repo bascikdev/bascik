@@ -20,7 +20,7 @@ describe("chat-composer", () => {
   });
 
   test("its Enter script is TypeScript, as every other part's is", () => {
-    const scripts = [...composer.matchAll(/<script\b[^>]*>/g)].map(
+    const scripts = [...composer.matchAll(/<script\b[^>]*>/gi)].map(
       ([tag]) => tag,
     );
     expect(scripts).toEqual(['<script type="text/typescript">']);

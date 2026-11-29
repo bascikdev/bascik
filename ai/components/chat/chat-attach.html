@@ -214,9 +214,12 @@ Around it: a `<form method="post">`, found with `closest("form")`. A form sends 
           if (claimedType(file).startsWith("image/")) {
             let url = previews.get(file);
             if (!url) previews.set(file, (url = URL.createObjectURL(file)));
-            const preview = chip.querySelector<HTMLImageElement>(".preview")!;
-            preview.src = url;
-            preview.hidden = false;
+            // Only the blob: URL made just above, never text from the file.
+            if (url.startsWith("blob:")) {
+              const preview = chip.querySelector<HTMLImageElement>(".preview")!;
+              preview.src = url;
+              preview.hidden = false;
+            }
           }
           const remove = chip.querySelector<HTMLButtonElement>(".chip-remove")!;
           remove.setAttribute("aria-label", `Remove ${file.name}`);

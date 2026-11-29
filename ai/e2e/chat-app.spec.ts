@@ -45,8 +45,13 @@ test.describe("the starter: a page that is chat-app", () => {
       new URL("../examples/starter/src/pages/index.html", import.meta.url),
       "utf8",
     );
-    const body = /<body>([\s\S]*)<\/body>/.exec(source)![1]!;
-    expect(body.replace(/<!--[\s\S]*?-->/g, "").trim()).toBe("<chat-app />");
+    // Comments go until none is left, so one cannot hide inside another.
+    let body = /<body>([\s\S]*)<\/body>/.exec(source)![1]!;
+    for (let before = ""; before !== body;) {
+      before = body;
+      body = body.replace(/<!--[\s\S]*?-->/g, "");
+    }
+    expect(body.trim()).toBe("<chat-app />");
     const served = await (await request.get("/")).text();
     const head = served.slice(0, served.indexOf("</head>"));
     expect(head).toMatch(

@@ -143,8 +143,13 @@ describe("the package", () => {
       "utf8",
     );
     // The page's body is one tag.
-    const body = /<body>([\s\S]*)<\/body>/.exec(page)![1]!;
-    expect(body.replace(/<!--[\s\S]*?-->/g, "").trim()).toBe("<chat-app />");
+    // Comments go until none is left, so one cannot hide inside another.
+    let body = /<body>([\s\S]*)<\/body>/.exec(page)![1]!;
+    for (let before = ""; before !== body;) {
+      before = body;
+      body = body.replace(/<!--[\s\S]*?-->/g, "");
+    }
+    expect(body.trim()).toBe("<chat-app />");
     // The head link a component cannot carry, and the theme.
     expect(page).toMatch(
       /<link rel="expect" href="#thread-ready" blocking="render" \/>/,

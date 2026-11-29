@@ -12,6 +12,7 @@ import type { VoiceTicket } from "../voice.ts";
 import { acceptWebSocket, refuseUpgrade, type ServerSocket } from "../ws.ts";
 import { pauseMsOf, turnSettingsOf } from "../voice/pause.ts";
 import { positiveSeconds } from "../voice/seconds.ts";
+import { withoutTrailingSlashes } from "../trim.ts";
 import { azureVoiceLiveSession, relayedClientEvent } from "./protocol.ts";
 import type { AzureVoiceLiveOptions, AzureVoiceLiveProvider } from "./types.ts";
 
@@ -121,7 +122,7 @@ export function azureVoiceLiveVoice(
     const endpoint = options.endpoint ?? process.env.AZURE_VOICE_LIVE_ENDPOINT;
     const base =
       options.wsBase ??
-      (endpoint ? endpoint.replace(/^http/, "ws").replace(/\/+$/, "") : "");
+      (endpoint ? withoutTrailingSlashes(endpoint.replace(/^http/, "ws")) : "");
     if (!base) throw new Error("No Azure Voice Live endpoint is set.");
     return `${base}/voice-live/realtime?api-version=${encodeURIComponent(apiVersion)}&model=${encodeURIComponent(model)}`;
   };
