@@ -10,6 +10,6 @@
     "check": "bascik --check --site-url https://ai.bascik.dev"
   },
   "devDependencies": {
-    "@bascik/bascik": "^1.0.2"
+    "@bascik/bascik": "^1.1.0"
   }
 }
