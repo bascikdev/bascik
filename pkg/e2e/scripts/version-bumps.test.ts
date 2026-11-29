@@ -200,6 +200,23 @@ describe("unreleasedChanges", () => {
     }
   });
 
+  it("diffs the base tsconfig.json each tsconfig.build.json extends", () => {
+    for (const [tag, dir] of [
+      ["v1.0.0", "pkg"],
+      ["create-v1.0.0", "create"],
+      ["adapter-cloudflare-v1.0.0", "adapters/cloudflare"],
+      ["adapter-netlify-v1.0.0", "adapters/netlify"],
+    ]) {
+      const { calls, run, manifestOf } = fixture({ remoteTags: [tag] });
+      unreleasedChanges({ run, manifestOf });
+      const diff = calls.find(
+        ([command, , ref]) => command === "diff" && ref === `refs/tags/${tag}`,
+      )!;
+      expect(diff, tag).toContain(`${dir}/tsconfig.build.json`);
+      expect(diff, tag).toContain(`${dir}/tsconfig.json`);
+    }
+  });
+
   it("fetches one commit of a missing tag into a shallow checkout", () => {
     const { calls, run, manifestOf } = fixture({
       remoteTags: ["lsp-v1.0.0"],
@@ -238,6 +255,52 @@ describe("changedFields", () => {
         { name: "a", engines: { node: ">=24.21" }, exports: "./i.js" },
       ),
     ).toEqual(["bin", "engines", "exports"]);
+  });
+});
+
+describe("changedFields condition order", () => {
+  it("reports reordered export and import conditions, where the first match wins", () => {
+    expect(
+      changedFields(
+        {
+          exports: { ".": { import: "./i.js", default: "./d.js" } },
+          imports: { "#x": { node: "./n.js", default: "./d.js" } },
+        },
+        {
+          exports: { ".": { default: "./d.js", import: "./i.js" } },
+          imports: { "#x": { default: "./d.js", node: "./n.js" } },
+        },
+      ),
+    ).toEqual(["exports", "imports"]);
+    expect(
+      changedFields(
+        { exports: { import: "./i.js", default: "./d.js" } },
+        { exports: { default: "./d.js", import: "./i.js" } },
+      ),
+    ).toEqual(["exports"]);
+  });
+
+  it("ignores reordered subpaths and dependencies, whose order decides nothing", () => {
+    expect(
+      changedFields(
+        {
+          exports: {
+            ".": { types: "./i.d.ts", import: "./i.js" },
+            "./html": "./h.js",
+          },
+          imports: { "#a": "./a.js", "#b": "./b.js" },
+          dependencies: { a: "1", b: "2" },
+        },
+        {
+          dependencies: { b: "2", a: "1" },
+          imports: { "#b": "./b.js", "#a": "./a.js" },
+          exports: {
+            "./html": "./h.js",
+            ".": { types: "./i.d.ts", import: "./i.js" },
+          },
+        },
+      ),
+    ).toEqual([]);
   });
 });
 

@@ -25,13 +25,25 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 export const SHIPPED = {
   // lsp builds with tsc -p ./tsconfig.json; it has no tsconfig.build.json.
   lsp: ["lsp/src", "lsp/tsconfig.json"],
-  pkg: ["pkg/src", "pkg/bin/bascik.js", "pkg/tsconfig.build.json"],
-  create: ["create/src", "create/tsconfig.build.json"],
+  // Each tsconfig.build.json extends the package's tsconfig.json, so a change
+  // to the base config (target, module) changes the build too.
+  pkg: [
+    "pkg/src",
+    "pkg/bin/bascik.js",
+    "pkg/tsconfig.build.json",
+    "pkg/tsconfig.json",
+  ],
+  create: ["create/src", "create/tsconfig.build.json", "create/tsconfig.json"],
   cloudflare: [
     "adapters/cloudflare/src",
     "adapters/cloudflare/tsconfig.build.json",
+    "adapters/cloudflare/tsconfig.json",
   ],
-  netlify: ["adapters/netlify/src", "adapters/netlify/tsconfig.build.json"],
+  netlify: [
+    "adapters/netlify/src",
+    "adapters/netlify/tsconfig.build.json",
+    "adapters/netlify/tsconfig.json",
+  ],
   // The VSIX bundles the language server from source (build.mjs), so a
   // change under lsp/src ships in the extension too.
   extension: [
@@ -77,17 +89,32 @@ function readManifest(dir) {
   return JSON.parse(readFileSync(join(ROOT, dir, "package.json"), "utf8"));
 }
 
-/** @param {unknown} value @returns {string} */
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object")
-    return `{${Object.keys(value)
-      .sort()
+/** Manifest fields whose condition objects match in key order: the first condition that applies wins. */
+const ORDERED_CONDITIONS = ["exports", "imports"];
+
+/**
+ * A comparable form of a manifest value. Object keys are sorted, except in a
+ * condition object under exports or imports, where reordering the conditions
+ * changes which file loads. A subpath map (keys starting with "." or "#") is
+ * still sorted, since Node does not match subpaths in order.
+ * @param {unknown} value @param {boolean} [conditions] @returns {string}
+ */
+function canonical(value, conditions = false) {
+  if (Array.isArray(value))
+    return `[${value.map((item) => canonical(item, conditions)).join(",")}]`;
+  if (value && typeof value === "object") {
+    const keys = Object.keys(value);
+    const subpaths = keys.every(
+      (key) => key.startsWith(".") || key.startsWith("#"),
+    );
+    if (!conditions || subpaths) keys.sort();
+    return `{${keys
       .map(
         (key) =>
-          `${JSON.stringify(key)}:${canonical(/** @type {Record<string, unknown>} */ (value)[key])}`,
+          `${JSON.stringify(key)}:${canonical(/** @type {Record<string, unknown>} */ (value)[key], conditions)}`,
       )
       .join(",")}}`;
+  }
   return JSON.stringify(value);
 }
 
@@ -99,7 +126,13 @@ export function changedFields(released, current) {
   const keys = new Set([...Object.keys(released), ...Object.keys(current)]);
   return [...keys]
     .filter((key) => !DEV_ONLY_FIELDS.includes(key))
-    .filter((key) => canonical(released[key]) !== canonical(current[key]))
+    .filter((key) => {
+      const conditions = ORDERED_CONDITIONS.includes(key);
+      return (
+        canonical(released[key], conditions) !==
+        canonical(current[key], conditions)
+      );
+    })
     .sort();
 }
 
