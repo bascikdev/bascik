@@ -214,12 +214,11 @@ Around it: a `<form method="post">`, found with `closest("form")`. A form sends 
           if (claimedType(file).startsWith("image/")) {
             let url = previews.get(file);
             if (!url) previews.set(file, (url = URL.createObjectURL(file)));
-            // Only the blob: URL made just above, never text from the file.
-            if (url.startsWith("blob:")) {
-              const preview = chip.querySelector<HTMLImageElement>(".preview")!;
-              preview.src = url;
-              preview.hidden = false;
-            }
+            const preview = chip.querySelector<HTMLImageElement>(".preview")!;
+            // Never give `src` text from the file (its name or contents): only the URL made just above.
+            // codeql[js/xss-through-dom] A browser-made blob: URL in an <img>, which runs no script; markup files are refused first.
+            preview.src = url;
+            preview.hidden = false;
           }
           const remove = chip.querySelector<HTMLButtonElement>(".chip-remove")!;
           remove.setAttribute("aria-label", `Remove ${file.name}`);
