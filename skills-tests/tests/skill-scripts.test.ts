@@ -98,7 +98,9 @@ describe("add-example", () => {
       join(examplesDir, "../create/src/scaffold.ts"),
       "utf8",
     );
-    const range = /"@bascik\/language-server":\s*"([^"]+)"/.exec(scaffold)?.[1];
+    // The scaffold names both first-party ranges through one constant.
+    expect(scaffold).toMatch(/"@bascik\/language-server":\s*BASCIK_RANGE,/);
+    const range = /export const BASCIK_RANGE = "([^"]+)"/.exec(scaffold)?.[1];
     expect(range).toBeTruthy();
     expect(
       {
