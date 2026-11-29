@@ -182,7 +182,7 @@
     "ai:cf:unit": "yarn workspace bascik-ai-cloudflare unit",
     "ai:cf:e2e": "yarn workspace bascik-ai-cloudflare e2e",
     "ai:cf:typecheck": "yarn workspace bascik-ai-cloudflare typecheck",
-    "check:spelling": "codespell --ignore-regex \"Analysing data\" -L teY,directroy,scirpt,erorr,buld,afterAll,caf,strin --builtin \"clear,rare,en-GB_to_en-US\" pkg/src docs/content docs/src create/src",
+    "check:spelling": "codespell --ignore-regex \"Analysing data\" -L teY,directroy,scirpt,erorr,buld,afterAll,caf,strin,crossSite --builtin \"clear,rare,en-GB_to_en-US\" pkg/src docs/content docs/src create/src",
     "check:standards": "npx hint docs/src/pages",
     "check:security": "semgrep --error --config p/default",
     "format": "prettier --write .",

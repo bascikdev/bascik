@@ -80,6 +80,27 @@ models: (request: Request) => ({
 }),
 ```
 
+The route changes what answers the reader, so refuse a post that another site's page sent before storing anything. `crossSite(request)` from `@bascik/ai/app` is the check the kit's own routes make: it returns a 403 response for such a post and `null` otherwise.
+
+```ts
+// src/api/model.ts
+import { crossSite } from "@bascik/ai/app";
+
+export const POST = async (request: Request): Promise<Response> => {
+  const refused = crossSite(request);
+  if (refused) return refused;
+  const model = (await request.formData()).get("model");
+  // Check `model` against your own list before you keep it.
+  return new Response(null, {
+    status: 303,
+    headers: {
+      location: "/",
+      "set-cookie": `model=${encodeURIComponent(String(model))}; Path=/; HttpOnly; SameSite=Lax`,
+    },
+  });
+};
+```
+
 ## Replace the sidebar or the message box
 
 `chat-app` has no props. Each part inside it keeps its own defaults, and to set a part's props you put that part in its slot. It has two named slots, and each replaces a whole part:

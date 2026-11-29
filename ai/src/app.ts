@@ -54,6 +54,7 @@ export type {
 } from "./app/types.ts";
 export type { ChatOptions } from "./app/options.ts";
 export { createChat } from "./app/create-chat.ts";
+export { crossSite } from "./app/forms.ts";
 export {
   chatProject,
   conversationList,

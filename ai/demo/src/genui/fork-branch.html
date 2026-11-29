@@ -26,7 +26,13 @@ One option inside a decision-fork: a short id for the option as value, the condi
   }
 </style>
 <label class="branch" data-testid="fork-branch">
-  <input type="radio" name="verdict" required data-bascik-attr-value="value" />
+  <input
+    type="radio"
+    name="verdict"
+    required
+    data-testid="fork-branch-input"
+    data-bascik-attr-value="value"
+  />
   <!-- The condition, sent under the branch's id: what the thread shows for the pick. -->
   <input
     type="hidden"
