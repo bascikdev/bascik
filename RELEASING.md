@@ -14,13 +14,19 @@ Every release goes through one pull request and then `yarn release`:
    `## [create-bascik 1.1.1] - 2026-11-22`, with a comparison link between that
    package's tags (`[create-bascik 1.1.1]: .../compare/create-v1.1.0...create-v1.1.1`).
    Remove the `## [Unreleased]` heading when nothing is left under it.
-2. **Versions and ranges.** Bump `version` in each package that changed: `pkg/`,
-   `create/`, `adapters/cloudflare/`, `adapters/netlify/`, `lsp/`,
-   `extensions/vscode-bascik/`. Then the ranges that must include the new versions:
-   `pkg/package.json` peer `@bascik/language-server`, both adapters' peer and dev
-   `@bascik/bascik`, `BASCIK_VERSION` and the dependency ranges in
-   `create/src/scaffold.ts`, and `examples/starter-site/package.json`.
-   `pkg/e2e/scripts/release-manifests.test.ts` fails when a range excludes a version.
+2. **Versions and ranges.** Each package that changed should already have a new
+   `version` from the pull request that changed it; `yarn check:versions` lists any
+   package whose released version no longer matches what it ships. Packages that did
+   not change keep their version and are not released. Then the ranges:
+   `BASCIK_VERSION` and the dependency ranges in `create/src/scaffold.ts`, and
+   `examples/starter-site/package.json`, name the newest versions, so new projects
+   start on them. Other first-party ranges (`pkg/package.json` peer
+   `@bascik/language-server`, both adapters' peer and dev `@bascik/bascik`) state the
+   oldest version the dependent needs: a caret range such as `^1.0.0` already admits a
+   new minor or patch, so leave it alone unless the dependent now needs the newer
+   version, which makes the dependent a changed package too. Only a new major needs
+   every range raised. `pkg/e2e/scripts/release-manifests.test.ts` fails when a range
+   excludes a version.
    Extension versions are plain `x.y.z`: an even minor publishes to the stable
    Marketplace channel (`ext-v`), an odd minor to pre-release (`ext-pre-v`).
 3. **Docs sweep.** `grep -rn '<old version>' docs/content skills README.md pkg/README.md
