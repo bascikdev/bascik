@@ -95,6 +95,17 @@ describe("droppedSince", () => {
     expect(droppedSince(twice, [...twice.slice(1), said("e")], 4)).toBe(1);
   });
 
+  it("finds the trim when the conversation repeats itself", () => {
+    const pair = [
+      said("hi"),
+      { role: "assistant", content: "hello" } as ChatMessage,
+    ];
+    const before = [...pair, ...pair, said("hi")];
+    // Two trimmed and one added: a partial match at 0 must not win.
+    expect(droppedSince(before, [...before.slice(2), said("NEW")], 5)).toBe(2);
+    expect(droppedSince(before, [...before, said("NEW")], 5)).toBe(0);
+  });
+
   it("is not moved by a write that changed an earlier message", () => {
     const changed = [said("a"), said("B"), said("c"), said("d"), said("e")];
     expect(droppedSince(before, changed, 4)).toBe(0);

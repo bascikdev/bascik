@@ -1180,6 +1180,22 @@ describe("thread: a reply is written once and stored", () => {
       expect(messages[2]!.awaiting).toBeUndefined();
     });
 
+    it("stores the reply after the message it answers when the conversation repeats itself", async () => {
+      const chat = setup({ maxConversationBytes: 4000, model: slow });
+      const hello: ChatMessage = {
+        role: "assistant",
+        content: `hello ${"x".repeat(600)}`,
+      };
+      const hi = { ...said("hi"), content: `hi ${"x".repeat(600)}` };
+      await seed(chat, [hi, hello, hi, hello, hi]);
+      const state = await chat.thread(page());
+      await chat.send(posted({ text: said("NEW").content }, CONVERSATION));
+      await state.turn!.over;
+      expect(
+        shown((await stored(chat, CONVERSATION)).messages).slice(-3),
+      ).toEqual(["user:hi", "assistant:REPLY", "user:NEW"]);
+    });
+
     it("keeps the reply, first, when its own messages were trimmed too", async () => {
       const chat = setup({ maxConversationBytes: 3000, model: slow });
       await seed(chat, [said("q")]);

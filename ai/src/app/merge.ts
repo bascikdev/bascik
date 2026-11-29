@@ -64,11 +64,13 @@ export function applyChanges(
  * `now`, counting only the first `upTo` of `before`. A save past the cap
  * drops whole messages from the front, and other writes add theirs at the
  * end, so a position counted in `before` is this many lower in `now`.
- * Messages carry no id, so they are matched by content: the count is the
- * one under which most of what is left of `before` still lines up, the
- * smallest on a tie, so a write that changed an earlier message does not
- * move the position. When nothing lines up at all, every one of them is
- * gone, and the count is `upTo`.
+ * Messages carry no id, so they are matched by content. The count is the
+ * smallest under which all that is left of `before` lines up exactly with
+ * the front of `now`: a message added at the end breaks every smaller count,
+ * even when the conversation repeats itself. When no count lines up exactly,
+ * because a write changed an earlier message, it is the one under which most
+ * of it still lines up, the smallest on a tie. When nothing lines up at all,
+ * every one of them is gone, and the count is `upTo`.
  */
 export function droppedSince(
   before: readonly ChatMessage[],
@@ -77,6 +79,15 @@ export function droppedSince(
 ): number {
   const was = before.slice(0, upTo).map((message) => JSON.stringify(message));
   const is = now.slice(0, upTo).map((message) => JSON.stringify(message));
+  for (let dropped = 0; dropped < upTo; dropped += 1) {
+    const left = upTo - dropped;
+    if (left > is.length) continue;
+    let exact = true;
+    for (let i = 0; i < left && exact; i += 1) {
+      exact = was[dropped + i] === is[i];
+    }
+    if (exact) return dropped;
+  }
   let best = upTo;
   let most = 0;
   for (let dropped = 0; dropped < upTo; dropped += 1) {
