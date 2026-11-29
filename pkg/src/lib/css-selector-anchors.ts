@@ -56,6 +56,19 @@ function closeQuoted(text: string, start: number, quote: string): number {
   return -1;
 }
 
+/**
+ * End of the CSS escape whose backslash is at `start`: past up to six hex digits and the one whitespace that may
+ * end them (`\2b `), or past the single character after the backslash (`\+`).
+ */
+function escapeEnd(text: string, start: number): number {
+  let j = start + 1;
+  while (j < text.length && j - start <= 6 && /[0-9A-Fa-f]/.test(text[j])) j++;
+  if (j === start + 1) return Math.min(j + 1, text.length);
+  if (text.startsWith("\r\n", j)) return j + 2;
+  if (/[ \n\t\r\f]/.test(text[j] ?? "")) return j + 1;
+  return j;
+}
+
 const isClassStart = (text: string, dot: number): boolean => {
   const next = text[dot + 1];
   if (next === undefined) return false;
@@ -214,6 +227,11 @@ export function findCssSelectors(css: string): CssSelector[] {
       isAtRule = c === "@";
     }
     if (selectorLead === "") selectorLead = c;
+    // An escaped character is part of a name (`.card\+wide`), never a combinator, comma, or brace.
+    if (c === "\\") {
+      i = escapeEnd(css, i);
+      continue;
+    }
     switch (c) {
       case "{": {
         const block = blocks[blocks.length - 1];
@@ -222,10 +240,11 @@ export function findCssSelectors(css: string): CssSelector[] {
         } else {
           endSelector(i);
           for (const selector of pending) selectors.push(selector);
+          // Each selector already took what it inherits from the parent: `:is(&, body)` is not anchored
+          // although `&` stands for an anchored parent, so the rules inside it are not either.
           blocks.push({
             inStyleRule: true,
-            anchored:
-              block.anchored || pending.every((selector) => selector.hasAnchor),
+            anchored: pending.every((selector) => selector.hasAnchor),
             attributeLed: pendingAttributeLed,
           });
         }

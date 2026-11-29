@@ -110,6 +110,45 @@ describe("findCssSelectors", () => {
     ]);
   });
 
+  it("derives a nested rule's anchor from its own selectors, not from the rule around it", () => {
+    const css = ".card { :is(&, body) { :is(p) { } } }";
+    expect(
+      read(css).map((selector) => [selector.text, selector.hasAnchor]),
+    ).toEqual([
+      [".card", true],
+      // `body` can match outside the component, so neither this rule nor the ones inside it are anchored.
+      [":is(&, body)", false],
+      [":is(p)", false],
+    ]);
+    // An anchored rule still anchors the rules nested in its own nested rules.
+    expect(
+      read(".card { [open] { :is(p) { } } }").map(
+        (selector) => selector.hasAnchor,
+      ),
+    ).toEqual([true, true, true]);
+  });
+
+  it("reads an escaped character as part of a name, not as a combinator, comma, or brace", () => {
+    const css =
+      ".card\\+wide:has(img), .card\\2b wide:has(img), .card\\00002bwide:has(img), .a\\,b, .a\\{b {}";
+    const selectors = findCssSelectors(css);
+    expect(
+      selectors.map(({ start, end }) => css.slice(start, end).trim()),
+    ).toEqual([
+      ".card\\+wide:has(img)",
+      ".card\\2b wide:has(img)",
+      ".card\\00002bwide:has(img)",
+      ".a\\,b",
+      ".a\\{b",
+    ]);
+    // The `:has(img)` is in the class's own compound, so it narrows the class.
+    for (const selector of selectors.slice(0, 3)) {
+      expect(selector.anchoredFrom).toBe(-1);
+      const has = css.indexOf(":has(img)", selector.start);
+      expect(hasClassBeforeInCompound(selector, has)).toBe(true);
+    }
+  });
+
   it.each([
     ['.a { color: "red }\n[data-x] { }', [".a", "[data-x]"]],
     [".a { color: rgb(1, 2 }\n[data-x] { }", [".a", "[data-x]"]],

@@ -151,6 +151,27 @@ describe("Scoping Compatibility Rules", () => {
       ]);
     });
 
+    it("reports a pseudo-class after an escaped class character or inside a rule that is not anchored", () => {
+      const css = [
+        ".card\\+wide:has(img) { display: grid; }", // line 0
+        ".card {",
+        "  :is(&, body) {",
+        "    :is(p) { color: red; }", // line 3
+        "  }",
+        "}",
+      ].join("\n");
+      expect(
+        findCompatibilityMatches(css, "css").map((match) => [
+          match.rule.id,
+          css.slice(0, match.index).split("\n").length - 1,
+          css.slice(match.index, match.index + match.length),
+        ]),
+      ).toEqual([
+        ["css-is-element-names", 0, ":has(img)"],
+        ["css-is-element-names", 3, ":is(p)"],
+      ]);
+    });
+
     it("ignores class selectors inside :is()", () => {
       const css = ":is(.btn, .link) { color: blue; }";
       const matches = matchCompatibilityRules(css, "css");

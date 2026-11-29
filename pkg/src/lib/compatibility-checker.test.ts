@@ -154,6 +154,9 @@ describe("compatibility-rules contract & positive/negative probes", () => {
         ".card {\n  .x:has(img) { display: grid; }\n}",
         ".card {\n  & > .y:has(img) { display: grid; }\n}",
         ".wrap .card:not(:is(p)) { display: grid; }",
+        // An escaped `+` is part of the class name, not a combinator.
+        ".card\\+wide:has(img) { display: grid; }",
+        ".card\\2b wide:has(img) { display: grid; }",
       ],
       negative: [
         ":is(.title, .subtitle) { margin: 0; }",
