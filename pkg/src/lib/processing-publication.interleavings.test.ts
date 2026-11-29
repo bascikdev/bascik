@@ -38,10 +38,11 @@
  * - pages listing: `listPages` (processing.ts:1145) lists the page if it
  *   existed at some moment while the listing was pending.
  * - component list load: `listComponents` on a cache miss
- *   (components.ts:1101-1427) makes a new list object from the component
+ *   (components.ts:1104-1435) makes a new list object from the component
  *   files as they were at some moment while the load was pending. As in
- *   components.ts, the cache is set when a load ends (:1424-1426), cleared by
- *   `invalidateComponentListCache`, and a load in flight is not shared.
+ *   components.ts, the cache is set when a load ends unless an
+ *   `invalidateComponentListCache` came while it ran (:1109, 1431-1433),
+ *   cleared by that call (:278-281), and a load in flight is not shared.
  * - routes script: `executeRoutesScript` (processing.ts:366) always finds
  *   one route (`post`); `cleanedHtml` is the template minus its routes tag,
  *   as routes.ts:389 cuts it.
@@ -220,14 +221,6 @@
  *   the older job's own component list load (a cache miss) to begin before
  *   site-footer landed and outlast the whole pass, or a page build script
  *   (not modeled).
- * - component-list-cache-keeps-an-older-load (components.ts:1405-1427). A
- *   component list load sets the cache when it ends, even when an
- *   invalidation came while it was loading. If a full rebuild's load began
- *   before a component edit and ends after the edit's own load, the cache
- *   keeps the old component, and every later page save publishes it (and
- *   reloads it after your component edit was reported) until the next
- *   component edit. Timing: the older load must outlast the watcher's
- *   100 ms and the edit's own load.
  *
  * The faulty-event predicates read what the harness observes (reads,
  * checks, stores, writes, events), not generations or claims, which the
@@ -280,7 +273,7 @@
  *   (build only).
  * - Mirrored, not run, and checked against MIRRORED: watch.ts 133-136,
  *   199-202, 367-378, 395-398, 404-405, 409-413, 434-435, 470-471, 481-483;
- *   transpile.ts 358-370; components.ts 276-278, 1105, 1424-1426.
+ *   transpile.ts 358-370; components.ts 278-281, 1108-1109, 1431-1433.
  *
  * Not covered: several pages, and templates whose routes change; a template
  * with a server script; build
@@ -794,6 +787,8 @@ class PublicationWorld {
   readonly events: PublicationEvent[] = [];
 
   #componentCache: ComponentList | null = null;
+  /** invalidateComponentListCache calls, as components.ts counts them. */
+  #componentInvalidations = 0;
   readonly #listIds = new WeakMap<ComponentList, number>();
   readonly #listContents = new WeakMap<ComponentList, ComponentState>();
   #listCount = 0;
@@ -1026,6 +1021,7 @@ class PublicationWorld {
     }
     const id = ++this.#listCount;
     const actor = this.#actor();
+    const invalidationsAtStart = this.#componentInvalidations;
     const window = { seen: [this.components] };
     this.#componentWindows.add(window);
     this.events.push({ kind: "list load started", actor, list: id });
@@ -1055,14 +1051,20 @@ class PublicationWorld {
           })),
       })
       .then((list) => {
-        // components.ts:1424-1426: cached when the load ends.
-        this.#componentCache = list;
+        // components.ts:1431-1433: cached when the load ends, unless an
+        // invalidation came while it ran.
+        if (
+          MUTANT === "mirror-cache-keeps-invalidated-load" ||
+          invalidationsAtStart === this.#componentInvalidations
+        )
+          this.#componentCache = list;
         return list;
       });
   }
 
   invalidateComponentListCache(): void {
     this.#componentCache = null;
+    this.#componentInvalidations++;
   }
 
   executeRoutesScript(html: string): Promise<unknown> {
@@ -2884,7 +2886,7 @@ const SCENARIOS = {
     componentEdits: 1,
     componentAdds: 1,
     when: {
-      // Aimed at the component list cache (components.ts:1424-1426): the
+      // Aimed at the component list cache (components.ts:1431-1433): the
       // edit comes while the full rebuild's list load is pending, and the
       // save, once both rebuilds are done, takes whatever list is cached.
       "component edit": (w) =>
@@ -3270,53 +3272,6 @@ const componentListFaults = (w: World): Set<number> =>
     }),
   );
 
-/**
- * component-list-cache-keeps-an-older-load: a store by a job that took the
- * cached component list while it held older components than the files,
- * after a component edit or add came between the start of that list's load
- * and the cache hit. Every component edit clears the cache
- * (processing.ts:904), but a load that started before the clear still sets
- * the cache when it ends (components.ts:1424-1426).
- */
-const staleCacheFaults = (w: World): Set<number> =>
-  withConsequences(
-    w.events,
-    faultyStores(w.events, (store, _index, checkedAt) => {
-      const hitAt = lastBefore(
-        w.events,
-        checkedAt,
-        (event) =>
-          (event.kind === "list cache hit" ||
-            event.kind === "list load started") &&
-          event.actor === store.actor,
-      );
-      const hit = hitAt === undefined ? undefined : w.events[hitAt];
-      if (hit?.kind !== "list cache hit") return false;
-      const held = {
-        page: 0,
-        component: hit.held.nav,
-        footer: hit.held.footer,
-      };
-      if (!componentsOlder(held, hit.components)) return false;
-      const startedAt = lastBefore(
-        w.events,
-        hitAt!,
-        (event) =>
-          event.kind === "list load started" && event.list === hit.list,
-      );
-      return (
-        startedAt !== undefined &&
-        componentsOlder(store.version!, hit.components) &&
-        w.events
-          .slice(startedAt + 1, hitAt)
-          .some(
-            (event) =>
-              event.kind === "component edit" || event.kind === "component add",
-          )
-      );
-    }),
-  );
-
 const TEMPLATE_READ = {
   id: "template-read-before-claim",
   faulty: templateReadFaults,
@@ -3328,10 +3283,6 @@ const COMPONENT_LIST = {
 const WORKER_CAPTURE = {
   id: "worker-pass-shares-an-older-generation",
   faulty: workerCaptureFaults,
-};
-const STALE_CACHE = {
-  id: "component-list-cache-keeps-an-older-load",
-  faulty: staleCacheFaults,
 };
 
 /**
@@ -3420,13 +3371,6 @@ const LEDGER: Partial<
         NoStepBack: [23, 46],
         NothingStaleAfterEvent: [56, 112],
         DistNoStepBack: [23, 23],
-      },
-    },
-    {
-      ...STALE_CACHE,
-      breaks: {
-        NothingStaleAfterEvent: [32, 64],
-        SettlesFresh: [32, 32],
       },
     },
   ],
@@ -3656,23 +3600,25 @@ const MIRRORED: readonly {
   },
   {
     file: "lib/components.ts",
-    lines: "276-278",
+    lines: "278-281",
     copiedBy: "PublicationWorld.invalidateComponentListCache",
     text: `export const invalidateComponentListCache = () => {
   componentListCache = null;
+  componentListInvalidations++;
 };`,
   },
   {
     file: "lib/components.ts",
-    lines: "1105",
-    copiedBy: "PublicationWorld.listComponents (cache hit)",
-    text: "if (isDefaultRoots && componentListCache) return componentListCache;",
+    lines: "1108-1109",
+    copiedBy: "PublicationWorld.listComponents (cache hit, then a load)",
+    text: `if (isDefaultRoots && componentListCache) return componentListCache;
+  const invalidationsAtStart = componentListInvalidations;`,
   },
   {
     file: "lib/components.ts",
-    lines: "1424-1426",
+    lines: "1431-1433",
     copiedBy: "PublicationWorld.listComponents (cached when a load ends)",
-    text: `if (isDefaultRoots) {
+    text: `if (isDefaultRoots && invalidationsAtStart === componentListInvalidations) {
     componentListCache = builtList;
   }`,
   },
@@ -3682,12 +3628,7 @@ const collapse = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 const ONLY = process.env.INTERLEAVINGS_ONLY;
 const DISCOVER = process.env.INTERLEAVINGS_DISCOVER;
-const ALL_FINDINGS = [
-  TEMPLATE_READ,
-  COMPONENT_LIST,
-  WORKER_CAPTURE,
-  STALE_CACHE,
-];
+const ALL_FINDINGS = [TEMPLATE_READ, COMPONENT_LIST, WORKER_CAPTURE];
 
 describe("dev page publication ordering (every schedule of the real processing.ts)", () => {
   const selected = Object.entries(SCENARIOS).filter(
@@ -3706,9 +3647,12 @@ describe("dev page publication ordering (every schedule of the real processing.t
         expect((loaded[mutation!.file] as { __mutant?: string }).__mutant).toBe(
           MUTANT,
         );
-      // A mutated watch.ts is read by the mirror check above.
-      else if (mutation!.file === "watch.ts")
-        expect(mutantPath(MUTANT, "watch.ts")).toBeDefined();
+      // A mutated watch.ts or components.ts is read by the mirror check above.
+      else if (
+        mutation!.file === "watch.ts" ||
+        mutation!.file === "components.ts"
+      )
+        expect(mutantPath(MUTANT, mutation!.file)).toBeDefined();
     });
   it("the code this check mirrors or fakes is unchanged (watch.ts, transpile.ts, components.ts)", () => {
     const sourceOf = (file: string): string => {
@@ -3997,32 +3941,6 @@ const REPLAYS: readonly ReplayCase[] = [
     settlesAs: [
       "memory index.html: page v1 + site-nav v0; dist/index.html: page v1 + site-nav v0",
       "reloads sent: page v1 + site-nav v0 + site-footer (by full rebuild 1), page v1 + site-nav v0 (by the save-1 job)",
-    ],
-  },
-  {
-    title:
-      "a component list load that began before a component edit is cached after it, so a later save publishes the old site-nav (components.ts:1424-1426)",
-    finding: STALE_CACHE.id,
-    scenario: "componentEditVsFullRebuildThenSave",
-    steps: [
-      ADD_COMPONENT,
-      "Full rebuild 1 finishes listing the pages folder (the page is there)",
-      EDIT_COMPONENT,
-      "The component rebuild finishes loading component list L3 (it holds site-nav v1 and site-footer)",
-      // It ends after L3, so the cache now holds L2 (site-nav v0).
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0 and site-footer)",
-      "The component rebuild finishes reading the page (it gets version 0)",
-      "Full rebuild 1 finishes reading the page (it gets version 0)",
-      "Full rebuild 1's write of dist/index.html (page v0 + site-nav v0 + site-footer) lands",
-      // The save takes the cached L2.
-      SAVE_PAGE,
-      "The save-1 job finishes reading the page (it gets version 1)",
-      "The save-1 job's write of dist/index.html (page v1 + site-nav v0 + site-footer) lands",
-    ],
-    breaks: [["NothingStaleAfterEvent", COMPONENT_LIST.id], "SettlesFresh"],
-    settlesAs: [
-      "memory index.html: page v1 + site-nav v0 + site-footer; dist/index.html: page v1 + site-nav v0 + site-footer",
-      "reloads sent: page v0 + site-nav v0 + site-footer (by full rebuild 1), page v1 + site-nav v0 + site-footer (by the save-1 job)",
     ],
   },
   {

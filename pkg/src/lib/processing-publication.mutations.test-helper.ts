@@ -67,6 +67,7 @@ export interface Mutation {
     | "processing.ts"
     | "coalesced-run.ts"
     | "compilation-events.ts"
+    | "components.ts"
     | "watch.ts"
     | "mirror";
   /** Exact text, each found exactly once, and its replacement. */
@@ -641,6 +642,35 @@ export const MUTATIONS: readonly Mutation[] = [
       { scenario: "staticBootSaveSerial", rule: "NothingStaleAfterEvent" },
       { scenario: "templateVsBootSaveWorkers", rule: "NothingStaleAfterEvent" },
     ],
+  },
+  {
+    id: "mirror-cache-keeps-invalidated-load",
+    guard:
+      "a component list load is not cached when an invalidation came while it ran (components.ts:1431-1433), applied to the check's fake list cache",
+    file: "mirror",
+    edits: [],
+    kind: "guard",
+    caughtBy: [
+      {
+        scenario: "componentEditVsFullRebuildThenSave",
+        rule: "NothingStaleAfterEvent",
+      },
+      { scenario: "componentEditVsFullRebuildThenSave", rule: "SettlesFresh" },
+    ],
+  },
+  {
+    id: "components-cache-keeps-invalidated-load",
+    guard: "the same, in the real components.ts:1431",
+    file: "components.ts",
+    edits: [
+      [
+        "  if (isDefaultRoots && invalidationsAtStart === componentListInvalidations) {\n",
+        "  if (isDefaultRoots) {\n",
+      ],
+    ],
+    kind: "weak guard",
+    caughtBy: [{ test: "the code this check mirrors or fakes is unchanged" }],
+    why: "the check fakes listComponents and its cache (it would read the component folders), so an edit to components.ts reaches the check only through the MIRRORED excerpts; mirror-cache-keeps-invalidated-load is the same change applied to the fake, and shows what the check then catches. components.test.ts 'does not cache a list whose load an invalidation came during' runs the real cache",
   },
   {
     id: "canonical-key",
