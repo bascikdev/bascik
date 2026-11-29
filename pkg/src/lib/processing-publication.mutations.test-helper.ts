@@ -202,17 +202,14 @@ export const MUTATIONS: readonly Mutation[] = [
         "",
       ],
     ],
-    kind: "guard",
+    kind: "weak guard",
     caughtBy: [
-      {
-        scenario: "staticSaveComponentEditThenDelete",
-        rule: "DistDeletedStaysDeleted",
-      },
       {
         scenario: "staticSaveComponentEditThenDelete",
         witness: "stale write dropped",
       },
     ],
+    why: "every store is current when it is made and queues its write at once, and removePage queues its removal too, so a page's writes and removals land in the order of its stores and deletes: a superseded write lands before the newer write or the removal queued behind it, and once nothing is pending dist/ is the same either way. It saves writing content already superseded; without it dist/ only lags behind memory until the newer write lands. Only the witness, which counts a store with no write, sees the drop",
   },
   {
     id: "delete-bump",
@@ -622,8 +619,8 @@ export const MUTATIONS: readonly Mutation[] = [
     file: "processing.ts",
     edits: [
       [
-        "  const tracked = templateToGeneratedRelativePaths.get(absolutePagePath);\n",
-        "  const tracked = undefined as Set<string> | undefined;\n",
+        "      const tracked = templateToGeneratedRelativePaths.get(absolutePagePath);\n",
+        "      const tracked = undefined as Set<string> | undefined;\n",
       ],
     ],
     kind: "guard",
@@ -675,8 +672,8 @@ export const MUTATIONS: readonly Mutation[] = [
     edits: [
       ["  bumpPageGeneration(absolutePagePath);\n", ""],
       [
-        "  } else {\n    await deleteDistFile(relativePagePath);\n  }\n};",
-        "  } else {\n    await deleteDistFile(relativePagePath);\n  }\n  bumpPageGeneration(absolutePagePath);\n};",
+        "  pageProcessingQueues.set(absolutePagePath, removal);\n  await removal;\n};",
+        "  pageProcessingQueues.set(absolutePagePath, removal);\n  await removal;\n  bumpPageGeneration(absolutePagePath);\n};",
       ],
     ],
     kind: "guard",
@@ -771,8 +768,8 @@ export const MUTATIONS: readonly Mutation[] = [
     file: "processing.ts",
     edits: [
       [
-        "  } else {\n    await deleteDistFile(relativePagePath);\n  }\n};",
-        "  } else {\n  }\n};",
+        "      } else {\n        await deleteDistFile(relativePagePath);\n      }\n",
+        "      } else {\n      }\n",
       ],
     ],
     kind: "guard",
@@ -827,6 +824,38 @@ export const MUTATIONS: readonly Mutation[] = [
     why: "mem.storePage stores before it awaits anything (it has no await), so a job that passes its last generation check, stores and queues its write in one macrotask, and the generation current when the write is queued is always the one it claimed: the mutation is equivalent on these paths. Before manifest-await-between-check-and-store was fixed, a store after `await devManifestForPage` could already be stale, and this guard kept its write out of dist/. It matters again if an await on I/O comes between the last check and the write's queueing (the check at :1517)",
   },
   {
+    id: "delete-off-queue",
+    guard:
+      "removePage removes the page's dist/ file only after the writes already queued for it (processing.ts:1594-1597)",
+    file: "processing.ts",
+    edits: [
+      [
+        "  const current =\n    pageProcessingQueues.get(absolutePagePath) ?? Promise.resolve();\n  const removal = current\n",
+        "  const removal = Promise.resolve()\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticSaveVsDelete", rule: "DistDeletedStaysDeleted" },
+      { scenario: "staticBootDeleteSerial", rule: "DistDeletedStaysDeleted" },
+    ],
+  },
+  {
+    id: "delete-no-register",
+    guard:
+      "removePage registers its dist/ removal on the page's queue, so a write queued after it waits for it (processing.ts:1614)",
+    file: "processing.ts",
+    edits: [["  pageProcessingQueues.set(absolutePagePath, removal);\n", ""]],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "templateSaveVsDelete", rule: "MemoryMatchesDist" },
+      {
+        scenario: "templateFullRebuildVsDeleteSerial",
+        rule: "MemoryMatchesDist",
+      },
+    ],
+  },
+  {
     id: "delete-memory-late",
     guard:
       "removePage clears memory before it awaits the dist/ removal (processing.ts:1573-1575 before 1577-1585)",
@@ -837,8 +866,8 @@ export const MUTATIONS: readonly Mutation[] = [
         "",
       ],
       [
-        "  } else {\n    await deleteDistFile(relativePagePath);\n  }\n};",
-        "  } else {\n    await deleteDistFile(relativePagePath);\n  }\n  if (!BascikConfig.isBuild) {\n    mem.removePage(absolutePagePath);\n  }\n};",
+        "  pageProcessingQueues.set(absolutePagePath, removal);\n  await removal;\n};",
+        "  pageProcessingQueues.set(absolutePagePath, removal);\n  await removal;\n  if (!BascikConfig.isBuild) {\n    mem.removePage(absolutePagePath);\n  }\n};",
       ],
     ],
     kind: "guard",
@@ -870,20 +899,14 @@ export const MUTATIONS: readonly Mutation[] = [
       "removePage forgets a deleted template's routes (processing.ts:1582)",
     file: "processing.ts",
     edits: [
-      ["    templateToGeneratedRelativePaths.delete(absolutePagePath);\n", ""],
+      [
+        "        templateToGeneratedRelativePaths.delete(absolutePagePath);\n",
+        "",
+      ],
     ],
-    kind: "not a guard",
-    caughtBy: [
-      {
-        scenario: "templateVsBootDeleteSerial",
-        recount: "dist-write-lands-after-delete",
-      },
-      {
-        scenario: "templateVsBootDeleteWorkers",
-        recount: "dist-write-lands-after-delete",
-      },
-    ],
-    why: "templateToGeneratedRelativePaths is read only by removePage (processing.ts:1577) and route pruning (414-419). Keeping a deleted template's entry lets the end-of-boot removePage (watch.ts:374) delete dist/post.html instead of dist/[slug].html, which removes a boot write that dist-write-lands-after-delete would otherwise leave (the ledger counts change); with one route that never changes, pruning finds nothing to remove either way",
+    kind: "survives",
+    caughtBy: [],
+    why: "templateToGeneratedRelativePaths is read only by removePage (processing.ts:1599) and route pruning (414-419). Keeping a deleted template's entry only lets a later removePage of it (the end of boot's, watch.ts:374) remove dist/post.html again, behind the writes already queued for the page; removePage waits for those writes, so none of them is left behind either way and no rule or count changes. With one route that never changes, pruning finds nothing to remove",
   },
   {
     id: "direct-claim-after-read",
@@ -1028,8 +1051,9 @@ export const MUTATIONS: readonly Mutation[] = [
       "the end of boot removes pages deleted during boot (watch.ts:372-377), applied to the check's mirror",
     file: "mirror",
     edits: [],
-    kind: "weak guard",
+    kind: "guard",
     caughtBy: [
+      { scenario: "templateVsBootDeleteSerial", rule: "SettlesFresh" },
       {
         scenario: "templateVsBootDeleteSerial",
         witness: "end of boot removes what the boot compile stored",
@@ -1039,7 +1063,6 @@ export const MUTATIONS: readonly Mutation[] = [
         witness: "end of boot removes what the boot compile stored",
       },
     ],
-    why: "it repairs only what known findings leave behind: within these bounds only the boot compile's re-store of a template deleted during boot (template-read-before-claim) lasts until the end of boot, since a static page is read after its claim. Without the removal that store lasts in more schedules, which the ledger credits to template-read-before-claim (recount), and the end-of-boot witness becomes unreachable; no store it would clear belongs to anything but a known finding, so no rule breaks unexplained",
   },
 ];
 

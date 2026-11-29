@@ -227,20 +227,6 @@
  *   reloads it after your component edit was reported) until the next
  *   component edit. Timing: the older load must outlast the watcher's
  *   100 ms and the edit's own load.
- * - dist-write-lands-after-delete (3b7529f7 queued dev writes after
- *   mem.storePage; removePage's `rm` is not on that queue). A queued write
- *   passes its generation re-check (processing.ts:572-577) and then runs
- *   mkdir and writeFile (page-transpile.ts:130-149); a delete in between
- *   bumps the generation, clears memory and removes the file
- *   (processing.ts:1564-1586) without waiting, so the write can re-create
- *   it. A full rebuild's write and a boot compile's write (static and
- *   template) show it as well as a save's. Timing: the job read the file
- *   before it was removed and the watcher holds the unlink 100 ms, so the
- *   time from that read to writeFile's open must exceed about 100 ms: a
- *   backed-up thread pool (many pages, the brotli and gzip work above).
- *   The end-of-boot variant is only a narrow race, since removePage at
- *   watch.ts:374 is not delayed by the watcher. How often it happens is not
- *   measured (schedule counts are not probabilities).
  * - boot-reload-sent-after-a-newer-save (24ba84c8 held the boot's
  *   publications and replays them after the post exec phase; c5a5ab17 kept
  *   that). The boot compile publishes each reload while its generation is
@@ -258,7 +244,7 @@
  * The faulty-event predicates read what the harness observes (reads,
  * checks, stores, writes, events), not generations or claims, which the
  * harness cannot see. Most pick out their finding's mechanism (a list
- * load across a component event, a write issued before a removal).
+ * load across a component event, a held reload sent after a save).
  * template-read-before-claim's cannot see the claim, so it credits any
  * store, by a job that reads the template before it claims, of a version
  * it read that was no longer on disk at its check: in the template
@@ -2445,7 +2431,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "batch check drops a stale compile"],
-    minSchedules: 65,
+    minSchedules: 59,
   }),
   serverDeleteVsComponentRebuildPlain: publicationScenario({
     ...base,
@@ -2461,7 +2447,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "batch check drops a stale compile"],
-    minSchedules: 57,
+    minSchedules: 51,
   }),
   staticSaveVsDelete: publicationScenario({
     ...base,
@@ -2481,7 +2467,7 @@ const SCENARIOS = {
       "re-created page published",
       "direct check drops a stale compile",
     ],
-    minSchedules: 130,
+    minSchedules: 108,
   }),
   staticDeleteVsFullRebuildSerial: publicationScenario({
     ...base,
@@ -2497,7 +2483,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "batch check drops a stale compile"],
-    minSchedules: 110,
+    minSchedules: 98,
   }),
   staticSaveComponentEditThenDelete: publicationScenario({
     ...base,
@@ -2525,7 +2511,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "stale write dropped",
     ],
-    minSchedules: 199,
+    minSchedules: 72,
   }),
 
   serverSaveVsDelete: publicationScenario({
@@ -2549,7 +2535,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "direct check drops a stale compile"],
-    minSchedules: 36,
+    minSchedules: 12,
   }),
   staticDeleteAddRecreate: publicationScenario({
     ...base,
@@ -2653,7 +2639,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "boot publishes"],
-    minSchedules: 312,
+    minSchedules: 114,
   }),
 
   // ── Saves and full rebuilds ──
@@ -2952,7 +2938,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "re-created page published"],
-    minSchedules: 246,
+    minSchedules: 160,
   }),
   templateVsBootSaveSerial: publicationScenario({
     ...base,
@@ -3022,7 +3008,7 @@ const SCENARIOS = {
       "boot publishes",
       "end of boot removes what the boot compile stored",
     ],
-    minSchedules: 588,
+    minSchedules: 150,
   }),
   templateVsBootDeleteWorkers: publicationScenario({
     ...base,
@@ -3047,7 +3033,7 @@ const SCENARIOS = {
       "boot publishes",
       "end of boot removes what the boot compile stored",
     ],
-    minSchedules: 652,
+    minSchedules: 178,
   }),
   templateFullRebuildVsDeleteSerial: publicationScenario({
     ...base,
@@ -3065,7 +3051,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone"],
-    minSchedules: 170,
+    minSchedules: 150,
   }),
   templateTwoSaves: publicationScenario({
     ...base,
@@ -3095,7 +3081,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "worker check drops a stale result"],
-    minSchedules: 202,
+    minSchedules: 182,
   }),
 } satisfies Record<string, Scenario<World>>;
 
@@ -3277,38 +3263,6 @@ const componentListFaults = (w: World): Set<number> =>
   );
 
 /**
- * dist-write-lands-after-delete: a dist write issued before a removePage
- * call that landed after that call had removed the file: removePage's `rm`
- * (processing.ts:1577-1585) is not ordered with the page's queued writes
- * (processing.ts:563-592).
- */
-const distWriteAfterDeleteFaults = (w: World): Set<number> => {
-  const faulty = new Set<number>();
-  const issuedAt = new Map<number, number>();
-  let removalAt = -1;
-  const removedAt = new Map<string, number>();
-  for (const [index, event] of w.events.entries()) {
-    if (event.kind === "remove page") removalAt = index;
-    if (event.kind === "save") {
-      removalAt = -1;
-      removedAt.clear();
-    }
-    if (event.kind === "dist write issued") issuedAt.set(event.write, index);
-    if (event.kind === "dist delete" && removalAt >= 0)
-      removedAt.set(event.route, removalAt);
-    if (event.kind === "dist write") {
-      const removal = removedAt.get(event.route);
-      if (
-        removal !== undefined &&
-        (issuedAt.get(event.write) ?? Infinity) < removal
-      )
-        faulty.add(index);
-    }
-  }
-  return faulty;
-};
-
-/**
  * component-list-cache-keeps-an-older-load: a store by a job that took the
  * cached component list while it held older components than the files,
  * after a component edit or add came between the start of that list's load
@@ -3399,10 +3353,6 @@ const STALE_CACHE = {
   id: "component-list-cache-keeps-an-older-load",
   faulty: staleCacheFaults,
 };
-const DIST_WRITE_AFTER_DELETE = {
-  id: "dist-write-lands-after-delete",
-  faulty: distWriteAfterDeleteFaults,
-};
 const HELD_BOOT_RELOAD = {
   id: "boot-reload-sent-after-a-newer-save",
   faulty: heldBootReloadFaults,
@@ -3418,76 +3368,11 @@ const HELD_BOOT_RELOAD = {
 const LEDGER: Partial<
   Record<keyof typeof SCENARIOS, readonly KnownFinding<World>[]>
 > = {
-  serverDeleteVsComponentRebuild: [
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [6, 6],
-        SettlesFresh: [6, 6],
-        MemoryMatchesDist: [6, 6],
-      },
-    },
-  ],
-  serverDeleteVsComponentRebuildPlain: [
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [6, 6],
-        SettlesFresh: [6, 6],
-        MemoryMatchesDist: [6, 6],
-      },
-    },
-  ],
-  staticSaveVsDelete: [
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [6, 6],
-        SettlesFresh: [6, 6],
-        MemoryMatchesDist: [6, 6],
-      },
-    },
-  ],
-  staticDeleteVsFullRebuildSerial: [
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [12, 12],
-        SettlesFresh: [12, 12],
-        MemoryMatchesDist: [12, 12],
-      },
-    },
-  ],
-  staticSaveComponentEditThenDelete: [
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [85, 85],
-        SettlesFresh: [85, 85],
-        MemoryMatchesDist: [85, 85],
-      },
-    },
-  ],
-  serverSaveVsDelete: [
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [6, 6],
-        SettlesFresh: [6, 6],
-        MemoryMatchesDist: [6, 6],
-      },
-    },
-  ],
   staticBootSaveSerial: [
-    { ...HELD_BOOT_RELOAD, breaks: { NothingStaleAfterEvent: [8, 8] } },
-  ],
-  staticBootDeleteSerial: [
     {
-      ...DIST_WRITE_AFTER_DELETE,
+      ...HELD_BOOT_RELOAD,
       breaks: {
-        DistDeletedStaysDeleted: [96, 96],
-        SettlesFresh: [60, 60],
-        MemoryMatchesDist: [60, 60],
+        NothingStaleAfterEvent: [8, 8],
       },
     },
   ],
@@ -3504,7 +3389,10 @@ const LEDGER: Partial<
   staticTwoSavesVsFullRebuildWorkers: [
     {
       ...WORKER_CAPTURE,
-      breaks: { NoStepBack: [6, 12], DistNoStepBack: [4, 4] },
+      breaks: {
+        NoStepBack: [6, 12],
+        DistNoStepBack: [4, 4],
+      },
     },
   ],
   serverRemovedVsFullRebuildWorkers: [
@@ -3568,25 +3456,19 @@ const LEDGER: Partial<
     },
     {
       ...STALE_CACHE,
-      breaks: { NothingStaleAfterEvent: [32, 64], SettlesFresh: [32, 32] },
+      breaks: {
+        NothingStaleAfterEvent: [32, 64],
+        SettlesFresh: [32, 32],
+      },
     },
   ],
   templateSaveVsDelete: [
     {
       ...TEMPLATE_READ,
       breaks: {
-        DeletedStaysDeleted: [82, 164],
-        DistDeletedStaysDeleted: [78, 78],
-        SettlesFresh: [82, 82],
-        MemoryMatchesDist: [4, 4],
-      },
-    },
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [6, 6],
-        SettlesFresh: [6, 6],
-        MemoryMatchesDist: [6, 6],
+        DeletedStaysDeleted: [12, 24],
+        DistDeletedStaysDeleted: [12, 12],
+        SettlesFresh: [12, 12],
       },
     },
   ],
@@ -3600,7 +3482,12 @@ const LEDGER: Partial<
         SettlesFresh: [44, 44],
       },
     },
-    { ...HELD_BOOT_RELOAD, breaks: { NothingStaleAfterEvent: [56, 56] } },
+    {
+      ...HELD_BOOT_RELOAD,
+      breaks: {
+        NothingStaleAfterEvent: [56, 56],
+      },
+    },
   ],
   templateVsBootSaveWorkers: [
     {
@@ -3612,24 +3499,18 @@ const LEDGER: Partial<
         SettlesFresh: [60, 60],
       },
     },
-    { ...HELD_BOOT_RELOAD, breaks: { NothingStaleAfterEvent: [72, 72] } },
+    {
+      ...HELD_BOOT_RELOAD,
+      breaks: {
+        NothingStaleAfterEvent: [72, 72],
+      },
+    },
   ],
   templateVsBootDeleteSerial: [
     {
       ...TEMPLATE_READ,
       breaks: {
-        DeletedStaysDeleted: [300, 300],
-        DistDeletedStaysDeleted: [180, 180],
-        SettlesFresh: [180, 180],
-        MemoryMatchesDist: [180, 180],
-      },
-    },
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [276, 276],
-        SettlesFresh: [248, 248],
-        MemoryMatchesDist: [248, 248],
+        DeletedStaysDeleted: [48, 48],
       },
     },
   ],
@@ -3637,18 +3518,7 @@ const LEDGER: Partial<
     {
       ...TEMPLATE_READ,
       breaks: {
-        DeletedStaysDeleted: [340, 340],
-        DistDeletedStaysDeleted: [204, 204],
-        SettlesFresh: [204, 204],
-        MemoryMatchesDist: [204, 204],
-      },
-    },
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [300, 300],
-        SettlesFresh: [272, 272],
-        MemoryMatchesDist: [272, 272],
+        DeletedStaysDeleted: [64, 64],
       },
     },
   ],
@@ -3656,40 +3526,27 @@ const LEDGER: Partial<
     {
       ...TEMPLATE_READ,
       breaks: {
-        DeletedStaysDeleted: [68, 136],
+        DeletedStaysDeleted: [60, 120],
         DistDeletedStaysDeleted: [60, 60],
-        SettlesFresh: [68, 68],
-        MemoryMatchesDist: [8, 8],
-      },
-    },
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [12, 12],
-        SettlesFresh: [12, 12],
-        MemoryMatchesDist: [12, 12],
+        SettlesFresh: [60, 60],
       },
     },
   ],
   templateTwoSaves: [
-    { ...TEMPLATE_READ, breaks: { NothingStaleAfterEvent: [2, 4] } },
+    {
+      ...TEMPLATE_READ,
+      breaks: {
+        NothingStaleAfterEvent: [2, 4],
+      },
+    },
   ],
   templateFullRebuildVsDeleteWorkers: [
     {
       ...TEMPLATE_READ,
       breaks: {
-        DeletedStaysDeleted: [92, 184],
+        DeletedStaysDeleted: [84, 168],
         DistDeletedStaysDeleted: [84, 84],
-        SettlesFresh: [92, 92],
-        MemoryMatchesDist: [8, 8],
-      },
-    },
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [12, 12],
-        SettlesFresh: [12, 12],
-        MemoryMatchesDist: [12, 12],
+        SettlesFresh: [84, 84],
       },
     },
   ],
@@ -3872,7 +3729,6 @@ const ALL_FINDINGS = [
   COMPONENT_LIST,
   WORKER_CAPTURE,
   STALE_CACHE,
-  DIST_WRITE_AFTER_DELETE,
   HELD_BOOT_RELOAD,
 ];
 
@@ -3974,8 +3830,6 @@ const EDIT_COMPONENT =
   "You save the site-nav component; the components watcher calls selectivelyProcessPages (watch.ts:477-486)";
 const ADD_COMPONENT =
   "You add the site-footer component, which the page uses; the components watcher starts a full rebuild (watch.ts:467-475)";
-const DELETE_PAGE =
-  "You delete the page; the watcher's unlink event calls removePage, then a full rebuild (watch.ts:407-414)";
 const DELETE_TEMPLATE =
   "You delete the template; the watcher's unlink event calls removePage, then a full rebuild (watch.ts:407-414)";
 const DELETE_TEMPLATE_DURING_BOOT =
@@ -4111,7 +3965,7 @@ const REPLAYS: readonly ReplayCase[] = [
   },
   {
     title:
-      "the boot compile stores a template deleted during boot; the end of boot clears memory, but the boot's write lands after its rm (watch.ts:372-377)",
+      "the boot compile stores a template deleted during boot; the end of boot clears memory, and removes dist/ once the boot's write has landed (watch.ts:372-377)",
     finding: TEMPLATE_READ.id,
     scenario: "templateVsBootDeleteSerial",
     steps: [
@@ -4122,67 +3976,19 @@ const REPLAYS: readonly ReplayCase[] = [
       DELETE_TEMPLATE_DURING_BOOT,
       "The boot compile's routes script (on version 0) finishes",
       "The delete's delete of dist/[slug].html lands (no such file)",
-      // Boot ends: removePage runs again for the template (watch.ts:374).
+      // Boot ends: removePage runs again for the template (watch.ts:374),
+      // and its removal waits on the page queue for the boot's write.
       BOOT_ASSETS_COPIED,
-      "The boot compile's delete of dist/post.html lands",
       "The boot compile's write of dist/post.html (page v0 + site-nav v0) lands",
+      "The boot compile's delete of dist/post.html lands",
       "Full rebuild 1 finishes listing the pages folder (the template is gone)",
       "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0)",
     ],
-    breaks: [
-      "DeletedStaysDeleted",
-      "DistDeletedStaysDeleted",
-      "SettlesFresh",
-      "MemoryMatchesDist",
-    ],
+    breaks: ["DeletedStaysDeleted"],
     settlesAs: [
-      "memory post.html: nothing; dist/post.html: page v0 + site-nav v0",
+      "memory post.html: nothing; dist/post.html: nothing",
       // The boot compile's held reload goes out once boot ends, after the removal.
       "reloads sent: nothing (by the boot compile)",
-    ],
-  },
-  {
-    title:
-      "a save's dist/ write lands after the delete removed the file (processing.ts:563-592, 1577-1585)",
-    finding: DIST_WRITE_AFTER_DELETE.id,
-    scenario: "staticSaveVsDelete",
-    steps: [
-      SAVE_PAGE,
-      // Stored; its write passed the generation re-check and is in flight.
-      "The save-1 job finishes reading the page (it gets version 1)",
-      DELETE_PAGE,
-      "The delete's delete of dist/index.html lands",
-      "The save-1 job's write of dist/index.html (page v1 + site-nav v0) lands",
-      "Full rebuild 1 finishes listing the pages folder (the page is gone)",
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0)",
-    ],
-    breaks: ["DistDeletedStaysDeleted", "SettlesFresh", "MemoryMatchesDist"],
-    settlesAs: [
-      "memory index.html: nothing; dist/index.html: page v1 + site-nav v0",
-      "reloads sent: page v1 + site-nav v0 (by the save-1 job)",
-    ],
-  },
-  {
-    title:
-      "a full rebuild's dist/ write lands after the delete removed the file (processing.ts:563-592, 1577-1585)",
-    finding: DIST_WRITE_AFTER_DELETE.id,
-    scenario: "staticDeleteVsFullRebuildSerial",
-    steps: [
-      ADD_COMPONENT,
-      "Full rebuild 1 finishes listing the pages folder (the page is there)",
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0 and site-footer)",
-      // Stored; its write passed the generation re-check and is in flight.
-      "Full rebuild 1 finishes reading the page (it gets version 0)",
-      DELETE_PAGE,
-      "The delete's delete of dist/index.html lands",
-      "Full rebuild 1's write of dist/index.html (page v0 + site-nav v0 + site-footer) lands",
-      "Full rebuild 2 finishes listing the pages folder (the page is gone)",
-      "Full rebuild 2 finishes loading component list L3 (it holds site-nav v0 and site-footer)",
-    ],
-    breaks: ["DistDeletedStaysDeleted", "SettlesFresh", "MemoryMatchesDist"],
-    settlesAs: [
-      "memory index.html: nothing; dist/index.html: page v0 + site-nav v0 + site-footer",
-      "reloads sent: page v0 + site-nav v0 + site-footer (by full rebuild 1)",
     ],
   },
   {

@@ -14,6 +14,7 @@ it is not `@bascik/bascik`.
 ### Fixed
 
 - In dev, a page with a `data-bascik-server` or `data-bascik-stream` script, in a project where a component has a build script, no longer goes back to an older version after you save it. A rebuild that started before your save, or before you deleted the page or edited a component, waited for the component manifest and then stored and reloaded the older page anyway, so the tab showed what you had before, a deleted page came back, or the old component stayed. That rebuild now checks again after the manifest is built, and drops its result when a newer save, delete or component edit came in.
+- In dev, deleting a page no longer leaves its file in `dist/`. When a rebuild's write of the page was still landing, the file could come back after the delete removed it, and stayed there while the dev server served nothing for that route. The delete now removes the file after that write.
 
 ## [1.1.0] - 2026-11-27
 

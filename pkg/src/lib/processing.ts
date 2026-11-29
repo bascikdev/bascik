@@ -1587,13 +1587,30 @@ export const removePage = async (absolutePagePath: string): Promise<void> => {
     mem.removePage(absolutePagePath);
   }
 
-  const tracked = templateToGeneratedRelativePaths.get(absolutePagePath);
-  if (tracked) {
-    for (const rel of tracked) {
-      await deleteDistFile(rel);
-    }
-    templateToGeneratedRelativePaths.delete(absolutePagePath);
-  } else {
-    await deleteDistFile(relativePagePath);
-  }
+  // dist/ is cleared on the page's queue, after the writes already queued for
+  // it: one that passed its generation check before the bump may still be
+  // landing, and would put the file back after an earlier removal. A write
+  // queued later waits for this removal.
+  const current =
+    pageProcessingQueues.get(absolutePagePath) ?? Promise.resolve();
+  const removal = current
+    .catch(() => {})
+    .then(async () => {
+      const tracked = templateToGeneratedRelativePaths.get(absolutePagePath);
+      if (tracked) {
+        for (const rel of tracked) {
+          await deleteDistFile(rel);
+        }
+        templateToGeneratedRelativePaths.delete(absolutePagePath);
+      } else {
+        await deleteDistFile(relativePagePath);
+      }
+    })
+    .finally(() => {
+      if (pageProcessingQueues.get(absolutePagePath) === removal) {
+        pageProcessingQueues.delete(absolutePagePath);
+      }
+    });
+  pageProcessingQueues.set(absolutePagePath, removal);
+  await removal;
 };
