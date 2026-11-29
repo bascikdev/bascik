@@ -1375,6 +1375,69 @@ describe("CI stages and the deploy stage", () => {
       expect(jobs.get(id)!.needs, id).toContain("e2e-extension");
   });
 
+  it("runs both adapters' tests against the oldest core their peer range admits in stage 4, before anything deploys", () => {
+    const job = jobs.get("adapter-core-floor");
+    expect(job, "adapter-core-floor job").toBeDefined();
+    expect(job!.stage).toBe(4);
+    // Same gate as the other stage 4 jobs: every stage 3 job.
+    expect(job!.needs).toEqual(jobs.get("e2e-create")!.needs);
+    expect(job!.if).toContain("needs.test-gate.result == 'success'");
+    expect(job!.body.join("\n")).toMatch(/^ {8}run: yarn adapter:core-floor$/m);
+    const scripts = JSON.parse(
+      readFileSync(join(repoDir, "package.json"), "utf8"),
+    ).scripts as Record<string, string>;
+    expect(scripts["adapter:core-floor"]).toBe(
+      "node .github/scripts/adapter-core-floor.mjs",
+    );
+    for (const id of [
+      "e2e-gate",
+      "deploy-docs",
+      "deploy-demo",
+      "deploy-netlify",
+      "deploy-templates",
+    ])
+      expect(jobs.get(id)!.needs, id).toContain("adapter-core-floor");
+
+    const adapterOnly = (adapter: string) =>
+      runContext("push", "refs/heads/adapter-fix-2026-11-29", {
+        suiteFlags: Object.fromEntries(
+          [
+            "pkg",
+            "create",
+            "lsp",
+            "docs",
+            "skills",
+            "extension",
+            "adapter-cloudflare",
+            "adapter-netlify",
+          ].map((suite) => [suite, suite === adapter]),
+        ),
+      });
+    for (const adapter of ["adapter-cloudflare", "adapter-netlify"]) {
+      expect(simulate(jobs, adapterOnly(adapter)).ran, adapter).toContain(
+        "adapter-core-floor",
+      );
+      // A failure against the floor holds every deploy back.
+      const failed = simulate(
+        jobs,
+        adapterOnly(adapter),
+        new Set(["adapter-core-floor"]),
+      );
+      expect(failed.ran.has("e2e-gate"), adapter).toBe(false);
+      for (const id of stage(5))
+        expect(failed.ran.has(id), `${adapter}: ${id}`).toBe(false);
+    }
+    // A change that touches no adapter skips it.
+    expect(
+      simulate(
+        jobs,
+        runContext("push", "refs/heads/docs-update-20261104", {
+          docsOnly: true,
+        }),
+      ).ran.has("adapter-core-floor"),
+    ).toBe(false);
+  });
+
   it.each([
     ["integration-pkg", "node24"],
     ["node-floor", "node24.21"],
