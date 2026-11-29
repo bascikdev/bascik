@@ -30,6 +30,9 @@ Every release goes through one pull request and then `yarn release`:
    it, such as `^1.2.0-rc.1` (see `docs/content/internals/ci-cd.md`, "Release
    candidates"). `pkg/e2e/scripts/release-manifests.test.ts` fails when a range
    excludes a version.
+   The VS Code extension is the exception to "leave it alone": it compiles `lsp/src`
+   into its VSIX instead of depending on `@bascik/language-server`, so a language
+   server release that changes `lsp/src` comes with an extension release.
    Extension versions are plain `x.y.z`: an even minor publishes to the stable
    Marketplace channel (`ext-v`), an odd minor to pre-release (`ext-pre-v`).
 3. **Docs sweep.** `grep -rn '<old version>' docs/content skills README.md pkg/README.md
