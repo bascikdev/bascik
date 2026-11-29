@@ -53,7 +53,6 @@ export type {
   ThreadState,
 } from "./app/types.ts";
 export type { ChatOptions } from "./app/options.ts";
-export { ConversationFullError } from "./app/errors.ts";
 export { createChat } from "./app/create-chat.ts";
 export {
   chatProject,

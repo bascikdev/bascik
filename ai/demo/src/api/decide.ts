@@ -16,7 +16,7 @@
 // the answer is { "say": "...", "show": "..." }: the reviewer's message, for
 // the call to say to the speech model, and what the call shows and stores as
 // their turn.
-import { ConversationFullError, newConversation } from "@bascik/ai/app";
+import { newConversation } from "@bascik/ai/app";
 import { appFor, chatFor } from "../lib/chat.ts";
 import {
   branchFrom,
@@ -47,19 +47,11 @@ export const POST = async (request: Request): Promise<Response> => {
       { headers: { "cache-control": "no-store" } },
     );
   }
-  let conversation;
-  try {
-    conversation = await chat.addMessage(session, decisionMessage(decision), {
-      title: `Review: ${decision.item}`,
-      show,
-    });
-  } catch (error) {
-    // A full conversation is the reader's to start again, not a server error.
-    if (error instanceof ConversationFullError) {
-      return new Response(error.message, { status: 413 });
-    }
-    throw error;
-  }
+  const conversation = await chat.addMessage(
+    session,
+    decisionMessage(decision),
+    { title: `Review: ${decision.item}`, show },
+  );
   await recordDecision(session.reader, conversation.id, decision);
   return chat.redirect(session, conversation.id);
 };

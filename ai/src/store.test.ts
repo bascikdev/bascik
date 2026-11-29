@@ -613,7 +613,7 @@ describe("limitConversations", () => {
       }
     });
 
-    it("refuses a voice turn at the chat's cap, and never stores past it, with no model call", async () => {
+    it("stores every voice turn at the chat's cap without the oldest, and never past it, with no model call", async () => {
       const directory = await mkdtemp(join(tmpdir(), "genui-voice-"));
       folders.push(directory);
       let calls = 0;
@@ -650,13 +650,14 @@ describe("limitConversations", () => {
         );
         statuses.push(response.status);
       }
-      expect(statuses).toContain(204);
-      expect(statuses.at(-1)).toBe(413);
+      expect(statuses.every((status) => status === 204)).toBe(true);
       const file = join(directory, READER, `${opened.id}.json`);
       expect((await stat(file)).size).toBeLessThanOrEqual(200_000);
       const kept = (await chat.store.load(READER, opened.id))!.messages;
-      // Refused, not trimmed: the first turn is still there.
-      expect(kept.length).toBe(2 * statuses.filter((s) => s === 204).length);
+      // Trimmed, not refused: the first turns are gone, and what is left
+      // starts at what the reader said and ends with the last answer.
+      expect(kept.length).toBeLessThan(2 * statuses.length);
+      expect(kept.length % 2).toBe(0);
       expect(kept[0]!.role).toBe("user");
       expect(kept.at(-1)!.role).toBe("assistant");
       expect(calls).toBe(0);

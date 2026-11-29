@@ -169,9 +169,9 @@ export interface Chat {
    * `title` does. `show` is what the thread shows in place of the text (a
    * label for a message that is a record; empty for nothing), while the model
    * still reads the text. Tool calls still waiting for the reader are refused.
-   * Rejects with `ConversationFullError` when the message would take the
-   * conversation past `maxConversationBytes`; answer it with 413 (the `send`
-   * handler does).
+   * When the message takes the conversation past `maxConversationBytes`, its
+   * oldest messages are dropped to make room, and what is returned is what
+   * was stored.
    */
   addMessage(
     session: Session,

@@ -98,12 +98,11 @@ export interface ChatOptions {
    */
   maxBodyBytes?: number;
   /**
-   * The most bytes one conversation holds, as stored JSON. Once a typed
-   * message or a voice turn would take it past this, it is refused with 413
-   * ("This conversation is full."), and the reader starts a new one. A reply,
-   * or a save of your own, that takes it past this is stored without its
-   * oldest messages. A whole number of bytes. Default 2 MiB
-   * (`MAX_CONVERSATION_BYTES`).
+   * The most bytes one conversation holds, as stored JSON. A typed message,
+   * a voice turn, a reply or a save of your own that takes it past this is
+   * stored without the conversation's oldest messages, as few as it takes;
+   * the newest message is always kept. A whole number of bytes. Default
+   * 2 MiB (`MAX_CONVERSATION_BYTES`).
    */
   maxConversationBytes?: number;
   /** The page the form handlers send the reader back to. Default `/`. */

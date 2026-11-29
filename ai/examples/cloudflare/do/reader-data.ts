@@ -168,7 +168,7 @@ export class ReaderData extends DurableObject<Env> {
     }
     const body = JSON.stringify(conversation);
     if (new TextEncoder().encode(body).byteLength > MAX_CONVERSATION_BYTES) {
-      throw new Error("This conversation is full.");
+      throw new Error("This conversation is too large to store.");
     }
     await this.admit();
     this.ctx.storage.transactionSync(() => {

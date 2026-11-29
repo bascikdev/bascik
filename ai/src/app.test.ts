@@ -1215,7 +1215,7 @@ describe("conversation size", () => {
     return messages;
   };
 
-  it("refuses a typed message at the default cap, which the store does not trim below first", async () => {
+  it("stores a typed message at the default cap without the oldest messages", async () => {
     const chat = setup();
     const messages = ofSize(2 * 1024 * 1024 - 2000);
     await seed(chat, messages);
@@ -1226,11 +1226,28 @@ describe("conversation size", () => {
     const response = await chat.send(
       posted({ text: "a".repeat(3900) }, CONVERSATION),
     );
-    expect(response.status).toBe(413);
-    expect(await response.text()).toContain("This conversation is full");
-    expect((await stored(chat, CONVERSATION)).messages).toHaveLength(
-      messages.length,
+    expect(response.status).toBe(303);
+    const kept = await stored(chat, CONVERSATION);
+    expect(
+      new TextEncoder().encode(JSON.stringify(kept)).length,
+    ).toBeLessThanOrEqual(2 * 1024 * 1024);
+    // The oldest message made room for the new one, which is last.
+    expect(kept.messages).toHaveLength(messages.length);
+    expect(kept.messages.at(-1)!.content).toBe("a".repeat(3900));
+    expect(kept.messages.slice(0, -1)).toEqual(messages.slice(1));
+  });
+
+  it("returns from addMessage the conversation as stored, without the oldest messages", async () => {
+    const chat = setup({ maxConversationBytes: 10_000 });
+    const messages = ofSize(9000);
+    await seed(chat, messages);
+    const added = await chat.addMessage(
+      chat.session(posted({}, CONVERSATION)),
+      "b".repeat(3000),
     );
+    expect(added.messages.at(-1)!.content).toBe("b".repeat(3000));
+    expect(added.messages.length).toBeLessThan(messages.length + 1);
+    expect(added.messages).toEqual((await stored(chat, CONVERSATION)).messages);
   });
 
   it("trims only past maxConversationBytes, so a raised cap keeps more", async () => {

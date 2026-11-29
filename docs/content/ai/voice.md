@@ -343,9 +343,9 @@ A call's tool calls and views are kept in the shared store until the turn ends, 
 | A tool's result        | 100,000 characters (`MAX_VOICE_TOOL_OUTPUT`) | What the model is told is cut to fit and ends with "(The result was too long. This is the start of it.)". The Azure relay passes up to 200,000 characters, and answers a longer result sent to it with an error. |
 | Call ids remembered    | 256 (`MAX_VOICE_CALL_IDS`)                   | The oldest ids of turns already stored are forgotten.                                                                                                                                                            |
 | Turn ids remembered    | 64                                           | The oldest are forgotten.                                                                                                                                                                                        |
-| One conversation       | 2 MB (`maxConversationBytes`)                | A voice turn or a typed message that would take it past this is refused with 413, "This conversation is full", and a tool call in a conversation already full is told so. The reader starts a new conversation.  |
+| One conversation       | 2 MiB (`maxConversationBytes`)               | A voice turn or a typed message that takes it past this is stored, and the conversation's oldest messages are dropped to make room, starting at something the reader said.                                       |
 
-Typed messages and voice turns count against the same `maxConversationBytes`. Set it in `createChat` options.
+Typed messages, voice turns and replies count against the same `maxConversationBytes`. Set it in `createChat` options. A message is never refused for it: the newest one is always kept, and each is capped on its own: a typed message at 4,000 characters, and speech, tool results and a turn's characters as above.
 
 ### Call ids
 
@@ -367,4 +367,4 @@ The three voice routes, like the kit's other form routes, refuse a POST sent by 
 
 When `voice` is a function that picks a provider by name, the voice handlers serve only a conversation it opened a voice session for: `voiceSession` marks the conversation in the shared store when the picked provider hands out a ticket, and the mark lasts two hours after the call last used it. A picker that answers null for every request leaves `voiceTool` and `voiceTurn` answering 404 and `voiceView` answering nothing, so no tool runs and no turn is stored. A call's tool calls and turns go to the conversation open when the call started; opening another conversation during a call that a picker started makes them answer 404 until a new call starts there.
 
-`addMessage` rejects with `ConversationFullError` when the message would take the conversation past `maxConversationBytes`. A route of yours that calls it answers that with 413, as `send` does.
+`addMessage` stores the message even when it takes the conversation past `maxConversationBytes`: the oldest messages are dropped to make room, and the conversation it returns is the one stored.
