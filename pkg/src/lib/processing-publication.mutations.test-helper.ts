@@ -63,7 +63,12 @@ export interface Mutation {
   /** The guard the mutation removes, in plain words. */
   readonly guard: string;
   /** A file in pkg/src/lib, or "mirror" for the watcher mirror in the test file. */
-  readonly file: "processing.ts" | "coalesced-run.ts" | "watch.ts" | "mirror";
+  readonly file:
+    | "processing.ts"
+    | "coalesced-run.ts"
+    | "compilation-events.ts"
+    | "watch.ts"
+    | "mirror";
   /** Exact text, each found exactly once, and its replacement. */
   readonly edits: readonly (readonly [find: string, replace: string])[];
   readonly kind: MutationKind;
@@ -561,6 +566,83 @@ export const MUTATIONS: readonly Mutation[] = [
     ],
   },
   {
+    id: "batch-held-reload-unchecked",
+    guard:
+      "processPageBatch.runJob's reload tells a holding compilation whether its job is still the newest for the page (processing.ts:764-766)",
+    file: "processing.ts",
+    edits: [
+      [
+        "      publishTranspiled({ relativePagePath: result.relativePagePath }, () =>\n        isCurrentGeneration(job.pagePath, generation),\n      );\n",
+        "      publishTranspiled({ relativePagePath: result.relativePagePath });\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticBootSaveSerial", rule: "NothingStaleAfterEvent" },
+      { scenario: "templateVsBootSaveSerial", rule: "NothingStaleAfterEvent" },
+    ],
+  },
+  {
+    id: "worker-held-reload-unchecked",
+    guard:
+      "runWorkerJob's reload tells a holding compilation whether its job is still the newest for the page (processing.ts:1339-1342)",
+    file: "processing.ts",
+    edits: [
+      [
+        "          publishTranspiled({ relativePagePath: result.relativePagePath }, () =>\n            isCurrentGeneration(job.pagePath, generation),\n          );\n",
+        "          publishTranspiled({ relativePagePath: result.relativePagePath });\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "templateVsBootSaveWorkers", rule: "NothingStaleAfterEvent" },
+    ],
+  },
+  {
+    id: "direct-held-reload-unchecked",
+    guard:
+      "pageProcessing's reload tells a holding compilation whether its job is still the newest for the page (processing.ts:1542-1544)",
+    file: "processing.ts",
+    edits: [
+      [
+        "            publishTranspiled({ relativePagePath }, () =>\n              isCurrentGeneration(pagePath, generation),\n            );\n",
+        "            publishTranspiled({ relativePagePath });\n",
+      ],
+    ],
+    kind: "survives",
+    caughtBy: [],
+    why: "pageProcessing never runs inside a holding compilation: the watcher's change event calls it outside the boot's publisher, and the exec source cycle calls processAllPages and processPageBatch instead (watch-source.ts:217-218), so its reload is never held and its check is never asked. It keeps the three publish sites alike, so a holding caller added later gets the check too",
+  },
+  {
+    id: "held-reload-check-ignored",
+    guard:
+      "a held reload is sent only while its job is still the newest for the page (compilation-events.ts isHeldPublicationCurrent)",
+    file: "compilation-events.ts",
+    edits: [
+      [
+        "  (heldPublicationIsCurrent.get(payload)?.() ?? true);\n",
+        "  (heldPublicationIsCurrent.get(payload)?.() ?? true) ||\n  true;\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticBootSaveSerial", rule: "NothingStaleAfterEvent" },
+      { scenario: "templateVsBootSaveWorkers", rule: "NothingStaleAfterEvent" },
+    ],
+  },
+  {
+    id: "mirror-held-reload-unchecked",
+    guard:
+      "the end of boot sends only the held reloads that are still current (transpile.ts:368-370), applied to the check's mirror",
+    file: "mirror",
+    edits: [],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticBootSaveSerial", rule: "NothingStaleAfterEvent" },
+      { scenario: "templateVsBootSaveWorkers", rule: "NothingStaleAfterEvent" },
+    ],
+  },
+  {
     id: "canonical-key",
     guard:
       "pageGenKey makes relative and absolute aliases of a page share one generation (processing.ts:540-541)",
@@ -636,7 +718,7 @@ export const MUTATIONS: readonly Mutation[] = [
     file: "processing.ts",
     edits: [
       [
-        "            publishTranspiled({ relativePagePath });\n            resolveAvailable(relativePagePath);\n            return relativePagePath;\n          }\n          // Superseded by a newer generation: do not publish stale state.\n",
+        "            publishTranspiled({ relativePagePath }, () =>\n              isCurrentGeneration(pagePath, generation),\n            );\n            resolveAvailable(relativePagePath);\n            return relativePagePath;\n          }\n          // Superseded by a newer generation: do not publish stale state.\n",
         "            resolveAvailable(relativePagePath);\n            return relativePagePath;\n          }\n          publishTranspiled({ relativePagePath: result.relativePagePath });\n          // Superseded by a newer generation: do not publish stale state.\n",
       ],
     ],
@@ -712,7 +794,7 @@ export const MUTATIONS: readonly Mutation[] = [
     file: "processing.ts",
     edits: [
       [
-        "      publishTranspiled({ relativePagePath: result.relativePagePath });\n    }\n    return result;\n  };\n\n  const runJobs",
+        "      publishTranspiled({ relativePagePath: result.relativePagePath }, () =>\n        isCurrentGeneration(job.pagePath, generation),\n      );\n    }\n    return result;\n  };\n\n  const runJobs",
         "    }\n    return result;\n  };\n\n  const runJobs",
       ],
     ],
@@ -732,7 +814,7 @@ export const MUTATIONS: readonly Mutation[] = [
     file: "processing.ts",
     edits: [
       [
-        "            publishTranspiled({ relativePagePath });\n            resolveAvailable(relativePagePath);",
+        "            publishTranspiled({ relativePagePath }, () =>\n              isCurrentGeneration(pagePath, generation),\n            );\n            resolveAvailable(relativePagePath);",
         "            resolveAvailable(relativePagePath);",
       ],
     ],
@@ -953,7 +1035,7 @@ export const MUTATIONS: readonly Mutation[] = [
     file: "processing.ts",
     edits: [
       [
-        "          publishTranspiled({ relativePagePath: result.relativePagePath });\n        }\n        return result;\n      } catch (error) {",
+        "          publishTranspiled({ relativePagePath: result.relativePagePath }, () =>\n            isCurrentGeneration(job.pagePath, generation),\n          );\n        }\n        return result;\n      } catch (error) {",
         "        }\n        return result;\n      } catch (error) {",
       ],
     ],
@@ -970,7 +1052,7 @@ export const MUTATIONS: readonly Mutation[] = [
     file: "processing.ts",
     edits: [
       [
-        "      publishTranspiled({ relativePagePath: result.relativePagePath });\n    }\n    return result;\n  };\n\n  const runJobs",
+        "      publishTranspiled({ relativePagePath: result.relativePagePath }, () =>\n        isCurrentGeneration(job.pagePath, generation),\n      );\n    }\n    return result;\n  };\n\n  const runJobs",
         "    }\n    if (result) publishTranspiled({ relativePagePath: result.relativePagePath });\n    return result;\n  };\n\n  const runJobs",
       ],
     ],
@@ -990,7 +1072,7 @@ export const MUTATIONS: readonly Mutation[] = [
     file: "processing.ts",
     edits: [
       [
-        "          publishTranspiled({ relativePagePath: result.relativePagePath });\n        }\n        return result;\n      } catch (error) {",
+        "          publishTranspiled({ relativePagePath: result.relativePagePath }, () =>\n            isCurrentGeneration(job.pagePath, generation),\n          );\n        }\n        return result;\n      } catch (error) {",
         "        }\n        if (result) publishTranspiled({ relativePagePath: result.relativePagePath });\n        return result;\n      } catch (error) {",
       ],
     ],

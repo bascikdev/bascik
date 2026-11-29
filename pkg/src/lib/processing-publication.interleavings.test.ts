@@ -86,10 +86,11 @@
  * so the compile and its check always share a step.
  *
  * The boot runs inside the real withCompilationPublisher, as transpile.ts:
- * 356-367 does: the boot compile's reloads (and those of the rebuild at the
- * end of boot) are held and sent once boot ends, and its queued writes are
- * joined before it does; jobs started by watcher events run outside it and
- * reload at once.
+ * 358-370 does: the boot compile's reloads (and those of the rebuild at the
+ * end of boot) are held and sent once boot ends, except one whose page a
+ * newer job has claimed since (isHeldPublicationCurrent), and its queued
+ * writes are joined before it does; jobs started by watcher events run
+ * outside it and reload at once.
  *
  * The watcher is not loaded (it needs chokidar). The watcher mirror in
  * `PublicationWorld` calls what watch.ts calls for each event, citing the
@@ -227,24 +228,11 @@
  *   reloads it after your component edit was reported) until the next
  *   component edit. Timing: the older load must outlast the watcher's
  *   100 ms and the edit's own load.
- * - boot-reload-sent-after-a-newer-save (24ba84c8 held the boot's
- *   publications and replays them after the post exec phase; c5a5ab17 kept
- *   that). The boot compile publishes each reload while its generation is
- *   current, but the boot's compilation publisher holds it
- *   (compilation-events.ts:71-77) and transpile.ts:365-366 sends it once
- *   boot ends with no second check, against processing.ts:528-534 ("the
- *   transpiled reload event [is] applied only if the job's generation is
- *   still the latest"). A save made after the boot compile stored the page
- *   and before boot ended makes the tab reload into the old page first, and
- *   into the save once its job stores; memory and dist/ are not affected.
- *   Timing: the save's compile must still be running when boot ends (after
- *   the static assets copy, the end-of-boot rebuild and the boot's writes),
- *   which a long static assets copy makes easy.
  *
  * The faulty-event predicates read what the harness observes (reads,
  * checks, stores, writes, events), not generations or claims, which the
  * harness cannot see. Most pick out their finding's mechanism (a list
- * load across a component event, a held reload sent after a save).
+ * load across a component event, a store after a full rebuild's).
  * template-read-before-claim's cannot see the claim, so it credits any
  * store, by a job that reads the template before it claims, of a version
  * it read that was no longer on disk at its check: in the template
@@ -281,7 +269,8 @@
  *   mem.ts storePage (116-290) and removePage (310-329); page-worker.ts
  *   handlePageWorkerMessage and createPageWorkerListener (52-228);
  *   coalesced-run.ts; compilation-events.ts withCompilationPublisher,
- *   trackCompilationWrite and publishTranspiled (20-77).
+ *   trackCompilationWrite, publishTranspiled and isHeldPublicationCurrent
+ *   (20-101).
  * - Synced but not exercised: pageWriteIdle (606-621, setup only); the
  *   open-page and home-page lanes (processing.ts:764-801, 1372-1377); every
  *   failure branch, such as runWorkerJob's (1334-1362), which would be
@@ -291,7 +280,7 @@
  *   (build only).
  * - Mirrored, not run, and checked against MIRRORED: watch.ts 133-136,
  *   199-202, 367-378, 395-398, 404-405, 409-413, 434-435, 470-471, 481-483;
- *   transpile.ts 356-367; components.ts 276-278, 1105, 1424-1426.
+ *   transpile.ts 358-370; components.ts 276-278, 1105, 1424-1426.
  *
  * Not covered: several pages, and templates whose routes change; a template
  * with a server script; build
@@ -463,6 +452,14 @@ vi.mock("./coalesced-run.ts", async (importOriginal) => {
   return path ? import(/* @vite-ignore */ path) : importOriginal();
 });
 
+vi.mock("./compilation-events.ts", async (importOriginal) => {
+  const id = process.env.INTERLEAVINGS_MUTANT;
+  const { mutantPath } =
+    await import("./processing-publication.mutations.test-helper.ts");
+  const path = id ? mutantPath(id, "compilation-events.ts") : undefined;
+  return path ? import(/* @vite-ignore */ path) : importOriginal();
+});
+
 vi.mock("./worker-pool.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./worker-pool.ts")>()),
   // `new WorkerPool(file, size, …)` returns the schedule's fake pool.
@@ -489,7 +486,11 @@ import {
 } from "./processing.ts";
 import { mem } from "./mem.ts";
 import { eventEmitter } from "./events.ts";
-import { withCompilationPublisher } from "./compilation-events.ts";
+import * as compilationEventsModule from "./compilation-events.ts";
+import {
+  isHeldPublicationCurrent,
+  withCompilationPublisher,
+} from "./compilation-events.ts";
 import * as coalescedRunModule from "./coalesced-run.ts";
 import { coalesceRuns } from "./coalesced-run.ts";
 import {
@@ -1396,16 +1397,18 @@ class PublicationWorld {
   // ── Watcher mirror (watch.ts) and actions ──
 
   /**
-   * The dev boot (transpile.ts:355-367): watchFiles runs the boot compile
+   * The dev boot (transpile.ts:357-370): watchFiles runs the boot compile
    * inside the real withCompilationPublisher, which holds every reload the
    * boot compile and its end-of-boot rebuild publish and joins their queued
-   * dist writes (compilation-events.ts:20-56, 64-77, processing.ts:590).
+   * dist writes (compilation-events.ts:20-56, 64-101, processing.ts:590).
    * Jobs started by watcher events run outside it (the watchers were created
    * before it), so their reloads go out at once. Once it resolves,
    * watchFiles creates the components watcher (watch.ts:455) and returns,
-   * and transpile.ts sends the held reloads after the post exec phase, which
-   * has no entries here; a reload is judged by what memory holds when it is
-   * sent, so nothing between those two moments can change what it announces.
+   * and transpile.ts sends the held reloads that are still current
+   * (isHeldPublicationCurrent) after the post exec phase, which has no
+   * entries here; a reload is judged by what memory holds when it is sent,
+   * and whether it is current by the page's generation then, so nothing
+   * between those two moments can change either.
    */
   async #boot(): Promise<void> {
     const held: [string, unknown][] = [];
@@ -1415,7 +1418,12 @@ class PublicationWorld {
       { onPageErrors: "publish" },
     );
     this.componentWatcherReady = true;
-    for (const [event, payload] of held) eventEmitter.emit(event, payload);
+    for (const [event, payload] of held)
+      if (
+        MUTANT === "mirror-held-reload-unchecked" ||
+        isHeldPublicationCurrent(payload)
+      )
+        eventEmitter.emit(event, payload);
   }
 
   /** watch.ts:367-378: the boot compile, then the pages removed while it ran. */
@@ -2047,7 +2055,7 @@ const MemoryMatchesDist: Rule<World> = {
 const LastReloadIsCurrent: Rule<World> = {
   name: "LastReloadIsCurrent",
   sentence:
-    "When nothing is pending and memory holds content a job stored for the page, a reload was sent after that store and announced it: every store is followed by its reload (processing.ts:761, 1331, 1525), and the boot compile's reloads are sent once boot ends (transpile.ts:365-366).",
+    "When nothing is pending and memory holds content a job stored for the page, a reload was sent after that store and announced it: every store is followed by its reload (processing.ts:761, 1331, 1525), and the boot compile's reloads are sent once boot ends, except one whose page a newer job has claimed since, which sends its own when it stores (transpile.ts:366-370).",
   when: "settled",
   check: (w) => {
     const found: RuleBreak[] = [];
@@ -3309,34 +3317,6 @@ const staleCacheFaults = (w: World): Set<number> =>
     }),
   );
 
-/**
- * boot-reload-sent-after-a-newer-save: a reload by the boot compile sent
- * after a page save or component edit was reported. The boot compile
- * publishes each reload while its generation is current, but the boot's
- * compilation publisher holds it (compilation-events.ts:71-77) and
- * transpile.ts sends it once boot ends (transpile.ts:365-366) with no second
- * check, so it announces whatever memory holds then, before the newer job
- * has stored.
- */
-const heldBootReloadFaults = (w: World): Set<number> => {
-  const faulty = new Set<number>();
-  let reported = false;
-  for (const [index, event] of w.events.entries()) {
-    if (
-      (event.kind === "save" && !event.recreate) ||
-      event.kind === "component edit"
-    )
-      reported = true;
-    if (
-      event.kind === "reload" &&
-      event.actor === "the boot compile" &&
-      reported
-    )
-      faulty.add(index);
-  }
-  return faulty;
-};
-
 const TEMPLATE_READ = {
   id: "template-read-before-claim",
   faulty: templateReadFaults,
@@ -3353,10 +3333,6 @@ const STALE_CACHE = {
   id: "component-list-cache-keeps-an-older-load",
   faulty: staleCacheFaults,
 };
-const HELD_BOOT_RELOAD = {
-  id: "boot-reload-sent-after-a-newer-save",
-  faulty: heldBootReloadFaults,
-};
 
 /**
  * Per scenario, each finding it shows and, per rule, [schedules,
@@ -3368,14 +3344,6 @@ const HELD_BOOT_RELOAD = {
 const LEDGER: Partial<
   Record<keyof typeof SCENARIOS, readonly KnownFinding<World>[]>
 > = {
-  staticBootSaveSerial: [
-    {
-      ...HELD_BOOT_RELOAD,
-      breaks: {
-        NothingStaleAfterEvent: [8, 8],
-      },
-    },
-  ],
   staticVsFullRebuildWorkers: [
     {
       ...WORKER_CAPTURE,
@@ -3482,12 +3450,6 @@ const LEDGER: Partial<
         SettlesFresh: [44, 44],
       },
     },
-    {
-      ...HELD_BOOT_RELOAD,
-      breaks: {
-        NothingStaleAfterEvent: [56, 56],
-      },
-    },
   ],
   templateVsBootSaveWorkers: [
     {
@@ -3497,12 +3459,6 @@ const LEDGER: Partial<
         NothingStaleAfterEvent: [106, 166],
         DistNoStepBack: [60, 60],
         SettlesFresh: [60, 60],
-      },
-    },
-    {
-      ...HELD_BOOT_RELOAD,
-      breaks: {
-        NothingStaleAfterEvent: [72, 72],
       },
     },
   ],
@@ -3682,7 +3638,7 @@ const MIRRORED: readonly {
   },
   {
     file: "transpile.ts",
-    lines: "356-367",
+    lines: "358-370",
     copiedBy: "PublicationWorld.#boot",
     text: `await watchFiles({
       bootCompile: (compileInitialSources) =>
@@ -3693,8 +3649,10 @@ const MIRRORED: readonly {
         ),
     });
     await toleratingExecFailure(() => runExecPhase("post"));
+    // A held reload whose page a newer save or delete has claimed since is
+    // dropped: that job sends its own.
     for (const [event, payload] of publications)
-      eventEmitter.emit(event, payload);`,
+      if (isHeldPublicationCurrent(payload)) eventEmitter.emit(event, payload);`,
   },
   {
     file: "lib/components.ts",
@@ -3729,7 +3687,6 @@ const ALL_FINDINGS = [
   COMPONENT_LIST,
   WORKER_CAPTURE,
   STALE_CACHE,
-  HELD_BOOT_RELOAD,
 ];
 
 describe("dev page publication ordering (every schedule of the real processing.ts)", () => {
@@ -3743,6 +3700,7 @@ describe("dev page publication ordering (every schedule of the real processing.t
       const loaded = {
         "processing.ts": processingModule,
         "coalesced-run.ts": coalescedRunModule,
+        "compilation-events.ts": compilationEventsModule,
       } as Record<string, object>;
       if (mutation!.file in loaded)
         expect((loaded[mutation!.file] as { __mutant?: string }).__mutant).toBe(
@@ -3987,8 +3945,9 @@ const REPLAYS: readonly ReplayCase[] = [
     breaks: ["DeletedStaysDeleted"],
     settlesAs: [
       "memory post.html: nothing; dist/post.html: nothing",
-      // The boot compile's held reload goes out once boot ends, after the removal.
-      "reloads sent: nothing (by the boot compile)",
+      // The boot compile's held reload is dropped once boot ends: the
+      // delete, and the end of boot's removePage, claimed the page since.
+      "reloads sent: none",
     ],
   },
   {
@@ -4064,29 +4023,6 @@ const REPLAYS: readonly ReplayCase[] = [
     settlesAs: [
       "memory index.html: page v1 + site-nav v0 + site-footer; dist/index.html: page v1 + site-nav v0 + site-footer",
       "reloads sent: page v0 + site-nav v0 + site-footer (by full rebuild 1), page v1 + site-nav v0 + site-footer (by the save-1 job)",
-    ],
-  },
-  {
-    title:
-      "the boot compile's held reload goes out after a save, while memory still holds the boot's page (transpile.ts:365-366)",
-    finding: HELD_BOOT_RELOAD.id,
-    scenario: "staticBootSaveSerial",
-    steps: [
-      BOOT,
-      "The boot compile finishes listing the pages folder (the page is there)",
-      "The boot compile finishes loading component list L1 (it holds site-nav v0)",
-      "The boot compile finishes reading the page (it gets version 0)",
-      "The boot compile's write of dist/index.html (page v0 + site-nav v0) lands",
-      SAVE_PAGE,
-      // Boot ends: the boot compile's held reload goes out with no check.
-      BOOT_ASSETS_COPIED,
-      "The save-1 job finishes reading the page (it gets version 1)",
-      "The save-1 job's write of dist/index.html (page v1 + site-nav v0) lands",
-    ],
-    breaks: ["NothingStaleAfterEvent"],
-    settlesAs: [
-      "memory index.html: page v1 + site-nav v0; dist/index.html: page v1 + site-nav v0",
-      "reloads sent: page v0 + site-nav v0 (by the boot compile), page v1 + site-nav v0 (by the save-1 job)",
     ],
   },
   {

@@ -761,7 +761,9 @@ export const processPageBatch = async (
           generation,
         });
       }
-      publishTranspiled({ relativePagePath: result.relativePagePath });
+      publishTranspiled({ relativePagePath: result.relativePagePath }, () =>
+        isCurrentGeneration(job.pagePath, generation),
+      );
     }
     return result;
   };
@@ -1334,7 +1336,9 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
               generation,
             });
           }
-          publishTranspiled({ relativePagePath: result.relativePagePath });
+          publishTranspiled({ relativePagePath: result.relativePagePath }, () =>
+            isCurrentGeneration(job.pagePath, generation),
+          );
         }
         return result;
       } catch (error) {
@@ -1535,7 +1539,9 @@ export const pageProcessing = (
                 generation,
               });
             }
-            publishTranspiled({ relativePagePath });
+            publishTranspiled({ relativePagePath }, () =>
+              isCurrentGeneration(pagePath, generation),
+            );
             resolveAvailable(relativePagePath);
             return relativePagePath;
           }
