@@ -15,6 +15,10 @@ it is not `@bascik/bascik`.
 
 - The build warns when a usage fills one named slot more than once (`<book-shelf><book-filter data-bascik-slot="toolbar" /><book-sort data-bascik-slot="toolbar" /></book-shelf>`, or two wrappers with one name). Only the last fill reaches the slot, as before, and the earlier ones were dropped without a word. The warning names the component, the slot and the file. To render all of them, put them in one element that carries the attribute. See [Slots](https://bascik.dev/slots#a-component-as-named-slot-content).
 
+### Changed
+
+- `@bascik/language-server` 1.1.2 and the VS Code extension 1.0.3 carry the lint and slot fixes below to the editor.
+
 ### Fixed
 
 - `bascik add <package>/<component>` also copies the files that component imports by a relative path from elsewhere in the package's component folder, and the files those import, such as a helper module several components share. Before, a component copied alone could be left without a module it imports, and would not build.
