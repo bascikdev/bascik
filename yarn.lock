@@ -234,7 +234,7 @@ __metadata:
   resolution: "@bascik/ai@workspace:ai"
   dependencies:
     "@anthropic-ai/sdk": "npm:^1.9.0"
-    "@bascik/bascik": "npm:^1.0.2"
+    "@bascik/bascik": "npm:^1.1.0"
     "@playwright/test": "npm:^1.65.1"
     "@types/node": "npm:^24.19.1"
     beautiful-mermaid: "npm:^1.1.3"
@@ -247,7 +247,7 @@ __metadata:
     vitest: "npm:^5.1.0"
   peerDependencies:
     "@anthropic-ai/sdk": ^1.9.0
-    "@bascik/bascik": ^1.0.2
+    "@bascik/bascik": ^1.1.0
     beautiful-mermaid: ^1.1.3
   peerDependenciesMeta:
     "@anthropic-ai/sdk":
@@ -257,7 +257,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@bascik/bascik@npm:^1.0.2, @bascik/bascik@npm:^1.1.0, @bascik/bascik@workspace:*, @bascik/bascik@workspace:pkg":
+"@bascik/bascik@npm:^1.1.0, @bascik/bascik@workspace:*, @bascik/bascik@workspace:pkg":
   version: 0.0.0-use.local
   resolution: "@bascik/bascik@workspace:pkg"
   dependencies:
@@ -5590,7 +5590,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "bascik-ai-site@workspace:ai-site"
   dependencies:
-    "@bascik/bascik": "npm:^1.0.2"
+    "@bascik/bascik": "npm:^1.1.0"
   languageName: unknown
   linkType: soft
 
