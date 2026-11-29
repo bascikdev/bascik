@@ -319,7 +319,7 @@ export const addComponents = async (
     existingTagToFilePath.set(tag, fileName);
   }
 
-  const allFilesToCopy: Array<{
+  const queuedFiles: Array<{
     srcPath: string;
     destPath: string;
     relFromCompDir: string;
@@ -434,7 +434,7 @@ export const addComponents = async (
       );
       const derivedTag = isHtml ? deriveComponentName(srcFilePath) : undefined;
 
-      allFilesToCopy.push({
+      queuedFiles.push({
         srcPath: srcFilePath,
         destPath: destFilePath,
         relFromCompDir,
@@ -448,11 +448,15 @@ export const addComponents = async (
     }
   }
 
-  // Check 1: Destination path collisions across multiple targets/files in the batch
+  // Check 1: Destination path collisions across multiple targets/files in the batch.
+  // Two targets can bring the same file (a module both components import):
+  // copy it once. A different source aimed at the same destination still fails.
   const destPathToSrcMap = new Map<string, string>();
-  for (const item of allFilesToCopy) {
+  const allFilesToCopy: typeof queuedFiles = [];
+  for (const item of queuedFiles) {
     if (destPathToSrcMap.has(item.destPath)) {
       const existingSrc = destPathToSrcMap.get(item.destPath)!;
+      if (existingSrc === item.srcPath) continue;
       throw new Error(
         `error: destination file collision for "${item.destPath}"\n` +
           `  source 1: ${existingSrc}\n` +
@@ -461,6 +465,7 @@ export const addComponents = async (
       );
     }
     destPathToSrcMap.set(item.destPath, item.srcPath);
+    allFilesToCopy.push(item);
   }
 
   // Check 2: Collision check against existing project components and within the batch
