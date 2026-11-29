@@ -343,7 +343,7 @@ A call's tool calls and views are kept in the shared store until the turn ends, 
 | A tool's result        | 100,000 characters (`MAX_VOICE_TOOL_OUTPUT`) | What the model is told is cut to fit and ends with "(The result was too long. This is the start of it.)". The Azure relay passes up to 200,000 characters, and answers a longer result sent to it with an error. |
 | Call ids remembered    | 256 (`MAX_VOICE_CALL_IDS`)                   | The oldest ids of turns already stored are forgotten.                                                                                                                                                            |
 | Turn ids remembered    | 64                                           | The oldest are forgotten.                                                                                                                                                                                        |
-| One conversation       | 2 MB (`maxConversationBytes`)                | A voice turn or a typed message that would take it past this is refused with 413, "This conversation is full", and a tool call in a conversation already full is told so. The reader starts a new conversation.  |
+| One conversation       | 2 MiB (`maxConversationBytes`)               | A voice turn or a typed message that would take it past this is refused with 413, "This conversation is full", and a tool call in a conversation already full is told so. The reader starts a new conversation.  |
 
 Typed messages and voice turns count against the same `maxConversationBytes`. Set it in `createChat` options.
 
