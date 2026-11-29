@@ -69,6 +69,9 @@ function escapeEnd(text: string, start: number): number {
   return j;
 }
 
+/** The selector functions whose argument is a list of alternatives, any of which the element matches. */
+const GROUP_NAMES = [":is", ":where", ":matches", ":-webkit-any"];
+
 const isClassStart = (text: string, dot: number): boolean => {
   const next = text[dot + 1];
   if (next === undefined) return false;
@@ -116,6 +119,13 @@ export function findCssSelectors(css: string): CssSelector[] {
   let firstNesting = -1;
   let gapAfterNesting = -1;
   let hasNesting = false;
+  // A top-level `:is(...)` or `:where(...)` being read: where its colon is, whether every branch read so far
+  // holds `&` or a scoped class at its own top level, whether the branch being read does, and whether a branch
+  // holds `&` (only then does the group stand for the parent).
+  let groupStart = -1;
+  let groupAnchored = true;
+  let branchAnchored = false;
+  let groupNesting = false;
 
   const startSelector = (at: number) => {
     selectorStart = at;
@@ -127,6 +137,7 @@ export function findCssSelectors(css: string): CssSelector[] {
     firstNesting = -1;
     gapAfterNesting = -1;
     hasNesting = false;
+    groupStart = -1;
   };
   const startStatement = (at: number) => {
     pending = [];
@@ -201,6 +212,8 @@ export function findCssSelectors(css: string): CssSelector[] {
       continue;
     }
     const atTopLevel = parens === 0 && !inBrackets;
+    // Directly inside a top-level `:is(...)` or `:where(...)`, outside any parentheses or brackets of its own.
+    const inGroup = groupStart >= 0 && parens === 1 && !inBrackets;
     if (c === " " || c === "\n" || c === "\t" || c === "\r" || c === "\f") {
       if (atTopLevel) {
         endCompound(i);
@@ -259,10 +272,36 @@ export function findCssSelectors(css: string): CssSelector[] {
         if (atTopLevel) startStatement(i + 1);
         break;
       case "(":
+        if (atTopLevel) {
+          // `:matches()` and `:-webkit-any()` are older names for `:is()`.
+          const before = css.slice(Math.max(0, i - 12), i).toLowerCase();
+          const name = GROUP_NAMES.find((group) => before.endsWith(group));
+          if (name) {
+            groupStart = i - name.length;
+            groupAnchored = true;
+            branchAnchored = false;
+            groupNesting = false;
+          }
+        }
         parens++;
         break;
       case ")":
         if (parens > 0) parens--;
+        if (parens === 0 && groupStart >= 0) {
+          // `:is(&)`, `:where(&, .x)`: every branch is the anchored parent or holds a scoped class, so the
+          // group stands for an element of the component, as `&` does. `:is(&, body)` does not, and a group
+          // without `&` (`:is(.x)`) is a class's compound, not the parent.
+          if (
+            groupAnchored &&
+            branchAnchored &&
+            groupNesting &&
+            blocks[blocks.length - 1].anchored
+          ) {
+            if (firstNesting < 0) firstNesting = groupStart;
+            if (compoundAnchor < 0) compoundAnchor = groupStart;
+          }
+          groupStart = -1;
+        }
         break;
       case "[":
         inBrackets = true;
@@ -274,16 +313,25 @@ export function findCssSelectors(css: string): CssSelector[] {
         if (atTopLevel) {
           endSelector(i);
           startSelector(i + 1);
+        } else if (inGroup) {
+          groupAnchored &&= branchAnchored;
+          branchAnchored = false;
         }
         break;
       case ".":
         if (atTopLevel && isClassStart(css, i)) {
           if (firstClass < 0) firstClass = i;
           if (compoundAnchor < 0) compoundAnchor = i;
+        } else if (inGroup && isClassStart(css, i)) {
+          branchAnchored = true;
         }
         break;
       case "&":
         hasNesting = true;
+        if (inGroup) {
+          branchAnchored = true;
+          groupNesting = true;
+        }
         if (atTopLevel) {
           if (firstNesting < 0) firstNesting = i;
           if (compoundAnchor < 0) compoundAnchor = i;

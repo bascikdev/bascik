@@ -128,6 +128,48 @@ describe("findCssSelectors", () => {
     ).toEqual([true, true, true]);
   });
 
+  it.each([
+    ".card { :is(&) { :is(p) { } } }",
+    ".card { :where(&) { :is(p) { } } }",
+    ".card { :IS(&) { :is(p) { } } }",
+    ".card { :is(&):hover { :is(p) { } } }",
+    ".card { :is(&, .other) { :is(p) { } } }",
+    ".card { :is(& p, &.wide) { :is(p) { } } }",
+    ".card { &:hover, :is(&) { :is(p) { } } }",
+    ".card { :is(&, .x) { & :is(p) { } } }",
+    ".card { :where(&) { [open] & { } } }",
+    ".card { :matches(&) { :is(p) { } } }",
+    ".card { :-webkit-any(&) { :is(p) { } } }",
+  ])(
+    "reads `%s` as anchored all the way in: every branch of the :is() or :where() is the parent or a scoped class",
+    (css) => {
+      expect(read(css).every((selector) => selector.hasAnchor)).toBe(true);
+    },
+  );
+
+  it.each([
+    [".card { :is(&, body) { :is(p) { } } }", "body"],
+    [".card { :not(&) { :is(p) { } } }", ":not() is every other element"],
+    [".card { :has(&) { :is(p) { } } }", ":has() is an element around it"],
+    [".card { :is(:not(&)) { :is(p) { } } }", "the & is inside :not()"],
+    [":is(&) { :is(p) { } }", "no anchored parent"],
+  ])("reads `%s` as not anchored inside (%s)", (css) => {
+    const selectors = read(css);
+    expect(selectors.at(-1)!.hasAnchor).toBe(false);
+  });
+
+  it.each([
+    ".card { :is(.x):has(p) { } }",
+    ".card { :where(.x, .y):is(p) { } }",
+  ])(
+    "leaves `%s` as a continuation of its parent: a group without & is not the parent",
+    (css) => {
+      const nested = read(css)[1]!;
+      expect(nested.hasAnchor).toBe(true);
+      expect(findCssSelectors(css)[1]!.classSpans).toEqual([]);
+    },
+  );
+
   it("reads an escaped character as part of a name, not as a combinator, comma, or brace", () => {
     const css =
       ".card\\+wide:has(img), .card\\2b wide:has(img), .card\\00002bwide:has(img), .a\\,b, .a\\{b {}";
