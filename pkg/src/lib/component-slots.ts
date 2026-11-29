@@ -429,10 +429,17 @@ export const extractNamedSlotContent = (
 ): Record<string, string> => {
   if (!innerContent) return {};
   const slots: Record<string, string> = {};
+  // Slot names match whatever their letter case, so a later fill replaces an
+  // earlier one spelled differently: the last fill of a name is the one used.
+  const keyByLowerName = new Map<string, string>();
   for (const { slotName, content } of parseNamedSlotsOnce(
     innerContent,
     componentNames,
   )) {
+    const lowerName = slotName.toLowerCase();
+    const earlierKey = keyByLowerName.get(lowerName);
+    if (earlierKey !== undefined) delete slots[earlierKey];
+    keyByLowerName.set(lowerName, slotName);
     // Trimmed like the default slot's content, so a wrapper written on its
     // own lines renders the same as one written inline (finding 8).
     slots[slotName] = content.trim();
