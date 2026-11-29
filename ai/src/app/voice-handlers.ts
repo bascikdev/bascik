@@ -24,11 +24,7 @@ import type {
   ChatVoiceState,
 } from "./context.ts";
 import { titleOf } from "./conversations.ts";
-import {
-  ConversationFullError,
-  badRequest,
-  conversationFull,
-} from "./errors.ts";
+import { badRequest } from "./errors.ts";
 import { crossSite, field } from "./forms.ts";
 import { MAX_SPEECH, MAX_TOOL_INPUT, NO_STORE, VOICE_MS } from "./limits.ts";
 import type { Session } from "./sessions.ts";
@@ -55,7 +51,7 @@ export function chatVoiceHandlers(
 ): ChatVoiceHandlers {
   const { options, sessions, shared, onError, renderOptions } = base;
   const { promptFor, toolsFor, catalog } = base;
-  const { load, save, serialized, changingOpen, roomIn } = base;
+  const { load, save, serialized, changingOpen, append } = base;
   const { formOf } = base;
   const {
     pickedVoice,
@@ -66,22 +62,20 @@ export function chatVoiceHandlers(
     updateVoice,
   } = base;
 
-  /** Store a voice turn's messages in its conversation. False when it has no room. */
+  /** Store a voice turn's messages in its conversation, without its oldest messages when it is over the cap. */
   const storeTurn = async (
     session: Session,
     conversation: Conversation,
     messages: ChatMessage[],
-  ): Promise<boolean> => {
-    if (!roomIn(conversation, messages)) return false;
+  ): Promise<void> => {
     abandonToolCalls(conversation.messages);
     if (conversation.messages.length === 0) {
       conversation.title = titleOf(
         messages[0]!.content || "Voice conversation",
       );
     }
-    conversation.messages.push(...messages);
+    append(conversation, messages);
     await save(session, conversation);
-    return true;
   };
 
   const voiceSession: Chat["voiceSession"] = async (request) => {
@@ -177,17 +171,6 @@ export function chatVoiceHandlers(
       return badRequest("Not a tool call.");
     }
     if (!(await voiceOpen(conversation.id))) return noVoice();
-    if (!roomIn(conversation, [])) {
-      // Nothing more of this call could be stored: the model is told now.
-      return Response.json(
-        {
-          state: "failed",
-          output: `Error: ${new ConversationFullError().message}`,
-          view: false,
-        },
-        { headers: NO_STORE },
-      );
-    }
     let input: unknown;
     try {
       input = JSON.parse(raw || "{}");
@@ -274,8 +257,6 @@ export function chatVoiceHandlers(
         return badRequest("Not a voice turn.");
       }
       if (!(await voiceOpen(conversation.id))) return noVoice();
-      // The turn is taken either way: one with no room is dropped, not kept
-      // to be refused again.
       let taken: VoiceTurn["parts"] = [];
       const messages = await updateVoice(conversation.id, (turn) => {
         if (turnId !== null) {
@@ -294,9 +275,7 @@ export function chatVoiceHandlers(
       // Stored already, or nothing to store.
       if (!messages?.length) return new Response(null, { status: 204 });
       try {
-        if (!(await storeTurn(session, conversation, messages))) {
-          return conversationFull();
-        }
+        await storeTurn(session, conversation, messages);
       } catch (error) {
         // Not stored after all: what the turn called and showed is put back,
         // before anything recorded since, so the same turn sent again, or

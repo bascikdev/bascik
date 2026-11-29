@@ -46,7 +46,7 @@ export interface ChatPrompts {
 /** Reading and storing conversations, one write at a time. */
 export interface ChatConversations {
   load: Chat["load"];
-  roomIn(conversation: Conversation, adding: readonly ChatMessage[]): boolean;
+  append(conversation: Conversation, adding: readonly ChatMessage[]): void;
   save: Chat["save"];
   redirect: Chat["redirect"];
   serialized<T>(

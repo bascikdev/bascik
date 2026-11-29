@@ -987,7 +987,7 @@ describe("voice tool calls through createChat", () => {
     ).toBe(204);
   });
 
-  it("stops storing voice turns once the conversation is full, however many turns are sent", async () => {
+  it("keeps storing voice turns past the cap, without the oldest messages", async () => {
     const max = 200_000;
     const { chat, call } = await voiced({
       options: { maxConversationBytes: max },
@@ -1006,31 +1006,36 @@ describe("voice tool calls through createChat", () => {
         posted({ reader: "more", model: "here" }),
       );
       statuses.push(turn.status);
-      if (turn.status === 413) {
-        expect(await turn.text()).toContain("This conversation is full");
-      }
     }
-    expect(statuses[0]).toBe(204);
-    expect(statuses.slice(1).every((status) => status === 413)).toBe(true);
-    const size = new TextEncoder().encode(
-      JSON.stringify(await conversationOf(chat)),
-    ).length;
-    expect(size).toBeLessThanOrEqual(max);
-    // Typed messages count against the same limit.
-    const typed = await chat.send(posted({ text: "y".repeat(3999) }));
-    expect([303, 413]).toContain(typed.status);
-    let sent = typed.status;
-    for (let at = 0; at < 20 && sent === 303; at++) {
-      sent = (await chat.send(posted({ text: "y".repeat(3999) }))).status;
-    }
-    expect(sent).toBe(413);
-    expect(
+    expect(statuses.every((status) => status === 204)).toBe(true);
+    const sizeOf = async () =>
       new TextEncoder().encode(JSON.stringify(await conversationOf(chat)))
-        .length,
-    ).toBeLessThanOrEqual(max);
+        .length;
+    expect(await sizeOf()).toBeLessThanOrEqual(max);
+    // Only the last turn fits, whole: what the reader said, and the answer
+    // with what each of its calls showed.
+    const kept = (await conversationOf(chat)).messages;
+    expect(kept.map((message) => message.role)).toEqual(["user", "assistant"]);
+    const shown = (kept[1]!.parts ?? []).filter(
+      (part) => part.type === "text" && part.text.startsWith("<book-card"),
+    );
+    expect(shown).toHaveLength(3);
+    // Typed messages are stored past the same cap the same way.
+    for (let at = 0; at < 60; at++) {
+      const typed = await chat.send(
+        posted({ text: `${at} ${"y".repeat(3990)}` }),
+      );
+      expect(typed.status).toBe(303);
+    }
+    expect(await sizeOf()).toBeLessThanOrEqual(max);
+    const typed = (await conversationOf(chat)).messages;
+    expect(typed.at(-1)!.content).toBe(`59 ${"y".repeat(3990)}`);
+    // The voice turn and the first typed messages are gone.
+    expect(typed.every((message) => message.role === "user")).toBe(true);
+    expect(typed[0]!.content.startsWith("0 ")).toBe(false);
   });
 
-  it("tells the model a conversation that is already full stores nothing more", async () => {
+  it("runs a tool call in a conversation over the cap, and stores the turn without the oldest messages", async () => {
     const { chat, call } = await voiced({
       options: { maxConversationBytes: 1000 },
     });
@@ -1044,11 +1049,15 @@ describe("voice tool calls through createChat", () => {
       name: "show",
       input: JSON.stringify({ markup: `<book-card title="Dune" />` }),
     });
-    expect(answer).toMatchObject({
-      state: "failed",
-      output: expect.stringContaining("This conversation is full"),
-    });
-    expect(await chat.voiceView(page(), "c1")).toBe("");
+    expect(answer).toMatchObject({ state: "done", view: true });
+    expect(await chat.voiceView(page(), "c1")).toContain("Dune");
+    expect(
+      (await chat.voiceTurn(posted({ reader: "show it", model: "here" })))
+        .status,
+    ).toBe(204);
+    const kept = (await conversationOf(chat)).messages;
+    expect(kept[0]).toMatchObject({ role: "user", content: "show it" });
+    expect(kept.some((message) => message.content.startsWith("w"))).toBe(false);
   });
 });
 

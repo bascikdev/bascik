@@ -16,10 +16,9 @@ export const MAX_CONVERSATIONS = 200;
 
 /**
  * The most one conversation holds by default, as UTF-8 bytes of its JSON:
- * 2 MiB. `createChat` passes its `maxConversationBytes` (this, unless set),
- * so the chat refuses a message that would go past it, and the store's trim
- * only catches what grows past it otherwise, such as a long reply. A longer
- * one loses its oldest messages when it is saved. The newest message is
+ * 2 MiB. `createChat` passes its `maxConversationBytes` (this, unless set).
+ * A longer one loses its oldest messages when it is saved, whatever made it
+ * longer: a typed message, a voice turn or a reply. The newest message is
  * always kept, so one conversation can be longer by that message alone: the
  * chat caps a voice turn at `MAX_VOICE_TURN_CHARS` characters, up to three
  * bytes each, about 1.5 MiB.
@@ -38,6 +37,43 @@ function wholeNumber(value: number, name: string): void {
   if (!Number.isSafeInteger(value) || value < 1) {
     throw new RangeError(`${name} must be a whole number of at least 1.`);
   }
+}
+
+/**
+ * The conversation, without as many of its oldest messages as it takes to be
+ * at most `maxBytes` of JSON, starting at something the reader said when it
+ * can. Only whole messages go, and a tool call's result and an approval are
+ * parts of the assistant message that made the call, so what is kept never
+ * holds a result or an approval without its call. When the newest message
+ * alone is over, only it is kept. The conversation itself is not changed.
+ */
+export function fitConversation(
+  conversation: Conversation,
+  maxBytes: number,
+): Conversation {
+  let size = bytesOf(conversation);
+  if (size <= maxBytes) return conversation;
+  const { messages } = conversation;
+  // The first message to keep that fits, and the first that fits and is
+  // something the reader said.
+  let fits = -1;
+  let said = -1;
+  for (let from = 0; from < messages.length; from += 1) {
+    if (size <= maxBytes) {
+      if (fits === -1) fits = from;
+      if (messages[from]!.role === "user") {
+        said = from;
+        break;
+      }
+    }
+    // The message, and the comma after it.
+    size -= bytesOf(messages[from]) + 1;
+  }
+  if (fits === -1) fits = messages.length - 1;
+  return {
+    ...conversation,
+    messages: messages.slice(said === -1 ? fits : said),
+  };
 }
 
 /**
@@ -133,32 +169,6 @@ export function limitConversations(
       .slice(0, over);
     for (const entry of oldest) await remove.call(store, reader, entry.id);
   };
-  /** The conversation, without as many of its oldest messages as it takes to fit. */
-  const fitted = (conversation: Conversation): Conversation => {
-    let size = bytesOf(conversation);
-    if (size <= maxBytes) return conversation;
-    const { messages } = conversation;
-    // The first message to keep that fits, and the first that fits and is
-    // something the reader said.
-    let fits = -1;
-    let said = -1;
-    for (let from = 0; from < messages.length; from += 1) {
-      if (size <= maxBytes) {
-        if (fits === -1) fits = from;
-        if (messages[from]!.role === "user") {
-          said = from;
-          break;
-        }
-      }
-      // The message, and the comma after it.
-      size -= bytesOf(messages[from]) + 1;
-    }
-    if (fits === -1) fits = messages.length - 1;
-    return {
-      ...conversation,
-      messages: messages.slice(said === -1 ? fits : said),
-    };
-  };
   const { summaries, search, delete: remove } = store;
   const limited: ConversationStore = {
     load: (reader, id) => store.load(reader, id),
@@ -180,7 +190,7 @@ export function limitConversations(
         }
       : (reader) => store.list(reader),
     save: async (reader, conversation) => {
-      const kept = fitted(conversation);
+      const kept = fitConversation(conversation, maxBytes);
       await inTurn(reader, async () => {
         await makeRoom(reader, kept.id);
         await store.save(reader, kept);

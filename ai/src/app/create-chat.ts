@@ -78,8 +78,7 @@ export function createChat(options: ChatOptions): Chat {
       "createChat: maxConversationBytes is a whole number of bytes, 1 or more.",
     );
   }
-  // One cap: a message that would pass it is refused, and the store trims
-  // only what a reply or a caller's save takes past it.
+  // One cap: whatever takes a conversation past it, the store trims.
   const store = limitConversations(
     options.store,
     options.maxConversations,

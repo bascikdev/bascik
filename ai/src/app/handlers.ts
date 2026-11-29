@@ -20,11 +20,7 @@ import type {
   ChatLiveTurns,
   ChatUploads,
 } from "./context.ts";
-import {
-  ConversationFullError,
-  badRequest,
-  conversationFull,
-} from "./errors.ts";
+import { badRequest } from "./errors.ts";
 import {
   crossSite,
   field,
@@ -94,16 +90,10 @@ export function chatHandlers(
       const conversation = (await load(session)) ?? newConversation();
       return redirect(session, conversation.id);
     }
-    let added: Conversation;
-    try {
-      added = await addMessage(session, text, {
-        files: attached,
-        ...(show === undefined ? {} : { show }),
-      });
-    } catch (error) {
-      if (error instanceof ConversationFullError) return conversationFull();
-      throw error;
-    }
+    const added = await addMessage(session, text, {
+      files: attached,
+      ...(show === undefined ? {} : { show }),
+    });
     return redirect(session, added.id);
   };
 
