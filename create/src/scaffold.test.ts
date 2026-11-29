@@ -609,7 +609,7 @@ describe("PACKAGE_JSON", () => {
     expect(pkg.dependencies["@bascik/bascik"]).toBeDefined();
   });
 
-  it("pins @bascik/bascik and @bascik/language-server to the current workspace versions", () => {
+  it("depends on @bascik/bascik and @bascik/language-server with ^1.0.0, which admits the current workspace versions", () => {
     const repoRoot = resolve(import.meta.dirname, "../..");
     const pkgJson = JSON.parse(
       readFileSync(resolve(repoRoot, "pkg/package.json"), "utf8"),
@@ -629,12 +629,14 @@ describe("PACKAGE_JSON", () => {
     const scaffolded = JSON.parse(PACKAGE_JSON("my-app"));
     const cloudflare = JSON.parse(PACKAGE_JSON("my-app", "cloudflare"));
 
-    expect(scaffolded.dependencies["@bascik/bascik"]).toBe(
-      `^${pkgJson.version}`,
-    );
+    // npm installs the newest release the range admits, so the floor stays at
+    // the oldest release the templates need instead of following each release.
+    expect(scaffolded.dependencies["@bascik/bascik"]).toBe("^1.0.0");
     expect(scaffolded.devDependencies["@bascik/language-server"]).toBe(
-      `^${lspJson.version}`,
+      "^1.0.0",
     );
+    expect(caretAdmits("^1.0.0", pkgJson.version)).toBe(true);
+    expect(caretAdmits("^1.0.0", lspJson.version)).toBe(true);
     // The adapter's peer range names the oldest @bascik/bascik it needs, not the
     // newest one: a new pkg minor must not force an adapter release.
     expect(

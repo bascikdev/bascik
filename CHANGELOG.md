@@ -15,6 +15,10 @@ it is not `@bascik/bascik`.
 
 - The build warns when a usage fills one named slot more than once (`<book-shelf><book-filter data-bascik-slot="toolbar" /><book-sort data-bascik-slot="toolbar" /></book-shelf>`, or two wrappers with one name). Only the last fill reaches the slot, as before, and the earlier ones were dropped without a word. The warning names the component, the slot and the file. To render all of them, put them in one element that carries the attribute. See [Slots](https://bascik.dev/slots#a-component-as-named-slot-content).
 
+### Changed
+
+- `create-bascik` 1.1.4: new projects depend on `@bascik/bascik` and `@bascik/language-server` with `^1.0.0`, the oldest release the templates need, instead of the newest release when create-bascik was published. npm installs the newest 1.x either way, so a Bascik release no longer needs a create-bascik release. The agent skills come from the default branch, which holds the newest release, instead of the tag of the version create-bascik named. See [Agent Skills](https://bascik.dev/agent-skills).
+
 ### Fixed
 
 - `bascik add <package>/<component>` also copies the files that component imports by a relative path from elsewhere in the package's component folder, and the files those import, such as a helper module several components share. Before, a component copied alone could be left without a module it imports, and would not build.
