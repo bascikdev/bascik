@@ -504,24 +504,23 @@ nodes:
     summary: >-
       Adds the reader's message to their open conversation and stores it, taking turns with every other write to
       the same conversation on this server so two writes at once never lose one; across servers nothing queues
-      them, and a message that would pass the size cap is refused.
+      them, and a message that takes it past the size cap is still stored: the oldest messages make way.
     diagram: |
       flowchart LR
         add["Add the reader's message"]
         queue["Wait for this server's other writes to this conversation"]
         fresh["Read it fresh"]
         refuse["Deny any tool call still waiting"]
-        room{"Room left?"}
+        trim["Past the size cap: drop the oldest messages"]
         save["Stamp the time and save"]
         srv_store
         merge["A project's own load and save: keep both sides"]
-        add --> queue --> fresh --> refuse --> room -- "yes" --> save --> srv_store
-        room -- "no: 413" --> add
+        add --> queue --> fresh --> refuse --> trim --> save --> srv_store
         merge --> queue
         %% @link add ai/src/app/conversations.ts#addMessage
         %% @link queue ai/src/app/conversations.ts#serialized
         %% @link refuse ai/src/turn.ts#abandonToolCalls
-        %% @link room ai/src/app/conversations.ts#roomIn
+        %% @link trim ai/src/app/conversations.ts#append
         %% @link save ai/src/app/conversations.ts#save
         %% @link merge ai/src/app/merge.ts#applyChanges
     anchors:
@@ -531,6 +530,7 @@ nodes:
         - "ai/src/app/conversations.ts#serialized"
         - "ai/src/app/conversations.ts#changingOpen"
         - "ai/src/app/conversations.ts#appendMessage"
+        - "ai/src/app/conversations.ts#append"
         - "ai/src/app/conversations.ts#saveForCaller"
         - "ai/src/app/conversations.ts#change"
 
@@ -544,7 +544,7 @@ nodes:
     diagram: |
       flowchart LR
         limit["Keep each reader to a count and a size"]
-        trim["A reply took it past the size cap: drop the oldest messages"]
+        trim["Past the size cap, whatever made it longer: drop the oldest messages"]
         room["At the count: delete the oldest conversation"]
         in_memory[("In this process's memory")]:::data
         one_file[("One JSON file each")]:::data
@@ -556,7 +556,7 @@ nodes:
         room --> your_db
         srv_search -- "reads newest first" --> limit
         %% @link limit ai/src/store/limit.ts#limitConversations
-        %% @link trim ai/src/store/limit.ts#fitted
+        %% @link trim ai/src/store/limit.ts#fitConversation
         %% @link room ai/src/store/limit.ts#makeRoom
         %% @link in_memory ai/src/store/memory-store.ts#memoryStore
         %% @link one_file ai/src/store/file-store.ts#fileStore
@@ -1929,11 +1929,11 @@ nodes:
         dupe{"Turn name seen before?"}
         messages["Reader message, and one assistant message of parts"]:::code
         unfinished["A tool still waiting or running is stored as ended"]:::code
-        room{"Room in the conversation?"}
+        trim["Past the size cap: drop the oldest messages"]
         save[("Conversation")]:::data
         browser --> lock --> dupe
-        dupe -- "no" --> messages --> unfinished --> room
-        room -- "yes" --> save
+        dupe -- "no" --> messages --> unfinished --> trim --> save
+        %% @link trim ai/src/app/conversations.ts#append
         %% @link lock ai/src/app/voice-state.ts#chatVoiceState
         %% @link messages ai/src/voice/turn.ts#voiceMessages
         %% @link browser ai/demo/src/api/voice-turn.ts
@@ -2858,16 +2858,17 @@ tours:
           Its answer is a three oh three back to the page, so pressing reload never sends the message twice.
       - id: one-write-at-a-time
         view: srv_conversations
-        focus: [add, queue, fresh, refuse, room, save]
+        focus: [add, queue, fresh, refuse, trim, save]
         title: One write at a time
         text: Writes to one conversation take turns on one server, so a message sent while a reply is being stored is never lost there.
         say: >-
           Several things write to the same conversation: a new message, a finished reply, an approval, a spoken
           turn. [[add, queue]] So each write waits for the one before it, then [[fresh]] reads the conversation
           again from the store, changes it, and saves it before the next one reads. [[refuse]] Adding a message
-          also denies any tool call that was still waiting for the reader, because they moved on. [[room]] And a
-          conversation has one size cap, two mebibytes by default: a message that would take it past the cap is
-          refused with a four thirteen, and only a reply that grows past it loses its oldest messages. This queue
+          also denies any tool call that was still waiting for the reader, because they moved on. [[trim]] And a
+          conversation has one size cap, two mebibytes by default. Nothing is refused for passing it: a typed
+          message, a spoken turn or a reply that takes it past the cap is stored, and the oldest messages are
+          dropped to make room. This queue
           lives in one server's memory. Across servers, or on a host that turns it off, nothing queues the writes,
           and two at once can lose one, because the store's save simply replaces.
       - id: the-page-load-starts-the
