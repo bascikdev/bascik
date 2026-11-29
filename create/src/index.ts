@@ -4,13 +4,13 @@ import {
   SKILLS_QUESTION,
   answeredNo,
   createPrompter,
-  installSkills,
   skillsLaterLines,
   skillsRef,
   skillsReportLines,
 } from "./agent-setup.js";
 import { USAGE, parseCliOptions, type CliOptions } from "./cli.js";
-import { newestBascikVersion, runNpm } from "./npm.js";
+import { runNpm } from "./npm.js";
+import { setUpSkills } from "./skills.js";
 import {
   ScaffoldTargetError,
   scaffold,
@@ -104,27 +104,19 @@ rl.close();
 
 const projectDir = join(process.cwd(), projectName);
 
-// The skills come from the tag of the release npm installs for the project's
-// ranges. The default branch is not that: it can hold skills for a release npm
-// does not have yet. When the registry cannot be asked, they come from it anyway.
-const bascikVersion = await newestBascikVersion();
+if (shouldInstallSkills) console.log("\nInstalling the Bascik agent skills…");
+const skills = await setUpSkills(projectDir, shouldInstallSkills);
+if (skills.result)
+  for (const line of skillsReportLines(skills.result)) console.log(line);
 
 /** Printed when the skills were declined, as bascik init does, so the command is not lost. */
 const skillsLater = shouldInstallSkills
   ? []
   : [
       `To install the Bascik agent skills later, run this in ${projectName}:`,
-      ...skillsLaterLines(skillsRef(bascikVersion)),
+      ...skillsLaterLines(skillsRef(skills.version)),
       "",
     ];
-
-if (shouldInstallSkills) {
-  console.log("\nInstalling the Bascik agent skills…");
-  const result = installSkills(projectDir, {
-    version: bascikVersion,
-  });
-  for (const line of skillsReportLines(result)) console.log(line);
-}
 
 let installed = false;
 if (shouldInstall) {
