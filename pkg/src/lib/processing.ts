@@ -738,6 +738,12 @@ export const processPageBatch = async (
         }
       }
       if (!BascikConfig.isBuild) {
+        const componentManifest = await devManifestForPage(
+          componentList!,
+          result.distHtml,
+        );
+        // A newer job may have claimed the page while the manifest built.
+        if (!isCurrentGeneration(job.pagePath, generation)) return result;
         await mem.storePage({
           relativePagePath: result.relativePagePath,
           absolutePagePath: result.absolutePagePath,
@@ -745,10 +751,7 @@ export const processPageBatch = async (
           usedComponentsNames: result.usedComponentsNames,
           fileDependencies: result.fileDependencies,
           cspHashes: result.cspHashes,
-          componentManifest: await devManifestForPage(
-            componentList!,
-            result.distHtml,
-          ),
+          componentManifest,
         });
         void queueTranspiledPageWrite({
           relativePagePath: result.relativePagePath,
@@ -1308,6 +1311,12 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
               cspHashes: result.cspHashes,
             });
           } else {
+            const componentManifest = await devManifestForPage(
+              componentList,
+              pageBytes,
+            );
+            // A newer job may have claimed the page while the manifest built.
+            if (!isCurrentGeneration(job.pagePath, generation)) return result;
             await mem.storePage({
               relativePagePath: result.relativePagePath,
               absolutePagePath: result.absolutePagePath,
@@ -1315,10 +1324,7 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
               usedComponentsNames: result.usedComponentsNames,
               fileDependencies: result.fileDependencies,
               cspHashes: result.cspHashes,
-              componentManifest: await devManifestForPage(
-                componentList,
-                pageBytes,
-              ),
+              componentManifest,
             });
             void queueTranspiledPageWrite({
               relativePagePath: result.relativePagePath,
@@ -1502,6 +1508,16 @@ export const pageProcessing = (
               cspHashes,
             } = result;
             if (!BascikConfig.isBuild) {
+              const componentManifest = await devManifestForPage(
+                componentList,
+                distHtml,
+              );
+              // A newer job may have claimed the page while the manifest
+              // built.
+              if (!isCurrentGeneration(pagePath, generation)) {
+                resolveAvailable(undefined);
+                return undefined;
+              }
               await mem.storePage({
                 relativePagePath,
                 absolutePagePath,
@@ -1509,10 +1525,7 @@ export const pageProcessing = (
                 usedComponentsNames,
                 fileDependencies,
                 cspHashes,
-                componentManifest: await devManifestForPage(
-                  componentList,
-                  distHtml,
-                ),
+                componentManifest,
               });
               void queueTranspiledPageWrite({
                 relativePagePath,

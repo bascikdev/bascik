@@ -77,12 +77,16 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "batch-check",
     guard:
-      "processPageBatch.runJob stores only while its claimed generation is current (processing.ts:731)",
+      "processPageBatch.runJob stores only while its claimed generation is current (processing.ts:731 and 746: both checks)",
     file: "processing.ts",
     edits: [
       [
         "    if (result && isCurrentGeneration(job.pagePath, generation)) {\n      if (result.serverScripts) {\n        serverSidecarRegistry.recordScripts(result.serverScripts);\n        startManifestForServerPage(result.serverScripts, componentList!);",
         "    if (result) {\n      if (result.serverScripts) {\n        serverSidecarRegistry.recordScripts(result.serverScripts);\n        startManifestForServerPage(result.serverScripts, componentList!);",
+      ],
+      [
+        "          result.distHtml,\n        );\n        // A newer job may have claimed the page while the manifest built.\n        if (!isCurrentGeneration(job.pagePath, generation)) return result;\n",
+        "          result.distHtml,\n        );\n",
       ],
     ],
     kind: "guard",
@@ -97,12 +101,16 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "worker-check",
     guard:
-      "runWorkerJob stores a worker result only while its captured generation is current (processing.ts:1282)",
+      "runWorkerJob stores a worker result only while its captured generation is current (processing.ts:1282 and 1319: both checks)",
     file: "processing.ts",
     edits: [
       [
         "        if (result && isCurrentGeneration(job.pagePath, generation)) {",
         "        if (result) {",
+      ],
+      [
+        "              pageBytes,\n            );\n            // A newer job may have claimed the page while the manifest built.\n            if (!isCurrentGeneration(job.pagePath, generation)) return result;\n",
+        "              pageBytes,\n            );\n",
       ],
     ],
     kind: "guard",
@@ -120,12 +128,16 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "direct-check",
     guard:
-      "pageProcessing stores only while its enqueue-time generation is current (processing.ts:1495)",
+      "pageProcessing stores only while its enqueue-time generation is current (processing.ts:1495 and 1517: both checks)",
     file: "processing.ts",
     edits: [
       [
         "          if (isCurrentGeneration(pagePath, generation)) {",
         "          if (generation > -1) {",
+      ],
+      [
+        "              // A newer job may have claimed the page while the manifest\n              // built.\n              if (!isCurrentGeneration(pagePath, generation)) {\n                resolveAvailable(undefined);\n                return undefined;\n              }\n",
+        "",
       ],
     ],
     kind: "guard",
@@ -133,6 +145,51 @@ export const MUTATIONS: readonly Mutation[] = [
       { scenario: "staticSaveVsDelete", rule: "DeletedStaysDeleted" },
       { scenario: "staticVsComponentRebuild", rule: "NothingStaleAfterEvent" },
     ],
+  },
+  {
+    id: "batch-early-check",
+    guard:
+      "processPageBatch.runJob's first generation check, right after the compile (processing.ts:731), alone",
+    file: "processing.ts",
+    edits: [
+      [
+        "    if (result && isCurrentGeneration(job.pagePath, generation)) {\n      if (result.serverScripts) {\n        serverSidecarRegistry.recordScripts(result.serverScripts);\n        startManifestForServerPage(result.serverScripts, componentList!);",
+        "    if (result) {\n      if (result.serverScripts) {\n        serverSidecarRegistry.recordScripts(result.serverScripts);\n        startManifestForServerPage(result.serverScripts, componentList!);",
+      ],
+    ],
+    kind: "survives",
+    caughtBy: [],
+    why: "in dev the check after the manifest await (processing.ts:746) drops every result this one would, before anything is stored, written or reloaded. This one spares a superseded job the manifest build and keeps it from recording its server scripts in the sidecar and ownership registries, which no rule here observes; in a build it is the only check",
+  },
+  {
+    id: "worker-early-check",
+    guard:
+      "runWorkerJob's first generation check, when the worker result lands (processing.ts:1282), alone",
+    file: "processing.ts",
+    edits: [
+      [
+        "        if (result && isCurrentGeneration(job.pagePath, generation)) {",
+        "        if (result) {",
+      ],
+    ],
+    kind: "survives",
+    caughtBy: [],
+    why: "in dev the check after the manifest await (processing.ts:1319) drops every result this one would, before anything is stored, written or reloaded. This one spares a superseded job the manifest build and keeps it from recording its server scripts in the sidecar and ownership registries, which no rule here observes; in a build it is the only check",
+  },
+  {
+    id: "direct-early-check",
+    guard:
+      "pageProcessing's first generation check, right after the compile (processing.ts:1495), alone",
+    file: "processing.ts",
+    edits: [
+      [
+        "          if (isCurrentGeneration(pagePath, generation)) {",
+        "          if (generation > -1) {",
+      ],
+    ],
+    kind: "survives",
+    caughtBy: [],
+    why: "in dev the check after the manifest await (processing.ts:1517) drops every result this one would, before anything is stored, written or reloaded. This one spares a superseded job the manifest build and keeps it from recording its server scripts in the sidecar and ownership registries, which no rule here observes; in a build it is the only check",
   },
   {
     id: "write-recheck",
@@ -151,7 +208,10 @@ export const MUTATIONS: readonly Mutation[] = [
         scenario: "staticSaveComponentEditThenDelete",
         rule: "DistDeletedStaysDeleted",
       },
-      { scenario: "serverRemovedVsComponentRebuild", rule: "DistNoStepBack" },
+      {
+        scenario: "staticSaveComponentEditThenDelete",
+        witness: "stale write dropped",
+      },
     ],
   },
   {
@@ -439,11 +499,69 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "manifest-no-memo",
     guard:
-      "one component manifest promise per component list, so jobs that share a list resume first in, first out (processing.ts:257-298); it orders stores only while manifest-await-between-check-and-store makes a store wait on the manifest, so once that is fixed it orders nothing here",
+      "one component manifest promise per component list, so jobs that share a list resume first in, first out (processing.ts:257-298)",
     file: "processing.ts",
     edits: [["    devComponentManifests.set(componentList, pending);\n", ""]],
+    kind: "survives",
+    caughtBy: [],
+    why: "with the generation checked again after the manifest await (processing.ts:746, 1319, 1517), the order in which two jobs' manifests resolve no longer decides what is stored: a job whose generation is no longer current stores nothing whatever its manifest promise, so two manifest builds of one list change no store, reload or write here. Without the memo every page would also build the manifest again (the cost the memo saves, processing.ts:249-251), which no rule observes",
+  },
+  {
+    id: "batch-manifest-recheck",
+    guard:
+      "processPageBatch.runJob checks its generation again after it awaits the page's component manifest, before the store (processing.ts:746)",
+    file: "processing.ts",
+    edits: [
+      [
+        "          result.distHtml,\n        );\n        // A newer job may have claimed the page while the manifest built.\n        if (!isCurrentGeneration(job.pagePath, generation)) return result;\n",
+        "          result.distHtml,\n        );\n",
+      ],
+    ],
     kind: "guard",
-    caughtBy: [{ scenario: "serverVsComponentRebuild", rule: "NoStepBack" }],
+    caughtBy: [
+      { scenario: "serverRemovedVsComponentRebuild", rule: "NoStepBack" },
+      {
+        scenario: "serverDeleteVsComponentRebuild",
+        rule: "DeletedStaysDeleted",
+      },
+    ],
+  },
+  {
+    id: "worker-manifest-recheck",
+    guard:
+      "runWorkerJob checks its generation again after it awaits the page's component manifest, before the store (processing.ts:1319)",
+    file: "processing.ts",
+    edits: [
+      [
+        "              pageBytes,\n            );\n            // A newer job may have claimed the page while the manifest built.\n            if (!isCurrentGeneration(job.pagePath, generation)) return result;\n",
+        "              pageBytes,\n            );\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "serverRemovedVsFullRebuildWorkers", rule: "NoStepBack" },
+      {
+        scenario: "serverRemovedVsFullRebuildWorkers",
+        rule: "NothingStaleAfterEvent",
+      },
+    ],
+  },
+  {
+    id: "direct-manifest-recheck",
+    guard:
+      "pageProcessing checks its generation again after it awaits the page's component manifest, before the store (processing.ts:1517-1520)",
+    file: "processing.ts",
+    edits: [
+      [
+        "              // A newer job may have claimed the page while the manifest\n              // built.\n              if (!isCurrentGeneration(pagePath, generation)) {\n                resolveAvailable(undefined);\n                return undefined;\n              }\n",
+        "",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "serverAddedVsComponentRebuild", rule: "NoStepBack" },
+      { scenario: "serverSaveVsDelete", rule: "DeletedStaysDeleted" },
+    ],
   },
   {
     id: "canonical-key",
@@ -537,7 +655,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "batch-write-no-generation",
     guard:
-      "a batch write carries the generation the batch claimed, not the current one (processing.ts:758); this matters only when a store was already stale, which happens only through manifest-await-between-check-and-store (no other await sits between the check at 731 and the write's queueing), so once that is fixed this mutation is equivalent and its kind becomes survives",
+      "a batch write carries the generation the batch claimed, not the current one (processing.ts:758)",
     file: "processing.ts",
     edits: [
       [
@@ -545,14 +663,9 @@ export const MUTATIONS: readonly Mutation[] = [
         "          distHtml: result.distHtml,\n          cspHashes: result.cspHashes,\n          generation: pageGenerations.get(pageGenKey(job.pagePath)),\n        });",
       ],
     ],
-    kind: "guard",
-    caughtBy: [
-      { scenario: "serverRemovedVsComponentRebuild", rule: "DistNoStepBack" },
-      {
-        scenario: "serverDeleteVsComponentRebuild",
-        rule: "DistDeletedStaysDeleted",
-      },
-    ],
+    kind: "survives",
+    caughtBy: [],
+    why: "mem.storePage stores before it awaits anything (it has no await), so a job that passes its last generation check, stores and queues its write in one macrotask, and the generation current when the write is queued is always the one it claimed: the mutation is equivalent on these paths. Before manifest-await-between-check-and-store was fixed, a store after `await devManifestForPage` could already be stale, and this guard kept its write out of dist/. It matters again if an await on I/O comes between the last check and the write's queueing (the check at :746)",
   },
   {
     id: "delete-bump-late",
@@ -686,7 +799,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "worker-write-no-generation",
     guard:
-      "a worker pass's write carries the generation it captured, not the current one (processing.ts:1323-1329); like batch-write-no-generation, this matters only while manifest-await-between-check-and-store lets a stale store through (no other await sits between the check at 1282 and the write's queueing), so once that is fixed this mutation is equivalent and its kind becomes survives",
+      "a worker pass's write carries the generation it captured, not the current one (processing.ts:1323-1329)",
     file: "processing.ts",
     edits: [
       [
@@ -694,15 +807,14 @@ export const MUTATIONS: readonly Mutation[] = [
         "              distHtml: pageBytes,\n              cspHashes: result.cspHashes,\n              generation: pageGenerations.get(pageGenKey(job.pagePath)) ?? 0,\n            });",
       ],
     ],
-    kind: "guard",
-    caughtBy: [
-      { scenario: "serverRemovedVsFullRebuildWorkers", rule: "DistNoStepBack" },
-    ],
+    kind: "survives",
+    caughtBy: [],
+    why: "mem.storePage stores before it awaits anything (it has no await), so a job that passes its last generation check, stores and queues its write in one macrotask, and the generation current when the write is queued is always the one it claimed: the mutation is equivalent on these paths. Before manifest-await-between-check-and-store was fixed, a store after `await devManifestForPage` could already be stale, and this guard kept its write out of dist/. It matters again if an await on I/O comes between the last check and the write's queueing (the check at :1319)",
   },
   {
     id: "direct-write-no-generation",
     guard:
-      "a save's write carries the generation claimed at enqueue, not the current one (processing.ts:1518-1524); like batch-write-no-generation, this matters only while manifest-await-between-check-and-store lets a stale store through (no other await sits between the check at 1495 and the write's queueing), so once that is fixed this mutation is equivalent and its kind becomes survives",
+      "a save's write carries the generation claimed at enqueue, not the current one (processing.ts:1518-1524)",
     file: "processing.ts",
     edits: [
       [
@@ -710,11 +822,9 @@ export const MUTATIONS: readonly Mutation[] = [
         "                distHtml,\n                cspHashes,\n                generation: pageGenerations.get(pageGenKey(pagePath)),\n              });",
       ],
     ],
-    kind: "guard",
-    caughtBy: [
-      { scenario: "serverAddedVsComponentRebuild", rule: "DistNoStepBack" },
-      { scenario: "serverSaveVsDelete", rule: "DistDeletedStaysDeleted" },
-    ],
+    kind: "survives",
+    caughtBy: [],
+    why: "mem.storePage stores before it awaits anything (it has no await), so a job that passes its last generation check, stores and queues its write in one macrotask, and the generation current when the write is queued is always the one it claimed: the mutation is equivalent on these paths. Before manifest-await-between-check-and-store was fixed, a store after `await devManifestForPage` could already be stale, and this guard kept its write out of dist/. It matters again if an await on I/O comes between the last check and the write's queueing (the check at :1517)",
   },
   {
     id: "delete-memory-late",
@@ -911,41 +1021,6 @@ export const MUTATIONS: readonly Mutation[] = [
     kind: "weak guard",
     caughtBy: [{ test: "the code this check mirrors or fakes is unchanged" }],
     why: "watch.ts is mirrored, not run (it needs chokidar), so an edit to it reaches the check only through the MIRRORED excerpts; mirror-end-of-boot-removal is the same change applied to the mirror, and shows what the check then catches",
-  },
-  {
-    id: "fix1",
-    guard:
-      'NOT A GUARD: a scratch fix for manifest-await-between-check-and-store (re-check the generation after the manifest await at :731, :1282, :1495); the ledger fails with "fixed?"',
-    file: "processing.ts",
-    edits: [
-      [
-        "      if (!BascikConfig.isBuild) {\n        await mem.storePage({\n          relativePagePath: result.relativePagePath,\n          absolutePagePath: result.absolutePagePath,\n          pageContent: result.distHtml,\n          usedComponentsNames: result.usedComponentsNames,\n          fileDependencies: result.fileDependencies,\n          cspHashes: result.cspHashes,\n          componentManifest: await devManifestForPage(\n            componentList!,\n            result.distHtml,\n          ),\n        });",
-        "      if (!BascikConfig.isBuild) {\n        const componentManifest = await devManifestForPage(componentList!, result.distHtml);\n        if (!isCurrentGeneration(job.pagePath, generation)) return result;\n        await mem.storePage({\n          relativePagePath: result.relativePagePath,\n          absolutePagePath: result.absolutePagePath,\n          pageContent: result.distHtml,\n          usedComponentsNames: result.usedComponentsNames,\n          fileDependencies: result.fileDependencies,\n          cspHashes: result.cspHashes,\n          componentManifest,\n        });",
-      ],
-      [
-        "          } else {\n            await mem.storePage({\n              relativePagePath: result.relativePagePath,\n              absolutePagePath: result.absolutePagePath,\n              pageContent: pageBytes,\n              usedComponentsNames: result.usedComponentsNames,\n              fileDependencies: result.fileDependencies,\n              cspHashes: result.cspHashes,\n              componentManifest: await devManifestForPage(\n                componentList,\n                pageBytes,\n              ),\n            });",
-        "          } else {\n            const componentManifest = await devManifestForPage(componentList, pageBytes);\n            if (!isCurrentGeneration(job.pagePath, generation)) return result;\n            await mem.storePage({\n              relativePagePath: result.relativePagePath,\n              absolutePagePath: result.absolutePagePath,\n              pageContent: pageBytes,\n              usedComponentsNames: result.usedComponentsNames,\n              fileDependencies: result.fileDependencies,\n              cspHashes: result.cspHashes,\n              componentManifest,\n            });",
-      ],
-      [
-        "            if (!BascikConfig.isBuild) {\n              await mem.storePage({\n                relativePagePath,\n                absolutePagePath,\n                pageContent: distHtml,\n                usedComponentsNames,\n                fileDependencies,\n                cspHashes,\n                componentManifest: await devManifestForPage(\n                  componentList,\n                  distHtml,\n                ),\n              });",
-        "            if (!BascikConfig.isBuild) {\n              const componentManifest = await devManifestForPage(componentList, distHtml);\n              if (!isCurrentGeneration(pagePath, generation)) {\n                resolveAvailable(undefined);\n                return undefined;\n              }\n              await mem.storePage({\n                relativePagePath,\n                absolutePagePath,\n                pageContent: distHtml,\n                usedComponentsNames,\n                fileDependencies,\n                cspHashes,\n                componentManifest,\n              });",
-      ],
-    ],
-    kind: "fix",
-    caughtBy: [
-      {
-        scenario: "serverRemovedVsComponentRebuild",
-        fixed: "manifest-await-between-check-and-store",
-      },
-      {
-        scenario: "serverAddedTwoSaves",
-        fixed: "manifest-await-between-check-and-store",
-      },
-      {
-        scenario: "serverRemovedVsFullRebuildWorkers",
-        fixed: "manifest-await-between-check-and-store",
-      },
-    ],
   },
   {
     id: "mirror-end-of-boot-removal",

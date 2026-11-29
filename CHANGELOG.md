@@ -9,6 +9,12 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Fixed
+
+- In dev, a page with a `data-bascik-server` or `data-bascik-stream` script, in a project where a component has a build script, no longer goes back to an older version after you save it. A rebuild that started before your save, or before you deleted the page or edited a component, waited for the component manifest and then stored and reloaded the older page anyway, so the tab showed what you had before, a deleted page came back, or the old component stayed. That rebuild now checks again after the manifest is built, and drops its result when a newer save, delete or component edit came in.
+
 ## [1.1.0] - 2026-11-27
 
 ### Added
