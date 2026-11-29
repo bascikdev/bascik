@@ -189,6 +189,17 @@ describe("unreleasedChanges", () => {
     expect(diff).toContain(":(glob,exclude)**/*.test.*");
   });
 
+  it("diffs the language server's build config, which it and the extension build with", () => {
+    for (const tag of ["lsp-v1.0.0", "ext-v1.0.0"]) {
+      const { calls, run, manifestOf } = fixture({ remoteTags: [tag] });
+      unreleasedChanges({ run, manifestOf });
+      const diff = calls.find(
+        ([command, , ref]) => command === "diff" && ref === `refs/tags/${tag}`,
+      )!;
+      expect(diff, tag).toContain("lsp/tsconfig.json");
+    }
+  });
+
   it("fetches one commit of a missing tag into a shallow checkout", () => {
     const { calls, run, manifestOf } = fixture({
       remoteTags: ["lsp-v1.0.0"],

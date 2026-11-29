@@ -4,12 +4,13 @@ import {
   SKILLS_QUESTION,
   answeredNo,
   createPrompter,
-  installSkills,
   skillsLaterLines,
+  skillsRef,
   skillsReportLines,
 } from "./agent-setup.js";
 import { USAGE, parseCliOptions, type CliOptions } from "./cli.js";
 import { runNpm } from "./npm.js";
+import { setUpSkills } from "./skills.js";
 import {
   ScaffoldTargetError,
   scaffold,
@@ -103,22 +104,19 @@ rl.close();
 
 const projectDir = join(process.cwd(), projectName);
 
-// The skills come from the default branch, which holds the newest release: the
-// project's ranges admit any 1.x, so no one release tag names what npm installs.
+if (shouldInstallSkills) console.log("\nInstalling the Bascik agent skills…");
+const skills = await setUpSkills(projectDir, shouldInstallSkills);
+if (skills.result)
+  for (const line of skillsReportLines(skills.result)) console.log(line);
+
 /** Printed when the skills were declined, as bascik init does, so the command is not lost. */
 const skillsLater = shouldInstallSkills
   ? []
   : [
       `To install the Bascik agent skills later, run this in ${projectName}:`,
-      ...skillsLaterLines(undefined),
+      ...skillsLaterLines(skillsRef(skills.version)),
       "",
     ];
-
-if (shouldInstallSkills) {
-  console.log("\nInstalling the Bascik agent skills…");
-  const result = installSkills(projectDir);
-  for (const line of skillsReportLines(result)) console.log(line);
-}
 
 let installed = false;
 if (shouldInstall) {
