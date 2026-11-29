@@ -18,7 +18,6 @@ it is not `@bascik/bascik`.
 ### Changed
 
 - `@bascik/language-server` 1.1.2 and the VS Code extension 1.0.3 carry the lint and slot fixes below to the editor.
-- `create-bascik` 1.1.4: new projects depend on `@bascik/bascik` `^1.1.1` and `@bascik/language-server` `^1.1.2`, so they start with the fixes below.
 
 ### Fixed
 
