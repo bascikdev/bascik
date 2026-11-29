@@ -49,12 +49,9 @@ import {
   agentsMd,
   skillsCommand,
   skillsLaterLines,
-  skillsRef,
 } from "./agent-setup.ts";
-import { BASCIK_VERSION } from "./scaffold.ts";
-
-/** The command to run later, pinned to the version create-bascik scaffolds. */
-const LATER = skillsLaterLines(skillsRef(BASCIK_VERSION));
+/** The command to run later: from the default branch, with no release tag. */
+const LATER = skillsLaterLines(undefined);
 
 const CREATE_DIR = resolve(import.meta.dirname, "..");
 const REPO_ROOT = resolve(CREATE_DIR, "..");
@@ -144,7 +141,8 @@ describe("npm create bascik and the agent skills", { timeout: 60_000 }, () => {
     expect(output).toContain(
       `To install the Bascik agent skills later, run this in my-site:\n${LATER.join("\n")}\n`,
     );
-    expect(LATER[0]).toContain(`#v${BASCIK_VERSION}`);
+    expect(LATER[0]).toContain("bascikdev/bascik ");
+    expect(LATER.join("\n")).not.toContain("#v");
   });
 
   it("the built CLI does not generate optional Webhint config", async () => {
@@ -357,7 +355,7 @@ describe("npm create bascik and the agent skills", { timeout: 60_000 }, () => {
     expect(output).toMatch(
       /Could not install the Bascik agent skills \(.+\)\./,
     );
-    expect(output).toContain(`  ${skillsCommand(skillsRef(BASCIK_VERSION))}\n`);
+    expect(output).toContain(`  ${skillsCommand(undefined)}\n`);
     expect(existsSync(join(parent, "my-site", "src/pages/index.html"))).toBe(
       true,
     );

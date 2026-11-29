@@ -18,6 +18,7 @@ it is not `@bascik/bascik`.
 ### Changed
 
 - `@bascik/language-server` 1.1.2 and the VS Code extension 1.0.3 carry the lint and slot fixes below to the editor.
+- `create-bascik` 1.1.4: new projects depend on `@bascik/bascik` and `@bascik/language-server` with `^1.0.0`, the oldest release the templates need, instead of the newest release when create-bascik was published. npm installs the newest 1.x either way, so a Bascik release no longer needs a create-bascik release. The agent skills come from the default branch, which holds the newest release, instead of the tag of the version create-bascik named. See [Agent Skills](https://bascik.dev/agent-skills).
 
 ### Fixed
 

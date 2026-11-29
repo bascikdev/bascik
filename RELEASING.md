@@ -17,14 +17,14 @@ Every release goes through one pull request and then `yarn release`:
 2. **Versions and ranges.** Each package that changed should already have a new
    `version` from the pull request that changed it; `yarn check:versions` lists any
    package whose released version no longer matches what it ships. Packages that did
-   not change keep their version and are not released. Then the ranges:
-   `BASCIK_VERSION` and the dependency ranges in `create/src/scaffold.ts`, and
-   `examples/starter-site/package.json`, name the newest versions, so new projects
-   start on them. Other first-party ranges (`pkg/package.json` peer
-   `@bascik/language-server`, both adapters' peer and dev `@bascik/bascik`) state the
-   oldest version the dependent needs: a caret range such as `^1.0.0` already admits a
-   new minor or patch, so leave it alone unless the dependent now needs the newer
-   version, which makes the dependent a changed package too. Only a new major needs
+   not change keep their version and are not released. Then the ranges: every
+   first-party range (`pkg/package.json` peer `@bascik/language-server`, both
+   adapters' peer and dev `@bascik/bascik`, `BASCIK_RANGE` in
+   `create/src/scaffold.ts`, `examples/starter-site/package.json`) states the oldest
+   version the dependent needs, since npm installs the newest one it admits. A caret
+   range such as `^1.0.0` already admits a new minor or patch, so leave it alone
+   unless the dependent now needs the newer version, which makes the dependent a
+   changed package too. Only a new major needs
    every range raised. `pkg/e2e/scripts/release-manifests.test.ts` fails when a range
    excludes a version.
    Extension versions are plain `x.y.z`: an even minor publishes to the stable

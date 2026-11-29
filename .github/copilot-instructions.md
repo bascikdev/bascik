@@ -28,7 +28,7 @@ A published package (`@bascik/bascik`, `@bascik/language-server`, `create-bascik
 
 - Do not raise a dependent's range just because the package it depends on released. Raise it only when the dependent starts relying on something the newer version added or fixed; that changes what the dependent ships, so it gets a new version and a changelog bullet in the same pull request.
 - A new major falls outside `^1`, so it needs a range change and a release of each dependent.
-- The exception is what new projects start from: `BASCIK_VERSION` and the ranges in `create/src/scaffold.ts`, and `examples/starter-site/package.json`, name the newest versions so a new project starts on them. Updating those is a `create-bascik` change.
+- This holds for what new projects start from too: `BASCIK_RANGE` in `create/src/scaffold.ts` and `examples/starter-site/package.json` name the oldest release the templates need (`^1.0.0`). npm installs the newest release a range admits, so a new project starts on the newest 1.x without them naming it, and a Bascik release needs no `create-bascik` release. `create-bascik` installs the agent skills from the default branch, which holds the newest release, for the same reason.
 
 Tests check that each range admits the current workspace version (`pkg/e2e/scripts/release-manifests.test.ts`, `create/src/scaffold.test.ts`), never that it equals it. `RELEASING.md`, "Versions and ranges", is the release-time checklist.
 
