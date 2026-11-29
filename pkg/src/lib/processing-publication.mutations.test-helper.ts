@@ -1,0 +1,1194 @@
+/**
+ * The guards the dev publication check relies on, each as a mutation that
+ * removes or weakens it, so anyone can re-run "a check never seen fail
+ * proves nothing" (processing-publication.interleavings.test.ts). Test-only.
+ *
+ * Run every mutation (about 6 minutes; nothing under pkg/src is touched):
+ *   node pkg/src/lib/processing-publication.mutations.test-helper.ts [id ...]
+ * MUTATIONS_RECORD=1 prints what each mutation is caught by instead of
+ * judging it, to write `caughtBy` from.
+ *
+ * For each mutation the runner writes a mutated copy of the file to the OS
+ * temp folder (its relative imports made absolute, so it shares every other
+ * module and mock with the suite), runs the publication check with
+ * INTERLEAVINGS_MUTANT=<id> (the suite's vi.mock then loads the copy; a
+ * mutated watch.ts is read by the suite's mirror check), and reads why each
+ * test failed: the explorer's problem lines (an unexplained break of a rule,
+ * a witness never reached, a finding fixed or recounted, too few
+ * schedules), or a failing test outside the scenarios. Every catch a
+ * mutation lists in `caughtBy` must be seen, and its `kind` must hold (see
+ * `MutationKind`). It first runs the suite unmutated, and every mutated run
+ * must load its mutant (the "INTERLEAVINGS_MUTANT" test). It exits 1 on any
+ * mismatch.
+ */
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** One reason the suite fails under a mutation. */
+export type Catch =
+  /** A break of this rule in this scenario that no known finding explains: a guard's own catch. */
+  | { readonly scenario: string; readonly rule: string }
+  /** This witness (a good outcome) is never reached in the scenario. */
+  | { readonly scenario: string; readonly witness: string }
+  /** The ledger's finding no longer breaks one of its rules there ("fixed?"). */
+  | { readonly scenario: string; readonly fixed: string }
+  /** The finding's pinned counts change there. */
+  | { readonly scenario: string; readonly recount: string }
+  /** Fewer schedules run than the scenario's minimum. */
+  | { readonly scenario: string; readonly minSchedules: true }
+  /** A declared gate kind is never released there. */
+  | { readonly scenario: string; readonly gate: string }
+  /** A test outside the scenarios fails (a replay, the mirror check), by a part of its title. */
+  | { readonly test: string };
+
+/**
+ * - "guard": removing it breaks a rule that no finding explains, in at least
+ *   one scenario (`caughtBy` lists at least one `rule` catch).
+ * - "weak guard": no rule breaks; the suite still fails through the catches
+ *   listed, and `why` says why no rule can.
+ * - "fix": a scratch fix of a known finding: the ledger says "fixed?" (or
+ *   recounts), and no unexplained violation appears anywhere.
+ * - "not a guard": it changes only known findings (the ledger counts), and
+ *   no unexplained violation appears anywhere; `why` says what it does.
+ * - "survives": no test fails, and `why` says why none can.
+ */
+export type MutationKind =
+  "guard" | "weak guard" | "fix" | "not a guard" | "survives";
+
+export interface Mutation {
+  readonly id: string;
+  /** The guard the mutation removes, in plain words. */
+  readonly guard: string;
+  /** A file in pkg/src/lib, or "mirror" for the watcher mirror in the test file. */
+  readonly file: "processing.ts" | "coalesced-run.ts" | "watch.ts" | "mirror";
+  /** Exact text, each found exactly once, and its replacement. */
+  readonly edits: readonly (readonly [find: string, replace: string])[];
+  readonly kind: MutationKind;
+  /** Every one of these must be seen. */
+  readonly caughtBy: readonly Catch[];
+  /** For a weak guard, a non-guard or a survivor: why, citing code. */
+  readonly why?: string;
+}
+
+export const MUTATIONS: readonly Mutation[] = [
+  {
+    id: "batch-check",
+    guard:
+      "processPageBatch.runJob stores only while its claimed generation is current (processing.ts:731)",
+    file: "processing.ts",
+    edits: [
+      [
+        "    if (result && isCurrentGeneration(job.pagePath, generation)) {\n      if (result.serverScripts) {\n        serverSidecarRegistry.recordScripts(result.serverScripts);\n        startManifestForServerPage(result.serverScripts, componentList!);",
+        "    if (result) {\n      if (result.serverScripts) {\n        serverSidecarRegistry.recordScripts(result.serverScripts);\n        startManifestForServerPage(result.serverScripts, componentList!);",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsComponentRebuild", rule: "NothingStaleAfterEvent" },
+      {
+        scenario: "serverRemovedVsComponentRebuildPlain",
+        rule: "NothingStaleAfterEvent",
+      },
+    ],
+  },
+  {
+    id: "worker-check",
+    guard:
+      "runWorkerJob stores a worker result only while its captured generation is current (processing.ts:1282)",
+    file: "processing.ts",
+    edits: [
+      [
+        "        if (result && isCurrentGeneration(job.pagePath, generation)) {",
+        "        if (result) {",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      {
+        scenario: "staticVsFullRebuildWorkers",
+        rule: "NothingStaleAfterEvent",
+      },
+      {
+        scenario: "staticTwoSavesVsFullRebuildWorkers",
+        rule: "NothingStaleAfterEvent",
+      },
+    ],
+  },
+  {
+    id: "direct-check",
+    guard:
+      "pageProcessing stores only while its enqueue-time generation is current (processing.ts:1495)",
+    file: "processing.ts",
+    edits: [
+      [
+        "          if (isCurrentGeneration(pagePath, generation)) {",
+        "          if (generation > -1) {",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticSaveVsDelete", rule: "DeletedStaysDeleted" },
+      { scenario: "staticVsComponentRebuild", rule: "NothingStaleAfterEvent" },
+    ],
+  },
+  {
+    id: "write-recheck",
+    guard:
+      "a queued dev write is dropped when its generation is no longer current (processing.ts:572-577)",
+    file: "processing.ts",
+    edits: [
+      [
+        "      if (\n        result.generation === undefined ||\n        !isCurrentGeneration(pagePath, result.generation)\n      ) {\n        return;\n      }\n",
+        "",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      {
+        scenario: "staticSaveComponentEditThenDelete",
+        rule: "DistDeletedStaysDeleted",
+      },
+      { scenario: "serverRemovedVsComponentRebuild", rule: "DistNoStepBack" },
+    ],
+  },
+  {
+    id: "delete-bump",
+    guard:
+      "removePage bumps the generation, so in-flight jobs cannot store the deleted page (processing.ts:1570)",
+    file: "processing.ts",
+    edits: [["  bumpPageGeneration(absolutePagePath);\n", ""]],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticSaveVsDelete", rule: "DeletedStaysDeleted" },
+      {
+        scenario: "serverDeleteVsComponentRebuildPlain",
+        rule: "DeletedStaysDeleted",
+      },
+    ],
+  },
+  {
+    id: "delete-memory",
+    guard: "removePage removes the page from memory (processing.ts:1573-1575)",
+    file: "processing.ts",
+    edits: [["    mem.removePage(absolutePagePath);\n", ""]],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticSaveVsDelete", rule: "SettlesFresh" },
+      { scenario: "staticDeleteAddRecreate", rule: "SettlesFresh" },
+    ],
+  },
+  {
+    id: "claim-after-read",
+    guard:
+      "processPageBatch claims every page before reading it; this moves the claim after transpilePage (processing.ts:657-672)",
+    file: "processing.ts",
+    edits: [
+      [
+        '  for (const input of pageInputs) {\n    if (typeof input === "string") {\n      claimPage(input);\n    } else {\n      claimPage(input.pagePath);\n    }\n  }\n',
+        "",
+      ],
+      [
+        "    const generation = pagesClaimed.get(job.pagePath)!;\n    const result = await transpilePage(\n",
+        "    const result = await transpilePage(\n",
+      ],
+      [
+        "      { onceResolvedHtml: job.onceResolvedHtml },\n    );\n",
+        "      { onceResolvedHtml: job.onceResolvedHtml },\n    );\n    const generation = claimPage(job.pagePath);\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsComponentRebuild", rule: "NoStepBack" },
+      { scenario: "staticVsComponentRebuild", rule: "NothingStaleAfterEvent" },
+    ],
+  },
+  {
+    id: "claim-at-dispatch",
+    guard:
+      "processPageBatch claims every page at entry; this claims in runJob at dispatch, the design the comment at processing.ts:651-656 rejects",
+    file: "processing.ts",
+    edits: [
+      [
+        '  for (const input of pageInputs) {\n    if (typeof input === "string") {\n      claimPage(input);\n    } else {\n      claimPage(input.pagePath);\n    }\n  }\n',
+        "",
+      ],
+      [
+        "    const generation = pagesClaimed.get(job.pagePath)!;\n    const result = await transpilePage(\n",
+        "    const generation = claimPage(job.pagePath);\n    const result = await transpilePage(\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "templateVsComponentRebuild", rule: "NoStepBack" },
+      { scenario: "staticTwoComponentEdits", rule: "NoStepBack" },
+    ],
+  },
+  {
+    id: "claim-dropped",
+    guard:
+      "processPageBatch claims a generation at all (processing.ts:657-672)",
+    file: "processing.ts",
+    edits: [
+      [
+        '  for (const input of pageInputs) {\n    if (typeof input === "string") {\n      claimPage(input);\n    } else {\n      claimPage(input.pagePath);\n    }\n  }\n',
+        "",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsComponentRebuild", rule: "SettlesFresh" },
+      {
+        scenario: "serverRemovedVsComponentRebuildPlain",
+        rule: "SettlesFresh",
+      },
+    ],
+  },
+  {
+    id: "claim-after-prereqs",
+    guard:
+      "processPageBatch claims before it loads the component list and styles (processing.ts:657-672 before 674-676, 0f6871e5)",
+    file: "processing.ts",
+    edits: [
+      [
+        '  for (const input of pageInputs) {\n    if (typeof input === "string") {\n      claimPage(input);\n    } else {\n      claimPage(input.pagePath);\n    }\n  }\n\n  if (!componentList) componentList = await loadComponentList();\n  if (globalStylesHtml === undefined)\n    globalStylesHtml = await resolveInlineStylesHtml();\n',
+        '  if (!componentList) componentList = await loadComponentList();\n  if (globalStylesHtml === undefined)\n    globalStylesHtml = await resolveInlineStylesHtml();\n  for (const input of pageInputs) {\n    if (typeof input === "string") {\n      claimPage(input);\n    } else {\n      claimPage(input.pagePath);\n    }\n  }\n',
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticTwoComponentEdits", rule: "NoStepBack" },
+      { scenario: "staticVsComponentRebuild", rule: "NothingStaleAfterEvent" },
+    ],
+  },
+  {
+    id: "direct-claim-at-dispatch",
+    guard:
+      "pageProcessing claims when the save is enqueued, not when its job starts (processing.ts:1463-1467, e433165d)",
+    file: "processing.ts",
+    edits: [
+      [
+        "  const generation = nextPageGeneration(pagePath);\n  const current = pageProcessingQueues.get(pagePath) ?? Promise.resolve();",
+        "  let generation = 0;\n  const current = pageProcessingQueues.get(pagePath) ?? Promise.resolve();",
+      ],
+      [
+        "    .then(async () => {\n      try {\n        if (!isDynamicPagePath(pagePath)) {",
+        "    .then(async () => {\n      generation = nextPageGeneration(pagePath);\n      try {\n        if (!isDynamicPagePath(pagePath)) {",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      {
+        scenario: "staticTwoSavesVsComponentRebuild",
+        rule: "NothingStaleAfterEvent",
+      },
+      { scenario: "staticTwoSaves", rule: "NothingStaleAfterEvent" },
+    ],
+  },
+  {
+    id: "worker-claims",
+    guard:
+      'NOT A GUARD ALONE: the worker pass captures the generation without claiming (processing.ts:1254-1267). Claiming instead fixes worker-pass-shares-an-older-generation (the ledger fails with "fixed?"), but in componentEditVsFullRebuildWorkers it turns step-backs of component-list-loaded-before-claim into lasting ones (SettlesFresh in 98 schedules instead of 92)',
+    file: "processing.ts",
+    edits: [
+      [
+        "          pageGenerations.get(pageGenKey(job.pagePath)) ?? 0,\n",
+        "          nextPageGeneration(job.pagePath),\n",
+      ],
+    ],
+    kind: "fix",
+    caughtBy: [
+      {
+        scenario: "staticVsFullRebuildWorkers",
+        fixed: "worker-pass-shares-an-older-generation",
+      },
+      {
+        scenario: "componentEditVsFullRebuildWorkers",
+        recount: "component-list-loaded-before-claim",
+      },
+    ],
+  },
+  {
+    id: "worker-capture-after-result",
+    guard:
+      "the worker pass captures its generation before dispatching the job, not when the result lands (processing.ts:1259-1267 before 1278)",
+    file: "processing.ts",
+    edits: [
+      [
+        "        const generation = pagesClaimed.get(job.pagePath)!;\n        const result = await pool.run(job);\n",
+        "        const result = await pool.run(job);\n        const generation = pageGenerations.get(pageGenKey(job.pagePath)) ?? 0;\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      {
+        scenario: "staticVsFullRebuildWorkers",
+        rule: "NothingStaleAfterEvent",
+      },
+      {
+        scenario: "staticTwoSavesVsFullRebuildWorkers",
+        rule: "NothingStaleAfterEvent",
+      },
+    ],
+  },
+  {
+    id: "direct-no-chain",
+    guard:
+      "pageProcessing waits for the page's earlier job or write (processing.ts:1468)",
+    file: "processing.ts",
+    edits: [
+      [
+        "  const generation = nextPageGeneration(pagePath);\n  const current = pageProcessingQueues.get(pagePath) ?? Promise.resolve();",
+        "  const generation = nextPageGeneration(pagePath);\n  const current = Promise.resolve();",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsComponentRebuild", rule: "DistNoStepBack" },
+      {
+        scenario: "serverRemovedVsComponentRebuildPlain",
+        rule: "DistNoStepBack",
+      },
+    ],
+  },
+  {
+    id: "direct-no-register",
+    guard:
+      "pageProcessing registers its job on the page queue (processing.ts:1559), so the next save's job waits for it (1468). Without it two saves of a route template run at once, and the first, whose batch claims again after its routes script (1539 -> 657-672), can store its version after the second's (templateTwoSaves). For a static page it only changes known findings: every store is still ordered by the enqueue-time claims and every write registers itself (589)",
+    file: "processing.ts",
+    edits: [["  pageProcessingQueues.set(pagePath, next);\n", ""]],
+    kind: "guard",
+    caughtBy: [{ scenario: "templateTwoSaves", rule: "NoStepBack" }],
+  },
+  {
+    id: "write-no-chain",
+    guard:
+      "a dev write waits for the page's earlier job or write (processing.ts:565)",
+    file: "processing.ts",
+    edits: [
+      [
+        "  const current = pageProcessingQueues.get(pagePath) ?? Promise.resolve();\n  const queued = current",
+        "  const current = Promise.resolve();\n  const queued = current",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsComponentRebuild", rule: "DistNoStepBack" },
+      {
+        scenario: "serverRemovedVsComponentRebuildPlain",
+        rule: "DistNoStepBack",
+      },
+    ],
+  },
+  {
+    id: "write-no-register",
+    guard: "a dev write registers on the page queue (processing.ts:589)",
+    file: "processing.ts",
+    edits: [["  pageProcessingQueues.set(pagePath, queued);\n", ""]],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsComponentRebuild", rule: "DistNoStepBack" },
+      {
+        scenario: "serverRemovedVsComponentRebuildPlain",
+        rule: "DistNoStepBack",
+      },
+    ],
+  },
+  {
+    id: "direct-cleanup-unconditional",
+    guard:
+      "pageProcessing removes its queue entry only if no newer item replaced it (processing.ts:1555)",
+    file: "processing.ts",
+    edits: [
+      [
+        "      if (pageProcessingQueues.get(pagePath) === next) {",
+        "      if (pageProcessingQueues.has(pagePath)) {",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsComponentRebuild", rule: "DistNoStepBack" },
+      {
+        scenario: "serverRemovedVsComponentRebuildPlain",
+        rule: "DistNoStepBack",
+      },
+    ],
+  },
+  {
+    id: "write-cleanup-unconditional",
+    guard:
+      "a dev write removes its queue entry only if no newer item replaced it (processing.ts:585)",
+    file: "processing.ts",
+    edits: [
+      [
+        "      if (pageProcessingQueues.get(pagePath) === queued) {",
+        "      if (pageProcessingQueues.has(pagePath)) {",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticTwoSavesVsComponentRebuild", rule: "DistNoStepBack" },
+      {
+        scenario: "staticTwoSavesVsFullRebuildWorkers",
+        rule: "DistNoStepBack",
+      },
+    ],
+  },
+  {
+    id: "manifest-no-memo",
+    guard:
+      "one component manifest promise per component list, so jobs that share a list resume first in, first out (processing.ts:257-298); it orders stores only while manifest-await-between-check-and-store makes a store wait on the manifest, so once that is fixed it orders nothing here",
+    file: "processing.ts",
+    edits: [["    devComponentManifests.set(componentList, pending);\n", ""]],
+    kind: "guard",
+    caughtBy: [{ scenario: "serverVsComponentRebuild", rule: "NoStepBack" }],
+  },
+  {
+    id: "canonical-key",
+    guard:
+      "pageGenKey makes relative and absolute aliases of a page share one generation (processing.ts:540-541)",
+    file: "processing.ts",
+    edits: [
+      [
+        "  resolve(process.cwd(), absolutePagePath);\n",
+        "  absolutePagePath;\n",
+      ],
+    ],
+    kind: "survives",
+    caughtBy: [],
+    why: 'every path into processing.ts here is relative ("src/pages/..."): chokidar watches the relative directory.pages (watch.ts:433-438) and listPages joins it (file-system.ts:553), so both forms never meet; processing-build.test.ts covers aliases',
+  },
+  {
+    id: "component-edit-no-invalidate",
+    guard:
+      "a component edit clears the component list cache (processing.ts:904)",
+    file: "processing.ts",
+    edits: [
+      [
+        "export const selectivelyProcessPages = async (path: string): Promise<void> => {\n  invalidateComponentListCache();\n",
+        "export const selectivelyProcessPages = async (path: string): Promise<void> => {\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsComponentRebuild", rule: "NothingStaleAfterEvent" },
+      {
+        scenario: "serverRemovedVsComponentRebuildPlain",
+        rule: "NothingStaleAfterEvent",
+      },
+    ],
+  },
+  {
+    id: "full-rebuild-no-invalidate",
+    guard:
+      "a full rebuild clears the component list cache, so an added component reaches the pages (processing.ts:1130)",
+    file: "processing.ts",
+    edits: [
+      [
+        "  resetModuleCheckerForBuild();\n  invalidateComponentListCache();\n  const workers =",
+        "  resetModuleCheckerForBuild();\n  const workers =",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticDeleteAddRecreate", rule: "SettlesFresh" },
+      { scenario: "staticVsFullRebuildSerial", rule: "SettlesFresh" },
+    ],
+  },
+  {
+    id: "delete-ignores-template-routes",
+    guard:
+      "removePage deletes a template's recorded routes from dist/ (processing.ts:1577-1582)",
+    file: "processing.ts",
+    edits: [
+      [
+        "  const tracked = templateToGeneratedRelativePaths.get(absolutePagePath);\n",
+        "  const tracked = undefined as Set<string> | undefined;\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "templateSaveVsDelete", rule: "SettlesFresh" },
+      { scenario: "templateVsBootDeleteSerial", rule: "SettlesFresh" },
+    ],
+  },
+  {
+    id: "direct-publish-outside-check",
+    guard:
+      "pageProcessing sends its reload only when its generation is current (processing.ts:1525 inside 1495)",
+    file: "processing.ts",
+    edits: [
+      [
+        "            publishTranspiled({ relativePagePath });\n            resolveAvailable(relativePagePath);\n            return relativePagePath;\n          }\n          // Superseded by a newer generation: do not publish stale state.\n",
+        "            resolveAvailable(relativePagePath);\n            return relativePagePath;\n          }\n          publishTranspiled({ relativePagePath: result.relativePagePath });\n          // Superseded by a newer generation: do not publish stale state.\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsComponentRebuild", rule: "NothingStaleAfterEvent" },
+      {
+        scenario: "serverRemovedVsComponentRebuildPlain",
+        rule: "NothingStaleAfterEvent",
+      },
+    ],
+  },
+  {
+    id: "batch-write-no-generation",
+    guard:
+      "a batch write carries the generation the batch claimed, not the current one (processing.ts:758); this matters only when a store was already stale, which happens only through manifest-await-between-check-and-store (no other await sits between the check at 731 and the write's queueing), so once that is fixed this mutation is equivalent and its kind becomes survives",
+    file: "processing.ts",
+    edits: [
+      [
+        "          distHtml: result.distHtml,\n          cspHashes: result.cspHashes,\n          generation,\n        });",
+        "          distHtml: result.distHtml,\n          cspHashes: result.cspHashes,\n          generation: pageGenerations.get(pageGenKey(job.pagePath)),\n        });",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "serverRemovedVsComponentRebuild", rule: "DistNoStepBack" },
+      {
+        scenario: "serverDeleteVsComponentRebuild",
+        rule: "DistDeletedStaysDeleted",
+      },
+    ],
+  },
+  {
+    id: "delete-bump-late",
+    guard:
+      "removePage bumps the generation before it removes anything (processing.ts:1570 before 1573-1585)",
+    file: "processing.ts",
+    edits: [
+      ["  bumpPageGeneration(absolutePagePath);\n", ""],
+      [
+        "  } else {\n    await deleteDistFile(relativePagePath);\n  }\n};",
+        "  } else {\n    await deleteDistFile(relativePagePath);\n  }\n  bumpPageGeneration(absolutePagePath);\n};",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticSaveVsDelete", rule: "DeletedStaysDeleted" },
+      {
+        scenario: "serverDeleteVsComponentRebuildPlain",
+        rule: "DeletedStaysDeleted",
+      },
+    ],
+  },
+  {
+    id: "direct-publish-always",
+    guard:
+      "a superseded pageProcessing job sends no reload (processing.ts:1529-1531)",
+    file: "processing.ts",
+    edits: [
+      [
+        "          // Superseded by a newer generation: do not publish stale state.\n          resolveAvailable(undefined);",
+        "          // Superseded by a newer generation: do not publish stale state.\n          publishTranspiled({ relativePagePath: result.relativePagePath });\n          resolveAvailable(undefined);",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsComponentRebuild", rule: "NothingStaleAfterEvent" },
+      {
+        scenario: "serverRemovedVsComponentRebuildPlain",
+        rule: "NothingStaleAfterEvent",
+      },
+    ],
+  },
+  {
+    id: "batch-no-publish",
+    guard:
+      "processPageBatch.runJob sends a reload for what it stored (processing.ts:761)",
+    file: "processing.ts",
+    edits: [
+      [
+        "      publishTranspiled({ relativePagePath: result.relativePagePath });\n    }\n    return result;\n  };\n\n  const runJobs",
+        "    }\n    return result;\n  };\n\n  const runJobs",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsComponentRebuild", rule: "LastReloadIsCurrent" },
+      {
+        scenario: "serverRemovedVsComponentRebuildPlain",
+        rule: "LastReloadIsCurrent",
+      },
+    ],
+  },
+  {
+    id: "direct-no-publish",
+    guard:
+      "pageProcessing sends a reload for what it stored (processing.ts:1525)",
+    file: "processing.ts",
+    edits: [
+      [
+        "            publishTranspiled({ relativePagePath });\n            resolveAvailable(relativePagePath);",
+        "            resolveAvailable(relativePagePath);",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsComponentRebuild", rule: "LastReloadIsCurrent" },
+      {
+        scenario: "serverRemovedVsComponentRebuildPlain",
+        rule: "LastReloadIsCurrent",
+      },
+    ],
+  },
+  {
+    id: "coalesce-no-trailing",
+    guard:
+      "a full rebuild requested while one runs gets a trailing run (coalesced-run.ts:37-41)",
+    file: "coalesced-run.ts",
+    edits: [
+      [
+        "    trailing ??= running.then(() => {\n      trailing = null;\n      return start();\n    });\n    return trailing;",
+        "    return running;",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticSaveVsDelete", rule: "SettlesFresh" },
+      { scenario: "templateSaveVsDelete", rule: "SettlesFresh" },
+    ],
+  },
+  {
+    id: "delete-no-rm",
+    guard: "removePage deletes a static page's dist/ file (processing.ts:1584)",
+    file: "processing.ts",
+    edits: [
+      [
+        "  } else {\n    await deleteDistFile(relativePagePath);\n  }\n};",
+        "  } else {\n  }\n};",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticSaveVsDelete", rule: "SettlesFresh" },
+      { scenario: "staticDeleteAddRecreate", rule: "SettlesFresh" },
+    ],
+  },
+  {
+    id: "component-pages-not-selected",
+    guard:
+      "a component edit rebuilds the pages that use the component (processing.ts:914)",
+    file: "processing.ts",
+    edits: [["    ...mem.pagesThisComponentIsUsedOn(componentName),\n", ""]],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsComponentRebuild", rule: "SettlesFresh" },
+      {
+        scenario: "serverRemovedVsComponentRebuildPlain",
+        rule: "SettlesFresh",
+      },
+    ],
+  },
+  {
+    id: "worker-write-no-generation",
+    guard:
+      "a worker pass's write carries the generation it captured, not the current one (processing.ts:1323-1329); like batch-write-no-generation, this matters only while manifest-await-between-check-and-store lets a stale store through (no other await sits between the check at 1282 and the write's queueing), so once that is fixed this mutation is equivalent and its kind becomes survives",
+    file: "processing.ts",
+    edits: [
+      [
+        "              distHtml: pageBytes,\n              cspHashes: result.cspHashes,\n              generation,\n            });",
+        "              distHtml: pageBytes,\n              cspHashes: result.cspHashes,\n              generation: pageGenerations.get(pageGenKey(job.pagePath)) ?? 0,\n            });",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "serverRemovedVsFullRebuildWorkers", rule: "DistNoStepBack" },
+    ],
+  },
+  {
+    id: "direct-write-no-generation",
+    guard:
+      "a save's write carries the generation claimed at enqueue, not the current one (processing.ts:1518-1524); like batch-write-no-generation, this matters only while manifest-await-between-check-and-store lets a stale store through (no other await sits between the check at 1495 and the write's queueing), so once that is fixed this mutation is equivalent and its kind becomes survives",
+    file: "processing.ts",
+    edits: [
+      [
+        "                distHtml,\n                cspHashes,\n                generation,\n              });",
+        "                distHtml,\n                cspHashes,\n                generation: pageGenerations.get(pageGenKey(pagePath)),\n              });",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "serverAddedVsComponentRebuild", rule: "DistNoStepBack" },
+      { scenario: "serverSaveVsDelete", rule: "DistDeletedStaysDeleted" },
+    ],
+  },
+  {
+    id: "delete-memory-late",
+    guard:
+      "removePage clears memory before it awaits the dist/ removal (processing.ts:1573-1575 before 1577-1585)",
+    file: "processing.ts",
+    edits: [
+      [
+        "  // Memory\n  if (!BascikConfig.isBuild) {\n    mem.removePage(absolutePagePath);\n  }\n",
+        "",
+      ],
+      [
+        "  } else {\n    await deleteDistFile(relativePagePath);\n  }\n};",
+        "  } else {\n    await deleteDistFile(relativePagePath);\n  }\n  if (!BascikConfig.isBuild) {\n    mem.removePage(absolutePagePath);\n  }\n};",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticBootDeleteSerial", rule: "DeletedStaysDeleted" },
+      { scenario: "templateVsBootDeleteSerial", rule: "DeletedStaysDeleted" },
+    ],
+  },
+  {
+    id: "expansion-no-route-record",
+    guard:
+      "expanding a route template records its routes, which removePage deletes (processing.ts:421)",
+    file: "processing.ts",
+    edits: [
+      [
+        "  templateToGeneratedRelativePaths.set(pagePath, currentGenerated);\n",
+        "",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "templateSaveVsDelete", rule: "SettlesFresh" },
+      { scenario: "templateVsBootDeleteSerial", rule: "SettlesFresh" },
+    ],
+  },
+  {
+    id: "delete-keeps-template-routes",
+    guard:
+      "removePage forgets a deleted template's routes (processing.ts:1582)",
+    file: "processing.ts",
+    edits: [
+      ["    templateToGeneratedRelativePaths.delete(absolutePagePath);\n", ""],
+    ],
+    kind: "not a guard",
+    caughtBy: [
+      {
+        scenario: "templateVsBootDeleteSerial",
+        recount: "dist-write-lands-after-delete",
+      },
+      {
+        scenario: "templateVsBootDeleteWorkers",
+        recount: "dist-write-lands-after-delete",
+      },
+    ],
+    why: "templateToGeneratedRelativePaths is read only by removePage (processing.ts:1577) and route pruning (414-419). Keeping a deleted template's entry lets the end-of-boot removePage (watch.ts:374) delete dist/post.html instead of dist/[slug].html, which removes a boot write that dist-write-lands-after-delete would otherwise leave (the ledger counts change); with one route that never changes, pruning finds nothing to remove either way",
+  },
+  {
+    id: "direct-claim-after-read",
+    guard:
+      "pageProcessing claims before it reads the page, not after its compile (processing.ts:1467 before 1486)",
+    file: "processing.ts",
+    edits: [
+      [
+        "  const generation = nextPageGeneration(pagePath);\n  const current = pageProcessingQueues.get(pagePath) ?? Promise.resolve();",
+        "  let generation = 0;\n  const current = pageProcessingQueues.get(pagePath) ?? Promise.resolve();",
+      ],
+      [
+        "          const result = await transpilePage(\n            pagePath,\n            componentList,\n            globalStylesHtml,\n          );\n",
+        "          const result = await transpilePage(\n            pagePath,\n            componentList,\n            globalStylesHtml,\n          );\n          generation = nextPageGeneration(pagePath);\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsComponentRebuild", rule: "NothingStaleAfterEvent" },
+      {
+        scenario: "serverRemovedVsComponentRebuildPlain",
+        rule: "NothingStaleAfterEvent",
+      },
+    ],
+  },
+  {
+    id: "worker-capture-unclaimed",
+    guard:
+      "the worker pass treats a page nobody has claimed as generation 0, so the boot compile with page workers publishes it (processing.ts:1264)",
+    file: "processing.ts",
+    edits: [
+      [
+        "          pageGenerations.get(pageGenKey(job.pagePath)) ?? 0,\n",
+        "          pageGenerations.get(pageGenKey(job.pagePath))!,\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [{ scenario: "staticBootWorkers", rule: "SettlesFresh" }],
+  },
+  {
+    id: "worker-no-publish",
+    guard:
+      "runWorkerJob sends a reload for what it stored (processing.ts:1331)",
+    file: "processing.ts",
+    edits: [
+      [
+        "          publishTranspiled({ relativePagePath: result.relativePagePath });\n        }\n        return result;\n      } catch (error) {",
+        "        }\n        return result;\n      } catch (error) {",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticBootWorkers", rule: "LastReloadIsCurrent" },
+      { scenario: "staticVsFullRebuildWorkers", rule: "LastReloadIsCurrent" },
+    ],
+  },
+  {
+    id: "batch-publish-outside-check",
+    guard:
+      "processPageBatch.runJob sends its reload only when its generation is current (processing.ts:761 inside 731)",
+    file: "processing.ts",
+    edits: [
+      [
+        "      publishTranspiled({ relativePagePath: result.relativePagePath });\n    }\n    return result;\n  };\n\n  const runJobs",
+        "    }\n    if (result) publishTranspiled({ relativePagePath: result.relativePagePath });\n    return result;\n  };\n\n  const runJobs",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsComponentRebuild", rule: "NothingStaleAfterEvent" },
+      {
+        scenario: "serverRemovedVsComponentRebuildPlain",
+        rule: "NothingStaleAfterEvent",
+      },
+    ],
+  },
+  {
+    id: "worker-publish-outside-check",
+    guard:
+      "runWorkerJob sends its reload only when its captured generation is current (processing.ts:1331 inside 1282)",
+    file: "processing.ts",
+    edits: [
+      [
+        "          publishTranspiled({ relativePagePath: result.relativePagePath });\n        }\n        return result;\n      } catch (error) {",
+        "        }\n        if (result) publishTranspiled({ relativePagePath: result.relativePagePath });\n        return result;\n      } catch (error) {",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      {
+        scenario: "staticVsFullRebuildWorkers",
+        rule: "NothingStaleAfterEvent",
+      },
+      {
+        scenario: "staticTwoSavesVsFullRebuildWorkers",
+        rule: "NothingStaleAfterEvent",
+      },
+    ],
+  },
+  {
+    id: "coalesce-no-trailing-reset",
+    guard:
+      "once the trailing run starts, a new request queues another one (coalesced-run.ts:38)",
+    file: "coalesced-run.ts",
+    edits: [["      trailing = null;\n", ""]],
+    kind: "guard",
+    caughtBy: [{ scenario: "staticDeleteAddRecreate", rule: "SettlesFresh" }],
+  },
+  {
+    id: "coalesce-no-running-reset",
+    guard:
+      "a finished run clears `running`, so the next request starts a run at once (coalesced-run.ts:29-31)",
+    file: "coalesced-run.ts",
+    edits: [
+      [
+        "    })().finally(() => {\n      running = null;\n    });",
+        "    })().finally(() => {});",
+      ],
+    ],
+    kind: "survives",
+    caughtBy: [],
+    why: "with `running` left at a settled promise, a request made after the job went idle goes through `trailing ??= running.then(...)` (coalesced-run.ts:37-41) and starts the job one microtask later instead of at once, and resolves when that run ends, as before. Every request here comes from an action step or from a continuation that runs after a gate's release, and nothing else runs in that microtask drain (every other job is blocked on a gate), so no schedule changes; coalesced-run.test.ts 'starts a new run for a request made after the job went idle' catches it",
+  },
+  {
+    id: "watch-end-of-boot-removal",
+    guard:
+      "the end of boot removes the pages deleted during boot (watch.ts:374), seen by the check's mirror excerpts",
+    file: "watch.ts",
+    edits: [
+      [
+        "      for (const path of pagesRemovedDuringBoot) await removePage(path);\n",
+        "",
+      ],
+    ],
+    kind: "weak guard",
+    caughtBy: [{ test: "the code this check mirrors or fakes is unchanged" }],
+    why: "watch.ts is mirrored, not run (it needs chokidar), so an edit to it reaches the check only through the MIRRORED excerpts; mirror-end-of-boot-removal is the same change applied to the mirror, and shows what the check then catches",
+  },
+  {
+    id: "fix1",
+    guard:
+      'NOT A GUARD: a scratch fix for manifest-await-between-check-and-store (re-check the generation after the manifest await at :731, :1282, :1495); the ledger fails with "fixed?"',
+    file: "processing.ts",
+    edits: [
+      [
+        "      if (!BascikConfig.isBuild) {\n        await mem.storePage({\n          relativePagePath: result.relativePagePath,\n          absolutePagePath: result.absolutePagePath,\n          pageContent: result.distHtml,\n          usedComponentsNames: result.usedComponentsNames,\n          fileDependencies: result.fileDependencies,\n          cspHashes: result.cspHashes,\n          componentManifest: await devManifestForPage(\n            componentList!,\n            result.distHtml,\n          ),\n        });",
+        "      if (!BascikConfig.isBuild) {\n        const componentManifest = await devManifestForPage(componentList!, result.distHtml);\n        if (!isCurrentGeneration(job.pagePath, generation)) return result;\n        await mem.storePage({\n          relativePagePath: result.relativePagePath,\n          absolutePagePath: result.absolutePagePath,\n          pageContent: result.distHtml,\n          usedComponentsNames: result.usedComponentsNames,\n          fileDependencies: result.fileDependencies,\n          cspHashes: result.cspHashes,\n          componentManifest,\n        });",
+      ],
+      [
+        "          } else {\n            await mem.storePage({\n              relativePagePath: result.relativePagePath,\n              absolutePagePath: result.absolutePagePath,\n              pageContent: pageBytes,\n              usedComponentsNames: result.usedComponentsNames,\n              fileDependencies: result.fileDependencies,\n              cspHashes: result.cspHashes,\n              componentManifest: await devManifestForPage(\n                componentList,\n                pageBytes,\n              ),\n            });",
+        "          } else {\n            const componentManifest = await devManifestForPage(componentList, pageBytes);\n            if (!isCurrentGeneration(job.pagePath, generation)) return result;\n            await mem.storePage({\n              relativePagePath: result.relativePagePath,\n              absolutePagePath: result.absolutePagePath,\n              pageContent: pageBytes,\n              usedComponentsNames: result.usedComponentsNames,\n              fileDependencies: result.fileDependencies,\n              cspHashes: result.cspHashes,\n              componentManifest,\n            });",
+      ],
+      [
+        "            if (!BascikConfig.isBuild) {\n              await mem.storePage({\n                relativePagePath,\n                absolutePagePath,\n                pageContent: distHtml,\n                usedComponentsNames,\n                fileDependencies,\n                cspHashes,\n                componentManifest: await devManifestForPage(\n                  componentList,\n                  distHtml,\n                ),\n              });",
+        "            if (!BascikConfig.isBuild) {\n              const componentManifest = await devManifestForPage(componentList, distHtml);\n              if (!isCurrentGeneration(pagePath, generation)) {\n                resolveAvailable(undefined);\n                return undefined;\n              }\n              await mem.storePage({\n                relativePagePath,\n                absolutePagePath,\n                pageContent: distHtml,\n                usedComponentsNames,\n                fileDependencies,\n                cspHashes,\n                componentManifest,\n              });",
+      ],
+    ],
+    kind: "fix",
+    caughtBy: [
+      {
+        scenario: "serverRemovedVsComponentRebuild",
+        fixed: "manifest-await-between-check-and-store",
+      },
+      {
+        scenario: "serverAddedTwoSaves",
+        fixed: "manifest-await-between-check-and-store",
+      },
+      {
+        scenario: "serverRemovedVsFullRebuildWorkers",
+        fixed: "manifest-await-between-check-and-store",
+      },
+    ],
+  },
+  {
+    id: "mirror-end-of-boot-removal",
+    guard:
+      "the end of boot removes pages deleted during boot (watch.ts:372-377), applied to the check's mirror",
+    file: "mirror",
+    edits: [],
+    kind: "weak guard",
+    caughtBy: [
+      {
+        scenario: "templateVsBootDeleteSerial",
+        witness: "end of boot removes what the boot compile stored",
+      },
+      {
+        scenario: "templateVsBootDeleteWorkers",
+        witness: "end of boot removes what the boot compile stored",
+      },
+    ],
+    why: "it repairs only what known findings leave behind: within these bounds only the boot compile's re-store of a template deleted during boot (template-read-before-claim) lasts until the end of boot, since a static page is read after its claim. Without the removal that store lasts in more schedules, which the ledger credits to template-read-before-claim (recount), and the end-of-boot witness becomes unreachable; no store it would clear belongs to anything but a known finding, so no rule breaks unexplained",
+  },
+];
+
+const LIB = dirname(fileURLToPath(import.meta.url));
+const MUTANT_DIR = join(tmpdir(), "bascik-publication-mutants");
+
+/**
+ * The path of the mutated copy of `file` for mutation `id`, written on
+ * first use, or undefined when the mutation does not touch `file`. Throws
+ * when an edit does not match exactly once.
+ */
+export const mutantPath = (id: string, file: string): string | undefined => {
+  const mutation = MUTATIONS.find((candidate) => candidate.id === id);
+  if (!mutation) throw new Error(`no mutation "${id}"`);
+  if (mutation.file !== file) return undefined;
+  let text = readFileSync(join(LIB, file), "utf8");
+  for (const [find, replace] of mutation.edits) {
+    const count = text.split(find).length - 1;
+    if (count !== 1)
+      throw new Error(
+        `mutation ${id}: expected one match in ${file}, found ${count}:\n${find}`,
+      );
+    text = text.replace(find, () => replace);
+  }
+  // Relative imports point back at the real modules (and so at the suite's mocks).
+  text = text.replace(
+    /(\bfrom\s+|\bimport\s*\(\s*)"(\.\.?\/[^"]+)"/g,
+    (_match, before: string, specifier: string) =>
+      `${before}${JSON.stringify(join(LIB, specifier))}`,
+  );
+  text += `\nexport const __mutant = ${JSON.stringify(id)};\n`;
+  mkdirSync(MUTANT_DIR, { recursive: true });
+  const path = join(MUTANT_DIR, `${id}.${file}`);
+  writeFileSync(path, text);
+  return path;
+};
+
+interface VitestJson {
+  testResults: {
+    assertionResults: {
+      title: string;
+      status: string;
+      failureMessages?: string[];
+    }[];
+  }[];
+}
+
+/** What a catch looks like in the runner's report. */
+const showCatch = (found: Catch): string =>
+  "test" in found
+    ? `test "${found.test}"`
+    : "rule" in found
+      ? `${found.rule} unexplained in ${found.scenario}`
+      : "witness" in found
+        ? `witness "${found.witness}" unreached in ${found.scenario}`
+        : "fixed" in found
+          ? `${found.fixed} fixed in ${found.scenario}`
+          : "recount" in found
+            ? `${found.recount} recounted in ${found.scenario}`
+            : "gate" in found
+              ? `gate "${found.gate}" never released in ${found.scenario}`
+              : `too few schedules in ${found.scenario}`;
+
+/**
+ * The catches one failing test shows: for a scenario test, each of the
+ * explorer's problem lines ("- ..."); for any other test, its title.
+ */
+const catchesOf = (
+  title: string,
+  messages: readonly string[] = [],
+): Catch[] => {
+  const scenario = /\[(\w+)\]$/.exec(title)?.[1];
+  if (!scenario) return [{ test: title }];
+  const found: Catch[] = [];
+  for (const [, line] of messages.join("\n").matchAll(/^- (.+)$/gm)) {
+    let match: RegExpExecArray | null;
+    if ((match = /^unexpected violation of (\w+)/.exec(line)))
+      found.push({ scenario, rule: match[1] });
+    else if ((match = /^witness "(.+)" was never reached/.exec(line)))
+      found.push({ scenario, witness: match[1] });
+    else if ((match = /^known finding (\S+) no longer breaks/.exec(line)))
+      found.push({ scenario, fixed: match[1] });
+    else if (
+      (match = /^known finding (\S+) breaks \w+ in \d+ schedules/.exec(line))
+    )
+      found.push({ scenario, recount: match[1] });
+    else if (/^only \d+ schedules ran/.test(line))
+      found.push({ scenario, minSchedules: true });
+    else if ((match = /^gate kind "(.+)" was never released/.exec(line)))
+      found.push({ scenario, gate: match[1] });
+  }
+  // A harness error or another throw: keep the test itself as the catch.
+  return found.length > 0 ? found : [{ test: title }];
+};
+
+const runSuite = (
+  mutant: string | undefined,
+): { failed: string[]; passed: string[]; catches: Catch[] } => {
+  const output = join(MUTANT_DIR, `${mutant ?? "baseline"}.json`);
+  rmSync(output, { force: true });
+  spawnSync(
+    "corepack",
+    [
+      "yarn",
+      "vitest",
+      "run",
+      "--project",
+      "unit",
+      "src/lib/processing-publication.interleavings.test.ts",
+      "--reporter=json",
+      `--outputFile=${output}`,
+    ],
+    {
+      cwd: join(LIB, "..", ".."),
+      env: { ...process.env, INTERLEAVINGS_MUTANT: mutant ?? "" },
+      stdio: "ignore",
+    },
+  );
+  const report = JSON.parse(readFileSync(output, "utf8")) as VitestJson;
+  const results = report.testResults.flatMap((file) => file.assertionResults);
+  const failed = results.filter((result) => result.status === "failed");
+  return {
+    failed: failed.map((result) => result.title),
+    passed: results
+      .filter((result) => result.status === "passed")
+      .map((result) => result.title),
+    catches: failed.flatMap((result) =>
+      catchesOf(result.title, result.failureMessages),
+    ),
+  };
+};
+
+const sameCatch = (left: Catch, right: Catch): boolean =>
+  "test" in left && "test" in right
+    ? right.test.includes(left.test)
+    : showCatch(left) === showCatch(right);
+
+/** Why a mutation's result does not match its declaration, or undefined. */
+const judge = (mutation: Mutation, caught: readonly Catch[]): string[] => {
+  const problems: string[] = [];
+  for (const expected of mutation.caughtBy)
+    if (!caught.some((found) => sameCatch(expected, found)))
+      problems.push(`expected but not seen: ${showCatch(expected)}`);
+  const unexplained = caught.filter((found) => "rule" in found);
+  switch (mutation.kind) {
+    case "guard":
+      if (!mutation.caughtBy.some((expected) => "rule" in expected))
+        problems.push("a guard must list at least one unexplained rule break");
+      break;
+    case "weak guard":
+    case "not a guard":
+    case "survives":
+      if (!mutation.why) problems.push(`a ${mutation.kind} needs a why`);
+      if (mutation.kind !== "weak guard" && unexplained.length > 0)
+        problems.push(
+          `breaks rules no finding explains: ${unexplained.map(showCatch).join("; ")}`,
+        );
+      if (mutation.kind === "survives" && caught.length > 0)
+        problems.push("expected to survive, but tests fail");
+      break;
+    case "fix":
+      if (unexplained.length > 0)
+        problems.push(
+          `the fix breaks rules no finding explains: ${unexplained.map(showCatch).join("; ")}`,
+        );
+      if (!mutation.caughtBy.some((expected) => "fixed" in expected))
+        problems.push("a fix must list at least one fixed finding");
+      break;
+  }
+  return problems;
+};
+
+const main = (ids: readonly string[]): number => {
+  mkdirSync(MUTANT_DIR, { recursive: true });
+  const record = !!process.env.MUTATIONS_RECORD;
+  const baseline = runSuite(undefined);
+  if (baseline.failed.length > 0) {
+    console.error(`the unmutated suite fails: ${baseline.failed.join("; ")}`);
+    return 1;
+  }
+  let mismatches = 0;
+  for (const mutation of MUTATIONS) {
+    if (ids.length > 0 && !ids.includes(mutation.id)) continue;
+    if (mutation.file !== "mirror")
+      try {
+        mutantPath(mutation.id, mutation.file);
+      } catch (error) {
+        mismatches++;
+        console.log(`✗ ${mutation.id}: ${(error as Error).message}`);
+        continue;
+      }
+    const { failed, passed, catches } = runSuite(mutation.id);
+    const loaded = passed.some((title) =>
+      title.includes("INTERLEAVINGS_MUTANT"),
+    );
+    const unique = catches.filter(
+      (found, index) =>
+        catches.findIndex((other) => showCatch(other) === showCatch(found)) ===
+        index,
+    );
+    if (record) {
+      console.log(
+        `${mutation.id} (${failed.length} tests fail${loaded ? "" : ", THE MUTANT DID NOT LOAD"}):\n${unique.map((found) => `    ${JSON.stringify(found)},`).join("\n")}`,
+      );
+      continue;
+    }
+    const problems = [
+      ...(loaded ? [] : ["the mutant did not load"]),
+      ...judge(mutation, unique),
+    ];
+    if (problems.length > 0) mismatches++;
+    console.log(
+      `${problems.length ? "✗" : "✓"} ${mutation.id} [${mutation.kind}] ${mutation.guard}: ${failed.length} tests fail${mutation.why ? `\n    why: ${mutation.why}` : ""}\n    caught by: ${unique.map(showCatch).join("; ") || "nothing"}${problems.map((problem) => `\n    PROBLEM: ${problem}`).join("")}`,
+    );
+  }
+  if (!record)
+    console.log(
+      mismatches ? `${mismatches} mismatches` : "every mutation as expected",
+    );
+  return mismatches ? 1 : 0;
+};
+
+if (
+  process.argv[1] &&
+  fileURLToPath(import.meta.url) === resolve(process.argv[1])
+)
+  process.exitCode = main(process.argv.slice(2));

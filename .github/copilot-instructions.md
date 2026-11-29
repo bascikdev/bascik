@@ -79,6 +79,8 @@ Docs visuals have three kinds, each with one home. Do not add a second mechanism
 **When changing server components in `pkg/src/lib/` (or adding to the live-reload / SSE / watch / request script systems):**
 Update `docs/content/internals/server.md` to reflect the change. This page is the source of truth for how the server architecture works across dev and production modes.
 
+**When changing dev page publication** (in `pkg/src/lib/processing.ts`: page generations, claims and `isCurrentGeneration`, any await between a generation check and `mem.storePage`, `queueTranspiledPageWrite`, `removePage`; or the `pageProcessing`, `removePage`, `rebuildAllPages` and `selectivelyProcessPages` calls of the page and component watchers in `pkg/src/lib/watch.ts`), follow the `bascik-verify-page-publication` skill (`.github/skills/bascik-verify-page-publication/SKILL.md`). Its check, `pkg/src/lib/processing-publication.interleavings.test.ts`, runs the real code under every order in which those jobs' I/O can finish. Keep its gates, watcher mirror and coverage record in step with the code, and treat a failure as a bug or a harness gap, never as a rule to loosen.
+
 **General principle:** the files that must stay in sync are `llms.txt`, the public agent skills in `skills/`, the relevant `docs/content/internals/*.md`, and the coverage JSON files. The copilot-instructions file is the enforcement mechanism: add notes here when a new sync relationship is created.
 
 ### Coverage JSON Files
