@@ -1,3 +1,4 @@
+import type { UnhandledRejectionPolicy } from "./crash-policy.ts";
 // Central TypeScript types for the Bascik transpile pipeline
 //
 // Config naming: three concepts, three names.
@@ -236,6 +237,14 @@ export interface ComponentsOptions {
    * unchanged; use `scoping.preserve` to stop attribute scoping.
    */
   external: string[];
+  /**
+   * Component files written as tags only at request time, for example by a
+   * model that outputs generative UI. Entries are folders or `node:path`
+   * globs relative to the project root (`src/components/catalog` or
+   * `src/components/catalog/**`). `bascik --check` does not report them as
+   * unused. Building and rendering are unchanged.
+   */
+  runtime: string[];
   /** Build-time runaway guard for one page's component expansion. */
   expansionLimits: ExpansionLimitsOptions;
 }
@@ -476,6 +485,17 @@ export interface HttpOptions {
   timeouts?: HttpTimeoutsOptions;
   maxBodySize: number;
   apiTimeout: number;
+  /**
+   * Per-route overrides of `maxBodySize` and `apiTimeout`, keyed by the route
+   * as it maps to a URL without `base` (`/api/upload`, `/api/users/[id]`).
+   */
+  apiRoutes?: Record<string, ApiRouteLimits>;
+}
+
+/** The limits one API route may set apart from `http.maxBodySize` and `http.apiTimeout`. */
+export interface ApiRouteLimits {
+  maxBodySize?: number;
+  apiTimeout?: number;
 }
 
 export interface LoggingOptions {
@@ -484,6 +504,8 @@ export interface LoggingOptions {
   copies: boolean;
   deletes: boolean;
   transpiles: boolean;
+  /** Warn when `bascik --build` finds API routes a static build cannot serve. */
+  staticApiRouteWarning: boolean;
 }
 
 /** What `hooks.start` is told about the server it runs in. */
@@ -518,6 +540,8 @@ export interface BascikConfigOptions {
   pipeline: PipelineOptions;
   scripts: ScriptsOptions;
   onMinifyError: "warn" | "error";
+  /** What a running server does with an unhandled promise rejection. */
+  onUnhandledRejection: UnhandledRejectionPolicy;
   http: HttpOptions;
   logging: LoggingOptions;
   base: string;
@@ -536,6 +560,7 @@ export type UserConfig = {
   directory?: DirectoryInput;
   components?: {
     external?: string[];
+    runtime?: string[];
     expansionLimits?: Partial<ExpansionLimitsOptions>;
   };
   scoping?: {
@@ -572,6 +597,13 @@ export type UserConfig = {
   onMinifyError?: "warn" | "error";
   /** Start-up and shutdown hooks for the dev server and `bascik --server`. */
   hooks?: ServerHooks;
+  /**
+   * What the dev server and `bascik --server` do with an unhandled promise
+   * rejection: `"exit"` (default) ends the process, `"log"` prints it and keeps
+   * serving, a function receives the reason and the server keeps serving.
+   * A build always exits, and an uncaught exception always exits.
+   */
+  onUnhandledRejection?: UnhandledRejectionPolicy;
   http?: {
     httpCache?: boolean;
     /** TCP port to listen on. Defaults to `8080` for HTTP, or `8443` when TLS is enabled. */
@@ -590,6 +622,7 @@ export type UserConfig = {
     timeouts?: HttpTimeoutsOptions;
     maxBodySize?: number;
     apiTimeout?: number;
+    apiRoutes?: Record<string, ApiRouteLimits>;
   };
   logging?: Partial<LoggingOptions>;
   base?: string;

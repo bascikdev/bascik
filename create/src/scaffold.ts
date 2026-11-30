@@ -13,10 +13,13 @@ import { vscodeReportLines, writeVscodeFiles } from "./vscode-settings.js";
 import { LANDING_ICONS } from "./templates/landing/icons.js";
 
 /**
- * The `@bascik/bascik` release a new project depends on. The agent skills are
- * installed from the same release's tag, so the two always match.
+ * The range a new project depends on `@bascik/bascik` and
+ * `@bascik/language-server` with: the oldest release the templates need. npm
+ * installs the newest release a caret range admits, so a new project starts on
+ * the newest 1.x without create-bascik naming it, and a Bascik release needs no
+ * create-bascik release.
  */
-export const BASCIK_VERSION = "1.1.0";
+export const BASCIK_RANGE = "^1.0.0";
 
 // ─── Templates and adapters ───────────────────────────────────────────────────
 
@@ -150,13 +153,13 @@ export const PACKAGE_JSON = (
           ...extra.scripts,
         },
         dependencies: {
-          "@bascik/bascik": `^${BASCIK_VERSION}`,
+          "@bascik/bascik": BASCIK_RANGE,
           ...extra.dependencies,
         },
         devDependencies: {
           ...(cloudflare && { "@bascik/adapter-cloudflare": "^1.0.0" }),
           ...(netlify && { "@bascik/adapter-netlify": "^1.0.0" }),
-          "@bascik/language-server": "^1.1.1",
+          "@bascik/language-server": BASCIK_RANGE,
           "@playwright/test": "^1.62.0",
           "@types/node": "^24.0.0",
           "@vitest/coverage-v8": "^5.0.3",

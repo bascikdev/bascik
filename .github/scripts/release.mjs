@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 const REPO = "bascikdev/bascik";
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-const PACKAGES = [
+export const PACKAGES = [
   { id: "lsp", dir: "lsp", prefix: "lsp-v", stage: 0 },
   { id: "pkg", dir: "pkg", prefix: "v", stage: 0 },
   { id: "create", dir: "create", prefix: "create-v", stage: 1 },

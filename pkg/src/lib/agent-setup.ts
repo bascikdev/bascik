@@ -11,8 +11,11 @@
  *    what makes every assistant read the same brief.
  *  - The Bascik agent skills are installed with the skills CLI
  *    (https://skills.sh) into `.agents/skills/` and `.claude/skills/`, pinned
- *    to the Bascik version being set up. The opt-in `bascik-refactor` skill is
- *    left out.
+ *    to the release tag of the Bascik version being set up: the version
+ *    `bascik init` runs, or for `npm create bascik` the newest release its
+ *    `^1.0.0` ranges admit, looked up on the npm registry when the project is
+ *    created. They come from the default branch when the version is unknown
+ *    or its tag is missing. The opt-in `bascik-refactor` skill is left out.
  *
  * Existing AGENTS.md and CLAUDE.md files are merged, never replaced. A skills
  * install that fails, such as when offline, never fails the setup: the report

@@ -421,6 +421,7 @@ describe("value types of boolean, cache and exec settings", () => {
     ["logging", "copies"],
     ["logging", "deletes"],
     ["logging", "transpiles"],
+    ["logging", "staticApiRouteWarning"],
   ])("rejects a non-boolean %s.%s", (section, key) => {
     for (const value of ["false", 0, null, {}]) {
       const errors = shape({ [section]: { [key]: value } });
@@ -806,6 +807,74 @@ describe("error action enums", () => {
     expect(keys({ start: "./start.ts" })).toEqual(["hooks.start"]);
     expect(keys({ shutdown: true })).toEqual(["hooks.shutdown"]);
     expect(keys({ stop: () => {} })).toEqual(["hooks.stop"]);
+  });
+
+  it("validates http.apiRoutes keys and per-route limits", () => {
+    expect(
+      validateConfigShape({
+        http: {
+          apiRoutes: {
+            "/api/upload": { maxBodySize: 52428800 },
+            "/api/events": { apiTimeout: 0 },
+            "/api/users/[id]": { maxBodySize: 0, apiTimeout: 500 },
+          },
+        },
+      }),
+    ).toEqual([]);
+    const keys = (apiRoutes: unknown) =>
+      validateConfigShape({ http: { apiRoutes: apiRoutes as any } }).map(
+        (e) => e.key,
+      );
+    expect(keys([])).toEqual(["http.apiRoutes"]);
+    expect(keys({ upload: { maxBodySize: 1 } })).toEqual([
+      'http.apiRoutes["upload"]',
+    ]);
+    expect(keys({ "/api/a": 5 })).toEqual(['http.apiRoutes["/api/a"]']);
+    expect(keys({ "/api/a": { maxBodySize: "50mb" } })).toEqual([
+      'http.apiRoutes["/api/a"].maxBodySize',
+    ]);
+    expect(keys({ "/api/a": { apiTimeout: -1 } })).toEqual([
+      'http.apiRoutes["/api/a"].apiTimeout',
+    ]);
+    expect(keys({ "/api/a": { timeout: 100 } })).toEqual([
+      'http.apiRoutes["/api/a"].timeout',
+    ]);
+  });
+
+  it("accepts exit, log, or a function for onUnhandledRejection and rejects anything else", () => {
+    for (const value of ["exit", "log", () => {}, async () => {}]) {
+      expect(
+        validateConfigShape({ onUnhandledRejection: value as any }),
+      ).toEqual([]);
+    }
+    for (const value of ["warn", "ignore", true, 0, null, {}]) {
+      const errors = validateConfigShape({
+        onUnhandledRejection: value as any,
+      });
+      expect(errors, String(value)).toHaveLength(1);
+      expect(errors[0].key).toBe("onUnhandledRejection");
+      expect(errors[0].message).toBe('expected "exit", "log", or a function');
+    }
+  });
+
+  it("accepts an array of folders or globs for components.runtime", () => {
+    expect(
+      validateConfigShape({
+        components: { runtime: ["src/components/catalog", "src/x/**"] },
+      }),
+    ).toEqual([]);
+    const notArray = validateConfigShape({
+      components: { runtime: "src/components/catalog" as any },
+    });
+    expect(notArray).toHaveLength(1);
+    expect(notArray[0].key).toBe("components.runtime");
+    const badEntry = validateConfigShape({
+      components: { runtime: ["ok", 3 as any, ""] },
+    });
+    expect(badEntry.map((e) => e.key)).toEqual([
+      "components.runtime[1]",
+      "components.runtime[2]",
+    ]);
   });
 
   it("rejects ignore for onMinifyError (only warn or error)", () => {

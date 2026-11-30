@@ -8,3 +8,9 @@ export declare function release(
     log?: (message: string) => void;
   },
 ): Promise<void>;
+export declare const PACKAGES: ReadonlyArray<{
+  id: string;
+  dir: string;
+  prefix: string;
+  stage: number;
+}>;
