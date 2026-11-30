@@ -167,5 +167,6 @@ The production server responds to `SIGTERM`, `SIGINT` and `SIGHUP` process signa
 - **Built-in Health Checks:** Point readiness probes at `/_health` (or `/_health/ready`) and liveness probes at `/_health/live`. Readiness answers 503 while the server boots and drains; liveness stays 200 while the process is up.
 - **Connection Draining:** In-flight streaming scripts and requests complete within `http.timeouts.drain` before connections close. Forced socket termination only occurs if the deadline expires.
 - **Open API streams:** A streamed API response that is still open, such as a Server-Sent Events route, has its body canceled and its response ended as soon as shutdown starts, so it does not hold the drain until the deadline. See [Streaming Responses and Server-Sent Events](/api-routes#streaming-responses-and-server-sent-events).
+- **App shutdown:** [`hooks.shutdown`](/configuration#hooks) runs after the last request has finished and is awaited within the same `http.timeouts.drain` window, so a flush or a child process stop completes before the process exits. [`hooks.start`](/configuration#hooks) runs before the port is bound.
 
 > **Next:** See [Deployment Overview](/deployment) for deployment guides on Node servers, Docker, PM2, and systemd.

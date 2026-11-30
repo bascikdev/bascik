@@ -508,6 +508,28 @@ export interface LoggingOptions {
   staticApiRouteWarning: boolean;
 }
 
+/** What `hooks.start` is told about the server it runs in. */
+export interface ServerStartInfo {
+  /** `"dev"` for `bascik`, `"server"` for `bascik --server`. */
+  mode: "dev" | "server";
+}
+
+/**
+ * The app's own start-up and shutdown in the dev server and `bascik --server`.
+ * A build never calls them, and neither do the page workers, which load the
+ * config too.
+ */
+export interface ServerHooks {
+  /** Runs once before the server binds its port; awaited. Throwing stops the start. */
+  start?: (info: ServerStartInfo) => void | Promise<void>;
+  /**
+   * Runs once on graceful shutdown, after the last request has finished and
+   * within `http.timeouts.drain`; awaited. Throwing, or running past the
+   * deadline, makes the exit code 1.
+   */
+  shutdown?: () => void | Promise<void>;
+}
+
 export interface BascikConfigOptions {
   directory: DirectoryOptions;
   components: ComponentsOptions;
@@ -526,6 +548,7 @@ export interface BascikConfigOptions {
   /** Opt-in Content-Security-Policy header for HTML responses (unset: none). */
   contentSecurityPolicy?: ContentSecurityPolicyConfig;
   security: SecurityOptions;
+  hooks?: ServerHooks;
   isBuild: boolean;
   isProdServer: boolean;
   only?: string[];
@@ -572,6 +595,8 @@ export type UserConfig = {
     renderLimits?: Partial<RenderLimitsOptions>;
   };
   onMinifyError?: "warn" | "error";
+  /** Start-up and shutdown hooks for the dev server and `bascik --server`. */
+  hooks?: ServerHooks;
   /**
    * What the dev server and `bascik --server` do with an unhandled promise
    * rejection: `"exit"` (default) ends the process, `"log"` prints it and keeps

@@ -1649,10 +1649,12 @@ export const startServerInstance = async (
   const drainTimeout =
     BascikConfig.http.timeouts?.drain ?? DEFAULT_DRAIN_TIMEOUT_MS;
 
+  const appShutdown = BascikConfig.hooks?.shutdown;
   const gracefulShutdown = createGracefulShutdownHandler({
     server,
     drainTimeout,
     onShutdown,
+    afterServerClose: appShutdown ? () => appShutdown() : undefined,
     onForceClose,
     runShutdownHandlers,
   });
@@ -1701,6 +1703,11 @@ export const startServer = async (): Promise<string> => {
   // A running server may keep serving after an unhandled rejection; a build
   // never reaches here, so it keeps the default and exits (crash-net.ts).
   setUnhandledRejectionPolicy(BascikConfig.onUnhandledRejection);
+  // The app's own start-up (`hooks.start`) runs before the port is bound, so
+  // the first request finds its state ready. A failure stops the start.
+  await BascikConfig.hooks?.start?.({
+    mode: BascikConfig.isProdServer ? "server" : "dev",
+  });
   await apiRouteRegistry.init();
   const enableTls = !!BascikConfig.http.tls?.enabled;
   if (enableTls) {

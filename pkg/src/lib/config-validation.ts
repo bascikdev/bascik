@@ -175,6 +175,7 @@ const KNOWN_KEYS: Record<string, unknown> = {
     },
   },
   onMinifyError: null,
+  hooks: { start: null, shutdown: null },
   onUnhandledRejection: null,
   http: {
     httpCache: null,
@@ -914,6 +915,18 @@ export const validateConfigShape = (
     !VALID_MINIFY_ERROR_VALUES.has(raw.onMinifyError as string)
   ) {
     push("onMinifyError", raw.onMinifyError, 'expected "warn" or "error"');
+  }
+
+  if (raw.hooks !== undefined) {
+    if (!isPlainObject(raw.hooks)) {
+      push("hooks", raw.hooks, "expected { start?, shutdown? }");
+    } else {
+      for (const name of ["start", "shutdown"] as const) {
+        const hook = raw.hooks[name];
+        if (hook !== undefined && typeof hook !== "function")
+          push(`hooks.${name}`, hook, "expected a function");
+      }
+    }
   }
 
   if (
