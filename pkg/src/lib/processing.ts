@@ -1196,7 +1196,11 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
     [{ pageList, pool, generations }, componentList, globalStylesHtml] =
       await Promise.all([
         listed,
-        loadComponentList(),
+        // Loaded only once the pages are listed and their generations taken:
+        // a component edit that lands while it loads then claims after this
+        // rebuild and supersedes it, instead of the rebuild claiming over the
+        // edit and storing the old component.
+        listed.then(() => loadComponentList()),
         resolveInlineStylesHtml(),
       ]);
   } catch (error) {

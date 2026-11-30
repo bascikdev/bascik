@@ -353,7 +353,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "worker-claims",
     guard:
-      'NOT A GUARD ALONE: the worker pass captures the generation without claiming (processing.ts:1254-1267). Claiming instead fixes worker-pass-shares-an-older-generation (the ledger fails with "fixed?"), but in componentEditVsFullRebuildWorkers it turns step-backs of component-list-loaded-before-claim into lasting ones (SettlesFresh in 98 schedules instead of 92)',
+      'NOT A GUARD: a scratch fix of worker-pass-shares-an-older-generation: the worker pass claims each page\'s generation instead of capturing it when the pages are listed (processing.ts:1183); the ledger fails with "fixed?"',
     file: "processing.ts",
     edits: [
       [
@@ -369,7 +369,7 @@ export const MUTATIONS: readonly Mutation[] = [
       },
       {
         scenario: "componentEditVsFullRebuildWorkers",
-        recount: "component-list-loaded-before-claim",
+        fixed: "worker-pass-shares-an-older-generation",
       },
     ],
   },
@@ -428,6 +428,26 @@ export const MUTATIONS: readonly Mutation[] = [
         rule: "DeletedStaysDeleted",
       },
       { scenario: "templateVsBootSaveWorkers", rule: "NothingStaleAfterEvent" },
+    ],
+  },
+  {
+    id: "full-rebuild-loads-components-beside-listing",
+    guard:
+      "a full rebuild loads the component list only once the pages are listed and their generations taken (processing.ts:1198-1202)",
+    file: "processing.ts",
+    edits: [
+      [
+        "        listed.then(() => loadComponentList()),\n",
+        "        loadComponentList(),\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      {
+        scenario: "componentEditVsFullRebuildSerial",
+        rule: "NothingStaleAfterEvent",
+      },
+      { scenario: "componentEditVsFullRebuildWorkers", rule: "SettlesFresh" },
     ],
   },
   {

@@ -18,6 +18,7 @@ it is not `@bascik/bascik`.
 - In dev, a save made while the dev server is still starting, or while an `exec` script's `post` phase runs after an edit, no longer makes an open tab reload into the version from before that save first. Bascik held the reloads of that compile until it ended and then sent them all; it now drops a held reload once a newer save or delete of that page has come in, and that save sends its own reload.
 - In dev, editing a component while a full rebuild (after adding a component or a page) was still reading the components no longer leaves later page saves rendering the old component. That rebuild's older component list was kept for reuse after the edit's own; it is now used only by that rebuild.
 - In dev, saving or deleting a route template (a `[slug].html` page) while a full rebuild, or the dev server's start, was still reading it no longer brings back the older template or the deleted routes. Two quick saves of a template also no longer end with the first one shown. The rebuild now takes ownership of each page before it reads any, so a later save or delete wins.
+- In dev, editing a component while a full rebuild (after adding a component or a page) was starting no longer leaves the page with the old component until your next edit. The rebuild loaded the components before it took ownership of the pages, so it could override your edit's own rebuild; it now loads them after.
 
 ## [1.1.0] - 2026-11-27
 

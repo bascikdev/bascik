@@ -176,17 +176,6 @@
  *
  * Findings (the ledger below keeps each scenario strict)
  * ────────
- * - component-list-loaded-before-claim (since e433165d, which put the claim
- *   after processAllPages' component list load). processAllPages loads the
- *   component list (processing.ts:1171-1175) before it claims (serial,
- *   :1411 -> 657-672) or captures (workers, :1259-1267). A component edit
- *   whose file lands while that load is reading claims first and rebuilds
- *   the page with the new component; the full rebuild then claims above it
- *   (serial: the edit's rebuild is dropped) or shares its generation
- *   (workers: the last to land wins) and stores the page with the old
- *   component, which stays until the next edit. Timing: the full rebuild's
- *   list load (a readdir and a read per component file,
- *   components.ts:1101-1110) must take 100 ms or more.
  * - worker-pass-shares-an-older-generation (e433165d). The worker pass
  *   captures each page's generation without claiming one
  *   (processing.ts:1254-1267), so a save or component rebuild that claimed
@@ -194,10 +183,9 @@
  *   passes its check too (:1495 or :731). When it lands after the pass, it
  *   overwrites newer content (here: the site-footer the user just added)
  *   for good. The comment at :1254-1258 assumes such a job is always the
- *   newer one. Claiming instead of capturing removes every such schedule,
- *   but it also lets the worker pass out-claim a newer component edit, so
- *   component-list-loaded-before-claim then lasts in more schedules
- *   (mutation worker-claims); both want the claim before the inputs load.
+ *   newer one. Claiming instead of capturing, when the pages are listed and
+ *   before the component list loads, removes every such schedule (mutation
+ *   worker-claims).
  *   Timing: as shown, the save's own read, issued first on libuv's FIFO
  *   thread pool in the change event's own turn, must finish after every
  *   later I/O of the pass (the listing, the list load, the worker's read
@@ -208,8 +196,8 @@
  *
  * The faulty-event predicates read what the harness observes (reads,
  * checks, stores, writes, events), not generations or claims, which the
- * harness cannot see. Most pick out their finding's mechanism (a list
- * load across a component event, a store after a full rebuild's). For
+ * harness cannot see. They pick out their finding's mechanism (a store
+ * after a full rebuild's that started later). For
  * every finding the ledger pins both the schedules and the violations, so a
  * new bug with the same symptom, credited to it, fails the run as a change
  * in its pinned counts.
@@ -2396,7 +2384,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "batch check drops a stale compile"],
-    minSchedules: 59,
+    minSchedules: 29,
   }),
   serverDeleteVsComponentRebuildPlain: publicationScenario({
     ...base,
@@ -2412,7 +2400,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "batch check drops a stale compile"],
-    minSchedules: 51,
+    minSchedules: 25,
   }),
   staticSaveVsDelete: publicationScenario({
     ...base,
@@ -2432,7 +2420,7 @@ const SCENARIOS = {
       "re-created page published",
       "direct check drops a stale compile",
     ],
-    minSchedules: 108,
+    minSchedules: 27,
   }),
   staticDeleteVsFullRebuildSerial: publicationScenario({
     ...base,
@@ -2448,7 +2436,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "batch check drops a stale compile"],
-    minSchedules: 98,
+    minSchedules: 23,
   }),
   staticSaveComponentEditThenDelete: publicationScenario({
     ...base,
@@ -2476,7 +2464,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "stale write dropped",
     ],
-    minSchedules: 72,
+    minSchedules: 44,
   }),
 
   serverSaveVsDelete: publicationScenario({
@@ -2500,7 +2488,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "direct check drops a stale compile"],
-    minSchedules: 12,
+    minSchedules: 6,
   }),
   staticDeleteAddRecreate: publicationScenario({
     ...base,
@@ -2531,7 +2519,7 @@ const SCENARIOS = {
       "re-created page published",
       "component add published",
     ],
-    minSchedules: 254,
+    minSchedules: 22,
   }),
 
   // ── Boot ──
@@ -2548,7 +2536,7 @@ const SCENARIOS = {
       "dist write",
     ],
     witnesses: ["boot publishes", "newest content reloaded"],
-    minSchedules: 4,
+    minSchedules: 2,
   }),
   staticBootWorkers: publicationScenario({
     ...base,
@@ -2565,7 +2553,7 @@ const SCENARIOS = {
       "dist write",
     ],
     witnesses: ["boot publishes", "newest content reloaded"],
-    minSchedules: 4,
+    minSchedules: 2,
   }),
   staticBootSaveSerial: publicationScenario({
     ...base,
@@ -2587,7 +2575,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "batch check drops a stale compile",
     ],
-    minSchedules: 150,
+    minSchedules: 70,
   }),
   staticBootDeleteSerial: publicationScenario({
     ...base,
@@ -2604,7 +2592,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "boot publishes"],
-    minSchedules: 114,
+    minSchedules: 27,
   }),
 
   // ── Saves and full rebuilds ──
@@ -2654,7 +2642,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "batch check drops a stale compile",
     ],
-    minSchedules: 87,
+    minSchedules: 41,
   }),
   staticVsFullRebuildWorkers: publicationScenario({
     ...base,
@@ -2676,7 +2664,7 @@ const SCENARIOS = {
       "newest content reloaded",
       "worker check drops a stale result",
     ],
-    minSchedules: 176,
+    minSchedules: 88,
   }),
   staticTwoSavesVsFullRebuildWorkers: publicationScenario({
     ...base,
@@ -2710,7 +2698,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "worker check drops a stale result",
     ],
-    minSchedules: 246,
+    minSchedules: 123,
   }),
   serverRemovedVsFullRebuildSerial: publicationScenario({
     ...base,
@@ -2732,7 +2720,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "batch check drops a stale compile",
     ],
-    minSchedules: 603,
+    minSchedules: 294,
   }),
   serverRemovedVsFullRebuildSerialPlain: publicationScenario({
     ...base,
@@ -2752,7 +2740,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "batch check drops a stale compile",
     ],
-    minSchedules: 415,
+    minSchedules: 200,
   }),
   serverRemovedVsFullRebuildWorkers: publicationScenario({
     ...base,
@@ -2772,7 +2760,7 @@ const SCENARIOS = {
       "dist write",
     ],
     witnesses: ["newest save published", "worker check drops a stale result"],
-    minSchedules: 1674,
+    minSchedules: 839,
   }),
   serverRemovedVsFullRebuildWorkersPlain: publicationScenario({
     ...base,
@@ -2790,7 +2778,7 @@ const SCENARIOS = {
       "dist write",
     ],
     witnesses: ["newest save published", "worker check drops a stale result"],
-    minSchedules: 1142,
+    minSchedules: 573,
   }),
   componentEditVsFullRebuildSerial: publicationScenario({
     ...base,
@@ -2809,7 +2797,7 @@ const SCENARIOS = {
       "component add published",
       "batch check drops a stale compile",
     ],
-    minSchedules: 236,
+    minSchedules: 93,
   }),
   componentEditVsFullRebuildWorkers: publicationScenario({
     ...base,
@@ -2830,7 +2818,7 @@ const SCENARIOS = {
       "component add published",
       "worker check drops a stale result",
     ],
-    minSchedules: 473,
+    minSchedules: 198,
   }),
 
   componentEditVsFullRebuildThenSave: publicationScenario({
@@ -2862,7 +2850,7 @@ const SCENARIOS = {
       "component add published",
       "batch check drops a stale compile",
     ],
-    minSchedules: 102,
+    minSchedules: 21,
   }),
 
   // ── Route templates ──
@@ -2903,7 +2891,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "re-created page published"],
-    minSchedules: 152,
+    minSchedules: 38,
   }),
   templateVsBootSaveSerial: publicationScenario({
     ...base,
@@ -2926,7 +2914,7 @@ const SCENARIOS = {
       "newest content reloaded",
       "batch check drops a stale compile",
     ],
-    minSchedules: 344,
+    minSchedules: 173,
   }),
   templateVsBootSaveWorkers: publicationScenario({
     ...base,
@@ -2950,7 +2938,7 @@ const SCENARIOS = {
       "boot publishes",
       "worker check drops a stale result",
     ],
-    minSchedules: 788,
+    minSchedules: 407,
   }),
   templateVsBootDeleteSerial: publicationScenario({
     ...base,
@@ -2973,7 +2961,7 @@ const SCENARIOS = {
     // it is listed, before it reads it, so the delete supersedes it and it
     // stores nothing after the delete (processing.ts:1176-1185).
     witnesses: ["deleted page gone", "boot publishes"],
-    minSchedules: 130,
+    minSchedules: 31,
   }),
   templateVsBootDeleteWorkers: publicationScenario({
     ...base,
@@ -2998,7 +2986,7 @@ const SCENARIOS = {
     // it is listed, before it reads it, so the delete supersedes it and it
     // stores nothing after the delete (processing.ts:1176-1185).
     witnesses: ["deleted page gone", "boot publishes"],
-    minSchedules: 150,
+    minSchedules: 36,
   }),
   templateFullRebuildVsDeleteSerial: publicationScenario({
     ...base,
@@ -3016,7 +3004,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone"],
-    minSchedules: 110,
+    minSchedules: 26,
   }),
   templateTwoSaves: publicationScenario({
     ...base,
@@ -3046,7 +3034,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "worker check drops a stale result"],
-    minSchedules: 126,
+    minSchedules: 30,
   }),
 } satisfies Record<string, Scenario<World>>;
 
@@ -3143,53 +3131,6 @@ const workerCaptureFaults = (w: World): Set<number> =>
     }),
   );
 
-/**
- * component-list-loaded-before-claim: a full rebuild's store built from
- * components older than the files at its generation check, when a component
- * edit or add came after its component list load started and before that
- * check: processAllPages loads the list (processing.ts:1171-1175) before it
- * claims (serial, :1411 -> 657-672) or captures (workers, :1259-1267).
- */
-const componentListFaults = (w: World): Set<number> =>
-  withConsequences(
-    w.events,
-    faultyStores(w.events, (store, _index, checkedAt) => {
-      if (!isFullRebuild(store.actor)) return false;
-      const checkpoint = w.events[checkedAt];
-      if (
-        checkpoint.kind !== "checkpoint" ||
-        !componentsOlder(store.version!, checkpoint.components)
-      )
-        return false;
-      const loadedAt = lastBefore(
-        w.events,
-        checkedAt,
-        (event) => event.kind === "list loaded" && event.actor === store.actor,
-      );
-      const loaded = loadedAt === undefined ? undefined : w.events[loadedAt];
-      if (loaded?.kind !== "list loaded") return false;
-      const startedAt = lastBefore(
-        w.events,
-        loadedAt!,
-        (event) =>
-          event.kind === "list load started" && event.list === loaded.list,
-      );
-      return (
-        startedAt !== undefined &&
-        w.events
-          .slice(startedAt + 1, checkedAt)
-          .some(
-            (event) =>
-              event.kind === "component edit" || event.kind === "component add",
-          )
-      );
-    }),
-  );
-
-const COMPONENT_LIST = {
-  id: "component-list-loaded-before-claim",
-  faulty: componentListFaults,
-};
 const WORKER_CAPTURE = {
   id: "worker-pass-shares-an-older-generation",
   faulty: workerCaptureFaults,
@@ -3209,9 +3150,9 @@ const LEDGER: Partial<
     {
       ...WORKER_CAPTURE,
       breaks: {
-        NoStepBack: [2, 4],
-        DistNoStepBack: [2, 2],
-        SettlesFresh: [2, 2],
+        NoStepBack: [1, 2],
+        DistNoStepBack: [1, 1],
+        SettlesFresh: [1, 1],
       },
     },
   ],
@@ -3219,8 +3160,8 @@ const LEDGER: Partial<
     {
       ...WORKER_CAPTURE,
       breaks: {
-        NoStepBack: [6, 12],
-        DistNoStepBack: [4, 4],
+        NoStepBack: [3, 6],
+        DistNoStepBack: [2, 2],
       },
     },
   ],
@@ -3228,9 +3169,9 @@ const LEDGER: Partial<
     {
       ...WORKER_CAPTURE,
       breaks: {
-        NoStepBack: [12, 24],
-        DistNoStepBack: [12, 12],
-        SettlesFresh: [12, 12],
+        NoStepBack: [6, 12],
+        DistNoStepBack: [6, 6],
+        SettlesFresh: [6, 6],
       },
     },
   ],
@@ -3238,49 +3179,19 @@ const LEDGER: Partial<
     {
       ...WORKER_CAPTURE,
       breaks: {
-        NoStepBack: [12, 24],
-        DistNoStepBack: [12, 12],
-        SettlesFresh: [12, 12],
-      },
-    },
-  ],
-  componentEditVsFullRebuildSerial: [
-    {
-      ...COMPONENT_LIST,
-      breaks: {
-        NoStepBack: [17, 34],
-        NothingStaleAfterEvent: [52, 104],
-        DistNoStepBack: [17, 17],
-        SettlesFresh: [52, 52],
+        NoStepBack: [6, 12],
+        DistNoStepBack: [6, 6],
+        SettlesFresh: [6, 6],
       },
     },
   ],
   componentEditVsFullRebuildWorkers: [
     {
-      ...COMPONENT_LIST,
-      breaks: {
-        NoStepBack: [76, 152],
-        NothingStaleAfterEvent: [107, 214],
-        DistNoStepBack: [76, 76],
-        SettlesFresh: [76, 76],
-      },
-    },
-    {
       ...WORKER_CAPTURE,
       breaks: {
-        NoStepBack: [26, 52],
-        DistNoStepBack: [26, 26],
-        SettlesFresh: [26, 26],
-      },
-    },
-  ],
-  componentEditVsFullRebuildThenSave: [
-    {
-      ...COMPONENT_LIST,
-      breaks: {
-        NoStepBack: [14, 28],
-        NothingStaleAfterEvent: [40, 80],
-        DistNoStepBack: [14, 14],
+        NoStepBack: [13, 26],
+        DistNoStepBack: [13, 13],
+        SettlesFresh: [13, 13],
       },
     },
   ],
@@ -3462,7 +3373,7 @@ const collapse = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 const ONLY = process.env.INTERLEAVINGS_ONLY;
 const DISCOVER = process.env.INTERLEAVINGS_DISCOVER;
-const ALL_FINDINGS = [COMPONENT_LIST, WORKER_CAPTURE];
+const ALL_FINDINGS = [WORKER_CAPTURE];
 
 describe("dev page publication ordering (every schedule of the real processing.ts)", () => {
   const selected = Object.entries(SCENARIOS).filter(
@@ -3558,8 +3469,6 @@ describe("dev page publication ordering (every schedule of the real processing.t
 
 const SAVE_PAGE =
   "You save the page as version 1; the watcher's change event calls pageProcessing (watch.ts:400-406)";
-const EDIT_COMPONENT =
-  "You save the site-nav component; the components watcher calls selectivelyProcessPages (watch.ts:477-486)";
 const ADD_COMPONENT =
   "You add the site-footer component, which the page uses; the components watcher starts a full rebuild (watch.ts:467-475)";
 
@@ -3580,30 +3489,6 @@ interface ReplayCase {
 }
 
 const REPLAYS: readonly ReplayCase[] = [
-  {
-    title:
-      "a full rebuild out-claims a component edit made while it listed the pages and loaded the component list (processing.ts:1176-1185 beside 1196-1201)",
-    finding: COMPONENT_LIST.id,
-    scenario: "componentEditVsFullRebuildSerial",
-    steps: [
-      ADD_COMPONENT,
-      // L2's load began with the listing, before the edit, so it reads the old site-nav.
-      EDIT_COMPONENT,
-      // The listing ends after the edit: full rebuild 1 claims above the component rebuild.
-      "Full rebuild 1 finishes listing the pages folder (the page is there)",
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0 and site-footer)",
-      "The component rebuild finishes loading component list L3 (it holds site-nav v1 and site-footer)",
-      "Full rebuild 1 finishes reading the page (it gets version 0)",
-      // The component rebuild's check fails: its site-nav v1 compile is dropped.
-      "The component rebuild finishes reading the page (it gets version 0)",
-      "Full rebuild 1's write of dist/index.html (page v0 + site-nav v0 + site-footer) lands",
-    ],
-    breaks: ["NothingStaleAfterEvent", "SettlesFresh"],
-    settlesAs: [
-      "memory index.html: page v0 + site-nav v0 + site-footer; dist/index.html: page v0 + site-nav v0 + site-footer",
-      "reloads sent: page v0 + site-nav v0 + site-footer (by full rebuild 1)",
-    ],
-  },
   {
     title:
       "an older save, still compiling, is stored over the worker pass that added site-footer (processing.ts:1254-1267, 1282, 1495)",
