@@ -357,8 +357,8 @@ export const MUTATIONS: readonly Mutation[] = [
     file: "processing.ts",
     edits: [
       [
-        "          pageGenerations.get(pageGenKey(job.pagePath)) ?? 0,\n",
-        "          nextPageGeneration(job.pagePath),\n",
+        "        pool ? currentPageGeneration(pagePath) : nextPageGeneration(pagePath),\n",
+        "        nextPageGeneration(pagePath),\n",
       ],
     ],
     kind: "fix",
@@ -371,6 +371,63 @@ export const MUTATIONS: readonly Mutation[] = [
         scenario: "componentEditVsFullRebuildWorkers",
         recount: "component-list-loaded-before-claim",
       },
+    ],
+  },
+  {
+    id: "template-save-claims-again",
+    guard:
+      "a route template's save publishes under the generation it claimed at the event, not one its batch claims after the template was read (processing.ts:1573-1582)",
+    file: "processing.ts",
+    edits: [
+      [
+        "          [],\n          undefined,\n          new Map([[pagePath, generation]]),\n        );",
+        "        );",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "templateTwoSaves", rule: "NothingStaleAfterEvent" },
+      { scenario: "templateSaveVsDelete", rule: "DeletedStaysDeleted" },
+    ],
+  },
+  {
+    id: "full-rebuild-claims-in-batch",
+    guard:
+      "the serial full rebuild publishes under the generations it claimed when the pages were listed, not ones processPageBatch claims after expansion (processing.ts:1176-1185, 1435-1442)",
+    file: "processing.ts",
+    edits: [
+      [
+        "      scriptStats,\n      generations,\n    );",
+        "      scriptStats,\n    );",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      {
+        scenario: "templateFullRebuildVsDeleteSerial",
+        rule: "DeletedStaysDeleted",
+      },
+      { scenario: "templateVsBootSaveSerial", rule: "NothingStaleAfterEvent" },
+    ],
+  },
+  {
+    id: "full-rebuild-captures-after-expansion",
+    guard:
+      "the worker full rebuild takes its generations when the pages are listed, not after expansion (processing.ts:1176-1185, 1286)",
+    file: "processing.ts",
+    edits: [
+      [
+        "    const pagesClaimed = generations;\n",
+        "    const pagesClaimed = new Map(\n      allJobs.map((job) => [job.pagePath, currentPageGeneration(job.pagePath)]),\n    );\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      {
+        scenario: "templateFullRebuildVsDeleteWorkers",
+        rule: "DeletedStaysDeleted",
+      },
+      { scenario: "templateVsBootSaveWorkers", rule: "NothingStaleAfterEvent" },
     ],
   },
   {
@@ -419,11 +476,21 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "direct-no-register",
     guard:
-      "pageProcessing registers its job on the page queue (processing.ts:1559), so the next save's job waits for it (1468). Without it two saves of a route template run at once, and the first, whose batch claims again after its routes script (1539 -> 657-672), can store its version after the second's (templateTwoSaves). For a static page it only changes known findings: every store is still ordered by the enqueue-time claims and every write registers itself (589)",
+      "pageProcessing registers its job on the page queue (processing.ts:1559), so the next save's job waits for it (1468)",
     file: "processing.ts",
     edits: [["  pageProcessingQueues.set(pagePath, next);\n", ""]],
-    kind: "guard",
-    caughtBy: [{ scenario: "templateTwoSaves", rule: "NoStepBack" }],
+    kind: "not a guard",
+    caughtBy: [
+      {
+        scenario: "staticVsFullRebuildWorkers",
+        recount: "worker-pass-shares-an-older-generation",
+      },
+      {
+        scenario: "staticTwoSavesVsFullRebuildWorkers",
+        recount: "worker-pass-shares-an-older-generation",
+      },
+    ],
+    why: "two saves' jobs then run at once. Each claimed at its event and a route template's batch publishes under that claim (processing.ts:1573-1582), so the older one's store fails its check whichever lands first, and every write still registers itself on the queue (589). It used to show the template's second claim in its batch (templateTwoSaves), now gone; here it only changes when a save's write is queued against the worker pass's, so worker-pass-shares-an-older-generation is counted in other schedules",
   },
   {
     id: "write-no-chain",
@@ -958,14 +1025,9 @@ export const MUTATIONS: readonly Mutation[] = [
       "removePage registers its dist/ removal on the page's queue, so a write queued after it waits for it (processing.ts:1614)",
     file: "processing.ts",
     edits: [["  pageProcessingQueues.set(absolutePagePath, removal);\n", ""]],
-    kind: "guard",
-    caughtBy: [
-      { scenario: "templateSaveVsDelete", rule: "MemoryMatchesDist" },
-      {
-        scenario: "templateFullRebuildVsDeleteSerial",
-        rule: "MemoryMatchesDist",
-      },
-    ],
+    kind: "survives",
+    caughtBy: [],
+    why: "a write queued after a delete comes from a job that claimed after it, so it read the page again: here only a re-create's full rebuild. If the removal lands after that write, the delete's own trailing full rebuild (watch.ts:411-413) writes the page again, so dist/ settles the same; DistDeletedStaysDeleted does not apply once the page exists again, and memory and dist/ disagree only for a moment",
   },
   {
     id: "delete-memory-late",
@@ -982,11 +1044,9 @@ export const MUTATIONS: readonly Mutation[] = [
         "  pageProcessingQueues.set(absolutePagePath, removal);\n  await removal;\n  if (!BascikConfig.isBuild) {\n    mem.removePage(absolutePagePath);\n  }\n};",
       ],
     ],
-    kind: "guard",
-    caughtBy: [
-      { scenario: "staticBootDeleteSerial", rule: "DeletedStaysDeleted" },
-      { scenario: "templateVsBootDeleteSerial", rule: "DeletedStaysDeleted" },
-    ],
+    kind: "survives",
+    caughtBy: [],
+    why: "between the delete and its dist/ removal memory still holds the page, but nothing here reads it then: every job that could store or reload it was superseded by the delete's bump (1583), and the boot's held reload of it is dropped (isHeldPublicationCurrent). A request in that window would be served the deleted page, which the check does not model. A re-create stored before the removal ends is cleared by it, and the delete's trailing full rebuild stores it again",
   },
   {
     id: "expansion-no-route-record",
@@ -1051,8 +1111,8 @@ export const MUTATIONS: readonly Mutation[] = [
     file: "processing.ts",
     edits: [
       [
-        "          pageGenerations.get(pageGenKey(job.pagePath)) ?? 0,\n",
-        "          pageGenerations.get(pageGenKey(job.pagePath))!,\n",
+        "  pageGenerations.get(pageGenKey(absolutePagePath)) ?? 0;\n",
+        "  pageGenerations.get(pageGenKey(absolutePagePath))!;\n",
       ],
     ],
     kind: "guard",
@@ -1163,18 +1223,9 @@ export const MUTATIONS: readonly Mutation[] = [
       "the end of boot removes pages deleted during boot (watch.ts:372-377), applied to the check's mirror",
     file: "mirror",
     edits: [],
-    kind: "guard",
-    caughtBy: [
-      { scenario: "templateVsBootDeleteSerial", rule: "SettlesFresh" },
-      {
-        scenario: "templateVsBootDeleteSerial",
-        witness: "end of boot removes what the boot compile stored",
-      },
-      {
-        scenario: "templateVsBootDeleteWorkers",
-        witness: "end of boot removes what the boot compile stored",
-      },
-    ],
+    kind: "survives",
+    caughtBy: [],
+    why: "the boot compile claims each page when it lists it, before reading it (processing.ts:1176-1185), so a delete during boot supersedes it and it stores nothing after the delete: within these bounds the end of boot's removePage has nothing left to clear. watch.ts keeps it for what the bounds leave out",
   },
 ];
 

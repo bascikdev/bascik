@@ -547,6 +547,10 @@ const nextPageGeneration = (absolutePagePath: string): number => {
   return next;
 };
 
+/** The page's generation now, 0 when nothing has claimed it. */
+const currentPageGeneration = (absolutePagePath: string): number =>
+  pageGenerations.get(pageGenKey(absolutePagePath)) ?? 0;
+
 const isCurrentGeneration = (
   absolutePagePath: string,
   generation: number,
@@ -639,6 +643,11 @@ export const processPageBatch = async (
   initialPageErrors: PageProcessingError[] = [],
   /** Receives every page's build-script counts, for the boot summary line. */
   scriptStats?: BuildScriptStats,
+  /**
+   * Generations the caller claimed for some pages before it read them; those
+   * pages are not claimed again here.
+   */
+  claimed?: ReadonlyMap<string, number>,
 ): Promise<string[]> => {
   // A shared syntax checker that stopped in an earlier build gets a fresh start.
   resetModuleCheckerForBuild();
@@ -658,7 +667,7 @@ export const processPageBatch = async (
   const claimPage = (pagePath: string): number => {
     let gen = pagesClaimed.get(pagePath);
     if (gen === undefined) {
-      gen = nextPageGeneration(pagePath);
+      gen = claimed?.get(pagePath) ?? nextPageGeneration(pagePath);
       pagesClaimed.set(pagePath, gen);
     }
     return gen;
@@ -1164,20 +1173,32 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
       useWorkers && pageList.length > 0
         ? startPagePool(pageList, maxWorkers)
         : null;
-    return { pageList, pool };
+    // Each page's generation is taken as soon as the pages are known, before
+    // any of them is read (a route template is read during expansion), so a
+    // save or delete that comes later supersedes this rebuild for that page.
+    // The serial path claims; the worker path captures (see below).
+    const generations = new Map(
+      pageList.map((pagePath) => [
+        pagePath,
+        pool ? currentPageGeneration(pagePath) : nextPageGeneration(pagePath),
+      ]),
+    );
+    return { pageList, pool, generations };
   });
   const phase: PagePoolPhase = { listed };
   if (useWorkers) pagePoolPhases.add(phase);
   let pageList: string[];
   let pool: PagePool | null;
+  let generations: Map<string, number>;
   let componentList: ComponentList;
   let globalStylesHtml: string;
   try {
-    [{ pageList, pool }, componentList, globalStylesHtml] = await Promise.all([
-      listed,
-      loadComponentList(),
-      resolveInlineStylesHtml(),
-    ]);
+    [{ pageList, pool, generations }, componentList, globalStylesHtml] =
+      await Promise.all([
+        listed,
+        loadComponentList(),
+        resolveInlineStylesHtml(),
+      ]);
   } catch (error) {
     // Promise.all rejects on the first failure, which can come before the
     // page list (and so the pool) exists: wait for it, then stop the pool,
@@ -1256,20 +1277,13 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
     ];
     const results: PageWorkerResult[] = [];
     const pageErrors: PageProcessingError[] = [...expansionErrors];
-    // A broad worker rebuild captures each page's current generation WITHOUT
-    // bumping it, so a concurrent specific page edit (pageProcessing) or a
-    // newer batch that bumps a higher generation always supersedes this broad
-    // pass. The worker publishes only if its captured generation is still the
-    // latest when the result finally lands.
-    const pagesClaimed = new Map<string, number>();
-    for (const job of allJobs) {
-      if (!pagesClaimed.has(job.pagePath)) {
-        pagesClaimed.set(
-          job.pagePath,
-          pageGenerations.get(pageGenKey(job.pagePath)) ?? 0,
-        );
-      }
-    }
+    // A broad worker rebuild captured each page's current generation WITHOUT
+    // bumping it (once the pages were listed, above), so a concurrent specific
+    // page edit (pageProcessing) or a newer batch that bumps a higher
+    // generation always supersedes this broad pass. The worker publishes only
+    // if its captured generation is still the latest when the result finally
+    // lands.
+    const pagesClaimed = generations;
 
     // Apply main-thread side effects for one worker result. The page bytes
     // arrived as a transferred ArrayBuffer (prompt 86); wrap them in a Buffer
@@ -1424,6 +1438,7 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
       globalStylesHtml,
       expansionErrors,
       scriptStats,
+      generations,
     );
   }
 
@@ -1555,10 +1570,15 @@ export const pageProcessing = (
           resolveAvailable(undefined);
           return undefined;
         }
+        // The batch publishes under this save's own generation, claimed
+        // before the template was read, instead of claiming one after it.
         const relativePaths = await processPageBatch(
           jobs,
           componentList,
           globalStylesHtml,
+          [],
+          undefined,
+          new Map([[pagePath, generation]]),
         );
         resolveAvailable(relativePaths[0]);
         return relativePaths[0];

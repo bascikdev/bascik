@@ -176,22 +176,6 @@
  *
  * Findings (the ledger below keeps each scenario strict)
  * ────────
- * - template-read-before-claim (e433165d placed the claims after
- *   expansion; the template text is read during it and kept as
- *   preCleanedHtml, processing.ts:354/407, page-transpile.ts:236-237). A
- *   full rebuild or the boot compile expands every page before it claims
- *   (serial :1216-1227 then :1411 -> 657-672) or captures (workers
- *   :1259-1267), and pageProcessing's template branch claims a second time
- *   in processPageBatch (:1539 -> 657-672). A save or delete made during
- *   that expansion is overwritten with the old template (two template
- *   saves: the first is stored after the second was reported), or the
- *   deleted routes come back in memory and dist/. After boot nothing
- *   removes them until a restart; the end of boot runs removePage again
- *   (watch.ts:372-377), which clears memory, but in some orders the boot
- *   compile's write lands after that removal and dist/ keeps the route.
- *   Timing: the routes script, which always does real I/O (a mkdir and a
- *   temporary module, routes.ts:483-491), must outlast the 100 ms after the
- *   template read; plausible.
  * - component-list-loaded-before-claim (since e433165d, which put the claim
  *   after processAllPages' component list load). processAllPages loads the
  *   component list (processing.ts:1171-1175) before it claims (serial,
@@ -225,14 +209,10 @@
  * The faulty-event predicates read what the harness observes (reads,
  * checks, stores, writes, events), not generations or claims, which the
  * harness cannot see. Most pick out their finding's mechanism (a list
- * load across a component event, a store after a full rebuild's).
- * template-read-before-claim's cannot see the claim, so it credits any
- * store, by a job that reads the template before it claims, of a version
- * it read that was no longer on disk at its check: in the template
- * scenarios a new bug with that same symptom would be credited to it, and
- * would show only as a change in its pinned counts.
- * For every finding the ledger pins both the schedules and the violations,
- * so such a change fails the run either way.
+ * load across a component event, a store after a full rebuild's). For
+ * every finding the ledger pins both the schedules and the violations, so a
+ * new bug with the same symptom, credited to it, fails the run as a change
+ * in its pinned counts.
  *
  * Guards
  * ──────
@@ -1878,7 +1858,7 @@ const NoStepBack: Rule<World> = {
 const NothingStaleAfterEvent: Rule<World> = {
   name: "NothingStaleAfterEvent",
   sentence:
-    "Once the watcher has reported a page save or a component edit, the memory store and the reload stream never take content built from an older page save or site-nav save: both handlers claim the page's generation at the event (processing.ts:1463-1467 and 919-923), so any job that started earlier can no longer publish (processing.ts:526-534; processing-build.test.ts \"gives a queued direct page edit ownership over an older broad rebuild\"). A route template's save claims again after it reads the template (processing.ts:1539 -> 657-672), which is the template-read-before-claim finding. A component add and a re-created page start a full rebuild, which claims nothing at the event, so they are not such events.",
+    "Once the watcher has reported a page save or a component edit, the memory store and the reload stream never take content built from an older page save or site-nav save: both handlers claim the page's generation at the event (processing.ts:1463-1467 and 919-923), so any job that started earlier can no longer publish (processing.ts:526-534; processing-build.test.ts \"gives a queued direct page edit ownership over an older broad rebuild\"). A route template's save publishes under the generation it claimed at the event (processing.ts:1573-1582). A component add and a re-created page start a full rebuild, which claims nothing at the event, so they are not such events.",
   when: "every step",
   check: (w) => {
     const found: RuleBreak[] = [];
@@ -2196,31 +2176,6 @@ const WITNESSES = {
   "boot publishes": {
     when: "settled",
     reached: (w) => (w.stores.get("the boot compile") ?? 0) > 0,
-  },
-  /**
-   * The boot compile stored the page after you deleted it during boot, and
-   * once nothing is pending memory and dist/ are empty: only the end of
-   * boot's removePage (watch.ts:372-377) can clear that store, since the
-   * trailing rebuild lists no page and so removes nothing.
-   */
-  "end of boot removes what the boot compile stored": {
-    when: "settled",
-    reached: (w) => {
-      const deletedAt = w.events.findIndex((event) => event.kind === "delete");
-      return (
-        deletedAt >= 0 &&
-        w.events.some(
-          (event, index) =>
-            index > deletedAt &&
-            event.kind === "store" &&
-            event.actor === "the boot compile",
-        ) &&
-        w.source === null &&
-        w.routes.every(
-          (route) => !w.memoryVersion(route) && !w.distVersion(route),
-        )
-      );
-    },
   },
 } satisfies Record<string, Omit<Witness<World>, "name">>;
 
@@ -2632,7 +2587,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "batch check drops a stale compile",
     ],
-    minSchedules: 161,
+    minSchedules: 150,
   }),
   staticBootDeleteSerial: publicationScenario({
     ...base,
@@ -2699,7 +2654,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "batch check drops a stale compile",
     ],
-    minSchedules: 91,
+    minSchedules: 87,
   }),
   staticVsFullRebuildWorkers: publicationScenario({
     ...base,
@@ -2777,7 +2732,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "batch check drops a stale compile",
     ],
-    minSchedules: 621,
+    minSchedules: 603,
   }),
   serverRemovedVsFullRebuildSerialPlain: publicationScenario({
     ...base,
@@ -2797,7 +2752,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "batch check drops a stale compile",
     ],
-    minSchedules: 433,
+    minSchedules: 415,
   }),
   serverRemovedVsFullRebuildWorkers: publicationScenario({
     ...base,
@@ -2817,7 +2772,7 @@ const SCENARIOS = {
       "dist write",
     ],
     witnesses: ["newest save published", "worker check drops a stale result"],
-    minSchedules: 1694,
+    minSchedules: 1674,
   }),
   serverRemovedVsFullRebuildWorkersPlain: publicationScenario({
     ...base,
@@ -2835,7 +2790,7 @@ const SCENARIOS = {
       "dist write",
     ],
     witnesses: ["newest save published", "worker check drops a stale result"],
-    minSchedules: 1162,
+    minSchedules: 1142,
   }),
   componentEditVsFullRebuildSerial: publicationScenario({
     ...base,
@@ -2854,7 +2809,7 @@ const SCENARIOS = {
       "component add published",
       "batch check drops a stale compile",
     ],
-    minSchedules: 258,
+    minSchedules: 236,
   }),
   componentEditVsFullRebuildWorkers: publicationScenario({
     ...base,
@@ -2875,7 +2830,7 @@ const SCENARIOS = {
       "component add published",
       "worker check drops a stale result",
     ],
-    minSchedules: 483,
+    minSchedules: 473,
   }),
 
   componentEditVsFullRebuildThenSave: publicationScenario({
@@ -2907,7 +2862,7 @@ const SCENARIOS = {
       "component add published",
       "batch check drops a stale compile",
     ],
-    minSchedules: 114,
+    minSchedules: 102,
   }),
 
   // ── Route templates ──
@@ -2930,7 +2885,7 @@ const SCENARIOS = {
       "newest content reloaded",
       "batch check drops a stale compile",
     ],
-    minSchedules: 99,
+    minSchedules: 77,
   }),
   templateSaveVsDelete: publicationScenario({
     ...base,
@@ -2948,7 +2903,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "re-created page published"],
-    minSchedules: 160,
+    minSchedules: 152,
   }),
   templateVsBootSaveSerial: publicationScenario({
     ...base,
@@ -2971,7 +2926,7 @@ const SCENARIOS = {
       "newest content reloaded",
       "batch check drops a stale compile",
     ],
-    minSchedules: 523,
+    minSchedules: 344,
   }),
   templateVsBootSaveWorkers: publicationScenario({
     ...base,
@@ -2995,7 +2950,7 @@ const SCENARIOS = {
       "boot publishes",
       "worker check drops a stale result",
     ],
-    minSchedules: 821,
+    minSchedules: 788,
   }),
   templateVsBootDeleteSerial: publicationScenario({
     ...base,
@@ -3013,12 +2968,12 @@ const SCENARIOS = {
       "dist write",
       "dist delete",
     ],
-    witnesses: [
-      "deleted page gone",
-      "boot publishes",
-      "end of boot removes what the boot compile stored",
-    ],
-    minSchedules: 150,
+    // No witness that the end of boot's removePage clears a store the boot
+    // compile made after the delete: the boot compile claims each page once
+    // it is listed, before it reads it, so the delete supersedes it and it
+    // stores nothing after the delete (processing.ts:1176-1185).
+    witnesses: ["deleted page gone", "boot publishes"],
+    minSchedules: 130,
   }),
   templateVsBootDeleteWorkers: publicationScenario({
     ...base,
@@ -3038,12 +2993,12 @@ const SCENARIOS = {
       "dist write",
       "dist delete",
     ],
-    witnesses: [
-      "deleted page gone",
-      "boot publishes",
-      "end of boot removes what the boot compile stored",
-    ],
-    minSchedules: 178,
+    // No witness that the end of boot's removePage clears a store the boot
+    // compile made after the delete: the boot compile claims each page once
+    // it is listed, before it reads it, so the delete supersedes it and it
+    // stores nothing after the delete (processing.ts:1176-1185).
+    witnesses: ["deleted page gone", "boot publishes"],
+    minSchedules: 150,
   }),
   templateFullRebuildVsDeleteSerial: publicationScenario({
     ...base,
@@ -3061,7 +3016,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone"],
-    minSchedules: 150,
+    minSchedules: 110,
   }),
   templateTwoSaves: publicationScenario({
     ...base,
@@ -3091,7 +3046,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "worker check drops a stale result"],
-    minSchedules: 182,
+    minSchedules: 126,
   }),
 } satisfies Record<string, Scenario<World>>;
 
@@ -3104,10 +3059,6 @@ const SCENARIOS = {
 // finding's `faulty` picks out its own events from the history: the stores
 // (or held reloads) its bug makes, plus the reloads and writes that carry
 // what those stores stored. Each finding also has replay tests below.
-
-/** A save or delete of the page (a re-create is a save). */
-const isPageEvent = (event: PublicationEvent): boolean =>
-  event.kind === "save" || event.kind === "delete";
 
 /** The jobs processAllPages runs: a full rebuild, or the boot compile. */
 const isFullRebuild = (actor: string): boolean =>
@@ -3150,43 +3101,6 @@ const faultyStores = (
       stores.add(index);
   }
   return stores;
-};
-
-/**
- * template-read-before-claim: a route template's store by a job that reads
- * the template before it claims (processAllPages, or pageProcessing's second
- * claim in processPageBatch), whose content is the version it read, was no
- * longer the file on disk at its generation check, and passed that check
- * although a save or delete came between the start of that read and the
- * check (processing.ts:354/407 and page-transpile.ts:236-237).
- */
-const templateReadFaults = (w: World): Set<number> => {
-  if (!w.options.template) return new Set();
-  return withConsequences(
-    w.events,
-    faultyStores(w.events, (store, _index, checkedAt) => {
-      if (
-        !/^(full rebuild \d+|the boot compile|the save-\d+ job)$/.test(
-          store.actor,
-        )
-      )
-        return false;
-      const checkpoint = w.events[checkedAt];
-      const readAt = lastBefore(
-        w.events,
-        checkedAt,
-        (event) => event.kind === "read" && event.actor === store.actor,
-      );
-      const read = readAt === undefined ? undefined : w.events[readAt];
-      return (
-        read?.kind === "read" &&
-        checkpoint.kind === "checkpoint" &&
-        read.version === store.version!.page &&
-        checkpoint.source !== read.version &&
-        w.events.slice(read.startedAt, checkedAt).some(isPageEvent)
-      );
-    }),
-  );
 };
 
 /**
@@ -3272,10 +3186,6 @@ const componentListFaults = (w: World): Set<number> =>
     }),
   );
 
-const TEMPLATE_READ = {
-  id: "template-read-before-claim",
-  faulty: templateReadFaults,
-};
 const COMPONENT_LIST = {
   id: "component-list-loaded-before-claim",
   faulty: componentListFaults,
@@ -3338,10 +3248,10 @@ const LEDGER: Partial<
     {
       ...COMPONENT_LIST,
       breaks: {
-        NoStepBack: [26, 52],
-        NothingStaleAfterEvent: [68, 136],
-        DistNoStepBack: [26, 26],
-        SettlesFresh: [68, 68],
+        NoStepBack: [17, 34],
+        NothingStaleAfterEvent: [52, 104],
+        DistNoStepBack: [17, 17],
+        SettlesFresh: [52, 52],
       },
     },
   ],
@@ -3349,10 +3259,10 @@ const LEDGER: Partial<
     {
       ...COMPONENT_LIST,
       breaks: {
-        NoStepBack: [92, 184],
-        NothingStaleAfterEvent: [132, 264],
-        DistNoStepBack: [92, 92],
-        SettlesFresh: [92, 92],
+        NoStepBack: [76, 152],
+        NothingStaleAfterEvent: [107, 214],
+        DistNoStepBack: [76, 76],
+        SettlesFresh: [76, 76],
       },
     },
     {
@@ -3368,85 +3278,9 @@ const LEDGER: Partial<
     {
       ...COMPONENT_LIST,
       breaks: {
-        NoStepBack: [23, 46],
-        NothingStaleAfterEvent: [56, 112],
-        DistNoStepBack: [23, 23],
-      },
-    },
-  ],
-  templateSaveVsDelete: [
-    {
-      ...TEMPLATE_READ,
-      breaks: {
-        DeletedStaysDeleted: [12, 24],
-        DistDeletedStaysDeleted: [12, 12],
-        SettlesFresh: [12, 12],
-      },
-    },
-  ],
-  templateVsBootSaveSerial: [
-    {
-      ...TEMPLATE_READ,
-      breaks: {
-        NoStepBack: [44, 88],
-        NothingStaleAfterEvent: [78, 122],
-        DistNoStepBack: [44, 44],
-        SettlesFresh: [44, 44],
-      },
-    },
-  ],
-  templateVsBootSaveWorkers: [
-    {
-      ...TEMPLATE_READ,
-      breaks: {
-        NoStepBack: [60, 120],
-        NothingStaleAfterEvent: [106, 166],
-        DistNoStepBack: [60, 60],
-        SettlesFresh: [60, 60],
-      },
-    },
-  ],
-  templateVsBootDeleteSerial: [
-    {
-      ...TEMPLATE_READ,
-      breaks: {
-        DeletedStaysDeleted: [48, 48],
-      },
-    },
-  ],
-  templateVsBootDeleteWorkers: [
-    {
-      ...TEMPLATE_READ,
-      breaks: {
-        DeletedStaysDeleted: [64, 64],
-      },
-    },
-  ],
-  templateFullRebuildVsDeleteSerial: [
-    {
-      ...TEMPLATE_READ,
-      breaks: {
-        DeletedStaysDeleted: [60, 120],
-        DistDeletedStaysDeleted: [60, 60],
-        SettlesFresh: [60, 60],
-      },
-    },
-  ],
-  templateTwoSaves: [
-    {
-      ...TEMPLATE_READ,
-      breaks: {
-        NothingStaleAfterEvent: [2, 4],
-      },
-    },
-  ],
-  templateFullRebuildVsDeleteWorkers: [
-    {
-      ...TEMPLATE_READ,
-      breaks: {
-        DeletedStaysDeleted: [84, 168],
-        DistDeletedStaysDeleted: [84, 84],
-        SettlesFresh: [84, 84],
+        NoStepBack: [14, 28],
+        NothingStaleAfterEvent: [40, 80],
+        DistNoStepBack: [14, 14],
       },
     },
   ],
@@ -3628,7 +3462,7 @@ const collapse = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 const ONLY = process.env.INTERLEAVINGS_ONLY;
 const DISCOVER = process.env.INTERLEAVINGS_DISCOVER;
-const ALL_FINDINGS = [TEMPLATE_READ, COMPONENT_LIST, WORKER_CAPTURE];
+const ALL_FINDINGS = [COMPONENT_LIST, WORKER_CAPTURE];
 
 describe("dev page publication ordering (every schedule of the real processing.ts)", () => {
   const selected = Object.entries(SCENARIOS).filter(
@@ -3724,22 +3558,10 @@ describe("dev page publication ordering (every schedule of the real processing.t
 
 const SAVE_PAGE =
   "You save the page as version 1; the watcher's change event calls pageProcessing (watch.ts:400-406)";
-const SAVE_TEMPLATE =
-  "You save the template as version 1; the watcher's change event calls pageProcessing (watch.ts:400-406)";
-const SAVE_TEMPLATE_2 =
-  "You save the template as version 2; the watcher's change event calls pageProcessing (watch.ts:400-406)";
 const EDIT_COMPONENT =
   "You save the site-nav component; the components watcher calls selectivelyProcessPages (watch.ts:477-486)";
 const ADD_COMPONENT =
   "You add the site-footer component, which the page uses; the components watcher starts a full rebuild (watch.ts:467-475)";
-const DELETE_TEMPLATE =
-  "You delete the template; the watcher's unlink event calls removePage, then a full rebuild (watch.ts:407-414)";
-const DELETE_TEMPLATE_DURING_BOOT =
-  "You delete the template during boot; the watcher's unlink event calls removePage and marks it for the end of boot (watch.ts:407-414)";
-const BOOT =
-  "The dev server boots: the boot compile (processAllPages) starts (watch.ts:367-378, 433-438)";
-const BOOT_ASSETS_COPIED =
-  "The boot compile's copy of the static assets finishes (watch.ts:369)";
 
 interface ReplayCase {
   readonly title: string;
@@ -3760,153 +3582,17 @@ interface ReplayCase {
 const REPLAYS: readonly ReplayCase[] = [
   {
     title:
-      "the boot compile stores a route template read before a save over the save (processing.ts:1216-1227 then 1411 -> 657-672)",
-    finding: TEMPLATE_READ.id,
-    scenario: "templateVsBootSaveSerial",
-    steps: [
-      BOOT,
-      "The boot compile finishes listing the pages folder (the template is there)",
-      "The boot compile finishes loading component list L1 (it holds site-nav v0)",
-      "The boot compile finishes reading the template (it gets version 0)",
-      SAVE_TEMPLATE,
-      "The save-1 job finishes reading the template (it gets version 1)",
-      "The save-1 job's routes script (on version 1) finishes",
-      // The boot compile claims only now, above the save, and compiles version 0.
-      "The boot compile's routes script (on version 0) finishes",
-      "The save-1 job's write of dist/post.html (page v1 + site-nav v0) lands",
-      BOOT_ASSETS_COPIED,
-      "The boot compile's write of dist/post.html (page v0 + site-nav v0) lands",
-    ],
-    breaks: [
-      "NoStepBack",
-      "NothingStaleAfterEvent",
-      "DistNoStepBack",
-      "SettlesFresh",
-    ],
-    settlesAs: [
-      "memory post.html: page v0 + site-nav v0; dist/post.html: page v0 + site-nav v0",
-      "reloads sent: page v1 + site-nav v0 (by the save-1 job), page v0 + site-nav v0 (by the boot compile)",
-    ],
-  },
-  {
-    title:
-      "the boot compile's page worker stores a route template read before a save over the save (processing.ts:1259-1267 -> 1282)",
-    finding: TEMPLATE_READ.id,
-    scenario: "templateVsBootSaveWorkers",
-    steps: [
-      BOOT,
-      "The boot compile finishes listing the pages folder (the template is there)",
-      "The boot compile finishes loading component list L1 (it holds site-nav v0)",
-      "The boot compile finishes reading the template (it gets version 0)",
-      SAVE_TEMPLATE,
-      "The save-1 job finishes reading the template (it gets version 1)",
-      "The save-1 job's routes script (on version 1) finishes",
-      // The worker pass captures the save's generation only now, after expanding version 0.
-      "The boot compile's routes script (on version 0) finishes",
-      "The save-1 job's write of dist/post.html (page v1 + site-nav v0) lands",
-      "The boot compile's page worker posts its result to the main thread",
-      "The boot compile's write of dist/post.html (page v0 + site-nav v0) lands",
-      BOOT_ASSETS_COPIED,
-    ],
-    breaks: [
-      "NoStepBack",
-      "NothingStaleAfterEvent",
-      "DistNoStepBack",
-      "SettlesFresh",
-    ],
-    settlesAs: [
-      "memory post.html: page v0 + site-nav v0; dist/post.html: page v0 + site-nav v0",
-      "reloads sent: page v1 + site-nav v0 (by the save-1 job), page v0 + site-nav v0 (by the boot compile)",
-    ],
-  },
-  {
-    title:
-      "a full rebuild puts back the routes of a template deleted while it ran its routes script",
-    finding: TEMPLATE_READ.id,
-    scenario: "templateFullRebuildVsDeleteSerial",
-    steps: [
-      ADD_COMPONENT,
-      "Full rebuild 1 finishes listing the pages folder (the template is there)",
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0 and site-footer)",
-      "Full rebuild 1 finishes reading the template (it gets version 0)",
-      DELETE_TEMPLATE,
-      // It claims above the delete's generation and stores the route again.
-      "Full rebuild 1's routes script (on version 0) finishes",
-      "The delete's delete of dist/post.html lands",
-      "Full rebuild 1's write of dist/post.html (page v0 + site-nav v0 + site-footer) lands",
-      // The trailing rebuild finds no template, so nothing removes the route.
-      "Full rebuild 2 finishes listing the pages folder (the template is gone)",
-      "Full rebuild 2 finishes loading component list L3 (it holds site-nav v0 and site-footer)",
-    ],
-    breaks: ["DeletedStaysDeleted", "DistDeletedStaysDeleted", "SettlesFresh"],
-    settlesAs: [
-      "memory post.html: page v0 + site-nav v0 + site-footer; dist/post.html: page v0 + site-nav v0 + site-footer",
-      "reloads sent: page v0 + site-nav v0 + site-footer (by full rebuild 1)",
-    ],
-  },
-  {
-    title:
-      "a template save's own batch puts back the routes of a template deleted during its routes script (processing.ts:1539 -> 657-672)",
-    finding: TEMPLATE_READ.id,
-    scenario: "templateSaveVsDelete",
-    steps: [
-      SAVE_TEMPLATE,
-      "The save-1 job finishes reading the template (it gets version 1)",
-      DELETE_TEMPLATE,
-      "The save-1 job's routes script (on version 1) finishes",
-      "The delete's delete of dist/post.html lands",
-      "The save-1 job's write of dist/post.html (page v1 + site-nav v0) lands",
-      "Full rebuild 1 finishes listing the pages folder (the template is gone)",
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0)",
-    ],
-    breaks: ["DeletedStaysDeleted", "DistDeletedStaysDeleted", "SettlesFresh"],
-    settlesAs: [
-      "memory post.html: page v1 + site-nav v0; dist/post.html: page v1 + site-nav v0",
-      "reloads sent: page v1 + site-nav v0 (by the save-1 job)",
-    ],
-  },
-  {
-    title:
-      "the boot compile stores a template deleted during boot; the end of boot clears memory, and removes dist/ once the boot's write has landed (watch.ts:372-377)",
-    finding: TEMPLATE_READ.id,
-    scenario: "templateVsBootDeleteSerial",
-    steps: [
-      BOOT,
-      "The boot compile finishes listing the pages folder (the template is there)",
-      "The boot compile finishes loading component list L1 (it holds site-nav v0)",
-      "The boot compile finishes reading the template (it gets version 0)",
-      DELETE_TEMPLATE_DURING_BOOT,
-      "The boot compile's routes script (on version 0) finishes",
-      "The delete's delete of dist/[slug].html lands (no such file)",
-      // Boot ends: removePage runs again for the template (watch.ts:374),
-      // and its removal waits on the page queue for the boot's write.
-      BOOT_ASSETS_COPIED,
-      "The boot compile's write of dist/post.html (page v0 + site-nav v0) lands",
-      "The boot compile's delete of dist/post.html lands",
-      "Full rebuild 1 finishes listing the pages folder (the template is gone)",
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0)",
-    ],
-    breaks: ["DeletedStaysDeleted"],
-    settlesAs: [
-      "memory post.html: nothing; dist/post.html: nothing",
-      // The boot compile's held reload is dropped once boot ends: the
-      // delete, and the end of boot's removePage, claimed the page since.
-      "reloads sent: none",
-    ],
-  },
-  {
-    title:
-      "a full rebuild out-claims a component edit made while it loaded the component list (processing.ts:1171-1175 then 1411 -> 657-672)",
+      "a full rebuild out-claims a component edit made while it listed the pages and loaded the component list (processing.ts:1176-1185 beside 1196-1201)",
     finding: COMPONENT_LIST.id,
     scenario: "componentEditVsFullRebuildSerial",
     steps: [
       ADD_COMPONENT,
-      "Full rebuild 1 finishes listing the pages folder (the page is there)",
+      // L2's load began with the listing, before the edit, so it reads the old site-nav.
       EDIT_COMPONENT,
-      // L2's load began before the edit, so it read the old site-nav.
+      // The listing ends after the edit: full rebuild 1 claims above the component rebuild.
+      "Full rebuild 1 finishes listing the pages folder (the page is there)",
       "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0 and site-footer)",
       "The component rebuild finishes loading component list L3 (it holds site-nav v1 and site-footer)",
-      // Full rebuild 1 claims only now, above the component rebuild, and stores site-nav v0.
       "Full rebuild 1 finishes reading the page (it gets version 0)",
       // The component rebuild's check fails: its site-nav v1 compile is dropped.
       "The component rebuild finishes reading the page (it gets version 0)",
@@ -3941,25 +3627,6 @@ const REPLAYS: readonly ReplayCase[] = [
     settlesAs: [
       "memory index.html: page v1 + site-nav v0; dist/index.html: page v1 + site-nav v0",
       "reloads sent: page v1 + site-nav v0 + site-footer (by full rebuild 1), page v1 + site-nav v0 (by the save-1 job)",
-    ],
-  },
-  {
-    title:
-      "a template's first save is stored after its second was reported: its batch claims again after the routes script (processing.ts:1539 -> 657-672)",
-    finding: TEMPLATE_READ.id,
-    scenario: "templateTwoSaves",
-    steps: [
-      SAVE_TEMPLATE,
-      "The save-1 job finishes reading the template (it gets version 1)",
-      SAVE_TEMPLATE_2,
-      "The save-1 job's routes script (on version 1) finishes",
-      "The save-2 job finishes reading the template (it gets version 2)",
-      "The save-2 job's routes script (on version 2) finishes",
-      "The save-2 job's write of dist/post.html (page v2 + site-nav v0) lands",
-    ],
-    breaks: ["NothingStaleAfterEvent"],
-    settlesAs: [
-      "memory post.html: page v2 + site-nav v0; dist/post.html: page v2 + site-nav v0",
     ],
   },
 ];
