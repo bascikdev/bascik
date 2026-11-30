@@ -1983,12 +1983,12 @@ describe("the checks above are not vacuous", () => {
       const unguardedMinify = (html: string): string =>
         html
           .replace(
-            /(<script(?: type="module")?>)([\s\S]*?)(<\/script>)/g,
+            /(<script(?: type="module")?>)([\s\S]*?)(<\/script[^>]*>)/gi,
             (_all, open: string, body: string, close: string) =>
               open + minifyJs(body) + close,
           )
           .replace(
-            /(<style>)([\s\S]*?)(<\/style>)/g,
+            /(<style>)([\s\S]*?)(<\/style[^>]*>)/gi,
             (_all, open: string, body: string, close: string) =>
               open + minifyCss(body) + close,
           );
