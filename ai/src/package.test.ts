@@ -249,6 +249,43 @@ describe("the package", () => {
     }
   });
 
+  it("gives no catalog component a vertical outer margin", async () => {
+    // A reply is one spacing stack: the page spaces its parts, so a
+    // component with a margin of its own sits twice as far from the next.
+    // An ask-button is the exception: its buttons wrap in a row.
+    const dir = join(components, "catalog");
+    for (const file of (await readdir(dir)).filter((name) =>
+      name.endsWith(".html"),
+    )) {
+      if (file === "ask-button.html") continue;
+      const source = await readFile(join(dir, file), "utf8");
+      const [, style = "", markup = ""] =
+        /<style>([\s\S]*?)<\/style>([\s\S]*)/.exec(source) ?? [];
+      const root = /<[a-z][a-z0-9-]*\s[^>]*?class="([^"\s]+)/.exec(markup);
+      if (!root) continue;
+      const rule = new RegExp(
+        `(?:^|[\\s,}])\\.${root[1]}\\s*\\{([^}]*)\\}`,
+      ).exec(style)?.[1];
+      for (const [, property, value] of (rule ?? "").matchAll(
+        /(margin(?:-top|-bottom|-block(?:-start|-end)?)?)\s*:\s*([^;]+);/g,
+      )) {
+        const values = value.trim().split(/\s+/);
+        // The top and bottom of each shorthand: margin is top right bottom
+        // left, margin-block is start end, each repeating when left out.
+        const vertical =
+          property === "margin"
+            ? [values[0], values[2] ?? values[0]]
+            : property === "margin-block"
+              ? [values[0], values[1] ?? values[0]]
+              : [values[0]];
+        expect(
+          vertical.every((length) => /^0[a-z%]*$/.test(length ?? "")),
+          `${file}: .${root[1]} { ${property}: ${value} }`,
+        ).toBe(true);
+      }
+    }
+  });
+
   it("reads several catalog folders, the later one winning", async () => {
     const both = await readCatalog([
       join(components, "catalog"),
