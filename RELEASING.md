@@ -29,7 +29,11 @@ Every release goes through one pull request and then `yarn release`:
    `^1.0.0` either, so a dependent that ships against one needs a range that names
    it, such as `^1.2.0-rc.1` (see `docs/content/internals/ci-cd.md`, "Release
    candidates"). `pkg/e2e/scripts/release-manifests.test.ts` fails when a range
-   excludes a version.
+   excludes a version. The `adapter-core-floor` CI job (stage 4) proves the adapters'
+   floor: it runs both adapters' tests against the oldest `@bascik/bascik` their peer
+   range admits, installed from npm (`yarn adapter:core-floor`). When it fails, the
+   adapter uses something newer than its floor: raise the peer range to the release
+   that added it.
    The VS Code extension is the exception to "leave it alone": it compiles `lsp/src`
    into its VSIX instead of depending on `@bascik/language-server`, so a language
    server release that changes `lsp/src` comes with an extension release.
