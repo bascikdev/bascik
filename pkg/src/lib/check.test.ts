@@ -6,6 +6,7 @@ import {
   extractCustomTags,
   extractCustomTagOccurrences,
   checkProject,
+  isRuntimeComponentFile,
   formatFindingsHuman,
   formatFindingsJson,
   type CheckFindings,
@@ -733,6 +734,44 @@ describe("checkProject", () => {
         i.message.includes("truly-unused"),
       );
       expect(unusedTruly).toBeDefined();
+    });
+
+    it("components.runtime keeps request-time components out of the unused list", async () => {
+      await setupProject({
+        "pages/index.html": "<p>home</p>",
+        "components/catalog/note-box.html": "<div>note</div>",
+        "components/catalog/charts/bar-row.html": "<div>bar</div>",
+        "components/truly-unused/truly-unused.html": "<div>unused</div>",
+      });
+      listPagesMock.mockResolvedValue([join(workDir, "pages/index.html")]);
+      listComponentsMock.mockResolvedValue({
+        "note-box": {
+          fileName: join(workDir, "components/catalog/note-box.html"),
+        },
+        "bar-row": {
+          fileName: join(workDir, "components/catalog/charts/bar-row.html"),
+        },
+        "truly-unused": {
+          fileName: join(workDir, "components/truly-unused/truly-unused.html"),
+        },
+      });
+      const unused = async () =>
+        (await checkProject()).items
+          .filter((i) => i.category === "unused-component")
+          .map((i) => i.message)
+          .sort();
+
+      expect(await unused()).toEqual(["bar-row", "note-box", "truly-unused"]);
+      const original = (BascikConfig as any).components;
+      try {
+        (BascikConfig as any).components = {
+          ...original,
+          runtime: ["components/catalog"],
+        };
+        expect(await unused()).toEqual(["truly-unused"]);
+      } finally {
+        (BascikConfig as any).components = original;
+      }
     });
 
     it("a component tag written in a server or stream script's template counts as used", async () => {
@@ -2748,5 +2787,45 @@ describe("checkProject – request-time component rendering (prompt 157)", () =>
         item.category.startsWith("request-render-"),
       ),
     ).toEqual([]);
+  });
+});
+
+describe("isRuntimeComponentFile", () => {
+  const root = "/app";
+  it.each([
+    [
+      "/app/src/components/catalog/note-box.html",
+      ["src/components/catalog"],
+      true,
+    ],
+    ["/app/src/components/catalog/a/b.html", ["src/components/catalog/"], true],
+    [
+      "/app/src/components/catalog/a/b.html",
+      ["./src/components/catalog"],
+      true,
+    ],
+    ["/app/src/components/catalogue/x.html", ["src/components/catalog"], false],
+    ["/app/src/components/catalog/x.html", ["src/components/catalog/**"], true],
+    ["/app/src/components/catalog/x.html", ["src/components/*/x.html"], true],
+    [
+      "/app/src/components/cards/book-card.html",
+      ["src/components/**/*-card.html"],
+      true,
+    ],
+    [
+      "/app/src/components/cards/book-list.html",
+      ["src/components/**/*-card.html"],
+      false,
+    ],
+    ["src/components/catalog/x.html", ["src/components/catalog"], true],
+    [
+      "/elsewhere/src/components/catalog/x.html",
+      ["src/components/catalog"],
+      false,
+    ],
+    ["/app/src/components/catalog/x.html", [], false],
+    ["/app/src/components/catalog/x.html", undefined, false],
+  ])("%s with %j is %s", (file, patterns, expected) => {
+    expect(isRuntimeComponentFile(file, patterns, root)).toBe(expected);
   });
 });

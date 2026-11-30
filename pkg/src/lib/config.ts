@@ -150,6 +150,7 @@ export const defaultConfig: Omit<
   },
   components: {
     external: [],
+    runtime: [],
     // Equal to BUILD_EXPANSION_LIMITS in component-expansion.ts (a unit test
     // pins them), kept as literals so config.ts never imports the renderer.
     expansionLimits: {

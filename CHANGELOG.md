@@ -9,6 +9,12 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Added
+
+- `components.runtime` lists folders or globs of components that are written as tags only at request time, such as a generative-UI catalog a model draws on. `bascik --check` no longer reports them as "Unused components … Safe to delete", so `--check --strict` passes for such a project. Building and rendering are unchanged. See [`components.runtime`](https://bascik.dev/configuration#componentsruntime).
+
 ## [1.1.0] - 2026-11-27
 
 ### Added

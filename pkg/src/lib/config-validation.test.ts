@@ -793,6 +793,26 @@ describe("error action enums", () => {
     ).toHaveLength(1);
   });
 
+  it("accepts an array of folders or globs for components.runtime", () => {
+    expect(
+      validateConfigShape({
+        components: { runtime: ["src/components/catalog", "src/x/**"] },
+      }),
+    ).toEqual([]);
+    const notArray = validateConfigShape({
+      components: { runtime: "src/components/catalog" as any },
+    });
+    expect(notArray).toHaveLength(1);
+    expect(notArray[0].key).toBe("components.runtime");
+    const badEntry = validateConfigShape({
+      components: { runtime: ["ok", 3 as any, ""] },
+    });
+    expect(badEntry.map((e) => e.key)).toEqual([
+      "components.runtime[1]",
+      "components.runtime[2]",
+    ]);
+  });
+
   it("rejects ignore for onMinifyError (only warn or error)", () => {
     const errors = validateConfigShape({ onMinifyError: "ignore" as any });
     expect(errors).toHaveLength(1);
