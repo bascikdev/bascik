@@ -645,12 +645,15 @@ describe("PACKAGE_JSON", () => {
         pkgJson.version,
       ),
     ).toBe(true);
+    // The adapter's range is a floor too: an adapter patch must not force a
+    // create-bascik release, as long as the range admits it.
     expect(cloudflare.devDependencies["@bascik/adapter-cloudflare"]).toBe(
-      `^${adapterJson.version}`,
+      "^1.0.0",
     );
+    expect(caretAdmits("^1.0.0", adapterJson.version)).toBe(true);
   });
 
-  it("pins @bascik/adapter-netlify to the workspace version for the netlify template", () => {
+  it("depends on @bascik/adapter-netlify with ^1.0.0, which admits the workspace version, for the netlify template", () => {
     const repoRoot = resolve(import.meta.dirname, "../..");
     const adapterJson = JSON.parse(
       readFileSync(resolve(repoRoot, "adapters/netlify/package.json"), "utf8"),
@@ -663,9 +666,8 @@ describe("PACKAGE_JSON", () => {
       readFileSync(resolve(repoRoot, "pkg/package.json"), "utf8"),
     ) as { version: string };
     const netlify = JSON.parse(PACKAGE_JSON("my-app", "netlify"));
-    expect(netlify.devDependencies["@bascik/adapter-netlify"]).toBe(
-      `^${adapterJson.version}`,
-    );
+    expect(netlify.devDependencies["@bascik/adapter-netlify"]).toBe("^1.0.0");
+    expect(caretAdmits("^1.0.0", adapterJson.version)).toBe(true);
     expect(netlify.devDependencies["netlify-cli"]).toBe(
       adapterJson.devDependencies["netlify-cli"],
     );
