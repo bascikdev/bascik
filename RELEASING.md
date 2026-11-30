@@ -19,8 +19,8 @@ Every release goes through one pull request and then `yarn release`:
    package whose released version no longer matches what it ships. Packages that did
    not change keep their version and are not released. Then the ranges: every
    first-party range (`pkg/package.json` peer `@bascik/language-server`, both
-   adapters' peer and dev `@bascik/bascik`, `BASCIK_RANGE` in
-   `create/src/scaffold.ts`, `examples/starter-site/package.json`) states the oldest
+   adapters' peer and dev `@bascik/bascik`, `BASCIK_RANGE` and
+   `LANGUAGE_SERVER_RANGE` in `create/src/scaffold.ts`, `examples/starter-site/package.json`) states the oldest
    version the dependent needs, since npm installs the newest one it admits. A caret
    range such as `^1.0.0` already admits a new minor or patch, so leave it alone
    unless the dependent now needs the newer version, which makes the dependent a
@@ -29,7 +29,13 @@ Every release goes through one pull request and then `yarn release`:
    `^1.0.0` either, so a dependent that ships against one needs a range that names
    it, such as `^1.2.0-rc.1` (see `docs/content/internals/ci-cd.md`, "Release
    candidates"). `pkg/e2e/scripts/release-manifests.test.ts` fails when a range
-   excludes a version.
+   excludes a version. The `adapter-core-floor` CI job (stage 4) proves the adapters'
+   floor: it runs both adapters' tests against the oldest `@bascik/bascik` their peer
+   range admits, installed from npm (`yarn adapter:core-floor`). When it fails, the
+   adapter uses something newer than its floor: raise the peer range to the release
+   that added it. A release can also raise the floor to its own version, as 1.2.0 did
+   for its security fixes; until that version is on npm, the job tests the workspace
+   core packed with `npm pack` instead.
    The VS Code extension is the exception to "leave it alone": it compiles `lsp/src`
    into its VSIX instead of depending on `@bascik/language-server`, so a language
    server release that changes `lsp/src` comes with an extension release.

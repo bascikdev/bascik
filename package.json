@@ -104,6 +104,7 @@
     "adapter:nf:demo:deploy": "yarn adapter:nf:demo:build && yarn workspace @bascik/adapter-netlify demo:deploy",
     "adapter:nf:demo:test": "NETLIFY_ADAPTER_TEST_URL=https://netlify-adapter.bascik.dev yarn adapter:nf:e2e",
     "adapter:nf:demo:logs": "yarn workspace @bascik/adapter-netlify demo:logs",
+    "adapter:core-floor": "node .github/scripts/adapter-core-floor.mjs",
     "adapter:cf:prepack": "yarn workspace @bascik/adapter-cloudflare prepack",
     "adapter:cf:typecheck": "yarn workspace @bascik/adapter-cloudflare typecheck",
     "adapter:cf:unit": "yarn workspace @bascik/adapter-cloudflare unit",
@@ -184,6 +185,7 @@
     "test:all": "yarn typecheck:all && yarn check:all && yarn unit:all && yarn integration:all && yarn linear-time:all && yarn e2e:all && yarn docs:lighthouse"
   },
   "devDependencies": {
-    "prettier": "3.10.1"
+    "prettier": "3.10.1",
+    "semver": "^7.8.5"
   }
 }

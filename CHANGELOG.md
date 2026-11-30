@@ -9,7 +9,17 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
-## [Unreleased]
+## [1.2.0] - 2026-11-30
+
+### Security
+
+Upgrade to 1.2.0. It fixes these issues, each described in its own entry below:
+
+- `http.allowedHosts` protects an app that the dev server or `bascik --server` runs on `localhost` from DNS rebinding, where a web page the user visits reaches the local app through a host name that resolves to `127.0.0.1`. Set it to `"local"` to turn it on.
+- The request log of the dev server and `bascik --server` no longer writes query strings, so a token in a URL, as an `EventSource` must send it, no longer lands in the terminal or a log file.
+- Shutdown and crashes: an open Server-Sent Events stream no longer holds a shutdown until the drain timeout and forces exit code `1`; `hooks.shutdown` lets an app flush and stop its own processes before the process exits; and `onUnhandledRejection` lets a running server keep serving after an unhandled promise rejection instead of exiting.
+
+Every package that depends on `@bascik/bascik` now requires 1.2.0 or newer, so no install keeps a release without these fixes: `@bascik/adapter-cloudflare` 1.0.1 and `@bascik/adapter-netlify` 1.0.1 have a peer range of `^1.2.0`, and projects made with `create-bascik` 1.1.4 depend on `^1.2.0`. In an existing project, run `npm install @bascik/bascik@^1.2.0`, and update the adapter with it (`npm install @bascik/adapter-cloudflare@latest` or `npm install @bascik/adapter-netlify@latest`).
 
 ### Added
 
@@ -25,7 +35,8 @@ it is not `@bascik/bascik`.
 
 - The request lines that the dev server and `bascik --server` print no longer include the query string. `GET /api/events?token=abc` is logged as `GET /api/events?… 200 1.2ms`, so a token passed in the URL, as an `EventSource` must, is not written to the terminal or to a log file on every reconnect. See [`logging`](https://bascik.dev/configuration#logging).
 - `@bascik/language-server` 1.1.2 and the VS Code extension 1.0.3 carry the lint and slot fixes below to the editor.
-- `create-bascik` 1.1.4: new projects depend on `@bascik/bascik` and `@bascik/language-server` with `^1.0.0`, the oldest release the templates need, instead of the newest release when create-bascik was published. npm installs the newest 1.x either way, so a Bascik release no longer needs a create-bascik release. The agent skills come from the release tag of the newest `@bascik/bascik` that `^1.0.0` admits, which create-bascik looks up on the npm registry when it creates the project, so they match what npm installs; when the registry cannot be reached, they come from the default branch. See [Agent Skills](https://bascik.dev/agent-skills).
+- `@bascik/adapter-cloudflare` 1.0.1 and `@bascik/adapter-netlify` 1.0.1 require `@bascik/bascik` `^1.2.0` (their peer range was `^1.0.0`), for the security fixes above. Update `@bascik/bascik` with the adapter.
+- `create-bascik` 1.1.4: new projects depend on `@bascik/bascik` `^1.2.0`, the release with the security fixes above, and on `@bascik/language-server` `^1.0.0`, the oldest release the templates need, instead of the newest releases when create-bascik was published. npm installs the newest 1.x either way, so a Bascik release no longer needs a create-bascik release. The agent skills come from the release tag of the newest `@bascik/bascik` that `^1.2.0` admits, which create-bascik looks up on the npm registry when it creates the project, so they match what npm installs; when the registry cannot be reached, they come from the default branch. See [Agent Skills](https://bascik.dev/agent-skills).
 
 ### Fixed
 
@@ -255,6 +266,7 @@ Bascik is a build tool for HTML components with automatically scoped CSS and
 JavaScript and no runtime. Start a site with `npm create bascik`, and see
 [Getting Started](https://bascik.dev/getting-started) for the rest.
 
+[1.2.0]: https://github.com/bascikdev/bascik/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/bascikdev/bascik/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/bascikdev/bascik/compare/v1.0.1...v1.0.2
 [create-bascik 1.1.1]: https://github.com/bascikdev/bascik/compare/create-v1.1.0...create-v1.1.1

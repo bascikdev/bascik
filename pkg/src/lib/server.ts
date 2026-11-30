@@ -702,8 +702,6 @@ export const createRequestHandler = () => {
         return;
       }
 
-      // Dot segments are private (dist/.bascik/, .env, .git). The one public
-      // exception is a leading RFC 8615 /.well-known/ below the site root.
       // ── http.allowedHosts (DNS rebinding and cross-site writes) ─────────
       // After the health check, so probes that address the server by IP
       // keep working; before everything else, pages and API routes alike.
@@ -730,6 +728,8 @@ export const createRequestHandler = () => {
         return;
       }
 
+      // Dot segments are private (dist/.bascik/, .env, .git). The one public
+      // exception is a leading RFC 8615 /.well-known/ below the site root.
       if (
         isPrivatePathname(
           pathname,

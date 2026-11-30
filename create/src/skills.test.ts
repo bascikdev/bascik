@@ -27,15 +27,15 @@ describe("setUpSkills", () => {
 
   it("installs the skills from the tag of the version the registry names", async () => {
     const spawn = vi.fn(() => ok);
-    const fetch = answer({ version: "1.1.1" });
+    const fetch = answer({ version: "1.2.0" });
     const { version, result } = await setUpSkills("/work/app", true, {
       ...common,
       spawn,
       fetch,
     });
-    expect(version).toBe("1.1.1");
-    expect(sources(spawn)).toEqual([`${SKILLS_REPO}#v1.1.1`]);
-    expect(result).toMatchObject({ status: "pinned", ref: "v1.1.1" });
+    expect(version).toBe("1.2.0");
+    expect(sources(spawn)).toEqual([`${SKILLS_REPO}#v1.2.0`]);
+    expect(result).toMatchObject({ status: "pinned", ref: "v1.2.0" });
   });
 
   it("installs from the default branch when the registry cannot be asked", async () => {
@@ -57,9 +57,9 @@ describe("setUpSkills", () => {
     const { version, result } = await setUpSkills("/work/app", false, {
       ...common,
       spawn,
-      fetch: answer({ version: "1.1.1" }),
+      fetch: answer({ version: "1.2.0" }),
     });
-    expect(version).toBe("1.1.1");
+    expect(version).toBe("1.2.0");
     expect(result).toBeUndefined();
     expect(spawn).not.toHaveBeenCalled();
   });
