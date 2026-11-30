@@ -228,6 +228,25 @@ describe("createCloudflareWorker: API routes", () => {
     ...extra,
   });
 
+  it("answers 404 for every method on an unknown /api path, without the asset layer", async () => {
+    const { env, requests } = assets();
+    const w = worker(
+      graphOf({
+        apiRoutes: [
+          route("/api/ping", async () => ({ GET: () => new Response("pong") })),
+        ],
+      }),
+    );
+    for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+      for (const path of ["/api/nope", "/api", "/api/ping/extra"]) {
+        const res = await w.fetch(get(path, { method }), env, ctx());
+        expect(res.status, `${method} ${path}`).toBe(404);
+        expect(res.headers.get("allow"), `${method} ${path}`).toBeNull();
+      }
+    }
+    expect(requests).toEqual([]);
+  });
+
   it("returns a WebSocket upgrade (status 101 or a webSocket) as the handler made it", async () => {
     // Node's Response refuses 101; the Workers one takes it with a socket.
     const upgrade = new Response(null);

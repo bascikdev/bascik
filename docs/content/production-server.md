@@ -89,6 +89,7 @@ export default defineConfig({
 | `http.timeouts.drain`          | `number`              | `5000`                        | Milliseconds in-flight requests get to finish on shutdown                                                              |
 | `http.maxBodySize`             | `number`              | `1048576` (1MB)               | Maximum request body size in bytes for API routes; a larger body gets `413`                                            |
 | `http.apiTimeout`              | `number`              | `10000`                       | Maximum run time of an API route handler in milliseconds                                                               |
+| `http.apiRoutes`               | `object`              | `{}`                          | Per-route `maxBodySize` and `apiTimeout`, keyed by route (`"/api/upload"`)                                             |
 | `http.allowedHosts`            | `"local" \| string[]` | unset (any host)              | Hosts the server answers for; others get 403, and so do cross-origin `POST`, `PUT`, `PATCH` and `DELETE` requests      |
 | `http.tls`                     | `object`              | `{ enabled: false }`          | TLS / HTTPS and HTTP/2 certificate configuration                                                                       |
 | `security.headers`             | `boolean \| object`   | `true`                        | The five security headers on every response; an object changes or removes one                                          |
@@ -166,5 +167,7 @@ The production server responds to `SIGTERM`, `SIGINT` and `SIGHUP` process signa
 
 - **Built-in Health Checks:** Point readiness probes at `/_health` (or `/_health/ready`) and liveness probes at `/_health/live`. Readiness answers 503 while the server boots and drains; liveness stays 200 while the process is up.
 - **Connection Draining:** In-flight streaming scripts and requests complete within `http.timeouts.drain` before connections close. Forced socket termination only occurs if the deadline expires.
+- **Open API streams:** A streamed API response that is still open, such as a Server-Sent Events route, has its body canceled and its response ended as soon as shutdown starts, so it does not hold the drain until the deadline. See [Streaming Responses and Server-Sent Events](/api-routes#streaming-responses-and-server-sent-events).
+- **App shutdown:** [`hooks.shutdown`](/configuration#hooks) runs after the last request has finished and is awaited within the same `http.timeouts.drain` window, so a flush or a child process stop completes before the process exits. [`hooks.start`](/configuration#hooks) runs before the port is bound.
 
 > **Next:** See [Deployment Overview](/deployment) for deployment guides on Node servers, Docker, PM2, and systemd.

@@ -77,6 +77,19 @@ vi.mock("node:fs/promises", () => ({
 
 import { lstat, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 
+/** Whether a `^x.y.z` range admits `version`: the same major, at or above the floor. */
+function caretAdmits(range: string, version: string): boolean {
+  const floor = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(range);
+  const actual = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  if (!floor || !actual)
+    throw new Error(`Not a caret range and version: ${range}, ${version}`);
+  const [a, b] = [floor, actual].map((match) => match.slice(1).map(Number));
+  if (a[0] !== b[0]) return false;
+  for (let index = 1; index < 3; index++)
+    if (a[index] !== b[index]) return b[index] > a[index];
+  return true;
+}
+
 const mockMkdir = mkdir as ReturnType<typeof vi.fn>;
 const mockStat = stat as ReturnType<typeof vi.fn>;
 const mockLstat = lstat as ReturnType<typeof vi.fn>;
@@ -596,7 +609,7 @@ describe("PACKAGE_JSON", () => {
     expect(pkg.dependencies["@bascik/bascik"]).toBeDefined();
   });
 
-  it("pins @bascik/bascik and @bascik/language-server to the current workspace versions", () => {
+  it("depends on @bascik/bascik and @bascik/language-server with ^1.0.0, which admits the current workspace versions", () => {
     const repoRoot = resolve(import.meta.dirname, "../..");
     const pkgJson = JSON.parse(
       readFileSync(resolve(repoRoot, "pkg/package.json"), "utf8"),
@@ -616,15 +629,22 @@ describe("PACKAGE_JSON", () => {
     const scaffolded = JSON.parse(PACKAGE_JSON("my-app"));
     const cloudflare = JSON.parse(PACKAGE_JSON("my-app", "cloudflare"));
 
-    expect(scaffolded.dependencies["@bascik/bascik"]).toBe(
-      `^${pkgJson.version}`,
-    );
+    // npm installs the newest release the range admits, so the floor stays at
+    // the oldest release the templates need instead of following each release.
+    expect(scaffolded.dependencies["@bascik/bascik"]).toBe("^1.0.0");
     expect(scaffolded.devDependencies["@bascik/language-server"]).toBe(
-      `^${lspJson.version}`,
+      "^1.0.0",
     );
-    expect(adapterJson.peerDependencies["@bascik/bascik"]).toBe(
-      `^${pkgJson.version}`,
-    );
+    expect(caretAdmits("^1.0.0", pkgJson.version)).toBe(true);
+    expect(caretAdmits("^1.0.0", lspJson.version)).toBe(true);
+    // The adapter's peer range names the oldest @bascik/bascik it needs, not the
+    // newest one: a new pkg minor must not force an adapter release.
+    expect(
+      caretAdmits(
+        adapterJson.peerDependencies["@bascik/bascik"],
+        pkgJson.version,
+      ),
+    ).toBe(true);
     expect(cloudflare.devDependencies["@bascik/adapter-cloudflare"]).toBe(
       `^${adapterJson.version}`,
     );
@@ -649,9 +669,12 @@ describe("PACKAGE_JSON", () => {
     expect(netlify.devDependencies["netlify-cli"]).toBe(
       adapterJson.devDependencies["netlify-cli"],
     );
-    expect(adapterJson.peerDependencies["@bascik/bascik"]).toBe(
-      `^${pkgJson.version}`,
-    );
+    expect(
+      caretAdmits(
+        adapterJson.peerDependencies["@bascik/bascik"],
+        pkgJson.version,
+      ),
+    ).toBe(true);
     expect(netlify.scripts.build).toBe(
       "bascik --build --target netlify && bascik-netlify-install",
     );

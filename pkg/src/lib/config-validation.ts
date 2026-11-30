@@ -136,6 +136,7 @@ const KNOWN_KEYS: Record<string, unknown> = {
   directory: { pages: null, components: null, out: null, api: null },
   components: {
     external: null,
+    runtime: null,
     expansionLimits: { maxInstances: null, maxPageLength: null },
   },
   scoping: {
@@ -174,6 +175,8 @@ const KNOWN_KEYS: Record<string, unknown> = {
     },
   },
   onMinifyError: null,
+  hooks: { start: null, shutdown: null },
+  onUnhandledRejection: null,
   http: {
     httpCache: null,
     port: null,
@@ -188,6 +191,7 @@ const KNOWN_KEYS: Record<string, unknown> = {
     maxBodySize: null,
     apiTimeout: null,
     allowedHosts: null,
+    apiRoutes: null,
   },
   logging: {
     level: null,
@@ -195,6 +199,7 @@ const KNOWN_KEYS: Record<string, unknown> = {
     copies: null,
     deletes: null,
     transpiles: null,
+    staticApiRouteWarning: null,
   },
   base: null,
   contentSecurityPolicy: {
@@ -636,20 +641,64 @@ export const validateConfigShape = (
         "expected a whole number of bytes, such as 1048576 for 1 MB (0 turns the limit off)",
       );
     }
+    const badMaxBodySize = (value: unknown) =>
+      value !== undefined &&
+      (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0);
     // setTimeout fires at once for a delay past 2^31 - 1 ms.
+    const badApiTimeout = (value: unknown) =>
+      value !== undefined &&
+      (typeof value !== "number" ||
+        !Number.isFinite(value) ||
+        value < 0 ||
+        value > MAX_TIMER_DELAY);
+    const MAX_BODY_SIZE_MESSAGE =
+      "expected a whole number of bytes, such as 1048576 for 1 MB (0 turns the limit off)";
+    const API_TIMEOUT_MESSAGE = `expected a number of milliseconds from 0 (no timeout) to ${MAX_TIMER_DELAY}`;
     const apiTimeout = http.apiTimeout;
-    if (
-      apiTimeout !== undefined &&
-      (typeof apiTimeout !== "number" ||
-        !Number.isFinite(apiTimeout) ||
-        apiTimeout < 0 ||
-        apiTimeout > MAX_TIMER_DELAY)
-    ) {
-      push(
-        "http.apiTimeout",
-        apiTimeout,
-        `expected a number of milliseconds from 0 (no timeout) to ${MAX_TIMER_DELAY}`,
-      );
+    if (badApiTimeout(apiTimeout)) {
+      push("http.apiTimeout", apiTimeout, API_TIMEOUT_MESSAGE);
+    }
+    const apiRoutes = http.apiRoutes;
+    if (apiRoutes !== undefined) {
+      if (!isPlainObject(apiRoutes)) {
+        push(
+          "http.apiRoutes",
+          apiRoutes,
+          'expected an object keyed by route, such as { "/api/upload": { maxBodySize: 52428800 } }',
+        );
+      } else {
+        for (const [route, limits] of Object.entries(apiRoutes)) {
+          const key = `http.apiRoutes["${route}"]`;
+          if (route !== "/api" && !route.startsWith("/api/")) {
+            push(
+              key,
+              limits,
+              'expected the route as it maps to a URL, starting with "/api/", such as "/api/upload"',
+            );
+            continue;
+          }
+          if (!isPlainObject(limits)) {
+            push(key, limits, "expected { maxBodySize?, apiTimeout? }");
+            continue;
+          }
+          for (const name of Object.keys(limits)) {
+            if (name !== "maxBodySize" && name !== "apiTimeout")
+              push(
+                `${key}.${name}`,
+                limits[name],
+                "unknown key: expected maxBodySize or apiTimeout",
+              );
+          }
+          if (badMaxBodySize(limits.maxBodySize))
+            push(
+              `${key}.maxBodySize`,
+              limits.maxBodySize,
+              MAX_BODY_SIZE_MESSAGE,
+            );
+          if (badApiTimeout(limits.apiTimeout))
+            push(`${key}.apiTimeout`, limits.apiTimeout, API_TIMEOUT_MESSAGE);
+        }
+      }
     }
     if (http.httpCache !== undefined && typeof http.httpCache !== "boolean") {
       push("http.httpCache", http.httpCache, "expected true or false");
@@ -897,6 +946,31 @@ export const validateConfigShape = (
     push("onMinifyError", raw.onMinifyError, 'expected "warn" or "error"');
   }
 
+  if (raw.hooks !== undefined) {
+    if (!isPlainObject(raw.hooks)) {
+      push("hooks", raw.hooks, "expected { start?, shutdown? }");
+    } else {
+      for (const name of ["start", "shutdown"] as const) {
+        const hook = raw.hooks[name];
+        if (hook !== undefined && typeof hook !== "function")
+          push(`hooks.${name}`, hook, "expected a function");
+      }
+    }
+  }
+
+  if (
+    raw.onUnhandledRejection !== undefined &&
+    raw.onUnhandledRejection !== "exit" &&
+    raw.onUnhandledRejection !== "log" &&
+    typeof raw.onUnhandledRejection !== "function"
+  ) {
+    push(
+      "onUnhandledRejection",
+      raw.onUnhandledRejection,
+      'expected "exit", "log", or a function',
+    );
+  }
+
   /* pipeline */
   if (isPlainObject(raw.pipeline)) {
     const pipeline = raw.pipeline;
@@ -1051,6 +1125,27 @@ export const validateConfigShape = (
     }
   }
 
+  if (isPlainObject(raw.components) && raw.components.runtime !== undefined) {
+    const runtime = raw.components.runtime;
+    if (!Array.isArray(runtime)) {
+      push(
+        "components.runtime",
+        runtime,
+        "expected an array of folders or globs",
+      );
+    } else {
+      runtime.forEach((entry, index) => {
+        if (typeof entry !== "string" || entry.trim() === "") {
+          push(
+            `components.runtime[${index}]`,
+            entry,
+            'expected a folder or glob like "src/components/catalog/**"',
+          );
+        }
+      });
+    }
+  }
+
   if (isPlainObject(raw.components))
     validatePositiveIntegers(
       raw.components.expansionLimits,
@@ -1150,7 +1245,10 @@ const BOOLEAN_LEAVES: readonly (readonly [string, readonly string[]])[] = [
     ["sitemap", "robots", "sitemapLastmod", "cspHashes", "manifest"],
   ],
   ["scoping", ["scriptBlocks", "inheritAttributes", "deduplicateCss"]],
-  ["logging", ["requests", "copies", "deletes", "transpiles"]],
+  [
+    "logging",
+    ["requests", "copies", "deletes", "transpiles", "staticApiRouteWarning"],
+  ],
 ];
 
 const validateBooleans = (
