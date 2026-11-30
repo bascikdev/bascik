@@ -175,6 +175,7 @@ const KNOWN_KEYS: Record<string, unknown> = {
     },
   },
   onMinifyError: null,
+  onUnhandledRejection: null,
   http: {
     httpCache: null,
     port: null,
@@ -868,6 +869,19 @@ export const validateConfigShape = (
     !VALID_MINIFY_ERROR_VALUES.has(raw.onMinifyError as string)
   ) {
     push("onMinifyError", raw.onMinifyError, 'expected "warn" or "error"');
+  }
+
+  if (
+    raw.onUnhandledRejection !== undefined &&
+    raw.onUnhandledRejection !== "exit" &&
+    raw.onUnhandledRejection !== "log" &&
+    typeof raw.onUnhandledRejection !== "function"
+  ) {
+    push(
+      "onUnhandledRejection",
+      raw.onUnhandledRejection,
+      'expected "exit", "log", or a function',
+    );
   }
 
   /* pipeline */

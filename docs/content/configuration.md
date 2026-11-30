@@ -209,6 +209,7 @@ export default defineConfig({
     },
   },
   onMinifyError: "warn", // 'warn' in dev; 'error' in --build and --server
+  onUnhandledRejection: "exit", // or 'log', or (reason) => void; servers only
   http: {
     httpCache: false, // false in dev; true in --server (ETag, 304 and cacheControl)
     port: undefined, // 8080 (8443 with TLS); the next free port when that one is busy
@@ -686,6 +687,32 @@ export const server = defineConfig({
   scripts: { renderLimits: { maxInstances: 2000 } },
 });
 ```
+
+### `onUnhandledRejection`
+
+What the dev server and `bascik --server` do when a promise rejects and nothing handles it. The default, `"exit"`, prints the error and ends the process with exit code `1`, so a supervisor (systemd, Docker, a process manager) restarts it with clean state.
+
+A long-running app that holds state in the process, such as open sessions or child processes, may prefer to keep serving:
+
+```ts
+export default defineConfig({
+  onUnhandledRejection: "log", // print it and keep serving
+});
+```
+
+or to report it itself:
+
+```ts
+export default defineConfig({
+  onUnhandledRejection: (reason) => {
+    reportToMonitoring(reason);
+  },
+});
+```
+
+The function receives the rejection reason, and the server keeps serving. If the function throws or returns a rejected promise, the process exits as with `"exit"`.
+
+Two cases always exit, whatever the setting: `bascik --build`, because a build that carries on past a failure could finish with a broken site and exit code `0`; and an uncaught exception (an error thrown outside any promise), because Node's process state after one is undefined and resuming is unsafe.
 
 ### `http`
 

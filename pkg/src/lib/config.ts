@@ -217,6 +217,7 @@ export const defaultConfig: Omit<
     },
   },
   onMinifyError: "warn",
+  onUnhandledRejection: "exit",
   http: {
     httpCache: false,
     port: undefined,
