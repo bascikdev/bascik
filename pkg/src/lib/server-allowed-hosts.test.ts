@@ -104,12 +104,12 @@ describe("http.allowedHosts in the request handler", () => {
 
   it("a POST from a page on another origin is refused, a same-host POST is not", async () => {
     http.allowedHosts = ["local", "frontdesk.lan"];
-    const crossSite = await send("POST", "/api/notes", {
+    const foreignOrigin = await send("POST", "/api/notes", {
       host: "localhost:8080",
       origin: "https://evil.com",
     });
-    expect(crossSite.status).toBe(403);
-    expect(crossSite.body).toBe(
+    expect(foreignOrigin.status).toBe(403);
+    expect(foreignOrigin.body).toBe(
       "Forbidden: this request's Origin is not in http.allowedHosts",
     );
     expect(handler).not.toHaveBeenCalled();
