@@ -136,6 +136,7 @@ const KNOWN_KEYS: Record<string, unknown> = {
   directory: { pages: null, components: null, out: null, api: null },
   components: {
     external: null,
+    runtime: null,
     expansionLimits: { maxInstances: null, maxPageLength: null },
   },
   scoping: {
@@ -195,6 +196,7 @@ const KNOWN_KEYS: Record<string, unknown> = {
     copies: null,
     deletes: null,
     transpiles: null,
+    staticApiRouteWarning: null,
   },
   base: null,
   contentSecurityPolicy: {
@@ -1036,6 +1038,27 @@ export const validateConfigShape = (
     }
   }
 
+  if (isPlainObject(raw.components) && raw.components.runtime !== undefined) {
+    const runtime = raw.components.runtime;
+    if (!Array.isArray(runtime)) {
+      push(
+        "components.runtime",
+        runtime,
+        "expected an array of folders or globs",
+      );
+    } else {
+      runtime.forEach((entry, index) => {
+        if (typeof entry !== "string" || entry.trim() === "") {
+          push(
+            `components.runtime[${index}]`,
+            entry,
+            'expected a folder or glob like "src/components/catalog/**"',
+          );
+        }
+      });
+    }
+  }
+
   if (isPlainObject(raw.components))
     validatePositiveIntegers(
       raw.components.expansionLimits,
@@ -1135,7 +1158,10 @@ const BOOLEAN_LEAVES: readonly (readonly [string, readonly string[]])[] = [
     ["sitemap", "robots", "sitemapLastmod", "cspHashes", "manifest"],
   ],
   ["scoping", ["scriptBlocks", "inheritAttributes", "deduplicateCss"]],
-  ["logging", ["requests", "copies", "deletes", "transpiles"]],
+  [
+    "logging",
+    ["requests", "copies", "deletes", "transpiles", "staticApiRouteWarning"],
+  ],
 ];
 
 const validateBooleans = (

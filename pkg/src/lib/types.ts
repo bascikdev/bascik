@@ -237,6 +237,14 @@ export interface ComponentsOptions {
    * unchanged; use `scoping.preserve` to stop attribute scoping.
    */
   external: string[];
+  /**
+   * Component files written as tags only at request time, for example by a
+   * model that outputs generative UI. Entries are folders or `node:path`
+   * globs relative to the project root (`src/components/catalog` or
+   * `src/components/catalog/**`). `bascik --check` does not report them as
+   * unused. Building and rendering are unchanged.
+   */
+  runtime: string[];
   /** Build-time runaway guard for one page's component expansion. */
   expansionLimits: ExpansionLimitsOptions;
 }
@@ -485,6 +493,8 @@ export interface LoggingOptions {
   copies: boolean;
   deletes: boolean;
   transpiles: boolean;
+  /** Warn when `bascik --build` finds API routes a static build cannot serve. */
+  staticApiRouteWarning: boolean;
 }
 
 export interface BascikConfigOptions {
@@ -516,6 +526,7 @@ export type UserConfig = {
   directory?: DirectoryInput;
   components?: {
     external?: string[];
+    runtime?: string[];
     expansionLimits?: Partial<ExpansionLimitsOptions>;
   };
   scoping?: {

@@ -19,6 +19,7 @@ import { finalizeOwnedArtifacts } from "./lib/ownership.ts";
 import {
   scanApiRouteFiles,
   formatApiRouteWarning,
+  shouldWarnStaticApiRoutes,
   buildApiRouteTree,
 } from "./lib/api-routes.ts";
 import { withCompilationPublisher } from "./lib/compilation-events.ts";
@@ -311,7 +312,10 @@ export const runTranspile = async (
       const apiDir = BascikConfig.directory?.api ?? "src/api";
       const absoluteApiDir = resolve(projectRoot, apiDir);
       const apiFiles = await scanApiRouteFiles(absoluteApiDir);
-      if (apiFiles.length > 0) {
+      if (
+        apiFiles.length > 0 &&
+        shouldWarnStaticApiRoutes(BascikConfig.logging)
+      ) {
         try {
           const routes = buildApiRouteTree(
             apiFiles,

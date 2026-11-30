@@ -8,6 +8,7 @@ import {
   buildApiRouteTree,
   fileToApiRoutePath,
   formatApiRouteWarning,
+  shouldWarnStaticApiRoutes,
   type ApiRouteDefinition,
 } from "./api-routes.ts";
 
@@ -263,7 +264,25 @@ describe("API route matching (pure)", () => {
       "Deploy with `bascik --server`, build a serverless bundle with `bascik --build --target <name>`, or port them to your host's function runtime.",
     );
     expect(warning).toContain(
+      "Set `logging.staticApiRouteWarning: false` if this project only runs with `bascik --server`.",
+    );
+    expect(warning).toContain(
       "Routes: /api/health, /api/contact, /api/users/[id]",
     );
+  });
+
+  it.each([
+    [undefined, true],
+    [{}, true],
+    [{ level: "info" as const }, true],
+    [{ level: "warn" as const }, true],
+    [{ level: "debug" as const }, true],
+    [{ level: "error" as const }, false],
+    [{ level: "silent" as const }, false],
+    [{ staticApiRouteWarning: true }, true],
+    [{ staticApiRouteWarning: false }, false],
+    [{ level: "warn" as const, staticApiRouteWarning: false }, false],
+  ])("shouldWarnStaticApiRoutes(%j) is %s", (logging, expected) => {
+    expect(shouldWarnStaticApiRoutes(logging)).toBe(expected);
   });
 });

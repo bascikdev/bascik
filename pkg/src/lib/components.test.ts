@@ -1165,6 +1165,24 @@ describe("extractNamedSlotContent", () => {
 
     expect(extractNamedSlotContent(inner, new Set(["inner-demo"]))).toEqual({});
   });
+
+  it("keeps only the last fill of a name, whatever its letter case", () => {
+    // Slot names match regardless of case, so `start` and `Start` fill the
+    // same slot and the last one wins, as the repeated-fill warning says.
+    const inner =
+      '<div data-bascik-slot="start">Dune</div>' +
+      '<div data-bascik-slot="Start">Emma</div>';
+    const slots = extractNamedSlotContent(inner);
+    expect(slots).toEqual({ Start: "Emma" });
+    for (const declared of ["start", "Start", "START"]) {
+      expect(
+        replaceNamedSlots(
+          `<p><span data-bascik-slot="${declared}"></span></p>`,
+          slots,
+        ),
+      ).toBe("<p>Emma</p>");
+    }
+  });
 });
 
 describe("replaceNamedSlots", () => {

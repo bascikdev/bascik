@@ -149,6 +149,7 @@ export default defineConfig({
   },
   components: {
     external: [],
+    runtime: [],
     expansionLimits: {
       maxInstances: 10000, // component instances on one page
       maxPageLength: 52428800, // characters in one expanded page (50 Mi)
@@ -231,6 +232,7 @@ export default defineConfig({
     copies: true,
     deletes: true,
     transpiles: true,
+    staticApiRouteWarning: true,
   },
   base: "/",
   contentSecurityPolicy: undefined, // no header until you set it
@@ -321,6 +323,7 @@ Files in `directory.components` are source-only and are never copied directly.
 ```ts
 components: {
   external: [], // hyphenated tags owned by a custom element or library, not a Bascik component
+  runtime: [], // component folders or globs written as tags only at request time
   expansionLimits: { maxInstances: 10000, maxPageLength: 52428800 },
 }
 ```
@@ -340,6 +343,20 @@ export default defineConfig({
 By default, any hyphenated tag with no component file prints `Unresolved component tag` during every transpile and appears under "Components with no matching file" in `bascik --check`. Declaring a tag here removes it from both. Typos such as `<my-crd>` are still reported, so keep the list to tags you own on purpose. The hyphenated SVG and MathML element names that HTML reserves for itself (`annotation-xml`, `color-profile`, `font-face`, `font-face-src`, `font-face-uri`, `font-face-format`, `font-face-name`, `missing-glyph`) are never reported and need no entry.
 
 This option changes diagnostics only. A declared tag is passed to the browser unchanged. If a real component file has the same name, the component still expands. It does not stop `id`, `name`, or `class` scoping inside the element; use [`scoping.preserve`](#scopingpreserve) for that. The two options are independent, and most external elements need only `components.external`.
+
+### `components.runtime`
+
+Folders or globs, relative to the project root, of component files that no source file writes as a tag because they are written at request time, for example by a model that answers with generative UI, or by a server script that builds the tag name in code. `bascik --check` lists every other component that no page, component, or script uses under "Unused components", and `--check --strict` fails on that list; components that match an entry here are left out of it.
+
+```ts
+export default defineConfig({
+  components: {
+    runtime: ["src/components/catalog"],
+  },
+});
+```
+
+An entry without glob characters names a folder and covers every component below it. Other entries are [`path.matchesGlob`](https://nodejs.org/api/path.html#pathmatchesglobpath-pattern) patterns matched against the component file's path, such as `src/components/catalog/**` or `src/components/**/*-card.html`. This option changes `bascik --check` only: the components build, expand, and render as before.
 
 ### `components.expansionLimits`
 
@@ -761,6 +778,7 @@ logging: {
   copies: true,        // log asset copies
   deletes: true,       // log asset deletions
   transpiles: true,    // log page transpilation
+  staticApiRouteWarning: true, // warn when --build finds API routes
 }
 ```
 
@@ -774,7 +792,11 @@ bascik --build -q                   # build, summary only
 BASCIK_LOG_LEVEL=warn bascik        # the same, from the environment
 ```
 
+A request line shows the method, the path, the status, and the time taken. The query string is never printed: `GET /api/events?token=abc` is logged as `GET /api/events?… 200 1.2ms`, so a token in the URL stays out of the terminal and out of any log file the output is sent to.
+
 Use `requests`, `copies`, `deletes`, and `transpiles` to keep one kind of line while hiding another. For example, `export const server = { logging: { requests: false } }` quiets a deployed server's access log without touching any start script.
+
+`staticApiRouteWarning` controls the warning `bascik --build` prints when `src/api/` has routes that a static build cannot serve. Set it to `false` in a project that only runs with `bascik --server`. See [Static Builds vs Production Server](/api-routes#static-builds-vs-production-server).
 
 ### `contentSecurityPolicy`
 
