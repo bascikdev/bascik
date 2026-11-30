@@ -485,6 +485,17 @@ export interface HttpOptions {
   timeouts?: HttpTimeoutsOptions;
   maxBodySize: number;
   apiTimeout: number;
+  /**
+   * Per-route overrides of `maxBodySize` and `apiTimeout`, keyed by the route
+   * as it maps to a URL without `base` (`/api/upload`, `/api/users/[id]`).
+   */
+  apiRoutes?: Record<string, ApiRouteLimits>;
+}
+
+/** The limits one API route may set apart from `http.maxBodySize` and `http.apiTimeout`. */
+export interface ApiRouteLimits {
+  maxBodySize?: number;
+  apiTimeout?: number;
 }
 
 export interface LoggingOptions {
@@ -586,6 +597,7 @@ export type UserConfig = {
     timeouts?: HttpTimeoutsOptions;
     maxBodySize?: number;
     apiTimeout?: number;
+    apiRoutes?: Record<string, ApiRouteLimits>;
   };
   logging?: Partial<LoggingOptions>;
   base?: string;

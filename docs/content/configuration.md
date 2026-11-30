@@ -740,6 +740,7 @@ http: {
   },
   maxBodySize: 1048576,     // maximum API request body size in bytes (1 MB default)
   apiTimeout: 10000,        // maximum execution time for API route handlers in ms (10s default)
+  apiRoutes: {},            // per-route maxBodySize and apiTimeout, keyed by route ("/api/upload")
 }
 ```
 
@@ -751,6 +752,21 @@ http: {
 - `drain` is how long in-flight requests get to finish on shutdown (see [Production Server](/production-server)).
 
 `maxBodySize` is a whole number of bytes; a request body over it gets `413 Payload Too Large`, and `0` turns the limit off. `apiTimeout` is a number of milliseconds up to 2147483647, the longest delay a timer can wait; `0` turns it off. It also covers the time a handler spends reading the request body; if the body is still arriving when it expires, the client gets `408 Request Timeout` instead of `504 Gateway Timeout`. `httpCache` is `true` or `false`. Any other value, such as `maxBodySize: "1mb"`, is a config error, so a typo can never leave API routes without a body limit.
+
+`apiRoutes` gives single API routes their own `maxBodySize` and `apiTimeout`, for example a larger body for an upload route or no timeout for one that streams. Key each entry by the route as it maps to a URL, without `base`, as in the [route table](/api-routes#file-based-routing); a route with no entry keeps the values above:
+
+```ts
+export default defineConfig({
+  http: {
+    apiRoutes: {
+      "/api/transcribe": { maxBodySize: 26214400 }, // 25 MB audio uploads
+      "/api/users/[id]": { apiTimeout: 2000 },
+    },
+  },
+});
+```
+
+Each value is checked like its global counterpart, and a key must start with `/api/`. The limits are set in the config rather than in the route module because Bascik applies them before it loads the module: the body limit is enforced as the body arrives, and the timeout also covers loading the module. They apply to the dev server and `bascik --server`; the serverless adapters use the global `apiTimeout` for every route.
 
 With `tls.enabled`, `request` and `headers` apply to clients that negotiate HTTP/1.1. HTTP/2 has no per-request equivalent in Node, so for an HTTP/2 connection only `keepAlive` applies: once it has had no open request for that long, the server closes it with a `GOAWAY` and the browser opens a new one for its next request. A request still open, such as a live-reload event stream, keeps the connection open however quiet it is.
 
