@@ -1351,7 +1351,9 @@ jobs:
   # The adapters' peer range states the oldest core they need, and dependents are not re-released when core is. Every
   # other adapter job tests against the workspace core, so this one runs both adapters' tests against the oldest
   # published @bascik/bascik their peerDependencies range admits (semver minVersion), installed from npm into a
-  # temporary tree with no link to the workspace core. See RELEASING.md, "Versions and ranges".
+  # temporary tree with no link to the workspace core. While a release branch raises the floor to the version it is
+  # about to publish, that version is not on npm yet, so the script packs the workspace core (npm pack, the tarball npm
+  # publish uploads) and installs that instead. See RELEASING.md, "Versions and ranges".
   adapter-core-floor:
     name: Adapters Against Their Oldest Core
     runs-on: ubuntu-latest

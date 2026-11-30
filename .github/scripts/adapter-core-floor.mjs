@@ -8,6 +8,12 @@
 // entry links that `pkg/`.
 // The adapter is built against the floor's types, then `vitest run` runs (the same suite as `test:ci`).
 //
+// A release branch can raise the floor to the version it is about to publish (1.2.0 raised it for its security
+// fixes), so the floor is not on npm until that release ships. Then, and only when the floor is the workspace core's
+// own version, the core is built and packed with `npm pack`, the tarball `npm publish` would upload, and installed
+// from that file the same way, still with no link to the workspace. Once the version is published the job installs
+// it from npm again. A floor that is neither published nor the workspace version fails: no core exists to test with.
+//
 // Usage: node .github/scripts/adapter-core-floor.mjs [cloudflare|netlify ...] [--keep] [-- <vitest args>]
 import { execFileSync } from "node:child_process";
 import {
@@ -45,6 +51,18 @@ const SKIPPED_NAMES = new Set([
 
 /** Top-level repository entries the temporary tree provides itself instead of linking. */
 const TREE_OWN = new Set(["pkg", "adapters", "node_modules", ".git"]);
+
+/**
+ * Where the floor core comes from: "npm" when `published` (the versions npm lists) has it, "workspace" when it is not
+ * published yet but is the version the workspace core is about to publish, and an error otherwise.
+ */
+export function floorSource(floor, { published, workspaceVersion }) {
+  if (published.includes(floor)) return "npm";
+  if (floor === workspaceVersion) return "workspace";
+  throw new Error(
+    `${CORE}@${floor} is not on npm and is not the workspace version (${workspaceVersion}), so there is no core to test the floor with`,
+  );
+}
 
 /** The oldest core version an adapter's `peerDependencies` range admits. */
 export function coreFloor(packageJson) {
@@ -90,16 +108,42 @@ function linkNodeModules(fromDir, toDir) {
     symlinkSync(realpathSync(join(fromDir, name)), join(toDir, name));
 }
 
-/** Installs `version` of the core from npm into `dir` and returns the installed package's real path. */
-function installCore(dir, version) {
+/** The versions of the core published on npm. A registry that cannot be reached throws, so the job fails. */
+function publishedVersions() {
+  const out = execFileSync(
+    "npm",
+    ["view", CORE, "versions", "--json", "--loglevel=error"],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
+  );
+  const versions = JSON.parse(out);
+  return Array.isArray(versions) ? versions : [versions];
+}
+
+/** Builds the workspace core and packs it into `dir` as `npm publish` would; returns the tarball's path. */
+function packWorkspaceCore(repoDir, dir) {
+  mkdirSync(dir, { recursive: true });
+  run("yarn", ["pkg:build"], repoDir);
+  const pkgDir = join(repoDir, "pkg");
+  console.log(`$ npm pack --pack-destination ${dir}   (in ${pkgDir})`);
+  const [{ filename }] = JSON.parse(
+    execFileSync(
+      "npm",
+      ["pack", "--json", "--loglevel=error", "--pack-destination", dir],
+      { cwd: pkgDir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
+    ),
+  );
+  return join(dir, filename);
+}
+
+/**
+ * Installs the core into `dir` from `spec` (a version on npm, or `file:` and a packed tarball) and returns the installed
+ * package's real path, after checking it is `version`.
+ */
+function installCore(dir, spec, version) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(
     join(dir, "package.json"),
-    JSON.stringify(
-      { private: true, dependencies: { [CORE]: version } },
-      null,
-      2,
-    ),
+    JSON.stringify({ private: true, dependencies: { [CORE]: spec } }, null, 2),
   );
   run(
     "npm",
@@ -145,6 +189,10 @@ export function main(argv = process.argv.slice(2)) {
     mkdtempSync(join(tmpdir(), "bascik-adapter-floor-")),
   );
   const cores = new Map();
+  const workspaceVersion = JSON.parse(
+    readFileSync(join(repoDir, "pkg", "package.json"), "utf8"),
+  ).version;
+  let published;
   try {
     for (const adapter of adapters) {
       const adapterDir = join(repoDir, "adapters", adapter);
@@ -155,8 +203,20 @@ export function main(argv = process.argv.slice(2)) {
       console.log(
         `\n── ${packageJson.name}: ${CORE} ${range} → testing against ${floor}`,
       );
-      if (!cores.has(floor))
-        cores.set(floor, installCore(join(workDir, `core-${floor}`), floor));
+      if (!cores.has(floor)) {
+        published ??= publishedVersions();
+        const source = floorSource(floor, { published, workspaceVersion });
+        const installDir = join(workDir, `core-${floor}`);
+        if (source === "npm")
+          cores.set(floor, installCore(installDir, floor, floor));
+        else {
+          console.log(
+            `${CORE}@${floor} is not on npm yet; it is the workspace version, so testing against the workspace core packed as npm would publish it`,
+          );
+          const tarball = packWorkspaceCore(repoDir, join(workDir, "pack"));
+          cores.set(floor, installCore(installDir, `file:${tarball}`, floor));
+        }
+      }
       const coreDir = cores.get(floor);
 
       const tree = join(workDir, `repo-${adapter}`);

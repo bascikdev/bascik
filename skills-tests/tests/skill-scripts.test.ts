@@ -90,7 +90,7 @@ describe("add-example", () => {
       }) => `${example.name}/${file.path}`,
     );
 
-  it("the starter site declares @bascik/language-server like create-bascik does, so `bascik --check` runs the per-file checks", () => {
+  it("the starter site declares @bascik/bascik and @bascik/language-server with the ranges create-bascik uses, so `bascik --check` runs the per-file checks", () => {
     const starterPackage = JSON.parse(
       readFileSync(join(starterDir, "package.json"), "utf8"),
     );
@@ -98,16 +98,25 @@ describe("add-example", () => {
       join(examplesDir, "../create/src/scaffold.ts"),
       "utf8",
     );
-    // The scaffold names both first-party ranges through one constant.
-    expect(scaffold).toMatch(/"@bascik\/language-server":\s*BASCIK_RANGE,/);
-    const range = /export const BASCIK_RANGE = "([^"]+)"/.exec(scaffold)?.[1];
-    expect(range).toBeTruthy();
-    expect(
-      {
-        ...starterPackage.dependencies,
-        ...starterPackage.devDependencies,
-      }["@bascik/language-server"],
-    ).toBe(range);
+    // The scaffold names each first-party range through a constant.
+    expect(scaffold).toMatch(
+      /"@bascik\/language-server":\s*LANGUAGE_SERVER_RANGE,/,
+    );
+    expect(scaffold).toMatch(/"@bascik\/bascik":\s*BASCIK_RANGE,/);
+    const starterRanges = {
+      ...starterPackage.dependencies,
+      ...starterPackage.devDependencies,
+    };
+    for (const [name, constant] of [
+      ["@bascik/language-server", "LANGUAGE_SERVER_RANGE"],
+      ["@bascik/bascik", "BASCIK_RANGE"],
+    ]) {
+      const range = new RegExp(`export const ${constant} = "([^"]+)"`).exec(
+        scaffold,
+      )?.[1];
+      expect(range, constant).toBeTruthy();
+      expect(starterRanges[name], name).toBe(range);
+    }
   });
 
   it("maps site folders to the project folders from its config", () => {

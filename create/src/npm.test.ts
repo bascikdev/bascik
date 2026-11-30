@@ -126,15 +126,15 @@ describe("newestBascikVersion", () => {
     );
 
   it("returns the version the registry's latest tag names", async () => {
-    const fetch = answering({ name: "@bascik/bascik", version: "1.1.1" });
-    expect(await newestBascikVersion({ env: {}, fetch })).toBe("1.1.1");
+    const fetch = answering({ name: "@bascik/bascik", version: "1.2.0" });
+    expect(await newestBascikVersion({ env: {}, fetch })).toBe("1.2.0");
     const [url, init] = fetch.mock.calls[0] ?? [];
     expect(String(url)).toBe(`${DEFAULT_REGISTRY}@bascik/bascik/latest`);
     expect(init?.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("asks the registry npm is configured with, keeping its path", async () => {
-    const fetch = answering({ version: "1.1.1" });
+    const fetch = answering({ version: "1.2.0" });
     await newestBascikVersion({
       env: { npm_config_registry: "https://npm.example.test/api/npm" },
       fetch,
@@ -184,7 +184,7 @@ describe("newestBascikVersion", () => {
   });
 
   it("misuse: a version BASCIK_RANGE does not admit gives undefined, so the skills come from the default branch", async () => {
-    for (const version of ["2.0.0", "1.2.0-rc.1", "0.9.0"]) {
+    for (const version of ["2.0.0", "1.2.0-rc.1", "1.1.0", "0.9.0"]) {
       expect(
         await newestBascikVersion({ env: {}, fetch: answering({ version }) }),
         version,
@@ -193,7 +193,7 @@ describe("newestBascikVersion", () => {
   });
 
   it("asks nothing when BASCIK_SKILLS_SOURCE names another source", async () => {
-    const fetch = answering({ version: "1.1.1" });
+    const fetch = answering({ version: "1.2.0" });
     expect(
       await newestBascikVersion({
         env: { [SKILLS_SOURCE_ENV]: "/checkout" },
