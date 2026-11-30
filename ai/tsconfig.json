@@ -16,6 +16,7 @@
     "demo/src/lib/**/*",
     "demo/src/api/**/*",
     "stress/**/*",
+    "scripts/**/*",
     "e2e/**/*"
   ]
 }
