@@ -484,6 +484,8 @@ export interface LoggingOptions {
   copies: boolean;
   deletes: boolean;
   transpiles: boolean;
+  /** Warn when `bascik --build` finds API routes a static build cannot serve. */
+  staticApiRouteWarning: boolean;
 }
 
 export interface BascikConfigOptions {

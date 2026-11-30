@@ -702,6 +702,101 @@ describe("bascik add", () => {
     ).toBe("export {};\n");
   });
 
+  it("copies a module two components share, and what it imports, with either one", async () => {
+    await setupFixturePackage(
+      "chat-kit",
+      {
+        name: "chat-kit",
+        version: "1.0.0",
+        bascik: { components: "components" },
+      },
+      {
+        "components/chat/chat-enhance.html":
+          '<script type="text/typescript">\n  import {\n    findPart,\n  } from "./chat-root/parts.ts";\n</script>',
+        "components/chat/voice-call.html":
+          '<script type="text/typescript">import "./voice-call/requests.ts";</script>',
+        "components/chat/voice-call/requests.ts":
+          "import { partIn } from '../chat-root/parts.ts';\nexport { partIn };\n",
+        "components/chat/chat-root/parts.ts":
+          'export const lazy = () => import("../../shared/names.ts");\n',
+        "components/chat/chat-root/parts.test.ts": 'import "./parts.ts";\n',
+        "components/chat/chat-root/unused.ts": "export {};\n",
+        "components/shared/names.ts": 'import "./missing.ts";\nexport {};\n',
+        "components/chat/other.html": "<p>other</p>",
+      },
+    );
+    const copiedBy = async (target: string): Promise<string[]> => {
+      const result = await addComponents([target], {
+        cwd: testDir,
+        dryRun: true,
+      });
+      return result.copiedFiles
+        .map((file) =>
+          file.destPath.slice(componentsDir.length + 1).replace(/\\/g, "/"),
+        )
+        .sort();
+    };
+
+    expect(await copiedBy("chat-kit/chat-enhance")).toEqual([
+      "chat/chat-enhance.html",
+      "chat/chat-root/parts.ts",
+      "shared/names.ts",
+    ]);
+    // Reached through a module in the component's folder, not the component.
+    expect(await copiedBy("chat-kit/voice-call")).toEqual([
+      "chat/chat-root/parts.ts",
+      "chat/voice-call.html",
+      "chat/voice-call/requests.ts",
+      "shared/names.ts",
+    ]);
+  });
+
+  it("copies a module two requested components share once, in one add", async () => {
+    await setupFixturePackage(
+      "chat-kit",
+      {
+        name: "chat-kit",
+        version: "1.0.0",
+        bascik: { components: "components" },
+      },
+      {
+        "components/chat/chat-enhance.html":
+          '<script type="text/typescript">import "./chat-root/parts.ts";</script>',
+        "components/chat/voice-call.html":
+          '<script type="text/typescript">import "./chat-root/parts.ts";</script>',
+        "components/chat/chat-root/parts.ts": "export {};\n",
+      },
+    );
+
+    const result = await addComponents(
+      ["chat-kit/chat-enhance", "chat-kit/voice-call"],
+      { cwd: testDir },
+    );
+    const copied = result.copiedFiles
+      .map((file) =>
+        file.destPath.slice(componentsDir.length + 1).replace(/\\/g, "/"),
+      )
+      .sort();
+    expect(copied).toEqual([
+      "chat/chat-enhance.html",
+      "chat/chat-root/parts.ts",
+      "chat/voice-call.html",
+    ]);
+    expect(
+      await readFile(join(componentsDir, "chat/chat-root/parts.ts"), "utf8"),
+    ).toBe("export {};\n");
+    const lockfile = JSON.parse(
+      await readFile(join(testDir, "bascik-lock.json"), "utf8"),
+    );
+    expect(Object.keys(lockfile.components["chat-kit"].files).sort()).toEqual(
+      [
+        "chat/chat-enhance.html",
+        "chat/chat-root/parts.ts",
+        "chat/voice-call.html",
+      ].map((rel) => join(rel)),
+    );
+  });
+
   it("a folder selector copies every file below that folder, and nothing else", async () => {
     await setupFixturePackage(
       "@kit/ai",

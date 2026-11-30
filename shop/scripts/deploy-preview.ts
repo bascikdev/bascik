@@ -4,6 +4,11 @@ import { createHmac, randomBytes } from "node:crypto";
 import { products } from "../src/lib/catalog.ts";
 import { productTemplates } from "./product-templates.ts";
 import { updateCheckoutNotice } from "./checkout-notice.ts";
+import {
+  previewTarget,
+  type HeadStatus,
+  type OpenPull,
+} from "./preview-target.ts";
 
 if (
   process.env.GITHUB_ACTIONS !== "true" ||
@@ -74,21 +79,34 @@ async function providerReason(response: Response): Promise<string> {
     return "";
   }
 }
-const pulls = await request<
-  { number: number; head: { sha: string; repo: { full_name: string } } }[]
->(
-  `https://api.github.com/repos/bascikdev/bascik/pulls?state=open&head=${encodeURIComponent(`bascikdev:${branch}`)}`,
-  required("GITHUB_TOKEN"),
-);
-if (
-  pulls.length !== 1 ||
-  pulls[0].head.repo.full_name !== "bascikdev/bascik" ||
-  pulls[0].head.sha !== process.env.GITHUB_SHA
-)
-  throw new Error(
-    "Preview requires exactly one open same-repository PR at this push commit.",
-  );
-const pr = pulls[0].number;
+const target = await previewTarget({
+  sha: required("GITHUB_SHA"),
+  repository: "bascikdev/bascik",
+  openPulls: () =>
+    request<OpenPull[]>(
+      `https://api.github.com/repos/bascikdev/bascik/pulls?state=open&head=${encodeURIComponent(`bascikdev:${branch}`)}`,
+      required("GITHUB_TOKEN"),
+    ),
+  compare: async (base, head) =>
+    (
+      await request<{ status: HeadStatus }>(
+        `https://api.github.com/repos/bascikdev/bascik/compare/${base}...${head}`,
+        required("GITHUB_TOKEN"),
+      )
+    ).status,
+  wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+});
+if ("skip" in target) {
+  // A skipped preview is not a failure: the run stays green and says why.
+  console.log(`::notice title=Shop preview skipped::${target.skip}`);
+  if (process.env.GITHUB_STEP_SUMMARY)
+    await appendFile(
+      process.env.GITHUB_STEP_SUMMARY,
+      `Shop preview skipped: ${target.skip}\n`,
+    );
+  process.exit(0);
+}
+const { pr } = target;
 const name = `bascik-shop-pr-${pr}`;
 async function cf<T>(path: string, data?: unknown) {
   const response = await request<{ success: boolean; result: T }>(
