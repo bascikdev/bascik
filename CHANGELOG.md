@@ -9,6 +9,12 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Changed
+
+- The request lines that the dev server and `bascik --server` print no longer include the query string. `GET /api/events?token=abc` is logged as `GET /api/events?… 200 1.2ms`, so a token passed in the URL, as an `EventSource` must, is not written to the terminal or to a log file on every reconnect. See [`logging`](https://bascik.dev/configuration#logging).
+
 ## [1.1.0] - 2026-11-27
 
 ### Added
