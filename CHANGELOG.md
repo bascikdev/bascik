@@ -9,6 +9,12 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Added
+
+- `http.apiRoutes` sets `maxBodySize` and `apiTimeout` for single API routes, such as `{ "/api/upload": { maxBodySize: 26214400 } }` for an upload route or `{ apiTimeout: 0 }` for one that takes long. Routes without an entry keep `http.maxBodySize` and `http.apiTimeout`. The dev server and `bascik --server` apply them; the serverless adapters still use the global `apiTimeout`. See [`http`](https://bascik.dev/configuration#http).
+
 ## [1.1.0] - 2026-11-27
 
 ### Added

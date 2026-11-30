@@ -187,6 +187,7 @@ const KNOWN_KEYS: Record<string, unknown> = {
     timeouts: { request: null, headers: null, keepAlive: null, drain: null },
     maxBodySize: null,
     apiTimeout: null,
+    apiRoutes: null,
   },
   logging: {
     level: null,
@@ -635,20 +636,64 @@ export const validateConfigShape = (
         "expected a whole number of bytes, such as 1048576 for 1 MB (0 turns the limit off)",
       );
     }
+    const badMaxBodySize = (value: unknown) =>
+      value !== undefined &&
+      (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0);
     // setTimeout fires at once for a delay past 2^31 - 1 ms.
+    const badApiTimeout = (value: unknown) =>
+      value !== undefined &&
+      (typeof value !== "number" ||
+        !Number.isFinite(value) ||
+        value < 0 ||
+        value > MAX_TIMER_DELAY);
+    const MAX_BODY_SIZE_MESSAGE =
+      "expected a whole number of bytes, such as 1048576 for 1 MB (0 turns the limit off)";
+    const API_TIMEOUT_MESSAGE = `expected a number of milliseconds from 0 (no timeout) to ${MAX_TIMER_DELAY}`;
     const apiTimeout = http.apiTimeout;
-    if (
-      apiTimeout !== undefined &&
-      (typeof apiTimeout !== "number" ||
-        !Number.isFinite(apiTimeout) ||
-        apiTimeout < 0 ||
-        apiTimeout > MAX_TIMER_DELAY)
-    ) {
-      push(
-        "http.apiTimeout",
-        apiTimeout,
-        `expected a number of milliseconds from 0 (no timeout) to ${MAX_TIMER_DELAY}`,
-      );
+    if (badApiTimeout(apiTimeout)) {
+      push("http.apiTimeout", apiTimeout, API_TIMEOUT_MESSAGE);
+    }
+    const apiRoutes = http.apiRoutes;
+    if (apiRoutes !== undefined) {
+      if (!isPlainObject(apiRoutes)) {
+        push(
+          "http.apiRoutes",
+          apiRoutes,
+          'expected an object keyed by route, such as { "/api/upload": { maxBodySize: 52428800 } }',
+        );
+      } else {
+        for (const [route, limits] of Object.entries(apiRoutes)) {
+          const key = `http.apiRoutes["${route}"]`;
+          if (route !== "/api" && !route.startsWith("/api/")) {
+            push(
+              key,
+              limits,
+              'expected the route as it maps to a URL, starting with "/api/", such as "/api/upload"',
+            );
+            continue;
+          }
+          if (!isPlainObject(limits)) {
+            push(key, limits, "expected { maxBodySize?, apiTimeout? }");
+            continue;
+          }
+          for (const name of Object.keys(limits)) {
+            if (name !== "maxBodySize" && name !== "apiTimeout")
+              push(
+                `${key}.${name}`,
+                limits[name],
+                "unknown key: expected maxBodySize or apiTimeout",
+              );
+          }
+          if (badMaxBodySize(limits.maxBodySize))
+            push(
+              `${key}.maxBodySize`,
+              limits.maxBodySize,
+              MAX_BODY_SIZE_MESSAGE,
+            );
+          if (badApiTimeout(limits.apiTimeout))
+            push(`${key}.apiTimeout`, limits.apiTimeout, API_TIMEOUT_MESSAGE);
+        }
+      }
     }
     if (http.httpCache !== undefined && typeof http.httpCache !== "boolean") {
       push("http.httpCache", http.httpCache, "expected true or false");

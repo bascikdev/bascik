@@ -793,6 +793,38 @@ describe("error action enums", () => {
     ).toHaveLength(1);
   });
 
+  it("validates http.apiRoutes keys and per-route limits", () => {
+    expect(
+      validateConfigShape({
+        http: {
+          apiRoutes: {
+            "/api/upload": { maxBodySize: 52428800 },
+            "/api/events": { apiTimeout: 0 },
+            "/api/users/[id]": { maxBodySize: 0, apiTimeout: 500 },
+          },
+        },
+      }),
+    ).toEqual([]);
+    const keys = (apiRoutes: unknown) =>
+      validateConfigShape({ http: { apiRoutes: apiRoutes as any } }).map(
+        (e) => e.key,
+      );
+    expect(keys([])).toEqual(["http.apiRoutes"]);
+    expect(keys({ upload: { maxBodySize: 1 } })).toEqual([
+      'http.apiRoutes["upload"]',
+    ]);
+    expect(keys({ "/api/a": 5 })).toEqual(['http.apiRoutes["/api/a"]']);
+    expect(keys({ "/api/a": { maxBodySize: "50mb" } })).toEqual([
+      'http.apiRoutes["/api/a"].maxBodySize',
+    ]);
+    expect(keys({ "/api/a": { apiTimeout: -1 } })).toEqual([
+      'http.apiRoutes["/api/a"].apiTimeout',
+    ]);
+    expect(keys({ "/api/a": { timeout: 100 } })).toEqual([
+      'http.apiRoutes["/api/a"].timeout',
+    ]);
+  });
+
   it("rejects ignore for onMinifyError (only warn or error)", () => {
     const errors = validateConfigShape({ onMinifyError: "ignore" as any });
     expect(errors).toHaveLength(1);
