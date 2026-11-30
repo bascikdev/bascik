@@ -2804,7 +2804,7 @@ describe("isRuntimeComponentFile", () => {
       ["./src/components/catalog"],
       true,
     ],
-    ["/app/src/components/catalogue/x.html", ["src/components/catalog"], false],
+    ["/app/src/components/catalog-old/x.html", ["src/components/catalog"], false],
     ["/app/src/components/catalog/x.html", ["src/components/catalog/**"], true],
     ["/app/src/components/catalog/x.html", ["src/components/*/x.html"], true],
     [
