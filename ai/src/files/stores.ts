@@ -3,7 +3,11 @@
  * each upload as a bytes file and a JSON description on disk.
  */
 import { randomUUID } from "node:crypto";
-import { isSafeKey } from "../store/conversation.ts";
+import {
+  isSafeKey,
+  PRIVATE_FILE_MODE,
+  PRIVATE_FOLDER_MODE,
+} from "../store/conversation.ts";
 import type { FileMeta, FileStore, StoredFile } from "./types.ts";
 
 function assertSafe(reader: string, id: string): void {
@@ -44,7 +48,8 @@ export function inMemoryFiles(): FileStore {
  * Two files per upload under `<directory>/<reader>/`: `<id>.bin` with the
  * bytes and `<id>.json` with the name and type. The name is data in the JSON
  * and never part of a path. Like the conversation file store it suits one
- * server; with several, use object storage.
+ * server; with several, use object storage. Folders are created `0700` and
+ * files `0600`.
  */
 export function diskFiles(directory: string): FileStore {
   const modules = Promise.all([
@@ -65,7 +70,10 @@ export function diskFiles(directory: string): FileStore {
       assertSafe(reader, id);
       const [fs] = await modules;
       const where = await place(reader, id);
-      await fs.mkdir(where.dir, { recursive: true });
+      await fs.mkdir(where.dir, {
+        recursive: true,
+        mode: PRIVATE_FOLDER_MODE,
+      });
       const meta: FileMeta = {
         name: file.name,
         mediaType: file.mediaType,
@@ -74,9 +82,11 @@ export function diskFiles(directory: string): FileStore {
       // The bytes first, then the description that makes them findable: a
       // file is never half there.
       const partial = `${where.bin}.${randomUUID()}.tmp`;
-      await fs.writeFile(partial, file.bytes);
+      await fs.writeFile(partial, file.bytes, { mode: PRIVATE_FILE_MODE });
       await fs.rename(partial, where.bin);
-      await fs.writeFile(where.meta, JSON.stringify(meta));
+      await fs.writeFile(where.meta, JSON.stringify(meta), {
+        mode: PRIVATE_FILE_MODE,
+      });
     },
     async get(reader, id) {
       if (!isSafeKey(reader) || !isSafeKey(id)) return null;
