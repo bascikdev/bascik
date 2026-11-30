@@ -18,6 +18,8 @@ import { readdir } from "node:fs/promises";
 import { join, relative, extname } from "node:path";
 import { existsSync } from "node:fs";
 import { withBasePath } from "./base-path.ts";
+import { shouldLog } from "./log-level.ts";
+import type { LoggingOptions } from "./types.ts";
 import { trimSlashes } from "./slashes.ts";
 import {
   extractApiRouteParamNames,
@@ -188,6 +190,17 @@ export const scanApiRouteFiles = async (dir: string): Promise<string[]> => {
 };
 
 /**
+ * Whether `bascik --build` should print the static-build API route warning.
+ * It is a warning, so `--quiet` (level `warn`) keeps it; `--log-level error`
+ * or `silent` hides it, and `logging.staticApiRouteWarning: false` turns it
+ * off for a project that only runs with `bascik --server`.
+ */
+export const shouldWarnStaticApiRoutes = (
+  logging: Partial<LoggingOptions> | undefined,
+): boolean =>
+  logging?.staticApiRouteWarning !== false && shouldLog(logging?.level, "warn");
+
+/**
  * Whether a base-relative pathname is in the `/api` URL space that API routes
  * are served under (`/api` itself or anything below it).
  */
@@ -206,6 +219,7 @@ export const formatApiRouteWarning = (
   return (
     `warning: ${count} API route${count === 1 ? "" : "s"} found in ${apiDir}/ but static builds cannot serve them.\n` +
     `  Deploy with \`bascik --server\`, build a serverless bundle with \`bascik --build --target <name>\`, or port them to your host's function runtime.\n` +
+    `  Set \`logging.staticApiRouteWarning: false\` if this project only runs with \`bascik --server\`.\n` +
     `  Routes: ${routeList}`
   );
 };

@@ -14,6 +14,7 @@ it is not `@bascik/bascik`.
 ### Added
 
 - The build warns when a usage fills one named slot more than once (`<book-shelf><book-filter data-bascik-slot="toolbar" /><book-sort data-bascik-slot="toolbar" /></book-shelf>`, or two wrappers with one name). Only the last fill reaches the slot, as before, and the earlier ones were dropped without a word. That now holds when the names differ only in letter case (`start`, then `Start`), where the template's own spelling used to pick which fill rendered. The warning names the component, the slot and the file. To render all of them, put them in one element that carries the attribute. See [Slots](https://bascik.dev/slots#a-component-as-named-slot-content).
+- `logging.staticApiRouteWarning`: set it to `false` to stop `bascik --build` warning that the project's API routes cannot be served by a static build, for a project that only runs with `bascik --server`. The warning also follows `logging.level` now, so `--log-level error` hides it; `--quiet` keeps it, as it keeps every warning. See [Static Builds vs Production Server](https://bascik.dev/api-routes#static-builds-vs-production-server).
 
 ### Changed
 
