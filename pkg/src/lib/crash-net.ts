@@ -21,11 +21,31 @@
  * running server down on its next access log line. The stdout `error`
  * listener lets the build finish and the server keep serving; the exit code
  * still says whether the build worked.
+ *
+ * A running server (dev or `bascik --server`) can keep serving after an
+ * unhandled promise rejection: `onUnhandledRejection: "log"` or a function
+ * in the config. `startServer` hands the setting over with
+ * `setUnhandledRejectionPolicy`; a build never does, so it always exits.
+ * An uncaught exception always exits: after one, Node's own docs say the
+ * process is in an undefined state and must not resume.
  */
 import { flushHeldOutputForExit } from "./ordered-output.ts";
 import { exitAfterStopping, isExitInProgress } from "./exit-stoppers.ts";
 
 let installed = false;
+
+/** What a running server does with an unhandled rejection. */
+export type UnhandledRejectionPolicy =
+  "exit" | "log" | ((reason: unknown) => void | Promise<void>);
+
+let rejectionPolicy: UnhandledRejectionPolicy = "exit";
+
+/** Called by `startServer` with `onUnhandledRejection` from the config. */
+export const setUnhandledRejectionPolicy = (
+  policy: UnhandledRejectionPolicy | undefined,
+): void => {
+  rejectionPolicy = policy ?? "exit";
+};
 
 const ignoreOutputFailure = (): void => {};
 
@@ -45,8 +65,31 @@ export const installProcessCrashHandlers = (): (() => void) => {
     exitAfterStopping(1);
   };
 
-  const onUnhandledRejection = (reason: unknown) =>
-    report("[bascik] Fatal unhandled promise rejection:", reason);
+  const onUnhandledRejection = (reason: unknown) => {
+    const policy = rejectionPolicy;
+    if (policy === "exit" || isExitInProgress()) {
+      report("[bascik] Fatal unhandled promise rejection:", reason);
+      return;
+    }
+    if (policy === "log") {
+      flushHeldOutputForExit();
+      console.error(
+        '[bascik] Unhandled promise rejection (server kept running, onUnhandledRejection: "log"):',
+        reason,
+      );
+      return;
+    }
+    // A handler that throws or rejects is a crash of its own: exit.
+    const failed = (error: unknown) =>
+      report("[bascik] onUnhandledRejection handler failed:", error);
+    try {
+      const result = policy(reason);
+      if (result && typeof (result as Promise<void>).then === "function")
+        (result as Promise<void>).then(undefined, failed);
+    } catch (error) {
+      failed(error);
+    }
+  };
 
   const onUncaughtException = (error: Error) =>
     report("[bascik] Fatal uncaught exception:", error);
@@ -64,6 +107,7 @@ export const installProcessCrashHandlers = (): (() => void) => {
     process.stderr.removeListener("error", ignoreOutputFailure);
     process.stdout.removeListener("error", ignoreOutputFailure);
     installed = false;
+    rejectionPolicy = "exit";
   };
 };
 

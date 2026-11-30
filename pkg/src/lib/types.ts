@@ -1,3 +1,4 @@
+import type { UnhandledRejectionPolicy } from "./crash-net.ts";
 // Central TypeScript types for the Bascik transpile pipeline
 //
 // Config naming: three concepts, three names.
@@ -496,6 +497,8 @@ export interface BascikConfigOptions {
   pipeline: PipelineOptions;
   scripts: ScriptsOptions;
   onMinifyError: "warn" | "error";
+  /** What a running server does with an unhandled promise rejection. */
+  onUnhandledRejection: UnhandledRejectionPolicy;
   http: HttpOptions;
   logging: LoggingOptions;
   base: string;
@@ -547,6 +550,13 @@ export type UserConfig = {
     renderLimits?: Partial<RenderLimitsOptions>;
   };
   onMinifyError?: "warn" | "error";
+  /**
+   * What the dev server and `bascik --server` do with an unhandled promise
+   * rejection: `"exit"` (default) ends the process, `"log"` prints it and keeps
+   * serving, a function receives the reason and the server keeps serving.
+   * A build always exits, and an uncaught exception always exits.
+   */
+  onUnhandledRejection?: UnhandledRejectionPolicy;
   http?: {
     httpCache?: boolean;
     /** TCP port to listen on. Defaults to `8080` for HTTP, or `8443` when TLS is enabled. */

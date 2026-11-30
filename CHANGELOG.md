@@ -9,6 +9,12 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Added
+
+- `onUnhandledRejection` lets a running server survive an unhandled promise rejection. `"exit"`, the default, ends the process as before; `"log"` prints the rejection and keeps serving; a function receives the reason and the server keeps serving. A build and an uncaught exception still always exit. See [`onUnhandledRejection`](https://bascik.dev/configuration#onunhandledrejection).
+
 ## [1.1.0] - 2026-11-27
 
 ### Added

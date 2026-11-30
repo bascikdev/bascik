@@ -793,6 +793,22 @@ describe("error action enums", () => {
     ).toHaveLength(1);
   });
 
+  it("accepts exit, log, or a function for onUnhandledRejection and rejects anything else", () => {
+    for (const value of ["exit", "log", () => {}, async () => {}]) {
+      expect(
+        validateConfigShape({ onUnhandledRejection: value as any }),
+      ).toEqual([]);
+    }
+    for (const value of ["warn", "ignore", true, 0, null, {}]) {
+      const errors = validateConfigShape({
+        onUnhandledRejection: value as any,
+      });
+      expect(errors, String(value)).toHaveLength(1);
+      expect(errors[0].key).toBe("onUnhandledRejection");
+      expect(errors[0].message).toBe('expected "exit", "log", or a function');
+    }
+  });
+
   it("rejects ignore for onMinifyError (only warn or error)", () => {
     const errors = validateConfigShape({ onMinifyError: "ignore" as any });
     expect(errors).toHaveLength(1);

@@ -81,6 +81,7 @@ export const KNOWN_DEFAULTS = {
   "logging.copies": true,
   "logging.deletes": true,
   "logging.transpiles": true,
+  onUnhandledRejection: "exit",
   base: "/",
   "security.blockScriptUrls": true,
   "security.blockCodeBindings": true,

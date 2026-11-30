@@ -72,6 +72,7 @@ import {
 } from "./server-lifecycle.ts";
 import { SseManager } from "./sse.ts";
 import { apiRouteRegistry } from "./server-api.ts";
+import { setUnhandledRejectionPolicy } from "./crash-net.ts";
 import { InvalidApiPathError, isPrivatePathname } from "./route-matching.ts";
 import {
   resolveResponseSecurity,
@@ -1656,6 +1657,9 @@ export const startServerInstance = async (
 };
 
 export const startServer = async (): Promise<string> => {
+  // A running server may keep serving after an unhandled rejection; a build
+  // never reaches here, so it keeps the default and exits (crash-net.ts).
+  setUnhandledRejectionPolicy(BascikConfig.onUnhandledRejection);
   await apiRouteRegistry.init();
   const enableTls = !!BascikConfig.http.tls?.enabled;
   if (enableTls) {
