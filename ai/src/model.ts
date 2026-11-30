@@ -137,14 +137,25 @@ export function roundsOf(parts: readonly MessagePart[]): Round[] {
   return rounds;
 }
 
+/**
+ * One named value in a tool's input. `enum` lists the only values the model
+ * may send, such as `["reader", "writer"]`; it is passed to the provider as
+ * written and checked before the tool runs.
+ */
+export type ToolInputProperty =
+  | { type: "string"; description?: string; enum?: readonly string[] }
+  | {
+      type: "number" | "integer";
+      description?: string;
+      enum?: readonly number[];
+    }
+  | { type: "boolean"; description?: string };
+
 /** A JSON Schema for a tool's input: an object of named values. */
 export type ToolInputSchema = {
   type: "object";
-  properties: Record<
-    string,
-    { type: "string" | "number" | "integer" | "boolean"; description?: string }
-  >;
-  required?: string[];
+  properties: Record<string, ToolInputProperty>;
+  required?: readonly string[];
 };
 
 /**
@@ -218,6 +229,11 @@ export function invalidToolInput(
           ? typeof value === "number" && Number.isFinite(value)
           : typeof value === property.type;
     if (!ok) return `"${name}" must be a ${property.type}`;
+    const allowed: readonly unknown[] | undefined =
+      "enum" in property ? property.enum : undefined;
+    if (allowed && !allowed.includes(value)) {
+      return `"${name}" must be one of ${allowed.map((one) => JSON.stringify(one)).join(", ")}`;
+    }
   }
   return null;
 }

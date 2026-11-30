@@ -52,7 +52,22 @@ export const tools: Tool[] = [
 ];
 ```
 
-The model's input is untrusted. A call is checked against the schema before `run` is called, and a call that fails the check, or names a tool that does not exist, is reported to the model as a failed call and never run.
+Each property has a `type` of `string`, `number`, `integer` or `boolean`, an optional `description`, and, for strings and numbers, an optional `enum` that lists the only values allowed:
+
+```ts
+inputSchema: {
+  type: "object",
+  properties: {
+    kind: { type: "string", enum: ["reader", "writer"] },
+    count: { type: "integer", description: "How many to start" },
+  },
+  required: ["kind"],
+},
+```
+
+The schema goes to the provider as written. Gemini Live takes `enum` only on strings, so a list of numbers there is enforced by the check below rather than by the model.
+
+The model's input is untrusted. A call is checked against the schema, `enum` included, before `run` is called, and a call that fails the check, or names a tool that does not exist, is reported to the model as a failed call and never run.
 
 ## Run a turn
 

@@ -402,6 +402,39 @@ describe("geminiLiveVoice", () => {
     expect(declared[1]).not.toHaveProperty("parameters");
   });
 
+  it("declares a string enum as an enum, and leaves a number list to the input check", () => {
+    const setup = geminiLiveSetup(
+      {
+        system: "",
+        tools: [
+          {
+            name: "start_worker",
+            description: "Start a worker.",
+            inputSchema: {
+              type: "object",
+              properties: {
+                kind: { type: "string", enum: ["reader", "writer"] },
+                count: { type: "integer", enum: [1, 2] },
+              },
+              required: ["kind"],
+            },
+          },
+        ],
+      },
+      { model: "models/m" },
+    ) as {
+      tools: { functionDeclarations: { parameters?: unknown }[] }[];
+    };
+    expect(setup.tools[0]!.functionDeclarations[0]!.parameters).toEqual({
+      type: "OBJECT",
+      properties: {
+        kind: { type: "STRING", format: "enum", enum: ["reader", "writer"] },
+        count: { type: "INTEGER" },
+      },
+      required: ["kind"],
+    });
+  });
+
   it("asks for a one-use token with the key in a header, and gives the browser a ticket without it", async () => {
     const requests: {
       url: string;

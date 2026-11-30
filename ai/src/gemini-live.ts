@@ -45,6 +45,11 @@ function declaration(tool: Tool): Record<string, unknown> {
       {
         type: property.type.toUpperCase(),
         ...(property.description ? { description: property.description } : {}),
+        // Gemini takes `enum` on strings only; a number list is still
+        // checked before the tool runs.
+        ...(property.type === "string" && property.enum?.length
+          ? { format: "enum", enum: property.enum }
+          : {}),
       },
     ]),
   );
