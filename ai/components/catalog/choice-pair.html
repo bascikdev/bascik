@@ -47,7 +47,13 @@ A single-choice question with two prominent options. The question prop is the te
     <div class="cards">
       <span data-bascik-slot></span>
     </div>
-    <button class="send" data-testid="choice-pair-submit">Choose</button>
+    <button
+      class="send"
+      data-testid="choice-pair-submit"
+      data-bascik-attr-formaction="send-to"
+    >
+      Choose
+    </button>
   </fieldset>
   <script type="text/typescript">
     const form = document.getElementById("form") as HTMLFormElement;
@@ -62,7 +68,8 @@ A single-choice question with two prominent options. The question prop is the te
       } else if (event.key === "Enter" || (event.key === " " && target.checked)) {
         event.preventDefault();
         target.checked = true;
-        form.requestSubmit();
+        // Through the button, so its formaction (send-to) is where it posts.
+        form.requestSubmit(button);
       }
     });
     form.addEventListener("keyup", () => {
@@ -72,7 +79,7 @@ A single-choice question with two prominent options. The question prop is the te
       const target = event.target;
       if (!(target instanceof HTMLInputElement) || target.type !== "radio") return;
       if (movedByArrow) return;
-      form.requestSubmit();
+      form.requestSubmit(button);
     });
   </script>
 </form>

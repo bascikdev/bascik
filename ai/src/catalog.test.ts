@@ -74,6 +74,40 @@ describe("readCatalog", () => {
 });
 
 describe("catalogPrompt", () => {
+  it("keeps a prop bound to where a form posts away from the model", () => {
+    const entry = describeComponent(
+      "ask-button.html",
+      `<form action="/api/send" data-bascik-attr-action="target">
+  <input type="hidden" name="text" data-bascik-attr-value="say" />
+  <button data-bascik-attr-formaction="send-to"><span data-bascik-slot></span></button>
+</form>`,
+    )!;
+    expect(entry.props).toEqual(["say"]);
+    expect(entry.appProps).toEqual(["target", "send-to"]);
+    expect(signature(entry)).toBe(`<ask-button say="…">content</ask-button>`);
+    expect(catalogPrompt(new Map([[entry.name, entry]]))).not.toContain(
+      "send-to",
+    );
+    expect(describeComponent("book-card.html", BOOK_CARD)).not.toHaveProperty(
+      "appProps",
+    );
+  });
+
+  it("gives every form in the package catalog a send-to the app sets", async () => {
+    const catalog = await readCatalog(
+      join(import.meta.dirname, "..", "components", "catalog"),
+    );
+    const forms = [...catalog.values()].filter((entry) => entry.appProps);
+    expect(forms.map((entry) => entry.name).sort()).toEqual([
+      "ask-button",
+      "choice-form",
+      "choice-pair",
+      "input-form",
+      "swipe-deck",
+    ]);
+    for (const entry of forms) expect(entry.appProps).toEqual(["send-to"]);
+  });
+
   it("lists each component as a line a model can copy", () => {
     const entry = describeComponent("book-card.html", BOOK_CARD)!;
     const leaf = describeComponent(

@@ -19,12 +19,22 @@ export interface CatalogEntry {
   props: string[];
   /** True when the component has a default slot, so the tag may hold content. */
   slot: boolean;
+  /**
+   * Props the app sets and the model never sees or writes: any prop bound to
+   * a form's `action` or a button's `formaction`, because where a form posts
+   * is the app's to say. The renderer fills them from its options (see
+   * `RendererOptions.sendTo`).
+   */
+  appProps?: string[];
 }
 
 export type Catalog = ReadonlyMap<string, CatalogEntry>;
 
 const TAG_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/;
 const DESCRIPTION = /^\s*@bascik\b/;
+/** A prop bound to where a form posts: `data-bascik-attr-formaction="send-to"`. */
+const APP_PROP_USE =
+  /\bdata-bascik-attr-(?:form)?action\s*=\s*["']([a-z][a-z0-9-]*)["']/g;
 const PROP_USE =
   /\bdata-bascik-prop-([a-z][a-z0-9-]*)|\bdata-bascik-attr-[a-z][a-z0-9-]*\s*=\s*["']([a-z][a-z0-9-]*)["']/g;
 
@@ -65,16 +75,23 @@ export function describeComponent(
     .replace(DESCRIPTION, "")
     .replace(/\s+/g, " ")
     .trim();
+  const appProps: string[] = [];
+  for (const match of markup.matchAll(APP_PROP_USE)) {
+    if (!appProps.includes(match[1]!)) appProps.push(match[1]!);
+  }
   const props: string[] = [];
   for (const match of markup.matchAll(PROP_USE)) {
     const prop = match[1] ?? match[2];
-    if (prop && !props.includes(prop)) props.push(prop);
+    if (prop && !props.includes(prop) && !appProps.includes(prop)) {
+      props.push(prop);
+    }
   }
   return {
     name,
     description,
     props,
     slot: /\bdata-bascik-slot(?![-\w])/.test(markup),
+    ...(appProps.length ? { appProps } : {}),
   };
 }
 

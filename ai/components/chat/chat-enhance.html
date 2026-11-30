@@ -255,7 +255,15 @@ Events, bubbling from the `data-chat` element: `chat:send` (`detail.form`) when 
     };
     if (!withFiles) shown();
 
-    const response = await fetch(formGet(form, "action"), {
+    // A submit button's formaction wins over the form's action, as it does
+    // without scripts: the catalog's forms post to send-to that way.
+    const target =
+      (submitter instanceof HTMLButtonElement ||
+        submitter instanceof HTMLInputElement) &&
+      submitter.hasAttribute("formaction")
+        ? submitter.formAction
+        : formGet(form, "action");
+    const response = await fetch(target, {
       method: "POST",
       body,
       signal: reply.stop.signal,

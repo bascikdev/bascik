@@ -6,7 +6,7 @@
 import { esc } from "@bascik/bascik/html";
 import type { Catalog, CatalogEntry } from "../catalog.ts";
 import { inline, SAFE_ELEMENTS } from "./markup.ts";
-import { parseOpenTag, WAIT } from "./tag.ts";
+import { parseOpenTag, WAIT, type AppPropValues } from "./tag.ts";
 import type {
   ComponentBudget,
   FenceRenderer,
@@ -50,6 +50,9 @@ export function createRenderer(
   }
   const fences = new Map(Object.entries(options.fences ?? {}));
   const maxComponents = options.maxComponents ?? 300;
+  const appValues: AppPropValues = options.sendTo
+    ? { "send-to": options.sendTo }
+    : {};
   /** Components left out since the last note that said so. */
   let omitted = 0;
   let buffer = "";
@@ -101,7 +104,7 @@ export function createRenderer(
     if (/^<[a-z0-9-]*$/.test(source)) {
       tag = !final && couldBeTag(source) ? WAIT : null;
     } else {
-      tag = parseOpenTag(catalog, source);
+      tag = parseOpenTag(catalog, source, appValues);
       if (tag === WAIT && !final && source.length < MAX_TAG) {
         awaitingTagEnd = true;
       }

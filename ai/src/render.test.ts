@@ -439,3 +439,34 @@ describe("renderStream", () => {
     ]);
   });
 });
+
+describe("sendTo", () => {
+  const forms: Catalog = new Map([
+    [
+      "ask-button",
+      describeComponent(
+        "ask-button.html",
+        `<form action="/api/send"><input name="text" data-bascik-attr-value="say" /><button data-bascik-attr-formaction="send-to"><span data-bascik-slot></span></button></form>`,
+      )!,
+    ],
+  ]);
+  const ask = `<ask-button say="More">More</ask-button>`;
+
+  it("sets where the catalog's forms post, on every one the model writes", () => {
+    expect(renderText(ask, forms, { sendTo: "/assistant/api/send" })).toBe(
+      `<ask-button data-bascik-prop-say="More" data-bascik-prop-send-to="/assistant/api/send">More</ask-button>`,
+    );
+    let streamed = "";
+    const renderer = createRenderer(forms, { sendTo: "/two/send" });
+    for (const piece of ask.match(/.{1,3}/gs)!)
+      streamed += renderer.push(piece);
+    streamed += renderer.end();
+    expect(streamed).toContain(`data-bascik-prop-send-to="/two/send"`);
+  });
+
+  it("leaves it to the component's own action when unset", () => {
+    expect(renderText(ask, forms)).toBe(
+      `<ask-button data-bascik-prop-say="More">More</ask-button>`,
+    );
+  });
+});

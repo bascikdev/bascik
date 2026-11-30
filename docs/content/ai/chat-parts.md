@@ -419,7 +419,7 @@ Setting a route prop prints one line per use in the build output, "Attribute bin
 
 A value in the project module that replaces a default attribute does the same at request time: `words.searchPlaceholder`, `words.conversations`, `words.searchClear` or a `routes` entry. The build prints nothing for these. The dev server's log has the line each time the page is requested, marked "in server-script output", and it is equally harmless.
 
-The catalog's forms that a model writes (`ask-button`, `choice-form`, `choice-pair`, `input-form` and `swipe-deck`) have no route prop and post to `/api/send`. A project with another send route edits the `action` in its copies of those files, or keeps `/api/send` as a second route file for the same handler.
+The catalog's forms that a model writes (`ask-button`, `choice-form`, `choice-pair`, `input-form` and `swipe-deck`) post to `/api/send`. The model writes them, so they take no route from the page: a project with another send route sets [`render.sendTo`](/ai/server-kit#one-chat-a-few-routes) in `createChat`, and the renderer gives each of them that path as its `send-to` prop.
 
 ### Custom properties
 

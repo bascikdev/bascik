@@ -14,6 +14,39 @@ const catalog: Catalog = new Map([
   ],
 ]);
 
+describe("parseOpenTag with app props", () => {
+  const forms: Catalog = new Map([
+    [
+      "ask-button",
+      {
+        name: "ask-button",
+        description: "",
+        props: ["say"],
+        slot: true,
+        appProps: ["send-to"],
+      },
+    ],
+  ]);
+
+  it("sets an app prop from the app, never from the model", () => {
+    const source = `<ask-button say="Hi" send-to="/api/forget">Go</ask-button>`;
+    expect(parseOpenTag(forms, source)).toMatchObject({
+      html: `<ask-button data-bascik-prop-say="Hi">`,
+    });
+    expect(
+      parseOpenTag(forms, source, { "send-to": '/chat/"two"/send' }),
+    ).toMatchObject({
+      html: `<ask-button data-bascik-prop-say="Hi" data-bascik-prop-send-to="/chat/&quot;two&quot;/send">`,
+    });
+  });
+
+  it("sets an app value only on a component that declares that prop", () => {
+    expect(
+      parseOpenTag(catalog, `<book-card title="Dune">`, { "send-to": "/x" }),
+    ).toMatchObject({ html: `<book-card data-bascik-prop-title="Dune">` });
+  });
+});
+
 describe("parseOpenTag", () => {
   it("keeps only declared props, escaped, in the catalog's order", () => {
     const tag = parseOpenTag(
