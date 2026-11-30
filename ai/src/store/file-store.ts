@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { assertSafe, isSafeKey, newestFirst } from "./conversation.ts";
 import { isConversation, summaryAtStart } from "./file-format.ts";
-import { sharedKeys } from "./save-turns.ts";
+import { storeNames } from "./save-turns.ts";
 import type {
   Conversation,
   ConversationStore,
@@ -140,7 +140,7 @@ export function fileStore(directory: string): ConversationStore {
     },
   };
   // Two file stores over one folder are one store: their saves take turns.
-  sharedKeys.set(
+  storeNames.set(
     store,
     modules.then(([, path]) => `file:${path.resolve(directory)}`),
   );

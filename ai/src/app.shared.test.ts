@@ -14,6 +14,7 @@ import {
 } from "./app.ts";
 import { describeComponent, type Catalog } from "./catalog.ts";
 import type { ChatMessage, Model, Tool } from "./model.ts";
+import { sharedKeys } from "./keys.ts";
 import { inProcessShared, type Shared } from "./shared.ts";
 
 const catalog: Catalog = new Map(
@@ -246,6 +247,39 @@ describe("two servers, one conversation", () => {
     expect(await b.stopTurn(CONVERSATION)).toBe(true);
     await onA.turn!.over;
     expect((await stored()).messages[1]!.content).toBe("first");
+  });
+
+  it("answers false from stopTurn when the other server's reply does not stop", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const { server, shared, seed, errors } = fixture();
+      const b = server(gatedModel().model);
+      await seed();
+      // A writer elsewhere that never looks for Stop keeps its record.
+      await shared.set(
+        sharedKeys("t").turn(CONVERSATION),
+        JSON.stringify({ turn: "turn-1", count: 1 }),
+        60_000,
+      );
+      const stopped = b.stopTurn(CONVERSATION);
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(await stopped).toBe(false);
+      expect(errors).toContain("Stop did not end the reply");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("answers true from stopTurn once the next turn's record replaces the stopped one", async () => {
+    const { server, shared, seed } = fixture();
+    const b = server(gatedModel().model);
+    await seed();
+    const key = sharedKeys("t").turn(CONVERSATION);
+    await shared.set(key, JSON.stringify({ turn: "turn-1", count: 1 }), 60_000);
+    const stopped = b.stopTurn(CONVERSATION);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await shared.set(key, JSON.stringify({ turn: "turn-2", count: 3 }), 60_000);
+    expect(await stopped).toBe(true);
   });
 
   it("answers a message waiting after a reply, on either server", async () => {

@@ -254,6 +254,32 @@ describe("rememberMemory and forgetMemory", () => {
     ).resolves.toBeDefined();
   });
 
+  it("saves the same words once when two calls run at once", async () => {
+    const store = inMemoryMemories();
+    const both = await Promise.all([
+      rememberMemory(store, READER, "Likes Dune"),
+      rememberMemory(store, READER, "Likes Dune"),
+    ]);
+    expect(both.map((result) => result.already).sort()).toEqual([false, true]);
+    expect(await store.list(READER)).toHaveLength(1);
+  });
+
+  it("never goes past MAX_MEMORIES when calls run at once", async () => {
+    const store = inMemoryMemories();
+    for (let index = 0; index < MAX_MEMORIES - 1; index++) {
+      await store.add(READER, memory(`m${index}`, `fact ${index}`, index));
+    }
+    const results = await Promise.allSettled([
+      rememberMemory(store, READER, "one more"),
+      rememberMemory(store, READER, "and another"),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    expect(await store.list(READER)).toHaveLength(MAX_MEMORIES);
+  });
+
   it("forgets one and answers what it said, or null", async () => {
     const store = inMemoryMemories();
     const { memory: saved } = await rememberMemory(store, READER, "Likes tea");

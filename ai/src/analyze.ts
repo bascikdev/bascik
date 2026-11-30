@@ -48,7 +48,9 @@ export function analyzeReply(
   for (const tag of prose.matchAll(
     /<(\/?)([A-Za-z][A-Za-z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g,
   )) {
-    const name = tag[2]!.toLowerCase();
+    // Names are matched as written, as the renderer reads them: a tag in
+    // another case is shown as text.
+    const name = tag[2]!;
     const entry = catalog.get(name);
     const known = entry !== undefined || elements.has(name);
     if (tag[1]) {
@@ -70,17 +72,18 @@ export function analyzeReply(
         count(report.unknownProps, `${name}.${prop}`);
       }
     }
-    if (!tag[4]) open.push(name);
+    // A component with no slot is complete at its opening tag.
+    if (!tag[4] && entry?.slot !== false) open.push(name);
   }
   report.unclosed = open.length;
-  // The renderer is the last word: anything it had to escape is a leak.
-  const leaked = renderText(text, catalog, options).match(
-    /&lt;\/?[a-z][a-z0-9-]*/g,
+  // The renderer is the last word: anything it had to escape outside code is
+  // a leak.
+  const leaked = renderText(prose, catalog, options).match(
+    /&lt;\/?[a-z][a-z0-9-]*/gi,
   );
   for (const tag of leaked ?? []) {
     const name = tag.replace(/^&lt;\/?/, "");
-    if (!(name in report.unknownTags) && !/^```/m.test(text))
-      count(report.unknownTags, name);
+    if (!(name in report.unknownTags)) count(report.unknownTags, name);
   }
   report.clean =
     Object.keys(report.unknownTags).length === 0 &&

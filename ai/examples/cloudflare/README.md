@@ -36,6 +36,8 @@ ai/examples/cloudflare/
 
 The bookshop itself (`booksApp`, its tools and its scripted model) is imported from `ai/demo/src/lib/books-app.ts`, and the components from `ai/components` and `ai/demo/src/genui`. Nothing imports the demo's Node-only modules (`apps.ts`, `chat.ts`, `models.ts`); `tests/config.node.test.ts` checks the built Worker for them.
 
+The page is the package's `<chat-app>` with two parts replaced. Its `sidebar` slot holds this example's `site-menu` (the package's `chat-sidebar` with the example's own links and note around the data parts `chat-find` and `chat-conversations`), and its `composer` slot holds a `chat-composer` whose `chat-attach` carries the same limits as `FILE_LIMITS` in `src/lib/file-limits.ts` (a test keeps them the same). `/memory` is not a chat, so it uses the parts directly: `site-menu` beside a column that holds `chat-memories`. The data parts read the chat from the default export of `src/lib/chat.ts`, which here is a function of the request and its context, because the chat is made from the platform's bindings.
+
 Two settings make the kit fit Workers (see "Hosts without shared memory" on the Bascik AI scaling page):
 
 - `followLocally: false`. On Workers a request must never wait on another request's stream or promise, so every page that did not start a reply reads it from the conversation's ConversationLive object, and Stop goes through it too.
@@ -95,19 +97,19 @@ To change a limit, edit `vars` in both `wrangler.jsonc` and `wrangler.wrapper.js
 
 ## Abuse limits
 
-| What                            | Limit                                                                                                               | Where                                             |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Requests per address            | 120 a minute to anything the Worker serves, then 429                                                                | `ratelimits` (`REQUESTS`) in the config           |
-| Messages per address            | 30 per 10 minutes, then 429 with `Retry-After`; Approve, Deny and a tool's result count too, as each starts a reply | `GENUI_IP_SENDS`, Budget `ip:<hash>:<window>`     |
-| Messages with files per address | 10 per 10 minutes                                                                                                   | `GENUI_IP_UPLOADS`                                |
-| New readers per address         | 5 per UTC day (a send with no visitor cookie is a new reader), then 429                                             | `GENUI_IP_READERS`, Budget `ip:<hash>:day:<date>` |
-| New readers who keep data       | 2000 per UTC day, then "The demo is full for today" (503)                                                           | `GENUI_DAILY_READERS`, Budget `day:<date>`        |
-| Request body on `/api/*`        | 2.3 MB (413); a POST without `Content-Length` gets 411                                                              | `src/lib/guards.ts`                               |
-| Methods on `/api/*`             | GET, HEAD and POST; anything else gets 405                                                                          | `src/lib/guards.ts`                               |
-| Files                           | 2 a message, 1 MB each, 2 MB together; 3 MB kept per reader                                                         | `FILE_LIMITS` in `src/lib/chat.ts`, ReaderData    |
-| Conversations                   | 20 per reader, 256 KB each (the oldest is deleted for a new one)                                                    | `src/lib/chat.ts`                                 |
-| Memories                        | 50 per reader (the oldest goes)                                                                                     | ReaderData                                        |
-| One reply                       | 25 seconds and 4 model rounds                                                                                       | `src/lib/chat.ts`                                 |
+| What                            | Limit                                                                                                               | Where                                                 |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Requests per address            | 120 a minute to anything the Worker serves, then 429                                                                | `ratelimits` (`REQUESTS`) in the config               |
+| Messages per address            | 30 per 10 minutes, then 429 with `Retry-After`; Approve, Deny and a tool's result count too, as each starts a reply | `GENUI_IP_SENDS`, Budget `ip:<hash>:<window>`         |
+| Messages with files per address | 10 per 10 minutes                                                                                                   | `GENUI_IP_UPLOADS`                                    |
+| New readers per address         | 5 per UTC day (a send with no visitor cookie is a new reader), then 429                                             | `GENUI_IP_READERS`, Budget `ip:<hash>:day:<date>`     |
+| New readers who keep data       | 2000 per UTC day, then "The demo is full for today" (503)                                                           | `GENUI_DAILY_READERS`, Budget `day:<date>`            |
+| Request body on `/api/*`        | 2.3 MB (413); a POST without `Content-Length` gets 411                                                              | `src/lib/guards.ts`                                   |
+| Methods on `/api/*`             | GET, HEAD and POST; anything else gets 405                                                                          | `src/lib/guards.ts`                                   |
+| Files                           | 2 a message, 1 MB each, 2 MB together; 3 MB kept per reader                                                         | `FILE_LIMITS` in `src/lib/file-limits.ts`, ReaderData |
+| Conversations                   | 20 per reader, 256 KB each (the oldest is deleted for a new one)                                                    | `src/lib/chat.ts`                                     |
+| Memories                        | 50 per reader (the oldest goes)                                                                                     | ReaderData                                            |
+| One reply                       | 25 seconds and 4 model rounds                                                                                       | `src/lib/chat.ts`                                     |
 
 The counters run in the chat's routes (`src/lib/limits.ts`), on the route Bascik matched, so `/api/send/`, `/api/%73end` and `//api//send` are counted as `/api/send` is. `/api/file` and `/api/stop` answer 404 before any Durable Object is asked when the request has no visitor cookie. A client is its IPv4 address, or its IPv6 /64, since one IPv6 client usually holds a whole /64. An address is never stored: counters are named by a salted SHA-256 hash of it (`IP_SALT`), and each Budget object deletes itself once its window is over. The worst case for storage is about 2000 readers a day times their caps (roughly 8 MB each), for one day; real use is far less.
 

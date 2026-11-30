@@ -5,14 +5,16 @@
  */
 import { esc } from "@bascik/bascik/html";
 
-/** Escape a finished run of text and apply `**bold**` and `` `code` ``. */
+/**
+ * Escape a finished run of text and apply `**bold**` and `` `code` `` in one
+ * pass, so a mark inside code stays as written, as it does in prose.
+ */
 export function inline(text: string): string {
-  return esc(text)
-    .replace(/`([^`\n]+)`/g, (_, code: string) => `<code>${code}</code>`)
-    .replace(
-      /\*\*([^*\n]+)\*\*/g,
-      (_, bold: string) => `<strong>${bold}</strong>`,
-    );
+  return esc(text).replace(
+    /`([^`\n]+)`|\*\*([^*\n]+)\*\*/g,
+    (_, code: string | undefined, bold: string) =>
+      code === undefined ? `<strong>${bold}</strong>` : `<code>${code}</code>`,
+  );
 }
 
 /**

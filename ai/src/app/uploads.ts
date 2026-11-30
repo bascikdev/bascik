@@ -7,7 +7,7 @@ import { checkUploads, refusedPage, resolveLimits } from "../files.ts";
 import type { FilePart } from "../model.ts";
 import type { ChatBase, ChatUploads } from "./context.ts";
 import { badRequest } from "./errors.ts";
-import { readForm } from "./forms.ts";
+import { crossSite, readForm } from "./forms.ts";
 import { MULTIPART_ROOM, NO_STORE } from "./limits.ts";
 import type { Session } from "./sessions.ts";
 
@@ -15,16 +15,21 @@ import type { Session } from "./sessions.ts";
 export function chatUploads(base: ChatBase): ChatUploads {
   const { options, page, onError } = base;
 
-  const fileStore = options.files;
+  const attachmentStore = options.files;
   const fileLimits = resolveLimits(options.fileLimits);
   const maxBodyBytes =
     options.maxBodyBytes ??
-    (fileStore ? fileLimits.maxTotalBytes + MULTIPART_ROOM : MULTIPART_ROOM);
+    (attachmentStore
+      ? fileLimits.maxTotalBytes + MULTIPART_ROOM
+      : MULTIPART_ROOM);
   /** A form handler's form, or its answer when there is none. */
   const formOf = async (
     request: Request,
     notAForm: string,
   ): Promise<FormData | Response> => {
+    // Every form changes something: another site's page may not send one.
+    const refused = crossSite(request);
+    if (refused) return refused;
     const form = await readForm(request, maxBodyBytes);
     if (form === "not a form") return badRequest(notAForm);
     if (form === "too large") {
@@ -36,9 +41,9 @@ export function chatUploads(base: ChatBase): ChatUploads {
     return form;
   };
   const readFileFor = (session: Session) =>
-    fileStore
+    attachmentStore
       ? async (part: FilePart): Promise<Uint8Array | null> =>
-          (await fileStore.get(session.reader, part.id))?.bytes ?? null
+          (await attachmentStore.get(session.reader, part.id))?.bytes ?? null
       : undefined;
 
   /**
@@ -50,7 +55,7 @@ export function chatUploads(base: ChatBase): ChatUploads {
     form: FormData,
     text: string,
   ): Promise<FilePart[] | Response> {
-    if (!fileStore) return [];
+    if (!attachmentStore) return [];
     // An empty file input still sends one empty, unnamed part: that is no file.
     const uploads = form
       .getAll("files")
@@ -64,7 +69,7 @@ export function chatUploads(base: ChatBase): ChatUploads {
     const stored: string[] = [];
     try {
       for (const file of checked.files) {
-        await fileStore.put(session.reader, file.id, {
+        await attachmentStore.put(session.reader, file.id, {
           name: file.name,
           mediaType: file.mediaType,
           size: file.bytes.byteLength,
@@ -76,7 +81,7 @@ export function chatUploads(base: ChatBase): ChatUploads {
       onError(error, "an attached file could not be stored");
       await Promise.all(
         stored.map((id) =>
-          fileStore.remove(session.reader, id).catch(() => {}),
+          attachmentStore.remove(session.reader, id).catch(() => {}),
         ),
       );
       return refusedPage(
@@ -94,5 +99,12 @@ export function chatUploads(base: ChatBase): ChatUploads {
     }));
   }
 
-  return { fileStore, fileLimits, maxBodyBytes, formOf, readFileFor, attach };
+  return {
+    attachmentStore,
+    fileLimits,
+    maxBodyBytes,
+    formOf,
+    readFileFor,
+    attach,
+  };
 }

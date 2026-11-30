@@ -1,9 +1,9 @@
 /**
  * The state that has to be the same on every server.
  *
- * One server needs none of this: `createChat` keeps a live reply, a Stop
- * request, and a voice call's turn in its own memory, and that is correct.
- * Behind a load balancer with several servers, a page served by one server
+ * `createChat` always goes through it. One server needs nothing more than
+ * the default, `inProcessShared()`, which keeps a live reply, a Stop request,
+ * and a voice call's turn in this process's memory. Behind a load balancer with several servers, a page served by one server
  * has to see the reply another one is writing, Stop has to reach the server
  * that is writing it, and a voice tool call has to find the turn its
  * predecessor recorded. `Shared` is the smallest interface that covers it,

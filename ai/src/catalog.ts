@@ -129,6 +129,15 @@ export function signature(entry: CatalogEntry): string {
 }
 
 /**
+ * Components of this package's catalog that hold a passed-through element,
+ * with the element they need. Without it, what they hold is shown as text,
+ * so the prompt leaves them out.
+ */
+const NEEDS_ELEMENT: Readonly<Record<string, string>> = {
+  "data-table": "table",
+};
+
+/**
  * The part of a system prompt that teaches a model the output format and the
  * catalog. Deterministic for a given catalog, so it caches as a prompt prefix.
  */
@@ -137,12 +146,13 @@ export function catalogPrompt(
   options: {
     elements?: readonly string[];
     /**
-     * Code fences the renderer draws, by language, each with a sentence that
-     * tells the model what the fence may hold and when to use it.
+     * The sentences that tell the model about the code fences the renderer
+     * draws, by language: what each fence may hold and when to use it.
      */
-    fences?: Readonly<Record<string, string>>;
+    fencePrompts?: Readonly<Record<string, string>>;
   } = {},
 ): string {
+  const allowed = new Set(options.elements ?? []);
   const lines = [
     "You answer in a chat interface that renders your reply as it streams.",
     "",
@@ -152,6 +162,8 @@ export function catalogPrompt(
     "",
   ];
   for (const entry of catalog.values()) {
+    const needs = NEEDS_ELEMENT[entry.name];
+    if (needs && !allowed.has(needs)) continue;
     lines.push(signature(entry));
     if (entry.description) lines.push(`  ${entry.description}`);
     lines.push("");
@@ -164,14 +176,27 @@ export function catalogPrompt(
       "",
     );
   }
-  for (const [language, description] of Object.entries(options.fences ?? {})) {
+  for (const [language, description] of Object.entries(
+    options.fencePrompts ?? {},
+  )) {
     lines.push(
       `A \`\`\`${language} fence is drawn, not shown as code. ${description}`,
       "",
     );
   }
+  // A link can only be shown by a component that takes an href: prose has no
+  // link syntax, so a URL written in it is literal text.
+  const linked = [...catalog.values()].some((entry) =>
+    entry.props.includes("href"),
+  );
   lines.push(
-    "Use only the attributes shown. Prefer a component over a long list or table of the same information, and keep the prose around it short.",
+    [
+      "Use only the attributes shown. Prefer a component over a long list or table of the same information.",
+      "A component replaces the prose it covers: introduce it in at most one short sentence, and do not repeat in text what it shows.",
+      linked
+        ? "You cannot write a link in prose: never write a URL or a path to a page as text, and give a link only through a component that has an href."
+        : "You cannot write a link in prose: do not write a URL unless the reader asks for one.",
+    ].join(" "),
   );
   return lines.join("\n");
 }

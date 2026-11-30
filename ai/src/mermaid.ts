@@ -14,7 +14,10 @@
 import { renderMermaidSVG } from "beautiful-mermaid";
 import type { FenceRenderer } from "./render.ts";
 
-/** What to tell a model about the fence: pass it to `catalogPrompt`'s `fences`. */
+/**
+ * What to tell a model about the fence: pass it under `mermaid` in
+ * `fencePrompts`, of `catalogPrompt` or of `createChat`.
+ */
 export const MERMAID_PROMPT =
   "Write Mermaid in it to show a process with branches, a sequence of messages, states, classes, or entities. Supported diagrams: flowchart (or graph), sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, and xychart-beta. Keep labels short, and put spaces around arrows (`A --> B`).";
 
@@ -191,8 +194,63 @@ const adopt = (svg: string): string =>
     )
     .replace(/^(<svg\b[^>]*?) style="[^"]*"/, (_, start: string) => start);
 
-const PROTECTED = /("[^"]*"|\[[^\]]*\]|\{[^}]*\}|\([^)]*\)|\|[^|]*\|)/;
-const ARROW = /\s*(<?-\.->|<?-->|<?==>|-\.-|---|===)\s*/g;
+/** What closes each kind of text `spaceArrows` leaves alone. */
+const CLOSER: Readonly<Record<string, string>> = {
+  '"': '"',
+  "[": "]",
+  "{": "}",
+  "(": ")",
+  "|": "|",
+};
+
+/**
+ * `line` split like `String.split` with a capture group: plain text at even
+ * indexes, and at odd ones each quoted, bracketed or `|label|` run, from its
+ * opener to the first closer after it. An opener with no closer is plain
+ * text. Each closer's next position is remembered, so a line of unclosed
+ * openers is read once, not once per opener as a regular expression would.
+ */
+function protectedRuns(line: string): string[] {
+  const parts: string[] = [];
+  const nextCloser = new Map<string, number>();
+  let plainStart = 0;
+  for (let index = 0; index < line.length; index++) {
+    const closer = CLOSER[line[index]!];
+    if (!closer) continue;
+    let end = nextCloser.get(closer);
+    if (end === undefined || (end !== -1 && end <= index)) {
+      end = line.indexOf(closer, index + 1);
+      nextCloser.set(closer, end);
+    }
+    if (end === -1) continue;
+    parts.push(line.slice(plainStart, index), line.slice(index, end + 1));
+    plainStart = end + 1;
+    index = end;
+  }
+  parts.push(line.slice(plainStart));
+  return parts;
+}
+
+/** A flowchart arrow. `-{2}>` is `-->`. */
+const ARROW = /(<?-\.->|<?-{2}>|<?==>|-\.-|---|===)/;
+
+/**
+ * One space on each side of every arrow in `text`. The spaces around an arrow
+ * are trimmed from the text next to it rather than matched with `\s*`, which
+ * would rescan a run of spaces from each of its positions.
+ */
+function spaceAround(text: string): string {
+  const pieces = text.split(ARROW);
+  return pieces
+    .map((piece, index) => {
+      if (index % 2) return ` ${piece} `;
+      let spaced = piece;
+      if (index > 0) spaced = spaced.trimStart();
+      if (index < pieces.length - 1) spaced = spaced.trimEnd();
+      return spaced;
+    })
+    .join("");
+}
 
 /**
  * Models often write a flowchart edge with no spaces (`A-->B`, `A-->|yes|B`),
@@ -204,11 +262,8 @@ export function spaceArrows(source: string): string {
   return source
     .split("\n")
     .map((line) =>
-      line
-        .split(PROTECTED)
-        .map((part, index) =>
-          index % 2 ? part : part.replace(ARROW, (_, arrow) => ` ${arrow} `),
-        )
+      protectedRuns(line)
+        .map((part, index) => (index % 2 ? part : spaceAround(part)))
         .join("")
         // An edge label belongs to its arrow: `A -->|yes| B`.
         .replace(
@@ -239,14 +294,20 @@ export function mermaidFence(options: MermaidFenceOptions = {}): FenceRenderer {
     const text = source.trim();
     if (!text || text.length > maxLength) return null;
     const known = cache.get(text);
-    if (known !== undefined) return known;
+    if (known !== undefined) {
+      // The cache forgets the diagram drawn longest ago, so one drawn again
+      // moves to the end.
+      cache.delete(text);
+      cache.set(text, known);
+      return known;
+    }
     let html: string | null = null;
     try {
       const svg = safeSvg(
         adopt(renderMermaidSVG(spaceArrows(text), { transparent: true })),
       );
       if (svg) {
-        html = `<figure class="diagram" data-testid="diagram">${svg}</figure>`;
+        html = `<figure class="diagram" data-diagram data-testid="diagram">${svg}</figure>`;
       }
     } catch {
       // Not Mermaid, or a diagram type the library does not draw.
