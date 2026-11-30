@@ -72,6 +72,7 @@ import {
 } from "./server-lifecycle.ts";
 import { SseManager } from "./sse.ts";
 import { apiRouteRegistry } from "./server-api.ts";
+import { checkAllowedHost, hostGuardMessage } from "./host-guard.ts";
 import { setUnhandledRejectionPolicy } from "./crash-policy.ts";
 import { isApiPathname } from "./api-routes.ts";
 import { InvalidApiPathError, isPrivatePathname } from "./route-matching.ts";
@@ -703,6 +704,32 @@ export const createRequestHandler = () => {
 
       // Dot segments are private (dist/.bascik/, .env, .git). The one public
       // exception is a leading RFC 8615 /.well-known/ below the site root.
+      // ── http.allowedHosts (DNS rebinding and cross-site writes) ─────────
+      // After the health check, so probes that address the server by IP
+      // keep working; before everything else, pages and API routes alike.
+      const hostRefusal = checkAllowedHost(
+        req,
+        BascikConfig.http.allowedHosts,
+        BascikConfig.http.trustProxy === true,
+      );
+      if (hostRefusal) {
+        responseStatus = 403;
+        if (
+          res.writable &&
+          typeof (res.writable as any).resume === "function"
+        ) {
+          try {
+            (res.writable as any).resume();
+          } catch {}
+        }
+        res.respond(403, {
+          "content-type": "text/plain; charset=utf-8",
+          ...secHeaders,
+        });
+        res.end(hostGuardMessage(hostRefusal));
+        return;
+      }
+
       if (
         isPrivatePathname(
           pathname,

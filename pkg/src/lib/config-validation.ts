@@ -190,6 +190,7 @@ const KNOWN_KEYS: Record<string, unknown> = {
     timeouts: { request: null, headers: null, keepAlive: null, drain: null },
     maxBodySize: null,
     apiTimeout: null,
+    allowedHosts: null,
     apiRoutes: null,
   },
   logging: {
@@ -701,6 +702,34 @@ export const validateConfigShape = (
     }
     if (http.httpCache !== undefined && typeof http.httpCache !== "boolean") {
       push("http.httpCache", http.httpCache, "expected true or false");
+    }
+    const allowedHosts = http.allowedHosts;
+    if (allowedHosts !== undefined && allowedHosts !== "local") {
+      if (!Array.isArray(allowedHosts)) {
+        push(
+          "http.allowedHosts",
+          allowedHosts,
+          'expected "local" or an array of hostnames, such as ["local", "frontdesk.lan"]',
+        );
+      } else {
+        allowedHosts.forEach((entry, index) => {
+          if (
+            typeof entry !== "string" ||
+            !(
+              entry === "local" ||
+              /^(\*\.)?[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*\.?$/.test(entry) ||
+              (/^\[?[0-9a-fA-F:.]+\]?$/.test(entry) &&
+                (entry.match(/:/g)?.length ?? 0) >= 2)
+            )
+          ) {
+            push(
+              `http.allowedHosts[${index}]`,
+              entry,
+              'expected a hostname without scheme or port, such as "frontdesk.lan", "*.example.com" or "local"',
+            );
+          }
+        });
+      }
     }
     if (http.trustProxy !== undefined && typeof http.trustProxy !== "boolean") {
       push("http.trustProxy", http.trustProxy, "expected true or false");
