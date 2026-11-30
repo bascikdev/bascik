@@ -9,6 +9,12 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Added
+
+- `logging.staticApiRouteWarning`: set it to `false` to stop `bascik --build` warning that the project's API routes cannot be served by a static build, for a project that only runs with `bascik --server`. The warning also follows `logging.level` now, so `--log-level error` hides it; `--quiet` keeps it, as it keeps every warning. See [Static Builds vs Production Server](https://bascik.dev/api-routes#static-builds-vs-production-server).
+
 ## [1.1.0] - 2026-11-27
 
 ### Added

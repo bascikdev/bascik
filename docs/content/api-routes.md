@@ -214,9 +214,12 @@ Static builds (`bascik --build`) cannot serve dynamic API endpoints. If route fi
 
 ```text
 warning: 3 API routes found in src/api/ but static builds cannot serve them.
-  Deploy with `bascik --server`, or port them to your host's function runtime.
+  Deploy with `bascik --server`, build a serverless bundle with `bascik --build --target <name>`, or port them to your host's function runtime.
+  Set `logging.staticApiRouteWarning: false` if this project only runs with `bascik --server`.
   Routes: /api/health, /api/contact, /api/users/[id]
 ```
+
+The warning is printed at the `warn` level, so `bascik --build --quiet` still shows it and `--log-level error` hides it. A project that only ever runs with `bascik --server`, and runs `bascik --build` just to check that it builds, can turn it off with `logging: { staticApiRouteWarning: false }` (see [`logging`](/configuration#logging)).
 
 To serve API routes, run Bascik in production server mode using `bascik --server`, during development using `bascik`, or build for a serverless target that packages the routes into a managed function (see [Deployment](/deployment#serverless-hosting)).
 

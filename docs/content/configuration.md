@@ -230,6 +230,7 @@ export default defineConfig({
     copies: true,
     deletes: true,
     transpiles: true,
+    staticApiRouteWarning: true,
   },
   base: "/",
   contentSecurityPolicy: undefined, // no header until you set it
@@ -734,6 +735,7 @@ logging: {
   copies: true,        // log asset copies
   deletes: true,       // log asset deletions
   transpiles: true,    // log page transpilation
+  staticApiRouteWarning: true, // warn when --build finds API routes
 }
 ```
 
@@ -748,6 +750,8 @@ BASCIK_LOG_LEVEL=warn bascik        # the same, from the environment
 ```
 
 Use `requests`, `copies`, `deletes`, and `transpiles` to keep one kind of line while hiding another. For example, `export const server = { logging: { requests: false } }` quiets a deployed server's access log without touching any start script.
+
+`staticApiRouteWarning` controls the warning `bascik --build` prints when `src/api/` has routes that a static build cannot serve. Set it to `false` in a project that only runs with `bascik --server`. See [Static Builds vs Production Server](/api-routes#static-builds-vs-production-server).
 
 ### `contentSecurityPolicy`
 
