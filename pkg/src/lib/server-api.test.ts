@@ -1,6 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Readable } from "node:stream";
-import { apiRouteRegistry, LINGER_FRAMED_BODY_LIMIT } from "./server-api.ts";
+import {
+  activeApiStreamCount,
+  apiRouteRegistry,
+  endActiveApiStreams,
+  LINGER_FRAMED_BODY_LIMIT,
+  streamApiResponse,
+} from "./server-api.ts";
+import { createResponseSink } from "./response-sink.ts";
+import { EventEmitter } from "node:events";
 import { scriptRegistry } from "./script-registry.ts";
 import {
   createRequestHandler,
@@ -76,6 +84,61 @@ describe("server-api integration", () => {
     await handleRequest(reqPost, resPost);
     expect(status405).toBe(405);
     expect(allowHeader).toBe("GET, HEAD");
+  });
+
+  it("answers 404, not 405, for any method on an unknown /api path when API routes exist", async () => {
+    mem.setBootingDone();
+    vi.spyOn(mem, "getPage").mockReturnValue(undefined);
+    vi.spyOn(mem, "getPageExact").mockReturnValue(undefined);
+    (apiRouteRegistry as any).routes = [
+      {
+        path: "/api/contact",
+        filePath: "/app/src/api/contact.ts",
+        paramNames: [],
+        isDynamic: false,
+      },
+    ];
+    const handleRequest = createRequestHandler();
+    const send = async (method: string, path: string) => {
+      let status = 0;
+      let headers: Record<string, unknown> = {};
+      let body = "";
+      await handleRequest(
+        { method, path, headers: {}, remoteIp: "127.0.0.1" },
+        {
+          headersSent: false,
+          destroyed: false,
+          writable: {} as any,
+          respond: (s, h) => {
+            status = s;
+            headers = h;
+          },
+          write: () => true,
+          end: (chunk) => {
+            if (chunk) body += chunk.toString();
+          },
+          close: () => {},
+          on: () => {},
+          off: () => {},
+        },
+      );
+      return { status, headers, body };
+    };
+
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      for (const path of ["/api/unknown", "/api", "/api/contact/extra?x=1"]) {
+        const out = await send(method, path);
+        expect(out.status, `${method} ${path}`).toBe(404);
+        expect(out.headers.allow, `${method} ${path}`).toBeUndefined();
+        expect(out.body).toBe("Not Found");
+        expect(out.headers["x-content-type-options"]).toBe("nosniff");
+      }
+    }
+    // A path that only starts with "api" is a page path: still 405 + Allow.
+    const page = await send("POST", "/apis");
+    expect(page.status).toBe(405);
+    expect(page.headers.allow).toBe("GET, HEAD");
+    (apiRouteRegistry as any).routes = [];
   });
 
   it("dispatches POST /api/contact before the GET/HEAD method guard", async () => {
@@ -839,5 +902,94 @@ describe("over-limit request bodies (lingering close)", () => {
       },
     );
     expect(status).toBe(413);
+  });
+});
+
+describe("streamed API responses at shutdown", () => {
+  const fakeResponse = () => {
+    const emitter = new EventEmitter();
+    const state = {
+      status: 0,
+      chunks: [] as string[],
+      ended: false,
+      closed: false,
+    };
+    const res: BascikResponse = {
+      headersSent: false,
+      destroyed: false,
+      writable: emitter as unknown as NodeJS.WritableStream,
+      respond(status) {
+        state.status = status;
+      },
+      write(chunk) {
+        state.chunks.push(chunk.toString());
+        return true;
+      },
+      end() {
+        state.ended = true;
+      },
+      close() {
+        state.closed = true;
+      },
+      on: (event, cb) => void emitter.on(event, cb),
+      off: (event, cb) => void emitter.off(event, cb),
+    };
+    return { res, state };
+  };
+
+  it("endActiveApiStreams cancels an open stream's body and ends its response cleanly", async () => {
+    const reasons: unknown[] = [];
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("data: hello\n\n"));
+      },
+      cancel(reason) {
+        reasons.push(reason);
+      },
+    });
+    const { res, state } = fakeResponse();
+    const abort = new AbortController();
+    const done = streamApiResponse(
+      body,
+      200,
+      { "content-type": "text/event-stream" },
+      {},
+      res,
+      abort,
+      createResponseSink(res, abort),
+    );
+    await vi.waitFor(() => expect(state.chunks).toEqual(["data: hello\n\n"]));
+    expect(activeApiStreamCount()).toBe(1);
+
+    endActiveApiStreams();
+    await done;
+
+    expect(state.status).toBe(200);
+    expect(state.ended).toBe(true);
+    expect(state.closed).toBe(false);
+    expect(String(reasons[0])).toBe("Error: server shutting down");
+    expect(activeApiStreamCount()).toBe(0);
+  });
+
+  it("a stream that finished on its own is no longer tracked", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("done"));
+        controller.close();
+      },
+    });
+    const { res, state } = fakeResponse();
+    const abort = new AbortController();
+    await streamApiResponse(
+      body,
+      200,
+      {},
+      {},
+      res,
+      abort,
+      createResponseSink(res, abort),
+    );
+    expect(state.ended).toBe(true);
+    expect(activeApiStreamCount()).toBe(0);
   });
 });

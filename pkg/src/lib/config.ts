@@ -150,6 +150,7 @@ export const defaultConfig: Omit<
   },
   components: {
     external: [],
+    runtime: [],
     // Equal to BUILD_EXPANSION_LIMITS in component-expansion.ts (a unit test
     // pins them), kept as literals so config.ts never imports the renderer.
     expansionLimits: {
@@ -216,6 +217,7 @@ export const defaultConfig: Omit<
     },
   },
   onMinifyError: "warn",
+  onUnhandledRejection: "exit",
   http: {
     httpCache: false,
     port: undefined,
@@ -244,6 +246,7 @@ export const defaultConfig: Omit<
     copies: true,
     deletes: true,
     transpiles: true,
+    staticApiRouteWarning: true,
   },
   base: "/",
   // Every protection that changes the author's output is on by default and

@@ -25,7 +25,7 @@ import { SHOP_TEMPLATE } from "./shop.ts";
 vi.setConfig({ testTimeout: 30_000 });
 
 const root = resolve(fileURLToPath(import.meta.url), "../../../..");
-const baseURL = "http://127.0.0.1:43931";
+const baseURL = "http://127.0.0.1:19461";
 const cli = join(root, "pkg/bin/bascik.js");
 const require = createRequire(import.meta.url);
 
@@ -110,11 +110,11 @@ it("fresh production shop: first paint, theme, product detail, mobile and cart",
       await fetch(baseURL)
         .then(() => true)
         .catch(() => false),
-      "43931 must be free, not an unrelated server",
+      "19461 must be free, not an unrelated server",
     ).toBe(false);
     server = spawn(
       process.execPath,
-      [cli, "--server", "--port", "43931", "--host", "127.0.0.1"],
+      [cli, "--server", "--port", "19461", "--host", "127.0.0.1"],
       { cwd, stdio: "ignore" },
     );
     await expect

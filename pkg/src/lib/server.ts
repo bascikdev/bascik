@@ -72,6 +72,9 @@ import {
 } from "./server-lifecycle.ts";
 import { SseManager } from "./sse.ts";
 import { apiRouteRegistry } from "./server-api.ts";
+import { checkAllowedHost, hostGuardMessage } from "./host-guard.ts";
+import { setUnhandledRejectionPolicy } from "./crash-policy.ts";
+import { isApiPathname } from "./api-routes.ts";
 import { InvalidApiPathError, isPrivatePathname } from "./route-matching.ts";
 import {
   resolveResponseSecurity,
@@ -553,6 +556,21 @@ const serveStreamedAsset = async (
   }
 };
 
+/**
+ * The request path as the access log prints it: the query string is replaced
+ * by `?…`, so a token passed as `?token=` (an EventSource cannot set headers)
+ * never reaches the terminal or a log file. The marker still shows that the
+ * request had a query.
+ */
+export const accessLogPath = (path: string | undefined): string => {
+  if (path === undefined) return "undefined";
+  const queryAt = path.search(/[?#]/);
+  if (queryAt === -1) return path;
+  return path[queryAt] === "?"
+    ? `${path.slice(0, queryAt)}?…`
+    : path.slice(0, queryAt);
+};
+
 export const createRequestHandler = () => {
   const distDir = resolve(BascikConfig.directory.out);
   const distDirPrefix = folderPrefix(distDir);
@@ -569,14 +587,13 @@ export const createRequestHandler = () => {
       if (!shouldLog(logging.level ?? "info", "info")) return;
       const elapsed = performance.now() - start;
       const method = req.method;
-      const path = req.path;
       // Skip noisy SSE keep-alive pings and health checks
-      const cleanPath = path?.split(/[?#]/)[0];
+      const cleanPath = req.path?.split(/[?#]/)[0];
       if (cleanPath === withBasePath("/bascik-live-reload", BascikConfig.base))
         return;
       if (isHealthEndpoint(cleanPath ?? "")) return;
       console.log(
-        `${colorOut.bold(String(method))} ${path} ${colorStatus(responseStatus)} ${colorOut.dim(formatDuration(elapsed))}`,
+        `${colorOut.bold(String(method))} ${accessLogPath(req.path)} ${colorStatus(responseStatus)} ${colorOut.dim(formatDuration(elapsed))}`,
       );
     };
 
@@ -687,6 +704,32 @@ export const createRequestHandler = () => {
 
       // Dot segments are private (dist/.bascik/, .env, .git). The one public
       // exception is a leading RFC 8615 /.well-known/ below the site root.
+      // ── http.allowedHosts (DNS rebinding and cross-site writes) ─────────
+      // After the health check, so probes that address the server by IP
+      // keep working; before everything else, pages and API routes alike.
+      const hostRefusal = checkAllowedHost(
+        req,
+        BascikConfig.http.allowedHosts,
+        BascikConfig.http.trustProxy === true,
+      );
+      if (hostRefusal) {
+        responseStatus = 403;
+        if (
+          res.writable &&
+          typeof (res.writable as any).resume === "function"
+        ) {
+          try {
+            (res.writable as any).resume();
+          } catch {}
+        }
+        res.respond(403, {
+          "content-type": "text/plain; charset=utf-8",
+          ...secHeaders,
+        });
+        res.end(hostGuardMessage(hostRefusal));
+        return;
+      }
+
       if (
         isPrivatePathname(
           pathname,
@@ -736,6 +779,32 @@ export const createRequestHandler = () => {
           apiMatch,
           secHeaders,
         );
+        return;
+      }
+
+      // An unknown path under /api is a missing API route, not a page that
+      // only allows GET: answer 404 for every method, as GET already gets.
+      // Projects without API routes keep the page behavior (405 + Allow).
+      if (
+        req.method !== "GET" &&
+        req.method !== "HEAD" &&
+        apiRouteRegistry.hasRoutes() &&
+        isApiPathname(baseRelativePathname)
+      ) {
+        responseStatus = 404;
+        if (
+          res.writable &&
+          typeof (res.writable as any).resume === "function"
+        ) {
+          try {
+            (res.writable as any).resume();
+          } catch {}
+        }
+        res.respond(404, {
+          "content-type": "text/plain; charset=utf-8",
+          ...secHeaders,
+        });
+        res.end("Not Found");
         return;
       }
 
@@ -1607,10 +1676,12 @@ export const startServerInstance = async (
   const drainTimeout =
     BascikConfig.http.timeouts?.drain ?? DEFAULT_DRAIN_TIMEOUT_MS;
 
+  const appShutdown = BascikConfig.hooks?.shutdown;
   const gracefulShutdown = createGracefulShutdownHandler({
     server,
     drainTimeout,
     onShutdown,
+    afterServerClose: appShutdown ? () => appShutdown() : undefined,
     onForceClose,
     runShutdownHandlers,
   });
@@ -1656,6 +1727,14 @@ export const startServerInstance = async (
 };
 
 export const startServer = async (): Promise<string> => {
+  // A running server may keep serving after an unhandled rejection; a build
+  // never reaches here, so it keeps the default and exits (crash-net.ts).
+  setUnhandledRejectionPolicy(BascikConfig.onUnhandledRejection);
+  // The app's own start-up (`hooks.start`) runs before the port is bound, so
+  // the first request finds its state ready. A failure stops the start.
+  await BascikConfig.hooks?.start?.({
+    mode: BascikConfig.isProdServer ? "server" : "dev",
+  });
   await apiRouteRegistry.init();
   const enableTls = !!BascikConfig.http.tls?.enabled;
   if (enableTls) {

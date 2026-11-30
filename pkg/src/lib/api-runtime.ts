@@ -17,6 +17,8 @@
 import { Readable, PassThrough } from "node:stream";
 import { scriptRegistry } from "./script-registry.ts";
 import { BascikConfig } from "./config.ts";
+import { withBasePath } from "./base-path.ts";
+import type { ApiRouteLimits } from "./types.ts";
 import { isNetworkResetError, type BascikRequest } from "./server.ts";
 import {
   nativeClock,
@@ -148,7 +150,7 @@ export const getRightmostHeaderValue = (
  * - May be an IPv6 address enclosed in brackets [::1], optionally followed by :port
  * - Must not contain URI delimiters like /, ?, #, @, spaces, or control characters.
  */
-const isValidAuthority = (authority: string): boolean => {
+export const isValidAuthority = (authority: string): boolean => {
   if (!authority || authority.length > 255) return false;
   const match = /^(\[[0-9a-fA-F:.]+\]|[a-zA-Z0-9.-]+)(?::(\d{1,5}))?$/.exec(
     authority,
@@ -226,6 +228,20 @@ export const requestOrigin = (
  * anyway keeps the 1 MB default, since a string or NaN compares false both
  * ways and would turn the limit off.
  */
+/**
+ * The `http.apiRoutes` entry for a route, by its path as the route table
+ * holds it (with `base`). Keys are written without `base`.
+ */
+export const apiRouteLimits = (routePath: string): ApiRouteLimits => {
+  const map = BascikConfig.http?.apiRoutes;
+  if (!map) return {};
+  for (const [route, limits] of Object.entries(map)) {
+    if (withBasePath(route, BascikConfig.base) === routePath)
+      return limits ?? {};
+  }
+  return {};
+};
+
 export const resolveMaxBodySize = (): number => {
   const configured: unknown = BascikConfig.http?.maxBodySize;
   return typeof configured === "number" && !Number.isNaN(configured)
@@ -244,8 +260,8 @@ const PAYLOAD_TOO_LARGE_BODY = "Payload Too Large";
 export const declaresBodyOverLimit = (
   method: string | undefined,
   headers: Record<string, string | string[] | undefined>,
+  limit: number = resolveMaxBodySize(),
 ): boolean => {
-  const limit = resolveMaxBodySize();
   const upper = method?.toUpperCase();
   if (limit <= 0 || upper === "GET" || upper === "HEAD") return false;
   const declared = headers["content-length"];
