@@ -17,6 +17,7 @@ it is not `@bascik/bascik`.
 
 ### Changed
 
+- The request lines that the dev server and `bascik --server` print no longer include the query string. `GET /api/events?token=abc` is logged as `GET /api/events?… 200 1.2ms`, so a token passed in the URL, as an `EventSource` must, is not written to the terminal or to a log file on every reconnect. See [`logging`](https://bascik.dev/configuration#logging).
 - `@bascik/language-server` 1.1.2 and the VS Code extension 1.0.3 carry the lint and slot fixes below to the editor.
 - `create-bascik` 1.1.4: new projects depend on `@bascik/bascik` and `@bascik/language-server` with `^1.0.0`, the oldest release the templates need, instead of the newest release when create-bascik was published. npm installs the newest 1.x either way, so a Bascik release no longer needs a create-bascik release. The agent skills come from the release tag of the newest `@bascik/bascik` that `^1.0.0` admits, which create-bascik looks up on the npm registry when it creates the project, so they match what npm installs; when the registry cannot be reached, they come from the default branch. See [Agent Skills](https://bascik.dev/agent-skills).
 
