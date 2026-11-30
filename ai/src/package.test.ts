@@ -131,6 +131,21 @@ describe("the package", () => {
     expect(catalog.has("chat-enhance")).toBe(false);
   });
 
+  it("names only components it brings in its descriptions", async () => {
+    // A description is part of the prompt: a tag it names that the catalog
+    // does not have teaches the model a component that is dropped.
+    const catalog = await readCatalog(join(components, "catalog"));
+    const prose = new Set(["plain-text", "self-closed", "single-choice"]);
+    for (const entry of catalog.values()) {
+      for (const [word] of entry.description.matchAll(
+        /\b[a-z][a-z0-9]*(?:-[a-z0-9]+)+\b/g,
+      )) {
+        if (prose.has(word)) continue;
+        expect(catalog.has(word), `${entry.name} names ${word}`).toBe(true);
+      }
+    }
+  });
+
   it("reads several catalog folders, the later one winning", async () => {
     const both = await readCatalog([
       join(components, "catalog"),
