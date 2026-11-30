@@ -1,6 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Readable } from "node:stream";
-import { apiRouteRegistry, LINGER_FRAMED_BODY_LIMIT } from "./server-api.ts";
+import {
+  activeApiStreamCount,
+  apiRouteRegistry,
+  endActiveApiStreams,
+  LINGER_FRAMED_BODY_LIMIT,
+  streamApiResponse,
+} from "./server-api.ts";
+import { createResponseSink } from "./response-sink.ts";
+import { EventEmitter } from "node:events";
 import { scriptRegistry } from "./script-registry.ts";
 import {
   createRequestHandler,
@@ -894,5 +902,94 @@ describe("over-limit request bodies (lingering close)", () => {
       },
     );
     expect(status).toBe(413);
+  });
+});
+
+describe("streamed API responses at shutdown", () => {
+  const fakeResponse = () => {
+    const emitter = new EventEmitter();
+    const state = {
+      status: 0,
+      chunks: [] as string[],
+      ended: false,
+      closed: false,
+    };
+    const res: BascikResponse = {
+      headersSent: false,
+      destroyed: false,
+      writable: emitter as unknown as NodeJS.WritableStream,
+      respond(status) {
+        state.status = status;
+      },
+      write(chunk) {
+        state.chunks.push(chunk.toString());
+        return true;
+      },
+      end() {
+        state.ended = true;
+      },
+      close() {
+        state.closed = true;
+      },
+      on: (event, cb) => void emitter.on(event, cb),
+      off: (event, cb) => void emitter.off(event, cb),
+    };
+    return { res, state };
+  };
+
+  it("endActiveApiStreams cancels an open stream's body and ends its response cleanly", async () => {
+    const reasons: unknown[] = [];
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("data: hello\n\n"));
+      },
+      cancel(reason) {
+        reasons.push(reason);
+      },
+    });
+    const { res, state } = fakeResponse();
+    const abort = new AbortController();
+    const done = streamApiResponse(
+      body,
+      200,
+      { "content-type": "text/event-stream" },
+      {},
+      res,
+      abort,
+      createResponseSink(res, abort),
+    );
+    await vi.waitFor(() => expect(state.chunks).toEqual(["data: hello\n\n"]));
+    expect(activeApiStreamCount()).toBe(1);
+
+    endActiveApiStreams();
+    await done;
+
+    expect(state.status).toBe(200);
+    expect(state.ended).toBe(true);
+    expect(state.closed).toBe(false);
+    expect(String(reasons[0])).toBe("Error: server shutting down");
+    expect(activeApiStreamCount()).toBe(0);
+  });
+
+  it("a stream that finished on its own is no longer tracked", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("done"));
+        controller.close();
+      },
+    });
+    const { res, state } = fakeResponse();
+    const abort = new AbortController();
+    await streamApiResponse(
+      body,
+      200,
+      {},
+      {},
+      res,
+      abort,
+      createResponseSink(res, abort),
+    );
+    expect(state.ended).toBe(true);
+    expect(activeApiStreamCount()).toBe(0);
   });
 });
