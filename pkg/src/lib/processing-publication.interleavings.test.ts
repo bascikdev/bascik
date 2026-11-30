@@ -480,8 +480,11 @@ interface ComponentState {
 
 const ROUTES_TAG =
   '<script data-bascik-routes>export default () => [{ params: { slug: "post" } }];</script>';
-const ROUTES_TAG_RE =
-  /<script\b[^>]*data-bascik-routes[^>]*>[\s\S]*?<\/script>/;
+/** `cleanedHtml` as routes.ts:389 makes it: the one routes tag sliced out. */
+const withoutRoutesTag = (html: string): string => {
+  const at = html.indexOf(ROUTES_TAG);
+  return at < 0 ? html : html.slice(0, at) + html.slice(at + ROUTES_TAG.length);
+};
 const SERVER_SCRIPT =
   '<script data-bascik-server>export default () => "<p>now</p>";</script>';
 /** A component the page never uses, with a build script: the component manifest runs it (component-manifest.ts:574-591). */
@@ -1035,7 +1038,7 @@ class PublicationWorld {
           label: "",
           settle: () => ({
             routes: [{ params: { slug: "post" } }],
-            cleanedHtml: html.replace(ROUTES_TAG_RE, ""),
+            cleanedHtml: withoutRoutesTag(html),
           }),
         },
       ],
