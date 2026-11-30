@@ -133,7 +133,7 @@ const expectLiveOverview = (html: string): void => {
   // The rest of the page is the build's: the tiles, both charts, the recent orders.
   expect(html.match(/data-testid="stat-tile"/g)).toHaveLength(5);
   expect(html.match(/<svg\b[^>]*role="img"/g)).toHaveLength(2);
-  expect(markupOf(html)).not.toMatch(/NaN|undefined|Infinity/);
+  expect(markupOf(html)).not.toMatch(/\b(?:NaN|undefined|Infinity)\b/);
 };
 
 describe("dashboard template, built and served", () => {
@@ -199,7 +199,10 @@ describe("dashboard template, built and served", () => {
     for (const page of pages) {
       const html = await readFile(join(dist, page), "utf8");
       const markup = markupOf(html);
-      expect(markup, page).not.toMatch(/NaN|undefined|Infinity|\[object /);
+      // Whole words only: a minified id such as `bdV2n5K7NaNn` may contain "NaN".
+      expect(markup, page).not.toMatch(
+        /\b(?:NaN|undefined|Infinity)\b|\[object /,
+      );
       // A hyphenated tag left in the output is a component that did not expand.
       expect(markup.match(/<[a-z]+-[a-z-]+[\s/>]/g) ?? [], page).toEqual([]);
       expect(markup.match(/<main\b/g), page).toHaveLength(1);
