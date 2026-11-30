@@ -403,13 +403,25 @@ async function previewWebhooks(): Promise<PreviewWebhook[]> {
   }
   return found;
 }
-const deleteWebhook = (id: string) =>
-  request(
-    `https://api.stripe.com/v1/webhook_endpoints/${id}`,
-    stripeKey,
-    undefined,
-    "DELETE",
-  );
+// Previews of different pull requests deploy at the same time, and each one
+// removes the same stale endpoints: when another run removed one first,
+// Stripe answers 404 resource_missing, and the endpoint is gone either way.
+const deleteWebhook = async (id: string) => {
+  try {
+    await request(
+      `https://api.stripe.com/v1/webhook_endpoints/${id}`,
+      stripeKey,
+      undefined,
+      "DELETE",
+    );
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !/ HTTP 404 \(resource_missing\b/.test(error.message)
+    )
+      throw error;
+  }
+};
 // Stripe allows 16 webhook endpoints per sandbox: endpoints of pull
 // requests that are no longer open are removed before this preview asks for
 // its own, or the seventeenth preview is refused.
