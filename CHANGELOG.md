@@ -9,6 +9,12 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Fixed
+
+- A streamed API response that is still open when the dev server or `bascik --server` shuts down, such as a Server-Sent Events route, no longer holds the shutdown until `http.timeouts.drain` and then forces exit code `1`. Bascik cancels the stream's body, so its `cancel()` can clean up, ends the response cleanly, and exits `0`. An HTTP/1.1 keep-alive connection whose response finishes during the drain is now closed at once instead of at its keep-alive timeout. See [Streaming Responses and Server-Sent Events](https://bascik.dev/api-routes#streaming-responses-and-server-sent-events).
+
 ## [1.1.0] - 2026-11-27
 
 ### Added

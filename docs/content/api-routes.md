@@ -154,6 +154,39 @@ Request bodies are exposed as standard WHATWG streams with `duplex: 'half'`. Han
 - **Streamed Echoes:** If a response streams the request body back (for example `new Response(request.body)`), its `200` headers are already sent when the limit trips. The client gets a truncated response, and the rest of its upload is still drained before the connection closes.
 - **Client Headers Untrusted:** A `Content-Length` below the limit is never trusted; size limits are enforced against the bytes actually received.
 
+## Streaming Responses and Server-Sent Events
+
+A handler can return a `Response` whose body is a `ReadableStream`. Bascik writes each chunk as the stream produces it, so a route can serve Server-Sent Events to an `EventSource`:
+
+```ts
+// src/api/events.ts
+export const GET = () => {
+  const encoder = new TextEncoder();
+  let timer: ReturnType<typeof setInterval>;
+  const body = new ReadableStream({
+    start(controller) {
+      timer = setInterval(() => {
+        controller.enqueue(encoder.encode(`data: ${Date.now()}\n\n`));
+      }, 1000);
+    },
+    // Runs when the client disconnects, and when the server shuts down.
+    cancel() {
+      clearInterval(timer);
+    },
+  });
+  return new Response(body, {
+    headers: {
+      "content-type": "text/event-stream",
+      "cache-control": "no-store",
+    },
+  });
+};
+```
+
+Put cleanup in the stream's `cancel()`: Bascik cancels the body when the client goes away, and also when `bascik --server` or the dev server shuts down. On shutdown the response is then ended cleanly, so the stream does not hold the shutdown open until [`http.timeouts.drain`](/configuration#http) and the process exits `0`. The client sees the stream end, and an `EventSource` reconnects on its own, to the next server once one is running. The reason passed to `cancel()` is `Error: server shutting down` on shutdown.
+
+`http.apiTimeout` bounds the handler until it returns its `Response`, not the life of the stream it returns.
+
 ## Timeouts and Cooperative Cancellation
 
 API route execution is protected by `http.apiTimeout` (defaults to `10000` ms):

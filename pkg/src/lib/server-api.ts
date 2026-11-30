@@ -31,6 +31,7 @@ import {
 } from "./response-sink.ts";
 import { isNetworkResetError } from "./server.ts";
 import { scriptRegistry } from "./script-registry.ts";
+import { registerShutdownHandler } from "./events.ts";
 import { allowHeaderFor } from "./request-execution.ts";
 import type { BascikRequest, BascikResponse } from "./server.ts";
 
@@ -151,6 +152,34 @@ const readBounded = async (
  *   successful complete response and never given a second header set.
  * - Completion releases the reader and removes listeners exactly once.
  */
+/**
+ * Streamed API responses still being written. A long-lived one, such as an
+ * SSE stream, would otherwise hold graceful shutdown open until
+ * `http.timeouts.drain` and then force exit code 1. On shutdown each one has
+ * its body canceled (the route's `ReadableStream` `cancel()` runs, so it can
+ * clean up) and its response ended, so the connection closes and the drain
+ * finishes.
+ */
+const activeApiStreams = new Set<() => void>();
+let apiStreamShutdownRegistered = false;
+
+/** End every streamed API response in flight. Run by the shutdown handlers. */
+export const endActiveApiStreams = (): void => {
+  for (const stop of [...activeApiStreams]) stop();
+};
+
+/** The number of streamed API responses in flight (for tests). */
+export const activeApiStreamCount = (): number => activeApiStreams.size;
+
+const trackApiStream = (stop: () => void): (() => void) => {
+  if (!apiStreamShutdownRegistered) {
+    apiStreamShutdownRegistered = true;
+    registerShutdownHandler(endActiveApiStreams);
+  }
+  activeApiStreams.add(stop);
+  return () => activeApiStreams.delete(stop);
+};
+
 export const streamApiResponse = async (
   body: ReadableStream<Uint8Array>,
   status: number,
@@ -185,15 +214,42 @@ export const streamApiResponse = async (
 
   let headersCommitted = false;
 
+  // Shutdown: cancel the body and end the response cleanly (see
+  // `activeApiStreams`), unlike a client abort, where there is no one left
+  // to answer.
+  let stoppedForShutdown = false;
+  let untrack: (() => void) | undefined;
+  const stopped = new Promise<void>((resolve) => {
+    untrack = trackApiStream(() => {
+      if (stoppedForShutdown || abort.signal.aborted) return;
+      stoppedForShutdown = true;
+      cancelSettled = reader
+        .cancel(new Error("server shutting down"))
+        .catch(() => {});
+      resolve();
+    });
+  });
+
   try {
     while (true) {
       const currentRead = reader.read();
-      // The race may be won by `aborted`, leaving `currentRead` to settle
-      // later (it rejects once the reader is canceled). Observe that
-      // rejection here so it can never surface as an unhandled rejection.
+      // The race may be won by `aborted` or `stopped`, leaving `currentRead`
+      // to settle later (it rejects once the reader is canceled). Observe
+      // that rejection here so it can never surface as an unhandled rejection.
       currentRead.catch(() => {});
-      const readResult = await Promise.race([currentRead, aborted]);
-      if (abort.signal.aborted || !readResult) return;
+      const readResult = await Promise.race([currentRead, aborted, stopped]);
+      if (abort.signal.aborted) return;
+      if (stoppedForShutdown) {
+        if (!res.destroyed) {
+          if (!headersCommitted) {
+            headersCommitted = true;
+            res.respond(status, outHeaders);
+          }
+          res.end();
+        }
+        return;
+      }
+      if (!readResult) return;
       const { done, value } = readResult;
       if (done) break;
       if (!headersCommitted) {
@@ -237,6 +293,7 @@ export const streamApiResponse = async (
     }
   } finally {
     if (unlistenAbort) unlistenAbort();
+    untrack?.();
     // Release the reader lock exactly once. After a disconnect the lock is
     // released only once cancellation has settled, so an in-flight read is
     // never released underneath the cancel; otherwise release immediately.
