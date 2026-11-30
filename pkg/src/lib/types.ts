@@ -476,6 +476,14 @@ export interface HttpOptions {
   timeouts?: HttpTimeoutsOptions;
   maxBodySize: number;
   apiTimeout: number;
+  /**
+   * Hosts the server answers for. Unset: any. `"local"`: `localhost`,
+   * `*.localhost`, `127.0.0.0/8` and `::1`. A list names hostnames (no port),
+   * `*.example.com` for subdomains, and may include `"local"`. Other `Host`
+   * values get 403, and so does a `POST`, `PUT`, `PATCH` or `DELETE` whose
+   * `Origin` is not an allowed host.
+   */
+  allowedHosts?: "local" | string[];
 }
 
 export interface LoggingOptions {
@@ -565,6 +573,7 @@ export type UserConfig = {
     timeouts?: HttpTimeoutsOptions;
     maxBodySize?: number;
     apiTimeout?: number;
+    allowedHosts?: "local" | string[];
   };
   logging?: Partial<LoggingOptions>;
   base?: string;

@@ -148,7 +148,7 @@ export const getRightmostHeaderValue = (
  * - May be an IPv6 address enclosed in brackets [::1], optionally followed by :port
  * - Must not contain URI delimiters like /, ?, #, @, spaces, or control characters.
  */
-const isValidAuthority = (authority: string): boolean => {
+export const isValidAuthority = (authority: string): boolean => {
   if (!authority || authority.length > 255) return false;
   const match = /^(\[[0-9a-fA-F:.]+\]|[a-zA-Z0-9.-]+)(?::(\d{1,5}))?$/.exec(
     authority,

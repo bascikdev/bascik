@@ -9,6 +9,12 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Added
+
+- `http.allowedHosts` protects an app that runs on `localhost` from DNS rebinding. Set it to `"local"` (or a list such as `["local", "frontdesk.lan"]`) and the dev server and `bascik --server` answer `403` to any other `Host`, and to a `POST`, `PUT`, `PATCH`, or `DELETE` whose `Origin` is not an allowed host, before pages and API routes run. Unset, nothing changes. See [`http`](https://bascik.dev/configuration#http).
+
 ## [1.1.0] - 2026-11-27
 
 ### Added

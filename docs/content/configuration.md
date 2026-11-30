@@ -696,6 +696,7 @@ http: {
   },
   maxBodySize: 1048576,     // maximum API request body size in bytes (1 MB default)
   apiTimeout: 10000,        // maximum execution time for API route handlers in ms (10s default)
+  allowedHosts: undefined,  // "local" or ["local", "my.lan"] to refuse other Host values (DNS rebinding)
 }
 ```
 
@@ -707,6 +708,20 @@ http: {
 - `drain` is how long in-flight requests get to finish on shutdown (see [Production Server](/production-server)).
 
 `maxBodySize` is a whole number of bytes; a request body over it gets `413 Payload Too Large`, and `0` turns the limit off. `apiTimeout` is a number of milliseconds up to 2147483647, the longest delay a timer can wait; `0` turns it off. It also covers the time a handler spends reading the request body; if the body is still arriving when it expires, the client gets `408 Request Timeout` instead of `504 Gateway Timeout`. `httpCache` is `true` or `false`. Any other value, such as `maxBodySize: "1mb"`, is a config error, so a typo can never leave API routes without a body limit.
+
+`allowedHosts` names the hosts the server answers for. Unset, the default, it answers any `Host`. A server on `localhost` is still reachable from any web page through DNS rebinding: a page on a name the attacker controls, which resolves to `127.0.0.1`, can read and call your local app, and the browser sends that name as `Host`. Set `allowedHosts` and every other `Host` gets `403 Forbidden`, for pages, assets, and API routes alike:
+
+```ts
+export default defineConfig({
+  http: {
+    allowedHosts: "local", // localhost, *.localhost, 127.0.0.0/8, ::1
+    // or a list, which may include "local":
+    // allowedHosts: ["local", "frontdesk.lan", "*.example.com"],
+  },
+});
+```
+
+A list entry is a hostname without scheme or port (the port is never checked), `*.example.com` for any subdomain of `example.com` (not the name itself), an IP address, or `"local"`. With the option set, a `POST`, `PUT`, `PATCH`, or `DELETE` that carries an `Origin` header must also come from an allowed host, so a page on another site cannot make your app act for it; `Origin: null` is refused, and a request without `Origin` (curl, another server) is judged by its `Host` alone. A request with no `Host` is refused. Behind a proxy with `trustProxy: true`, the host checked is `X-Forwarded-Host` when the proxy sends one. `/_health` probes are exempt, so a probe that addresses the server by IP still works. The dev server and `bascik --server` apply it; on a serverless host the platform's routing decides which hosts reach the function.
 
 With `tls.enabled`, `request` and `headers` apply to clients that negotiate HTTP/1.1. HTTP/2 has no per-request equivalent in Node, so for an HTTP/2 connection only `keepAlive` applies: once it has had no open request for that long, the server closes it with a `GOAWAY` and the browser opens a new one for its next request. A request still open, such as a live-reload event stream, keeps the connection open however quiet it is.
 

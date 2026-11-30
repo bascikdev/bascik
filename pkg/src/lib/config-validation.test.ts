@@ -793,6 +793,42 @@ describe("error action enums", () => {
     ).toHaveLength(1);
   });
 
+  it("validates http.allowedHosts", () => {
+    for (const allowedHosts of [
+      "local",
+      ["local"],
+      ["local", "frontdesk.lan", "*.example.com", "192.168.1.5", "[::1]"],
+    ]) {
+      expect(
+        validateConfigShape({ http: { allowedHosts: allowedHosts as any } }),
+      ).toEqual([]);
+    }
+    const keys = (allowedHosts: unknown) =>
+      validateConfigShape({ http: { allowedHosts: allowedHosts as any } }).map(
+        (e) => e.key,
+      );
+    expect(keys("localhost")).toEqual(["http.allowedHosts"]);
+    expect(keys(true)).toEqual(["http.allowedHosts"]);
+    expect(
+      keys([
+        "ok.lan",
+        "http://a.lan",
+        "a.lan:8080",
+        "a.lan/x",
+        "",
+        3,
+        "ab.cd:80",
+      ]),
+    ).toEqual([
+      "http.allowedHosts[1]",
+      "http.allowedHosts[2]",
+      "http.allowedHosts[3]",
+      "http.allowedHosts[4]",
+      "http.allowedHosts[5]",
+      "http.allowedHosts[6]",
+    ]);
+  });
+
   it("rejects ignore for onMinifyError (only warn or error)", () => {
     const errors = validateConfigShape({ onMinifyError: "ignore" as any });
     expect(errors).toHaveLength(1);
