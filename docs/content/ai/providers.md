@@ -38,15 +38,18 @@ const model = openAiCompatibleModel({
 });
 ```
 
-| Option    | Default             | What it does                                                                                               |
-| :-------- | :------------------ | :--------------------------------------------------------------------------------------------------------- |
-| `baseUrl` | None.               | Sets the API root, for example `http://127.0.0.1:11434/v1`.                                                |
-| `model`   | None.               | Names the model on that server.                                                                            |
-| `apiKey`  | None.               | Sends a bearer token when set. Local servers need none.                                                    |
-| `fetch`   | The global `fetch`. | Replaces `fetch`, for a test or a proxy.                                                                   |
-| `body`    | None.               | Adds extra fields to the request body, for a server that needs one, such as `{ reasoning_effort: "low" }`. |
+| Option          | Default             | What it does                                                                                                                                                                                                                 |
+| :-------------- | :------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `baseUrl`       | None.               | Sets the API root, for example `http://127.0.0.1:11434/v1`.                                                                                                                                                                  |
+| `model`         | None.               | Names the model on that server.                                                                                                                                                                                              |
+| `apiKey`        | None.               | Sends a bearer token when set. Local servers need none.                                                                                                                                                                      |
+| `fetch`         | The global `fetch`. | Replaces `fetch`, for a test or a proxy.                                                                                                                                                                                     |
+| `body`          | None.               | Adds extra fields to the request body, for a server that needs one, such as `{ reasoning_effort: "low" }`.                                                                                                                   |
+| `idleTimeoutMs` | `120000`            | Stops the request with an error when the server sends nothing for this long: no headers, then no piece of the stream. `0` waits forever. Keep it generous for a local server that reads a long prompt before its first word. |
 
-A tool call arrives in pieces: its name first, then its input. If the reply is cut off at the length limit, the adapter says so and does not run a truncated tool call. Input that is not JSON is passed on as it is, and the turn refuses it and tells the model.
+A tool call arrives in pieces: its name first, then its input. Each piece names its call with an `index`; for a server that sends none, a piece must carry its call's `id` instead, and a piece with neither fails the turn rather than being guessed into a call. If the reply is cut off at the length limit, the adapter says so and does not run a truncated tool call. Input that is not JSON is passed on as it is, and the turn refuses it and tells the model.
+
+The turn fails with an error, and no tool call from that round runs, when the server sends an `{"error": ...}` event partway through the stream (the error's message is in the turn's error), and when the stream ends with neither `data: [DONE]` nor a finish reason, which means the connection was cut.
 
 ## OpenAI Responses API
 

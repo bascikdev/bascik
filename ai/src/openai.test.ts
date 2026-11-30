@@ -229,8 +229,6 @@ describe("openAiCompatibleModel", () => {
   });
 
   it.each([
-    ["missing", undefined],
-    ["null", null],
     ["negative", -1],
     ["a fraction", 1.5],
     ["huge", 4294967294],
@@ -253,6 +251,38 @@ describe("openAiCompatibleModel", () => {
     const started = performance.now();
     await expect(roundOf(model)).rejects.toThrow(/tool call index/);
     expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["null", null],
+  ])(
+    "refuses a tool call piece whose index is %s and that has no id",
+    async (_name, index) => {
+      const model = streaming([
+        { index: 0, id: "a", function: { name: "find_book" } },
+        {
+          ...(index === undefined ? {} : { index }),
+          function: { arguments: '{"title":"A"}' },
+        },
+      ]);
+      await expect(roundOf(model)).rejects.toThrow(/tool call index/);
+    },
+  );
+
+  it("keys tool call pieces sent without an index by their id", async () => {
+    const events = await roundOf(
+      streaming([
+        { id: "a", function: { name: "find_book" } },
+        { id: "b", function: { name: "find_book", arguments: '{"title":' } },
+        { id: "a", function: { arguments: '{"title":"A"}' } },
+        { index: null, id: "b", function: { arguments: '"B"}' } },
+      ]),
+    );
+    expect(events).toEqual([
+      { type: "tool-call", id: "a", name: "find_book", input: { title: "A" } },
+      { type: "tool-call", id: "b", name: "find_book", input: { title: "B" } },
+    ]);
   });
 
   it("yields a tool call that arrived in pieces, and continues with its result", async () => {
@@ -414,6 +444,198 @@ describe("openAiCompatibleModel", () => {
     expect(
       await collect(openAiCompatibleModel({ baseUrl, model: "m" })(ask)),
     ).toBe("ok");
+  });
+});
+
+describe("openAiCompatibleModel stream endings", () => {
+  /** A model over a fake fetch that answers with this event stream text. */
+  const answering = (stream: string): Model =>
+    openAiCompatibleModel({
+      baseUrl: "http://x/v1",
+      model: "m",
+      fetch: async () => new Response(stream),
+    });
+  const sse = (...events: (object | string)[]) =>
+    events
+      .map(
+        (event) =>
+          `data: ${typeof event === "string" ? event : JSON.stringify(event)}\n\n`,
+      )
+      .join("");
+
+  it("throws the server's words for an error event in the stream", async () => {
+    const model = answering(
+      sse(
+        text("Half a "),
+        { error: { message: "Metal ran out of memory", type: "server_error" } },
+        "[DONE]",
+      ),
+    );
+    await expect(collect(model(ask))).rejects.toThrow(
+      'The model server stopped the reply from "m" with an error: Metal ran out of memory',
+    );
+  });
+
+  it("throws for an error event that is a bare string or has no message", async () => {
+    await expect(
+      collect(answering(sse({ error: "overloaded" }))(ask)),
+    ).rejects.toThrow(/with an error: overloaded$/);
+    await expect(
+      collect(answering(sse({ error: { code: 500 } }))(ask)),
+    ).rejects.toThrow(/with an error: \{"code":500\}$/);
+  });
+
+  it("ignores an error field that is empty", async () => {
+    expect(
+      await collect(
+        answering(sse({ ...text("ok"), error: null }, stop(), "[DONE]"))(ask),
+      ),
+    ).toBe("ok");
+  });
+
+  it("throws when the stream ends with neither [DONE] nor a finish reason", async () => {
+    await expect(
+      collect(answering(sse(text("Half a re")))(ask)),
+    ).rejects.toThrow(
+      /closed the stream before the reply from "m" was finished/,
+    );
+  });
+
+  it("does not run a tool call from a stream that was cut off", async () => {
+    const model = answering(
+      sse({
+        choices: [
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "c1",
+                  function: { name: "find_book", arguments: '{"ti' },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    const events: ModelEvent[] = [];
+    await expect(
+      (async () => {
+        for await (const event of model(ask)) events.push(event);
+      })(),
+    ).rejects.toThrow(/closed the stream/);
+    expect(events).toEqual([]);
+  });
+
+  it("accepts a finish reason with no [DONE], and [DONE] with no finish reason", async () => {
+    expect(await collect(answering(sse(text("a"), stop()))(ask))).toBe("a");
+    expect(await collect(answering(sse(text("b"), "[DONE]"))(ask))).toBe("b");
+  });
+});
+
+describe("openAiCompatibleModel idle timeout", () => {
+  /**
+   * A fake fetch whose stream sends these chunks and then nothing, the way a
+   * stuck server does. It honours the request's signal, as fetch does.
+   */
+  const stalling =
+    (chunks: string[], beforeHeadersMs = 0): typeof fetch =>
+    (_url, init) =>
+      new Promise((resolve, reject) => {
+        const signal = init?.signal ?? undefined;
+        const fail = () => reject(signal?.reason);
+        signal?.addEventListener("abort", fail, { once: true });
+        setTimeout(() => {
+          signal?.removeEventListener("abort", fail);
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              for (const chunk of chunks) {
+                controller.enqueue(new TextEncoder().encode(chunk));
+              }
+              signal?.addEventListener(
+                "abort",
+                () => controller.error(signal.reason),
+                { once: true },
+              );
+            },
+          });
+          resolve(new Response(body));
+        }, beforeHeadersMs);
+      });
+
+  it("stops a stream the server stopped sending, with a clear error", async () => {
+    const model = openAiCompatibleModel({
+      baseUrl: "http://x/v1",
+      model: "m",
+      idleTimeoutMs: 40,
+      fetch: stalling([`data: ${JSON.stringify(text("Hel"))}\n\n`]),
+    });
+    const seen: ModelEvent[] = [];
+    await expect(
+      (async () => {
+        for await (const event of model(ask)) seen.push(event);
+      })(),
+    ).rejects.toThrow(
+      'The model server sent nothing for 40 ms, so the request for "m" was stopped.',
+    );
+    expect(seen).toEqual(["Hel"]);
+  });
+
+  it("stops a server that never sends its headers", async () => {
+    const model = openAiCompatibleModel({
+      baseUrl: "http://x/v1",
+      model: "m",
+      idleTimeoutMs: 40,
+      fetch: stalling([], 10_000),
+    });
+    await expect(collect(model(ask))).rejects.toThrow(/sent nothing for 40 ms/);
+  });
+
+  it("waits as long as pieces keep coming", async () => {
+    const pieces = ["a", "b", "c", "d"];
+    const fake: typeof fetch = async () => {
+      let at = 0;
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          const encoder = new TextEncoder();
+          if (at < pieces.length) {
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify(text(pieces[at++]!))}\n\n`,
+              ),
+            );
+          } else {
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+          }
+        },
+      });
+      return new Response(body);
+    };
+    const model = openAiCompatibleModel({
+      baseUrl: "http://x/v1",
+      model: "m",
+      idleTimeoutMs: 60,
+      fetch: fake,
+    });
+    expect(await collect(model(ask))).toBe("abcd");
+  });
+
+  it("reports the reader's own abort as an abort, not as a silent server", async () => {
+    const reader = new AbortController();
+    const model = openAiCompatibleModel({
+      baseUrl: "http://x/v1",
+      model: "m",
+      idleTimeoutMs: 1_000,
+      fetch: stalling([`data: ${JSON.stringify(text("Hel"))}\n\n`]),
+    });
+    setTimeout(() => reader.abort(), 20);
+    const failure = await collect(
+      model({ ...ask, signal: reader.signal }),
+    ).catch((error: unknown) => error);
+    expect(String(failure)).not.toMatch(/sent nothing/);
   });
 });
 
