@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkToolCall,
   invalidToolInput,
   scriptedModel,
+  type Tool,
   type ToolInputSchema,
 } from "./model.ts";
 
@@ -14,6 +16,44 @@ const schema: ToolInputSchema = {
   },
   required: ["query"],
 };
+
+describe("checkToolCall", () => {
+  const tool = (approval?: Tool["approval"]): Tool => ({
+    name: "search",
+    description: "Search.",
+    inputSchema: schema,
+    run: async () => "",
+    ...(approval === undefined ? {} : { approval }),
+  });
+
+  it("names a tool that is not offered", () => {
+    expect(checkToolCall(undefined, "gone", {})).toEqual({
+      error: "Invalid call: there is no tool named gone.",
+    });
+  });
+
+  it("says what is wrong with the input", () => {
+    expect(checkToolCall(tool(), "search", {})).toEqual({
+      error: 'Invalid call: missing "query".',
+    });
+  });
+
+  it("asks for approval as the tool says, by input when it is a function", () => {
+    expect(checkToolCall(tool(), "search", { query: "a" })).toEqual({
+      approval: false,
+    });
+    expect(checkToolCall(tool(true), "search", { query: "a" })).toEqual({
+      approval: true,
+    });
+    const byLimit = tool((input) => input.limit === 1);
+    expect(checkToolCall(byLimit, "search", { query: "a", limit: 1 })).toEqual({
+      approval: true,
+    });
+    expect(checkToolCall(byLimit, "search", { query: "a", limit: 2 })).toEqual({
+      approval: false,
+    });
+  });
+});
 
 describe("invalidToolInput", () => {
   it("accepts input that matches the schema", () => {
@@ -37,6 +77,36 @@ describe("invalidToolInput", () => {
     expect(invalidToolInput(schema, null)).toBe("input must be an object");
     expect(invalidToolInput(schema, ["a"])).toBe("input must be an object");
     expect(invalidToolInput(schema, "query")).toBe("input must be an object");
+  });
+});
+
+describe("invalidToolInput with enum", () => {
+  const kinds = {
+    type: "object",
+    properties: {
+      kind: { type: "string", enum: ["reader", "writer"] },
+      level: { type: "integer", enum: [1, 2, 3] },
+    },
+    required: ["kind"],
+  } as const satisfies ToolInputSchema;
+
+  it("accepts a listed value", () => {
+    expect(invalidToolInput(kinds, { kind: "writer", level: 2 })).toBeNull();
+  });
+
+  it("refuses a value that is not listed, naming the ones that are", () => {
+    expect(invalidToolInput(kinds, { kind: "editor" })).toBe(
+      '"kind" must be one of "reader", "writer"',
+    );
+    expect(invalidToolInput(kinds, { kind: "reader", level: 4 })).toBe(
+      '"level" must be one of 1, 2, 3',
+    );
+  });
+
+  it("checks the type before the list", () => {
+    expect(invalidToolInput(kinds, { kind: "reader", level: "2" })).toBe(
+      '"level" must be a integer',
+    );
   });
 });
 

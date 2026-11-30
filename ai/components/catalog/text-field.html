@@ -1,5 +1,5 @@
 <!-- @bascik
-One text input inside an input-form: the label the reader sees, and the name its value is sent under.
+One text input inside an input-form: the label the reader sees, and the name its value is sent under. Always write name. Do not name a field app or voice; those names are reserved.
 -->
 <style>
   .field {
@@ -18,5 +18,10 @@ One text input inside an input-form: the label the reader sees, and the name its
 </style>
 <label class="field" data-testid="text-field">
   <span data-bascik-prop-label></span>
-  <input class="input" required data-bascik-attr-name="name" />
+  <input
+    class="input"
+    required
+    data-testid="text-field-input"
+    data-bascik-attr-name="name"
+  />
 </label>

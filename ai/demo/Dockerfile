@@ -41,8 +41,10 @@ WORKDIR /app
 # Run as the non-root node user.
 USER node
 
-# Set production mode and disable local model probes.
-ENV NODE_ENV=production GENUI_LOCAL_MODELS=0
+# Set production mode, disable local model probes, and listen on every
+# interface: the server's default, localhost, is unreachable from outside the
+# container.
+ENV NODE_ENV=production GENUI_LOCAL_MODELS=0 BASCIK_SERVER_HOST=0.0.0.0
 
 # Expose the demo server port.
 EXPOSE 8080

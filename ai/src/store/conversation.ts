@@ -7,6 +7,15 @@ import { randomUUID } from "node:crypto";
 import type { Conversation, ConversationSummary } from "./types.ts";
 
 /** A conversation with nothing said yet. */
+/**
+ * The permissions the disk stores create folders and files with: only the
+ * user the server runs as may read or write them. Conversations, memories
+ * and uploads are one reader's private data, so no other user on the machine
+ * should see them. The process umask can only take bits away.
+ */
+export const PRIVATE_FOLDER_MODE = 0o700;
+export const PRIVATE_FILE_MODE = 0o600;
+
 export const newConversation = (): Conversation => ({
   id: randomUUID(),
   title: "New chat",

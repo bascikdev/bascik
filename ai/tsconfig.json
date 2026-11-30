@@ -15,8 +15,12 @@
     "src/**/*",
     "demo/src/lib/**/*",
     "demo/src/api/**/*",
+    "examples/starter/src/**/*",
     "stress/**/*",
     "scripts/**/*",
-    "e2e/**/*"
+    "e2e/**/*",
+    "voice-lab/**/*",
+    "live/**/*",
+    "playwright*.config.ts"
   ]
 }

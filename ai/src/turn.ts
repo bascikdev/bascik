@@ -6,7 +6,7 @@
  * tool states, the same approval step, and the same stored message.
  */
 import {
-  invalidToolInput,
+  checkToolCall,
   partsOf,
   type ChatMessage,
   type MessagePart,
@@ -32,10 +32,15 @@ export interface TurnOptions {
   messages: ChatMessage[];
   tools?: Tool[];
   signal?: AbortSignal;
-  /** How many times one turn may ask the model (default 8). */
+  /**
+   * How many times this turn may ask the model (default 8). A turn carried on
+   * after the reader's answer is a new turn, so it counts from zero again.
+   */
   maxRounds?: number;
   /** Passed to the model with every request: how it reads an attached file. */
   readFile?: ModelRequest["readFile"];
+  /** Passed to the model with every request: how many bytes of files it may carry. */
+  maxAttachedBytes?: number;
 }
 
 export interface Turn {
@@ -48,6 +53,8 @@ export interface Turn {
 }
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** What a tool's run is raced against: the turn was stopped first. */
+const CUT_OFF = Symbol("cut off");
 /** A client tool's result is the reader's text: it is kept to a sane length. */
 const MAX_CLIENT_OUTPUT = 4000;
 
@@ -117,32 +124,51 @@ export function runTurn(options: TurnOptions): Turn {
       state: "running",
     };
     const tool = tools.find((candidate) => candidate.name === call.name);
-    const invalid = tool
-      ? invalidToolInput(tool.inputSchema, call.input)
-      : `there is no tool named ${call.name}`;
-    if (invalid || !tool) {
+    const checked = checkToolCall(tool, call.name, call.input);
+    if ("error" in checked) {
       part.state = "failed";
-      part.error = `Invalid call: ${invalid}.`;
-      return part;
-    }
-    const needsApproval =
-      typeof tool.approval === "function"
-        ? tool.approval(part.input)
-        : tool.approval === true;
-    if (tool.client) part.state = "client-requested";
-    else if (needsApproval) part.state = "approval-requested";
+      part.error = checked.error;
+    } else if (tool?.client) part.state = "client-requested";
+    else if (checked.approval) part.state = "approval-requested";
     return part;
+  };
+
+  /** Settles when `signal` aborts, so a tool that ignores it cannot hold the turn open. */
+  const cutOff = (): { promise: Promise<typeof CUT_OFF>; done(): void } => {
+    if (!signal) return { promise: new Promise(() => {}), done() {} };
+    let done = (): void => {};
+    const promise = new Promise<typeof CUT_OFF>((resolve) => {
+      if (signal.aborted) return resolve(CUT_OFF);
+      const onAbort = (): void => resolve(CUT_OFF);
+      signal.addEventListener("abort", onAbort, { once: true });
+      done = () => signal.removeEventListener("abort", onAbort);
+    });
+    return { promise, done };
   };
 
   const run = async (part: ToolPart): Promise<void> => {
     const tool = tools.find((candidate) => candidate.name === part.name);
+    const cut = cutOff();
     try {
-      if (!tool?.run) throw new Error(`There is no tool named ${part.name}.`);
-      part.output = await tool.run(part.input, { signal });
+      if (!tool?.run) {
+        throw new Error(`The tool ${part.name} cannot run on the server.`);
+      }
+      const ran = Promise.resolve(tool.run(part.input, { signal }));
+      // What a tool cut off later throws has no one to tell.
+      ran.catch(() => {});
+      const output = await Promise.race([ran, cut.promise]);
+      if (output === CUT_OFF) {
+        part.error = "Interrupted before it finished.";
+        part.state = "failed";
+        return;
+      }
+      part.output = output;
       part.state = "done";
     } catch (error) {
       part.error = error instanceof Error ? error.message : "The tool failed.";
       part.state = "failed";
+    } finally {
+      cut.done();
     }
   };
 
@@ -178,6 +204,9 @@ export function runTurn(options: TurnOptions): Turn {
           tools,
           signal,
           ...(readFile ? { readFile } : {}),
+          ...(options.maxAttachedBytes === undefined
+            ? {}
+            : { maxAttachedBytes: options.maxAttachedBytes }),
         });
         for await (const event of asked) {
           if (typeof event === "string") yield* write(event);

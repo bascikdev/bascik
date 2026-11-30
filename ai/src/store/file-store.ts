@@ -3,9 +3,15 @@
  * folder, written to a temporary file and renamed into place.
  */
 import { randomUUID } from "node:crypto";
-import { assertSafe, isSafeKey, newestFirst } from "./conversation.ts";
+import {
+  assertSafe,
+  isSafeKey,
+  newestFirst,
+  PRIVATE_FILE_MODE,
+  PRIVATE_FOLDER_MODE,
+} from "./conversation.ts";
 import { isConversation, summaryAtStart } from "./file-format.ts";
-import { sharedKeys } from "./save-turns.ts";
+import { storeNames } from "./save-turns.ts";
 import type {
   Conversation,
   ConversationStore,
@@ -16,7 +22,8 @@ import type {
  * One JSON file per conversation: `<directory>/<reader>/<id>.json`. It is a
  * good store for one server; with several, use a database. A write goes to a
  * temporary file first and is renamed into place, so a reader never sees half
- * a conversation.
+ * a conversation. Folders are created `0700` and files `0600`, so only the
+ * user the server runs as can read them.
  */
 export function fileStore(directory: string): ConversationStore {
   const modules = Promise.all([
@@ -75,7 +82,10 @@ export function fileStore(directory: string): ConversationStore {
       assertSafe(reader, conversation.id);
       const [fs, path] = await modules;
       const file = await fileOf(reader, conversation.id);
-      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.mkdir(path.dirname(file), {
+        recursive: true,
+        mode: PRIVATE_FOLDER_MODE,
+      });
       const partial = `${file}.${randomUUID()}.tmp`;
       // The summary comes first in the file, so `summaries` reads only the
       // start of each file.
@@ -83,6 +93,7 @@ export function fileStore(directory: string): ConversationStore {
       await fs.writeFile(
         partial,
         JSON.stringify({ id, title, updatedAt, ...rest }),
+        { mode: PRIVATE_FILE_MODE },
       );
       await fs.rename(partial, file);
     },
@@ -140,7 +151,7 @@ export function fileStore(directory: string): ConversationStore {
     },
   };
   // Two file stores over one folder are one store: their saves take turns.
-  sharedKeys.set(
+  storeNames.set(
     store,
     modules.then(([, path]) => `file:${path.resolve(directory)}`),
   );

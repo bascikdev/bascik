@@ -1128,6 +1128,89 @@ describe("thread: a reply is written once and stored", () => {
     expect(contents).toContain("Slow");
   });
 
+  describe("when what the reader sent meanwhile trims the oldest messages", () => {
+    const said = (text: string): ChatMessage => ({
+      role: "user",
+      content: `${text} ${"x".repeat(900)}`,
+    });
+    const shown = (messages: ChatMessage[]) =>
+      messages.map(({ role, content }) => `${role}:${content.split(" ")[0]}`);
+    const slow = () =>
+      scriptedModel(() => "REPLY", { delayMs: 20, chunkSize: 1 });
+
+    it("stores the reply right after the message it answers", async () => {
+      const chat = setup({ maxConversationBytes: 3000, model: slow });
+      await seed(chat, [said("old1"), said("old2"), said("q")]);
+      const state = await chat.thread(page());
+      await chat.send(posted({ text: said("NEW").content }, CONVERSATION));
+      await state.turn!.over;
+      expect(
+        shown((await stored(chat, CONVERSATION)).messages).slice(-3),
+      ).toEqual(["user:q", "assistant:REPLY", "user:NEW"]);
+      // The reader's new message is still waiting for its own reply.
+      await replied(chat, page());
+      expect(shown((await stored(chat, CONVERSATION)).messages).at(-1)).toBe(
+        "assistant:REPLY",
+      );
+    });
+
+    it("replaces the reply it carries on, not the reader's new message", async () => {
+      const chat = setup({ maxConversationBytes: 3000, model: slow });
+      await seed(chat, [
+        { ...said("old1"), content: `old1 ${"x".repeat(600)}` },
+        { ...said("old2"), content: `old2 ${"x".repeat(600)}` },
+        { ...said("q"), content: `q ${"x".repeat(600)}` },
+        {
+          role: "assistant",
+          content: "Looking.",
+          awaiting: "model",
+          parts: [{ type: "text", text: "Looking." }],
+        },
+      ]);
+      const state = await chat.thread(page());
+      await chat.send(posted({ text: said("NEW").content }, CONVERSATION));
+      await state.turn!.over;
+      const { messages } = await stored(chat, CONVERSATION);
+      expect(shown(messages)).toEqual([
+        "user:old2",
+        "user:q",
+        "assistant:Looking.REPLY",
+        "user:NEW",
+      ]);
+      expect(messages[2]!.awaiting).toBeUndefined();
+    });
+
+    it("stores the reply after the message it answers when the conversation repeats itself", async () => {
+      const chat = setup({ maxConversationBytes: 4000, model: slow });
+      const hello: ChatMessage = {
+        role: "assistant",
+        content: `hello ${"x".repeat(600)}`,
+      };
+      const hi = { ...said("hi"), content: `hi ${"x".repeat(600)}` };
+      await seed(chat, [hi, hello, hi, hello, hi]);
+      const state = await chat.thread(page());
+      await chat.send(posted({ text: said("NEW").content }, CONVERSATION));
+      await state.turn!.over;
+      expect(
+        shown((await stored(chat, CONVERSATION)).messages).slice(-3),
+      ).toEqual(["user:hi", "assistant:REPLY", "user:NEW"]);
+    });
+
+    it("keeps the reply, first, when its own messages were trimmed too", async () => {
+      const chat = setup({ maxConversationBytes: 3000, model: slow });
+      await seed(chat, [said("q")]);
+      const state = await chat.thread(page());
+      await chat.send(
+        posted({ text: `NEW ${"x".repeat(2500)}` }, CONVERSATION),
+      );
+      await state.turn!.over;
+      expect(shown((await stored(chat, CONVERSATION)).messages)).toEqual([
+        "assistant:REPLY",
+        "user:NEW",
+      ]);
+    });
+  });
+
   it("carries a turn on after the reader allowed a tool call, running the tool", async () => {
     const run = vi.fn(() => "Held Dune");
     const events: ModelEvent[][] = [["Done."]];
@@ -1176,6 +1259,98 @@ describe("thread: a reply is written once and stored", () => {
   });
 });
 
+describe("createChat's tools", () => {
+  it("refuses two tools with one name", () => {
+    expect(() => setup({ tools: [hold, { ...hold }] })).toThrow(
+      /two tools are named place_hold/,
+    );
+  });
+
+  it("refuses a tool named like the memory or history tools it adds", () => {
+    const named = (name: string): Tool => ({ ...hold, name });
+    expect(() =>
+      setup({ memory: inMemoryMemories(), tools: [named("remember")] }),
+    ).toThrow(/remember has the name of one the chat adds/);
+    expect(() =>
+      setup({ history: true, tools: [named("search_conversations")] }),
+    ).toThrow(/search_conversations/);
+    // Without memory or history, those names are the app's to use.
+    expect(() => setup({ tools: [named("remember")] })).not.toThrow();
+  });
+
+  it("refuses a tool with neither run nor client", () => {
+    const { run: _, ...noRun } = hold;
+    expect(() => setup({ tools: [noRun] })).toThrow(/neither run nor client/);
+  });
+});
+
+describe("conversation size", () => {
+  /** A conversation whose stored JSON is `bytes` long, give or take a few. */
+  const ofSize = (bytes: number): ChatMessage[] => {
+    const messages: ChatMessage[] = [];
+    let left = bytes - 200;
+    while (left > 0) {
+      const size = Math.min(left - 40, 50_000);
+      if (size <= 0) break;
+      messages.push({ role: "user", content: "y".repeat(size) });
+      left -= size + 40;
+    }
+    return messages;
+  };
+
+  it("stores a typed message at the default cap without the oldest messages", async () => {
+    const chat = setup();
+    const messages = ofSize(2 * 1024 * 1024 - 2000);
+    await seed(chat, messages);
+    // Stored whole through the chat's store: it is under the cap.
+    expect((await stored(chat, CONVERSATION)).messages).toHaveLength(
+      messages.length,
+    );
+    const response = await chat.send(
+      posted({ text: "a".repeat(3900) }, CONVERSATION),
+    );
+    expect(response.status).toBe(303);
+    const kept = await stored(chat, CONVERSATION);
+    expect(
+      new TextEncoder().encode(JSON.stringify(kept)).length,
+    ).toBeLessThanOrEqual(2 * 1024 * 1024);
+    // The oldest message made room for the new one, which is last.
+    expect(kept.messages).toHaveLength(messages.length);
+    expect(kept.messages.at(-1)!.content).toBe("a".repeat(3900));
+    expect(kept.messages.slice(0, -1)).toEqual(messages.slice(1));
+  });
+
+  it("returns from addMessage the conversation as stored, without the oldest messages", async () => {
+    const chat = setup({ maxConversationBytes: 10_000 });
+    const messages = ofSize(9000);
+    await seed(chat, messages);
+    const added = await chat.addMessage(
+      chat.session(posted({}, CONVERSATION)),
+      "b".repeat(3000),
+    );
+    expect(added.messages.at(-1)!.content).toBe("b".repeat(3000));
+    expect(added.messages.length).toBeLessThan(messages.length + 1);
+    expect(added.messages).toEqual((await stored(chat, CONVERSATION)).messages);
+  });
+
+  it("trims only past maxConversationBytes, so a raised cap keeps more", async () => {
+    const chat = setup({ maxConversationBytes: 3 * 1024 * 1024 });
+    const messages = ofSize(2.5 * 1024 * 1024);
+    await seed(chat, messages);
+    expect((await stored(chat, CONVERSATION)).messages).toHaveLength(
+      messages.length,
+    );
+  });
+
+  it("refuses a maxConversationBytes that is not a whole number of bytes", () => {
+    for (const bad of [0, -1, 1.5, Number.NaN, Infinity]) {
+      expect(() => setup({ maxConversationBytes: bad }), String(bad)).toThrow(
+        /maxConversationBytes/,
+      );
+    }
+  });
+});
+
 describe("stop", () => {
   it("ends the reply being written and answers once it is stored", async () => {
     const chat = setup({
@@ -1214,6 +1389,52 @@ describe("stop", () => {
     expect(await chat.stopTurn(newConversation().id)).toBe(false);
   });
 
+  /** A model that writes slowly and rejects when its signal aborts, as a provider's stream does. */
+  const abortingModel = () =>
+    async function* (request: { signal?: AbortSignal }) {
+      for (let n = 0; n < 1000; n += 1) {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, 5);
+          request.signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              reject(new DOMException("aborted", "AbortError"));
+            },
+            { once: true },
+          );
+        });
+        yield "word ";
+      }
+    };
+
+  it("keeps what was written when Stop makes the model reject, and logs no failure", async () => {
+    const onError = vi.fn();
+    const chat = setup({ model: abortingModel, onError });
+    await seed(chat, [{ role: "user", content: "hi" }]);
+    await chat.thread(page());
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect((await chat.stop(posted({}, CONVERSATION))).status).toBe(204);
+    const reply = (await stored(chat, CONVERSATION)).messages[1]!;
+    expect(reply.content).toContain("word");
+    expect(reply.content).not.toContain("Something went wrong");
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("says the time limit ended the reply when the model rejects at it", async () => {
+    const onError = vi.fn();
+    const chat = setup({ model: abortingModel, onError, turnLimitMs: 40 });
+    await seed(chat, [{ role: "user", content: "hi" }]);
+    await replied(chat, page());
+    const reply = (await stored(chat, CONVERSATION)).messages[1]!;
+    expect(reply.content).toContain("word");
+    expect(reply.content).toContain(
+      "This reply took too long and was stopped.",
+    );
+    expect(reply.content).not.toContain("Something went wrong");
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it("the time limit ends a reply too", async () => {
     const chat = setup({
       turnLimitMs: 30,
@@ -1225,9 +1446,11 @@ describe("stop", () => {
     });
     await seed(chat, [{ role: "user", content: "hi" }]);
     await replied(chat, page());
-    expect(
-      (await stored(chat, CONVERSATION)).messages[1]!.content.length,
-    ).toBeLessThan(5000 * 5);
+    const reply = (await stored(chat, CONVERSATION)).messages[1]!;
+    expect(reply.content.length).toBeLessThan(5000 * 5);
+    expect(reply.content).toContain(
+      "This reply took too long and was stopped.",
+    );
   });
 });
 

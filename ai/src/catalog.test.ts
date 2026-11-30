@@ -92,11 +92,42 @@ describe("catalogPrompt", () => {
 
   it("tells the model about the fences that are drawn", () => {
     const prompt = catalogPrompt(new Map(), {
-      fences: { mermaid: "Write Mermaid in it." },
+      fencePrompts: { mermaid: "Write Mermaid in it." },
     });
     expect(prompt).toContain(
       "A ```mermaid fence is drawn, not shown as code. Write Mermaid in it.",
     );
     expect(catalogPrompt(new Map())).not.toContain("is drawn");
+  });
+
+  it("teaches data-table only when the app passes table elements through", () => {
+    const table = describeComponent(
+      "data-table.html",
+      `<figure><figcaption data-bascik-prop-caption></figcaption><span data-bascik-slot></span></figure>`,
+    )!;
+    const catalog = new Map([[table.name, table]]);
+    expect(catalogPrompt(catalog)).not.toContain("<data-table");
+    expect(
+      catalogPrompt(catalog, { elements: ["table", "tr", "td"] }),
+    ).toContain(signature(table));
+  });
+
+  it("tells the model not to repeat a component in prose", () => {
+    expect(catalogPrompt(new Map())).toContain(
+      "do not repeat in text what it shows",
+    );
+  });
+
+  it("sends links to a component only when one takes an href", () => {
+    const link = describeComponent(
+      "doc-link.html",
+      `<a data-bascik-attr-href="href"><span data-bascik-prop-title></span></a>`,
+    )!;
+    const linked = catalogPrompt(new Map([[link.name, link]]));
+    expect(linked).toContain("never write a URL or a path to a page as text");
+    expect(linked).toContain("a component that has an href");
+    const plain = catalogPrompt(new Map());
+    expect(plain).not.toContain("a component that has an href");
+    expect(plain).toContain("do not write a URL unless the reader asks");
   });
 });

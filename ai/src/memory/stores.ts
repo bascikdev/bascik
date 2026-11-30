@@ -3,7 +3,11 @@
  * reader whose changes run one after another.
  */
 import { randomUUID } from "node:crypto";
-import { isSafeKey } from "../store/conversation.ts";
+import {
+  isSafeKey,
+  PRIVATE_FILE_MODE,
+  PRIVATE_FOLDER_MODE,
+} from "../store/conversation.ts";
 import { newestFirst, searchMemories } from "./text.ts";
 import type { Memory, MemoryStore } from "./types.ts";
 
@@ -60,6 +64,7 @@ function isMemory(value: unknown): value is Memory {
  * It is a good store for one server; with several, use a database. A write
  * goes to a temporary file first and is renamed into place, so a reader never
  * sees half a list, and the writes for one reader run one after another.
+ * Folders are created `0700` and files `0600`.
  */
 export function fileMemories(directory: string): MemoryStore {
   const modules = Promise.all([
@@ -85,9 +90,14 @@ export function fileMemories(directory: string): MemoryStore {
   const write = async (reader: string, memories: Memory[]): Promise<void> => {
     const [fs, path] = await modules;
     const file = await fileOf(reader);
-    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.mkdir(path.dirname(file), {
+      recursive: true,
+      mode: PRIVATE_FOLDER_MODE,
+    });
     const partial = `${file}.${randomUUID()}.tmp`;
-    await fs.writeFile(partial, JSON.stringify(memories));
+    await fs.writeFile(partial, JSON.stringify(memories), {
+      mode: PRIVATE_FILE_MODE,
+    });
     await fs.rename(partial, file);
   };
   // A change reads the list, edits it, and writes it back: two at once would
