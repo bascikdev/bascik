@@ -343,7 +343,12 @@ export const addComponents = async (
     // Filter by componentSelector if provided
     let candidateFiles = packageFiles as string[];
     if (componentSelector) {
-      const normalizedSelector = componentSelector.toLowerCase();
+      // A folder selector may be written with a trailing slash
+      // (`@acme/ui/forms/`, as shell completion leaves it).
+      const normalizedSelector = componentSelector
+        .replace(/\\/g, "/")
+        .replace(/\/+$/, "")
+        .toLowerCase();
       candidateFiles = candidateFiles.filter((filePath) => {
         const rel = relative(pkgComponentsDir, filePath).replace(/\\/g, "/");
         const normalizedRel = rel.toLowerCase();

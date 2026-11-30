@@ -702,6 +702,42 @@ describe("bascik add", () => {
     ).toBe("export {};\n");
   });
 
+  it("a folder selector copies every file below that folder, and nothing else", async () => {
+    await setupFixturePackage(
+      "@kit/ai",
+      {
+        name: "@kit/ai",
+        version: "1.0.0",
+        bascik: { components: "components" },
+      },
+      {
+        "components/catalog/note-box.html": "<p>note</p>",
+        "components/catalog/charts/bar-row.html": "<p>bar</p>",
+        "components/catalog/charts/bar-row.ts": "export {};\n",
+        "components/catalogue/other.html": "<p>other</p>",
+        "components/chat/voice-call.html": "<p>voice</p>",
+        "components/chat/voice-call/gemini.ts": "export {};\n",
+      },
+    );
+
+    for (const target of ["@kit/ai/catalog", "@kit/ai/catalog/"]) {
+      const result = await addComponents([target], {
+        cwd: testDir,
+        dryRun: true,
+      });
+      const copied = result.copiedFiles
+        .map((file) =>
+          file.destPath.slice(componentsDir.length + 1).replace(/\\/g, "/"),
+        )
+        .sort();
+      expect(copied, target).toEqual([
+        "catalog/charts/bar-row.html",
+        "catalog/charts/bar-row.ts",
+        "catalog/note-box.html",
+      ]);
+    }
+  });
+
   it("copies the helpers in a component's own folder (name/name.html)", async () => {
     await setupFixturePackage(
       "rating-kit",

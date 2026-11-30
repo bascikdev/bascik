@@ -9,6 +9,12 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Fixed
+
+- `bascik add <package>/<folder>` copies only the components in that folder of the package, for example `bascik add @bascik/ai/catalog` for the generative-UI catalog without the voice modules. This worked before but was not documented, and a trailing slash (`@bascik/ai/catalog/`, as shell completion leaves it) failed with `Component "catalog/" not found`; it is accepted now. See [Sharing Components](https://bascik.dev/how-to/sharing-components).
+
 ## [1.1.0] - 2026-11-27
 
 ### Added

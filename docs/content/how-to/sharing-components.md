@@ -14,11 +14,15 @@ bascik add @acme/ui
 
 # Copy a single component
 bascik add @acme/ui/card
+
+# Copy only the components in one folder of the package
+bascik add @acme/ui/forms
 ```
 
 When you run `bascik add`:
 
 - Files are copied directly into `src/components/` and belong to your project.
+- A folder target, such as `bascik add @acme/ui/forms`, copies every file below that folder of the package (`forms/text-field.html`, `forms/inputs/date-field.ts`) and nothing outside it. Use it to take part of a large package, such as only the generative-UI catalog of `@bascik/ai` with `bascik add @bascik/ai/catalog`. A trailing slash (`@acme/ui/forms/`) is accepted.
 - Adding one component also copies the non-test files in the folder named after it, beside it (`chat/voice-call.html` brings `chat/voice-call/*.ts`), or in its own folder (`book-rating/book-rating.html` brings `book-rating/format-rating.ts`), since a component's relative imports point there.
 - A `bascik-lock.json` file is created or updated to track package versions and file content hashes.
 - Re-adding an unmodified component updates it safely. If you locally edit a copied component, `bascik add` refuses to overwrite it unless you pass `--force`.

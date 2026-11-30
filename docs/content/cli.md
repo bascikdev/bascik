@@ -199,12 +199,17 @@ bascik add @acme/ui
 # Copy a single component
 bascik add @acme/ui/card
 
+# Copy only the components in one folder of the package
+bascik add @acme/ui/forms
+
 # Preview what would be copied without writing files
 bascik add @acme/ui --dry-run
 
 # Overwrite locally modified components
 bascik add @acme/ui --force
 ```
+
+A target after the package name is a component (`card`, matched by its tag name or its path in the package) or a folder (`forms`), which copies every file below that folder and nothing else. See [Sharing Components](/how-to/sharing-components).
 
 The package is looked up the way Node resolves a dependency: `node_modules/<package>` in the project folder, then in each parent folder, so a package a workspace hoisted to the repository root is found from a site in `packages/site`. The package's `exports` map does not need to list `package.json`.
 
