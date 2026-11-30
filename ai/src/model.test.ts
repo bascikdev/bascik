@@ -80,6 +80,36 @@ describe("invalidToolInput", () => {
   });
 });
 
+describe("invalidToolInput with enum", () => {
+  const kinds = {
+    type: "object",
+    properties: {
+      kind: { type: "string", enum: ["reader", "writer"] },
+      level: { type: "integer", enum: [1, 2, 3] },
+    },
+    required: ["kind"],
+  } as const satisfies ToolInputSchema;
+
+  it("accepts a listed value", () => {
+    expect(invalidToolInput(kinds, { kind: "writer", level: 2 })).toBeNull();
+  });
+
+  it("refuses a value that is not listed, naming the ones that are", () => {
+    expect(invalidToolInput(kinds, { kind: "editor" })).toBe(
+      '"kind" must be one of "reader", "writer"',
+    );
+    expect(invalidToolInput(kinds, { kind: "reader", level: 4 })).toBe(
+      '"level" must be one of 1, 2, 3',
+    );
+  });
+
+  it("checks the type before the list", () => {
+    expect(invalidToolInput(kinds, { kind: "reader", level: "2" })).toBe(
+      '"level" must be a integer',
+    );
+  });
+});
+
 describe("scriptedModel", () => {
   it("streams text in slices and tool calls whole, in the order written", async () => {
     const call = { type: "tool-call" as const, name: "look_up", input: {} };
