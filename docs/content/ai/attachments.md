@@ -95,7 +95,7 @@ export const objectFiles: FileStore = {
 };
 ```
 
-`inMemoryFiles()` keeps files in the process, for tests and a first try. `diskFiles(directory)` writes `<directory>/<reader>/<id>.bin` and a `.json` beside it with the name and type. The name is data in that JSON and is never part of a path.
+`inMemoryFiles()` keeps files in the process, for tests and a first try. `diskFiles(directory)` writes `<directory>/<reader>/<id>.bin` and a `.json` beside it with the name and type. The name is data in that JSON and is never part of a path. Folders are created with mode `0700` and files with `0600`, so only the user the server runs as can read them. A folder that already exists keeps its mode, so tighten an older data folder by hand (`chmod -R go-rwx .data`).
 
 ## Safety rules and limits
 

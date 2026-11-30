@@ -115,7 +115,7 @@ A `Memory` is `{ id, text, created, updated?, conversationId? }`. Plain text onl
 - A reader is whatever your [sessions](/ai/quick-start) say it is. Never let one reader reach another's memories, and check a reader id and a memory id before you use either as a key or a path. The two stores here accept letters, digits, `_` and `-`, up to 128 characters.
 - `list` and `search` hand out copies.
 
-`fileMemories(directory)` writes `<directory>/<reader>.json`, one file per reader. It writes to a temporary file and renames it into place, and it runs one reader's changes one after another, so twenty saves at once all arrive. It is a good store for one server; with several, use a database. `inMemoryMemories()` is for tests and a first try.
+`fileMemories(directory)` writes `<directory>/<reader>.json`, one file per reader. It writes to a temporary file and renames it into place, and it runs one reader's changes one after another, so twenty saves at once all arrive. Folders are created with mode `0700` and files with `0600`, so only the user the server runs as can read them. A folder that already exists keeps its mode, so tighten an older data folder by hand (`chmod -R go-rwx .data`). It is a good store for one server; with several, use a database. `inMemoryMemories()` is for tests and a first try.
 
 ## Safety notes and limits
 
