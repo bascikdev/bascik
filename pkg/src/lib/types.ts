@@ -486,13 +486,15 @@ export interface HttpOptions {
   maxBodySize: number;
   apiTimeout: number;
   /**
-   * Hosts the server answers for. Unset: any. `"local"`: `localhost`,
-   * `*.localhost`, `127.0.0.0/8` and `::1`. A list names hostnames (no port),
+   * Hosts the server answers for. `"local"`: `localhost`, `*.localhost`,
+   * `127.0.0.0/8` and `::1`. A list names hostnames (no port),
    * `*.example.com` for subdomains, and may include `"local"`. Other `Host`
    * values get 403, and so does a `POST`, `PUT`, `PATCH` or `DELETE` whose
-   * `Origin` is not an allowed host.
+   * `Origin` is not an allowed host. `"*"` (or a list with `"*"`) allows any
+   * host and origin. Unset: the dev server allows local names, the
+   * machine's own name and any IP address; `bascik --server` allows any.
    */
-  allowedHosts?: "local" | string[];
+  allowedHosts?: "local" | "*" | string[];
   /**
    * Per-route overrides of `maxBodySize` and `apiTimeout`, keyed by the route
    * as it maps to a URL without `base` (`/api/upload`, `/api/users/[id]`).
@@ -630,7 +632,13 @@ export type UserConfig = {
     timeouts?: HttpTimeoutsOptions;
     maxBodySize?: number;
     apiTimeout?: number;
-    allowedHosts?: "local" | string[];
+    /**
+     * Hosts the server answers for: `"local"`, `"*"` (any), or a list of
+     * hostnames that may include `"local"` and `"*"`. Unset, the dev server
+     * allows local names, the machine's own name and any IP address, and
+     * `bascik --server` allows any host.
+     */
+    allowedHosts?: "local" | "*" | string[];
     apiRoutes?: Record<string, ApiRouteLimits>;
   };
   logging?: Partial<LoggingOptions>;

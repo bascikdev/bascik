@@ -322,6 +322,8 @@ Port 8080 is in use, trying 8081…
 Server running at http://localhost:8081
 ```
 
+The dev server answers local names (`localhost`, `127.0.0.1`, `[::1]`), any IP address, such as `http://192.168.1.20:8080` from a phone on your network, and the machine's own name. A request for another name, such as a tunnel's, gets `403 Forbidden`, and the terminal names the host with the config that allows it: add it to [`http.allowedHosts`](/configuration#http), or set `allowedHosts: "*"` to answer any host. This stops a web page from reaching your dev server through DNS rebinding.
+
 If you explicitly configure the server to run with TLS (`http.tls.enabled: true` in `bascik.config.ts`), Bascik will serve over HTTPS (default port `8443`) and generate local TLS certificates if needed via `mkcert` or `openssl` fallback.
 
 ## Watching for file changes

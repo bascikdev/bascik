@@ -770,7 +770,7 @@ http: {
   maxBodySize: 1048576,     // maximum API request body size in bytes (1 MB default)
   apiTimeout: 10000,        // maximum execution time for API route handlers in ms (10s default)
   apiRoutes: {},            // per-route maxBodySize and apiTimeout, keyed by route ("/api/upload")
-  allowedHosts: undefined,  // "local" or ["local", "my.lan"] to refuse other Host values (DNS rebinding)
+  allowedHosts: undefined,  // dev server: local names and IP addresses; --server: any host. "*" allows any
 }
 ```
 
@@ -798,7 +798,14 @@ export default defineConfig({
 
 Each value is checked like its global counterpart, and a key must start with `/api/`. The limits are set in the config rather than in the route module because Bascik applies them before it loads the module: the body limit is enforced as the body arrives, and the timeout also covers loading the module. They apply to the dev server and `bascik --server`; the serverless adapters use the global `apiTimeout` for every route.
 
-`allowedHosts` names the hosts the server answers for. Unset, the default, it answers any `Host`. A server on `localhost` is still reachable from any web page through DNS rebinding: a page on a name the attacker controls, which resolves to `127.0.0.1`, can read and call your local app, and the browser sends that name as `Host`. Set `allowedHosts` and every other `Host` gets `403 Forbidden`, for pages, assets, and API routes alike:
+`allowedHosts` names the hosts the server answers for. A server on `localhost` is still reachable from any web page through DNS rebinding: a page on a name the attacker controls, which resolves to `127.0.0.1`, can read and call your local app, and the browser sends that name as `Host`. A request for a host that is not allowed gets `403 Forbidden`, for pages, assets, API routes and live reload alike.
+
+Unset, the two servers differ:
+
+- The dev server (`bascik`, what `npm run dev` runs) answers `localhost`, `*.localhost`, `127.0.0.0/8` and `::1`, any IP address, the machine's own name and `<name>.local`, and the name `http.hostname` or `--host` binds it to. Any other name gets `403`. An IP address cannot be rebound, so a phone on your network still opens `http://192.168.1.20:8080`. The first time a name is refused, the terminal prints it with the config that allows it.
+- `bascik --server` answers any `Host`, because a production server often listens on `127.0.0.1` behind a reverse proxy that passes the public name. Set `allowedHosts` there to turn the check on.
+
+Set a value and it replaces the default on both servers:
 
 ```ts
 export default defineConfig({
@@ -806,11 +813,23 @@ export default defineConfig({
     allowedHosts: "local", // localhost, *.localhost, 127.0.0.0/8, ::1
     // or a list, which may include "local":
     // allowedHosts: ["local", "frontdesk.lan", "*.example.com"],
+    // or any host, which switches the check off:
+    // allowedHosts: "*",
   },
 });
 ```
 
-A list entry is a hostname without scheme or port (the port is never checked), `*.example.com` for any subdomain of `example.com` (not the name itself), an IP address, or `"local"`. With the option set, a `POST`, `PUT`, `PATCH`, or `DELETE` that carries an `Origin` header must also come from an allowed host, so a page on another site cannot make your app act for it; `Origin: null` is refused, and a request without `Origin` (curl, another server) is judged by its `Host` alone. A request with no `Host` is refused. Behind a proxy with `trustProxy: true`, the host checked is `X-Forwarded-Host` when the proxy sends one. `/_health` probes are exempt, so a probe that addresses the server by IP still works. The dev server and `bascik --server` apply it; on a serverless host the platform's routing decides which hosts reach the function.
+A list entry is a hostname without scheme or port (the port is never checked), `*.example.com` for any subdomain of `example.com` (not the name itself), an IP address, `"local"`, or `"*"` for any host. With a value set, a `POST`, `PUT`, `PATCH`, or `DELETE` that carries an `Origin` header must also come from an allowed host, so a page on another site cannot make your app act for it; `Origin: null` is refused, and a request without `Origin` (curl, another server) is judged by its `Host` alone. A request with no `Host` is refused. The dev server's default checks `Origin` the same way, and allows an IP address as `Origin` only when it is the address the request was sent to. `"*"`, alone or in a list, checks neither `Host` nor `Origin`. Behind a proxy with `trustProxy: true`, the host checked is `X-Forwarded-Host` when the proxy sends one. `/_health` probes are exempt, so a probe that addresses the server by IP still works.
+
+To open the dev server through a tunnel such as ngrok, or by a name your network gives it, add that name to the list, and keep `"local"` so `localhost` still works. A `dev` export (see [Mode Overrides](#mode-overrides-dev-build-server)) leaves `bascik --server` as it was:
+
+```ts
+export const dev = defineConfig({
+  http: { allowedHosts: ["local", "my-app.ngrok.app"] },
+});
+```
+
+A list does not include the default's IP addresses: add them as entries, or use `"*"` to answer any host. The dev server and `bascik --server` apply the option. `bascik --target cloudflare` and `--target netlify` run the platform's own local runtime behind a proxy that does not check hosts, and on a serverless host the platform's routing decides which hosts reach the function.
 
 With `tls.enabled`, `request` and `headers` apply to clients that negotiate HTTP/1.1. HTTP/2 has no per-request equivalent in Node, so for an HTTP/2 connection only `keepAlive` applies: once it has had no open request for that long, the server closes it with a `GOAWAY` and the browser opens a new one for its next request. A request still open, such as a live-reload event stream, keeps the connection open however quiet it is.
 

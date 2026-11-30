@@ -797,6 +797,9 @@ describe("error action enums", () => {
   it("validates http.allowedHosts", () => {
     for (const allowedHosts of [
       "local",
+      "*",
+      ["*"],
+      ["local", "*"],
       ["local"],
       ["local", "frontdesk.lan", "*.example.com", "192.168.1.5", "[::1]"],
     ]) {
@@ -810,6 +813,19 @@ describe("error action enums", () => {
       );
     expect(keys("localhost")).toEqual(["http.allowedHosts"]);
     expect(keys(true)).toEqual(["http.allowedHosts"]);
+    expect(keys("**")).toEqual(["http.allowedHosts"]);
+    expect(keys(["*:80", "**"])).toEqual([
+      "http.allowedHosts[0]",
+      "http.allowedHosts[1]",
+    ]);
+    const [whole] = validateConfigShape({
+      http: { allowedHosts: "any" as any },
+    });
+    expect(whole.message).toContain('"*"');
+    const [entry] = validateConfigShape({
+      http: { allowedHosts: ["http://a.lan"] },
+    });
+    expect(entry.message).toContain('"*"');
     expect(
       keys([
         "ok.lan",
