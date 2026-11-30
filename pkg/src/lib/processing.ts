@@ -547,10 +547,6 @@ const nextPageGeneration = (absolutePagePath: string): number => {
   return next;
 };
 
-/** The page's generation now, 0 when nothing has claimed it. */
-const currentPageGeneration = (absolutePagePath: string): number =>
-  pageGenerations.get(pageGenKey(absolutePagePath)) ?? 0;
-
 const isCurrentGeneration = (
   absolutePagePath: string,
   generation: number,
@@ -1173,15 +1169,15 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
       useWorkers && pageList.length > 0
         ? startPagePool(pageList, maxWorkers)
         : null;
-    // Each page's generation is taken as soon as the pages are known, before
-    // any of them is read (a route template is read during expansion), so a
-    // save or delete that comes later supersedes this rebuild for that page.
-    // The serial path claims; the worker path captures (see below).
+    // Each page's generation is claimed as soon as the pages are known,
+    // before any of them is read (a route template is read during
+    // expansion) and before the component list loads, on both paths. So a
+    // save, delete or component edit that comes later supersedes this
+    // rebuild for that page, and one that came earlier, whose job may still
+    // be compiling what it read then, is superseded by it: this rebuild
+    // reads after it.
     const generations = new Map(
-      pageList.map((pagePath) => [
-        pagePath,
-        pool ? currentPageGeneration(pagePath) : nextPageGeneration(pagePath),
-      ]),
+      pageList.map((pagePath) => [pagePath, nextPageGeneration(pagePath)]),
     );
     return { pageList, pool, generations };
   });
@@ -1281,12 +1277,8 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
     ];
     const results: PageWorkerResult[] = [];
     const pageErrors: PageProcessingError[] = [...expansionErrors];
-    // A broad worker rebuild captured each page's current generation WITHOUT
-    // bumping it (once the pages were listed, above), so a concurrent specific
-    // page edit (pageProcessing) or a newer batch that bumps a higher
-    // generation always supersedes this broad pass. The worker publishes only
-    // if its captured generation is still the latest when the result finally
-    // lands.
+    // Claimed when the pages were listed (above). A worker result is
+    // published only if its generation is still the latest when it lands.
     const pagesClaimed = generations;
 
     // Apply main-thread side effects for one worker result. The page bytes

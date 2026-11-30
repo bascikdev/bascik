@@ -351,29 +351,6 @@ export const MUTATIONS: readonly Mutation[] = [
     ],
   },
   {
-    id: "worker-claims",
-    guard:
-      'NOT A GUARD: a scratch fix of worker-pass-shares-an-older-generation: the worker pass claims each page\'s generation instead of capturing it when the pages are listed (processing.ts:1183); the ledger fails with "fixed?"',
-    file: "processing.ts",
-    edits: [
-      [
-        "        pool ? currentPageGeneration(pagePath) : nextPageGeneration(pagePath),\n",
-        "        nextPageGeneration(pagePath),\n",
-      ],
-    ],
-    kind: "fix",
-    caughtBy: [
-      {
-        scenario: "staticVsFullRebuildWorkers",
-        fixed: "worker-pass-shares-an-older-generation",
-      },
-      {
-        scenario: "componentEditVsFullRebuildWorkers",
-        fixed: "worker-pass-shares-an-older-generation",
-      },
-    ],
-  },
-  {
     id: "template-save-claims-again",
     guard:
       "a route template's save publishes under the generation it claimed at the event, not one its batch claims after the template was read (processing.ts:1573-1582)",
@@ -413,12 +390,12 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "full-rebuild-captures-after-expansion",
     guard:
-      "the worker full rebuild takes its generations when the pages are listed, not after expansion (processing.ts:1176-1185, 1286)",
+      "the worker full rebuild claims its generations when the pages are listed; this puts back capturing them after expansion (processing.ts:1176-1185, 1283)",
     file: "processing.ts",
     edits: [
       [
         "    const pagesClaimed = generations;\n",
-        "    const pagesClaimed = new Map(\n      allJobs.map((job) => [job.pagePath, currentPageGeneration(job.pagePath)]),\n    );\n",
+        "    const pagesClaimed = new Map(\n      allJobs.map((job) => [\n        job.pagePath,\n        pageGenerations.get(pageGenKey(job.pagePath)) ?? 0,\n      ]),\n    );\n",
       ],
     ],
     kind: "guard",
@@ -448,6 +425,23 @@ export const MUTATIONS: readonly Mutation[] = [
         rule: "NothingStaleAfterEvent",
       },
       { scenario: "componentEditVsFullRebuildWorkers", rule: "SettlesFresh" },
+    ],
+  },
+  {
+    id: "worker-captures",
+    guard:
+      "the worker full rebuild claims each page's generation when the pages are listed, rather than capturing the current one (processing.ts:1183-1185)",
+    file: "processing.ts",
+    edits: [
+      [
+        "      pageList.map((pagePath) => [pagePath, nextPageGeneration(pagePath)]),\n",
+        "      pageList.map((pagePath) => [\n        pagePath,\n        pool\n          ? (pageGenerations.get(pageGenKey(pagePath)) ?? 0)\n          : nextPageGeneration(pagePath),\n      ]),\n",
+      ],
+    ],
+    kind: "guard",
+    caughtBy: [
+      { scenario: "staticVsFullRebuildWorkers", rule: "NoStepBack" },
+      { scenario: "serverRemovedVsFullRebuildWorkers", rule: "SettlesFresh" },
     ],
   },
   {
@@ -499,18 +493,9 @@ export const MUTATIONS: readonly Mutation[] = [
       "pageProcessing registers its job on the page queue (processing.ts:1559), so the next save's job waits for it (1468)",
     file: "processing.ts",
     edits: [["  pageProcessingQueues.set(pagePath, next);\n", ""]],
-    kind: "not a guard",
-    caughtBy: [
-      {
-        scenario: "staticVsFullRebuildWorkers",
-        recount: "worker-pass-shares-an-older-generation",
-      },
-      {
-        scenario: "staticTwoSavesVsFullRebuildWorkers",
-        recount: "worker-pass-shares-an-older-generation",
-      },
-    ],
-    why: "two saves' jobs then run at once. Each claimed at its event and a route template's batch publishes under that claim (processing.ts:1573-1582), so the older one's store fails its check whichever lands first, and every write still registers itself on the queue (589). It used to show the template's second claim in its batch (templateTwoSaves), now gone; here it only changes when a save's write is queued against the worker pass's, so worker-pass-shares-an-older-generation is counted in other schedules",
+    kind: "survives",
+    caughtBy: [],
+    why: "two saves' jobs then run at once, but each claimed at its event, a route template's batch publishes under that claim (processing.ts:1573-1582), and every write still registers itself on the queue (589), so the older save's store fails its check and its write its re-check, whichever lands first. It used to show a template's second claim in its batch (templateTwoSaves), and then a worker pass that shared a save's generation; both are fixed",
   },
   {
     id: "write-no-chain",
@@ -1123,20 +1108,6 @@ export const MUTATIONS: readonly Mutation[] = [
         rule: "NothingStaleAfterEvent",
       },
     ],
-  },
-  {
-    id: "worker-capture-unclaimed",
-    guard:
-      "the worker pass treats a page nobody has claimed as generation 0, so the boot compile with page workers publishes it (processing.ts:1264)",
-    file: "processing.ts",
-    edits: [
-      [
-        "  pageGenerations.get(pageGenKey(absolutePagePath)) ?? 0;\n",
-        "  pageGenerations.get(pageGenKey(absolutePagePath))!;\n",
-      ],
-    ],
-    kind: "guard",
-    caughtBy: [{ scenario: "staticBootWorkers", rule: "SettlesFresh" }],
   },
   {
     id: "worker-no-publish",

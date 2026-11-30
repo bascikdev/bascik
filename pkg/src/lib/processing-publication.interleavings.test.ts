@@ -174,33 +174,22 @@
  * events include every culprit, and a schedule with any violation no
  * finding claims fails the run.
  *
- * Findings (the ledger below keeps each scenario strict)
+ * Findings
  * ────────
- * - worker-pass-shares-an-older-generation (e433165d). The worker pass
- *   captures each page's generation without claiming one
- *   (processing.ts:1254-1267), so a save or component rebuild that claimed
- *   before the pass started, and is still compiling with what it read then,
- *   passes its check too (:1495 or :731). When it lands after the pass, it
- *   overwrites newer content (here: the site-footer the user just added)
- *   for good. The comment at :1254-1258 assumes such a job is always the
- *   newer one. Claiming instead of capturing, when the pages are listed and
- *   before the component list loads, removes every such schedule (mutation
- *   worker-claims).
- *   Timing: as shown, the save's own read, issued first on libuv's FIFO
- *   thread pool in the change event's own turn, must finish after every
- *   later I/O of the pass (the listing, the list load, the worker's read
- *   and its message): practically unreachable. A realistic variant needs
- *   the older job's own component list load (a cache miss) to begin before
- *   site-footer landed and outlast the whole pass, or a page build script
- *   (not modeled).
- *
- * The faulty-event predicates read what the harness observes (reads,
- * checks, stores, writes, events), not generations or claims, which the
- * harness cannot see. They pick out their finding's mechanism (a store
- * after a full rebuild's that started later). For
- * every finding the ledger pins both the schedules and the violations, so a
- * new bug with the same symptom, credited to it, fails the run as a change
- * in its pinned counts.
+ * None open. The check found seven ways the code broke the promise; each is
+ * fixed, and the mutations listed under "Guards" put each fix back to show
+ * the check still catches it: manifest-await-between-check-and-store
+ * (batch-, worker- and direct-manifest-recheck), dist-write-lands-after-delete
+ * (delete-off-queue), boot-reload-sent-after-a-newer-save
+ * (held-reload-check-ignored and the *-held-reload-unchecked ones),
+ * component-list-cache-keeps-an-older-load
+ * (mirror-cache-keeps-invalidated-load), template-read-before-claim
+ * (template-save-claims-again, full-rebuild-claims-in-batch,
+ * full-rebuild-captures-after-expansion), component-list-loaded-before-claim
+ * (full-rebuild-loads-components-beside-listing) and
+ * worker-pass-shares-an-older-generation (worker-captures). A new break is a
+ * bug or a harness gap: see the skill's "When a change touches the covered
+ * code". The LEDGER and REPLAYS below pin a finding while it is open.
  *
  * Guards
  * ──────
@@ -2664,7 +2653,7 @@ const SCENARIOS = {
       "newest content reloaded",
       "worker check drops a stale result",
     ],
-    minSchedules: 88,
+    minSchedules: 69,
   }),
   staticTwoSavesVsFullRebuildWorkers: publicationScenario({
     ...base,
@@ -2698,7 +2687,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "worker check drops a stale result",
     ],
-    minSchedules: 123,
+    minSchedules: 86,
   }),
   serverRemovedVsFullRebuildSerial: publicationScenario({
     ...base,
@@ -2760,7 +2749,7 @@ const SCENARIOS = {
       "dist write",
     ],
     witnesses: ["newest save published", "worker check drops a stale result"],
-    minSchedules: 839,
+    minSchedules: 712,
   }),
   serverRemovedVsFullRebuildWorkersPlain: publicationScenario({
     ...base,
@@ -2778,7 +2767,7 @@ const SCENARIOS = {
       "dist write",
     ],
     witnesses: ["newest save published", "worker check drops a stale result"],
-    minSchedules: 573,
+    minSchedules: 446,
   }),
   componentEditVsFullRebuildSerial: publicationScenario({
     ...base,
@@ -2818,7 +2807,7 @@ const SCENARIOS = {
       "component add published",
       "worker check drops a stale result",
     ],
-    minSchedules: 198,
+    minSchedules: 147,
   }),
 
   componentEditVsFullRebuildThenSave: publicationScenario({
@@ -2938,7 +2927,7 @@ const SCENARIOS = {
       "boot publishes",
       "worker check drops a stale result",
     ],
-    minSchedules: 407,
+    minSchedules: 270,
   }),
   templateVsBootDeleteSerial: publicationScenario({
     ...base,
@@ -3043,98 +3032,11 @@ const SCENARIOS = {
 // A scenario the current code breaks stays strict: it passes only while each
 // listed finding breaks each listed rule in exactly the listed number of
 // schedules, with exactly the listed number of violations, and while every
-// violation's culprits are events the listed findings produced. Each
-// finding's `faulty` picks out its own events from the history: the stores
-// (or held reloads) its bug makes, plus the reloads and writes that carry
-// what those stores stored. Each finding also has replay tests below.
-
-/** The jobs processAllPages runs: a full rebuild, or the boot compile. */
-const isFullRebuild = (actor: string): boolean =>
-  /^(full rebuild \d+|the boot compile)$/.test(actor);
-
-/** `stores`, plus every reload and dist write that carries what one of them stored. */
-const withConsequences = (
-  events: readonly PublicationEvent[],
-  stores: ReadonlySet<number>,
-): Set<number> => {
-  const faulty = new Set(stores);
-  for (const [index, event] of events.entries())
-    if (
-      (event.kind === "reload" || event.kind === "dist write") &&
-      stores.has(event.source)
-    )
-      faulty.add(index);
-  return faulty;
-};
-
-/** The stores `isFaulty` picks, with the index of the storing job's last generation check. */
-const faultyStores = (
-  events: readonly PublicationEvent[],
-  isFaulty: (
-    store: Extract<PublicationEvent, { kind: "store" }>,
-    index: number,
-    checkedAt: number,
-  ) => boolean,
-): Set<number> => {
-  const stores = new Set<number>();
-  for (const [index, event] of events.entries()) {
-    if (event.kind !== "store" || !event.version) continue;
-    const checkedAt = lastBefore(
-      events,
-      index,
-      (candidate) =>
-        candidate.kind === "checkpoint" && candidate.actor === event.actor,
-    );
-    if (checkedAt !== undefined && isFaulty(event, index, checkedAt))
-      stores.add(index);
-  }
-  return stores;
-};
-
-/**
- * worker-pass-shares-an-older-generation: a store by a save or component
- * rebuild job, of content older than what a full rebuild's page worker had
- * already stored, when that full rebuild started after the job's own event.
- * The worker pass captures the page's current generation without claiming
- * one (processing.ts:1254-1267), so it shares the generation of the job that
- * claimed before it started, and both pass their checks (:1282, :1495 or
- * :731): whichever lands last wins, even when it is the older one.
- */
-const workerCaptureFaults = (w: World): Set<number> =>
-  withConsequences(
-    w.events,
-    faultyStores(w.events, (store, index) => {
-      if (isFullRebuild(store.actor)) return false;
-      const ownStart = w.startedAt.get(store.actor);
-      if (ownStart === undefined) return false;
-      return w.events.slice(0, index).some((earlier, earlierAt) => {
-        if (
-          earlier.kind !== "store" ||
-          !earlier.version ||
-          !isFullRebuild(earlier.actor) ||
-          (w.startedAt.get(earlier.actor) ?? -1) <= ownStart ||
-          !isOlder(store.version!, earlier.version)
-        )
-          return false;
-        const checkedAt = lastBefore(
-          w.events,
-          earlierAt,
-          (event) =>
-            event.kind === "checkpoint" && event.actor === earlier.actor,
-        );
-        const checkpoint =
-          checkedAt === undefined ? undefined : w.events[checkedAt];
-        return (
-          checkpoint?.kind === "checkpoint" && checkpoint.site === "worker"
-        );
-      });
-    }),
-  );
-
-const WORKER_CAPTURE = {
-  id: "worker-pass-shares-an-older-generation",
-  faulty: workerCaptureFaults,
-};
+// violation's culprits are events the listed findings produced. A finding
+// has an `id` and a `faulty` predicate that picks out its own events from the
+// history (the stores its bug makes, plus the reloads and writes that carry
+// what those stores stored), and replay tests below. Every finding this check
+// has found is fixed, so the ledger is empty: any break fails the run.
 
 /**
  * Per scenario, each finding it shows and, per rule, [schedules,
@@ -3145,57 +3047,9 @@ const WORKER_CAPTURE = {
  */
 const LEDGER: Partial<
   Record<keyof typeof SCENARIOS, readonly KnownFinding<World>[]>
-> = {
-  staticVsFullRebuildWorkers: [
-    {
-      ...WORKER_CAPTURE,
-      breaks: {
-        NoStepBack: [1, 2],
-        DistNoStepBack: [1, 1],
-        SettlesFresh: [1, 1],
-      },
-    },
-  ],
-  staticTwoSavesVsFullRebuildWorkers: [
-    {
-      ...WORKER_CAPTURE,
-      breaks: {
-        NoStepBack: [3, 6],
-        DistNoStepBack: [2, 2],
-      },
-    },
-  ],
-  serverRemovedVsFullRebuildWorkers: [
-    {
-      ...WORKER_CAPTURE,
-      breaks: {
-        NoStepBack: [6, 12],
-        DistNoStepBack: [6, 6],
-        SettlesFresh: [6, 6],
-      },
-    },
-  ],
-  serverRemovedVsFullRebuildWorkersPlain: [
-    {
-      ...WORKER_CAPTURE,
-      breaks: {
-        NoStepBack: [6, 12],
-        DistNoStepBack: [6, 6],
-        SettlesFresh: [6, 6],
-      },
-    },
-  ],
-  componentEditVsFullRebuildWorkers: [
-    {
-      ...WORKER_CAPTURE,
-      breaks: {
-        NoStepBack: [13, 26],
-        DistNoStepBack: [13, 13],
-        SettlesFresh: [13, 13],
-      },
-    },
-  ],
-};
+> = {};
+
+const ALL_FINDINGS: readonly Omit<KnownFinding<World>, "breaks">[] = [];
 
 // ─── The check ───────────────────────────────────────────────────────────────
 
@@ -3373,7 +3227,6 @@ const collapse = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 const ONLY = process.env.INTERLEAVINGS_ONLY;
 const DISCOVER = process.env.INTERLEAVINGS_DISCOVER;
-const ALL_FINDINGS = [WORKER_CAPTURE];
 
 describe("dev page publication ordering (every schedule of the real processing.ts)", () => {
   const selected = Object.entries(SCENARIOS).filter(
@@ -3467,11 +3320,6 @@ describe("dev page publication ordering (every schedule of the real processing.t
 // passes while the bug is there; when a fix lands, update the case and the
 // ledger above together.
 
-const SAVE_PAGE =
-  "You save the page as version 1; the watcher's change event calls pageProcessing (watch.ts:400-406)";
-const ADD_COMPONENT =
-  "You add the site-footer component, which the page uses; the components watcher starts a full rebuild (watch.ts:467-475)";
-
 interface ReplayCase {
   readonly title: string;
   readonly finding: string;
@@ -3488,91 +3336,69 @@ interface ReplayCase {
   readonly settlesAs: readonly string[];
 }
 
-const REPLAYS: readonly ReplayCase[] = [
-  {
-    title:
-      "an older save, still compiling, is stored over the worker pass that added site-footer (processing.ts:1254-1267, 1282, 1495)",
-    finding: WORKER_CAPTURE.id,
-    scenario: "staticVsFullRebuildWorkers",
-    steps: [
-      // It claims a generation and takes the cached component list (no site-footer yet).
-      SAVE_PAGE,
-      ADD_COMPONENT,
-      "Full rebuild 1 finishes listing the pages folder (the page is there)",
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0 and site-footer)",
-      "Full rebuild 1's page worker finishes reading the page (it gets version 1)",
-      // It captured the save's generation, so its check passes.
-      "Full rebuild 1's page worker posts its result to the main thread",
-      // The same generation is still current, so the save's check passes too.
-      "The save-1 job finishes reading the page (it gets version 1)",
-      "Full rebuild 1's write of dist/index.html (page v1 + site-nav v0 + site-footer) lands",
-      "The save-1 job's write of dist/index.html (page v1 + site-nav v0) lands",
-    ],
-    breaks: ["NoStepBack", "DistNoStepBack", "SettlesFresh"],
-    settlesAs: [
-      "memory index.html: page v1 + site-nav v0; dist/index.html: page v1 + site-nav v0",
-      "reloads sent: page v1 + site-nav v0 + site-footer (by full rebuild 1), page v1 + site-nav v0 (by the save-1 job)",
-    ],
-  },
-];
+// No open finding, so no replay: add one per finding with its ledger entry.
+const REPLAYS: readonly ReplayCase[] = [];
 
-describe("replays of the known findings", () => {
-  for (const replayCase of REPLAYS) {
-    it(`${replayCase.finding}: ${replayCase.title}`, async () => {
-      const result = await replay(
-        SCENARIOS[replayCase.scenario],
-        replayCase.steps,
-        LEDGER[replayCase.scenario],
-      );
-      const context = [
-        "fixed? update this replay and the ledger together",
-        ...result.violations.map(
-          (violation) =>
-            `step ${violation.step}: ${violation.rule}: ${violation.detail} (explained by ${violation.explainedBy.join(", ") || "nothing"})`,
-        ),
-        ...result.state,
-        ...result.notes,
-      ].join("\n");
-      expect(result.settled, context).toBe(true);
-      // The rules in the order they first break.
-      expect(
-        [...new Set(result.violations.map((violation) => violation.rule))],
-        context,
-      ).toEqual(
-        replayCase.breaks.map((entry) =>
-          typeof entry === "string" ? entry : entry[0],
-        ),
-      );
-      const findingOf = (rule: string): string => {
-        const entry = replayCase.breaks.find(
-          (candidate) =>
-            (typeof candidate === "string" ? candidate : candidate[0]) === rule,
+// Vitest rejects an empty suite, so it exists only while a finding is open.
+if (REPLAYS.length > 0)
+  describe("replays of the known findings", () => {
+    for (const replayCase of REPLAYS) {
+      it(`${replayCase.finding}: ${replayCase.title}`, async () => {
+        const result = await replay(
+          SCENARIOS[replayCase.scenario],
+          replayCase.steps,
+          LEDGER[replayCase.scenario],
         );
-        return typeof entry === "string" || entry === undefined
-          ? replayCase.finding
-          : entry[1];
-      };
-      // Each rule first breaks through the case's finding (or the one
-      // paired with it), and every violation is explained by one of them.
-      const allowed = new Set([
-        replayCase.finding,
-        ...replayCase.breaks.flatMap((entry) =>
-          typeof entry === "string" ? [] : [entry[1]],
-        ),
-      ]);
-      for (const rule of new Set(result.violations.map((v) => v.rule)))
+        const context = [
+          "fixed? update this replay and the ledger together",
+          ...result.violations.map(
+            (violation) =>
+              `step ${violation.step}: ${violation.rule}: ${violation.detail} (explained by ${violation.explainedBy.join(", ") || "nothing"})`,
+          ),
+          ...result.state,
+          ...result.notes,
+        ].join("\n");
+        expect(result.settled, context).toBe(true);
+        // The rules in the order they first break.
         expect(
-          result.violations.find((violation) => violation.rule === rule)!
-            .explainedBy,
+          [...new Set(result.violations.map((violation) => violation.rule))],
           context,
-        ).toContain(findingOf(rule));
-      for (const violation of result.violations)
-        expect(
-          violation.explainedBy.some((id) => allowed.has(id)),
-          context,
-        ).toBe(true);
-      for (const line of replayCase.settlesAs)
-        expect(result.state, context).toContain(line);
-    });
-  }
-});
+        ).toEqual(
+          replayCase.breaks.map((entry) =>
+            typeof entry === "string" ? entry : entry[0],
+          ),
+        );
+        const findingOf = (rule: string): string => {
+          const entry = replayCase.breaks.find(
+            (candidate) =>
+              (typeof candidate === "string" ? candidate : candidate[0]) ===
+              rule,
+          );
+          return typeof entry === "string" || entry === undefined
+            ? replayCase.finding
+            : entry[1];
+        };
+        // Each rule first breaks through the case's finding (or the one
+        // paired with it), and every violation is explained by one of them.
+        const allowed = new Set([
+          replayCase.finding,
+          ...replayCase.breaks.flatMap((entry) =>
+            typeof entry === "string" ? [] : [entry[1]],
+          ),
+        ]);
+        for (const rule of new Set(result.violations.map((v) => v.rule)))
+          expect(
+            result.violations.find((violation) => violation.rule === rule)!
+              .explainedBy,
+            context,
+          ).toContain(findingOf(rule));
+        for (const violation of result.violations)
+          expect(
+            violation.explainedBy.some((id) => allowed.has(id)),
+            context,
+          ).toBe(true);
+        for (const line of replayCase.settlesAs)
+          expect(result.state, context).toContain(line);
+      });
+    }
+  });

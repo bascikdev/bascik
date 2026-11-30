@@ -141,14 +141,17 @@ In dev mode, several watcher events rebuild every page: a page added or deleted,
 
 Concurrent invalidation entrypoints (`processPageBatch`, `pageProcessing`, and the worker path in `processAllPages`) can race for the same page. Without coordination, an older, slower batch could finish _after_ a newer direct edit and overwrite the newer state in memory, on disk, in the dependency indexes, or in the reload stream.
 
-Bascik assigns every page a monotonically increasing **generation** at publication time. A job carries the generation it was claimed under and, when it completes, applies its side effects (memory store, disk write, sidecar record, `transpiled` event) only if that generation is still the latest for the page:
+Bascik assigns every page a monotonically increasing **generation**. A job claims one before it reads anything for the page, carries it, and when it completes applies its side effects (memory store, disk write, sidecar record, `transpiled` event) only if that generation is still the latest for the page:
 
-- `processPageBatch` claims a **fresh** generation at enqueue time, and `pageProcessing` claims one when it is about to publish, so a newer edit always supersedes an older one regardless of completion order.
-- The worker path in `processAllPages` captures the page's **current** generation without bumping, so a broad worker rebuild can never become "newer" than a concurrent specific page edit. It publishes only if that captured generation is still current when the worker result lands.
+- `pageProcessing` (a page save) claims a **fresh** generation when the watcher reports the save, before it waits on the page's queue or reads the page. A route template's batch publishes under that same generation instead of claiming another after the template was read.
+- `processPageBatch` (a component edit, a watched-path edit) claims a fresh generation for each page when it starts, before it loads the component list or reads a page.
+- `processAllPages` (a full rebuild, the boot compile) claims a fresh generation for every page as soon as the pages are listed, before it loads the component list, expands a route template, or reads a page, on the serial and the worker path alike.
 - `removePage` bumps the generation, so in-flight work for a deleted page cannot resurrect it.
 - Dynamic route templates claim one generation shared by their generated route set, so a route is never dropped by a stale half of a template rebuild.
 
-The disk-write queue is versioned: a queued write carries its page's generation and is skipped if that generation is superseded. This guarantees the displayed, on-disk, and reloaded content all describe the same newest generation.
+Because no job reads its inputs before it claims, the job that claimed last read the newest files, so a newer edit always supersedes an older one regardless of completion order. A job checks its generation again after every await before the store, the dev component manifest included, so nothing awaits between that check and the store.
+
+The disk-write queue is versioned: a queued write carries its page's generation and is skipped if that generation is superseded, and `removePage` removes the page's `dist/` file on the same queue, after the writes queued before it. A reload that a compilation holds until it ends (the dev boot, an `exec` source cycle) is sent only if the job that published it is still the newest for its page. This guarantees the displayed, on-disk, and reloaded content all describe the same newest generation.
 
 ## Phase 1: Page Phase (`pageProcessing`)
 

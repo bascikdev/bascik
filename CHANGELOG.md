@@ -19,6 +19,7 @@ it is not `@bascik/bascik`.
 - In dev, editing a component while a full rebuild (after adding a component or a page) was still reading the components no longer leaves later page saves rendering the old component. That rebuild's older component list was kept for reuse after the edit's own; it is now used only by that rebuild.
 - In dev, saving or deleting a route template (a `[slug].html` page) while a full rebuild, or the dev server's start, was still reading it no longer brings back the older template or the deleted routes. Two quick saves of a template also no longer end with the first one shown. The rebuild now takes ownership of each page before it reads any, so a later save or delete wins.
 - In dev, editing a component while a full rebuild (after adding a component or a page) was starting no longer leaves the page with the old component until your next edit. The rebuild loaded the components before it took ownership of the pages, so it could override your edit's own rebuild; it now loads them after.
+- In dev with `pipeline.workers` on, a page save made just before a full rebuild (after adding a component or a page) can no longer be stored over that rebuild's result, so a component you just added no longer disappears from the page. The rebuild's page workers now take ownership of each page as the serial path does, so the older save is dropped.
 
 ## [1.1.0] - 2026-11-27
 
