@@ -4,7 +4,7 @@
   "publisher": "bascik",
   "description": "Navigate Bascik components and catch scoping, server script, stream, and API route issues as you type.",
   "icon": "icon.png",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "license": "MIT",
   "repository": {
     "type": "git",
