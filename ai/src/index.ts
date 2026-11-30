@@ -44,6 +44,7 @@ export {
   type TextPart,
   type Tool,
   type ToolCall,
+  type ToolInputProperty,
   type ToolInputSchema,
   type ToolPart,
   type ToolState,
