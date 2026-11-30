@@ -170,6 +170,7 @@
     "skills:coverage": "yarn workspace bascik-skills-tests coverage",
     "skills:cover": "yarn skills:coverage",
     "ai:build": "yarn workspace @bascik/ai build",
+    "ai:pack:npm": "yarn workspace @bascik/ai pack:npm",
     "ai-site:build": "yarn workspace bascik-ai-site build",
     "ai-site:dev": "yarn workspace bascik-ai-site dev",
     "ai-site:check": "yarn workspace bascik-ai-site check",

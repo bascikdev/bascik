@@ -17,6 +17,7 @@
     "demo/src/api/**/*",
     "examples/starter/src/**/*",
     "stress/**/*",
+    "scripts/**/*",
     "e2e/**/*",
     "voice-lab/**/*",
     "live/**/*",

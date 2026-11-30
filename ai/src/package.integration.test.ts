@@ -12,13 +12,15 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { packNpm, publishedManifest } from "../scripts/pack-npm.ts";
 import { describeComponent } from "./catalog.ts";
 
-// What a consumer gets. This builds dist/ (through `prepack`), packs the
-// package exactly as `yarn npm publish` would, unpacks the tarball into a
-// project's node_modules, and uses it from there with plain `node`: the
-// source tree's `src/` exports, which only this repository can run, are not
-// what is published.
+// What a consumer gets, from both ways of packing: `yarn pack`, which builds
+// dist/ (through `prepack`) exactly as `yarn npm publish` would, and
+// `pack:npm`, which builds in a temporary folder and runs `npm pack`. Each
+// tarball is unpacked into a project's node_modules and used from there with
+// plain `node`: the source tree's `src/` exports, which only this repository
+// can run, are not what is published.
 
 const run = promisify(execFile);
 const root = join(import.meta.dirname, "..");
@@ -45,10 +47,6 @@ const manifest = JSON.parse(
 ) as Manifest;
 
 let work = "";
-let consumer = "";
-let installed = "";
-let packed: Manifest;
-let files: string[] = [];
 
 async function listFiles(folder: string): Promise<string[]> {
   const found: string[] = [];
@@ -66,19 +64,17 @@ const exists = (path: string) =>
     () => false,
   );
 
-beforeAll(async () => {
-  work = await mkdtemp(join(tmpdir(), "bascik-ai-pack-"));
-  const tarball = join(work, "ai.tgz");
-  // `yarn pack` runs `prepack` (build + LICENSE) and applies `publishConfig`,
-  // which is what turns the exports into dist/.
-  await run("yarn", ["pack", "--out", tarball], {
-    cwd: root,
-    shell: windows,
-    maxBuffer: 64 * 1024 * 1024,
-  });
+/** What a consumer has after unpacking one tarball. */
+interface Unpacked {
+  consumer: string;
+  installed: string;
+  packed: Manifest;
+  files: string[];
+}
 
-  consumer = join(work, "consumer");
-  installed = join(consumer, "node_modules", "@bascik", "ai");
+async function unpack(tarball: string, name: string): Promise<Unpacked> {
+  const consumer = join(work, name);
+  const installed = join(consumer, "node_modules", "@bascik", "ai");
   await mkdir(installed, { recursive: true });
   // The tarball's files sit under `package/`.
   await run("tar", ["-xzf", tarball, "-C", installed, "--strip-components=1"]);
@@ -94,19 +90,87 @@ beforeAll(async () => {
     );
   }
 
-  packed = JSON.parse(
-    await readFile(join(installed, "package.json"), "utf8"),
-  ) as Manifest;
-  files = (await listFiles(installed)).map((file) =>
-    relative(installed, file).split(sep).join("/"),
-  );
+  return {
+    consumer,
+    installed,
+    packed: JSON.parse(
+      await readFile(join(installed, "package.json"), "utf8"),
+    ) as Manifest,
+    files: (await listFiles(installed)).map((file) =>
+      relative(installed, file).split(sep).join("/"),
+    ),
+  };
+}
+
+/** The checkout's files git sees, ignored ones (dist/) included. */
+const checkoutState = async (): Promise<string> =>
+  (
+    await run(
+      "git",
+      ["status", "--porcelain", "--ignored", "--untracked-files=all", "."],
+      { cwd: root, maxBuffer: 64 * 1024 * 1024 },
+    )
+  ).stdout;
+
+const tarballs = new Map<string, Unpacked>();
+let checkoutBefore = "";
+let checkoutAfter = "";
+
+beforeAll(async () => {
+  work = await mkdtemp(join(tmpdir(), "bascik-ai-pack-"));
+  // `pack:npm` first, so the checkout is compared before `yarn pack` builds.
+  checkoutBefore = await checkoutState();
+  const npmTarball = await packNpm(join(work, "npm"));
+  checkoutAfter = await checkoutState();
+  tarballs.set("pack:npm", await unpack(npmTarball, "consumer-npm"));
+
+  const tarball = join(work, "ai.tgz");
+  // `yarn pack` runs `prepack` (build + LICENSE) and applies `publishConfig`,
+  // which is what turns the exports into dist/.
+  await run("yarn", ["pack", "--out", tarball], {
+    cwd: root,
+    shell: windows,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  tarballs.set("yarn pack", await unpack(tarball, "consumer-yarn"));
 });
 
 afterAll(async () => {
   if (work) await rm(work, { recursive: true, force: true });
 });
 
-describe("the packed package", () => {
+describe("pack:npm", () => {
+  it("leaves the checkout as it was", () => {
+    expect(checkoutAfter).toBe(checkoutBefore);
+  });
+
+  it("writes the manifest a publish would, with nothing left to run", () => {
+    const npm = tarballs.get("pack:npm")!.packed as Manifest & {
+      scripts?: unknown;
+    };
+    expect(npm.scripts).toBeUndefined();
+    expect(npm.publishConfig).toEqual({ access: "public" });
+    expect(publishedManifest({ name: "x", scripts: { a: "b" } })).toEqual({
+      name: "x",
+    });
+  });
+
+  it("packs the same files as yarn pack", () => {
+    expect(tarballs.get("pack:npm")!.files.sort()).toEqual(
+      tarballs.get("yarn pack")!.files.sort(),
+    );
+  });
+});
+
+describe.each(["yarn pack", "pack:npm"])("the package from %s", (how) => {
+  let consumer = "";
+  let installed = "";
+  let packed: Manifest;
+  let files: string[] = [];
+  beforeAll(() => {
+    ({ consumer, installed, packed, files } = tarballs.get(how)!);
+  });
+
   it("publishes dist/ for every entry, not the source the repository runs", async () => {
     expect(packed.name).toBe("@bascik/ai");
     expect(packed.version).toBe(manifest.version);

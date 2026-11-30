@@ -379,3 +379,20 @@ export const chat = createChat({
 3. Ensure your conversation store is also accessible by all servers.
 
 More: [Running on Several Servers](/ai/scaling)
+
+## Install a build from a Bascik checkout
+
+To try a change to `@bascik/ai` in another project before it is on npm, build a tarball from a checkout of the Bascik repository and install that. From the repository root:
+
+```sh
+yarn install
+yarn ai:pack:npm
+```
+
+It writes `bascik-ai-<version>.tgz` into the folder you ran it from. Then install it in your project:
+
+```sh
+npm install /path/to/bascik-ai-0.1.0.tgz
+```
+
+The tarball is what a release publishes: `dist/` JavaScript with types, the components, the README and the license. It does not need the monorepo. The command builds in a temporary folder and leaves the checkout as it was. A plain `npm pack` in `ai/` does not work: the package's own exports point at TypeScript sources that only the repository runs, and npm does not apply the `publishConfig` that swaps them for `dist/`.

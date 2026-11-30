@@ -118,6 +118,7 @@
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "prepack": "yarn build && cp ../LICENSE LICENSE",
+    "pack:npm": "node scripts/pack-npm.ts --out \"${INIT_CWD:-.}\"",
     "unit": "vitest run --project unit",
     "integration": "vitest run --project integration",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.components.json --noEmit",
