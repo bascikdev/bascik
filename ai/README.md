@@ -13,7 +13,7 @@ npx bascik add @bascik/ai
 
 The package has two parts: functions you import, and components you copy. [`bascik add`](https://bascik.dev/how-to/sharing-components) copies the components into `src/components/`, where they are your files to read and change. `catalog/` holds the components a model may write, and `chat/` holds the chat's own parts: the layout parts (thread, composer, sidebar), the data parts that read your chat, and `chat-app`, which is all of them put together.
 
-Requires Node 24.21 or newer and `@bascik/bascik` 1.1.0 or newer. Some chat components (`chat-enhance`, `chat-attach`, `chat-voice`, `voice-call`, and so `chat-app`, which holds the first two) import TypeScript modules from the folders beside them, which Bascik bundles with esbuild: install it in the project that builds them (`npm install --save-dev esbuild`).
+Requires Node 24.21 or newer and `@bascik/bascik` 1.2.0 or newer, the release with the security fixes for a server that runs on `localhost` (`http.allowedHosts`) and for tokens in logged query strings. Some chat components (`chat-enhance`, `chat-attach`, `chat-voice`, `voice-call`, and so `chat-app`, which holds the first two) import TypeScript modules from the folders beside them, which Bascik bundles with esbuild: install it in the project that builds them (`npm install --save-dev esbuild`).
 
 ## Minimal example
 
