@@ -187,6 +187,7 @@ bascik --server             # serve a built dist/ (needed for server/stream scri
 bascik --check              # project checks, plus the per-file checks when @bascik/language-server is installed
 bascik --check --fix        # also rewrite fixable findings (needs @bascik/language-server)
 bascik add <package>        # copy components from an installed npm package into src/components/
+bascik add <package>/<folder>   # copy only the components in one folder of the package
 bascik init                 # add Bascik to an existing project
 npx @bascik/language-server --check   # the per-file checks on their own (bascik --check already runs them)
 ```
