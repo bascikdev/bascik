@@ -43,7 +43,7 @@ Content: None.
 
 A responsive grid.
 Props: None.
-Content: two or more book-card or stat-tile components.
+Content: two or more stat-tile components, or other small components of the same kind, such as a card component of your own.
 
 ```html
 <card-grid>
