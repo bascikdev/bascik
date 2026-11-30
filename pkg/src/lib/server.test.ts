@@ -188,6 +188,7 @@ vi.mock("./mime.js", () => ({
 
 import { startHttp2Server } from "./http2.ts";
 import {
+  accessLogPath,
   resetActiveRateLimiter,
   resetSseManager,
   startServerInstance,
@@ -1981,6 +1982,19 @@ describe("startHttp2Server – logAccess skip conditions", () => {
     expect(accessLines.length).toBeGreaterThan(0);
   });
 
+  it("never prints the query string: a ?token= stays out of the access log", async () => {
+    const { BascikConfig } = await import("./config.ts");
+    (BascikConfig as any).logging = { level: "info", requests: true };
+    mockMem.getPage.mockReturnValue(makePage());
+    const handler = getStreamHandler()!;
+    await handler(makeStream(), makeHeaders("/about?token=s3cret&x=1", "GET"));
+    const lines = consoleSpy.mock.calls.map((c: unknown[]) => String(c[0]));
+    const accessLine = lines.find((l: string) => l.includes("/about"));
+    expect(accessLine).toBeDefined();
+    expect(accessLine).toContain("/about?…");
+    expect(lines.join("\n")).not.toContain("s3cret");
+  });
+
   it("skips logging when logging.requests is false", async () => {
     const { BascikConfig } = await import("./config.ts");
     (BascikConfig as any).logging = { level: "info", requests: false };
@@ -2379,5 +2393,20 @@ describe("startHttp2Server – onError suppresses ERR_HTTP2_INVALID_STREAM", () 
     });
     await handler(stream, makeHeaders("/about", "GET"));
     expect(consoleSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("accessLogPath", () => {
+  it.each([
+    ["/about", "/about"],
+    ["/", "/"],
+    ["/api/events?token=abc", "/api/events?…"],
+    ["/api/events?", "/api/events?…"],
+    ["/search?q=a#top", "/search?…"],
+    ["/about#team", "/about"],
+    ["/a/b/?x=%2F", "/a/b/?…"],
+    [undefined, "undefined"],
+  ])("%s prints as %s", (path, expected) => {
+    expect(accessLogPath(path)).toBe(expected);
   });
 });
