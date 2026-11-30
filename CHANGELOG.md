@@ -9,6 +9,12 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Added
+
+- `hooks.start` and `hooks.shutdown` in the config give an app its own start-up and shutdown in the dev server and `bascik --server`. `start` runs before the port is bound and is awaited; `shutdown` runs after the last request has finished on `Ctrl+C` or `SIGTERM` and is awaited within `http.timeouts.drain`, so a flush or a child process stop can finish before the process exits. `bascik --build` and the page workers never call them. See [`hooks`](https://bascik.dev/configuration#hooks).
+
 ## [1.1.0] - 2026-11-27
 
 ### Added

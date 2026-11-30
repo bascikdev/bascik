@@ -208,6 +208,7 @@ export default defineConfig({
     },
   },
   onMinifyError: "warn", // 'warn' in dev; 'error' in --build and --server
+  hooks: undefined, // { start, shutdown }: the app's own start-up and shutdown in a server
   http: {
     httpCache: false, // false in dev; true in --server (ETag, 304 and cacheControl)
     port: undefined, // 8080 (8443 with TLS); the next free port when that one is busy
@@ -669,6 +670,34 @@ export const server = defineConfig({
   scripts: { renderLimits: { maxInstances: 2000 } },
 });
 ```
+
+### `hooks`
+
+The app's own start-up and shutdown, for state that lives in the server process: a database connection, a child process, a cache to flush to disk. The dev server and `bascik --server` call them; `bascik --build` never does, and neither do the page workers, which load the config too.
+
+```ts
+import { defineConfig } from "@bascik/bascik/config";
+import { openStore } from "./src/lib/store.ts";
+
+let store: Awaited<ReturnType<typeof openStore>> | undefined;
+
+export default defineConfig({
+  hooks: {
+    start: async ({ mode }) => {
+      store = await openStore(mode === "dev" ? "dev.db" : "app.db");
+    },
+    shutdown: async () => {
+      await store?.flush();
+      await store?.close();
+    },
+  },
+});
+```
+
+- `start({ mode })` runs once, before the server binds its port, and is awaited, so the first request finds the state ready. `mode` is `"dev"` or `"server"`. If it throws, the server does not start.
+- `shutdown()` runs once on a graceful shutdown (`Ctrl+C`, `SIGTERM`), after the last in-flight request has finished, so a flush sees every write. It is awaited within [`http.timeouts.drain`](#http): if it throws, or is still running when the drain window ends, the process exits with code `1`. A crash does not run it.
+
+To share the state with API routes and server scripts, keep it in a module they import. Use `export const server = { hooks: { ... } }` to set hooks for `bascik --server` only (see [Mode Overrides](#mode-overrides-dev-build-server)).
 
 ### `http`
 

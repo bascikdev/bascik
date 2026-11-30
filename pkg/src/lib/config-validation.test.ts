@@ -793,6 +793,21 @@ describe("error action enums", () => {
     ).toHaveLength(1);
   });
 
+  it("accepts functions for hooks.start and hooks.shutdown and rejects anything else", () => {
+    expect(
+      validateConfigShape({
+        hooks: { start: async () => {}, shutdown: () => {} },
+      }),
+    ).toEqual([]);
+    expect(validateConfigShape({ hooks: {} })).toEqual([]);
+    const keys = (hooks: unknown) =>
+      validateConfigShape({ hooks: hooks as any }).map((e) => e.key);
+    expect(keys(() => {})).toEqual(["hooks"]);
+    expect(keys({ start: "./start.ts" })).toEqual(["hooks.start"]);
+    expect(keys({ shutdown: true })).toEqual(["hooks.shutdown"]);
+    expect(keys({ stop: () => {} })).toEqual(["hooks.stop"]);
+  });
+
   it("rejects ignore for onMinifyError (only warn or error)", () => {
     const errors = validateConfigShape({ onMinifyError: "ignore" as any });
     expect(errors).toHaveLength(1);
