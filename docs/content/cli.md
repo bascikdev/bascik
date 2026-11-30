@@ -498,6 +498,14 @@ Unused components (1)
 
 The same note is the `note` field of the finding in `--json` output.
 
+Some components are never written as a tag in source at all, because they are written at request time: the catalog a model draws on for generative UI, for example. List their folders in [`components.runtime`](/configuration#componentsruntime) and `--check` leaves them out of "Unused components", so `--check --strict` passes:
+
+```ts
+export default defineConfig({
+  components: { runtime: ["src/components/catalog"] },
+});
+```
+
 The `dist-html-spec` check requires [parse5](https://parse5.js.org/), the reference WHATWG HTML5 parser, to be installed as a dev dependency. When parse5 is present, `--check` parses every compiled HTML file in `dist/` and reports any spec violation with a `file:line:col [error-code]` location. When parse5 is not installed, `--check` prints a one-line hint but does not fail:
 
 ```sh

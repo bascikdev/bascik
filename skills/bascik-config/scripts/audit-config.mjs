@@ -31,6 +31,7 @@ export const KNOWN_DEFAULTS = {
   "directory.out": "dist",
   "directory.api": "src/api",
   "components.external": [],
+  "components.runtime": [],
   "components.expansionLimits.maxInstances": 10000,
   "components.expansionLimits.maxPageLength": 52428800,
   "scoping.scriptBlocks": true,
