@@ -1317,32 +1317,56 @@ export const executeBuildScripts = async (
   // `$`-style replacement patterns and against duplicate identical tags.
   tasks.sort((a, b) => b.index - a.index);
   const removedDirectives = new Set<string>();
+  let removedPlaceholders = 0;
+  let escapedOpenTags = 0;
   for (const { fullTag, index, output, outputScope } of tasks) {
+    // A component build script carries its component's scope so its output
+    // matches the component's scoped CSS. Applied after caching, so the
+    // cache stores the script's own stdout, and before directives are
+    // removed: the scope rewrites open tags with a grammar of its own
+    // (`<script"x" …>` and `<script\u00a0…>` read as `script` tags), and
+    // nothing may rewrite printed output after its removal.
+    const scoped = outputScope
+      ? applyOutputScope(output ?? "", outputScope)
+      : (output ?? "");
     // Printed output is transpiled again, so a directive script inside it (for
     // example in CMS HTML) would run at build time or become a server script.
-    // Only directives written in source files run; printed ones are dropped.
+    // Only directives written in source files run; printed ones are dropped,
+    // and each output is left so that no neighbor or later pass can finish a
+    // `<script` tag it started (output-directives.ts).
     // security.stripDirectiveScripts off: the output is kept as printed.
-    const { html: safeOutput, removed } =
-      BascikConfig.security?.stripDirectiveScripts === false
-        ? { html: output ?? "", removed: [] as string[] }
-        : removeOutputDirectives(output ?? "");
+    const {
+      html: emitted,
+      removed,
+      placeholders = 0,
+      escaped = 0,
+    } = BascikConfig.security?.stripDirectiveScripts === false
+      ? { html: scoped, removed: [] as string[] }
+      : removeOutputDirectives(scoped);
     for (const name of removed) removedDirectives.add(name);
-    // A component build script carries its component's scope so its output
-    // matches the component's scoped CSS. Applied after
-    // caching, so the cache stores the script's own stdout.
-    const emitted = outputScope
-      ? applyOutputScope(safeOutput, outputScope)
-      : safeOutput;
+    removedPlaceholders += placeholders;
+    escapedOpenTags += escaped;
     result =
       result.slice(0, index) + emitted + result.slice(index + fullTag.length);
   }
-  if (removedDirectives.size > 0) {
-    const where = filePath ? ` in "${getRelativePath(filePath, "pages")}"` : "";
-    const tags = [...removedDirectives]
-      .map((name) => `<script ${name}>`)
-      .join(", ");
+  const where = filePath ? ` in "${getRelativePath(filePath, "pages")}"` : "";
+  if (removedDirectives.size > 0 || removedPlaceholders > 0) {
+    const tags = [
+      ...[...removedDirectives].map((name) => `<script ${name}>`),
+      ...(removedPlaceholders > 0
+        ? ['<script type="text/bascik-server">']
+        : []),
+    ].join(", ");
     console.warn(
       `[bascik] warning: build script output${where} contained ${tags}. Printed directive scripts never run; they were removed. Write directives in source files, and sanitize HTML from a CMS or an API before printing it.`,
+    );
+  }
+  if (escapedOpenTags > 0) {
+    const one = escapedOpenTags === 1;
+    console.warn(
+      `[bascik] warning: build script output${where} left ${one ? "a <script> open tag" : `${escapedOpenTags} <script> open tags`} that a later pass could finish or turn into a directive script, so ${one ? "its" : "their"} < was written as &lt; and ${one ? "it shows" : "they show"} as text. ` +
+        `That is an open tag with no >, one where an apostrophe in an unquoted value (data-author=O'Brien) opens a quote, or one holding markup in an attribute value (data-note="a<b"). ` +
+        `Print each <script> element whole, quote attribute values that hold an apostrophe, write < in attribute values as &lt;, and sanitize HTML from a CMS or an API before printing it.`,
     );
   }
 

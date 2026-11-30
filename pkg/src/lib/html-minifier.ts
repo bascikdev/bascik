@@ -98,6 +98,8 @@ const scriptKind = (attributes: TagAttribute[]): ScriptKind => {
 interface MinificationPlan {
   /** The document without its comments and hoisted scripts. */
   remainder: string;
+  /** The comments `remainder` leaves out. */
+  comments: (HtmlRange & { separate: boolean })[];
   /** Hoisted script elements, verbatim, in document order. */
   scripts: string[];
   /** Where in `remainder` the hoisted scripts still run when placed. */
@@ -202,6 +204,7 @@ const planMinification = (htmlString: string): MinificationPlan => {
   );
   return {
     remainder: html,
+    comments: removals,
     scripts: hoisted.map((script) =>
       htmlString.slice(script.start, script.end),
     ),
@@ -515,8 +518,32 @@ const trimCollapsibleWhitespace = (text: string, trimEnd = true): string => {
   return text.slice(start, end);
 };
 
-export const minifyHtml = (htmlString: string): string => {
-  const { remainder, scripts, insertAt } = planMinification(htmlString);
+export const minifyHtml = (htmlString: string): string =>
+  minifyPlanned(planMinification(htmlString));
+
+/**
+ * `minifyHtml(htmlString)`, and `htmlString` without only the comments it
+ * drops, removed the way it removes them (a seam where the text on either
+ * side would join): what the minified document holds before whitespace is
+ * collapsed and scripts are hoisted. A caller that checks what minifying
+ * changed compares against this, so a comment the browser never reads as
+ * markup may go.
+ */
+export const minifyHtmlWithoutComments = (
+  htmlString: string,
+): { html: string; withoutComments: string } => {
+  const plan = planMinification(htmlString);
+  return {
+    html: minifyPlanned(plan),
+    withoutComments: removeHtmlRanges(htmlString, plan.comments).html,
+  };
+};
+
+const minifyPlanned = ({
+  remainder,
+  scripts,
+  insertAt,
+}: MinificationPlan): string => {
   if (scripts.length === 0) return collapseWhitespace(remainder).html;
   const { html, split, keepWhitespaceAtSplit } = collapseWhitespace(
     remainder,

@@ -47,6 +47,10 @@ import {
 } from "./component-expansion-core.ts";
 import type { ComponentList } from "./types.ts";
 import {
+  sourceFileEndPrefix,
+  sourceFileStartPrefix,
+} from "./source-file-markers.ts";
+import {
   LINEAR_TIME_TIMEOUT_MS,
   expectLinearTime,
 } from "./linear-time.test-helper.ts";
@@ -64,8 +68,10 @@ describe("stripSourceFileComments", () => {
       // to the end from every opener: 40k openers took 4 s (CodeQL
       // js/polynomial-redos).
       for (const opener of [
+        sourceFileStartPrefix(),
+        sourceFileEndPrefix(),
+        // Printed marker-shaped text, which the strip never removes.
         "<!--bascik-source-file:",
-        "<!--bascik-source-file-end:",
       ]) {
         const html = (count: number) => `<p>a</p>${opener.repeat(count)}`;
         expect(stripSourceFileComments(html(40_000))).toBe(html(40_000));

@@ -166,7 +166,7 @@
     "skills:test": "yarn workspace bascik-skills-tests test",
     "skills:coverage": "yarn workspace bascik-skills-tests coverage",
     "skills:cover": "yarn skills:coverage",
-    "check:spelling": "codespell --ignore-regex \"Analysing data\" -L teY,directroy,scirpt,erorr,buld,afterAll,caf,strin --builtin \"clear,rare,en-GB_to_en-US\" pkg/src docs/content docs/src create/src",
+    "check:spelling": "codespell --ignore-regex \"Analysing data\" -L teY,directroy,scirpt,erorr,buld,afterAll,caf,strin,cript --builtin \"clear,rare,en-GB_to_en-US\" pkg/src docs/content docs/src create/src",
     "check:standards": "npx hint docs/src/pages",
     "check:security": "semgrep --error --config p/default",
     "format": "prettier --write .",

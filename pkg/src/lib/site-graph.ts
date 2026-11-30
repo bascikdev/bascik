@@ -20,6 +20,7 @@ import {
 } from "./site-graph-paths.ts";
 import {
   SIDECAR_SCHEMA_VERSION,
+  serverScriptPagePath,
   sidecarHasPageEntries,
   type ServerScriptEntry,
   type ServerScriptsSidecar,
@@ -28,7 +29,10 @@ import {
   readComponentManifest,
   type ComponentManifest,
 } from "./component-manifest.ts";
-import { DEFAULT_SCRIPT_TIMEOUT_MS } from "./server-scripts.ts";
+import {
+  DEFAULT_SCRIPT_TIMEOUT_MS,
+  FOREIGN_PLACEHOLDER_CAUSES,
+} from "./server-scripts.ts";
 import { resolveResponseSecurity } from "./web-response.ts";
 import { REQUEST_RENDER_LIMITS } from "./request-render.ts";
 import type { RenderLimitsOptions, SecurityOptions } from "./types.ts";
@@ -70,6 +74,35 @@ const readDistFiles = async (dir: string, base = ""): Promise<string[]> => {
     }
   }
   return results;
+};
+
+/**
+ * Fail unless each placeholder of the dist page `rel` (its path in the output
+ * directory) names a server script that page's own build staged, once: the
+ * check the Node server's planner makes (`planServerScripts` with the page).
+ * Ids are predictable (`server_script_` and the hex of `pages/<file>::<n>`),
+ * so without it a placeholder copied into a page would run another page's
+ * script. A component script's id or one this build could not have minted
+ * is left to the sidecar lookup.
+ */
+export const assertPageOwnsPlaceholders = (
+  rel: string,
+  scriptIds: readonly string[],
+): void => {
+  const ownPage = `pages/${rel}`.replace(/\\/g, "/");
+  const placed = new Set<string>();
+  for (const id of scriptIds) {
+    const stagedFor = serverScriptPagePath(id)?.replace(/\\/g, "/");
+    if (stagedFor !== undefined && stagedFor !== ownPage)
+      throw new Error(
+        `[bascik] --target: page "${rel}" has a placeholder for server script "${id}" of "${stagedFor}". A page runs only the server scripts its own build staged. ${FOREIGN_PLACEHOLDER_CAUSES}`,
+      );
+    if (placed.has(id))
+      throw new Error(
+        `[bascik] --target: page "${rel}" has the placeholder for server script "${id}" more than once. Each server script runs once, where its build put it. ${FOREIGN_PLACEHOLDER_CAUSES}`,
+      );
+    placed.add(id);
+  }
 };
 
 export interface ReadSiteGraphOptions {
@@ -281,6 +314,7 @@ export const readSiteGraph = async (
         continue;
       }
       const jobs: Record<string, SiteGraphJob> = {};
+      assertPageOwnsPlaceholders(rel, scriptIds);
       for (const id of scriptIds) {
         const entry = sidecarScripts[id];
         if (!entry) {

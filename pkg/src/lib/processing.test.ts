@@ -28,6 +28,7 @@ import { LIVE_RELOAD_SCRIPT, LIVE_RELOAD_VERSION_ATTR } from "./live-reload.ts";
 const withoutPageVersion = (html: string | undefined): string | undefined =>
   html?.replace(new RegExp(` ${LIVE_RELOAD_VERSION_ATTR}="\\d+"`), "");
 import { BuildScriptError } from "./build-error.ts";
+import { sourceFileEnd, sourceFileStart } from "./source-file-markers.ts";
 
 // Disable all scoping so tests produce predictable, readable HTML
 vi.mock("./config.js", () => ({
@@ -2077,15 +2078,15 @@ describe("findActiveSourceFile", () => {
   });
 
   it("returns the open source file when the index is inside its markers", () => {
-    const html =
-      "<!--bascik-source-file:comp.html-->content<!--bascik-source-file-end:comp.html-->";
-    // index 40 is inside the markers
-    expect(findActiveSourceFile(html, 40, "fallback.html")).toBe("comp.html");
+    const html = `${sourceFileStart("comp.html")}content${sourceFileEnd("comp.html")}`;
+    const inside = html.indexOf("content") + 3;
+    expect(findActiveSourceFile(html, inside, "fallback.html")).toBe(
+      "comp.html",
+    );
   });
 
   it("returns fallback after the source file region has been closed by its end marker", () => {
-    const html =
-      "<!--bascik-source-file:comp.html-->x<!--bascik-source-file-end:comp.html-->after";
+    const html = `${sourceFileStart("comp.html")}x${sourceFileEnd("comp.html")}after`;
     // index at the very end — stack is empty
     expect(findActiveSourceFile(html, html.length, "fallback.html")).toBe(
       "fallback.html",
@@ -2095,10 +2096,10 @@ describe("findActiveSourceFile", () => {
   it("uses stack.splice when the end-marker file is in the stack (normal close)", () => {
     // nested open: outer then inner; index is after inner closes, inside outer
     const html =
-      "<!--bascik-source-file:outer.html-->" +
-      "<!--bascik-source-file:inner.html-->x<!--bascik-source-file-end:inner.html-->" +
+      sourceFileStart("outer.html") +
+      `${sourceFileStart("inner.html")}x${sourceFileEnd("inner.html")}` +
       "between" +
-      "<!--bascik-source-file-end:outer.html-->";
+      sourceFileEnd("outer.html");
     const betweenIdx = html.indexOf("between");
     expect(findActiveSourceFile(html, betweenIdx + 1, "fallback.html")).toBe(
       "outer.html",
@@ -2108,12 +2109,18 @@ describe("findActiveSourceFile", () => {
   it("uses stack.pop when end-marker file is not in the stack (mismatched close)", () => {
     // end marker for a file that was not opened — pops the most recent entry instead
     const html =
-      "<!--bascik-source-file:real.html-->" +
-      "<!--bascik-source-file-end:ghost.html-->" +
-      "after";
+      sourceFileStart("real.html") + sourceFileEnd("ghost.html") + "after";
     // After the mismatched end, real.html is popped — fallback is returned
     expect(findActiveSourceFile(html, html.length, "fallback.html")).toBe(
       "fallback.html",
+    );
+  });
+
+  it("ignores a marker-shaped comment that expansion did not write", () => {
+    // Printed by a build script, without the process's nonce.
+    const html = `${sourceFileStart("page.html")}<!--bascik-source-file:fake.html-->x`;
+    expect(findActiveSourceFile(html, html.length, "fallback.html")).toBe(
+      "page.html",
     );
   });
 });
