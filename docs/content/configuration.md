@@ -749,6 +749,8 @@ bascik --build -q                   # build, summary only
 BASCIK_LOG_LEVEL=warn bascik        # the same, from the environment
 ```
 
+A request line shows the method, the path, the status, and the time taken. The query string is never printed: `GET /api/events?token=abc` is logged as `GET /api/events?… 200 1.2ms`, so a token in the URL stays out of the terminal and out of any log file the output is sent to.
+
 Use `requests`, `copies`, `deletes`, and `transpiles` to keep one kind of line while hiding another. For example, `export const server = { logging: { requests: false } }` quiets a deployed server's access log without touching any start script.
 
 `staticApiRouteWarning` controls the warning `bascik --build` prints when `src/api/` has routes that a static build cannot serve. Set it to `false` in a project that only runs with `bascik --server`. See [Static Builds vs Production Server](/api-routes#static-builds-vs-production-server).

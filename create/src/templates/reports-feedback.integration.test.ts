@@ -16,7 +16,7 @@ import { REPORTS_TEMPLATE } from "./reports.js";
 vi.setConfig({ testTimeout: 30_000 });
 
 const repo = resolve(import.meta.dirname, "../../..");
-const url = "http://127.0.0.1:43933";
+const url = "http://127.0.0.1:19463";
 let parent: string;
 let server: ChildProcess;
 let browser: Browser;
@@ -43,7 +43,7 @@ beforeAll(async () => {
       join(repo, "pkg/bin/bascik.js"),
       "--server",
       "--port",
-      "43933",
+      "19463",
       "--host",
       "127.0.0.1",
     ],
