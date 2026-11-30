@@ -273,6 +273,31 @@ export function toldText(
 }
 
 /**
+ * Where a form posts. A submit button's formaction wins over the form's
+ * action, as it does without scripts: the catalog's forms post to send-to
+ * (the app's `render.sendTo`) that way. A form sent with no button posts
+ * where its default button, the first submit button, would.
+ */
+export function formTarget(
+  form: HTMLFormElement,
+  submitter: HTMLElement | null,
+): string {
+  const button =
+    submitter ??
+    controlsOf(form).find(
+      (control) =>
+        (control instanceof HTMLButtonElement ||
+          control instanceof HTMLInputElement) &&
+        (control.type === "submit" || control.type === "image"),
+    );
+  return (button instanceof HTMLButtonElement ||
+    button instanceof HTMLInputElement) &&
+    button.hasAttribute("formaction")
+    ? button.formAction
+    : formGet(form, "action");
+}
+
+/**
  * Send a form the way a call needs it sent: to its own address, marked as
  * coming from a call. The server does what the form does and answers with
  * what it says, which goes to the speech model in place of a typed reply.
@@ -299,7 +324,7 @@ export async function sendForm(
   let answer: { say?: unknown; show?: unknown } | null = null;
   try {
     answer = await run(async () => {
-      const response = await fetch(formGet(form, "action"), {
+      const response = await fetch(formTarget(form, submitter), {
         method: "POST",
         body,
       });

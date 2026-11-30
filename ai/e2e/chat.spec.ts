@@ -1501,6 +1501,61 @@ for (const provider of ["gemini-live", "azure-voice-live"]) {
       await page.getByTestId("voice-call-toggle").click();
     });
 
+    test("sends a form to its send-to during a call, pressed by the model or the reader", async ({
+      page,
+    }) => {
+      test.skip(!withScripts(), "a voice call is a script");
+      // An app with render.sendTo prints it as each catalog form's
+      // send-to, which is the submit buttons' formaction. The stand-in
+      // passes what it gets on to the demo's own route.
+      const posted: string[] = [];
+      await page.route("**/elsewhere/send", (route) => {
+        posted.push(new URL(route.request().url()).pathname);
+        return route.continue({
+          url: new URL("/api/send", route.request().url()).href,
+        });
+      });
+      const sendTo = (form: ReturnType<typeof page.getByTestId>) =>
+        form
+          .getByTestId("ask-button-submit")
+          .evaluate((button) =>
+            button.setAttribute("formaction", "/elsewhere/send"),
+          );
+      await page.addInitScript(
+        "navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('no', 'NotAllowedError'); };",
+      );
+      await page.reload();
+      await page.getByTestId("voice-call-toggle").click();
+      await expect(page.getByTestId("voice-call-status")).toHaveText(
+        "No microphone: type to talk.",
+      );
+      const composer = page.getByTestId("chat-composer-input");
+      const send = page.getByTestId("chat-composer-send");
+
+      // The model presses it for the reader.
+      await composer.fill("Recommend a book");
+      await send.click();
+      const shown = page.getByTestId("turn-voice").getByTestId("ask-button");
+      await expect(shown).toHaveCount(1);
+      await sendTo(shown);
+      await composer.fill("Press that for me");
+      await send.click();
+      await expect(shown).toHaveAttribute("data-sent", "");
+      expect(posted).toEqual(["/elsewhere/send"]);
+
+      // The reader presses it.
+      await composer.fill("Recommend a book");
+      await send.click();
+      const forms = page.getByTestId("turn-voice").getByTestId("ask-button");
+      await expect(forms).toHaveCount(2);
+      // Held by place: the model's answer to it starts a newer turn.
+      const again = forms.nth(1);
+      await sendTo(again);
+      await again.getByTestId("ask-button-submit").click();
+      await expect(again).toHaveAttribute("data-sent", "");
+      expect(posted).toEqual(["/elsewhere/send", "/elsewhere/send"]);
+    });
+
     test("fills and sends a form whose field names shadow the form's own properties", async ({
       page,
     }) => {
