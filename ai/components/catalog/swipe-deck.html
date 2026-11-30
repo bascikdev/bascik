@@ -105,7 +105,14 @@ A stack of cards the reader judges one at a time, swiping right for yes and left
       Yes
     </button>
   </div>
-  <button id="done" class="done" data-testid="swipe-deck-done">Done</button>
+  <button
+    id="done"
+    class="done"
+    data-testid="swipe-deck-done"
+    data-bascik-attr-formaction="send-to"
+  >
+    Done
+  </button>
   <script type="text/typescript">
     const stack = document.getElementById("stack")!;
     const controls = document.getElementById("controls")!;
@@ -241,7 +248,8 @@ A stack of cards the reader judges one at a time, swiping right for yes and left
 
         if (remaining().length === 0 && !submitted) {
           submitted = true;
-          form.requestSubmit();
+          // Through Done, so its formaction (send-to) is where it posts.
+          form.requestSubmit(done);
         }
       };
 

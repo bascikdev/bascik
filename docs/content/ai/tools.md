@@ -140,7 +140,7 @@ view: (part) =>
     : null,
 ```
 
-The route it posts to records the answer on the stored part and redirects to the page:
+It posts to `/api/approve`; set `data-bascik-prop-approve-to` to post somewhere else. The route records the answer on the stored part and redirects to the page:
 
 ```ts
 // src/api/approve.ts

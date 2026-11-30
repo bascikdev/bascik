@@ -56,6 +56,16 @@ const SAMPLES: Record<string, string[]> = {
       { say: "Recommend another novel by Ursula K. Le Guin" },
       "More Le Guin",
     ),
+    // As the renderer draws it for a chat whose send route is elsewhere
+    // (`render: { sendTo }`).
+    tag(
+      "ask-button",
+      {
+        say: "Recommend a novel by Octavia Butler",
+        "send-to": "/elsewhere/send",
+      },
+      "Some Butler",
+    ),
   ],
   "bar-chart": [
     tag(

@@ -1,5 +1,5 @@
 <!-- @bascik
-Asks the reader to allow or refuse a tool call before it runs. Written by the app for a tool part that is waiting for approval, never by a model. A plain form: the two buttons post the answer to /api/approve.
+Asks the reader to allow or refuse a tool call before it runs. Written by the app for a tool part that is waiting for approval, never by a model. A plain form: the two buttons post the answer to /api/approve, or to the approve-to prop when the app's approve route is somewhere else.
 -->
 <style>
   .card {
@@ -76,10 +76,16 @@ Asks the reader to allow or refuse a tool call before it runs. Written by the ap
       name="verdict"
       value="approve"
       data-testid="tool-approval-allow"
+      data-bascik-attr-formaction="approve-to"
     >
       Allow
     </button>
-    <button name="verdict" value="deny" data-testid="tool-approval-deny">
+    <button
+      name="verdict"
+      value="deny"
+      data-testid="tool-approval-deny"
+      data-bascik-attr-formaction="approve-to"
+    >
       Don't allow
     </button>
   </p>

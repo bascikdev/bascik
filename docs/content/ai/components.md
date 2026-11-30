@@ -4,7 +4,7 @@ The `@bascik/ai` package ships two sets of components: generative UI components 
 
 ## Generative UI components
 
-These are the catalog, the tags a model may write.
+These are the catalog, the tags a model may write. The ones that are forms post the reader's answer to `/api/send`, or to [`render.sendTo`](/ai/server-kit#one-chat-a-few-routes) when the app sets one.
 
 ### ask-button
 
@@ -226,7 +226,7 @@ Props: `app` (the app name), `conversation` (the conversation id), `title` (the 
 ### tool-approval
 
 Asks the reader to allow or refuse a tool call. Written by the app.
-Props: `app` (the app name), `call` (the call id), `action` (the action description).
+Props: `app` (the app name), `call` (the call id), `action` (the action description), `approve-to` (where the buttons post; default `/api/approve`).
 
 ### tool-status
 

@@ -35,6 +35,12 @@ A single-choice question. Put two to five choice-option components inside. The r
   <fieldset class="set">
     <legend class="question" data-bascik-prop-question>Choose one</legend>
     <span data-bascik-slot></span>
-    <button class="send" data-testid="choice-form-submit">Send</button>
+    <button
+      class="send"
+      data-testid="choice-form-submit"
+      data-bascik-attr-formaction="send-to"
+    >
+      Send
+    </button>
   </fieldset>
 </form>

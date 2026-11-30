@@ -22,7 +22,11 @@ A suggested next message. The content is the short button label, and say is the 
 </style>
 <form class="ask" method="post" action="/api/send" data-testid="ask-button">
   <input type="hidden" name="text" data-bascik-attr-value="say" />
-  <button class="button" data-testid="ask-button-submit">
+  <button
+    class="button"
+    data-testid="ask-button-submit"
+    data-bascik-attr-formaction="send-to"
+  >
     <span data-bascik-slot>Ask</span>
   </button>
 </form>

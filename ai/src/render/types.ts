@@ -30,6 +30,14 @@ export interface Renderer {
 export type FenceRenderer = (source: string) => string | null;
 
 export interface RendererOptions {
+  /**
+   * Where the catalog's forms post the reader's answer (an ask-button, a
+   * choice-form, an input-form, a choice-pair, a swipe-deck), for a chat
+   * whose send route is not `/api/send`. The renderer sets it on every
+   * component with a `send-to` app prop; the model never sees or writes it.
+   * Unset, the forms post to `/api/send`.
+   */
+  sendTo?: string;
   /** Names from `SAFE_ELEMENTS` to pass through, for example the table elements. */
   elements?: readonly string[];
   /**

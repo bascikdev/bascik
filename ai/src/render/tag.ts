@@ -19,10 +19,25 @@ function skipSpace(source: string, at: number): number {
   return at;
 }
 
-function openTagHtml(entry: CatalogEntry, props: Map<string, string>): string {
+/** Values the app gives a tag's app props, by prop name. Never from the model. */
+export type AppPropValues = Readonly<Record<string, string>>;
+
+function openTagHtml(
+  entry: CatalogEntry,
+  props: Map<string, string>,
+  appValues: AppPropValues,
+): string {
   let tag = `<${entry.name}`;
   for (const prop of entry.props) {
     const value = props.get(prop);
+    if (value !== undefined) {
+      tag += ` data-bascik-prop-${prop}="${esc(value)}"`;
+    }
+  }
+  // An app prop is not in `entry.props`, so a value the model wrote for one
+  // was dropped above; only the app's own value is set.
+  for (const prop of entry.appProps ?? []) {
+    const value = Object.hasOwn(appValues, prop) ? appValues[prop] : undefined;
     if (value !== undefined) {
       tag += ` data-bascik-prop-${prop}="${esc(value)}"`;
     }
@@ -37,6 +52,7 @@ function openTagHtml(entry: CatalogEntry, props: Map<string, string>): string {
 export function parseOpenTag(
   catalog: Catalog,
   source: string,
+  appValues: AppPropValues = {},
 ): OpenTag | typeof WAIT | null {
   NAME.lastIndex = 0;
   const named = NAME.exec(source);
@@ -53,7 +69,7 @@ export function parseOpenTag(
     if (source[position] === ">") {
       return {
         entry,
-        html: openTagHtml(entry, props),
+        html: openTagHtml(entry, props, appValues),
         selfClosed: false,
         end: position + 1,
       };
@@ -63,7 +79,7 @@ export function parseOpenTag(
       if (source[position + 1] !== ">") return null;
       return {
         entry,
-        html: openTagHtml(entry, props),
+        html: openTagHtml(entry, props, appValues),
         selfClosed: true,
         end: position + 2,
       };

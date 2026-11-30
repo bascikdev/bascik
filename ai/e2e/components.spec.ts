@@ -213,6 +213,41 @@ test.describe("the gallery", () => {
   });
 });
 
+/* ---- where the forms post ---- */
+
+test.describe("send-to", () => {
+  test("an ask-button posts to /api/send, or to its send-to when the app sets one", async ({
+    page,
+  }) => {
+    const posted: string[] = [];
+    for (const path of ["**/api/send", "**/elsewhere/send"]) {
+      await page.route(path, async (route) => {
+        posted.push(
+          `${new URL(route.request().url()).pathname} ${route.request().postData()}`,
+        );
+        await route.fulfill({
+          contentType: "text/html",
+          body: "<!doctype html><title>sent</title><p>sent</p>",
+        });
+      });
+    }
+    const button = (label: string) =>
+      section(page, "ask-button")
+        .getByTestId("ask-button-submit")
+        .filter({ hasText: label });
+    await page.goto("/gallery");
+    await button("More Le Guin").click();
+    await expect(page).toHaveTitle("sent");
+    await page.goto("/gallery");
+    await button("Some Butler").click();
+    await expect(page).toHaveTitle("sent");
+    expect(posted).toEqual([
+      "/api/send text=Recommend+another+novel+by+Ursula+K.+Le+Guin",
+      "/elsewhere/send text=Recommend+a+novel+by+Octavia+Butler",
+    ]);
+  });
+});
+
 /* ---- swipe-deck ---- */
 
 test.describe("swipe-deck", () => {
