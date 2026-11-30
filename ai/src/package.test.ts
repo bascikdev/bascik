@@ -80,11 +80,8 @@ describe("the package", () => {
     expect(manifest.files).not.toContain("NOTES.md");
   });
 
-  it("requires @bascik/bascik 1.2.0, the release with the security fixes, and develops against the workspace core", async () => {
+  it("requires @bascik/bascik 1.2.0, the release with the security fixes", async () => {
     expect(manifest.peerDependencies["@bascik/bascik"]).toBe("^1.2.0");
-    // The workspace core, whatever its version until 1.2.0 is published;
-    // `yarn pack` writes it as a caret range on that version.
-    expect(manifest.devDependencies["@bascik/bascik"]).toBe("workspace:^");
     const starter = JSON.parse(
       await readFile(join(root, "examples", "starter", "package.json"), "utf8"),
     ) as { dependencies: Record<string, string> };

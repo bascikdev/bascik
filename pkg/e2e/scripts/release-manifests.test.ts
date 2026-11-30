@@ -158,15 +158,24 @@ describe("published package manifests", () => {
   });
 
   // ai's own dev dependency keeps Yarn linking the workspace, and its peer
-  // range is what a user's install is checked against.
-  it("ai's peer and dev ranges on @bascik/bascik include pkg's version", () => {
+  // range is what a user's install is checked against. The peer may name a
+  // core release this branch does not have yet (^1.2.0, for the security
+  // fixes the core release branch ships, while pkg here is 1.1.0); the dev
+  // range then stays one pkg satisfies, or Yarn would look for the core on
+  // the registry and fail. Once pkg reaches the peer's floor, both ranges must
+  // be the same.
+  it("ai's dev range on @bascik/bascik includes pkg's version, and equals the peer range once pkg's version does", () => {
     const ai = manifest("ai");
     const pkg = manifest("pkg");
     const peer = ai.peerDependencies?.["@bascik/bascik"];
-    expect(ai.devDependencies?.["@bascik/bascik"]).toBe(peer);
-    expect(satisfies(pkg.version, peer!), `${pkg.version} vs ${peer}`).toBe(
-      true,
-    );
+    const dev = ai.devDependencies?.["@bascik/bascik"];
+    expect(satisfies(pkg.version, dev!), `${pkg.version} vs ${dev}`).toBe(true);
+    if (satisfies(pkg.version, peer!)) expect(dev).toBe(peer);
+    else
+      expect(
+        satisfies(peer!.replace(/^\^/, ""), dev!),
+        `the peer floor ${peer} is a newer release within ${dev}`,
+      ).toBe(true);
   });
 
   // Bumping lsp/package.json to another patch tuple's prerelease (0.2.0-beta.1)
