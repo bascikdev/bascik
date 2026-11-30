@@ -83,7 +83,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "batch-check",
     guard:
-      "processPageBatch.runJob stores only while its claimed generation is current (processing.ts:731 and 746: both checks)",
+      "processPageBatch.runJob stores only while its claimed generation is current (processing.ts:736 and 751: both checks)",
     file: "processing.ts",
     edits: [
       [
@@ -107,7 +107,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "worker-check",
     guard:
-      "runWorkerJob stores a worker result only while its captured generation is current (processing.ts:1282 and 1319: both checks)",
+      "runWorkerJob stores a worker result only while its captured generation is current (processing.ts:1297 and 1331: both checks)",
     file: "processing.ts",
     edits: [
       [
@@ -134,7 +134,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "direct-check",
     guard:
-      "pageProcessing stores only while its enqueue-time generation is current (processing.ts:1495 and 1517: both checks)",
+      "pageProcessing stores only while its enqueue-time generation is current (processing.ts:1516 and 1532: both checks)",
     file: "processing.ts",
     edits: [
       [
@@ -155,7 +155,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "batch-early-check",
     guard:
-      "processPageBatch.runJob's first generation check, right after the compile (processing.ts:731), alone",
+      "processPageBatch.runJob's first generation check, right after the compile (processing.ts:736), alone",
     file: "processing.ts",
     edits: [
       [
@@ -165,12 +165,12 @@ export const MUTATIONS: readonly Mutation[] = [
     ],
     kind: "survives",
     caughtBy: [],
-    why: "in dev the check after the manifest await (processing.ts:746) drops every result this one would, before anything is stored, written or reloaded. This one spares a superseded job the manifest build and keeps it from recording its server scripts in the sidecar and ownership registries, which no rule here observes; in a build it is the only check",
+    why: "in dev the check after the manifest await (processing.ts:751) drops every result this one would, before anything is stored, written or reloaded. This one spares a superseded job the manifest build and keeps it from recording its server scripts in the sidecar and ownership registries, which no rule here observes; in a build it is the only check",
   },
   {
     id: "worker-early-check",
     guard:
-      "runWorkerJob's first generation check, when the worker result lands (processing.ts:1282), alone",
+      "runWorkerJob's first generation check, when the worker result lands (processing.ts:1297), alone",
     file: "processing.ts",
     edits: [
       [
@@ -180,12 +180,12 @@ export const MUTATIONS: readonly Mutation[] = [
     ],
     kind: "survives",
     caughtBy: [],
-    why: "in dev the check after the manifest await (processing.ts:1319) drops every result this one would, before anything is stored, written or reloaded. This one spares a superseded job the manifest build and keeps it from recording its server scripts in the sidecar and ownership registries, which no rule here observes; in a build it is the only check",
+    why: "in dev the check after the manifest await (processing.ts:1331) drops every result this one would, before anything is stored, written or reloaded. This one spares a superseded job the manifest build and keeps it from recording its server scripts in the sidecar and ownership registries, which no rule here observes; in a build it is the only check",
   },
   {
     id: "direct-early-check",
     guard:
-      "pageProcessing's first generation check, right after the compile (processing.ts:1495), alone",
+      "pageProcessing's first generation check, right after the compile (processing.ts:1516), alone",
     file: "processing.ts",
     edits: [
       [
@@ -195,7 +195,7 @@ export const MUTATIONS: readonly Mutation[] = [
     ],
     kind: "survives",
     caughtBy: [],
-    why: "in dev the check after the manifest await (processing.ts:1517) drops every result this one would, before anything is stored, written or reloaded. This one spares a superseded job the manifest build and keeps it from recording its server scripts in the sidecar and ownership registries, which no rule here observes; in a build it is the only check",
+    why: "in dev the check after the manifest await (processing.ts:1532) drops every result this one would, before anything is stored, written or reloaded. This one spares a superseded job the manifest build and keeps it from recording its server scripts in the sidecar and ownership registries, which no rule here observes; in a build it is the only check",
   },
   {
     id: "write-recheck",
@@ -220,7 +220,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-bump",
     guard:
-      "removePage bumps the generation, so in-flight jobs cannot store the deleted page (processing.ts:1570)",
+      "removePage bumps the generation, so in-flight jobs cannot store the deleted page (processing.ts:1605)",
     file: "processing.ts",
     edits: [["  bumpPageGeneration(absolutePagePath);\n", ""]],
     kind: "guard",
@@ -234,7 +234,7 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: "delete-memory",
-    guard: "removePage removes the page from memory (processing.ts:1573-1575)",
+    guard: "removePage removes the page from memory (processing.ts:1608-1610)",
     file: "processing.ts",
     edits: [["    mem.removePage(absolutePagePath);\n", ""]],
     kind: "guard",
@@ -246,7 +246,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "claim-after-read",
     guard:
-      "processPageBatch claims every page before reading it; this moves the claim after transpilePage (processing.ts:657-672)",
+      "processPageBatch claims every page before reading it; this moves the claim after transpilePage (processing.ts:662-677)",
     file: "processing.ts",
     edits: [
       [
@@ -271,7 +271,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "claim-at-dispatch",
     guard:
-      "processPageBatch claims every page at entry; this claims in runJob at dispatch, the design the comment at processing.ts:651-656 rejects",
+      "processPageBatch claims every page at entry; this claims in runJob at dispatch, the design the comment at processing.ts:656-661 rejects",
     file: "processing.ts",
     edits: [
       [
@@ -292,7 +292,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "claim-dropped",
     guard:
-      "processPageBatch claims a generation at all (processing.ts:657-672)",
+      "processPageBatch claims a generation at all (processing.ts:662-677)",
     file: "processing.ts",
     edits: [
       [
@@ -312,7 +312,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "claim-after-prereqs",
     guard:
-      "processPageBatch claims before it loads the component list and styles (processing.ts:657-672 before 674-676, 0f6871e5)",
+      "processPageBatch claims before it loads the component list and styles (processing.ts:662-677 before 679-681, 0f6871e5)",
     file: "processing.ts",
     edits: [
       [
@@ -329,7 +329,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "direct-claim-at-dispatch",
     guard:
-      "pageProcessing claims when the save is enqueued, not when its job starts (processing.ts:1463-1467, e433165d)",
+      "pageProcessing claims when the save is enqueued, not when its job starts (processing.ts:1484-1488, e433165d)",
     file: "processing.ts",
     edits: [
       [
@@ -353,7 +353,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "template-save-claims-again",
     guard:
-      "a route template's save publishes under the generation it claimed at the event, not one its batch claims after the template was read (processing.ts:1573-1582)",
+      "a route template's save publishes under the generation it claimed at the event, not one its batch claims after the template was read (processing.ts:1569-1578)",
     file: "processing.ts",
     edits: [
       [
@@ -370,7 +370,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "full-rebuild-claims-in-batch",
     guard:
-      "the serial full rebuild publishes under the generations it claimed when the pages were listed, not ones processPageBatch claims after expansion (processing.ts:1176-1185, 1435-1442)",
+      "the serial full rebuild publishes under the generations it claimed when the pages were listed, not ones processPageBatch claims after expansion (processing.ts:1172-1181, 1431-1438)",
     file: "processing.ts",
     edits: [
       [
@@ -390,7 +390,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "full-rebuild-captures-after-expansion",
     guard:
-      "the worker full rebuild claims its generations when the pages are listed; this puts back capturing them after expansion (processing.ts:1176-1185, 1283)",
+      "the worker full rebuild claims its generations when the pages are listed; this puts back capturing them after expansion (processing.ts:1172-1181, 1282)",
     file: "processing.ts",
     edits: [
       [
@@ -410,7 +410,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "full-rebuild-loads-components-beside-listing",
     guard:
-      "a full rebuild loads the component list only once the pages are listed and their generations taken (processing.ts:1198-1202)",
+      "a full rebuild loads the component list only once the pages are listed and their generations taken (processing.ts:1199)",
     file: "processing.ts",
     edits: [
       [
@@ -430,7 +430,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "worker-captures",
     guard:
-      "the worker full rebuild claims each page's generation when the pages are listed, rather than capturing the current one (processing.ts:1183-1185)",
+      "the worker full rebuild claims each page's generation when the pages are listed, rather than capturing the current one (processing.ts:1179-1181)",
     file: "processing.ts",
     edits: [
       [
@@ -447,7 +447,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "worker-capture-after-result",
     guard:
-      "the worker pass captures its generation before dispatching the job, not when the result lands (processing.ts:1259-1267 before 1278)",
+      "the worker pass captures its generation before dispatching the job, not when the result lands (processing.ts:1292 before 1293)",
     file: "processing.ts",
     edits: [
       [
@@ -470,7 +470,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "direct-no-chain",
     guard:
-      "pageProcessing waits for the page's earlier job or write (processing.ts:1468)",
+      "pageProcessing waits for the page's earlier job or write (processing.ts:1489)",
     file: "processing.ts",
     edits: [
       [
@@ -490,12 +490,12 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "direct-no-register",
     guard:
-      "pageProcessing registers its job on the page queue (processing.ts:1559), so the next save's job waits for it (1468)",
+      "pageProcessing registers its job on the page queue (processing.ts:1594), so the next save's job waits for it (1489)",
     file: "processing.ts",
     edits: [["  pageProcessingQueues.set(pagePath, next);\n", ""]],
     kind: "survives",
     caughtBy: [],
-    why: "two saves' jobs then run at once, but each claimed at its event, a route template's batch publishes under that claim (processing.ts:1573-1582), and every write still registers itself on the queue (589), so the older save's store fails its check and its write its re-check, whichever lands first. It used to show a template's second claim in its batch (templateTwoSaves), and then a worker pass that shared a save's generation; both are fixed",
+    why: "two saves' jobs then run at once, but each claimed at its event, a route template's batch publishes under that claim (processing.ts:1569-1578), and every write still registers itself on the queue (589), so the older save's store fails its check and its write its re-check, whichever lands first. It used to show a template's second claim in its batch (templateTwoSaves), and then a worker pass that shared a save's generation; both are fixed",
   },
   {
     id: "write-no-chain",
@@ -534,7 +534,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "direct-cleanup-unconditional",
     guard:
-      "pageProcessing removes its queue entry only if no newer item replaced it (processing.ts:1555)",
+      "pageProcessing removes its queue entry only if no newer item replaced it (processing.ts:1590)",
     file: "processing.ts",
     edits: [
       [
@@ -579,12 +579,12 @@ export const MUTATIONS: readonly Mutation[] = [
     edits: [["    devComponentManifests.set(componentList, pending);\n", ""]],
     kind: "survives",
     caughtBy: [],
-    why: "with the generation checked again after the manifest await (processing.ts:746, 1319, 1517), the order in which two jobs' manifests resolve no longer decides what is stored: a job whose generation is no longer current stores nothing whatever its manifest promise, so two manifest builds of one list change no store, reload or write here. Without the memo every page would also build the manifest again (the cost the memo saves, processing.ts:249-251), which no rule observes",
+    why: "with the generation checked again after the manifest await (processing.ts:751, 1331, 1532), the order in which two jobs' manifests resolve no longer decides what is stored: a job whose generation is no longer current stores nothing whatever its manifest promise, so two manifest builds of one list change no store, reload or write here. Without the memo every page would also build the manifest again (the cost the memo saves, processing.ts:249-251), which no rule observes",
   },
   {
     id: "batch-manifest-recheck",
     guard:
-      "processPageBatch.runJob checks its generation again after it awaits the page's component manifest, before the store (processing.ts:746)",
+      "processPageBatch.runJob checks its generation again after it awaits the page's component manifest, before the store (processing.ts:751)",
     file: "processing.ts",
     edits: [
       [
@@ -604,7 +604,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "worker-manifest-recheck",
     guard:
-      "runWorkerJob checks its generation again after it awaits the page's component manifest, before the store (processing.ts:1319)",
+      "runWorkerJob checks its generation again after it awaits the page's component manifest, before the store (processing.ts:1331)",
     file: "processing.ts",
     edits: [
       [
@@ -624,7 +624,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "direct-manifest-recheck",
     guard:
-      "pageProcessing checks its generation again after it awaits the page's component manifest, before the store (processing.ts:1517-1520)",
+      "pageProcessing checks its generation again after it awaits the page's component manifest, before the store (processing.ts:1532-1535)",
     file: "processing.ts",
     edits: [
       [
@@ -641,7 +641,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "batch-held-reload-unchecked",
     guard:
-      "processPageBatch.runJob's reload tells a holding compilation whether its job is still the newest for the page (processing.ts:764-766)",
+      "processPageBatch.runJob's reload tells a holding compilation whether its job is still the newest for the page (processing.ts:769-771)",
     file: "processing.ts",
     edits: [
       [
@@ -658,7 +658,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "worker-held-reload-unchecked",
     guard:
-      "runWorkerJob's reload tells a holding compilation whether its job is still the newest for the page (processing.ts:1339-1342)",
+      "runWorkerJob's reload tells a holding compilation whether its job is still the newest for the page (processing.ts:1349-1351)",
     file: "processing.ts",
     edits: [
       [
@@ -674,7 +674,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "direct-held-reload-unchecked",
     guard:
-      "pageProcessing's reload tells a holding compilation whether its job is still the newest for the page (processing.ts:1542-1544)",
+      "pageProcessing's reload tells a holding compilation whether its job is still the newest for the page (processing.ts:1553-1555)",
     file: "processing.ts",
     edits: [
       [
@@ -706,7 +706,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "mirror-held-reload-unchecked",
     guard:
-      "the end of boot sends only the held reloads that are still current (transpile.ts:368-370), applied to the check's mirror",
+      "the end of boot sends only the held reloads that are still current (transpile.ts:369-370), applied to the check's mirror",
     file: "mirror",
     edits: [],
     kind: "guard",
@@ -762,7 +762,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "component-edit-no-invalidate",
     guard:
-      "a component edit clears the component list cache (processing.ts:904)",
+      "a component edit clears the component list cache (processing.ts:914)",
     file: "processing.ts",
     edits: [
       [
@@ -782,7 +782,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "full-rebuild-no-invalidate",
     guard:
-      "a full rebuild clears the component list cache, so an added component reaches the pages (processing.ts:1130)",
+      "a full rebuild clears the component list cache, so an added component reaches the pages (processing.ts:1140)",
     file: "processing.ts",
     edits: [
       [
@@ -799,7 +799,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-ignores-template-routes",
     guard:
-      "removePage deletes a template's recorded routes from dist/ (processing.ts:1577-1582)",
+      "removePage deletes a template's recorded routes from dist/ (processing.ts:1621-1626)",
     file: "processing.ts",
     edits: [
       [
@@ -816,7 +816,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "direct-publish-outside-check",
     guard:
-      "pageProcessing sends its reload only when its generation is current (processing.ts:1525 inside 1495)",
+      "pageProcessing sends its reload only when its generation is current (processing.ts:1553 inside 1516)",
     file: "processing.ts",
     edits: [
       [
@@ -836,7 +836,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "batch-write-no-generation",
     guard:
-      "a batch write carries the generation the batch claimed, not the current one (processing.ts:758)",
+      "a batch write carries the generation the batch claimed, not the current one (processing.ts:766)",
     file: "processing.ts",
     edits: [
       [
@@ -851,7 +851,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-bump-late",
     guard:
-      "removePage bumps the generation before it removes anything (processing.ts:1570 before 1573-1585)",
+      "removePage bumps the generation before it removes anything (processing.ts:1605 before 1608-1637)",
     file: "processing.ts",
     edits: [
       ["  bumpPageGeneration(absolutePagePath);\n", ""],
@@ -872,7 +872,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "direct-publish-always",
     guard:
-      "a superseded pageProcessing job sends no reload (processing.ts:1529-1531)",
+      "a superseded pageProcessing job sends no reload (processing.ts:1559-1561)",
     file: "processing.ts",
     edits: [
       [
@@ -892,7 +892,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "batch-no-publish",
     guard:
-      "processPageBatch.runJob sends a reload for what it stored (processing.ts:761)",
+      "processPageBatch.runJob sends a reload for what it stored (processing.ts:769-771)",
     file: "processing.ts",
     edits: [
       [
@@ -912,7 +912,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "direct-no-publish",
     guard:
-      "pageProcessing sends a reload for what it stored (processing.ts:1525)",
+      "pageProcessing sends a reload for what it stored (processing.ts:1553-1555)",
     file: "processing.ts",
     edits: [
       [
@@ -948,7 +948,7 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: "delete-no-rm",
-    guard: "removePage deletes a static page's dist/ file (processing.ts:1584)",
+    guard: "removePage deletes a static page's dist/ file (processing.ts:1628)",
     file: "processing.ts",
     edits: [
       [
@@ -965,7 +965,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "component-pages-not-selected",
     guard:
-      "a component edit rebuilds the pages that use the component (processing.ts:914)",
+      "a component edit rebuilds the pages that use the component (processing.ts:924)",
     file: "processing.ts",
     edits: [["    ...mem.pagesThisComponentIsUsedOn(componentName),\n", ""]],
     kind: "guard",
@@ -980,7 +980,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "worker-write-no-generation",
     guard:
-      "a worker pass's write carries the generation it captured, not the current one (processing.ts:1323-1329)",
+      "a worker pass's write carries the generation it captured, not the current one (processing.ts:1341-1347)",
     file: "processing.ts",
     edits: [
       [
@@ -995,7 +995,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "direct-write-no-generation",
     guard:
-      "a save's write carries the generation claimed at enqueue, not the current one (processing.ts:1518-1524)",
+      "a save's write carries the generation claimed at enqueue, not the current one (processing.ts:1545-1551)",
     file: "processing.ts",
     edits: [
       [
@@ -1010,7 +1010,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-off-queue",
     guard:
-      "removePage removes the page's dist/ file only after the writes already queued for it (processing.ts:1594-1597)",
+      "removePage removes the page's dist/ file only after the writes already queued for it (processing.ts:1617-1618)",
     file: "processing.ts",
     edits: [
       [
@@ -1027,7 +1027,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-no-register",
     guard:
-      "removePage registers its dist/ removal on the page's queue, so a write queued after it waits for it (processing.ts:1614)",
+      "removePage registers its dist/ removal on the page's queue, so a write queued after it waits for it (processing.ts:1636)",
     file: "processing.ts",
     edits: [["  pageProcessingQueues.set(absolutePagePath, removal);\n", ""]],
     kind: "survives",
@@ -1037,7 +1037,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-memory-late",
     guard:
-      "removePage clears memory before it awaits the dist/ removal (processing.ts:1573-1575 before 1577-1585)",
+      "removePage clears memory before it awaits the dist/ removal (processing.ts:1608-1610 before 1613-1637)",
     file: "processing.ts",
     edits: [
       [
@@ -1051,7 +1051,7 @@ export const MUTATIONS: readonly Mutation[] = [
     ],
     kind: "survives",
     caughtBy: [],
-    why: "between the delete and its dist/ removal memory still holds the page, but nothing here reads it then: every job that could store or reload it was superseded by the delete's bump (1583), and the boot's held reload of it is dropped (isHeldPublicationCurrent). A request in that window would be served the deleted page, which the check does not model. A re-create stored before the removal ends is cleared by it, and the delete's trailing full rebuild stores it again",
+    why: "between the delete and its dist/ removal memory still holds the page, but nothing here reads it then: every job that could store or reload it was superseded by the delete's bump (1605), and the boot's held reload of it is dropped (isHeldPublicationCurrent). A request in that window would be served the deleted page, which the check does not model. A re-create stored before the removal ends is cleared by it, and the delete's trailing full rebuild stores it again",
   },
   {
     id: "expansion-no-route-record",
@@ -1073,7 +1073,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-keeps-template-routes",
     guard:
-      "removePage forgets a deleted template's routes (processing.ts:1582)",
+      "removePage forgets a deleted template's routes (processing.ts:1626)",
     file: "processing.ts",
     edits: [
       [
@@ -1083,12 +1083,12 @@ export const MUTATIONS: readonly Mutation[] = [
     ],
     kind: "survives",
     caughtBy: [],
-    why: "templateToGeneratedRelativePaths is read only by removePage (processing.ts:1599) and route pruning (414-419). Keeping a deleted template's entry only lets a later removePage of it (the end of boot's, watch.ts:374) remove dist/post.html again, behind the writes already queued for the page; removePage waits for those writes, so none of them is left behind either way and no rule or count changes. With one route that never changes, pruning finds nothing to remove",
+    why: "templateToGeneratedRelativePaths is read only by removePage (processing.ts:1621) and route pruning (414-419). Keeping a deleted template's entry only lets a later removePage of it (the end of boot's, watch.ts:374) remove dist/post.html again, behind the writes already queued for the page; removePage waits for those writes, so none of them is left behind either way and no rule or count changes. With one route that never changes, pruning finds nothing to remove",
   },
   {
     id: "direct-claim-after-read",
     guard:
-      "pageProcessing claims before it reads the page, not after its compile (processing.ts:1467 before 1486)",
+      "pageProcessing claims before it reads the page, not after its compile (processing.ts:1488 before 1507)",
     file: "processing.ts",
     edits: [
       [
@@ -1112,7 +1112,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "worker-no-publish",
     guard:
-      "runWorkerJob sends a reload for what it stored (processing.ts:1331)",
+      "runWorkerJob sends a reload for what it stored (processing.ts:1349-1351)",
     file: "processing.ts",
     edits: [
       [
@@ -1129,7 +1129,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "batch-publish-outside-check",
     guard:
-      "processPageBatch.runJob sends its reload only when its generation is current (processing.ts:761 inside 731)",
+      "processPageBatch.runJob sends its reload only when its generation is current (processing.ts:769 inside 736)",
     file: "processing.ts",
     edits: [
       [
@@ -1149,7 +1149,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "worker-publish-outside-check",
     guard:
-      "runWorkerJob sends its reload only when its captured generation is current (processing.ts:1331 inside 1282)",
+      "runWorkerJob sends its reload only when its captured generation is current (processing.ts:1349 inside 1297)",
     file: "processing.ts",
     edits: [
       [
@@ -1216,7 +1216,7 @@ export const MUTATIONS: readonly Mutation[] = [
     edits: [],
     kind: "survives",
     caughtBy: [],
-    why: "the boot compile claims each page when it lists it, before reading it (processing.ts:1176-1185), so a delete during boot supersedes it and it stores nothing after the delete: within these bounds the end of boot's removePage has nothing left to clear. watch.ts keeps it for what the bounds leave out",
+    why: "the boot compile claims each page when it lists it, before reading it (processing.ts:1172-1181), so a delete during boot supersedes it and it stores nothing after the delete: within these bounds the end of boot's removePage has nothing left to clear. watch.ts keeps it for what the bounds leave out",
   },
 ];
 
