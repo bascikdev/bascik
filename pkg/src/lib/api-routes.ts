@@ -188,6 +188,13 @@ export const scanApiRouteFiles = async (dir: string): Promise<string[]> => {
 };
 
 /**
+ * Whether a base-relative pathname is in the `/api` URL space that API routes
+ * are served under (`/api` itself or anything below it).
+ */
+export const isApiPathname = (baseRelativePathname: string): boolean =>
+  baseRelativePathname === "/api" || baseRelativePathname.startsWith("/api/");
+
+/**
  * Format warning for static builds when API routes are present in src/api.
  */
 export const formatApiRouteWarning = (

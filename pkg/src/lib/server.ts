@@ -72,6 +72,7 @@ import {
 } from "./server-lifecycle.ts";
 import { SseManager } from "./sse.ts";
 import { apiRouteRegistry } from "./server-api.ts";
+import { isApiPathname } from "./api-routes.ts";
 import { InvalidApiPathError, isPrivatePathname } from "./route-matching.ts";
 import {
   resolveResponseSecurity,
@@ -736,6 +737,32 @@ export const createRequestHandler = () => {
           apiMatch,
           secHeaders,
         );
+        return;
+      }
+
+      // An unknown path under /api is a missing API route, not a page that
+      // only allows GET: answer 404 for every method, as GET already gets.
+      // Projects without API routes keep the page behavior (405 + Allow).
+      if (
+        req.method !== "GET" &&
+        req.method !== "HEAD" &&
+        apiRouteRegistry.hasRoutes() &&
+        isApiPathname(baseRelativePathname)
+      ) {
+        responseStatus = 404;
+        if (
+          res.writable &&
+          typeof (res.writable as any).resume === "function"
+        ) {
+          try {
+            (res.writable as any).resume();
+          } catch {}
+        }
+        res.respond(404, {
+          "content-type": "text/plain; charset=utf-8",
+          ...secHeaders,
+        });
+        res.end("Not Found");
         return;
       }
 

@@ -9,6 +9,12 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Fixed
+
+- A `POST`, `PUT`, `PATCH`, or `DELETE` to a path under `/api` that no API route matches now answers `404 Not Found`, the same as a `GET`. It used to fall through to page handling and answer `405` with `Allow: GET, HEAD`, which read as "this route exists but takes only GET". Projects with no API routes are unchanged. `@bascik/adapter-cloudflare` answers the same way instead of handing the request to the asset layer. See [API Routes](https://bascik.dev/api-routes).
+
 ## [1.1.0] - 2026-11-27
 
 ### Added
