@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { mermaidFence, safeSvg, spaceArrows } from "./mermaid.ts";
 import { createRenderer, renderText } from "./render.ts";
@@ -16,7 +17,7 @@ describe("mermaidFence", () => {
   it("draws a mermaid fence as one inline SVG", () => {
     const html = draw(`Before\n\n\`\`\`mermaid\n${FLOW}\n\`\`\`\nAfter`);
     expect(html).toMatch(
-      /^Before<div><\/div><figure class="diagram" data-testid="diagram"><svg [\s\S]*<\/svg><\/figure>After$/,
+      /^Before<div><\/div><figure class="diagram" data-diagram data-testid="diagram"><svg [\s\S]*<\/svg><\/figure>After$/,
     );
     expect(nodes(html)).toEqual(["Start", "Ready?", "Ship"]);
     expect(html).not.toContain("flowchart TD");
@@ -342,5 +343,45 @@ describe("spaceArrows", () => {
     );
     const sequence = "sequenceDiagram\n  A-->>B: hi";
     expect(spaceArrows(sequence)).toBe(sequence);
+  });
+
+  it("spaces arrows as the regular expressions it replaced did, for any line", () => {
+    const PROTECTED = /("[^"]*"|\[[^\]]*\]|\{[^}]*\}|\([^)]*\)|\|[^|]*\|)/;
+    const ARROW = /\s*(<?-\.->|<?-{2}>|<?==>|-\.-|---|===)\s*/g;
+    const before = (source: string): string =>
+      source
+        .split("\n")
+        .map((line) =>
+          line
+            .split(PROTECTED)
+            .map((part, index) =>
+              index % 2
+                ? part
+                : part.replace(ARROW, (_, arrow) => ` ${arrow} `),
+            )
+            .join("")
+            .replace(
+              /(->|--|==) (\|[^|]*\|)\s*/g,
+              (_, end, label) => `${end}${label} `,
+            )
+            .replace(/^(\s*) (?=\S)/, (_, indent) => indent),
+        )
+        .join("\n");
+    fc.assert(
+      fc.property(fc.stringMatching(/^[AB \t\n<>.=\-"[\]{}()|]*$/), (body) => {
+        const source = `graph LR\n${body}`;
+        expect(spaceArrows(source)).toBe(before(source));
+      }),
+      { numRuns: 2000 },
+    );
+  });
+
+  it.each([
+    ["unclosed brackets", `A${"[".repeat(100_000)}-->B`],
+    ["unclosed braces", `A${"{{".repeat(50_000)}-->B`],
+    ["unclosed parentheses", `A${"(".repeat(100_000)}-->B`],
+    ["a long run of tabs", `A${"\t".repeat(100_000)}x-->B`],
+  ])("reads a line of %s in one pass", (_, line) => {
+    expect(spaceArrows(`graph LR\n${line}`)).toContain(" --> B");
   });
 });

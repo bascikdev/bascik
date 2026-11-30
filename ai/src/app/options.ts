@@ -98,16 +98,22 @@ export interface ChatOptions {
    */
   maxBodyBytes?: number;
   /**
-   * The most bytes one conversation holds, as stored JSON. Once a typed
-   * message or a voice turn would take it past this, it is refused with 413
-   * ("This conversation is full."), and the reader starts a new one. Default 2 MB.
+   * The most bytes one conversation holds, as stored JSON. A typed message,
+   * a voice turn, a reply or a save of your own that takes it past this is
+   * stored without the conversation's oldest messages, as few as it takes;
+   * the newest message is always kept. A whole number of bytes. Default
+   * 2 MiB (`MAX_CONVERSATION_BYTES`).
    */
   maxConversationBytes?: number;
   /** The page the form handlers send the reader back to. Default `/`. */
   page?: string;
   /** The longest one reply may take, tools included. Default two minutes. */
   turnLimitMs?: number;
-  /** How many times one reply may ask the model, tool rounds included. Default 8. */
+  /**
+   * How many times one reply may ask the model, tool rounds included, before
+   * it stops or waits on the reader. A reply carried on after the reader
+   * approves a call or answers a client tool counts again from zero. Default 8.
+   */
   maxRounds?: number;
   /**
    * Default true: a request may read a reply another request on this server
@@ -115,7 +121,7 @@ export interface ChatOptions {
    * reply. False never hands one request another request's stream or
    * promise: each follows a reply through `shared.subscribe` and the turn
    * record, Stop goes through the shared store, and writes to one
-   * conversation are not queued in memory (the store has to arbitrate).
+   * conversation are not queued in memory, so two at once can lose one.
    * Set it to false on a host where one request must not touch another
    * request's I/O, such as Cloudflare Workers.
    */

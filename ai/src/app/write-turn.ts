@@ -18,21 +18,25 @@ import type {
   TurnWriter,
 } from "./context.ts";
 import { LEASE_MS, RENEW_MS, WATCH_MS } from "./limits.ts";
+import { droppedSince } from "./merge.ts";
 import type { Session } from "./sessions.ts";
 import { failedNotice } from "./turn-record.ts";
 import type { HostContext, LiveTurn } from "./types.ts";
+
+/** What a reply cut off by `turnLimitMs` ends with. */
+export const TOO_LONG = "This reply took too long and was stopped.";
 
 /** Starts the replies this server writes. */
 export function turnWriter(
   base: ChatBase &
     ChatPrompts &
     ChatConversations &
-    Pick<ChatUploads, "readFileFor"> &
+    Pick<ChatUploads, "readFileFor" | "fileLimits"> &
     LiveTurnsState,
 ): TurnWriter {
   const { options, shared, keys, onError, followLocally } = base;
   const { maxRounds, turnLimitMs, renderOptions } = base;
-  const { promptFor, toolsFor, catalog, readFileFor } = base;
+  const { promptFor, toolsFor, catalog, readFileFor, fileLimits } = base;
   const { serialized, load, save, live, writtenHere } = base;
   const recordKey = keys.turn;
   const stopKey = keys.stop;
@@ -128,6 +132,13 @@ export function turnWriter(
           }
         : { role: "assistant", content: "", parts: [] };
       delete message.awaiting;
+      const timeout = AbortSignal.timeout(turnLimitMs);
+      /** A line the reply ends with, stored and shown as the turn's notice. */
+      const endWith = (line: string): void => {
+        message.parts!.push({ type: "text", text: `\n\n${line}` });
+        message.content = `${message.content}\n\n${line}`.trim();
+        emit(failedNotice(line));
+      };
       try {
         const model = await options.model(request);
         const turn = runTurn({
@@ -136,11 +147,9 @@ export function turnWriter(
           messages,
           tools: toolsFor(session, conversation.id),
           readFile: readFileFor(session),
+          maxAttachedBytes: fileLimits.maxAttachedBytes,
           ...(maxRounds === undefined ? {} : { maxRounds }),
-          signal: AbortSignal.any([
-            stop.signal,
-            AbortSignal.timeout(turnLimitMs),
-          ]),
+          signal: AbortSignal.any([stop.signal, timeout]),
         });
         message = turn.message;
         for await (const chunk of renderTurn(
@@ -150,12 +159,18 @@ export function turnWriter(
         )) {
           emit(chunk);
         }
+        if (timeout.aborted && !stop.signal.aborted) endWith(TOO_LONG);
       } catch (error) {
-        onError(error, "the model failed");
-        const sorry = "Something went wrong while writing this reply.";
-        message.parts!.push({ type: "text", text: `\n\n${sorry}` });
-        message.content = `${message.content}\n\n${sorry}`.trim();
-        emit(failedNotice(sorry));
+        // A provider's stream rejects when its signal aborts: Stop, a lost
+        // claim and the time limit end the reply, they are not failures.
+        if (stop.signal.aborted) {
+          // What was written is kept as it is.
+        } else if (timeout.aborted) {
+          endWith(TOO_LONG);
+        } else {
+          onError(error, "the model failed");
+          endWith("Something went wrong while writing this reply.");
+        }
       } finally {
         // A reply whose claim was lost is not stored: whoever holds the
         // conversation now writes its own, so it is stored once.
@@ -171,8 +186,19 @@ export function turnWriter(
           await serialized(session, conversation.id, async () => {
             const latest =
               (await load(session, conversation.id)) ?? conversation;
-            const at = messages.length - (carriedOn ? 1 : 0);
-            latest.messages.splice(at, carriedOn ? 1 : 0, reply);
+            // The reply goes right after the turn's own messages. A message
+            // sent meanwhile can have trimmed the oldest ones, which moves
+            // them down by as many; when it trimmed them all, the reply is
+            // kept, first, still before what was sent after it.
+            const own = messages.length - (carriedOn ? 1 : 0);
+            const at = Math.min(
+              own - droppedSince(messages, latest.messages, own),
+              latest.messages.length,
+            );
+            // The reply carried on is replaced, unless it was trimmed too.
+            const replaces =
+              carriedOn && latest.messages[at]?.role === "assistant";
+            latest.messages.splice(at, replaces ? 1 : 0, reply);
             await save(session, latest);
           });
         }

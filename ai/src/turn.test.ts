@@ -373,6 +373,44 @@ describe("runTurn", () => {
   });
 });
 
+describe("a tool that never settles", () => {
+  it("is marked interrupted once the turn's signal aborts, and the turn ends", async () => {
+    const hung: Tool = { ...lookUp, run: () => new Promise<string>(() => {}) };
+    const { model } = rounds([{ name: "look_up", input: { title: "A" } }]);
+    const controller = new AbortController();
+    const turn = runTurn({
+      model,
+      system: "",
+      messages: [ask],
+      tools: [hung],
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(), 20);
+    const log = await collect(turn.events);
+    expect(log).toEqual(["tool:look_up:running", "tool:look_up:failed"]);
+    expect(toolParts(turn.message)[0]).toMatchObject({
+      state: "failed",
+      error: "Interrupted before it finished.",
+    });
+  });
+
+  it("says a tool with no run cannot run on the server", async () => {
+    const { model } = rounds([{ name: "look_up", input: { title: "A" } }], []);
+    const { run: _, ...noRun } = lookUp;
+    const turn = runTurn({
+      model,
+      system: "",
+      messages: [ask],
+      tools: [noRun],
+    });
+    await collect(turn.events);
+    expect(toolParts(turn.message)[0]).toMatchObject({
+      state: "failed",
+      error: "The tool look_up cannot run on the server.",
+    });
+  });
+});
+
 describe("client tools", () => {
   const clock: Tool = {
     name: "local_time",

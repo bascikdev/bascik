@@ -103,9 +103,63 @@ describe("renderText", () => {
     expect(html).not.toContain("<script");
   });
 
-  it("ignores content given to a component with no slot", () => {
+  it("ends a component with no slot at its opening tag", () => {
     expect(renderText(`<bar-row value="1">text</bar-row>`, catalog)).toBe(
-      `<bar-row data-bascik-prop-value="1"></bar-row>`,
+      `<bar-row data-bascik-prop-value="1"></bar-row>text`,
+    );
+  });
+
+  it("keeps the prose after a component with no slot written with no closing tag", () => {
+    expect(
+      renderText(`Intro\n<bar-row value="1">\nAnd after, more prose.`, catalog),
+    ).toBe(
+      `Intro<div></div><bar-row data-bascik-prop-value="1"></bar-row><div></div>And after, more prose.`,
+    );
+    expect(
+      renderText(
+        `<card-grid><bar-row value="1">\nMore text</card-grid>\nAnd after.`,
+        catalog,
+      ),
+    ).toBe(
+      `<card-grid><bar-row data-bascik-prop-value="1"></bar-row>More text</card-grid><div></div>And after.`,
+    );
+  });
+
+  it("drops the closing tag of a component with no slot", () => {
+    expect(
+      renderText(
+        `<card-grid><bar-row value="1"></bar-row><bar-row value="2">\n</bar-row></card-grid> </bar-row>end`,
+        catalog,
+      ),
+    ).toBe(
+      `<card-grid><bar-row data-bascik-prop-value="1"></bar-row><bar-row data-bascik-prop-value="2"></bar-row></card-grid> end`,
+    );
+  });
+
+  it("closes the elements inside one whose closing tag arrives", () => {
+    expect(
+      renderText(
+        `<card-grid><book-card title="a">ctx</card-grid> after`,
+        catalog,
+      ),
+    ).toBe(
+      `<card-grid><book-card data-bascik-prop-title="a">ctx</book-card></card-grid> after`,
+    );
+  });
+
+  it("applies bold and code in one pass, inside a component as outside", () => {
+    const inside = renderText(
+      "<card-grid>`a**b**c` **x**</card-grid>",
+      catalog,
+    );
+    expect(inside).toBe(
+      "<card-grid><code>a**b**c</code> <strong>x</strong></card-grid>",
+    );
+    expect(renderText("`a**b**c` **x**", catalog)).toBe(
+      "<code>a**b**c</code> <strong>x</strong>",
+    );
+    expect(renderText("# `a**b**c`", catalog)).toBe(
+      "<h3><code>a**b**c</code></h3>",
     );
   });
 
@@ -170,6 +224,22 @@ describe("createRenderer", () => {
     const whole = renderText(reply, catalog);
     for (const size of [1, 2, 3, 5, 8, 13, 50, 1000]) {
       expect(chunked(reply, size).join(""), `slice size ${size}`).toBe(whole);
+    }
+  });
+
+  it("gives the same HTML for every split of a tag across two chunks", () => {
+    const text = `Intro <bar-row value="1">more <card-grid><book-card title="a">x</card-grid> after </bar-row>end`;
+    const whole = renderText(text, catalog);
+    expect(whole).toBe(
+      `Intro <bar-row data-bascik-prop-value="1"></bar-row>more <card-grid><book-card data-bascik-prop-title="a">x</book-card></card-grid> after end`,
+    );
+    for (let cut = 0; cut <= text.length; cut++) {
+      const renderer = createRenderer(catalog);
+      const html =
+        renderer.push(text.slice(0, cut)) +
+        renderer.push(text.slice(cut)) +
+        renderer.end();
+      expect(html, `cut at ${cut}`).toBe(whole);
     }
   });
 
@@ -288,6 +358,41 @@ describe("createRenderer", () => {
     renderer.push(`<book-card title="`);
     const html = renderer.push("y".repeat(9000));
     expect(html.startsWith("&lt;book-card title=&quot;yyy")).toBe(true);
+  });
+});
+
+describe("drawn fences", () => {
+  it("shows a fence as code when its drawer throws", () => {
+    const fences = {
+      boom: () => {
+        throw new Error("cannot draw");
+      },
+    };
+    expect(renderText("```boom\na < b\n```\nafter", catalog, { fences })).toBe(
+      "<code data-line>a &lt; b</code>after",
+    );
+  });
+
+  it("shows a fence as code without drawing it once it grows too long", () => {
+    let calls = 0;
+    const fences = {
+      art: () => {
+        calls++;
+        return "<figure></figure>";
+      },
+    };
+    const renderer = createRenderer(catalog, { fences });
+    expect(renderer.push("```art\n")).toBe("");
+    const line = "x".repeat(1_000);
+    let html = "";
+    for (let sent = 0; sent < 300 && !html; sent++) {
+      html = renderer.push(`${line}\n`);
+    }
+    expect(html.startsWith(`<code data-line>${line}</code>`)).toBe(true);
+    // From there on, each line is shown as it arrives.
+    expect(renderer.push("y\n")).toBe("<code data-line>y</code>");
+    expect(renderer.push("```\n") + renderer.end()).toBe("");
+    expect(calls).toBe(0);
   });
 });
 

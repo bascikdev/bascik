@@ -1,7 +1,7 @@
 {
   "name": "@bascik/ai",
   "version": "0.1.0",
-  "description": "Experimental: generative UI for Bascik. A model streams component tags, Bascik renders them as scoped HTML, and the browser needs no JavaScript.",
+  "description": "Experimental: chat, generative UI and voice for Bascik. A model streams component tags that Bascik renders as scoped HTML; the voice and live chat parts add small browser scripts.",
   "keywords": [
     "bascik",
     "generative ui",
@@ -106,7 +106,11 @@
     "!components/**/*.test.ts",
     "LICENSE",
     "README.md",
-    "!demo/**"
+    "!arch/**",
+    "!demo/**",
+    "!e2e/**",
+    "!examples/**",
+    "!voice-lab/**"
   ],
   "bascik": {
     "components": "./components"
@@ -120,13 +124,23 @@
     "demo": "cd demo && bascik",
     "demo:build": "cd demo && bascik --build",
     "demo:server": "cd demo && bascik --server",
+    "starter": "cd examples/starter && bascik",
+    "starter:build": "cd examples/starter && bascik --build",
+    "starter:server": "cd examples/starter && bascik --server",
     "e2e": "playwright test",
+    "e2e:live": "playwright test --config playwright.live.config.ts --reporter=list",
+    "voice:record": "node voice-lab/record.ts",
+    "voice:sentences": "node voice-lab/speech.ts",
     "stress:load": "node stress/load.ts",
-    "stress:adherence": "node stress/adherence.ts"
+    "stress:adherence": "node stress/adherence.ts",
+    "map": "node ${FRAKTUL_HOME:-$HOME/github/fraktul}/bin/fraktul.ts dev arch/model.yaml",
+    "map:check": "node ${FRAKTUL_HOME:-$HOME/github/fraktul}/bin/fraktul.ts check arch/model.yaml --strict",
+    "map:build": "node ${FRAKTUL_HOME:-$HOME/github/fraktul}/bin/fraktul.ts build arch/model.yaml --out arch/fraktul-dist",
+    "map:voice": "node ${FRAKTUL_HOME:-$HOME/github/fraktul}/bin/fraktul.ts voice arch/model.yaml"
   },
   "peerDependencies": {
     "@anthropic-ai/sdk": "^1.9.0",
-    "@bascik/bascik": "^1.0.2",
+    "@bascik/bascik": "^1.1.0",
     "beautiful-mermaid": "^1.1.3"
   },
   "peerDependenciesMeta": {
@@ -139,7 +153,7 @@
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.9.0",
-    "@bascik/bascik": "^1.0.2",
+    "@bascik/bascik": "^1.1.0",
     "@playwright/test": "^1.65.1",
     "@types/node": "^24.19.1",
     "beautiful-mermaid": "^1.1.3",

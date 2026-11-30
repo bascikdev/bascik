@@ -204,7 +204,8 @@ test("search finds a past conversation, marks the words, and opens it", async ({
   const results = page.getByTestId("search-result");
   await expect(results).toHaveCount(1);
   // The conversation list gives way to the results.
-  await expect(page.getByTestId("chat-sidebar-item")).toHaveCount(0);
+  await expect(page.getByTestId("conversation-list")).toBeHidden();
+  await expect(page.getByTestId("chat-sidebar-item").first()).toBeHidden();
   await expect(results.getByTestId("search-result-title")).toHaveText(
     "Recommend a book about lighthouses",
   );
@@ -322,6 +323,27 @@ test("the docs app answers from the real docs and stays on its own page", async 
   expect(await links.count()).toBeGreaterThan(2);
 });
 
+test("a reply is one stack: the page spaces its parts, not each component", async ({
+  page,
+}) => {
+  await page.goto("/docs");
+  await page.getByTestId("chat-sidebar-new").click();
+  await send(page, "How do I stream rows from a slow source?");
+  const turn = page.getByTestId("turn-live");
+  const links = turn.getByTestId("doc-link");
+  // A component has no outer margin of its own.
+  await expect(links.first()).toHaveCSS("margin-bottom", "0px");
+  // Links to the pages an answer came from sit close, as one group.
+  const first = (await links.nth(0).boundingBox())!;
+  const second = (await links.nth(1).boundingBox())!;
+  expect(second.y - (first.y + first.height)).toBeCloseTo(4, 0);
+  // Prose keeps a measure narrower than the thread.
+  const thread = (await page.getByTestId("chat-thread").boundingBox())!;
+  const reply = (await turn.boundingBox())!;
+  expect(reply.width).toBeLessThanOrEqual(42 * 16);
+  expect(reply.width).toBeLessThanOrEqual(thread.width);
+});
+
 test("the data app runs SQL and renders a chart and a table", async ({
   page,
 }) => {
@@ -422,8 +444,9 @@ test("a review is validated item by item and every answer is recorded", async ({
   await live.getByTestId("fact-check-note").fill("The emailed receipt counts.");
   await live.getByTestId("fact-check-confirm").click();
   await settled(page);
-  await expect(page.getByTestId("turn-user").last()).toContainText(
-    "Decision on returns-window (fact): confirmed",
+  // The thread shows what was pressed and the note, not the record sent.
+  await expect(page.getByTestId("turn-user").last()).toHaveText(
+    "Correct\nThe emailed receipt counts.",
   );
 
   // An open rule: pick a branch.
@@ -470,8 +493,8 @@ test("a review is validated item by item and every answer is recorded", async ({
     await deck.getByTestId("fact-swipe-done").click();
   }
   await settled(page);
-  await expect(page.getByTestId("turn-user").last()).toContainText(
-    "Decision on quick-facts (facts): reviewed",
+  await expect(page.getByTestId("turn-user").last()).toHaveText(
+    "2 right, 1 wrong",
   );
   await expect(live).toContainText("I will not quote sale-items");
 
@@ -994,7 +1017,10 @@ test.describe("voice", () => {
           this.onresult?.({ results: [Object.assign([{ transcript: "Recommend a book" }], { isFinal: true })] });
         }, 20);
       }
-      abort() { this.onend?.(); }
+      abort() {
+        window.__aborted = (window.__aborted ?? 0) + 1;
+        this.onend?.();
+      }
     };
     document.addEventListener("DOMContentLoaded", () => {
       const caption = document.querySelector('[data-testid="chat-voice-caption"]');
@@ -1114,6 +1140,109 @@ test.describe("voice", () => {
       "data-state",
       "listening",
     );
+  });
+
+  test("listens again when the browser stops listening after a silence", async ({
+    page,
+  }) => {
+    test.skip(!withScripts(), "voice is a script");
+    await page.addInitScript(fakeSpeech);
+    // The browser's first listen hears nothing and ends; the next hears a sentence.
+    await page.addInitScript(`
+      const Heard = window.SpeechRecognition;
+      let silent = true;
+      window.SpeechRecognition = window.webkitSpeechRecognition = class extends Heard {
+        start() {
+          if (!silent) return super.start();
+          silent = false;
+          window.__listening = (window.__listening ?? 0) + 1;
+          setTimeout(() => {
+            this.onerror?.({ error: "no-speech" });
+            this.onend?.();
+          }, 20);
+        }
+      };
+    `);
+    await page.reload();
+    await page.getByTestId("chat-voice-summary").click();
+    const talk = page.getByTestId("chat-voice-talk");
+    await talk.click();
+    await expect(page.getByTestId("turn-user")).toHaveText("Recommend a book");
+    expect(
+      Number(await page.evaluate("window.__listening")),
+    ).toBeGreaterThanOrEqual(2);
+    await expect(talk).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("turns Dictate off, and says so, when the microphone is refused", async ({
+    page,
+  }) => {
+    test.skip(!withScripts(), "voice is a script");
+    await page.addInitScript(fakeSpeech);
+    await page.addInitScript(`
+      window.SpeechRecognition = window.webkitSpeechRecognition = class {
+        start() {
+          window.__listening = (window.__listening ?? 0) + 1;
+          setTimeout(() => {
+            this.onerror?.({ error: "not-allowed" });
+            this.onend?.();
+          }, 20);
+        }
+        abort() { this.onend?.(); }
+      };
+    `);
+    await page.reload();
+    await page.getByTestId("chat-voice-summary").click();
+    const talk = page.getByTestId("chat-voice-talk");
+    await talk.click();
+    await expect(talk).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("chat-voice-caption")).toHaveText(
+      "Dictation needs the microphone.",
+    );
+    expect(Number(await page.evaluate("window.__listening"))).toBe(1);
+  });
+
+  test("stops dictation while a voice call is on, so nothing is heard twice, and takes it up again after", async ({
+    page,
+  }) => {
+    test.skip(!withScripts(), "voice is a script");
+    await page.addInitScript(fakeSpeech);
+    await page.addInitScript(
+      "navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('no', 'NotAllowedError'); };",
+    );
+    await page.reload();
+    await page.getByTestId("chat-voice-summary").click();
+    await page.getByTestId("chat-voice-talk").click();
+    await expect(page.getByTestId("turn-user")).toHaveText("Recommend a book");
+    await settled(page);
+    const aids = page.getByTestId("chat-voice");
+    await expect(aids).toHaveAttribute("data-state", "listening");
+    const abortedBefore = Number(await page.evaluate("window.__aborted ?? 0"));
+    const listenedBefore = Number(await page.evaluate("window.__listening"));
+
+    // A call starts: the browser's own listening stops at once.
+    const toggle = page.getByTestId("voice-call-toggle");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(aids).not.toHaveAttribute("data-state", "listening");
+    expect(Number(await page.evaluate("window.__aborted"))).toBe(
+      abortedBefore + 1,
+    );
+    await expect(page.getByTestId("voice-call-status")).toHaveText(
+      "No microphone: type to talk.",
+    );
+    // And it does not start again under the call.
+    expect(Number(await page.evaluate("window.__listening"))).toBe(
+      listenedBefore,
+    );
+
+    // The call ends: dictation was on, and is on again.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(aids).toHaveAttribute("data-state", "listening");
+    await page.getByTestId("chat-voice-summary").click();
+    await page.getByTestId("chat-voice-talk").click();
+    await expect(aids).not.toHaveAttribute("data-state", "listening");
   });
 });
 
@@ -1288,6 +1417,30 @@ for (const provider of ["gemini-live", "azure-voice-live"]) {
         page.getByTestId("turn-assistant").locator('.part[data-state="done"]'),
       ).toHaveCount(1);
     });
+    test("never posts the composer during a call, even with nothing in it", async ({
+      page,
+    }) => {
+      test.skip(!withScripts(), "a voice call is a script");
+      await page.addInitScript(
+        "navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('no', 'NotAllowedError'); };",
+      );
+      await page.reload();
+      await page.evaluate("window.kept = true");
+      const toggle = page.getByTestId("voice-call-toggle");
+      await toggle.click();
+      await expect(page.getByTestId("voice-call-status")).toHaveText(
+        "No microphone: type to talk.",
+      );
+      // Spaces pass the box's required check, and are still not a message.
+      await page.getByTestId("chat-composer-input").fill("   ");
+      await page.getByTestId("chat-composer-send").click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("turn-user")).toHaveCount(0);
+      await expect(page.getByTestId("turn-assistant")).toHaveCount(0);
+      expect(await page.evaluate("window.kept === true")).toBe(true);
+      await toggle.click();
+    });
+
     test("sends a form for the reader who says their answer, and one they press themselves", async ({
       page,
     }) => {
@@ -1773,6 +1926,36 @@ test.describe("memory", () => {
     await page.getByTestId("chat-sidebar-memory").click();
     await expect(page.getByTestId("memory-list")).toBeVisible();
   }
+
+  test("the memory page names its app and has a way back to it", async ({
+    page,
+  }) => {
+    await openMemory(page);
+    await expect(page.getByTestId("memory-scope")).toHaveText(
+      "Memory for Bookshop",
+    );
+    // The app the memory belongs to stays marked in the sidebar.
+    await expect(page.getByTestId("chat-sidebar-app").first()).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await expect(page.getByTestId("chat-sidebar-memory")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    const back = page.getByTestId("memory-back");
+    await expect(back).toHaveText("Back to Bookshop");
+    await back.click();
+    await expect(page).toHaveURL(/\/$/);
+
+    await page.goto("/docs");
+    await openMemory(page);
+    await expect(page.getByTestId("memory-back")).toHaveText(
+      "Back to Ask the docs",
+    );
+    await page.getByTestId("memory-back").click();
+    await expect(page).toHaveURL(/\/docs$/);
+  });
 
   test("a reply shows what was remembered, and a new conversation uses it", async ({
     page,

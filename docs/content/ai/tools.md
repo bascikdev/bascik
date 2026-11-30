@@ -27,7 +27,7 @@ type MessagePart =
     };
 ```
 
-A text part marked `spoken` is words from a [voice call](/ai/voice#a-call-with-a-speech-model), shown as plain text. Parts are what you store, what the model is shown again, and what the page renders. A tool call therefore looks the same while it runs, after a reload, and to the model.
+A text part marked `spoken` is words from a [voice call](/ai/voice#a-call-with-a-speech-model), shown as plain text. A reader's message has no parts. It has its text, `content`, and sometimes `show`: what the thread shows in place of the text when the message came from a form (see [What the thread shows for a form](/ai/server-kit#what-the-thread-shows-for-a-form)). Parts are what you store, what the model is shown again, and what the page renders. A tool call therefore looks the same while it runs, after a reload, and to the model.
 
 ## Define a tool
 
@@ -53,6 +53,10 @@ export const tools: Tool[] = [
 ```
 
 The model's input is untrusted. A call is checked against the schema before `run` is called, and a call that fails the check, or names a tool that does not exist, is reported to the model as a failed call and never run.
+
+Each tool needs its own name. `createChat` throws when two tools share one, when one has the name of a tool the chat adds itself (`remember`, `recall` and `forget` with `memory`, `search_conversations` with `history`), or when one has neither `run` nor `client`.
+
+`run` gets the turn's `signal`, which aborts on Stop and at the chat's time limit. Pass it on to `fetch` or a database call. A tool that ignores it is not waited for: once the signal aborts, its call is reported as interrupted and the turn ends.
 
 ## Run a turn
 
@@ -140,7 +144,7 @@ view: (part) =>
     : null,
 ```
 
-It posts to `/api/approve`; set `data-bascik-prop-approve-to` to post somewhere else. The route records the answer on the stored part and redirects to the page:
+It posts to `/api/approve`; set `data-bascik-prop-route` to post somewhere else. The route records the answer on the stored part and redirects to the page:
 
 ```ts
 // src/api/approve.ts

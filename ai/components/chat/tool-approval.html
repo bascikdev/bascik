@@ -1,11 +1,17 @@
 <!-- @bascik
-Asks the reader to allow or refuse a tool call before it runs. Written by the app for a tool part that is waiting for approval, never by a model. A plain form: the two buttons post the answer to /api/approve, or to the approve-to prop when the app's approve route is somewhere else.
+Asks the reader to allow or refuse a tool call before it runs. Written by the app for a tool part that is waiting for approval, never by a model. A plain form: each of its two buttons posts the answer as `verdict` (`approve` or `deny`), so it works with no JavaScript.
+
+Props: `action` (what the tool would do, as the card's title; "Run a tool" without it), `call` (the tool call's id, posted as `call`), `app` (posted as `app`) and `route` (where the answer posts; `/api/approve` without it). Setting `route` prints one build line, "Attribute binding conflict … prop wins": that is the prop replacing the default, as meant.
+
+Slot: the default slot is the details of the call, as `dt` and `dd` pairs.
+
+Around it: a reply in the thread. Inside a `data-chat` element the client runtime sends the form and streams the answer in; during a voice call `voice-call` answers it on the call, with no request to this route. It reads the theme tokens `--accent`, `--on-accent`, `--radius`, `--surface`, `--muted`, `--border` and `--bg`, and `--text-small` when it is set.
 -->
 <style>
   .card {
     display: grid;
     gap: 0.5rem;
-    margin: 0.75rem 0;
+    margin: 0;
     padding: 1rem;
     border: 1px solid var(--accent);
     border-radius: var(--radius);
@@ -28,7 +34,7 @@ Asks the reader to allow or refuse a tool call before it runs. Written by the ap
     grid-template-columns: auto 1fr;
     gap: 0.15rem 0.75rem;
     margin: 0;
-    font-size: 0.9375rem;
+    font-size: var(--text-small, 0.875rem);
   }
   .details dt {
     color: var(--muted);
@@ -61,6 +67,7 @@ Asks the reader to allow or refuse a tool call before it runs. Written by the ap
   class="card"
   method="post"
   action="/api/approve"
+  data-bascik-attr-action="route"
   data-testid="tool-approval"
 >
   <input type="hidden" name="app" data-bascik-attr-value="app" />
@@ -76,16 +83,10 @@ Asks the reader to allow or refuse a tool call before it runs. Written by the ap
       name="verdict"
       value="approve"
       data-testid="tool-approval-allow"
-      data-bascik-attr-formaction="approve-to"
     >
       Allow
     </button>
-    <button
-      name="verdict"
-      value="deny"
-      data-testid="tool-approval-deny"
-      data-bascik-attr-formaction="approve-to"
-    >
+    <button name="verdict" value="deny" data-testid="tool-approval-deny">
       Don't allow
     </button>
   </p>

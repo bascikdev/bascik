@@ -49,6 +49,9 @@ const fragment = fc.oneof(
       "<card-grid>",
       "</card-grid>",
       "<bar-row",
+      '<bar-row value="1">',
+      "</bar-row>",
+      "</bar-",
       "<book-",
       "<card",
       ' title="',
@@ -182,6 +185,39 @@ describe("renderer properties", () => {
         },
       ),
       { numRuns: 3000 },
+    );
+  });
+
+  const prose = fc.string({
+    unit: fc.constantFrom("a", "b", " ", "é", "7", ".", ","),
+  });
+  const cuts = fc.array(fc.nat(), { maxLength: 40 });
+
+  it("keeps the prose after a component with no slot that is never closed", () => {
+    fc.assert(
+      fc.property(prose, prose, cuts, (before, after, at) => {
+        const text = `${before}<bar-row value="1">${after}`;
+        const html = sliced(text, at).join("");
+        expect(html).toBe(renderText(text, catalog));
+        expect(html).toBe(
+          `${before}<bar-row data-bascik-prop-value="1"></bar-row>${after}`,
+        );
+      }),
+      { numRuns: 2000 },
+    );
+  });
+
+  it("keeps the prose after a parent that holds an unclosed component with no slot", () => {
+    fc.assert(
+      fc.property(prose, prose, cuts, (inside, after, at) => {
+        const text = `<card-grid><bar-row value="1">${inside}</card-grid>${after}`;
+        const html = sliced(text, at).join("");
+        expect(html).toBe(renderText(text, catalog));
+        expect(html).toBe(
+          `<card-grid><bar-row data-bascik-prop-value="1"></bar-row>${inside.trim()}</card-grid>${after}`,
+        );
+      }),
+      { numRuns: 2000 },
     );
   });
 

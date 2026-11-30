@@ -6,10 +6,10 @@
 import type { ChatMessage } from "../model.ts";
 import { abandonToolCalls } from "../turn.ts";
 import { newConversation, type Conversation } from "../store.ts";
+import { fitConversation } from "../store/limit.ts";
 import type { Chat } from "./types.ts";
 import type { ChatBase, ChatConversations } from "./context.ts";
-import { ConversationFullError } from "./errors.ts";
-import { DEFAULT_MAX_CONVERSATION_BYTES } from "./limits.ts";
+import { DEFAULT_MAX_CONVERSATION_BYTES, MAX_SHOWN } from "./limits.ts";
 import { applyChanges } from "./merge.ts";
 import type { Session } from "./sessions.ts";
 
@@ -25,17 +25,21 @@ export function chatConversations(base: ChatBase): ChatConversations {
     store.load(session.reader, conversationId ?? session.conversationId ?? "");
   const maxConversationBytes =
     options.maxConversationBytes ?? DEFAULT_MAX_CONVERSATION_BYTES;
-  /** Whether `conversation` has room for `adding`, as stored JSON. */
-  const roomIn = (
+  /**
+   * Add `adding` to the conversation, and drop its oldest messages when that
+   * takes it past `maxConversationBytes`, as the store would when it saves:
+   * the conversation a caller holds is then the one stored.
+   */
+  const append = (
     conversation: Conversation,
     adding: readonly ChatMessage[],
-  ): boolean =>
-    new TextEncoder().encode(
-      JSON.stringify({
-        ...conversation,
-        messages: [...conversation.messages, ...adding],
-      }),
-    ).length <= maxConversationBytes;
+  ): void => {
+    conversation.messages.push(...adding);
+    conversation.messages = fitConversation(
+      conversation,
+      maxConversationBytes,
+    ).messages;
+  };
   const save: Chat["save"] = async (session, conversation) => {
     conversation.updatedAt = Date.now();
     await store.save(session.reader, conversation);
@@ -49,7 +53,8 @@ export function chatConversations(base: ChatBase): ChatConversations {
    * Changes to one conversation, one at a time: each reads the conversation
    * afresh and stores it before the next reads, so two writes at once (two
    * tabs sending, a message sent as a reply is stored) never lose one. This
-   * holds within one server; across several, the store has to arbitrate.
+   * holds within one server and with `followLocally`. Without it, writes run
+   * as they come, and two at once can lose one: the store's `save` replaces.
    */
   const writing = new Map<string, Promise<unknown>>();
   function serialized<T>(
@@ -162,16 +167,18 @@ export function chatConversations(base: ChatBase): ChatConversations {
           ],
         }
       : { role: "user", content: text };
-    if (!roomIn(conversation, [message])) throw new ConversationFullError();
+    // Kept only when the thread is to show something other than the text.
+    const show = titled?.show?.trim().slice(0, MAX_SHOWN);
+    if (show !== undefined && show !== text) message.show = show;
     abandonToolCalls(conversation.messages);
-    conversation.messages.push(message);
+    append(conversation, [message]);
     await save(session, conversation);
     return conversation;
   };
 
   return {
     load,
-    roomIn,
+    append,
     save,
     redirect,
     serialized,

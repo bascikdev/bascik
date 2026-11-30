@@ -73,9 +73,10 @@ function validateOrigin(entry: string): string {
 }
 
 /**
- * What to tell a model about the fence: pass it to `fencePrompts` under
- * `SANDBOX_LANGUAGE`. It follows "A ```html-app fence is drawn, not shown as
- * code." and names the script origins the frame allows.
+ * What to tell a model about the fence: pass it under `SANDBOX_LANGUAGE` in
+ * `fencePrompts`, of `catalogPrompt` or of `createChat`. It follows "A
+ * ```html-app fence is drawn, not shown as code." and names the script
+ * origins the frame allows.
  */
 export function sandboxPrompt(
   options?: Pick<SandboxFenceOptions, "scripts">,
@@ -122,8 +123,9 @@ export function sandboxDocument(
   // the page's. It sends the token once, with a MessageChannel port, and
   // removes its own element; later messages go only through the port, which
   // page script cannot reach, and a page the frame navigates to never has it.
-  // The chat pings the port every few seconds and removes a frame that does
-  // not answer, and the bridge says "leaving" when its document goes away.
+  // The chat pings the port every second and removes a frame that has not
+  // answered for four seconds, and the bridge says "leaving" when its
+  // document goes away.
   const bridge =
     "(()=>{" +
     `const channel=new MessageChannel(),port=channel.port1,send=port.postMessage.bind(port);` +

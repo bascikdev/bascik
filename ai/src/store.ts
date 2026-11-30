@@ -1,6 +1,7 @@
 /**
- * Where conversations are kept. The chat in `app.ts` asks a store for three
- * things and nothing else, so a consumer can put conversations in any
+ * Where conversations are kept. The chat in `app/` needs three things of a
+ * store (`load`, `save` and `list`) and uses `summaries`, `search` and
+ * `delete` when a store has them, so a consumer can put conversations in any
  * database by implementing them. Two stores are here: one in memory, and one
  * JSON file per conversation.
  */

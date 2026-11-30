@@ -20,12 +20,14 @@ import type {
   ChatLiveTurns,
   ChatUploads,
 } from "./context.ts";
+import { badRequest } from "./errors.ts";
 import {
-  ConversationFullError,
-  badRequest,
-  conversationFull,
-} from "./errors.ts";
-import { field, localPath, messageFrom } from "./forms.ts";
+  crossSite,
+  field,
+  localPath,
+  messageFrom,
+  shownFrom,
+} from "./forms.ts";
 import { MAX_MESSAGE, NO_STORE, SEARCH_LIMIT } from "./limits.ts";
 import type { Chat } from "./types.ts";
 
@@ -50,14 +52,14 @@ export function chatHandlers(
 ): ChatHandlers {
   const { memory, page, store, sessions } = base;
   const { load, save, redirect, changingOpen, addMessage } = base;
-  const { formOf, fileStore, fileLimits, maxBodyBytes, attach } = base;
+  const { formOf, attachmentStore, fileLimits, maxBodyBytes, attach } = base;
   const { stopTurn } = base;
 
   const send: Chat["send"] = async (request) => {
     // A body past the limit is turned away; past it, nothing more is read.
     const form = await formOf(request, "Not a form.");
     if (form instanceof Response) {
-      if (fileStore && form.status === 413) {
+      if (attachmentStore && form.status === 413) {
         const declared = Number(request.headers.get("content-length"));
         return refusedPage(
           refusals.total(
@@ -72,9 +74,15 @@ export function chatHandlers(
     }
     const session = sessions.identify(request);
     const text = messageFrom(form).slice(0, MAX_MESSAGE);
+    // What the thread shows for it, when the form says: a label, or nothing.
+    const show = shownFrom(form);
     if (form.get("voice") === "1") {
-      // The call stores its own turns: this only says what to say.
-      return Response.json({ say: text }, { headers: NO_STORE });
+      // The call stores its own turns: this only says what to say, and what
+      // to show for it.
+      return Response.json(
+        show === undefined ? { say: text } : { say: text, show },
+        { headers: NO_STORE },
+      );
     }
     const attached = await attach(session, form, text);
     if (attached instanceof Response) return attached;
@@ -82,13 +90,10 @@ export function chatHandlers(
       const conversation = (await load(session)) ?? newConversation();
       return redirect(session, conversation.id);
     }
-    let added: Conversation;
-    try {
-      added = await addMessage(session, text, { files: attached });
-    } catch (error) {
-      if (error instanceof ConversationFullError) return conversationFull();
-      throw error;
-    }
+    const added = await addMessage(session, text, {
+      files: attached,
+      ...(show === undefined ? {} : { show }),
+    });
     return redirect(session, added.id);
   };
 
@@ -103,7 +108,9 @@ export function chatHandlers(
     const { reader } = sessions.identify(request);
     // Looked up under the reader's own key: another reader's file is not found.
     const found =
-      fileStore && isSafeKey(id) ? await fileStore.get(reader, id) : null;
+      attachmentStore && isSafeKey(id)
+        ? await attachmentStore.get(reader, id)
+        : null;
     return found
       ? fileResponse(found)
       : new Response("No such file.", { status: 404, headers: NO_STORE });
@@ -150,6 +157,9 @@ export function chatHandlers(
   };
 
   const stop: Chat["stop"] = async (request) => {
+    // Stop reads no form, so it checks where the request came from itself.
+    const refused = crossSite(request);
+    if (refused) return refused;
     // Only the reader's own conversation: its id in a cookie is not enough.
     const conversation = await load(sessions.identify(request));
     const stopped = conversation !== null && (await stopTurn(conversation.id));
