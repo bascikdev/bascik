@@ -144,10 +144,17 @@ export function anthropicModel(options: AnthropicModelOptions = {}): Model {
     maxTokens = 64_000,
   } = options;
 
-  return async function* ({ system, messages, tools = [], signal, readFile }) {
+  return async function* ({
+    system,
+    messages,
+    tools = [],
+    signal,
+    readFile,
+    maxAttachedBytes,
+  }) {
     const conversation = toMessageParams(
       messages,
-      await readAttachments(messages, readFile),
+      await readAttachments(messages, readFile, maxAttachedBytes),
     );
     // A paused turn is continued here; it is one round to the caller.
     for (;;) {

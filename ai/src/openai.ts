@@ -16,6 +16,7 @@ import {
   type ChatMessage,
   type Model,
 } from "./model.ts";
+import { withoutTrailingSlashes } from "./trim.ts";
 
 /**
  * The highest tool-call `index` a server may send. One round with more calls
@@ -183,10 +184,21 @@ export function toWireMessages(
 export function openAiCompatibleModel(options: OpenAiCompatibleOptions): Model {
   const { model, apiKey } = options;
   const send = options.fetch ?? fetch;
-  const endpoint = `${options.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const endpoint = `${withoutTrailingSlashes(options.baseUrl)}/chat/completions`;
 
-  return async function* ({ system, messages, tools = [], signal, readFile }) {
-    const attachments = await readAttachments(messages, readFile);
+  return async function* ({
+    system,
+    messages,
+    tools = [],
+    signal,
+    readFile,
+    maxAttachedBytes,
+  }) {
+    const attachments = await readAttachments(
+      messages,
+      readFile,
+      maxAttachedBytes,
+    );
     const response = await send(endpoint, {
       method: "POST",
       signal,
@@ -300,7 +312,7 @@ export async function listOpenAiCompatibleModels(options: {
   const send = options.fetch ?? fetch;
   try {
     const response = await send(
-      `${options.baseUrl.replace(/\/+$/, "")}/models`,
+      `${withoutTrailingSlashes(options.baseUrl)}/models`,
       {
         signal: AbortSignal.timeout(options.timeoutMs ?? 500),
         headers: options.apiKey

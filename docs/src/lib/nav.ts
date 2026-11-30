@@ -164,6 +164,7 @@ export const NAV: NavSection[] = [
     pages: [
       { href: "/ai", label: "Overview" },
       { href: "/ai/quick-start", label: "Quick Start" },
+      { href: "/ai/chat-parts", label: "Chat Parts" },
       { href: "/ai/how-to", label: "How-To Guides" },
       { href: "/ai/server-kit", label: "Server Kit" },
       { href: "/ai/catalog", label: "Catalog" },
@@ -173,6 +174,7 @@ export const NAV: NavSection[] = [
       { href: "/ai/providers", label: "Providers" },
       { href: "/ai/client-runtime", label: "Client Runtime" },
       { href: "/ai/voice", label: "Voice & Captions" },
+      { href: "/ai/testing-voice", label: "Testing Voice" },
       { href: "/ai/conversation-search", label: "Conversation Search" },
       { href: "/ai/attachments", label: "Attachments" },
       { href: "/ai/scaling", label: "Running on Several Servers" },

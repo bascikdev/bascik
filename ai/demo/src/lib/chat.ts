@@ -13,7 +13,13 @@ import {
   type ToolPart,
   type VoiceProvider,
 } from "@bascik/ai";
-import { createChat, fileMemories, fileStore, type Chat } from "@bascik/ai/app";
+import {
+  createChat,
+  fileMemories,
+  fileStore,
+  type Chat,
+  type ChatProject,
+} from "@bascik/ai/app";
 import { savedMemory } from "@bascik/ai/memory";
 import { diskFiles } from "@bascik/ai/files";
 import { MERMAID_PROMPT, mermaidFence } from "@bascik/ai/mermaid";
@@ -54,9 +60,10 @@ export function appFor(request: Request, named?: string | null): ChatApp {
 /* ---- Voice: a spoken conversation with a speech-to-speech model ---- */
 
 /**
- * The voice provider this server is set up with, or null. With
- * GEMINI_API_KEY set it is Gemini Live. The key stays here: a browser gets a
- * one-use ticket from /api/voice-session and connects to the provider itself.
+ * The voice provider this server is set up with, or null when none is: the
+ * one `named` (from ?provider=), or else the first that is set, Azure Voice
+ * Live before Gemini Live. The key stays here: a browser gets a one-use
+ * ticket from /api/voice-session and connects to the provider itself.
  */
 export async function loadVoice(
   named?: string | null,
@@ -67,6 +74,40 @@ export async function loadVoice(
     providers[0] ??
     null
   );
+}
+
+/** A number of milliseconds from the environment, or nothing. */
+export function pauseFrom(
+  name: string,
+  value: string | undefined,
+): number | undefined {
+  if (value === undefined || value.trim() === "") return undefined;
+  const ms = Number(value);
+  if (!Number.isFinite(ms)) {
+    throw new Error(`${name} must be a number of milliseconds.`);
+  }
+  return ms;
+}
+
+/** A provider's own settings, as JSON in the environment, or nothing. */
+export function settingsFrom(
+  name: string,
+  value: string | undefined,
+): Record<string, unknown> | undefined {
+  if (!value) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed)
+    ) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Said below.
+  }
+  throw new Error(`${name} must be a JSON object.`);
 }
 
 /**
@@ -85,6 +126,11 @@ function voiceProviders(): Promise<VoiceProvider[]> {
         azureVoiceLiveVoice({
           model: env.AZURE_VOICE_LIVE_MODEL,
           voice: env.AZURE_VOICE_LIVE_VOICE,
+          pauseMs: pauseFrom("VOICE_PAUSE_MS", env.VOICE_PAUSE_MS),
+          turnDetection: settingsFrom(
+            "AZURE_VOICE_LIVE_TURN_DETECTION",
+            env.AZURE_VOICE_LIVE_TURN_DETECTION,
+          ),
           // With no key and no token given, a developer's own Azure sign-in.
           ...(env.AZURE_VOICE_LIVE_API_KEY || env.AZURE_VOICE_LIVE_TOKEN
             ? {}
@@ -105,6 +151,11 @@ function voiceProviders(): Promise<VoiceProvider[]> {
       providers.push(
         geminiLiveVoice({
           model: env.GEMINI_LIVE_MODEL,
+          pauseMs: pauseFrom("VOICE_PAUSE_MS", env.VOICE_PAUSE_MS),
+          realtimeInput: settingsFrom(
+            "GEMINI_LIVE_REALTIME_INPUT",
+            env.GEMINI_LIVE_REALTIME_INPUT,
+          ),
           // A test points these at a stand-in for the provider.
           httpBase: env.GEMINI_LIVE_HTTP,
           wsBase: env.GEMINI_LIVE_WS,
@@ -117,7 +168,7 @@ function voiceProviders(): Promise<VoiceProvider[]> {
 
 /* ---- Catalog and model ---- */
 
-/** The components a model may write: everything in src/genui. */
+/** The components a model may write: the package's starter catalog and this demo's own, in src/genui. */
 export const loadCatalog = (): Promise<Catalog> =>
   (catalog ??= readCatalog([
     // The catalog the package brings. A project that ran
@@ -245,6 +296,52 @@ export function chatFor(app: ChatApp): Chat {
     chats.set(app.id, chat);
   }
   return chat;
+}
+
+/**
+ * What the package's data parts read (chat-turns, chat-find,
+ * chat-conversations, chat-models, chat-memories): the chat of the app the
+ * request is for, and that app's choices. One page component then serves
+ * every app.
+ */
+export default function project(request: Request): ChatProject {
+  const app = appFor(request);
+  return {
+    chat: chatFor(app),
+    app: app.id,
+    // The sidebar is on the memory page too, which is not a chat: a search
+    // from there loads the app's own page.
+    ...(new URL(request.url).pathname === "/memory" ? { page: app.path } : {}),
+    welcome: {
+      heading: app.heading,
+      tagline: app.tagline,
+      suggestions: app.suggestions,
+    },
+    // Listed only where the picker is shown: it asks the local model servers.
+    models: async () => {
+      const models = await listModels();
+      return {
+        options: models,
+        chosen: pickModel(models, requestedModel(request)).id,
+        label: "Model for typed chat",
+        notes: [
+          html`<p data-testid="chat-sidebar-voice-note">
+            A voice call uses the speech model this server started with, not
+            this one.
+          </p>`,
+          ...(models.length === 1
+            ? [
+                html`<p data-testid="chat-sidebar-model-note">
+                  No model is set up, so typed replies come from a fixed script.
+                  Set ANTHROPIC_API_KEY, or run Ollama or LM Studio, and
+                  restart.
+                </p>`,
+              ]
+            : []),
+        ],
+      };
+    },
+  };
 }
 
 /** The text system prompt of an app, for the stress script. */

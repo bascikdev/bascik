@@ -16,7 +16,6 @@ export function chatPrompts(base: ChatBase): ChatPrompts {
   const { options, tools, memory, memoryApproval, store, followLocally } = base;
   const { renderOptions } = base;
 
-  /** The tools of one request: the app's, and its reader's memory. */
   /**
    * The tools one request's model gets: the chat's own, and the ones made for
    * this reader. `tools` is read once; this runs at each place a model is
@@ -63,7 +62,7 @@ export function chatPrompts(base: ChatBase): ChatPrompts {
 
   const promptOptions = {
     elements: renderOptions.elements,
-    fences: options.fencePrompts,
+    fencePrompts: options.fencePrompts,
   };
   const basePrompt = async (voice: boolean): Promise<string> => {
     const catalogNow = await catalog();

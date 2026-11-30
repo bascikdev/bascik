@@ -74,12 +74,22 @@ export interface ChatMessage {
   /** An assistant message's parts, in order. Absent on a message that is only text. */
   parts?: MessagePart[];
   /**
+   * On a reader's message: what the thread shows in place of `content`, such
+   * as the label of the button they pressed. The model still reads `content`.
+   * Empty: the thread shows nothing for this message.
+   */
+  show?: string;
+  /**
    * Set on an assistant message whose turn is not over: `reader` while a
    * tool call waits for the reader (an approval, or a client tool's result), `model` once every call is answered and
    * the model has to be asked again.
    */
   awaiting?: "reader" | "model";
 }
+
+/** What the thread shows for a message: its `show` when it has one, or its text. */
+export const shownOf = (message: ChatMessage): string =>
+  message.show ?? message.content;
 
 /** The parts of a message, whether or not it was stored with any. */
 export const partsOf = (message: ChatMessage): MessagePart[] =>
@@ -190,6 +200,12 @@ export interface ModelRequest {
    * app takes no attachments.
    */
   readFile?: (part: FilePart) => Promise<Uint8Array | null>;
+  /**
+   * The most bytes of files this request may carry, counted from the newest
+   * file back (`fileLimits.maxAttachedBytes`). An adapter passes it to
+   * `readAttachments`; absent, that uses `MAX_ATTACHED_BYTES`.
+   */
+  maxAttachedBytes?: number;
 }
 
 /**
@@ -220,6 +236,30 @@ export function invalidToolInput(
     if (!ok) return `"${name}" must be a ${property.type}`;
   }
   return null;
+}
+
+/**
+ * What a model's call comes to before anything runs, for typed and spoken
+ * replies alike: the error its part fails with, or whether the reader has to
+ * allow it first. `tool` is the offered tool of that name, if there is one.
+ */
+export function checkToolCall(
+  tool: Tool | undefined,
+  name: string,
+  input: unknown,
+): { error: string } | { approval: boolean } {
+  const invalid = tool
+    ? invalidToolInput(tool.inputSchema, input)
+    : `there is no tool named ${name}`;
+  if (invalid || !tool) return { error: `Invalid call: ${invalid}.` };
+  // Valid input is always an object.
+  const values = input as Record<string, unknown>;
+  return {
+    approval:
+      typeof tool.approval === "function"
+        ? tool.approval(values)
+        : tool.approval === true,
+  };
 }
 
 /** A model asking for a tool to be run. The id is the provider's, when it has one. */

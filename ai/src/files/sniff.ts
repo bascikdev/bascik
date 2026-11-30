@@ -4,6 +4,7 @@
  */
 import { DEFAULT_FILE_TYPES } from "./limits.ts";
 import { cleanName } from "./names.ts";
+import { trimEndWhile } from "../trim.ts";
 
 const startsWith = (bytes: Uint8Array, signature: number[], at = 0): boolean =>
   bytes.length >= at + signature.length &&
@@ -86,7 +87,10 @@ export const mediaTypeOf = (claimed: string): string =>
  */
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Mn}\p{Me}\u115F\u1160\u3164\uFFA0]/gu;
 const bareName = (name: string): string =>
-  name.replace(INVISIBLE, "").replace(/[\s.]+$/u, "");
+  trimEndWhile(
+    name.replace(INVISIBLE, ""),
+    (character) => character === "." || /\s/u.test(character),
+  );
 
 /**
  * True when the file says it is HTML, SVG or XML, by its type or its name.

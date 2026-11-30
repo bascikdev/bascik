@@ -165,17 +165,25 @@ export function chatLiveTurns(
       if (raw === undefined) return false;
       const record = JSON.parse(raw) as TurnRecord;
       await shared.set(stopKey(conversationId, record.turn), "1", LEASE_MS);
-      for (
-        const until = Date.now() + LEASE_MS;
-        Date.now() < until && (await shared.get(recordKey(conversationId)));
-      ) {
+      // The record goes once the reply is stored, or is replaced by the
+      // next turn's: either way, this one is over.
+      for (const until = Date.now() + LEASE_MS; Date.now() < until;) {
+        const now = await shared.get(recordKey(conversationId));
+        if (now === undefined) return true;
+        if ((JSON.parse(now) as TurnRecord).turn !== record.turn) return true;
         await sleep(50);
       }
     } catch (error) {
       onError(error, "Stop did not reach the shared store");
       return false;
     }
-    return true;
+    onError(
+      new Error(
+        `The reply in ${conversationId} did not stop within ${LEASE_MS} ms.`,
+      ),
+      "Stop did not end the reply",
+    );
+    return false;
   }
 
   return { thread, stopTurn };

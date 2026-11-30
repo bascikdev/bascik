@@ -20,6 +20,7 @@ import {
   type Model,
 } from "./model.ts";
 import { events } from "./openai.ts";
+import { withoutTrailingSlashes } from "./trim.ts";
 
 export interface OpenAiResponsesOptions {
   /** The API root, for example `https://api.openai.com/v1`. */
@@ -116,10 +117,21 @@ export function toResponsesInput(
 export function openAiResponsesModel(options: OpenAiResponsesOptions): Model {
   const { model, apiKey } = options;
   const send = options.fetch ?? fetch;
-  const endpoint = `${options.baseUrl.replace(/\/+$/, "")}/responses`;
+  const endpoint = `${withoutTrailingSlashes(options.baseUrl)}/responses`;
 
-  return async function* ({ system, messages, tools = [], signal, readFile }) {
-    const attachments = await readAttachments(messages, readFile);
+  return async function* ({
+    system,
+    messages,
+    tools = [],
+    signal,
+    readFile,
+    maxAttachedBytes,
+  }) {
+    const attachments = await readAttachments(
+      messages,
+      readFile,
+      maxAttachedBytes,
+    );
     const response = await send(endpoint, {
       method: "POST",
       signal,

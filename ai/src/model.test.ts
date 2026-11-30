@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkToolCall,
   invalidToolInput,
   scriptedModel,
+  type Tool,
   type ToolInputSchema,
 } from "./model.ts";
 
@@ -14,6 +16,44 @@ const schema: ToolInputSchema = {
   },
   required: ["query"],
 };
+
+describe("checkToolCall", () => {
+  const tool = (approval?: Tool["approval"]): Tool => ({
+    name: "search",
+    description: "Search.",
+    inputSchema: schema,
+    run: async () => "",
+    ...(approval === undefined ? {} : { approval }),
+  });
+
+  it("names a tool that is not offered", () => {
+    expect(checkToolCall(undefined, "gone", {})).toEqual({
+      error: "Invalid call: there is no tool named gone.",
+    });
+  });
+
+  it("says what is wrong with the input", () => {
+    expect(checkToolCall(tool(), "search", {})).toEqual({
+      error: 'Invalid call: missing "query".',
+    });
+  });
+
+  it("asks for approval as the tool says, by input when it is a function", () => {
+    expect(checkToolCall(tool(), "search", { query: "a" })).toEqual({
+      approval: false,
+    });
+    expect(checkToolCall(tool(true), "search", { query: "a" })).toEqual({
+      approval: true,
+    });
+    const byLimit = tool((input) => input.limit === 1);
+    expect(checkToolCall(byLimit, "search", { query: "a", limit: 1 })).toEqual({
+      approval: true,
+    });
+    expect(checkToolCall(byLimit, "search", { query: "a", limit: 2 })).toEqual({
+      approval: false,
+    });
+  });
+});
 
 describe("invalidToolInput", () => {
   it("accepts input that matches the schema", () => {
