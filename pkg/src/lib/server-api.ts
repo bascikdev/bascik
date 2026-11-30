@@ -23,6 +23,8 @@ import {
   createWebRequest,
   executeApiRoute,
   declaresBodyOverLimit,
+  apiRouteLimits,
+  resolveMaxBodySize,
   requestOrigin,
 } from "./api-runtime.ts";
 import {
@@ -422,11 +424,18 @@ export class ApiRouteRegistry {
       return rejectForbiddenMethod(res, match, secHeaders);
     }
 
-    const declaredTooLarge = declaresBodyOverLimit(req.method, req.headers);
+    // `http.apiRoutes` may give this route its own limits.
+    const limits = apiRouteLimits(match.route.path);
+    const maxBodySize = limits.maxBodySize ?? resolveMaxBodySize();
+    const declaredTooLarge = declaresBodyOverLimit(
+      req.method,
+      req.headers,
+      maxBodySize,
+    );
     const webReq = createWebRequest(
       declaredTooLarge ? { ...req, rawStream: undefined } : req,
       requestOrigin(req),
-      undefined,
+      maxBodySize,
       linger,
     );
     const abort = new AbortController();
@@ -449,6 +458,7 @@ export class ApiRouteRegistry {
           params: match.params,
           remoteIp: req.remoteIp,
           signal: abort.signal,
+          timeoutMs: limits.apiTimeout,
           onDeclaredBodyTooLarge: declaredTooLarge ? linger : undefined,
           // The handler started reading a body the client has not finished
           // sending: a deadline then is a slow upload (408), not a slow

@@ -93,6 +93,7 @@ describe("defaultConfig", () => {
     expect(defaultConfig.logging.copies).toBe(true);
     expect(defaultConfig.logging.deletes).toBe(true);
     expect(defaultConfig.logging.transpiles).toBe(true);
+    expect(defaultConfig.logging.staticApiRouteWarning).toBe(true);
   });
 
   it("has assets and pipeline options", () => {

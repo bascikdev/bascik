@@ -89,6 +89,7 @@ export default defineConfig({
 | `http.timeouts.drain`          | `number`            | `5000`                        | Milliseconds in-flight requests get to finish on shutdown                                                              |
 | `http.maxBodySize`             | `number`            | `1048576` (1MB)               | Maximum request body size in bytes for API routes; a larger body gets `413`                                            |
 | `http.apiTimeout`              | `number`            | `10000`                       | Maximum run time of an API route handler in milliseconds                                                               |
+| `http.apiRoutes`               | `object`            | `{}`                          | Per-route `maxBodySize` and `apiTimeout`, keyed by route (`"/api/upload"`)                                             |
 | `http.tls`                     | `object`            | `{ enabled: false }`          | TLS / HTTPS and HTTP/2 certificate configuration                                                                       |
 | `security.headers`             | `boolean \| object` | `true`                        | The five security headers on every response; an object changes or removes one                                          |
 | `security.hsts`                | `boolean \| object` | `true`                        | `Strict-Transport-Security: max-age=31536000` over HTTPS                                                               |

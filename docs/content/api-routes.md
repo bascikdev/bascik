@@ -36,6 +36,8 @@ API route files live in `directory.api` (default: `src/api`). The URL path prefi
 
 Every `.ts`, `.mts`, `.js` and `.mjs` file in `directory.api` is a route, except type declarations (`types.d.ts`) and tests beside a route (`contact.test.ts`, `contact.spec.mts`). Keep shared helpers outside the folder, for example in `src/lib/`: a helper inside it, such as `src/api/db.ts`, is served as `/api/db` and answers `405` to every method it does not export. A route file is a module Node.js loads as written, so it imports the helper with a relative path (`import { db } from "../lib/db.ts"` in `src/api/contact.ts`). The `@/` alias is rewritten inside `<script>` blocks only ([Script Imports](/scripts/imports#import-root-aliases)); in a route file it fails with `Cannot find package '@/lib'`.
 
+A request to a path under `/api` that no route matches answers `404 Not Found` for every method, so a `POST` to a mistyped URL fails the same way a `GET` does. A project with no API routes keeps page behavior there: `GET` is a `404` and other methods are a `405` with `Allow: GET, HEAD`.
+
 Static segments take precedence over dynamic segments. For example, `src/api/users/me.ts` is matched before `src/api/users/[id].ts` when navigating to `/api/users/me`.
 
 Dynamic `[param]` values are percent-decoded once from the raw request path. `/api/users/100%2520` supplies the literal string `100%20`, not `100 `. A `[param]` value is always one path segment: an encoded `/` or `\` (`/api/users/a%2Fb`) never splits it into two and never reaches the handler, the request answers `400`, as it does for a catch-all.
@@ -146,7 +148,7 @@ export const GET = async (
 
 Request bodies are exposed as standard WHATWG streams with `duplex: 'half'`. Handlers parse bodies using standard WHATWG methods such as `await request.json()`, `await request.text()`, `await request.formData()`, or `await request.arrayBuffer()`. Bascik does not automatically parse bodies or sniff content types.
 
-- **Streaming Size Enforcement (`http.maxBodySize`):** The maximum request body size defaults to `1048576` bytes (1 MB) and can be customized in `bascik.config.ts`. A value of `0` or less disables the limit.
+- **Streaming Size Enforcement (`http.maxBodySize`):** The maximum request body size defaults to `1048576` bytes (1 MB) and can be customized in `bascik.config.ts`. A value of `0` or less disables the limit. One route can have its own limit through [`http.apiRoutes`](/configuration#http), such as `{ "/api/upload": { maxBodySize: 26214400 } }`.
 - **Stream Counting:** Bytes are counted on the fly as they stream from the client. Bascik never buffers an unbounded payload in memory to measure it.
 - **Payload Rejection:** If the payload exceeds the limit, the handler's body stream errors and Bascik responds with `413 Payload Too Large` and `Connection: close`.
 - **Declared Length:** A `Content-Length` above the limit is answered `413` before the handler runs, even for a handler that never reads its body. The method policy comes first: a method the route does not export still gets `405` with `Allow`, and an automatic `OPTIONS` still gets `204`. A client that sends `Expect: 100-continue` with such a length gets the `413` without a `100 Continue`, so it never uploads the body.
@@ -189,7 +191,7 @@ Put cleanup in the stream's `cancel()`: Bascik cancels the body when the client 
 
 ## Timeouts and Cooperative Cancellation
 
-API route execution is protected by `http.apiTimeout` (defaults to `10000` ms):
+API route execution is protected by `http.apiTimeout` (defaults to `10000` ms). One route can have its own timeout, or none with `0`, through [`http.apiRoutes`](/configuration#http):
 
 - **AbortSignal:** Handlers receive a cooperative `AbortSignal` in the third argument options object `{ signal }` to cancel downstream network calls or database operations.
 - **Hard Timeout:** If a handler does not resolve before `http.apiTimeout` elapses, Bascik responds with `504 Gateway Timeout` and logs the timeout on the server. Once the deadline passes the response is a `504` even if the handler returns a `Response` afterwards, including from inside its own `abort` listener. A client that disconnects first stays a `499`.
@@ -247,9 +249,12 @@ Static builds (`bascik --build`) cannot serve dynamic API endpoints. If route fi
 
 ```text
 warning: 3 API routes found in src/api/ but static builds cannot serve them.
-  Deploy with `bascik --server`, or port them to your host's function runtime.
+  Deploy with `bascik --server`, build a serverless bundle with `bascik --build --target <name>`, or port them to your host's function runtime.
+  Set `logging.staticApiRouteWarning: false` if this project only runs with `bascik --server`.
   Routes: /api/health, /api/contact, /api/users/[id]
 ```
+
+The warning is printed at the `warn` level, so `bascik --build --quiet` still shows it and `--log-level error` hides it. A project that only ever runs with `bascik --server`, and runs `bascik --build` just to check that it builds, can turn it off with `logging: { staticApiRouteWarning: false }` (see [`logging`](/configuration#logging)).
 
 To serve API routes, run Bascik in production server mode using `bascik --server`, during development using `bascik`, or build for a serverless target that packages the routes into a managed function (see [Deployment](/deployment#serverless-hosting)).
 
