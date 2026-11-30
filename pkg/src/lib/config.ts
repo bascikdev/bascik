@@ -245,6 +245,7 @@ export const defaultConfig: Omit<
     copies: true,
     deletes: true,
     transpiles: true,
+    staticApiRouteWarning: true,
   },
   base: "/",
   // Every protection that changes the author's output is on by default and

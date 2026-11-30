@@ -195,6 +195,7 @@ const KNOWN_KEYS: Record<string, unknown> = {
     copies: null,
     deletes: null,
     transpiles: null,
+    staticApiRouteWarning: null,
   },
   base: null,
   contentSecurityPolicy: {
@@ -1143,7 +1144,10 @@ const BOOLEAN_LEAVES: readonly (readonly [string, readonly string[]])[] = [
     ["sitemap", "robots", "sitemapLastmod", "cspHashes", "manifest"],
   ],
   ["scoping", ["scriptBlocks", "inheritAttributes", "deduplicateCss"]],
-  ["logging", ["requests", "copies", "deletes", "transpiles"]],
+  [
+    "logging",
+    ["requests", "copies", "deletes", "transpiles", "staticApiRouteWarning"],
+  ],
 ];
 
 const validateBooleans = (

@@ -421,6 +421,7 @@ describe("value types of boolean, cache and exec settings", () => {
     ["logging", "copies"],
     ["logging", "deletes"],
     ["logging", "transpiles"],
+    ["logging", "staticApiRouteWarning"],
   ])("rejects a non-boolean %s.%s", (section, key) => {
     for (const value of ["false", 0, null, {}]) {
       const errors = shape({ [section]: { [key]: value } });

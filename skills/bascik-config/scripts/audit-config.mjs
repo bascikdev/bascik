@@ -82,6 +82,7 @@ export const KNOWN_DEFAULTS = {
   "logging.copies": true,
   "logging.deletes": true,
   "logging.transpiles": true,
+  "logging.staticApiRouteWarning": true,
   base: "/",
   "security.blockScriptUrls": true,
   "security.blockCodeBindings": true,
