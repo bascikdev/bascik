@@ -608,6 +608,15 @@ export const createCloudflareWorker = (
     // ── Dynamic pages ─────────────────────────────────────────────────────
     const page = findPage(graph, baseRelative);
     if (!page) {
+      // An unknown path under /api is a missing API route: 404 for every
+      // method, as the Node server answers, not the asset layer's answer.
+      if (
+        request.method !== "GET" &&
+        request.method !== "HEAD" &&
+        graph.apiRoutes.length > 0 &&
+        (baseRelative === "/api" || baseRelative.startsWith("/api/"))
+      )
+        return errorResponse(404, "Not Found", { https, security });
       if (
         graph.staticNotFoundPage &&
         pageLookupCandidates(baseRelative).includes("/404")

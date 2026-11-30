@@ -52,7 +52,7 @@ After scaffolding, `create-bascik` asks:
 Install the Bascik agent skills for coding assistants (Claude Code, Copilot, Cursor, Codex...)? (Y/n)
 ```
 
-Yes, the default and what `-y` answers, runs the [skills CLI](https://skills.sh) to install every [Bascik skill](https://bascik.dev/agent-skills) except the opt-in `bascik-refactor`, at the release tag matching the Bascik version scaffolded. `--no-skills` skips it. When you skip it, or the install fails, for example offline, the project is still created and the command to run later is printed, pinned to the same release tag.
+Yes, the default and what `-y` answers, runs the [skills CLI](https://skills.sh) to install every [Bascik skill](https://bascik.dev/agent-skills) except the opt-in `bascik-refactor`, at the release tag of the newest `@bascik/bascik`, the version `npm install` gives the project, which it asks the npm registry for when it creates the project. When the registry cannot be reached, or the tag is not found, it installs them from the default branch. `--no-skills` skips it. When you skip it, or the install fails, for example offline, the project is still created and the command to run later is printed, pinned to the same release tag.
 
 | Flag           | Effect                                             |
 | :------------- | :------------------------------------------------- |

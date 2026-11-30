@@ -204,6 +204,11 @@ jobs:
       - name: Check formatting
         run: yarn check:format
 
+      # A package whose version is released (its tag is on origin) needs a new
+      # version once anything it ships changes (.github/scripts/version-bumps.mjs).
+      - name: Check package versions
+        run: yarn check:versions
+
       - name: Install codespell
         run: pipx install codespell
 

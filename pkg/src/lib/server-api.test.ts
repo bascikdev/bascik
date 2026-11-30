@@ -78,6 +78,61 @@ describe("server-api integration", () => {
     expect(allowHeader).toBe("GET, HEAD");
   });
 
+  it("answers 404, not 405, for any method on an unknown /api path when API routes exist", async () => {
+    mem.setBootingDone();
+    vi.spyOn(mem, "getPage").mockReturnValue(undefined);
+    vi.spyOn(mem, "getPageExact").mockReturnValue(undefined);
+    (apiRouteRegistry as any).routes = [
+      {
+        path: "/api/contact",
+        filePath: "/app/src/api/contact.ts",
+        paramNames: [],
+        isDynamic: false,
+      },
+    ];
+    const handleRequest = createRequestHandler();
+    const send = async (method: string, path: string) => {
+      let status = 0;
+      let headers: Record<string, unknown> = {};
+      let body = "";
+      await handleRequest(
+        { method, path, headers: {}, remoteIp: "127.0.0.1" },
+        {
+          headersSent: false,
+          destroyed: false,
+          writable: {} as any,
+          respond: (s, h) => {
+            status = s;
+            headers = h;
+          },
+          write: () => true,
+          end: (chunk) => {
+            if (chunk) body += chunk.toString();
+          },
+          close: () => {},
+          on: () => {},
+          off: () => {},
+        },
+      );
+      return { status, headers, body };
+    };
+
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      for (const path of ["/api/unknown", "/api", "/api/contact/extra?x=1"]) {
+        const out = await send(method, path);
+        expect(out.status, `${method} ${path}`).toBe(404);
+        expect(out.headers.allow, `${method} ${path}`).toBeUndefined();
+        expect(out.body).toBe("Not Found");
+        expect(out.headers["x-content-type-options"]).toBe("nosniff");
+      }
+    }
+    // A path that only starts with "api" is a page path: still 405 + Allow.
+    const page = await send("POST", "/apis");
+    expect(page.status).toBe(405);
+    expect(page.headers.allow).toBe("GET, HEAD");
+    (apiRouteRegistry as any).routes = [];
+  });
+
   it("dispatches POST /api/contact before the GET/HEAD method guard", async () => {
     const dummyModule = {
       POST: async (req: Request) => {

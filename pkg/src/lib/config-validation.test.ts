@@ -421,6 +421,7 @@ describe("value types of boolean, cache and exec settings", () => {
     ["logging", "copies"],
     ["logging", "deletes"],
     ["logging", "transpiles"],
+    ["logging", "staticApiRouteWarning"],
   ])("rejects a non-boolean %s.%s", (section, key) => {
     for (const value of ["false", 0, null, {}]) {
       const errors = shape({ [section]: { [key]: value } });
@@ -822,6 +823,42 @@ describe("error action enums", () => {
     ]);
     expect(keys({ "/api/a": { timeout: 100 } })).toEqual([
       'http.apiRoutes["/api/a"].timeout',
+    ]);
+  });
+
+  it("accepts exit, log, or a function for onUnhandledRejection and rejects anything else", () => {
+    for (const value of ["exit", "log", () => {}, async () => {}]) {
+      expect(
+        validateConfigShape({ onUnhandledRejection: value as any }),
+      ).toEqual([]);
+    }
+    for (const value of ["warn", "ignore", true, 0, null, {}]) {
+      const errors = validateConfigShape({
+        onUnhandledRejection: value as any,
+      });
+      expect(errors, String(value)).toHaveLength(1);
+      expect(errors[0].key).toBe("onUnhandledRejection");
+      expect(errors[0].message).toBe('expected "exit", "log", or a function');
+    }
+  });
+
+  it("accepts an array of folders or globs for components.runtime", () => {
+    expect(
+      validateConfigShape({
+        components: { runtime: ["src/components/catalog", "src/x/**"] },
+      }),
+    ).toEqual([]);
+    const notArray = validateConfigShape({
+      components: { runtime: "src/components/catalog" as any },
+    });
+    expect(notArray).toHaveLength(1);
+    expect(notArray[0].key).toBe("components.runtime");
+    const badEntry = validateConfigShape({
+      components: { runtime: ["ok", 3 as any, ""] },
+    });
+    expect(badEntry.map((e) => e.key)).toEqual([
+      "components.runtime[1]",
+      "components.runtime[2]",
     ]);
   });
 

@@ -36,6 +36,8 @@ API route files live in `directory.api` (default: `src/api`). The URL path prefi
 
 Every `.ts`, `.mts`, `.js` and `.mjs` file in `directory.api` is a route, except type declarations (`types.d.ts`) and tests beside a route (`contact.test.ts`, `contact.spec.mts`). Keep shared helpers outside the folder, for example in `src/lib/`: a helper inside it, such as `src/api/db.ts`, is served as `/api/db` and answers `405` to every method it does not export. A route file is a module Node.js loads as written, so it imports the helper with a relative path (`import { db } from "../lib/db.ts"` in `src/api/contact.ts`). The `@/` alias is rewritten inside `<script>` blocks only ([Script Imports](/scripts/imports#import-root-aliases)); in a route file it fails with `Cannot find package '@/lib'`.
 
+A request to a path under `/api` that no route matches answers `404 Not Found` for every method, so a `POST` to a mistyped URL fails the same way a `GET` does. A project with no API routes keeps page behavior there: `GET` is a `404` and other methods are a `405` with `Allow: GET, HEAD`.
+
 Static segments take precedence over dynamic segments. For example, `src/api/users/me.ts` is matched before `src/api/users/[id].ts` when navigating to `/api/users/me`.
 
 Dynamic `[param]` values are percent-decoded once from the raw request path. `/api/users/100%2520` supplies the literal string `100%20`, not `100 `. A `[param]` value is always one path segment: an encoded `/` or `\` (`/api/users/a%2Fb`) never splits it into two and never reaches the handler, the request answers `400`, as it does for a catch-all.
@@ -214,9 +216,12 @@ Static builds (`bascik --build`) cannot serve dynamic API endpoints. If route fi
 
 ```text
 warning: 3 API routes found in src/api/ but static builds cannot serve them.
-  Deploy with `bascik --server`, or port them to your host's function runtime.
+  Deploy with `bascik --server`, build a serverless bundle with `bascik --build --target <name>`, or port them to your host's function runtime.
+  Set `logging.staticApiRouteWarning: false` if this project only runs with `bascik --server`.
   Routes: /api/health, /api/contact, /api/users/[id]
 ```
+
+The warning is printed at the `warn` level, so `bascik --build --quiet` still shows it and `--log-level error` hides it. A project that only ever runs with `bascik --server`, and runs `bascik --build` just to check that it builds, can turn it off with `logging: { staticApiRouteWarning: false }` (see [`logging`](/configuration#logging)).
 
 To serve API routes, run Bascik in production server mode using `bascik --server`, during development using `bascik`, or build for a serverless target that packages the routes into a managed function (see [Deployment](/deployment#serverless-hosting)).
 
