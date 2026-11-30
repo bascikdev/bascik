@@ -9,6 +9,7 @@ const manifest = JSON.parse(
 ) as {
   files: string[];
   devDependencies: Record<string, string>;
+  peerDependencies: Record<string, string>;
   bascik: { components: string };
   exports: Record<string, string>;
   publishConfig: {
@@ -77,6 +78,19 @@ describe("the package", () => {
     // The lab notebook stays in the repository; npm gets the README.
     expect(manifest.files).toContain("README.md");
     expect(manifest.files).not.toContain("NOTES.md");
+  });
+
+  it("requires @bascik/bascik 1.2.0, the release with the security fixes", async () => {
+    expect(manifest.peerDependencies["@bascik/bascik"]).toBe("^1.2.0");
+    const starter = JSON.parse(
+      await readFile(join(root, "examples", "starter", "package.json"), "utf8"),
+    ) as { dependencies: Record<string, string> };
+    expect(starter.dependencies["@bascik/bascik"]).toBe(
+      manifest.peerDependencies["@bascik/bascik"],
+    );
+    expect(await readFile(join(root, "README.md"), "utf8")).toContain(
+      "`@bascik/bascik` 1.2.0 or newer",
+    );
   });
 
   it("publishes built JavaScript for every entry it has in source", () => {
