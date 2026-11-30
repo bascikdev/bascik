@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   coreFloor,
+  floorSource,
   isInside,
   linkedEntries,
 } from "../../../.github/scripts/adapter-core-floor.mjs";
@@ -40,6 +41,35 @@ describe("adapter-core-floor", () => {
       );
       expect(coreFloor(packageJson).floor, adapter).toMatch(/^1\.\d+\.\d+/);
     }
+  });
+
+  it("installs a published floor from npm, and an unpublished one from the workspace core only when it is the workspace version", () => {
+    const published = ["1.0.0", "1.1.0"];
+    expect(floorSource("1.0.0", { published, workspaceVersion: "1.2.0" })).toBe(
+      "npm",
+    );
+    // A release branch that raises the floor to the version it is about to publish.
+    expect(floorSource("1.2.0", { published, workspaceVersion: "1.2.0" })).toBe(
+      "workspace",
+    );
+    // Once that version is on npm, the published one is tested again.
+    expect(
+      floorSource("1.2.0", {
+        published: [...published, "1.2.0"],
+        workspaceVersion: "1.2.0",
+      }),
+    ).toBe("npm");
+  });
+
+  it("misuse: refuses a floor that is neither on npm nor the workspace version", () => {
+    expect(() =>
+      floorSource("1.3.0", {
+        published: ["1.0.0"],
+        workspaceVersion: "1.2.0",
+      }),
+    ).toThrow(
+      /1\.3\.0 is not on npm and is not the workspace version \(1\.2\.0\)/,
+    );
   });
 
   it("links every workspace dependency except the @bascik scope and tool caches", () => {

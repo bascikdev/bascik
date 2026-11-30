@@ -163,7 +163,7 @@ describe("npm create bascik and the agent skills", { timeout: 60_000 }, () => {
       asked.push(request.url ?? "");
       response.setHeader("content-type", "application/json");
       response.end(
-        JSON.stringify({ name: "@bascik/bascik", version: "1.1.1" }),
+        JSON.stringify({ name: "@bascik/bascik", version: "1.2.0" }),
       );
     });
     await new Promise<void>((done) => registry.listen(0, "127.0.0.1", done));
@@ -194,9 +194,9 @@ describe("npm create bascik and the agent skills", { timeout: 60_000 }, () => {
       expect(status, output).toBe(0);
       expect(asked).toEqual(["/@bascik/bascik/latest"]);
       expect(output).toContain(
-        `To install the Bascik agent skills later, run this in my-site:\n${skillsLaterLines("v1.1.1").join("\n")}\n`,
+        `To install the Bascik agent skills later, run this in my-site:\n${skillsLaterLines("v1.2.0").join("\n")}\n`,
       );
-      expect(output).toContain("bascikdev/bascik#v1.1.1 ");
+      expect(output).toContain("bascikdev/bascik#v1.2.0 ");
     } finally {
       await new Promise((done) => registry.close(done));
     }
