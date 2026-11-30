@@ -93,6 +93,8 @@ import {
   type OutputScope,
 } from "./output-scope.ts";
 import { removeOutputDirectives } from "./output-directives.ts";
+import { scriptOpenerPrefixStart } from "./element-content-scan.ts";
+import { SEAM_SEPARATOR } from "./html-scanner.ts";
 import { readVersion } from "./version.ts";
 import {
   ATTR,
@@ -1346,8 +1348,21 @@ export const executeBuildScripts = async (
     for (const name of removed) removedDirectives.add(name);
     removedPlaceholders += placeholders;
     escapedOpenTags += escaped;
+    // Removal guards the end of each output, not its start: a page that
+    // wrote `<`, `<scr` or `<script` right before the build script would
+    // have printed `script data-bascik-server>…` (or `ipt …`, ` …`) finish
+    // that tail into a directive. An empty comment keeps them apart, also
+    // when the output is empty and the text after it is the next output.
+    const lead =
+      BascikConfig.security?.stripDirectiveScripts !== false &&
+      scriptOpenerPrefixStart(result, Math.max(0, index - 7), index) !== -1
+        ? SEAM_SEPARATOR
+        : "";
     result =
-      result.slice(0, index) + emitted + result.slice(index + fullTag.length);
+      result.slice(0, index) +
+      lead +
+      emitted +
+      result.slice(index + fullTag.length);
   }
   const where = filePath ? ` in "${getRelativePath(filePath, "pages")}"` : "";
   if (removedDirectives.size > 0 || removedPlaceholders > 0) {

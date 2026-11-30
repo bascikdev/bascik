@@ -116,6 +116,7 @@ vi.mock("./package-identity.ts", async (importOriginal) => {
 import { execFile } from "node:child_process";
 import { writeFile, unlink, readFile } from "node:fs/promises";
 import { BascikConfig } from "./config.ts";
+import { directiveScriptParts } from "./output-directives.ts";
 import { computePackageIdentity } from "./package-identity.ts";
 
 const mockPackageIdentity = computePackageIdentity as unknown as ReturnType<
@@ -518,6 +519,44 @@ describe("executeBuildScripts", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it.each([
+    ["<", "script data-bascik-server>"],
+    ["<s", "cript data-bascik-server>"],
+    ["<scr", "ipt data-bascik-server>"],
+    ["<SCRIPT", " data-bascik-server>"],
+  ])(
+    "keeps printed output from finishing a %s the page wrote right before the build script",
+    async (authored, printed) => {
+      clearBuildScriptCaches();
+      resolveWith(`${printed}export default () => "x"</script>`);
+      const result = await executeBuildScripts(
+        `<p>1 ${authored}<script data-bascik-build>export default () => cms()</script></p>`,
+        "src/pages/prefix.html",
+      );
+      expect(result).toBe(
+        `<p>1 ${authored}<!---->${printed}export default () => "x"</script></p>`,
+      );
+      expect(directiveScriptParts(result)).toEqual([]);
+    },
+  );
+
+  it("keeps an empty output from joining a < before it to the next output", async () => {
+    clearBuildScriptCaches();
+    resolveSequence([
+      { result: "" },
+      { result: "script data-bascik-build>steal()</script>" },
+    ]);
+    const result = await executeBuildScripts(
+      "<main><<script data-bascik-build>export default () => a()</script>" +
+        "<script data-bascik-build>export default () => b()</script></main>",
+      "src/pages/empty-prefix.html",
+    );
+    expect(result).toBe(
+      "<main><<!---->script data-bascik-build>steal()</script></main>",
+    );
+    expect(directiveScriptParts(result)).toEqual([]);
   });
 
   it("security.stripDirectiveScripts: false keeps printed directive scripts, without a warning", async () => {

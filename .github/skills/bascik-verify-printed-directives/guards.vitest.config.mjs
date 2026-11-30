@@ -279,6 +279,22 @@ export const MUTANTS = {
     find: "tasks.sort((a, b) => b.index - a.index);",
     replace: "tasks.sort((a, b) => a.index - b.index);",
   },
+  "no-splice-lead": {
+    file: "build-scripts.ts",
+    find: "scriptOpenerPrefixStart(result, Math.max(0, index - 7), index) !== -1",
+    replace: "false",
+  },
+  "splice-lead-only-bare-lt": {
+    file: "build-scripts.ts",
+    find: "scriptOpenerPrefixStart(result, Math.max(0, index - 7), index) !== -1",
+    replace: "result.charCodeAt(index - 1) === 0x3c",
+  },
+  "splice-lead-only-nonempty": {
+    file: "build-scripts.ts",
+    find: "BascikConfig.security?.stripDirectiveScripts !== false &&\n      scriptOpenerPrefixStart(",
+    replace:
+      'emitted !== "" &&\n      BascikConfig.security?.stripDirectiveScripts !== false &&\n      scriptOpenerPrefixStart(',
+  },
   "no-lead-seam": {
     file: "component-expansion-core.ts",
     find: "start > 0 && page.charCodeAt(start - 1) === 0x3c /* < */",

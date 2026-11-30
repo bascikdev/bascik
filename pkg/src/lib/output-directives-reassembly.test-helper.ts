@@ -986,7 +986,8 @@ export const outputPairArb: fc.Arbitrary<[string, string]> = fc.oneof(
 
 /**
  * What a page author writes between two neighboring build scripts: nothing,
- * whitespace, or markup holding quotes and `>`.
+ * whitespace, markup holding quotes and `>`, or text ending in `<` or `<` and
+ * the start of `script`, which the next output must not finish into a tag.
  */
 export const authoredSeparatorArb = fc.constantFrom(
   "",
@@ -997,7 +998,19 @@ export const authoredSeparatorArb = fc.constantFrom(
   '<hr class="a > b">',
   "<p title='it>s'>x</p>",
   '<span data-q="it\'s">',
+  "1 <",
+  "<s",
+  "a <scr",
+  "<SCRIPT",
 );
+
+/**
+ * What the splice writes between an authored `separator` and the next
+ * output: an empty comment when `separator` ends in `<` or `<` and the start
+ * of `script` in any case, so the output cannot finish it into a tag.
+ */
+export const spliceLead = (separator: string): string =>
+  /<(?:s(?:c(?:r(?:i(?:pt?)?)?)?)?)?$/i.test(separator) ? "<!---->" : "";
 
 /** The body of the authored server script P3 pages can hold, which the sidecar must stage as written. */
 export const AUTHORED_SERVER_SOURCE =

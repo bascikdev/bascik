@@ -23,7 +23,7 @@
  *   arguments are copied from that private line, and a test below fails when
  *   the line changes;
  * - the build executor, `BUILD_SCRIPT_RE`, `BUILD_ONCE_SCRIPT_RE` and
- *   `BUILD_ONCE_OPEN_TAG_RE` (build-scripts.ts:116-131), reached through
+ *   `BUILD_ONCE_OPEN_TAG_RE` (build-scripts.ts:118-133), reached through
  *   `executeBuildScripts` with only the child-process runner
  *   (`runDirectiveHandler`), fs and config mocked: a call to the runner is a
  *   script that would have run. Called directly on an output, it stands for
@@ -83,11 +83,11 @@
  *
  * How printed output reaches those passes: `executeBuildScripts` cleans each
  * output on its own and splices it in at its tag's index, right to left
- * (build-scripts.ts:1318-1373), each after its component's output scope
+ * (build-scripts.ts:1320-1388), each after its component's output scope
  * when it has one. Two neighboring build scripts' outputs end up
  * side by side, joined by whatever the author wrote between the tags. The
  * first call (page-transpile.ts:267) runs build-once scripts first
- * (build-scripts.ts:793-799), so their cleaned outputs are in the HTML that
+ * (build-scripts.ts:795-801), so their cleaned outputs are in the HTML that
  * the same call's `BUILD_SCRIPT_RE` reads. Component expansion
  * (`recursivelyTranspile`, page-transpile.ts:331) then rewrites the body
  * before the gate first reads it, and again after every body pass (:354).
@@ -124,7 +124,9 @@
  * - P2: two printed outputs that are each clean, joined as the splice joins
  *   neighbors, are still clean.
  * - P2.splice: `executeBuildScripts` joins two neighbors' outputs exactly as
- *   `clean(a) + separator + clean(b)`, so P2's join is the code's.
+ *   `clean(a) + separator + clean(b)`, with an empty comment after a
+ *   separator the author ended in `<` or `<` and the start of `script`
+ *   (`spliceLead`), so P2's join is the code's.
  * - P3: through the real `executeBuildScripts` (some scripts carrying an
  *   output scope), component expansion, the body-pass loop, base paths
  *   (`/` or `/docs/`), the minifiers, the sidecar and the planner, no
@@ -209,6 +211,13 @@
  *   for a printed `<script src>` whose module bundles, and the unguarded
  *   passes staging the printed code. Two replays run the real
  *   `transpilePage`, so it must keep the guarded results (F11 and F9).
+ * - F12, authored text before the splice (found by Copilot review): removal
+ *   guards the end of each output, not its start, so a page that wrote `<`,
+ *   `<scr` or `<SCRIPT` right before a build script let printed
+ *   `script data-bascik-server>…` (or `ipt …`, ` …`) finish it into a
+ *   directive, also through an empty output before it. The splice now writes
+ *   `SEAM_SEPARATOR` after such authored text (build-scripts.ts); P2, P2.splice
+ *   and P3 draw such separators (`authoredSeparatorArb`, `spliceLead`).
  *
  * Marking a new finding: give the property `knownFinding` (the finding
  * classes a counterexample may show) and `classify` (how to tell them
@@ -418,6 +427,7 @@ import {
   pageSeparatorArb,
   placeholderArb,
   placeholderOutputArb,
+  spliceLead,
   pureRecognitions,
   quoteShiftOutputArb,
   readAtRequestTime,
@@ -899,7 +909,7 @@ describe("P2: the splice never joins clean outputs into a directive", () => {
             (await recognitions(left)).length === 0 &&
               (await recognitions(right)).length === 0,
           );
-          const joined = left + separator + right;
+          const joined = left + separator + spliceLead(separator) + right;
           const found = await recognitions(joined);
           return found.length === 0
             ? []
@@ -938,13 +948,17 @@ describe("P2: the splice never joins clean outputs into a directive", () => {
   };
 
   it(
-    "P2.splice: executeBuildScripts joins neighbors as clean(a) + separator + clean(b)",
+    "P2.splice: executeBuildScripts joins neighbors as clean(a) + separator + clean(b), with a comment after a separator ending in a <script prefix",
     () =>
       checkProperty({
         name: "P2.splice",
         arbitrary: pairArb,
         violation: (pair) =>
-          spliceModel(pair, (left, right) => left + pair.separator + right),
+          spliceModel(
+            pair,
+            (left, right) =>
+              left + pair.separator + spliceLead(pair.separator) + right,
+          ),
         bounds: P2_BOUNDS,
       }),
     P2_BOUNDS.timeoutMs,
@@ -1602,6 +1616,41 @@ describe("the fixed findings, replayed on fixed inputs", () => {
       "F10",
       "a component's output scope never turns a printed script tag after a quote into a server script",
       scopedBuild(`<script"x" data-bascik-server>${SERVER_PAYLOAD}</script>`),
+    ],
+    [
+      "F12",
+      "printed output never finishes an authored < before its build script into a server script",
+      {
+        ...build(
+          "<p>a</p>",
+          `script data-bascik-server>${SERVER_PAYLOAD}</script>`,
+        ),
+        separators: ["1 <"],
+      } as PageInput,
+    ],
+    [
+      "F12",
+      "printed output never finishes an authored <scr before its build script into a build script",
+      {
+        ...build("", `ipt data-bascik-build>${BUILD_PAYLOAD}</script>`),
+        separators: ["a <scr"],
+      } as PageInput,
+    ],
+    [
+      "F12",
+      "printed output never finishes an authored <SCRIPT before its build script into a server script",
+      {
+        ...build("", ` data-bascik-server>${SERVER_PAYLOAD}</script>`),
+        separators: ["<SCRIPT"],
+      } as PageInput,
+    ],
+    [
+      "F12",
+      "an empty output never joins an authored < before it to the next output",
+      {
+        ...build("", "", `script data-bascik-build>${BUILD_PAYLOAD}</script>`),
+        separators: ["<", ""],
+      } as PageInput,
     ],
   ] as const)("%s: %s", async (_finding, _label, input) => {
     expect(await pageViolation(input)).toEqual([]);
