@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Model, ModelEvent, Tool, ToolPart } from "./model.ts";
 import {
   listOpenAiCompatibleModels,
+  MAX_TOOL_CALL_INDEX,
   openAiCompatibleModel,
   toWireMessages,
 } from "./openai.ts";
@@ -269,6 +270,33 @@ describe("openAiCompatibleModel", () => {
       await expect(roundOf(model)).rejects.toThrow(/tool call index/);
     },
   );
+
+  it.each([
+    ["empty", ""],
+    ["a number", 1],
+    ["an object", { id: "a" }],
+  ])(
+    "refuses a tool call piece with no index whose id is %s",
+    async (_name, id) => {
+      const model = streaming([
+        { id, function: { name: "find_book", arguments: '{"title":"A"}' } },
+      ]);
+      await expect(roundOf(model)).rejects.toThrow(/tool call index/);
+    },
+  );
+
+  it("numbers tool calls without an index up to the index bound, and refuses one more", async () => {
+    const pieces = (count: number) =>
+      Array.from({ length: count }, (_, n) => ({
+        id: `c${n}`,
+        function: { name: "find_book" },
+      }));
+    const most = await roundOf(streaming(pieces(MAX_TOOL_CALL_INDEX + 1)));
+    expect(most).toHaveLength(MAX_TOOL_CALL_INDEX + 1);
+    await expect(
+      roundOf(streaming(pieces(MAX_TOOL_CALL_INDEX + 2))),
+    ).rejects.toThrow(/tool call index/);
+  });
 
   it("keys tool call pieces sent without an index by their id", async () => {
     const events = await roundOf(
