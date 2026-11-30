@@ -15,6 +15,7 @@ import {
   toolResult,
   type ChatMessage,
   type Model,
+  type ModelEvent,
 } from "./model.ts";
 import { withoutTrailingSlashes } from "./trim.ts";
 
@@ -59,7 +60,17 @@ export interface OpenAiCompatibleOptions {
    * as `{ reasoning_effort: "low" }`.
    */
   body?: Record<string, unknown>;
+  /**
+   * How long to wait, in milliseconds, for the server to send anything (the
+   * response headers, then each piece of the stream) before giving up with
+   * an error. Default 120000; 0 waits forever. A local server can take a
+   * while to read a long prompt before its first word, so keep it generous.
+   */
+  idleTimeoutMs?: number;
 }
+
+/** How long `openAiCompatibleModel` waits for the server by default. */
+export const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
 
 interface ToolCall {
   id: string;
@@ -87,14 +98,19 @@ type WireMessage =
     }
   | { role: "tool"; tool_call_id: string; content: string };
 
-/** The `data:` payloads of a server-sent event stream, one at a time. */
+/**
+ * The `data:` payloads of a server-sent event stream, one at a time.
+ * `onChunk` is called for every chunk read, a keep-alive comment included.
+ */
 export async function* events(
   body: ReadableStream<Uint8Array>,
+  onChunk?: () => void,
 ): AsyncGenerator<string> {
   const decoder = new TextDecoder();
   let pending = "";
   // Cast: the DOM and Node stream types disagree on async iteration.
   for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
+    onChunk?.();
     pending += decoder.decode(chunk, { stream: true });
     let end: number;
     while ((end = pending.indexOf("\n")) !== -1) {
@@ -105,6 +121,28 @@ export async function* events(
   }
   const last = pending.trim();
   if (last.startsWith("data:")) yield last.slice(5).trim();
+}
+
+/**
+ * What an `{"error": ...}` event in the stream says, or null when the event
+ * is not one. OpenAI sends `{"error": {"message": ...}}`; some servers send
+ * a bare string.
+ */
+export function streamError(event: unknown): string | null {
+  if (typeof event !== "object" || event === null || !("error" in event)) {
+    return null;
+  }
+  const error = (event as { error: unknown }).error;
+  if (error === null || error === undefined || error === false) return null;
+  const message =
+    typeof error === "string"
+      ? error
+      : typeof error === "object" &&
+          "message" in error &&
+          typeof error.message === "string"
+        ? error.message
+        : JSON.stringify(error);
+  return (message || "no details").slice(0, 300);
 }
 
 /**
@@ -184,6 +222,7 @@ export function toWireMessages(
 export function openAiCompatibleModel(options: OpenAiCompatibleOptions): Model {
   const { model, apiKey } = options;
   const send = options.fetch ?? fetch;
+  const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   const endpoint = `${withoutTrailingSlashes(options.baseUrl)}/chat/completions`;
 
   return async function* ({
@@ -199,107 +238,178 @@ export function openAiCompatibleModel(options: OpenAiCompatibleOptions): Model {
       readFile,
       maxAttachedBytes,
     );
-    const response = await send(endpoint, {
-      method: "POST",
-      signal,
-      headers: {
-        "content-type": "application/json",
-        ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
-      },
-      body: JSON.stringify({
-        ...options.body,
-        model,
-        stream: true,
-        messages: toWireMessages(system, messages, attachments),
-        ...(tools.length > 0
-          ? {
-              tools: tools.map((tool) => ({
-                type: "function",
-                function: {
-                  name: tool.name,
-                  description: tool.description,
-                  parameters: tool.inputSchema,
-                },
-              })),
-            }
-          : {}),
-      }),
-    });
-    if (!response.ok || !response.body) {
-      const detail = (await response.text().catch(() => "")).slice(0, 300);
-      throw new Error(
-        `The model server answered ${response.status} for "${model}"${detail ? `: ${detail}` : ""}`,
+    // The server has to send something every `idleTimeoutMs`, or the request
+    // is aborted: a server that stops sending never holds a turn forever.
+    const idle = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wake = () => {
+      clearTimeout(timer);
+      if (idleTimeoutMs > 0) {
+        timer = setTimeout(() => idle.abort(), idleTimeoutMs);
+      }
+    };
+    const silent = () =>
+      new Error(
+        `The model server sent nothing for ${idleTimeoutMs} ms, so the request for "${model}" was stopped.`,
       );
+    wake();
+    try {
+      yield* round();
+    } catch (error) {
+      if (idle.signal.aborted && !signal?.aborted) throw silent();
+      throw error;
+    } finally {
+      clearTimeout(timer);
     }
 
-    let finish = "";
-    // Keyed by the server's `index`, checked by `toolCallIndex`.
-    const calls = new Map<number, ToolCall>();
-    for await (const data of events(response.body)) {
-      if (data === "[DONE]") break;
-      let event: {
-        choices?: {
-          delta?: {
-            content?: string | null;
-            tool_calls?: {
-              index?: unknown;
-              id?: string;
-              function?: { name?: string; arguments?: string };
-            }[];
-          };
-          finish_reason?: string | null;
-        }[];
-      };
-      try {
-        event = JSON.parse(data);
-      } catch {
-        continue;
+    async function* round(): AsyncGenerator<ModelEvent> {
+      const response = await send(endpoint, {
+        method: "POST",
+        signal: signal ? AbortSignal.any([signal, idle.signal]) : idle.signal,
+        headers: {
+          "content-type": "application/json",
+          ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+          ...options.body,
+          model,
+          stream: true,
+          messages: toWireMessages(system, messages, attachments),
+          ...(tools.length > 0
+            ? {
+                tools: tools.map((tool) => ({
+                  type: "function",
+                  function: {
+                    name: tool.name,
+                    description: tool.description,
+                    parameters: tool.inputSchema,
+                  },
+                })),
+              }
+            : {}),
+        }),
+      });
+      if (!response.ok || !response.body) {
+        const detail = (await response.text().catch(() => "")).slice(0, 300);
+        throw new Error(
+          `The model server answered ${response.status} for "${model}"${detail ? `: ${detail}` : ""}`,
+        );
       }
-      const choice = event.choices?.[0];
-      if (!choice) continue;
-      if (choice.finish_reason) finish = choice.finish_reason;
-      const content = choice.delta?.content;
-      if (content) yield content;
-      // A tool call arrives in pieces: its name first, then its input.
-      for (const piece of choice.delta?.tool_calls ?? []) {
-        const index = toolCallIndex(piece.index);
-        let call = calls.get(index);
-        if (!call) {
-          call = { id: "", name: "", arguments: "" };
-          calls.set(index, call);
-        }
-        if (piece.id) call.id = piece.id;
-        if (piece.function?.name) call.name += piece.function.name;
-        if (piece.function?.arguments) {
-          call.arguments += piece.function.arguments;
-        }
-      }
-    }
 
-    if (finish === "length") {
-      // A tool call cut off here has a truncated input: never run it.
-      yield "\n\nThe reply was cut off at the length limit.";
-      return;
-    }
-    const ordered = [...calls].sort(([a], [b]) => a - b);
-    for (const [, call] of ordered) {
-      if (!call.name) continue;
-      // Input that is not JSON is passed on as it is: the turn refuses it
-      // and tells the model, like any other invalid call.
-      let input: unknown = call.arguments;
-      try {
-        input = JSON.parse(call.arguments || "{}");
-      } catch {
-        // Kept as the text the model wrote.
+      wake();
+      let finish = "";
+      let done = false;
+      // Keyed by the server's `index`, checked by `toolCallIndex`.
+      const calls = new Map<number, ToolCall>();
+      for await (const data of events(response.body, wake)) {
+        if (data === "[DONE]") {
+          done = true;
+          break;
+        }
+        let event: {
+          choices?: {
+            delta?: {
+              content?: string | null;
+              tool_calls?: {
+                index?: unknown;
+                id?: string;
+                function?: { name?: string; arguments?: string };
+              }[];
+            };
+            finish_reason?: string | null;
+          }[];
+        };
+        try {
+          event = JSON.parse(data);
+        } catch {
+          continue;
+        }
+        // A server that fails partway through sends the error as an event.
+        const failure = streamError(event);
+        if (failure !== null) {
+          throw new Error(
+            `The model server stopped the reply from "${model}" with an error: ${failure}`,
+          );
+        }
+        const choice = event.choices?.[0];
+        if (!choice) continue;
+        if (choice.finish_reason) finish = choice.finish_reason;
+        const content = choice.delta?.content;
+        if (content) yield content;
+        // A tool call arrives in pieces: its name first, then its input.
+        for (const piece of choice.delta?.tool_calls ?? []) {
+          const index = slotOf(calls, piece);
+          let call = calls.get(index);
+          if (!call) {
+            call = { id: "", name: "", arguments: "" };
+            calls.set(index, call);
+          }
+          if (piece.id) call.id = piece.id;
+          if (piece.function?.name) call.name += piece.function.name;
+          if (piece.function?.arguments) {
+            call.arguments += piece.function.arguments;
+          }
+        }
       }
-      yield {
-        type: "tool-call",
-        ...(call.id ? { id: call.id } : {}),
-        name: call.name,
-        input,
-      };
+
+      // Read to the end: the tool calls below may be run before this
+      // generator resumes, and that time is not the server's.
+      clearTimeout(timer);
+      if (!done && !finish) {
+        // Neither `[DONE]` nor a finish reason: the connection was cut, and
+        // what arrived may be half a reply or half a tool call.
+        throw new Error(
+          `The model server closed the stream before the reply from "${model}" was finished.`,
+        );
+      }
+      if (finish === "length") {
+        // A tool call cut off here has a truncated input: never run it.
+        yield "\n\nThe reply was cut off at the length limit.";
+        return;
+      }
+      const ordered = [...calls].sort(([a], [b]) => a - b);
+      for (const [, call] of ordered) {
+        if (!call.name) continue;
+        // Input that is not JSON is passed on as it is: the turn refuses it
+        // and tells the model, like any other invalid call.
+        let input: unknown = call.arguments;
+        try {
+          input = JSON.parse(call.arguments || "{}");
+        } catch {
+          // Kept as the text the model wrote.
+        }
+        yield {
+          type: "tool-call",
+          ...(call.id ? { id: call.id } : {}),
+          name: call.name,
+          input,
+        };
+      }
     }
   };
+}
+
+/**
+ * The slot of a streamed tool-call piece. A piece with an `index` goes by it
+ * (see `toolCallIndex`). Some servers send each call without one; such a
+ * piece has to carry its call's `id`, which keys it: the same id is the same
+ * call, a new id is the next slot. A piece with neither throws, because
+ * which call it belongs to would be a guess.
+ */
+function slotOf(
+  calls: Map<number, ToolCall>,
+  piece: { index?: unknown; id?: unknown },
+): number {
+  if (piece.index !== undefined && piece.index !== null) {
+    return toolCallIndex(piece.index);
+  }
+  if (typeof piece.id !== "string" || piece.id === "") {
+    return toolCallIndex(piece.index);
+  }
+  for (const [slot, call] of calls) {
+    if (call.id === piece.id) return slot;
+  }
+  return toolCallIndex(calls.size ? Math.max(...calls.keys()) + 1 : 0);
 }
 
 /** The model names a server lists at `GET <baseUrl>/models`, or [] when it does not answer. */
