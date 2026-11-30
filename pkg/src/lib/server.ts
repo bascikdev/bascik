@@ -72,7 +72,7 @@ import {
 } from "./server-lifecycle.ts";
 import { SseManager } from "./sse.ts";
 import { apiRouteRegistry } from "./server-api.ts";
-import { setUnhandledRejectionPolicy } from "./crash-net.ts";
+import { setUnhandledRejectionPolicy } from "./crash-policy.ts";
 import { InvalidApiPathError, isPrivatePathname } from "./route-matching.ts";
 import {
   resolveResponseSecurity,

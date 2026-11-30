@@ -31,21 +31,17 @@
  */
 import { flushHeldOutputForExit } from "./ordered-output.ts";
 import { exitAfterStopping, isExitInProgress } from "./exit-stoppers.ts";
+import {
+  getUnhandledRejectionPolicy,
+  setUnhandledRejectionPolicy,
+} from "./crash-policy.ts";
 
 let installed = false;
 
-/** What a running server does with an unhandled rejection. */
-export type UnhandledRejectionPolicy =
-  "exit" | "log" | ((reason: unknown) => void | Promise<void>);
-
-let rejectionPolicy: UnhandledRejectionPolicy = "exit";
-
-/** Called by `startServer` with `onUnhandledRejection` from the config. */
-export const setUnhandledRejectionPolicy = (
-  policy: UnhandledRejectionPolicy | undefined,
-): void => {
-  rejectionPolicy = policy ?? "exit";
-};
+export {
+  setUnhandledRejectionPolicy,
+  type UnhandledRejectionPolicy,
+} from "./crash-policy.ts";
 
 const ignoreOutputFailure = (): void => {};
 
@@ -66,7 +62,7 @@ export const installProcessCrashHandlers = (): (() => void) => {
   };
 
   const onUnhandledRejection = (reason: unknown) => {
-    const policy = rejectionPolicy;
+    const policy = getUnhandledRejectionPolicy();
     if (policy === "exit" || isExitInProgress()) {
       report("[bascik] Fatal unhandled promise rejection:", reason);
       return;
@@ -107,7 +103,7 @@ export const installProcessCrashHandlers = (): (() => void) => {
     process.stderr.removeListener("error", ignoreOutputFailure);
     process.stdout.removeListener("error", ignoreOutputFailure);
     installed = false;
-    rejectionPolicy = "exit";
+    setUnhandledRejectionPolicy("exit");
   };
 };
 

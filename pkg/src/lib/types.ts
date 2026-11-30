@@ -1,4 +1,4 @@
-import type { UnhandledRejectionPolicy } from "./crash-net.ts";
+import type { UnhandledRejectionPolicy } from "./crash-policy.ts";
 // Central TypeScript types for the Bascik transpile pipeline
 //
 // Config naming: three concepts, three names.
