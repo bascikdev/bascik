@@ -714,7 +714,7 @@ describe("bascik add", () => {
         "components/catalog/note-box.html": "<p>note</p>",
         "components/catalog/charts/bar-row.html": "<p>bar</p>",
         "components/catalog/charts/bar-row.ts": "export {};\n",
-        "components/catalogue/other.html": "<p>other</p>",
+        "components/catalog-old/other.html": "<p>other</p>",
         "components/chat/voice-call.html": "<p>voice</p>",
         "components/chat/voice-call/gemini.ts": "export {};\n",
       },
