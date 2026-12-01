@@ -213,7 +213,8 @@
  *   813-842: the rest lane), selectivelyProcessPages (913-935),
  *   processAllPages (1137-1271; the worker path 1272-1352 and 1384-1421
  *   without its open-page lane; the serial path 1423-1441), pageProcessing
- *   (1479-1597), removePage (1599-1638); page-transpile.ts transpilePage
+ *   (1479-1597), removePage (1599-1655), pagePathMap (1663-1678);
+ *   page-transpile.ts transpilePage
  *   (181-747) and writeTranspiledPage (127-174); component-manifest.ts
  *   buildComponentManifest (829-866) and its build-script branch (574-591);
  *   mem.ts storePage (116-290) and removePage (310-329); page-worker.ts
@@ -1179,7 +1180,7 @@ class PublicationWorld {
     const actor = this.#actor();
     if (this.#isTemplateDistPath(path))
       // removePage of a template whose routes were never recorded
-      // (processing.ts:1627-1628) removes dist/ of the template file.
+      // (processing.ts:1644-1645) removes dist/ of the template file.
       return this.ctx.gate({
         kind: "dist delete",
         label: `${capitalize(actor)}'s delete of dist/${basename(path)} lands`,

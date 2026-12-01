@@ -328,7 +328,7 @@ const withRequestRenderedPages = (pages: string[]): string[] => [
   ...new Set([...pages, ...mem.pagesWithServerScriptPlan()]),
 ];
 
-export const templateToGeneratedRelativePaths = new Map<string, Set<string>>();
+export const templateToGeneratedRelativePaths = pagePathMap<Set<string>>();
 
 export const clearTemplateRoutesCache = (): void => {
   templateToGeneratedRelativePaths.clear();
@@ -523,7 +523,7 @@ const createCompileQueue = <T extends string | PageJob>(items: T[]) => {
   };
 };
 
-const pageProcessingQueues = new Map<string, Promise<unknown>>();
+const pageProcessingQueues = pagePathMap<Promise<unknown>>();
 
 // ─── Generation ownership ─────────────────────────────────────────────────────
 // Every compilation/publication entrypoint for a page claims a monotonically
@@ -1613,17 +1613,34 @@ export const removePage = async (absolutePagePath: string): Promise<void> => {
   // it: one that passed its generation check before the bump may still be
   // landing, and would put the file back after an earlier removal. A write
   // queued later waits for this removal.
+  // A template's routes are read now, before that wait: a template re-created
+  // meanwhile records its own routes, which are not this deletion's to remove.
+  const deletedGeneration = pageGenerations.get(pageGenKey(absolutePagePath));
+  const recordedAtDelete =
+    templateToGeneratedRelativePaths.get(absolutePagePath);
   const current =
     pageProcessingQueues.get(absolutePagePath) ?? Promise.resolve();
   const removal = current
     .catch(() => {})
     .then(async () => {
-      const tracked = templateToGeneratedRelativePaths.get(absolutePagePath);
-      if (tracked) {
+      // Routes recorded while the removal waited are still the deleted
+      // template's when no job has claimed the page since the delete (an
+      // older job's expansion); after a re-create's claim they are its own.
+      const recordedNow =
+        templateToGeneratedRelativePaths.get(absolutePagePath);
+      const ownsRecordedNow =
+        pageGenerations.get(pageGenKey(absolutePagePath)) === deletedGeneration;
+      const tracked = new Set([
+        ...(recordedAtDelete ?? []),
+        ...((ownsRecordedNow && recordedNow) || []),
+      ]);
+      if (tracked.size > 0) {
         for (const rel of tracked) {
           await deleteDistFile(rel);
         }
-        templateToGeneratedRelativePaths.delete(absolutePagePath);
+        if (ownsRecordedNow || recordedNow === recordedAtDelete) {
+          templateToGeneratedRelativePaths.delete(absolutePagePath);
+        }
       } else {
         await deleteDistFile(relativePagePath);
       }
@@ -1636,3 +1653,26 @@ export const removePage = async (absolutePagePath: string): Promise<void> => {
   pageProcessingQueues.set(absolutePagePath, removal);
   await removal;
 };
+
+/**
+ * A map keyed by page path that treats relative and absolute aliases of a page
+ * as one key ({@link pageGenKey}), as generation ownership does: a removal
+ * through one alias waits for a write queued through the other, and finds the
+ * routes a template recorded under either.
+ */
+function pagePathMap<V>(): Map<string, V> {
+  return new (class extends Map<string, V> {
+    override get(pagePath: string): V | undefined {
+      return super.get(pageGenKey(pagePath));
+    }
+    override has(pagePath: string): boolean {
+      return super.has(pageGenKey(pagePath));
+    }
+    override set(pagePath: string, value: V): this {
+      return super.set(pageGenKey(pagePath), value);
+    }
+    override delete(pagePath: string): boolean {
+      return super.delete(pageGenKey(pagePath));
+    }
+  })();
+}

@@ -799,12 +799,12 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-ignores-template-routes",
     guard:
-      "removePage deletes a template's recorded routes from dist/ (processing.ts:1621-1626)",
+      "removePage deletes a template's recorded routes from dist/ (processing.ts:1618-1643)",
     file: "processing.ts",
     edits: [
       [
-        "      const tracked = templateToGeneratedRelativePaths.get(absolutePagePath);\n",
-        "      const tracked = undefined as Set<string> | undefined;\n",
+        "      const tracked = new Set([\n        ...(recordedAtDelete ?? []),\n        ...((ownsRecordedNow && recordedNow) || []),\n      ]);\n",
+        "      const tracked = new Set<string>();\n",
       ],
     ],
     kind: "guard",
@@ -851,7 +851,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-bump-late",
     guard:
-      "removePage bumps the generation before it removes anything (processing.ts:1605 before 1608-1637)",
+      "removePage bumps the generation before it removes anything (processing.ts:1605 before 1608-1654)",
     file: "processing.ts",
     edits: [
       ["  bumpPageGeneration(absolutePagePath);\n", ""],
@@ -948,7 +948,7 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: "delete-no-rm",
-    guard: "removePage deletes a static page's dist/ file (processing.ts:1628)",
+    guard: "removePage deletes a static page's dist/ file (processing.ts:1645)",
     file: "processing.ts",
     edits: [
       [
@@ -1010,7 +1010,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-off-queue",
     guard:
-      "removePage removes the page's dist/ file only after the writes already queued for it (processing.ts:1617-1618)",
+      "removePage removes the page's dist/ file only after the writes already queued for it (processing.ts:1621-1622)",
     file: "processing.ts",
     edits: [
       [
@@ -1027,7 +1027,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-no-register",
     guard:
-      "removePage registers its dist/ removal on the page's queue, so a write queued after it waits for it (processing.ts:1636)",
+      "removePage registers its dist/ removal on the page's queue, so a write queued after it waits for it (processing.ts:1653)",
     file: "processing.ts",
     edits: [["  pageProcessingQueues.set(absolutePagePath, removal);\n", ""]],
     kind: "survives",
@@ -1037,7 +1037,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-memory-late",
     guard:
-      "removePage clears memory before it awaits the dist/ removal (processing.ts:1608-1610 before 1613-1637)",
+      "removePage clears memory before it awaits the dist/ removal (processing.ts:1608-1610 before 1612-1654)",
     file: "processing.ts",
     edits: [
       [
@@ -1073,17 +1073,78 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-keeps-template-routes",
     guard:
-      "removePage forgets a deleted template's routes (processing.ts:1626)",
+      "removePage forgets a deleted template's routes (processing.ts:1641-1643)",
     file: "processing.ts",
     edits: [
       [
-        "        templateToGeneratedRelativePaths.delete(absolutePagePath);\n",
+        "        if (ownsRecordedNow || recordedNow === recordedAtDelete) {\n          templateToGeneratedRelativePaths.delete(absolutePagePath);\n        }\n",
         "",
       ],
     ],
     kind: "survives",
     caughtBy: [],
-    why: "templateToGeneratedRelativePaths is read only by removePage (processing.ts:1621) and route pruning (414-419). Keeping a deleted template's entry only lets a later removePage of it (the end of boot's, watch.ts:374) remove dist/post.html again, behind the writes already queued for the page; removePage waits for those writes, so none of them is left behind either way and no rule or count changes. With one route that never changes, pruning finds nothing to remove",
+    why: "templateToGeneratedRelativePaths is read only by removePage (processing.ts:1619-1620, 1629-1630) and route pruning (414-419). Keeping a deleted template's entry only lets a later removePage of it (the end of boot's, watch.ts:374) remove dist/post.html again, behind the writes already queued for the page; removePage waits for those writes, so none of them is left behind either way and no rule or count changes. With one route that never changes, pruning finds nothing to remove",
+  },
+  {
+    id: "delete-reads-routes-after-wait",
+    guard:
+      "removePage reads a template's routes when it is deleted, before it waits for the page's queued writes, and forgets them only while they are still the deleted template's (processing.ts:1619-1620, 1641-1643)",
+    file: "processing.ts",
+    edits: [
+      [
+        "        ...(recordedAtDelete ?? []),\n",
+        "        ...(recordedNow ?? []),\n",
+      ],
+      [
+        "        if (ownsRecordedNow || recordedNow === recordedAtDelete) {\n",
+        "        if (tracked.size > 0) {\n",
+      ],
+    ],
+    kind: "survives",
+    caughtBy: [],
+    why: "the routes script here always returns the same one route (executeRoutesScript is faked), so a re-created template records the same route set as the deleted one and removing either set removes the same file; only a re-create with a different route set tells them apart. processing.test.ts (\"removes the deleted template's routes, not a re-created template's, when a write is landing\") catches it",
+  },
+  {
+    id: "delete-owns-no-later-routes",
+    guard:
+      "removePage also removes the routes an older job recorded while the removal waited, when nothing has claimed the page since the delete (processing.ts:1631-1635)",
+    file: "processing.ts",
+    edits: [
+      [
+        "      const ownsRecordedNow =\n        pageGenerations.get(pageGenKey(absolutePagePath)) === deletedGeneration;\n",
+        "      const ownsRecordedNow = false;\n",
+      ],
+    ],
+    kind: "survives",
+    caughtBy: [],
+    why: 'with one route that never changes, routes an older job records while the removal waits are the ones recorded at the delete, so the union adds nothing. processing.test.ts ("removes routes an older job recorded while the removal waited") catches it',
+  },
+  {
+    id: "page-queue-alias",
+    guard:
+      "the page queues and the template route record treat relative and absolute aliases of a page as one key (processing.ts:1663-1678)",
+    file: "processing.ts",
+    edits: [
+      [
+        "      return super.get(pageGenKey(pagePath));\n",
+        "      return super.get(pagePath);\n",
+      ],
+      [
+        "      return super.set(pageGenKey(pagePath), value);\n",
+        "      return super.set(pagePath, value);\n",
+      ],
+      [
+        "      return super.has(pageGenKey(pagePath));\n",
+        "      return super.has(pagePath);\n",
+      ],
+      [
+        "      return super.delete(pageGenKey(pagePath));\n",
+        "      return super.delete(pagePath);\n",
+      ],
+    ],
+    kind: "survives",
+    caughtBy: [],
+    why: 'every path into processing.ts here is relative ("src/pages/..."), as for canonical-key, so a page never meets its other alias. processing.test.ts ("waits for a write queued under the page\'s relative path when deleted through its absolute path") catches it',
   },
   {
     id: "direct-claim-after-read",
