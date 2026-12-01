@@ -18,6 +18,9 @@ const { configState } = vi.hoisted(() => ({
       trustProxy: false,
       maxBodySize: 1024,
       apiTimeout: 10000,
+      // Public names reach the handler here as a reverse proxy passes them.
+      // The dev server's default would refuse them (http.allowedHosts).
+      allowedHosts: "*",
     },
     scripts: { timeout: 30000, onServerScriptError: "error" },
     logging: { level: "silent", requests: false },

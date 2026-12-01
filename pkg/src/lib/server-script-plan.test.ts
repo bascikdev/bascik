@@ -200,6 +200,67 @@ describe("planServerScripts", () => {
     expect(extractServerScriptsToSidecar(html, "pages/x.html")).toBe(html);
   });
 
+  describe("with the stored page named, as mem.ts names it", () => {
+    const stage = (pagePath: string) =>
+      extractServerScriptsToSidecar(
+        `<script data-bascik-server>export default () => "${pagePath}"</script>`,
+        pagePath,
+      );
+
+    it("plans the page's own placeholders", () => {
+      const html = stage("pages/blog/post.html");
+      const plan = planServerScripts(html, "/p.html", "pages/blog/post.html");
+      expect(plan.segments.map((segment) => segment.kind)).toEqual(["script"]);
+    });
+
+    it("refuses a placeholder staged for another page, even with a sidecar entry", () => {
+      const admin = stage("pages/admin.html");
+      expect(() =>
+        planServerScripts(`<p>post</p>${admin}`, "/p.html", "pages/index.html"),
+      ).toThrow(
+        /names a server script of "pages\/admin\.html", not of "pages\/index\.html"/,
+      );
+      // Without the page, as before: the placeholder resolves.
+      expect(
+        planServerScripts(`<p>post</p>${admin}`).segments.some(
+          (segment) => segment.kind === "script",
+        ),
+      ).toBe(true);
+    });
+
+    it("refuses a placeholder that appears twice", () => {
+      const own = stage("pages/index.html");
+      expect(() =>
+        planServerScripts(`${own}${own}`, "/p.html", "pages/index.html"),
+      ).toThrow(/appears more than once/);
+    });
+
+    it("compares page paths with Windows separators as written with slashes", () => {
+      const html = stage("pages\\blog\\post.html");
+      expect(() =>
+        planServerScripts(html, "/p.html", "pages/blog/post.html"),
+      ).not.toThrow();
+    });
+
+    it("leaves component and undecodable ids to the sidecar lookup", () => {
+      serverSidecarRegistry.recordScript(
+        "s1",
+        "export default () => 1",
+        undefined,
+        undefined,
+        undefined,
+        "server",
+      );
+      expect(() =>
+        planServerScripts(
+          `<script type="text/bascik-server" data-bascik-server-id="s1"></script>`,
+          "/p.html",
+          "pages/index.html",
+        ),
+      ).not.toThrow();
+    });
+  });
+
   it("round-trips multi-byte UTF-8 static content byte-exact", async () => {
     const html = `<p>héllo 日本 🚀</p><script data-bascik-stream>export default function() { return '/*T*/'; }</script><p>ünïcode</p>`;
     const t = deferred();

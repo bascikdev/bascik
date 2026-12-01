@@ -3,7 +3,10 @@ import { EventEmitter } from "node:events";
 import { adaptHttp1 } from "./http.ts";
 import { adaptHttp2 } from "./http2.ts";
 import { isNetworkResetError, createRequestHandler } from "./server.ts";
-import { installProcessCrashHandlers } from "./crash-net.ts";
+import {
+  installProcessCrashHandlers,
+  setUnhandledRejectionPolicy,
+} from "./crash-net.ts";
 import { registerExitStopper } from "./exit-stoppers.ts";
 
 // Off except in the one test that needs a page pool still stopping.
@@ -225,6 +228,99 @@ describe("Crash Net - Bug 3 & 5 & 7: Process-level crash handlers", () => {
     );
     expect(exitSpy).toHaveBeenCalledWith(1);
 
+    uninstall();
+  });
+
+  it('onUnhandledRejection "log" prints the rejection and keeps the server running', () => {
+    const uninstall = installProcessCrashHandlers();
+    setUnhandledRejectionPolicy("log");
+    const reason = new Error("flush failed");
+    process.emit("unhandledRejection" as any, reason, Promise.resolve());
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '[bascik] Unhandled promise rejection (server kept running, onUnhandledRejection: "log"):',
+      reason,
+    );
+    expect(exitSpy).not.toHaveBeenCalled();
+    uninstall();
+  });
+
+  it("an onUnhandledRejection function gets the reason and the server keeps running", async () => {
+    const uninstall = installProcessCrashHandlers();
+    const seen: unknown[] = [];
+    setUnhandledRejectionPolicy((reason) => {
+      seen.push(reason);
+    });
+    const reason = new Error("child process gone");
+    process.emit("unhandledRejection" as any, reason, Promise.resolve());
+    await Promise.resolve();
+    expect(seen).toEqual([reason]);
+    expect(consoleErrorSpy).not.toHaveBeenCalled();
+    expect(exitSpy).not.toHaveBeenCalled();
+    uninstall();
+  });
+
+  it("an onUnhandledRejection function that throws or rejects ends the process", async () => {
+    const uninstall = installProcessCrashHandlers();
+    const thrown = new Error("handler threw");
+    setUnhandledRejectionPolicy(() => {
+      throw thrown;
+    });
+    process.emit(
+      "unhandledRejection" as any,
+      new Error("x"),
+      Promise.resolve(),
+    );
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      "[bascik] onUnhandledRejection handler failed:",
+      thrown,
+    );
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    uninstall();
+
+    consoleErrorSpy.mockClear();
+    exitSpy.mockClear();
+    const uninstallAgain = installProcessCrashHandlers();
+    const rejected = new Error("handler rejected");
+    setUnhandledRejectionPolicy(async () => {
+      throw rejected;
+    });
+    process.emit(
+      "unhandledRejection" as any,
+      new Error("y"),
+      Promise.resolve(),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      "[bascik] onUnhandledRejection handler failed:",
+      rejected,
+    );
+    uninstallAgain();
+  });
+
+  it('an uncaught exception still exits under onUnhandledRejection "log"', () => {
+    const uninstall = installProcessCrashHandlers();
+    setUnhandledRejectionPolicy("log");
+    const error = new Error("thrown in a timer");
+    process.emit("uncaughtException" as any, error);
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      "[bascik] Fatal uncaught exception:",
+      error,
+    );
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    uninstall();
+  });
+
+  it('uninstalling resets the policy to "exit"', () => {
+    installProcessCrashHandlers();
+    setUnhandledRejectionPolicy("log");
+    installProcessCrashHandlers()();
+    const uninstall = installProcessCrashHandlers();
+    process.emit(
+      "unhandledRejection" as any,
+      new Error("z"),
+      Promise.resolve(),
+    );
+    expect(exitSpy).toHaveBeenCalledWith(1);
     uninstall();
   });
 

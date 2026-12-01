@@ -202,12 +202,29 @@ export const startHttpServer = async (): Promise<string> => {
     socket.once("close", () => openSockets.delete(socket));
   });
 
+  // While draining, a keep-alive connection is closed as soon as its
+  // response finishes. `closeIdleConnections` at the start of the drain only
+  // reaches connections idle at that moment; one whose response ends later
+  // (a streamed API response ended by the shutdown) would otherwise stay open
+  // until its keep-alive timeout and hold `server.close()` that long.
+  let draining = false;
+  const closeIdleSoon = () =>
+    setImmediate(() => {
+      try {
+        server.closeIdleConnections?.();
+      } catch {}
+    });
+
   server.on("checkContinue", handleCheckContinue(server));
   server.on("request", (reqMsg, resMsg) => {
     if (isLingeringSocket(reqMsg.socket)) {
       reqMsg.resume();
       return;
     }
+    // (`once?.`: test doubles of the response carry no emitter methods.)
+    resMsg.once?.("finish", () => {
+      if (draining) closeIdleSoon();
+    });
     const { req, res } = adaptHttp1(reqMsg, resMsg);
     // Returning the promise here is a no-op for Node's EventEmitter, which
     // ignores listener return values, but lets tests and other callers
@@ -227,6 +244,7 @@ export const startHttpServer = async (): Promise<string> => {
     server,
     "http",
     () => {
+      draining = true;
       if (typeof server.closeIdleConnections === "function") {
         try {
           server.closeIdleConnections();

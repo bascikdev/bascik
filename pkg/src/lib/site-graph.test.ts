@@ -1,5 +1,6 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import {
+  assertPageOwnsPlaceholders,
   splitDistPageIntoSegments,
   pageAliasesFor,
   isPublicAssetPath,
@@ -136,11 +137,61 @@ describe("splitDistPageIntoSegments", () => {
     expect(splitDistPageIntoSegments(html).scriptIds).toEqual(expected);
   });
 
+  it.each([
+    [
+      "a JavaScript-only space before type",
+      "<script x=\u00a0type=text/bascik-server data-bascik-server-id=f></script>",
+    ],
+    [
+      "type inside what the planner reads as a quoted string",
+      '<script "q type=text/bascik-server data-bascik-server-id=f "></script>',
+    ],
+  ])(
+    "leaves a placeholder the Node server's planner does not read as static text: %s",
+    (_case, tag) => {
+      const html = `<p>a</p>${tag}`;
+      expect(splitDistPageIntoSegments(html)).toEqual({
+        segments: [{ kind: "static", text: html }],
+        scriptIds: [],
+      });
+    },
+  );
+
   it("preserves multi-byte text exactly", () => {
     const html = `日本 🚀<script type="text/bascik-server" data-bascik-server-id="x"></script>ünï`;
     const { segments } = splitDistPageIntoSegments(html);
     expect(segments[0]).toEqual({ kind: "static", text: "日本 🚀" });
     expect(segments[2]).toEqual({ kind: "static", text: "ünï" });
+  });
+});
+
+describe("assertPageOwnsPlaceholders", () => {
+  const id = (page: string, ordinal: number) =>
+    `server_script_${Buffer.from(`${page}::${ordinal}`).toString("hex")}`;
+
+  it("accepts the page's own placeholders, each once", () => {
+    expect(() =>
+      assertPageOwnsPlaceholders("blog/post.html", [
+        id("pages/blog/post.html", 1),
+        id("pages/blog/post.html", 2),
+        "s1",
+      ]),
+    ).not.toThrow();
+  });
+
+  it("refuses another page's placeholder", () => {
+    expect(() =>
+      assertPageOwnsPlaceholders("index.html", [id("pages/admin.html", 1)]),
+    ).toThrow(
+      /of "pages\/admin\.html"\. A page runs only the server scripts its own build staged/,
+    );
+  });
+
+  it("refuses a placeholder that appears twice", () => {
+    const own = id("pages/index.html", 1);
+    expect(() => assertPageOwnsPlaceholders("index.html", [own, own])).toThrow(
+      /more than once/,
+    );
   });
 });
 
@@ -444,6 +495,52 @@ describe("readSiteGraph and the component manifest (prompt 157)", () => {
       },
     );
   });
+
+  it.each([
+    ["another page's placeholder", "foreign", /of "pages\/admin\.html"/],
+    ["its own placeholder twice", "twice", /more than once/],
+  ])(
+    "refuses a page that holds %s, naming the causes",
+    async (_case, shape, message) => {
+      const mintedId = (page: string) =>
+        `server_script_${Buffer.from(`${page}::1`).toString("hex")}`;
+      const admin = mintedId("pages/admin.html");
+      const own = mintedId("pages/index.html");
+      const placeholder = (id: string) =>
+        `<script type="text/bascik-server" data-bascik-server-id="${id}"></script>`;
+      const entry = (page: string) => ({
+        mode: "server",
+        source: `export default () => "${page}";`,
+        sourceFile: `src/${page}`,
+        sourceLine: 1,
+      });
+      await withDist(
+        {
+          "admin.html": placeholder(admin),
+          "index.html":
+            shape === "foreign"
+              ? `<p>post</p>${placeholder(admin)}`
+              : `${placeholder(own)}${placeholder(own)}`,
+          ".bascik/server-scripts.json": JSON.stringify({
+            schema: SIDECAR_SCHEMA_VERSION,
+            scripts: {
+              [admin]: entry("pages/admin.html"),
+              [own]: entry("pages/index.html"),
+            },
+          }),
+          ".bascik/components.json": JSON.stringify(manifest(1)),
+        },
+        async (testDir, distDir) => {
+          const read = () =>
+            readSiteGraph({ projectRoot: testDir, distDir, version: "1.0.0" });
+          await expect(read()).rejects.toThrow(message);
+          await expect(read()).rejects.toThrow(
+            /copied or edited from another page/,
+          );
+        },
+      );
+    },
+  );
 
   it("compiles an inline entry marked typescript, so every host stages JavaScript", async () => {
     const typed = {

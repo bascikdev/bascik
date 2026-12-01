@@ -204,6 +204,11 @@ jobs:
       - name: Check formatting
         run: yarn check:format
 
+      # A package whose version is released (its tag is on origin) needs a new
+      # version once anything it ships changes (.github/scripts/version-bumps.mjs).
+      - name: Check package versions
+        run: yarn check:versions
+
       - name: Install codespell
         run: pipx install codespell
 
@@ -1343,6 +1348,49 @@ jobs:
       - name: Run the extension tests in VS Code
         run: xvfb-run -a yarn ext:e2e
 
+  # The adapters' peer range states the oldest core they need, and dependents are not re-released when core is. Every
+  # other adapter job tests against the workspace core, so this one runs both adapters' tests against the oldest
+  # published @bascik/bascik their peerDependencies range admits (semver minVersion), installed from npm into a
+  # temporary tree with no link to the workspace core. While a release branch raises the floor to the version it is
+  # about to publish, that version is not on npm yet, so the script packs the workspace core (npm pack, the tarball npm
+  # publish uploads) and installs that instead. See RELEASING.md, "Versions and ranges".
+  adapter-core-floor:
+    name: Adapters Against Their Oldest Core
+    runs-on: ubuntu-latest
+    if: >-
+      !cancelled() &&
+      needs.test-gate.result == 'success' &&
+      (needs.changes.outputs.run-adapter-cloudflare == 'true' || needs.changes.outputs.run-adapter-netlify == 'true')
+    permissions:
+      contents: read
+    needs:
+      [
+        changes,
+        test-gate,
+        integration-pkg,
+        integration-docs,
+        integration-skills,
+        node-floor,
+        linear-time,
+      ]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Use the .nvmrc Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Run the adapter tests against the oldest core their peer range admits
+        run: yarn adapter:core-floor
+
   e2e-gate:
     name: Verify Selected End-to-End Suites
     runs-on: ubuntu-latest
@@ -1357,7 +1405,8 @@ jobs:
       (needs.changes.outputs.run-docs != 'true' || needs.e2e-docs.result == 'success') &&
       (needs.changes.outputs.run-extension != 'true' || needs.e2e-extension.result == 'success') &&
       (needs.changes.outputs.run-adapter-cloudflare != 'true' || needs.e2e-adapter-cloudflare.result == 'success') &&
-      (needs.changes.outputs.run-adapter-netlify != 'true' || needs.e2e-adapter-netlify.result == 'success')
+      (needs.changes.outputs.run-adapter-netlify != 'true' || needs.e2e-adapter-netlify.result == 'success') &&
+      ((needs.changes.outputs.run-adapter-cloudflare != 'true' && needs.changes.outputs.run-adapter-netlify != 'true') || needs.adapter-core-floor.result == 'success')
     needs:
       [
         changes,
@@ -1370,6 +1419,7 @@ jobs:
         e2e-docs,
         e2e-create,
         e2e-extension,
+        adapter-core-floor,
       ]
     steps:
       - run: echo "All selected end-to-end suites passed."
@@ -1407,6 +1457,7 @@ jobs:
         e2e-docs,
         e2e-create,
         e2e-extension,
+        adapter-core-floor,
       ]
     # No job-level concurrency group, on purpose. The workflow's group already cancels an older run of a branch, so a
     # branch has one run in stage 5 at a time. On main a shared job group would hold one pending deploy and let an older
@@ -1550,6 +1601,7 @@ jobs:
         e2e-docs,
         e2e-create,
         e2e-extension,
+        adapter-core-floor,
       ]
     # No job-level concurrency group: see deploy-docs.
     outputs:
@@ -1692,6 +1744,7 @@ jobs:
         e2e-docs,
         e2e-create,
         e2e-extension,
+        adapter-core-floor,
       ]
     outputs:
       preview-url: ${{ steps.upload.outputs.url }}
@@ -1827,6 +1880,7 @@ jobs:
         e2e-docs,
         e2e-create,
         e2e-extension,
+        adapter-core-floor,
       ]
     strategy:
       fail-fast: false
