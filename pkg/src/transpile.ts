@@ -21,7 +21,10 @@ import {
   formatApiRouteWarning,
   buildApiRouteTree,
 } from "./lib/api-routes.ts";
-import { withCompilationPublisher } from "./lib/compilation-events.ts";
+import {
+  isHeldPublicationCurrent,
+  withCompilationPublisher,
+} from "./lib/compilation-events.ts";
 import { eventEmitter } from "./lib/events.ts";
 import {
   assertProductionBuildState,
@@ -361,8 +364,10 @@ export const runTranspile = async (
         ),
     });
     await toleratingExecFailure(() => runExecPhase("post"));
+    // A held reload whose page a newer save or delete has claimed since is
+    // dropped: that job sends its own.
     for (const [event, payload] of publications)
-      eventEmitter.emit(event, payload);
+      if (isHeldPublicationCurrent(payload)) eventEmitter.emit(event, payload);
     const version = await readVersion();
     await writeBuildState("development", version);
     const sidecarPath = await serverSidecarRegistry.writeSidecar(version);

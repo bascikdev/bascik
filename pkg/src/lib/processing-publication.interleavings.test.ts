@@ -5,7 +5,7 @@
  * holds in memory, the reload it sends and the file in dist/ never go back
  * to content older than your newest save, and a deleted page is never stored
  * again, whatever order the rebuild jobs finish in (processing.ts:528-534,
- * 556-557, 569-571, 1463-1467, 1567-1569).
+ * 556-557, 569-571, 1484-1488, 1602-1604).
  *
  * Run (about 8 s):
  *   (cd pkg && corepack yarn vitest run --project unit src/lib/processing-publication.interleavings.test.ts)
@@ -35,13 +35,14 @@
  * - server-script scan: `readFile(…, "utf8")` (processing.ts:220), the same
  *   way. When no version of the page has a server script it resolves at
  *   once: every outcome is then `false` and its continuation does nothing.
- * - pages listing: `listPages` (processing.ts:1145) lists the page if it
+ * - pages listing: `listPages` (processing.ts:1155) lists the page if it
  *   existed at some moment while the listing was pending.
  * - component list load: `listComponents` on a cache miss
- *   (components.ts:1101-1427) makes a new list object from the component
+ *   (components.ts:1104-1435) makes a new list object from the component
  *   files as they were at some moment while the load was pending. As in
- *   components.ts, the cache is set when a load ends (:1424-1426), cleared by
- *   `invalidateComponentListCache`, and a load in flight is not shared.
+ *   components.ts, the cache is set when a load ends unless an
+ *   `invalidateComponentListCache` came while it ran (:1109, 1431-1433),
+ *   cleared by that call (:278-281), and a load in flight is not shared.
  * - routes script: `executeRoutesScript` (processing.ts:366) always finds
  *   one route (`post`); `cleanedHtml` is the template minus its routes tag,
  *   as routes.ts:389 cuts it.
@@ -58,7 +59,7 @@
  *   error), so the "(no component build script)" scenarios are the control.
  * - worker result: the real `createPageWorkerListener` compiles the page on
  *   this thread (its read is a page-read gate), and the message it posts
- *   reaches `pool.run` (processing.ts:1278) when this gate is released, as
+ *   reaches `pool.run` (processing.ts:1293) when this gate is released, as
  *   worker-pool.ts:361-362 delivers it.
  * - dist write: `writeFile` (page-transpile.ts:149) lands its bytes when
  *   released. The `mkdir` before it resolves at once: nothing between the
@@ -70,7 +71,7 @@
  *   once is the schedule in which the copy had already finished.
  *
  * Two waits are not gates. releasePagePool waits for the worker threads to
- * stop before processAllPages returns (processing.ts:1053-1067, 1384-1388):
+ * stop before processAllPages returns (processing.ts:1063-1077, 1404-1408):
  * at boot the static assets gate already lets anything happen between the
  * compile's end and the end of boot, and after boot a later return only
  * delays the next coalesced run, whose first reads (listing, list load)
@@ -80,16 +81,17 @@
  *
  * A job's generation check is observed where it runs: on the main thread
  * when `transpilePage` resolves (a reaction on the promise its caller
- * awaits, so it runs right before processing.ts:731 and 1495 and delays
+ * awaits, so it runs right before processing.ts:736 and 1516 and delays
  * nothing), and for a worker when its result lands. A compile still running
  * between its read and that moment when a step settles is a harness error,
  * so the compile and its check always share a step.
  *
  * The boot runs inside the real withCompilationPublisher, as transpile.ts:
- * 356-367 does: the boot compile's reloads (and those of the rebuild at the
- * end of boot) are held and sent once boot ends, and its queued writes are
- * joined before it does; jobs started by watcher events run outside it and
- * reload at once.
+ * 358-370 does: the boot compile's reloads (and those of the rebuild at the
+ * end of boot) are held and sent once boot ends, except one whose page a
+ * newer job has claimed since (isHeldPublicationCurrent), and its queued
+ * writes are joined before it does; jobs started by watcher events run
+ * outside it and reload at once.
  *
  * The watcher is not loaded (it needs chokidar). The watcher mirror in
  * `PublicationWorld` calls what watch.ts calls for each event, citing the
@@ -172,117 +174,22 @@
  * events include every culprit, and a schedule with any violation no
  * finding claims fails the run.
  *
- * Findings (the ledger below keeps each scenario strict)
+ * Findings
  * ────────
- * - manifest-await-between-check-and-store (d6eea45c). Needs a component
- *   with a build script anywhere in the project (the manifest covers every
- *   component) and a page that has, or had, a server script. The generation
- *   check runs before `await devManifestForPage(...)` and the store after it
- *   (processing.ts:731 -> 748, 1282 -> 1318, 1495 -> 1512), so a job whose
- *   manifest is still building stores over a newer save, stores a page
- *   deleted meanwhile, stores the old components after a component edit, or
- *   (two saves) stores the first save after the second was reported, and
- *   reloads the tab; memory then disagrees with dist/ until the next save.
- *   Without a component build script the gap never opens (the controls
- *   pass). Timing: the read plus the manifest build must outlast the
- *   watcher's 100 ms. With build-stamp's output cached that build is a few
- *   I/O round trips (two mkdirs per run, build-scripts.ts:812-816; the
- *   cache prune is throttled, script-cache.ts:39, 109), so in practice it
- *   needs a cold or uncached build-script run (a child process) or a libuv
- *   thread pool backed up behind a large rebuild (every mem.storePage
- *   queues brotli and gzip work there, mem.ts:258-277).
- * - template-read-before-claim (e433165d placed the claims after
- *   expansion; the template text is read during it and kept as
- *   preCleanedHtml, processing.ts:354/407, page-transpile.ts:236-237). A
- *   full rebuild or the boot compile expands every page before it claims
- *   (serial :1216-1227 then :1411 -> 657-672) or captures (workers
- *   :1259-1267), and pageProcessing's template branch claims a second time
- *   in processPageBatch (:1539 -> 657-672). A save or delete made during
- *   that expansion is overwritten with the old template (two template
- *   saves: the first is stored after the second was reported), or the
- *   deleted routes come back in memory and dist/. After boot nothing
- *   removes them until a restart; the end of boot runs removePage again
- *   (watch.ts:372-377), which clears memory, but in some orders the boot
- *   compile's write lands after that removal and dist/ keeps the route.
- *   Timing: the routes script, which always does real I/O (a mkdir and a
- *   temporary module, routes.ts:483-491), must outlast the 100 ms after the
- *   template read; plausible.
- * - component-list-loaded-before-claim (since e433165d, which put the claim
- *   after processAllPages' component list load). processAllPages loads the
- *   component list (processing.ts:1171-1175) before it claims (serial,
- *   :1411 -> 657-672) or captures (workers, :1259-1267). A component edit
- *   whose file lands while that load is reading claims first and rebuilds
- *   the page with the new component; the full rebuild then claims above it
- *   (serial: the edit's rebuild is dropped) or shares its generation
- *   (workers: the last to land wins) and stores the page with the old
- *   component, which stays until the next edit. Timing: the full rebuild's
- *   list load (a readdir and a read per component file,
- *   components.ts:1101-1110) must take 100 ms or more.
- * - worker-pass-shares-an-older-generation (e433165d). The worker pass
- *   captures each page's generation without claiming one
- *   (processing.ts:1254-1267), so a save or component rebuild that claimed
- *   before the pass started, and is still compiling with what it read then,
- *   passes its check too (:1495 or :731). When it lands after the pass, it
- *   overwrites newer content (here: the site-footer the user just added)
- *   for good. The comment at :1254-1258 assumes such a job is always the
- *   newer one. Claiming instead of capturing removes every such schedule,
- *   but it also lets the worker pass out-claim a newer component edit, so
- *   component-list-loaded-before-claim then lasts in more schedules
- *   (mutation worker-claims); both want the claim before the inputs load.
- *   Timing: as shown, the save's own read, issued first on libuv's FIFO
- *   thread pool in the change event's own turn, must finish after every
- *   later I/O of the pass (the listing, the list load, the worker's read
- *   and its message): practically unreachable. A realistic variant needs
- *   the older job's own component list load (a cache miss) to begin before
- *   site-footer landed and outlast the whole pass, or a page build script
- *   (not modeled).
- * - component-list-cache-keeps-an-older-load (components.ts:1405-1427). A
- *   component list load sets the cache when it ends, even when an
- *   invalidation came while it was loading. If a full rebuild's load began
- *   before a component edit and ends after the edit's own load, the cache
- *   keeps the old component, and every later page save publishes it (and
- *   reloads it after your component edit was reported) until the next
- *   component edit. Timing: the older load must outlast the watcher's
- *   100 ms and the edit's own load.
- * - dist-write-lands-after-delete (3b7529f7 queued dev writes after
- *   mem.storePage; removePage's `rm` is not on that queue). A queued write
- *   passes its generation re-check (processing.ts:572-577) and then runs
- *   mkdir and writeFile (page-transpile.ts:130-149); a delete in between
- *   bumps the generation, clears memory and removes the file
- *   (processing.ts:1564-1586) without waiting, so the write can re-create
- *   it. A full rebuild's write and a boot compile's write (static and
- *   template) show it as well as a save's. Timing: the job read the file
- *   before it was removed and the watcher holds the unlink 100 ms, so the
- *   time from that read to writeFile's open must exceed about 100 ms: a
- *   backed-up thread pool (many pages, the brotli and gzip work above).
- *   The end-of-boot variant is only a narrow race, since removePage at
- *   watch.ts:374 is not delayed by the watcher. How often it happens is not
- *   measured (schedule counts are not probabilities).
- * - boot-reload-sent-after-a-newer-save (24ba84c8 held the boot's
- *   publications and replays them after the post exec phase; c5a5ab17 kept
- *   that). The boot compile publishes each reload while its generation is
- *   current, but the boot's compilation publisher holds it
- *   (compilation-events.ts:71-77) and transpile.ts:365-366 sends it once
- *   boot ends with no second check, against processing.ts:528-534 ("the
- *   transpiled reload event [is] applied only if the job's generation is
- *   still the latest"). A save made after the boot compile stored the page
- *   and before boot ended makes the tab reload into the old page first, and
- *   into the save once its job stores; memory and dist/ are not affected.
- *   Timing: the save's compile must still be running when boot ends (after
- *   the static assets copy, the end-of-boot rebuild and the boot's writes),
- *   which a long static assets copy makes easy.
- *
- * The faulty-event predicates read what the harness observes (reads,
- * checks, stores, writes, events), not generations or claims, which the
- * harness cannot see. Most pick out their finding's mechanism (a store
- * across a manifest gate, a list load across a component event, a write
- * issued before a removal). template-read-before-claim's cannot see the
- * claim, so it credits any store, by a job that reads the template before
- * it claims, of a version it read that was no longer on disk at its check:
- * in the template scenarios a new bug with that same symptom would be
- * credited to it, and would show only as a change in its pinned counts.
- * For every finding the ledger pins both the schedules and the violations,
- * so such a change fails the run either way.
+ * None open. The check found seven ways the code broke the promise; each is
+ * fixed, and the mutations listed under "Guards" put each fix back to show
+ * the check still catches it: manifest-await-between-check-and-store
+ * (batch-, worker- and direct-manifest-recheck), dist-write-lands-after-delete
+ * (delete-off-queue), boot-reload-sent-after-a-newer-save
+ * (held-reload-check-ignored and the *-held-reload-unchecked ones),
+ * component-list-cache-keeps-an-older-load
+ * (mirror-cache-keeps-invalidated-load), template-read-before-claim
+ * (template-save-claims-again, full-rebuild-claims-in-batch,
+ * full-rebuild-captures-after-expansion), component-list-loaded-before-claim
+ * (full-rebuild-loads-components-beside-listing) and
+ * worker-pass-shares-an-older-generation (worker-captures). A new break is a
+ * bug or a harness gap: see the skill's "When a change touches the covered
+ * code". The LEDGER and REPLAYS below pin a finding while it is open.
  *
  * Guards
  * ──────
@@ -297,35 +204,37 @@
  * must make the ledger say "fixed?" with no unexplained violation, and a
  * "not a guard" or "survives" says what the change does instead.
  *
- * Coverage record (sync commit 09580bee; move it forward only after
+ * Coverage record (sync commit c1d0d6b1; move it forward only after
  * confirming this file still describes the code at the new commit)
  * - Exercised: processing.ts pageSourcesHaveServerScripts (214-227),
  *   devComponentManifest and devManifestForPage (257-313), expandPageToJobs
  *   (337-366, 388-413, 421-424), generation ownership (526-561),
- *   queueTranspiledPageWrite (563-592), processPageBatch (644-707, 719-762,
- *   803-832: the rest lane), selectivelyProcessPages (903-925),
- *   processAllPages (1127-1245; the worker path 1246-1331 and 1364-1401
- *   without its open-page lane; the serial path 1403-1420), pageProcessing
- *   (1458-1562), removePage (1564-1586); page-transpile.ts transpilePage
+ *   queueTranspiledPageWrite (563-592), processPageBatch (649-712, 724-772,
+ *   813-842: the rest lane), selectivelyProcessPages (913-935),
+ *   processAllPages (1137-1271; the worker path 1272-1352 and 1384-1421
+ *   without its open-page lane; the serial path 1423-1441), pageProcessing
+ *   (1479-1597), removePage (1599-1655), pagePathMap (1663-1678);
+ *   page-transpile.ts transpilePage
  *   (181-747) and writeTranspiledPage (127-174); component-manifest.ts
  *   buildComponentManifest (829-866) and its build-script branch (574-591);
  *   mem.ts storePage (116-290) and removePage (310-329); page-worker.ts
  *   handlePageWorkerMessage and createPageWorkerListener (52-228);
  *   coalesced-run.ts; compilation-events.ts withCompilationPublisher,
- *   trackCompilationWrite and publishTranspiled (20-77).
+ *   trackCompilationWrite, publishTranspiled and isHeldPublicationCurrent
+ *   (20-101).
  * - Synced but not exercised: pageWriteIdle (606-621, setup only); the
- *   open-page and home-page lanes (processing.ts:764-801, 1372-1377); every
- *   failure branch, such as runWorkerJob's (1334-1362), which would be
+ *   open-page and home-page lanes (processing.ts:774-811, 1392-1397); every
+ *   failure branch, such as runWorkerJob's (1354-1382), which would be
  *   harness errors; fitPagePool growth; build-mode branches (`isBuild`);
  *   expandPageToJobs' zero-route branch (367-386), build-once scripts
  *   (394-397) and route pruning (414-419); startManifestForServerPage
  *   (build only).
  * - Mirrored, not run, and checked against MIRRORED: watch.ts 133-136,
  *   199-202, 367-378, 395-398, 404-405, 409-413, 434-435, 470-471, 481-483;
- *   transpile.ts 356-367; components.ts 276-278, 1105, 1424-1426.
+ *   transpile.ts 358-370; components.ts 278-281, 1108-1109, 1431-1433.
  *
  * Not covered: several pages, and templates whose routes change; a template
- * with a server script (the manifest gap behind the template gap); build
+ * with a server script; build
  * scripts on the page itself, build-once scripts, inline stylesheets,
  * watched paths, processPagesDependentOnFile and
  * processPagesImportingStylesheet; exec watch (watch-source.ts) and boot
@@ -458,7 +367,7 @@ vi.mock("./build-scripts.ts", async (importOriginal) => ({
 
 // The real transpilePage, observed when it resolves: runJob and
 // pageProcessing run their generation check right after that await, with no
-// other await between (processing.ts:721-731, 1486-1495). The observer is a
+// other await between (processing.ts:726-736, 1507-1516). The observer is a
 // reaction on the very promise the caller awaits, registered before the
 // caller's, so it runs immediately before the check and delays nothing.
 vi.mock("./page-transpile.ts", async (importOriginal) => {
@@ -494,6 +403,14 @@ vi.mock("./coalesced-run.ts", async (importOriginal) => {
   return path ? import(/* @vite-ignore */ path) : importOriginal();
 });
 
+vi.mock("./compilation-events.ts", async (importOriginal) => {
+  const id = process.env.INTERLEAVINGS_MUTANT;
+  const { mutantPath } =
+    await import("./processing-publication.mutations.test-helper.ts");
+  const path = id ? mutantPath(id, "compilation-events.ts") : undefined;
+  return path ? import(/* @vite-ignore */ path) : importOriginal();
+});
+
 vi.mock("./worker-pool.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./worker-pool.ts")>()),
   // `new WorkerPool(file, size, …)` returns the schedule's fake pool.
@@ -520,7 +437,11 @@ import {
 } from "./processing.ts";
 import { mem } from "./mem.ts";
 import { eventEmitter } from "./events.ts";
-import { withCompilationPublisher } from "./compilation-events.ts";
+import * as compilationEventsModule from "./compilation-events.ts";
+import {
+  isHeldPublicationCurrent,
+  withCompilationPublisher,
+} from "./compilation-events.ts";
 import * as coalescedRunModule from "./coalesced-run.ts";
 import { coalesceRuns } from "./coalesced-run.ts";
 import {
@@ -688,7 +609,7 @@ interface PublicationOptions {
   readonly componentAdds: number;
   /** Start with nothing published: the first step is the dev server's boot compile. */
   readonly boot: boolean;
-  /** `pipeline.workers`, which `processAllPages` reads (processing.ts:1131-1135). */
+  /** `pipeline.workers`, which `processAllPages` reads (processing.ts:1141-1145). */
   readonly workers: boolean;
   /**
    * The component list also holds build-stamp, a component the page does
@@ -714,7 +635,7 @@ interface PublicationOptions {
   readonly minSchedules: number;
 }
 
-/** Where a job's generation check runs: pageProcessing (:1495), processPageBatch.runJob (:731) or runWorkerJob (:1282). */
+/** Where a job's generation check runs: pageProcessing (:1516), processPageBatch.runJob (:736) or runWorkerJob (:1297). */
 type Site = "direct" | "batch" | "worker";
 
 /** What happened, in order: the rules and the findings ledger read this log. */
@@ -827,6 +748,8 @@ class PublicationWorld {
   readonly events: PublicationEvent[] = [];
 
   #componentCache: ComponentList | null = null;
+  /** invalidateComponentListCache calls, as components.ts counts them. */
+  #componentInvalidations = 0;
   readonly #listIds = new WeakMap<ComponentList, number>();
   readonly #listContents = new WeakMap<ComponentList, ComponentState>();
   #listCount = 0;
@@ -1059,6 +982,7 @@ class PublicationWorld {
     }
     const id = ++this.#listCount;
     const actor = this.#actor();
+    const invalidationsAtStart = this.#componentInvalidations;
     const window = { seen: [this.components] };
     this.#componentWindows.add(window);
     this.events.push({ kind: "list load started", actor, list: id });
@@ -1088,14 +1012,20 @@ class PublicationWorld {
           })),
       })
       .then((list) => {
-        // components.ts:1424-1426: cached when the load ends.
-        this.#componentCache = list;
+        // components.ts:1431-1433: cached when the load ends, unless an
+        // invalidation came while it ran.
+        if (
+          MUTANT === "mirror-cache-keeps-invalidated-load" ||
+          invalidationsAtStart === this.#componentInvalidations
+        )
+          this.#componentCache = list;
         return list;
       });
   }
 
   invalidateComponentListCache(): void {
     this.#componentCache = null;
+    this.#componentInvalidations++;
   }
 
   executeRoutesScript(html: string): Promise<unknown> {
@@ -1159,7 +1089,7 @@ class PublicationWorld {
   /**
    * transpilePage resolved (see the page-transpile.ts mock): on the main
    * thread its caller runs its generation check next, with the sources on
-   * disk now, and only when there is a result (processing.ts:731, 1491-1495).
+   * disk now, and only when there is a result (processing.ts:736, 1512-1516).
    */
   onCompiled(withResult: boolean): void {
     const actor = this.#actor();
@@ -1250,7 +1180,7 @@ class PublicationWorld {
     const actor = this.#actor();
     if (this.#isTemplateDistPath(path))
       // removePage of a template whose routes were never recorded
-      // (processing.ts:1583-1584) removes dist/ of the template file.
+      // (processing.ts:1644-1645) removes dist/ of the template file.
       return this.ctx.gate({
         kind: "dist delete",
         label: `${capitalize(actor)}'s delete of dist/${basename(path)} lands`,
@@ -1430,16 +1360,18 @@ class PublicationWorld {
   // ── Watcher mirror (watch.ts) and actions ──
 
   /**
-   * The dev boot (transpile.ts:355-367): watchFiles runs the boot compile
+   * The dev boot (transpile.ts:357-370): watchFiles runs the boot compile
    * inside the real withCompilationPublisher, which holds every reload the
    * boot compile and its end-of-boot rebuild publish and joins their queued
-   * dist writes (compilation-events.ts:20-56, 64-77, processing.ts:590).
+   * dist writes (compilation-events.ts:20-56, 64-101, processing.ts:590).
    * Jobs started by watcher events run outside it (the watchers were created
    * before it), so their reloads go out at once. Once it resolves,
    * watchFiles creates the components watcher (watch.ts:455) and returns,
-   * and transpile.ts sends the held reloads after the post exec phase, which
-   * has no entries here; a reload is judged by what memory holds when it is
-   * sent, so nothing between those two moments can change what it announces.
+   * and transpile.ts sends the held reloads that are still current
+   * (isHeldPublicationCurrent) after the post exec phase, which has no
+   * entries here; a reload is judged by what memory holds when it is sent,
+   * and whether it is current by the page's generation then, so nothing
+   * between those two moments can change either.
    */
   async #boot(): Promise<void> {
     const held: [string, unknown][] = [];
@@ -1449,7 +1381,12 @@ class PublicationWorld {
       { onPageErrors: "publish" },
     );
     this.componentWatcherReady = true;
-    for (const [event, payload] of held) eventEmitter.emit(event, payload);
+    for (const [event, payload] of held)
+      if (
+        MUTANT === "mirror-held-reload-unchecked" ||
+        isHeldPublicationCurrent(payload)
+      )
+        eventEmitter.emit(event, payload);
   }
 
   /** watch.ts:367-378: the boot compile, then the pages removed while it ran. */
@@ -1902,7 +1839,7 @@ const NoStepBack: Rule<World> = {
 const NothingStaleAfterEvent: Rule<World> = {
   name: "NothingStaleAfterEvent",
   sentence:
-    "Once the watcher has reported a page save or a component edit, the memory store and the reload stream never take content built from an older page save or site-nav save: both handlers claim the page's generation at the event (processing.ts:1463-1467 and 919-923), so any job that started earlier can no longer publish (processing.ts:526-534; processing-build.test.ts \"gives a queued direct page edit ownership over an older broad rebuild\"). A route template's save claims again after it reads the template (processing.ts:1539 -> 657-672), which is the template-read-before-claim finding. A component add and a re-created page start a full rebuild, which claims nothing at the event, so they are not such events.",
+    "Once the watcher has reported a page save or a component edit, the memory store and the reload stream never take content built from an older page save or site-nav save: both handlers claim the page's generation at the event (processing.ts:1484-1488 and 929-933), so any job that started earlier can no longer publish (processing.ts:526-534; processing-build.test.ts \"gives a queued direct page edit ownership over an older broad rebuild\"). A route template's save publishes under the generation it claimed at the event (processing.ts:1569-1578). A component add and a re-created page start a full rebuild, which claims nothing at the event, so they are not such events.",
   when: "every step",
   check: (w) => {
     const found: RuleBreak[] = [];
@@ -1961,7 +1898,7 @@ const deleteFloors = (
 const DeletedStaysDeleted: Rule<World> = {
   name: "DeletedStaysDeleted",
   sentence:
-    "After a delete, nothing stores the page in memory or sends a reload for it with content from before the delete, and with no later save nothing stores or reloads it at all (processing.ts:1567-1569).",
+    "After a delete, nothing stores the page in memory or sends a reload for it with content from before the delete, and with no later save nothing stores or reloads it at all (processing.ts:1602-1604).",
   when: "every step",
   check: (w) => {
     const found: RuleBreak[] = [];
@@ -1989,7 +1926,7 @@ const DeletedStaysDeleted: Rule<World> = {
 const DistDeletedStaysDeleted: Rule<World> = {
   name: "DistDeletedStaysDeleted",
   sentence:
-    "Once a delete has removed the page's file from dist/, no write puts back content from before the delete, and with no later save no write puts the file back at all (processing.ts:1567-1569: no resurrection on disk).",
+    "Once a delete has removed the page's file from dist/, no write puts back content from before the delete, and with no later save no write puts the file back at all (processing.ts:1602-1604: no resurrection on disk).",
   when: "every step",
   check: (w) => {
     const found: RuleBreak[] = [];
@@ -2081,7 +2018,7 @@ const MemoryMatchesDist: Rule<World> = {
 const LastReloadIsCurrent: Rule<World> = {
   name: "LastReloadIsCurrent",
   sentence:
-    "When nothing is pending and memory holds content a job stored for the page, a reload was sent after that store and announced it: every store is followed by its reload (processing.ts:761, 1331, 1525), and the boot compile's reloads are sent once boot ends (transpile.ts:365-366).",
+    "When nothing is pending and memory holds content a job stored for the page, a reload was sent after that store and announced it: every store is followed by its reload (processing.ts:769, 1349, 1553), and the boot compile's reloads are sent once boot ends, except one whose page a newer job has claimed since, which sends its own when it stores (transpile.ts:366-370).",
   when: "settled",
   check: (w) => {
     const found: RuleBreak[] = [];
@@ -2184,17 +2121,17 @@ const WITNESSES = {
         );
       }),
   },
-  /** pageProcessing's check (processing.ts:1495) drops a superseded compile. */
+  /** pageProcessing's check (processing.ts:1516) drops a superseded compile. */
   "direct check drops a stale compile": {
     when: "settled",
     reached: droppedAt("direct"),
   },
-  /** processPageBatch.runJob's check (processing.ts:731) drops a superseded compile. */
+  /** processPageBatch.runJob's check (processing.ts:736) drops a superseded compile. */
   "batch check drops a stale compile": {
     when: "settled",
     reached: droppedAt("batch"),
   },
-  /** runWorkerJob's check (processing.ts:1282) drops a superseded worker result. */
+  /** runWorkerJob's check (processing.ts:1297) drops a superseded worker result. */
   "worker check drops a stale result": {
     when: "settled",
     reached: droppedAt("worker"),
@@ -2220,31 +2157,6 @@ const WITNESSES = {
   "boot publishes": {
     when: "settled",
     reached: (w) => (w.stores.get("the boot compile") ?? 0) > 0,
-  },
-  /**
-   * The boot compile stored the page after you deleted it during boot, and
-   * once nothing is pending memory and dist/ are empty: only the end of
-   * boot's removePage (watch.ts:372-377) can clear that store, since the
-   * trailing rebuild lists no page and so removes nothing.
-   */
-  "end of boot removes what the boot compile stored": {
-    when: "settled",
-    reached: (w) => {
-      const deletedAt = w.events.findIndex((event) => event.kind === "delete");
-      return (
-        deletedAt >= 0 &&
-        w.events.some(
-          (event, index) =>
-            index > deletedAt &&
-            event.kind === "store" &&
-            event.actor === "the boot compile",
-        ) &&
-        w.source === null &&
-        w.routes.every(
-          (route) => !w.memoryVersion(route) && !w.distVersion(route),
-        )
-      );
-    },
   },
 } satisfies Record<string, Omit<Witness<World>, "name">>;
 
@@ -2359,8 +2271,11 @@ const SCENARIOS = {
       "component edit published",
       "direct check drops a stale compile",
       "batch check drops a stale compile",
-      "stale write dropped",
     ],
+    // No "stale write dropped" here: the only store whose write the
+    // re-check could drop was one made after a newer save, while the job
+    // awaited the manifest; the re-check after that await (processing.ts:751)
+    // now stops it before the store.
     minSchedules: 28,
   }),
   serverRemovedVsComponentRebuildPlain: publicationScenario({
@@ -2396,8 +2311,8 @@ const SCENARIOS = {
       "component edit published",
       "direct check drops a stale compile",
       "batch check drops a stale compile",
-      "stale write dropped",
     ],
+    // No "stale write dropped": see serverRemovedVsComponentRebuild.
     minSchedules: 38,
   }),
   serverAddedVsComponentRebuildPlain: publicationScenario({
@@ -2462,7 +2377,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "batch check drops a stale compile"],
-    minSchedules: 65,
+    minSchedules: 29,
   }),
   serverDeleteVsComponentRebuildPlain: publicationScenario({
     ...base,
@@ -2478,7 +2393,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "batch check drops a stale compile"],
-    minSchedules: 57,
+    minSchedules: 25,
   }),
   staticSaveVsDelete: publicationScenario({
     ...base,
@@ -2498,7 +2413,7 @@ const SCENARIOS = {
       "re-created page published",
       "direct check drops a stale compile",
     ],
-    minSchedules: 130,
+    minSchedules: 27,
   }),
   staticDeleteVsFullRebuildSerial: publicationScenario({
     ...base,
@@ -2514,7 +2429,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "batch check drops a stale compile"],
-    minSchedules: 110,
+    minSchedules: 23,
   }),
   staticSaveComponentEditThenDelete: publicationScenario({
     ...base,
@@ -2542,7 +2457,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "stale write dropped",
     ],
-    minSchedules: 199,
+    minSchedules: 44,
   }),
 
   serverSaveVsDelete: publicationScenario({
@@ -2566,7 +2481,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "direct check drops a stale compile"],
-    minSchedules: 36,
+    minSchedules: 6,
   }),
   staticDeleteAddRecreate: publicationScenario({
     ...base,
@@ -2597,7 +2512,7 @@ const SCENARIOS = {
       "re-created page published",
       "component add published",
     ],
-    minSchedules: 254,
+    minSchedules: 22,
   }),
 
   // ── Boot ──
@@ -2614,7 +2529,7 @@ const SCENARIOS = {
       "dist write",
     ],
     witnesses: ["boot publishes", "newest content reloaded"],
-    minSchedules: 4,
+    minSchedules: 2,
   }),
   staticBootWorkers: publicationScenario({
     ...base,
@@ -2631,7 +2546,7 @@ const SCENARIOS = {
       "dist write",
     ],
     witnesses: ["boot publishes", "newest content reloaded"],
-    minSchedules: 4,
+    minSchedules: 2,
   }),
   staticBootSaveSerial: publicationScenario({
     ...base,
@@ -2653,7 +2568,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "batch check drops a stale compile",
     ],
-    minSchedules: 161,
+    minSchedules: 70,
   }),
   staticBootDeleteSerial: publicationScenario({
     ...base,
@@ -2670,7 +2585,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "boot publishes"],
-    minSchedules: 312,
+    minSchedules: 27,
   }),
 
   // ── Saves and full rebuilds ──
@@ -2720,7 +2635,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "batch check drops a stale compile",
     ],
-    minSchedules: 91,
+    minSchedules: 41,
   }),
   staticVsFullRebuildWorkers: publicationScenario({
     ...base,
@@ -2742,7 +2657,7 @@ const SCENARIOS = {
       "newest content reloaded",
       "worker check drops a stale result",
     ],
-    minSchedules: 176,
+    minSchedules: 69,
   }),
   staticTwoSavesVsFullRebuildWorkers: publicationScenario({
     ...base,
@@ -2752,7 +2667,7 @@ const SCENARIOS = {
     componentAdds: 1,
     workers: true,
     when: {
-      // Aimed at the enqueue-time claim (processing.ts:1463-1467): the
+      // Aimed at the enqueue-time claim (processing.ts:1484-1488): the
       // second save is queued behind the first while the worker pass holds
       // the first save's generation.
       "component add": (w) => w.savesDone >= 1,
@@ -2776,7 +2691,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "worker check drops a stale result",
     ],
-    minSchedules: 246,
+    minSchedules: 86,
   }),
   serverRemovedVsFullRebuildSerial: publicationScenario({
     ...base,
@@ -2798,7 +2713,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "batch check drops a stale compile",
     ],
-    minSchedules: 621,
+    minSchedules: 294,
   }),
   serverRemovedVsFullRebuildSerialPlain: publicationScenario({
     ...base,
@@ -2818,7 +2733,7 @@ const SCENARIOS = {
       "direct check drops a stale compile",
       "batch check drops a stale compile",
     ],
-    minSchedules: 433,
+    minSchedules: 200,
   }),
   serverRemovedVsFullRebuildWorkers: publicationScenario({
     ...base,
@@ -2838,7 +2753,7 @@ const SCENARIOS = {
       "dist write",
     ],
     witnesses: ["newest save published", "worker check drops a stale result"],
-    minSchedules: 1694,
+    minSchedules: 712,
   }),
   serverRemovedVsFullRebuildWorkersPlain: publicationScenario({
     ...base,
@@ -2856,7 +2771,7 @@ const SCENARIOS = {
       "dist write",
     ],
     witnesses: ["newest save published", "worker check drops a stale result"],
-    minSchedules: 1162,
+    minSchedules: 446,
   }),
   componentEditVsFullRebuildSerial: publicationScenario({
     ...base,
@@ -2875,7 +2790,7 @@ const SCENARIOS = {
       "component add published",
       "batch check drops a stale compile",
     ],
-    minSchedules: 258,
+    minSchedules: 93,
   }),
   componentEditVsFullRebuildWorkers: publicationScenario({
     ...base,
@@ -2896,7 +2811,7 @@ const SCENARIOS = {
       "component add published",
       "worker check drops a stale result",
     ],
-    minSchedules: 483,
+    minSchedules: 147,
   }),
 
   componentEditVsFullRebuildThenSave: publicationScenario({
@@ -2907,7 +2822,7 @@ const SCENARIOS = {
     componentEdits: 1,
     componentAdds: 1,
     when: {
-      // Aimed at the component list cache (components.ts:1424-1426): the
+      // Aimed at the component list cache (components.ts:1431-1433): the
       // edit comes while the full rebuild's list load is pending, and the
       // save, once both rebuilds are done, takes whatever list is cached.
       "component edit": (w) =>
@@ -2928,7 +2843,7 @@ const SCENARIOS = {
       "component add published",
       "batch check drops a stale compile",
     ],
-    minSchedules: 114,
+    minSchedules: 21,
   }),
 
   // ── Route templates ──
@@ -2951,7 +2866,7 @@ const SCENARIOS = {
       "newest content reloaded",
       "batch check drops a stale compile",
     ],
-    minSchedules: 99,
+    minSchedules: 77,
   }),
   templateSaveVsDelete: publicationScenario({
     ...base,
@@ -2969,7 +2884,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "re-created page published"],
-    minSchedules: 246,
+    minSchedules: 38,
   }),
   templateVsBootSaveSerial: publicationScenario({
     ...base,
@@ -2992,7 +2907,7 @@ const SCENARIOS = {
       "newest content reloaded",
       "batch check drops a stale compile",
     ],
-    minSchedules: 523,
+    minSchedules: 173,
   }),
   templateVsBootSaveWorkers: publicationScenario({
     ...base,
@@ -3016,7 +2931,7 @@ const SCENARIOS = {
       "boot publishes",
       "worker check drops a stale result",
     ],
-    minSchedules: 821,
+    minSchedules: 270,
   }),
   templateVsBootDeleteSerial: publicationScenario({
     ...base,
@@ -3034,12 +2949,12 @@ const SCENARIOS = {
       "dist write",
       "dist delete",
     ],
-    witnesses: [
-      "deleted page gone",
-      "boot publishes",
-      "end of boot removes what the boot compile stored",
-    ],
-    minSchedules: 588,
+    // No witness that the end of boot's removePage clears a store the boot
+    // compile made after the delete: the boot compile claims each page once
+    // it is listed, before it reads it, so the delete supersedes it and it
+    // stores nothing after the delete (processing.ts:1172-1181).
+    witnesses: ["deleted page gone", "boot publishes"],
+    minSchedules: 31,
   }),
   templateVsBootDeleteWorkers: publicationScenario({
     ...base,
@@ -3059,12 +2974,12 @@ const SCENARIOS = {
       "dist write",
       "dist delete",
     ],
-    witnesses: [
-      "deleted page gone",
-      "boot publishes",
-      "end of boot removes what the boot compile stored",
-    ],
-    minSchedules: 652,
+    // No witness that the end of boot's removePage clears a store the boot
+    // compile made after the delete: the boot compile claims each page once
+    // it is listed, before it reads it, so the delete supersedes it and it
+    // stores nothing after the delete (processing.ts:1172-1181).
+    witnesses: ["deleted page gone", "boot publishes"],
+    minSchedules: 36,
   }),
   templateFullRebuildVsDeleteSerial: publicationScenario({
     ...base,
@@ -3082,7 +2997,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone"],
-    minSchedules: 170,
+    minSchedules: 26,
   }),
   templateTwoSaves: publicationScenario({
     ...base,
@@ -3112,7 +3027,7 @@ const SCENARIOS = {
       "dist delete",
     ],
     witnesses: ["deleted page gone", "worker check drops a stale result"],
-    minSchedules: 202,
+    minSchedules: 30,
   }),
 } satisfies Record<string, Scenario<World>>;
 
@@ -3121,346 +3036,11 @@ const SCENARIOS = {
 // A scenario the current code breaks stays strict: it passes only while each
 // listed finding breaks each listed rule in exactly the listed number of
 // schedules, with exactly the listed number of violations, and while every
-// violation's culprits are events the listed findings produced. Each
-// finding's `faulty` picks out its own events from the history: the stores
-// (or held reloads) its bug makes, plus the reloads and writes that carry
-// what those stores stored. Each finding also has replay tests below.
-
-/** A save or delete of the page (a re-create is a save). */
-const isPageEvent = (event: PublicationEvent): boolean =>
-  event.kind === "save" || event.kind === "delete";
-
-/** Anything the user does. */
-const isUserEvent = (event: PublicationEvent): boolean =>
-  isPageEvent(event) ||
-  event.kind === "component edit" ||
-  event.kind === "component add";
-
-/** The jobs processAllPages runs: a full rebuild, or the boot compile. */
-const isFullRebuild = (actor: string): boolean =>
-  /^(full rebuild \d+|the boot compile)$/.test(actor);
-
-/** `stores`, plus every reload and dist write that carries what one of them stored. */
-const withConsequences = (
-  events: readonly PublicationEvent[],
-  stores: ReadonlySet<number>,
-): Set<number> => {
-  const faulty = new Set(stores);
-  for (const [index, event] of events.entries())
-    if (
-      (event.kind === "reload" || event.kind === "dist write") &&
-      stores.has(event.source)
-    )
-      faulty.add(index);
-  return faulty;
-};
-
-/** The stores `isFaulty` picks, with the index of the storing job's last generation check. */
-const faultyStores = (
-  events: readonly PublicationEvent[],
-  isFaulty: (
-    store: Extract<PublicationEvent, { kind: "store" }>,
-    index: number,
-    checkedAt: number,
-  ) => boolean,
-): Set<number> => {
-  const stores = new Set<number>();
-  for (const [index, event] of events.entries()) {
-    if (event.kind !== "store" || !event.version) continue;
-    const checkedAt = lastBefore(
-      events,
-      index,
-      (candidate) =>
-        candidate.kind === "checkpoint" && candidate.actor === event.actor,
-    );
-    if (checkedAt !== undefined && isFaulty(event, index, checkedAt))
-      stores.add(index);
-  }
-  return stores;
-};
-
-/**
- * manifest-await-between-check-and-store: a store of a page version with a
- * server script, by a job whose generation check came before a user event
- * or another job's check or store. Only `await devManifestForPage(...)`
- * sits between the check and the store (processing.ts:731/748, 1282/1318,
- * 1495/1512), and it waits on I/O only when a component has a build script.
- */
-const manifestAwaitFaults = (w: World): Set<number> => {
-  if (!w.options.componentBuildScript) return new Set();
-  return withConsequences(
-    w.events,
-    faultyStores(
-      w.events,
-      (store, index, checkedAt) =>
-        w.options.versions[store.version!.page].serverScript &&
-        w.events
-          .slice(checkedAt + 1, index)
-          .some(
-            (between) =>
-              isUserEvent(between) ||
-              ((between.kind === "checkpoint" || between.kind === "store") &&
-                between.actor !== store.actor),
-          ),
-    ),
-  );
-};
-
-/**
- * template-read-before-claim: a route template's store by a job that reads
- * the template before it claims (processAllPages, or pageProcessing's second
- * claim in processPageBatch), whose content is the version it read, was no
- * longer the file on disk at its generation check, and passed that check
- * although a save or delete came between the start of that read and the
- * check (processing.ts:354/407 and page-transpile.ts:236-237).
- */
-const templateReadFaults = (w: World): Set<number> => {
-  if (!w.options.template) return new Set();
-  return withConsequences(
-    w.events,
-    faultyStores(w.events, (store, _index, checkedAt) => {
-      if (
-        !/^(full rebuild \d+|the boot compile|the save-\d+ job)$/.test(
-          store.actor,
-        )
-      )
-        return false;
-      const checkpoint = w.events[checkedAt];
-      const readAt = lastBefore(
-        w.events,
-        checkedAt,
-        (event) => event.kind === "read" && event.actor === store.actor,
-      );
-      const read = readAt === undefined ? undefined : w.events[readAt];
-      return (
-        read?.kind === "read" &&
-        checkpoint.kind === "checkpoint" &&
-        read.version === store.version!.page &&
-        checkpoint.source !== read.version &&
-        w.events.slice(read.startedAt, checkedAt).some(isPageEvent)
-      );
-    }),
-  );
-};
-
-/**
- * worker-pass-shares-an-older-generation: a store by a save or component
- * rebuild job, of content older than what a full rebuild's page worker had
- * already stored, when that full rebuild started after the job's own event.
- * The worker pass captures the page's current generation without claiming
- * one (processing.ts:1254-1267), so it shares the generation of the job that
- * claimed before it started, and both pass their checks (:1282, :1495 or
- * :731): whichever lands last wins, even when it is the older one.
- */
-const workerCaptureFaults = (w: World): Set<number> =>
-  withConsequences(
-    w.events,
-    faultyStores(w.events, (store, index) => {
-      if (isFullRebuild(store.actor)) return false;
-      const ownStart = w.startedAt.get(store.actor);
-      if (ownStart === undefined) return false;
-      return w.events.slice(0, index).some((earlier, earlierAt) => {
-        if (
-          earlier.kind !== "store" ||
-          !earlier.version ||
-          !isFullRebuild(earlier.actor) ||
-          (w.startedAt.get(earlier.actor) ?? -1) <= ownStart ||
-          !isOlder(store.version!, earlier.version)
-        )
-          return false;
-        const checkedAt = lastBefore(
-          w.events,
-          earlierAt,
-          (event) =>
-            event.kind === "checkpoint" && event.actor === earlier.actor,
-        );
-        const checkpoint =
-          checkedAt === undefined ? undefined : w.events[checkedAt];
-        return (
-          checkpoint?.kind === "checkpoint" && checkpoint.site === "worker"
-        );
-      });
-    }),
-  );
-
-/**
- * component-list-loaded-before-claim: a full rebuild's store built from
- * components older than the files at its generation check, when a component
- * edit or add came after its component list load started and before that
- * check: processAllPages loads the list (processing.ts:1171-1175) before it
- * claims (serial, :1411 -> 657-672) or captures (workers, :1259-1267).
- */
-const componentListFaults = (w: World): Set<number> =>
-  withConsequences(
-    w.events,
-    faultyStores(w.events, (store, _index, checkedAt) => {
-      if (!isFullRebuild(store.actor)) return false;
-      const checkpoint = w.events[checkedAt];
-      if (
-        checkpoint.kind !== "checkpoint" ||
-        !componentsOlder(store.version!, checkpoint.components)
-      )
-        return false;
-      const loadedAt = lastBefore(
-        w.events,
-        checkedAt,
-        (event) => event.kind === "list loaded" && event.actor === store.actor,
-      );
-      const loaded = loadedAt === undefined ? undefined : w.events[loadedAt];
-      if (loaded?.kind !== "list loaded") return false;
-      const startedAt = lastBefore(
-        w.events,
-        loadedAt!,
-        (event) =>
-          event.kind === "list load started" && event.list === loaded.list,
-      );
-      return (
-        startedAt !== undefined &&
-        w.events
-          .slice(startedAt + 1, checkedAt)
-          .some(
-            (event) =>
-              event.kind === "component edit" || event.kind === "component add",
-          )
-      );
-    }),
-  );
-
-/**
- * dist-write-lands-after-delete: a dist write issued before a removePage
- * call that landed after that call had removed the file: removePage's `rm`
- * (processing.ts:1577-1585) is not ordered with the page's queued writes
- * (processing.ts:563-592).
- */
-const distWriteAfterDeleteFaults = (w: World): Set<number> => {
-  const faulty = new Set<number>();
-  const issuedAt = new Map<number, number>();
-  let removalAt = -1;
-  const removedAt = new Map<string, number>();
-  for (const [index, event] of w.events.entries()) {
-    if (event.kind === "remove page") removalAt = index;
-    if (event.kind === "save") {
-      removalAt = -1;
-      removedAt.clear();
-    }
-    if (event.kind === "dist write issued") issuedAt.set(event.write, index);
-    if (event.kind === "dist delete" && removalAt >= 0)
-      removedAt.set(event.route, removalAt);
-    if (event.kind === "dist write") {
-      const removal = removedAt.get(event.route);
-      if (
-        removal !== undefined &&
-        (issuedAt.get(event.write) ?? Infinity) < removal
-      )
-        faulty.add(index);
-    }
-  }
-  return faulty;
-};
-
-/**
- * component-list-cache-keeps-an-older-load: a store by a job that took the
- * cached component list while it held older components than the files,
- * after a component edit or add came between the start of that list's load
- * and the cache hit. Every component edit clears the cache
- * (processing.ts:904), but a load that started before the clear still sets
- * the cache when it ends (components.ts:1424-1426).
- */
-const staleCacheFaults = (w: World): Set<number> =>
-  withConsequences(
-    w.events,
-    faultyStores(w.events, (store, _index, checkedAt) => {
-      const hitAt = lastBefore(
-        w.events,
-        checkedAt,
-        (event) =>
-          (event.kind === "list cache hit" ||
-            event.kind === "list load started") &&
-          event.actor === store.actor,
-      );
-      const hit = hitAt === undefined ? undefined : w.events[hitAt];
-      if (hit?.kind !== "list cache hit") return false;
-      const held = {
-        page: 0,
-        component: hit.held.nav,
-        footer: hit.held.footer,
-      };
-      if (!componentsOlder(held, hit.components)) return false;
-      const startedAt = lastBefore(
-        w.events,
-        hitAt!,
-        (event) =>
-          event.kind === "list load started" && event.list === hit.list,
-      );
-      return (
-        startedAt !== undefined &&
-        componentsOlder(store.version!, hit.components) &&
-        w.events
-          .slice(startedAt + 1, hitAt)
-          .some(
-            (event) =>
-              event.kind === "component edit" || event.kind === "component add",
-          )
-      );
-    }),
-  );
-
-/**
- * boot-reload-sent-after-a-newer-save: a reload by the boot compile sent
- * after a page save or component edit was reported. The boot compile
- * publishes each reload while its generation is current, but the boot's
- * compilation publisher holds it (compilation-events.ts:71-77) and
- * transpile.ts sends it once boot ends (transpile.ts:365-366) with no second
- * check, so it announces whatever memory holds then, before the newer job
- * has stored.
- */
-const heldBootReloadFaults = (w: World): Set<number> => {
-  const faulty = new Set<number>();
-  let reported = false;
-  for (const [index, event] of w.events.entries()) {
-    if (
-      (event.kind === "save" && !event.recreate) ||
-      event.kind === "component edit"
-    )
-      reported = true;
-    if (
-      event.kind === "reload" &&
-      event.actor === "the boot compile" &&
-      reported
-    )
-      faulty.add(index);
-  }
-  return faulty;
-};
-
-const MANIFEST_AWAIT = {
-  id: "manifest-await-between-check-and-store",
-  faulty: manifestAwaitFaults,
-};
-const TEMPLATE_READ = {
-  id: "template-read-before-claim",
-  faulty: templateReadFaults,
-};
-const COMPONENT_LIST = {
-  id: "component-list-loaded-before-claim",
-  faulty: componentListFaults,
-};
-const WORKER_CAPTURE = {
-  id: "worker-pass-shares-an-older-generation",
-  faulty: workerCaptureFaults,
-};
-const STALE_CACHE = {
-  id: "component-list-cache-keeps-an-older-load",
-  faulty: staleCacheFaults,
-};
-const DIST_WRITE_AFTER_DELETE = {
-  id: "dist-write-lands-after-delete",
-  faulty: distWriteAfterDeleteFaults,
-};
-const HELD_BOOT_RELOAD = {
-  id: "boot-reload-sent-after-a-newer-save",
-  faulty: heldBootReloadFaults,
-};
+// violation's culprits are events the listed findings produced. A finding
+// has an `id` and a `faulty` predicate that picks out its own events from the
+// history (the stores its bug makes, plus the reloads and writes that carry
+// what those stores stored), and replay tests below. Every finding this check
+// has found is fixed, so the ledger is empty: any break fails the run.
 
 /**
  * Per scenario, each finding it shows and, per rule, [schedules,
@@ -3471,347 +3051,9 @@ const HELD_BOOT_RELOAD = {
  */
 const LEDGER: Partial<
   Record<keyof typeof SCENARIOS, readonly KnownFinding<World>[]>
-> = {
-  serverVsComponentRebuild: [
-    { ...MANIFEST_AWAIT, breaks: { NothingStaleAfterEvent: [2, 3] } },
-  ],
-  serverRemovedVsComponentRebuild: [
-    {
-      ...MANIFEST_AWAIT,
-      breaks: {
-        NoStepBack: [2, 4],
-        NothingStaleAfterEvent: [3, 6],
-        SettlesFresh: [2, 2],
-        MemoryMatchesDist: [2, 2],
-      },
-    },
-  ],
-  serverAddedVsComponentRebuild: [
-    {
-      ...MANIFEST_AWAIT,
-      breaks: {
-        NoStepBack: [1, 2],
-        NothingStaleAfterEvent: [4, 8],
-        SettlesFresh: [1, 1],
-        MemoryMatchesDist: [1, 1],
-      },
-    },
-  ],
-  serverDeleteVsComponentRebuild: [
-    {
-      ...MANIFEST_AWAIT,
-      breaks: {
-        DeletedStaysDeleted: [8, 16],
-        SettlesFresh: [8, 8],
-        MemoryMatchesDist: [8, 8],
-      },
-    },
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [6, 6],
-        SettlesFresh: [6, 6],
-        MemoryMatchesDist: [6, 6],
-      },
-    },
-  ],
-  serverDeleteVsComponentRebuildPlain: [
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [6, 6],
-        SettlesFresh: [6, 6],
-        MemoryMatchesDist: [6, 6],
-      },
-    },
-  ],
-  staticSaveVsDelete: [
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [6, 6],
-        SettlesFresh: [6, 6],
-        MemoryMatchesDist: [6, 6],
-      },
-    },
-  ],
-  staticDeleteVsFullRebuildSerial: [
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [12, 12],
-        SettlesFresh: [12, 12],
-        MemoryMatchesDist: [12, 12],
-      },
-    },
-  ],
-  staticSaveComponentEditThenDelete: [
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [85, 85],
-        SettlesFresh: [85, 85],
-        MemoryMatchesDist: [85, 85],
-      },
-    },
-  ],
-  serverSaveVsDelete: [
-    {
-      ...MANIFEST_AWAIT,
-      breaks: {
-        DeletedStaysDeleted: [8, 16],
-        SettlesFresh: [8, 8],
-        MemoryMatchesDist: [8, 8],
-      },
-    },
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [6, 6],
-        SettlesFresh: [6, 6],
-        MemoryMatchesDist: [6, 6],
-      },
-    },
-  ],
-  staticBootSaveSerial: [
-    { ...HELD_BOOT_RELOAD, breaks: { NothingStaleAfterEvent: [8, 8] } },
-  ],
-  staticBootDeleteSerial: [
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [96, 96],
-        SettlesFresh: [60, 60],
-        MemoryMatchesDist: [60, 60],
-      },
-    },
-  ],
-  serverAddedTwoSaves: [
-    { ...MANIFEST_AWAIT, breaks: { NothingStaleAfterEvent: [1, 2] } },
-  ],
-  staticVsFullRebuildWorkers: [
-    {
-      ...WORKER_CAPTURE,
-      breaks: {
-        NoStepBack: [2, 4],
-        DistNoStepBack: [2, 2],
-        SettlesFresh: [2, 2],
-      },
-    },
-  ],
-  staticTwoSavesVsFullRebuildWorkers: [
-    {
-      ...WORKER_CAPTURE,
-      breaks: { NoStepBack: [6, 12], DistNoStepBack: [4, 4] },
-    },
-  ],
-  serverRemovedVsFullRebuildSerial: [
-    {
-      ...MANIFEST_AWAIT,
-      breaks: {
-        NoStepBack: [40, 80],
-        NothingStaleAfterEvent: [60, 120],
-        SettlesFresh: [40, 40],
-        MemoryMatchesDist: [40, 40],
-      },
-    },
-  ],
-  serverRemovedVsFullRebuildWorkers: [
-    {
-      ...MANIFEST_AWAIT,
-      breaks: {
-        NoStepBack: [44, 88],
-        NothingStaleAfterEvent: [66, 132],
-        SettlesFresh: [44, 44],
-        MemoryMatchesDist: [44, 44],
-      },
-    },
-    {
-      ...WORKER_CAPTURE,
-      breaks: {
-        NoStepBack: [12, 24],
-        DistNoStepBack: [12, 12],
-        SettlesFresh: [12, 12],
-      },
-    },
-  ],
-  serverRemovedVsFullRebuildWorkersPlain: [
-    {
-      ...WORKER_CAPTURE,
-      breaks: {
-        NoStepBack: [12, 24],
-        DistNoStepBack: [12, 12],
-        SettlesFresh: [12, 12],
-      },
-    },
-  ],
-  componentEditVsFullRebuildSerial: [
-    {
-      ...COMPONENT_LIST,
-      breaks: {
-        NoStepBack: [26, 52],
-        NothingStaleAfterEvent: [68, 136],
-        DistNoStepBack: [26, 26],
-        SettlesFresh: [68, 68],
-      },
-    },
-  ],
-  componentEditVsFullRebuildWorkers: [
-    {
-      ...COMPONENT_LIST,
-      breaks: {
-        NoStepBack: [92, 184],
-        NothingStaleAfterEvent: [132, 264],
-        DistNoStepBack: [92, 92],
-        SettlesFresh: [92, 92],
-      },
-    },
-    {
-      ...WORKER_CAPTURE,
-      breaks: {
-        NoStepBack: [26, 52],
-        DistNoStepBack: [26, 26],
-        SettlesFresh: [26, 26],
-      },
-    },
-  ],
-  componentEditVsFullRebuildThenSave: [
-    {
-      ...COMPONENT_LIST,
-      breaks: {
-        NoStepBack: [23, 46],
-        NothingStaleAfterEvent: [56, 112],
-        DistNoStepBack: [23, 23],
-      },
-    },
-    {
-      ...STALE_CACHE,
-      breaks: { NothingStaleAfterEvent: [32, 64], SettlesFresh: [32, 32] },
-    },
-  ],
-  templateSaveVsDelete: [
-    {
-      ...TEMPLATE_READ,
-      breaks: {
-        DeletedStaysDeleted: [82, 164],
-        DistDeletedStaysDeleted: [78, 78],
-        SettlesFresh: [82, 82],
-        MemoryMatchesDist: [4, 4],
-      },
-    },
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [6, 6],
-        SettlesFresh: [6, 6],
-        MemoryMatchesDist: [6, 6],
-      },
-    },
-  ],
-  templateVsBootSaveSerial: [
-    {
-      ...TEMPLATE_READ,
-      breaks: {
-        NoStepBack: [44, 88],
-        NothingStaleAfterEvent: [78, 122],
-        DistNoStepBack: [44, 44],
-        SettlesFresh: [44, 44],
-      },
-    },
-    { ...HELD_BOOT_RELOAD, breaks: { NothingStaleAfterEvent: [56, 56] } },
-  ],
-  templateVsBootSaveWorkers: [
-    {
-      ...TEMPLATE_READ,
-      breaks: {
-        NoStepBack: [60, 120],
-        NothingStaleAfterEvent: [106, 166],
-        DistNoStepBack: [60, 60],
-        SettlesFresh: [60, 60],
-      },
-    },
-    { ...HELD_BOOT_RELOAD, breaks: { NothingStaleAfterEvent: [72, 72] } },
-  ],
-  templateVsBootDeleteSerial: [
-    {
-      ...TEMPLATE_READ,
-      breaks: {
-        DeletedStaysDeleted: [300, 300],
-        DistDeletedStaysDeleted: [180, 180],
-        SettlesFresh: [180, 180],
-        MemoryMatchesDist: [180, 180],
-      },
-    },
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [276, 276],
-        SettlesFresh: [248, 248],
-        MemoryMatchesDist: [248, 248],
-      },
-    },
-  ],
-  templateVsBootDeleteWorkers: [
-    {
-      ...TEMPLATE_READ,
-      breaks: {
-        DeletedStaysDeleted: [340, 340],
-        DistDeletedStaysDeleted: [204, 204],
-        SettlesFresh: [204, 204],
-        MemoryMatchesDist: [204, 204],
-      },
-    },
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [300, 300],
-        SettlesFresh: [272, 272],
-        MemoryMatchesDist: [272, 272],
-      },
-    },
-  ],
-  templateFullRebuildVsDeleteSerial: [
-    {
-      ...TEMPLATE_READ,
-      breaks: {
-        DeletedStaysDeleted: [68, 136],
-        DistDeletedStaysDeleted: [60, 60],
-        SettlesFresh: [68, 68],
-        MemoryMatchesDist: [8, 8],
-      },
-    },
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [12, 12],
-        SettlesFresh: [12, 12],
-        MemoryMatchesDist: [12, 12],
-      },
-    },
-  ],
-  templateTwoSaves: [
-    { ...TEMPLATE_READ, breaks: { NothingStaleAfterEvent: [2, 4] } },
-  ],
-  templateFullRebuildVsDeleteWorkers: [
-    {
-      ...TEMPLATE_READ,
-      breaks: {
-        DeletedStaysDeleted: [92, 184],
-        DistDeletedStaysDeleted: [84, 84],
-        SettlesFresh: [92, 92],
-        MemoryMatchesDist: [8, 8],
-      },
-    },
-    {
-      ...DIST_WRITE_AFTER_DELETE,
-      breaks: {
-        DistDeletedStaysDeleted: [12, 12],
-        SettlesFresh: [12, 12],
-        MemoryMatchesDist: [12, 12],
-      },
-    },
-  ],
-};
+> = {};
+
+const ALL_FINDINGS: readonly Omit<KnownFinding<World>, "breaks">[] = [];
 
 // ─── The check ───────────────────────────────────────────────────────────────
 
@@ -3943,7 +3185,7 @@ const MIRRORED: readonly {
   },
   {
     file: "transpile.ts",
-    lines: "356-367",
+    lines: "358-370",
     copiedBy: "PublicationWorld.#boot",
     text: `await watchFiles({
       bootCompile: (compileInitialSources) =>
@@ -3954,28 +3196,32 @@ const MIRRORED: readonly {
         ),
     });
     await toleratingExecFailure(() => runExecPhase("post"));
+    // A held reload whose page a newer save or delete has claimed since is
+    // dropped: that job sends its own.
     for (const [event, payload] of publications)
-      eventEmitter.emit(event, payload);`,
+      if (isHeldPublicationCurrent(payload)) eventEmitter.emit(event, payload);`,
   },
   {
     file: "lib/components.ts",
-    lines: "276-278",
+    lines: "278-281",
     copiedBy: "PublicationWorld.invalidateComponentListCache",
     text: `export const invalidateComponentListCache = () => {
   componentListCache = null;
+  componentListInvalidations++;
 };`,
   },
   {
     file: "lib/components.ts",
-    lines: "1105",
-    copiedBy: "PublicationWorld.listComponents (cache hit)",
-    text: "if (isDefaultRoots && componentListCache) return componentListCache;",
+    lines: "1108-1109",
+    copiedBy: "PublicationWorld.listComponents (cache hit, then a load)",
+    text: `if (isDefaultRoots && componentListCache) return componentListCache;
+  const invalidationsAtStart = componentListInvalidations;`,
   },
   {
     file: "lib/components.ts",
-    lines: "1424-1426",
+    lines: "1431-1433",
     copiedBy: "PublicationWorld.listComponents (cached when a load ends)",
-    text: `if (isDefaultRoots) {
+    text: `if (isDefaultRoots && invalidationsAtStart === componentListInvalidations) {
     componentListCache = builtList;
   }`,
   },
@@ -3985,15 +3231,6 @@ const collapse = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 const ONLY = process.env.INTERLEAVINGS_ONLY;
 const DISCOVER = process.env.INTERLEAVINGS_DISCOVER;
-const ALL_FINDINGS = [
-  MANIFEST_AWAIT,
-  TEMPLATE_READ,
-  COMPONENT_LIST,
-  WORKER_CAPTURE,
-  STALE_CACHE,
-  DIST_WRITE_AFTER_DELETE,
-  HELD_BOOT_RELOAD,
-];
 
 describe("dev page publication ordering (every schedule of the real processing.ts)", () => {
   const selected = Object.entries(SCENARIOS).filter(
@@ -4006,14 +3243,18 @@ describe("dev page publication ordering (every schedule of the real processing.t
       const loaded = {
         "processing.ts": processingModule,
         "coalesced-run.ts": coalescedRunModule,
+        "compilation-events.ts": compilationEventsModule,
       } as Record<string, object>;
       if (mutation!.file in loaded)
         expect((loaded[mutation!.file] as { __mutant?: string }).__mutant).toBe(
           MUTANT,
         );
-      // A mutated watch.ts is read by the mirror check above.
-      else if (mutation!.file === "watch.ts")
-        expect(mutantPath(MUTANT, "watch.ts")).toBeDefined();
+      // A mutated watch.ts or components.ts is read by the mirror check above.
+      else if (
+        mutation!.file === "watch.ts" ||
+        mutation!.file === "components.ts"
+      )
+        expect(mutantPath(MUTANT, mutation!.file)).toBeDefined();
     });
   it("the code this check mirrors or fakes is unchanged (watch.ts, transpile.ts, components.ts)", () => {
     const sourceOf = (file: string): string => {
@@ -4083,29 +3324,6 @@ describe("dev page publication ordering (every schedule of the real processing.t
 // passes while the bug is there; when a fix lands, update the case and the
 // ledger above together.
 
-const SAVE_PAGE =
-  "You save the page as version 1; the watcher's change event calls pageProcessing (watch.ts:400-406)";
-const SAVE_TEMPLATE =
-  "You save the template as version 1; the watcher's change event calls pageProcessing (watch.ts:400-406)";
-const SAVE_PAGE_2 =
-  "You save the page as version 2; the watcher's change event calls pageProcessing (watch.ts:400-406)";
-const SAVE_TEMPLATE_2 =
-  "You save the template as version 2; the watcher's change event calls pageProcessing (watch.ts:400-406)";
-const EDIT_COMPONENT =
-  "You save the site-nav component; the components watcher calls selectivelyProcessPages (watch.ts:477-486)";
-const ADD_COMPONENT =
-  "You add the site-footer component, which the page uses; the components watcher starts a full rebuild (watch.ts:467-475)";
-const DELETE_PAGE =
-  "You delete the page; the watcher's unlink event calls removePage, then a full rebuild (watch.ts:407-414)";
-const DELETE_TEMPLATE =
-  "You delete the template; the watcher's unlink event calls removePage, then a full rebuild (watch.ts:407-414)";
-const DELETE_TEMPLATE_DURING_BOOT =
-  "You delete the template during boot; the watcher's unlink event calls removePage and marks it for the end of boot (watch.ts:407-414)";
-const BOOT =
-  "The dev server boots: the boot compile (processAllPages) starts (watch.ts:367-378, 433-438)";
-const BOOT_ASSETS_COPIED =
-  "The boot compile's copy of the static assets finishes (watch.ts:369)";
-
 interface ReplayCase {
   readonly title: string;
   readonly finding: string;
@@ -4122,491 +3340,69 @@ interface ReplayCase {
   readonly settlesAs: readonly string[];
 }
 
-const REPLAYS: readonly ReplayCase[] = [
-  {
-    title:
-      "a component rebuild stores the page from before a save over it (processing.ts:731 -> 748)",
-    finding: MANIFEST_AWAIT.id,
-    scenario: "serverRemovedVsComponentRebuild",
-    steps: [
-      EDIT_COMPONENT,
-      "The component rebuild finishes loading component list L2 (it holds site-nav v1)",
-      // Its generation check passes; it now awaits the manifest for L2.
-      "The component rebuild finishes reading the page (it gets version 0)",
-      SAVE_PAGE,
-      // Version 1 has no server script, so it is stored at once.
-      "The save-1 job finishes reading the page (it gets version 1)",
-      "The component manifest for L2 finishes building, after build-stamp's build script (started by the component rebuild)",
-      "The save-1 job's write of dist/index.html (page v1 + site-nav v1) lands",
-    ],
-    breaks: [
-      "NoStepBack",
-      "NothingStaleAfterEvent",
-      "SettlesFresh",
-      "MemoryMatchesDist",
-    ],
-    settlesAs: [
-      "memory index.html: page v0 + site-nav v1; dist/index.html: page v1 + site-nav v1",
-      "reloads sent: page v1 + site-nav v1 (by the save-1 job), page v0 + site-nav v1 (by the component rebuild)",
-    ],
-  },
-  {
-    title:
-      "a save stores the page with the components from before a component edit (processing.ts:1495 -> 1512)",
-    finding: MANIFEST_AWAIT.id,
-    scenario: "serverAddedVsComponentRebuild",
-    steps: [
-      SAVE_PAGE,
-      // Version 1 adds a server script: the save awaits the manifest for L1.
-      "The save-1 job finishes reading the page (it gets version 1)",
-      EDIT_COMPONENT,
-      "The component rebuild finishes loading component list L2 (it holds site-nav v1)",
-      "The component rebuild finishes reading the page (it gets version 1)",
-      "The component manifest for L2 finishes building, after build-stamp's build script (started by the component rebuild)",
-      "The component manifest for L1 finishes building, after build-stamp's build script (started by the save-1 job)",
-      "The component rebuild's write of dist/index.html (page v1 + site-nav v1) lands",
-    ],
-    breaks: [
-      "NoStepBack",
-      "NothingStaleAfterEvent",
-      "SettlesFresh",
-      "MemoryMatchesDist",
-    ],
-    settlesAs: [
-      "memory index.html: page v1 + site-nav v0; dist/index.html: page v1 + site-nav v1",
-      "reloads sent: page v1 + site-nav v1 (by the component rebuild), page v1 + site-nav v0 (by the save-1 job)",
-    ],
-  },
-  {
-    title:
-      "a page worker's result is stored over a newer save (processing.ts:1282 -> 1318)",
-    finding: MANIFEST_AWAIT.id,
-    scenario: "serverRemovedVsFullRebuildWorkers",
-    steps: [
-      ADD_COMPONENT,
-      "Full rebuild 1 finishes listing the pages folder (the page is there)",
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0 and site-footer)",
-      // Version 0 has a server script: the manifest for L2 starts early.
-      "Full rebuild 1 finishes scanning the page for server scripts (it gets version 0)",
-      "Full rebuild 1's page worker finishes reading the page (it gets version 0)",
-      // Its generation check passes; it now awaits the manifest for L2.
-      "Full rebuild 1's page worker posts its result to the main thread",
-      SAVE_PAGE,
-      "The save-1 job finishes reading the page (it gets version 1)",
-      "The component manifest for L2 finishes building, after build-stamp's build script (started by full rebuild 1)",
-      "The save-1 job's write of dist/index.html (page v1 + site-nav v0 + site-footer) lands",
-    ],
-    breaks: [
-      "NoStepBack",
-      "NothingStaleAfterEvent",
-      "SettlesFresh",
-      "MemoryMatchesDist",
-    ],
-    settlesAs: [
-      "memory index.html: page v0 + site-nav v0 + site-footer; dist/index.html: page v1 + site-nav v0 + site-footer",
-      "reloads sent: page v1 + site-nav v0 + site-footer (by the save-1 job), page v0 + site-nav v0 + site-footer (by full rebuild 1)",
-    ],
-  },
-  {
-    title:
-      "a component rebuild stores a page deleted while it awaited the manifest (processing.ts:731 -> 748, 1570)",
-    finding: MANIFEST_AWAIT.id,
-    scenario: "serverDeleteVsComponentRebuild",
-    steps: [
-      EDIT_COMPONENT,
-      "The component rebuild finishes loading component list L2 (it holds site-nav v1)",
-      "The component rebuild finishes reading the page (it gets version 0)",
-      DELETE_PAGE,
-      "The component manifest for L2 finishes building, after build-stamp's build script (started by the component rebuild)",
-      "The delete's delete of dist/index.html lands",
-      "Full rebuild 1 finishes listing the pages folder (the page is gone)",
-      "Full rebuild 1 finishes loading component list L3 (it holds site-nav v1)",
-    ],
-    breaks: ["DeletedStaysDeleted", "SettlesFresh", "MemoryMatchesDist"],
-    settlesAs: [
-      "memory index.html: page v0 + site-nav v1; dist/index.html: nothing",
-      "reloads sent: page v0 + site-nav v1 (by the component rebuild)",
-    ],
-  },
-  {
-    title:
-      "the boot compile stores a route template read before a save over the save (processing.ts:1216-1227 then 1411 -> 657-672)",
-    finding: TEMPLATE_READ.id,
-    scenario: "templateVsBootSaveSerial",
-    steps: [
-      BOOT,
-      "The boot compile finishes listing the pages folder (the template is there)",
-      "The boot compile finishes loading component list L1 (it holds site-nav v0)",
-      "The boot compile finishes reading the template (it gets version 0)",
-      SAVE_TEMPLATE,
-      "The save-1 job finishes reading the template (it gets version 1)",
-      "The save-1 job's routes script (on version 1) finishes",
-      // The boot compile claims only now, above the save, and compiles version 0.
-      "The boot compile's routes script (on version 0) finishes",
-      "The save-1 job's write of dist/post.html (page v1 + site-nav v0) lands",
-      BOOT_ASSETS_COPIED,
-      "The boot compile's write of dist/post.html (page v0 + site-nav v0) lands",
-    ],
-    breaks: [
-      "NoStepBack",
-      "NothingStaleAfterEvent",
-      "DistNoStepBack",
-      "SettlesFresh",
-    ],
-    settlesAs: [
-      "memory post.html: page v0 + site-nav v0; dist/post.html: page v0 + site-nav v0",
-      "reloads sent: page v1 + site-nav v0 (by the save-1 job), page v0 + site-nav v0 (by the boot compile)",
-    ],
-  },
-  {
-    title:
-      "the boot compile's page worker stores a route template read before a save over the save (processing.ts:1259-1267 -> 1282)",
-    finding: TEMPLATE_READ.id,
-    scenario: "templateVsBootSaveWorkers",
-    steps: [
-      BOOT,
-      "The boot compile finishes listing the pages folder (the template is there)",
-      "The boot compile finishes loading component list L1 (it holds site-nav v0)",
-      "The boot compile finishes reading the template (it gets version 0)",
-      SAVE_TEMPLATE,
-      "The save-1 job finishes reading the template (it gets version 1)",
-      "The save-1 job's routes script (on version 1) finishes",
-      // The worker pass captures the save's generation only now, after expanding version 0.
-      "The boot compile's routes script (on version 0) finishes",
-      "The save-1 job's write of dist/post.html (page v1 + site-nav v0) lands",
-      "The boot compile's page worker posts its result to the main thread",
-      "The boot compile's write of dist/post.html (page v0 + site-nav v0) lands",
-      BOOT_ASSETS_COPIED,
-    ],
-    breaks: [
-      "NoStepBack",
-      "NothingStaleAfterEvent",
-      "DistNoStepBack",
-      "SettlesFresh",
-    ],
-    settlesAs: [
-      "memory post.html: page v0 + site-nav v0; dist/post.html: page v0 + site-nav v0",
-      "reloads sent: page v1 + site-nav v0 (by the save-1 job), page v0 + site-nav v0 (by the boot compile)",
-    ],
-  },
-  {
-    title:
-      "a full rebuild puts back the routes of a template deleted while it ran its routes script",
-    finding: TEMPLATE_READ.id,
-    scenario: "templateFullRebuildVsDeleteSerial",
-    steps: [
-      ADD_COMPONENT,
-      "Full rebuild 1 finishes listing the pages folder (the template is there)",
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0 and site-footer)",
-      "Full rebuild 1 finishes reading the template (it gets version 0)",
-      DELETE_TEMPLATE,
-      // It claims above the delete's generation and stores the route again.
-      "Full rebuild 1's routes script (on version 0) finishes",
-      "The delete's delete of dist/post.html lands",
-      "Full rebuild 1's write of dist/post.html (page v0 + site-nav v0 + site-footer) lands",
-      // The trailing rebuild finds no template, so nothing removes the route.
-      "Full rebuild 2 finishes listing the pages folder (the template is gone)",
-      "Full rebuild 2 finishes loading component list L3 (it holds site-nav v0 and site-footer)",
-    ],
-    breaks: ["DeletedStaysDeleted", "DistDeletedStaysDeleted", "SettlesFresh"],
-    settlesAs: [
-      "memory post.html: page v0 + site-nav v0 + site-footer; dist/post.html: page v0 + site-nav v0 + site-footer",
-      "reloads sent: page v0 + site-nav v0 + site-footer (by full rebuild 1)",
-    ],
-  },
-  {
-    title:
-      "a template save's own batch puts back the routes of a template deleted during its routes script (processing.ts:1539 -> 657-672)",
-    finding: TEMPLATE_READ.id,
-    scenario: "templateSaveVsDelete",
-    steps: [
-      SAVE_TEMPLATE,
-      "The save-1 job finishes reading the template (it gets version 1)",
-      DELETE_TEMPLATE,
-      "The save-1 job's routes script (on version 1) finishes",
-      "The delete's delete of dist/post.html lands",
-      "The save-1 job's write of dist/post.html (page v1 + site-nav v0) lands",
-      "Full rebuild 1 finishes listing the pages folder (the template is gone)",
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0)",
-    ],
-    breaks: ["DeletedStaysDeleted", "DistDeletedStaysDeleted", "SettlesFresh"],
-    settlesAs: [
-      "memory post.html: page v1 + site-nav v0; dist/post.html: page v1 + site-nav v0",
-      "reloads sent: page v1 + site-nav v0 (by the save-1 job)",
-    ],
-  },
-  {
-    title:
-      "the boot compile stores a template deleted during boot; the end of boot clears memory, but the boot's write lands after its rm (watch.ts:372-377)",
-    finding: TEMPLATE_READ.id,
-    scenario: "templateVsBootDeleteSerial",
-    steps: [
-      BOOT,
-      "The boot compile finishes listing the pages folder (the template is there)",
-      "The boot compile finishes loading component list L1 (it holds site-nav v0)",
-      "The boot compile finishes reading the template (it gets version 0)",
-      DELETE_TEMPLATE_DURING_BOOT,
-      "The boot compile's routes script (on version 0) finishes",
-      "The delete's delete of dist/[slug].html lands (no such file)",
-      // Boot ends: removePage runs again for the template (watch.ts:374).
-      BOOT_ASSETS_COPIED,
-      "The boot compile's delete of dist/post.html lands",
-      "The boot compile's write of dist/post.html (page v0 + site-nav v0) lands",
-      "Full rebuild 1 finishes listing the pages folder (the template is gone)",
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0)",
-    ],
-    breaks: [
-      "DeletedStaysDeleted",
-      "DistDeletedStaysDeleted",
-      "SettlesFresh",
-      "MemoryMatchesDist",
-    ],
-    settlesAs: [
-      "memory post.html: nothing; dist/post.html: page v0 + site-nav v0",
-      // The boot compile's held reload goes out once boot ends, after the removal.
-      "reloads sent: nothing (by the boot compile)",
-    ],
-  },
-  {
-    title:
-      "a save's dist/ write lands after the delete removed the file (processing.ts:563-592, 1577-1585)",
-    finding: DIST_WRITE_AFTER_DELETE.id,
-    scenario: "staticSaveVsDelete",
-    steps: [
-      SAVE_PAGE,
-      // Stored; its write passed the generation re-check and is in flight.
-      "The save-1 job finishes reading the page (it gets version 1)",
-      DELETE_PAGE,
-      "The delete's delete of dist/index.html lands",
-      "The save-1 job's write of dist/index.html (page v1 + site-nav v0) lands",
-      "Full rebuild 1 finishes listing the pages folder (the page is gone)",
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0)",
-    ],
-    breaks: ["DistDeletedStaysDeleted", "SettlesFresh", "MemoryMatchesDist"],
-    settlesAs: [
-      "memory index.html: nothing; dist/index.html: page v1 + site-nav v0",
-      "reloads sent: page v1 + site-nav v0 (by the save-1 job)",
-    ],
-  },
-  {
-    title:
-      "a full rebuild's dist/ write lands after the delete removed the file (processing.ts:563-592, 1577-1585)",
-    finding: DIST_WRITE_AFTER_DELETE.id,
-    scenario: "staticDeleteVsFullRebuildSerial",
-    steps: [
-      ADD_COMPONENT,
-      "Full rebuild 1 finishes listing the pages folder (the page is there)",
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0 and site-footer)",
-      // Stored; its write passed the generation re-check and is in flight.
-      "Full rebuild 1 finishes reading the page (it gets version 0)",
-      DELETE_PAGE,
-      "The delete's delete of dist/index.html lands",
-      "Full rebuild 1's write of dist/index.html (page v0 + site-nav v0 + site-footer) lands",
-      "Full rebuild 2 finishes listing the pages folder (the page is gone)",
-      "Full rebuild 2 finishes loading component list L3 (it holds site-nav v0 and site-footer)",
-    ],
-    breaks: ["DistDeletedStaysDeleted", "SettlesFresh", "MemoryMatchesDist"],
-    settlesAs: [
-      "memory index.html: nothing; dist/index.html: page v0 + site-nav v0 + site-footer",
-      "reloads sent: page v0 + site-nav v0 + site-footer (by full rebuild 1)",
-    ],
-  },
-  {
-    title:
-      "a full rebuild out-claims a component edit made while it loaded the component list (processing.ts:1171-1175 then 1411 -> 657-672)",
-    finding: COMPONENT_LIST.id,
-    scenario: "componentEditVsFullRebuildSerial",
-    steps: [
-      ADD_COMPONENT,
-      "Full rebuild 1 finishes listing the pages folder (the page is there)",
-      EDIT_COMPONENT,
-      // L2's load began before the edit, so it read the old site-nav.
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0 and site-footer)",
-      "The component rebuild finishes loading component list L3 (it holds site-nav v1 and site-footer)",
-      // Full rebuild 1 claims only now, above the component rebuild, and stores site-nav v0.
-      "Full rebuild 1 finishes reading the page (it gets version 0)",
-      // The component rebuild's check fails: its site-nav v1 compile is dropped.
-      "The component rebuild finishes reading the page (it gets version 0)",
-      "Full rebuild 1's write of dist/index.html (page v0 + site-nav v0 + site-footer) lands",
-    ],
-    breaks: ["NothingStaleAfterEvent", "SettlesFresh"],
-    settlesAs: [
-      "memory index.html: page v0 + site-nav v0 + site-footer; dist/index.html: page v0 + site-nav v0 + site-footer",
-      "reloads sent: page v0 + site-nav v0 + site-footer (by full rebuild 1)",
-    ],
-  },
-  {
-    title:
-      "an older save, still compiling, is stored over the worker pass that added site-footer (processing.ts:1254-1267, 1282, 1495)",
-    finding: WORKER_CAPTURE.id,
-    scenario: "staticVsFullRebuildWorkers",
-    steps: [
-      // It claims a generation and takes the cached component list (no site-footer yet).
-      SAVE_PAGE,
-      ADD_COMPONENT,
-      "Full rebuild 1 finishes listing the pages folder (the page is there)",
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0 and site-footer)",
-      "Full rebuild 1's page worker finishes reading the page (it gets version 1)",
-      // It captured the save's generation, so its check passes.
-      "Full rebuild 1's page worker posts its result to the main thread",
-      // The same generation is still current, so the save's check passes too.
-      "The save-1 job finishes reading the page (it gets version 1)",
-      "Full rebuild 1's write of dist/index.html (page v1 + site-nav v0 + site-footer) lands",
-      "The save-1 job's write of dist/index.html (page v1 + site-nav v0) lands",
-    ],
-    breaks: ["NoStepBack", "DistNoStepBack", "SettlesFresh"],
-    settlesAs: [
-      "memory index.html: page v1 + site-nav v0; dist/index.html: page v1 + site-nav v0",
-      "reloads sent: page v1 + site-nav v0 + site-footer (by full rebuild 1), page v1 + site-nav v0 (by the save-1 job)",
-    ],
-  },
-  {
-    title:
-      "a component list load that began before a component edit is cached after it, so a later save publishes the old site-nav (components.ts:1424-1426)",
-    finding: STALE_CACHE.id,
-    scenario: "componentEditVsFullRebuildThenSave",
-    steps: [
-      ADD_COMPONENT,
-      "Full rebuild 1 finishes listing the pages folder (the page is there)",
-      EDIT_COMPONENT,
-      "The component rebuild finishes loading component list L3 (it holds site-nav v1 and site-footer)",
-      // It ends after L3, so the cache now holds L2 (site-nav v0).
-      "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0 and site-footer)",
-      "The component rebuild finishes reading the page (it gets version 0)",
-      "Full rebuild 1 finishes reading the page (it gets version 0)",
-      "Full rebuild 1's write of dist/index.html (page v0 + site-nav v0 + site-footer) lands",
-      // The save takes the cached L2.
-      SAVE_PAGE,
-      "The save-1 job finishes reading the page (it gets version 1)",
-      "The save-1 job's write of dist/index.html (page v1 + site-nav v0 + site-footer) lands",
-    ],
-    breaks: [["NothingStaleAfterEvent", COMPONENT_LIST.id], "SettlesFresh"],
-    settlesAs: [
-      "memory index.html: page v1 + site-nav v0 + site-footer; dist/index.html: page v1 + site-nav v0 + site-footer",
-      "reloads sent: page v0 + site-nav v0 + site-footer (by full rebuild 1), page v1 + site-nav v0 + site-footer (by the save-1 job)",
-    ],
-  },
-  {
-    title:
-      "the boot compile's held reload goes out after a save, while memory still holds the boot's page (transpile.ts:365-366)",
-    finding: HELD_BOOT_RELOAD.id,
-    scenario: "staticBootSaveSerial",
-    steps: [
-      BOOT,
-      "The boot compile finishes listing the pages folder (the page is there)",
-      "The boot compile finishes loading component list L1 (it holds site-nav v0)",
-      "The boot compile finishes reading the page (it gets version 0)",
-      "The boot compile's write of dist/index.html (page v0 + site-nav v0) lands",
-      SAVE_PAGE,
-      // Boot ends: the boot compile's held reload goes out with no check.
-      BOOT_ASSETS_COPIED,
-      "The save-1 job finishes reading the page (it gets version 1)",
-      "The save-1 job's write of dist/index.html (page v1 + site-nav v0) lands",
-    ],
-    breaks: ["NothingStaleAfterEvent"],
-    settlesAs: [
-      "memory index.html: page v1 + site-nav v0; dist/index.html: page v1 + site-nav v0",
-      "reloads sent: page v0 + site-nav v0 (by the boot compile), page v1 + site-nav v0 (by the save-1 job)",
-    ],
-  },
-  {
-    title:
-      "a template's first save is stored after its second was reported: its batch claims again after the routes script (processing.ts:1539 -> 657-672)",
-    finding: TEMPLATE_READ.id,
-    scenario: "templateTwoSaves",
-    steps: [
-      SAVE_TEMPLATE,
-      "The save-1 job finishes reading the template (it gets version 1)",
-      SAVE_TEMPLATE_2,
-      "The save-1 job's routes script (on version 1) finishes",
-      "The save-2 job finishes reading the template (it gets version 2)",
-      "The save-2 job's routes script (on version 2) finishes",
-      "The save-2 job's write of dist/post.html (page v2 + site-nav v0) lands",
-    ],
-    breaks: ["NothingStaleAfterEvent"],
-    settlesAs: [
-      "memory post.html: page v2 + site-nav v0; dist/post.html: page v2 + site-nav v0",
-    ],
-  },
-  {
-    title:
-      "a save whose manifest is still building is stored after the next save was reported (processing.ts:1495 -> 1512)",
-    finding: MANIFEST_AWAIT.id,
-    scenario: "serverAddedTwoSaves",
-    steps: [
-      SAVE_PAGE,
-      // Version 1 adds a server script: the save awaits the manifest for L1.
-      "The save-1 job finishes reading the page (it gets version 1)",
-      SAVE_PAGE_2,
-      "The component manifest for L1 finishes building, after build-stamp's build script (started by the save-1 job)",
-      // Its queued write is dropped by the re-check (processing.ts:572-577).
-      "The save-2 job finishes reading the page (it gets version 2)",
-      "The save-2 job's write of dist/index.html (page v2 + site-nav v0) lands",
-    ],
-    breaks: ["NothingStaleAfterEvent"],
-    settlesAs: [
-      "memory index.html: page v2 + site-nav v0; dist/index.html: page v2 + site-nav v0",
-    ],
-  },
-];
+// No open finding, so no replay: add one per finding with its ledger entry.
+const REPLAYS: readonly ReplayCase[] = [];
 
-describe("replays of the known findings", () => {
-  for (const replayCase of REPLAYS) {
-    it(`${replayCase.finding}: ${replayCase.title}`, async () => {
-      const result = await replay(
-        SCENARIOS[replayCase.scenario],
-        replayCase.steps,
-        LEDGER[replayCase.scenario],
-      );
-      const context = [
-        "fixed? update this replay and the ledger together",
-        ...result.violations.map(
-          (violation) =>
-            `step ${violation.step}: ${violation.rule}: ${violation.detail} (explained by ${violation.explainedBy.join(", ") || "nothing"})`,
-        ),
-        ...result.state,
-        ...result.notes,
-      ].join("\n");
-      expect(result.settled, context).toBe(true);
-      // The rules in the order they first break.
-      expect(
-        [...new Set(result.violations.map((violation) => violation.rule))],
-        context,
-      ).toEqual(
-        replayCase.breaks.map((entry) =>
-          typeof entry === "string" ? entry : entry[0],
-        ),
-      );
-      const findingOf = (rule: string): string => {
-        const entry = replayCase.breaks.find(
-          (candidate) =>
-            (typeof candidate === "string" ? candidate : candidate[0]) === rule,
+// Vitest rejects an empty suite, so it exists only while a finding is open.
+if (REPLAYS.length > 0)
+  describe("replays of the known findings", () => {
+    for (const replayCase of REPLAYS) {
+      it(`${replayCase.finding}: ${replayCase.title}`, async () => {
+        const result = await replay(
+          SCENARIOS[replayCase.scenario],
+          replayCase.steps,
+          LEDGER[replayCase.scenario],
         );
-        return typeof entry === "string" || entry === undefined
-          ? replayCase.finding
-          : entry[1];
-      };
-      // Each rule first breaks through the case's finding (or the one
-      // paired with it), and every violation is explained by one of them.
-      const allowed = new Set([
-        replayCase.finding,
-        ...replayCase.breaks.flatMap((entry) =>
-          typeof entry === "string" ? [] : [entry[1]],
-        ),
-      ]);
-      for (const rule of new Set(result.violations.map((v) => v.rule)))
+        const context = [
+          "fixed? update this replay and the ledger together",
+          ...result.violations.map(
+            (violation) =>
+              `step ${violation.step}: ${violation.rule}: ${violation.detail} (explained by ${violation.explainedBy.join(", ") || "nothing"})`,
+          ),
+          ...result.state,
+          ...result.notes,
+        ].join("\n");
+        expect(result.settled, context).toBe(true);
+        // The rules in the order they first break.
         expect(
-          result.violations.find((violation) => violation.rule === rule)!
-            .explainedBy,
+          [...new Set(result.violations.map((violation) => violation.rule))],
           context,
-        ).toContain(findingOf(rule));
-      for (const violation of result.violations)
-        expect(
-          violation.explainedBy.some((id) => allowed.has(id)),
-          context,
-        ).toBe(true);
-      for (const line of replayCase.settlesAs)
-        expect(result.state, context).toContain(line);
-    });
-  }
-});
+        ).toEqual(
+          replayCase.breaks.map((entry) =>
+            typeof entry === "string" ? entry : entry[0],
+          ),
+        );
+        const findingOf = (rule: string): string => {
+          const entry = replayCase.breaks.find(
+            (candidate) =>
+              (typeof candidate === "string" ? candidate : candidate[0]) ===
+              rule,
+          );
+          return typeof entry === "string" || entry === undefined
+            ? replayCase.finding
+            : entry[1];
+        };
+        // Each rule first breaks through the case's finding (or the one
+        // paired with it), and every violation is explained by one of them.
+        const allowed = new Set([
+          replayCase.finding,
+          ...replayCase.breaks.flatMap((entry) =>
+            typeof entry === "string" ? [] : [entry[1]],
+          ),
+        ]);
+        for (const rule of new Set(result.violations.map((v) => v.rule)))
+          expect(
+            result.violations.find((violation) => violation.rule === rule)!
+              .explainedBy,
+            context,
+          ).toContain(findingOf(rule));
+        for (const violation of result.violations)
+          expect(
+            violation.explainedBy.some((id) => allowed.has(id)),
+            context,
+          ).toBe(true);
+        for (const line of replayCase.settlesAs)
+          expect(result.state, context).toContain(line);
+      });
+    }
+  });

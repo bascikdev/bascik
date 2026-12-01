@@ -1342,6 +1342,20 @@ describe("listComponents", () => {
     await expect(listComponents()).resolves.toEqual({});
   });
 
+  it("does not cache a list whose load an invalidation came during", async () => {
+    invalidateComponentListCache();
+    const first = await listComponents();
+    expect(await listComponents()).toBe(first);
+    invalidateComponentListCache();
+    const loading = listComponents();
+    // A component edit lands while that load reads the files.
+    invalidateComponentListCache();
+    const older = await loading;
+    const next = await listComponents();
+    expect(next).not.toBe(older);
+    expect(await listComponents()).toBe(next);
+  });
+
   it("emits compatibility warnings with file and line numbers when loading components with unsupported patterns", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "bascik-compat-warn-"));
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
