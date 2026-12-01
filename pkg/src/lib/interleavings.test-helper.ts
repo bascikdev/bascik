@@ -444,6 +444,20 @@ const harnessFailure = <W>(
   );
 
 /**
+ * Ends a started run: releases the gates left (first outcome) so no job
+ * stays parked, then tears its world down.
+ */
+const finishRun = async <W>(run: Run<W>): Promise<void> => {
+  for (
+    let gates = run.enabled({ actions: false });
+    gates.length > 0;
+    gates = run.enabled({ actions: false })
+  )
+    await run.take(gates[0]);
+  await run.scenario.teardown(run.world);
+};
+
+/**
  * Runs every schedule of `scenario` to the end. Throws on a harness problem
  * (a replay that diverged, a stuck run, an unexpected I/O call); a broken
  * rule is reported in the result, not thrown, and each violation is
@@ -521,94 +535,104 @@ export const explore = async <W>(
   for (;;) {
     const run = new Run(scenario);
     await run.start();
-    const seen = new Set<string>();
-    const offenses: Offense[] = [];
     const taken: string[] = [];
-    const takeStep = async (step: Step): Promise<void> => {
-      await run.take(step);
-      stepsRun++;
-      taken.push(step.id);
-      (step.kind === "action" ? actionsFired : gateKindsReleased).add(
-        step.name,
-      );
-      const problem = scenario.harnessError?.(run.world);
-      if (problem) throw harnessFailure(scenario, run.world, taken, problem);
-      const added = checkRules(
+    try {
+      const seen = new Set<string>();
+      const offenses: Offense[] = [];
+      const takeStep = async (step: Step): Promise<void> => {
+        await run.take(step);
+        stepsRun++;
+        taken.push(step.id);
+        (step.kind === "action" ? actionsFired : gateKindsReleased).add(
+          step.name,
+        );
+        const problem = scenario.harnessError?.(run.world);
+        if (problem) throw harnessFailure(scenario, run.world, taken, problem);
+        const added = checkRules(
+          scenario,
+          findings,
+          seen,
+          run.world,
+          "every step",
+          taken.length,
+        );
+        offenses.push(...added);
+        record(added, taken, run.world);
+        noteWitnesses(run.world, "every step");
+      };
+
+      // Replay the prefix, checking that it is deterministic.
+      for (let depth = 0; depth < stack.length; depth++) {
+        const steps = run.enabled();
+        const ids = steps.map((step) => step.id);
+        const node = stack[depth];
+        if (ids.join("\n") !== node.ids.join("\n"))
+          throw harnessFailure(
+            scenario,
+            run.world,
+            taken,
+            `replay diverged at step ${depth + 1}: expected [${node.ids.join(" | ")}], found [${ids.join(" | ")}]. Some I/O on this path is not a gate.`,
+          );
+        await takeStep(steps[node.index]);
+      }
+      // Extend with the first enabled step until nothing is enabled.
+      for (let steps = run.enabled(); steps.length > 0; steps = run.enabled()) {
+        stack.push({ ids: steps.map((step) => step.id), index: 0 });
+        await takeStep(steps[0]);
+      }
+
+      const stuck = scenario.stuck?.(run.world);
+      if (stuck) throw harnessFailure(scenario, run.world, taken, stuck);
+      const settledOffenses = checkRules(
         scenario,
         findings,
         seen,
         run.world,
-        "every step",
+        "settled",
         taken.length,
       );
-      offenses.push(...added);
-      record(added, taken, run.world);
-      noteWitnesses(run.world, "every step");
-    };
+      offenses.push(...settledOffenses);
+      record(settledOffenses, taken, run.world);
 
-    // Replay the prefix, checking that it is deterministic.
-    for (let depth = 0; depth < stack.length; depth++) {
-      const steps = run.enabled();
-      const ids = steps.map((step) => step.id);
-      const node = stack[depth];
-      if (ids.join("\n") !== node.ids.join("\n"))
-        throw harnessFailure(
-          scenario,
-          run.world,
-          taken,
-          `replay diverged at step ${depth + 1}: expected [${node.ids.join(" | ")}], found [${ids.join(" | ")}]. Some I/O on this path is not a gate.`,
+      // Count this schedule: per rule, whether any violation is unexplained,
+      // and per finding, how many violations it explains.
+      const unexplainedRules = new Set<string>();
+      const explained = new Map<string, Map<string, number>>();
+      for (const offense of offenses) {
+        if (offense.explainedBy.length === 0)
+          unexplainedRules.add(offense.rule);
+        for (const id of offense.explainedBy) {
+          const perRule = explained.get(id) ?? new Map<string, number>();
+          perRule.set(offense.rule, (perRule.get(offense.rule) ?? 0) + 1);
+          explained.set(id, perRule);
+        }
+      }
+      for (const rule of unexplainedRules)
+        violatingSchedules.set(rule, (violatingSchedules.get(rule) ?? 0) + 1);
+      for (const [id, perRule] of explained)
+        for (const [rule, count] of perRule) {
+          const counts = findingCounts.get(id)!;
+          const [scheduleCount, violationCount] = counts.get(rule) ?? [0, 0];
+          counts.set(rule, [scheduleCount + 1, violationCount + count]);
+        }
+      noteWitnesses(run.world, "settled");
+      if (process.env.INTERLEAVINGS_TRACE)
+        console.info(
+          [
+            `schedule ${schedules + 1} of "${scenario.name}"${offenses.length ? ` breaks ${[...new Set(offenses.map((offense) => offense.rule))].join(", ")}` : ""}:`,
+            ...taken.map((step, index) => `  ${index + 1}. ${step}`),
+            ...scenario.describe(run.world).map((line) => `  = ${line}`),
+          ].join("\n"),
         );
-      await takeStep(steps[node.index]);
+    } catch (error) {
+      // A harness error or a diverged replay: end this schedule's jobs and
+      // world first, so it leaves nothing in shared state (a stored page, a
+      // component index entry) for the next scenario. The original error is
+      // the one reported.
+      await finishRun(run).catch(() => undefined);
+      throw error;
     }
-    // Extend with the first enabled step until nothing is enabled.
-    for (let steps = run.enabled(); steps.length > 0; steps = run.enabled()) {
-      stack.push({ ids: steps.map((step) => step.id), index: 0 });
-      await takeStep(steps[0]);
-    }
-
-    const stuck = scenario.stuck?.(run.world);
-    if (stuck) throw harnessFailure(scenario, run.world, taken, stuck);
-    const settledOffenses = checkRules(
-      scenario,
-      findings,
-      seen,
-      run.world,
-      "settled",
-      taken.length,
-    );
-    offenses.push(...settledOffenses);
-    record(settledOffenses, taken, run.world);
-
-    // Count this schedule: per rule, whether any violation is unexplained,
-    // and per finding, how many violations it explains.
-    const unexplainedRules = new Set<string>();
-    const explained = new Map<string, Map<string, number>>();
-    for (const offense of offenses) {
-      if (offense.explainedBy.length === 0) unexplainedRules.add(offense.rule);
-      for (const id of offense.explainedBy) {
-        const perRule = explained.get(id) ?? new Map<string, number>();
-        perRule.set(offense.rule, (perRule.get(offense.rule) ?? 0) + 1);
-        explained.set(id, perRule);
-      }
-    }
-    for (const rule of unexplainedRules)
-      violatingSchedules.set(rule, (violatingSchedules.get(rule) ?? 0) + 1);
-    for (const [id, perRule] of explained)
-      for (const [rule, count] of perRule) {
-        const counts = findingCounts.get(id)!;
-        const [scheduleCount, violationCount] = counts.get(rule) ?? [0, 0];
-        counts.set(rule, [scheduleCount + 1, violationCount + count]);
-      }
-    noteWitnesses(run.world, "settled");
-    if (process.env.INTERLEAVINGS_TRACE)
-      console.info(
-        [
-          `schedule ${schedules + 1} of "${scenario.name}"${offenses.length ? ` breaks ${[...new Set(offenses.map((offense) => offense.rule))].join(", ")}` : ""}:`,
-          ...taken.map((step, index) => `  ${index + 1}. ${step}`),
-          ...scenario.describe(run.world).map((line) => `  = ${line}`),
-        ].join("\n"),
-      );
-    await scenario.teardown(run.world);
+    await finishRun(run);
 
     schedules++;
     longestSchedule = Math.max(longestSchedule, taken.length);
@@ -718,14 +742,7 @@ export const replay = async <W>(
       notes: scenario.notes?.(run.world) ?? [],
     };
   } finally {
-    // Release the gates left so no job stays parked between tests.
-    for (
-      let gates = run.enabled({ actions: false });
-      gates.length > 0;
-      gates = run.enabled({ actions: false })
-    )
-      await run.take(gates[0]);
-    await scenario.teardown(run.world);
+    await finishRun(run);
   }
 };
 

@@ -19,10 +19,16 @@
  * mutation lists in `caughtBy` must be seen, and its `kind` must hold (see
  * `MutationKind`). It first runs the suite unmutated, and every mutated run
  * must load its mutant (the "INTERLEAVINGS_MUTANT" test). It exits 1 on any
- * mismatch.
+ * mismatch, and at once on an id that names no mutation.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -969,7 +975,16 @@ export const MUTATIONS: readonly Mutation[] = [
 ];
 
 const LIB = dirname(fileURLToPath(import.meta.url));
-const MUTANT_DIR = join(tmpdir(), "bascik-publication-mutants");
+/**
+ * Where mutants and reports go: the runner's own temp folder, which the
+ * suites it spawns inherit (INTERLEAVINGS_MUTANT_DIR), or else a folder for
+ * this process. Never a shared name: concurrent runs, from other worktrees
+ * too, would overwrite each other's mutants and load another checkout's
+ * modules through their absolute imports.
+ */
+const mutantDir = (): string =>
+  process.env.INTERLEAVINGS_MUTANT_DIR ||
+  join(tmpdir(), `bascik-publication-mutants-${process.pid}`);
 
 /**
  * The path of the mutated copy of `file` for mutation `id`, written on
@@ -996,8 +1011,8 @@ export const mutantPath = (id: string, file: string): string | undefined => {
       `${before}${JSON.stringify(join(LIB, specifier))}`,
   );
   text += `\nexport const __mutant = ${JSON.stringify(id)};\n`;
-  mkdirSync(MUTANT_DIR, { recursive: true });
-  const path = join(MUTANT_DIR, `${id}.${file}`);
+  mkdirSync(mutantDir(), { recursive: true });
+  const path = join(mutantDir(), `${id}.${file}`);
   writeFileSync(path, text);
   return path;
 };
@@ -1063,7 +1078,7 @@ const catchesOf = (
 const runSuite = (
   mutant: string | undefined,
 ): { failed: string[]; passed: string[]; catches: Catch[] } => {
-  const output = join(MUTANT_DIR, `${mutant ?? "baseline"}.json`);
+  const output = join(mutantDir(), `${mutant ?? "baseline"}.json`);
   rmSync(output, { force: true });
   spawnSync(
     "corepack",
@@ -1103,7 +1118,10 @@ const sameCatch = (left: Catch, right: Catch): boolean =>
     : showCatch(left) === showCatch(right);
 
 /** Why a mutation's result does not match its declaration, or undefined. */
-const judge = (mutation: Mutation, caught: readonly Catch[]): string[] => {
+export const judge = (
+  mutation: Mutation,
+  caught: readonly Catch[],
+): string[] => {
   const problems: string[] = [];
   for (const expected of mutation.caughtBy)
     if (!caught.some((found) => sameCatch(expected, found)))
@@ -1118,7 +1136,7 @@ const judge = (mutation: Mutation, caught: readonly Catch[]): string[] => {
     case "not a guard":
     case "survives":
       if (!mutation.why) problems.push(`a ${mutation.kind} needs a why`);
-      if (mutation.kind !== "weak guard" && unexplained.length > 0)
+      if (unexplained.length > 0)
         problems.push(
           `breaks rules no finding explains: ${unexplained.map(showCatch).join("; ")}`,
         );
@@ -1137,8 +1155,29 @@ const judge = (mutation: Mutation, caught: readonly Catch[]): string[] => {
   return problems;
 };
 
-const main = (ids: readonly string[]): number => {
-  mkdirSync(MUTANT_DIR, { recursive: true });
+/** The requested ids that name no mutation. */
+export const unknownMutationIds = (ids: readonly string[]): string[] =>
+  ids.filter((id) => !MUTATIONS.some((mutation) => mutation.id === id));
+
+export const main = (ids: readonly string[]): number => {
+  const unknown = unknownMutationIds(ids);
+  if (unknown.length > 0) {
+    console.error(
+      `no mutation ${unknown.map((id) => `"${id}"`).join(", ")}; the ids are:\n${MUTATIONS.map((mutation) => `  ${mutation.id}`).join("\n")}`,
+    );
+    return 1;
+  }
+  // This run's own folder, inherited by every suite it spawns.
+  const dir = mkdtempSync(join(tmpdir(), "bascik-publication-mutants-"));
+  process.env.INTERLEAVINGS_MUTANT_DIR = dir;
+  try {
+    return runMutations(ids);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+const runMutations = (ids: readonly string[]): number => {
   const record = !!process.env.MUTATIONS_RECORD;
   const baseline = runSuite(undefined);
   if (baseline.failed.length > 0) {

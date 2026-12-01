@@ -75,7 +75,7 @@ node pkg/src/lib/processing-publication.mutations.test-helper.ts            # al
 node pkg/src/lib/processing-publication.mutations.test-helper.ts direct-check write-recheck
 ```
 
-It ends with `every mutation as expected` and exit 0. `MUTATIONS_RECORD=1` prints what each mutation is caught by instead of judging it.
+It ends with `every mutation as expected` and exit 0. An id that names no mutation fails at once, before the baseline runs. Each run writes to its own temp folder, so runs from several worktrees can overlap. `MUTATIONS_RECORD=1` prints what each mutation is caught by instead of judging it.
 
 **Reading a failure.** The test name ends with the scenario key in brackets. The message is one of:
 
