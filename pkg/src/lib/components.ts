@@ -271,10 +271,13 @@ export const NATIVE_HTML_ELEMENTS = new Set([
 ]);
 
 let componentListCache: ComponentList | null = null;
+/** Counts invalidations, so a load that began before the last one is not cached. */
+let componentListInvalidations = 0;
 const componentCompatFingerprints = new Map<string, string>();
 
 export const invalidateComponentListCache = () => {
   componentListCache = null;
+  componentListInvalidations++;
 };
 
 // Absolute stylesheet path -> names of components whose CSS imported it at the
@@ -1103,6 +1106,7 @@ export const listComponents = async (
 ): Promise<ComponentList> => {
   const isDefaultRoots = componentRoots === BascikConfig.directory.components;
   if (isDefaultRoots && componentListCache) return componentListCache;
+  const invalidationsAtStart = componentListInvalidations;
   // Every configured root is scanned; the union feeds one collision map so a
   // duplicate filename across roots is the same error as across subfolders.
   const componentFileNames = (
@@ -1421,7 +1425,10 @@ export const listComponents = async (
   // consumer stops on it; the main thread loads the list before any page
   // worker gets a job, so a worker never needs to repeat the check.
   if (isMainThread) await assertNoGeneratedIdClassCollisions(builtList);
-  if (isDefaultRoots) {
+  // A load that a component edit invalidated while it ran may hold the old
+  // files: its caller gets it, but it is not cached, so a later caller does
+  // not get older components than a load begun after the edit.
+  if (isDefaultRoots && invalidationsAtStart === componentListInvalidations) {
     componentListCache = builtList;
   }
   return builtList;
