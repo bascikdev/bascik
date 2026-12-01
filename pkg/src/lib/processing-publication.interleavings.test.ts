@@ -204,7 +204,7 @@
  * must make the ledger say "fixed?" with no unexplained violation, and a
  * "not a guard" or "survives" says what the change does instead.
  *
- * Coverage record (sync commit 25f39bf2; move it forward only after
+ * Coverage record (sync commit c1d0d6b1; move it forward only after
  * confirming this file still describes the code at the new commit)
  * - Exercised: processing.ts pageSourcesHaveServerScripts (214-227),
  *   devComponentManifest and devManifestForPage (257-313), expandPageToJobs

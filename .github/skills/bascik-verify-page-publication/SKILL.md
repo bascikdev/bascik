@@ -88,7 +88,7 @@ It ends with `every mutation as expected` and exit 0. `MUTATIONS_RECORD=1` print
 
 ## Coverage record
 
-**Last confirmed against the code at commit 25f39bf2.**
+**Last confirmed against the code at commit c1d0d6b1.**
 
 Covered files (the diff set): `pkg/src/lib/processing.ts`, `pkg/src/lib/page-transpile.ts`, `pkg/src/lib/component-manifest.ts`, `pkg/src/lib/mem.ts`, `pkg/src/lib/page-worker.ts`, `pkg/src/lib/coalesced-run.ts`, `pkg/src/lib/compilation-events.ts`, `pkg/src/lib/watch.ts`, `pkg/src/transpile.ts`, `pkg/src/lib/components.ts`, `pkg/src/lib/routes.ts`, `pkg/src/lib/build-scripts.ts`, `pkg/src/lib/worker-pool.ts`, `pkg/src/lib/file-system.ts`.
 
@@ -217,8 +217,8 @@ The check found seven, all fixed. Each fix has a mutation in the guard table tha
 1. See what changed since the sync commit:
 
    ```sh
-   git diff 25f39bf2 -- pkg/src/lib/processing.ts pkg/src/lib/page-transpile.ts pkg/src/lib/component-manifest.ts pkg/src/lib/mem.ts pkg/src/lib/page-worker.ts pkg/src/lib/coalesced-run.ts pkg/src/lib/compilation-events.ts pkg/src/lib/watch.ts pkg/src/transpile.ts pkg/src/lib/components.ts pkg/src/lib/routes.ts pkg/src/lib/build-scripts.ts pkg/src/lib/worker-pool.ts pkg/src/lib/file-system.ts
-   git log --oneline 25f39bf2..HEAD -- pkg/src/lib/processing.ts pkg/src/lib/watch.ts pkg/src/lib/mem.ts pkg/src/lib/page-transpile.ts
+   git diff c1d0d6b1 -- pkg/src/lib/processing.ts pkg/src/lib/page-transpile.ts pkg/src/lib/component-manifest.ts pkg/src/lib/mem.ts pkg/src/lib/page-worker.ts pkg/src/lib/coalesced-run.ts pkg/src/lib/compilation-events.ts pkg/src/lib/watch.ts pkg/src/transpile.ts pkg/src/lib/components.ts pkg/src/lib/routes.ts pkg/src/lib/build-scripts.ts pkg/src/lib/worker-pool.ts pkg/src/lib/file-system.ts
+   git log --oneline c1d0d6b1..HEAD -- pkg/src/lib/processing.ts pkg/src/lib/watch.ts pkg/src/lib/mem.ts pkg/src/lib/page-transpile.ts
    ```
 
    Also look for moved code: a covered function renamed, split or moved is still covered, and a new function that bumps or checks `pageGenerations`, calls `mem.storePage`, or queues a dev write is in scope.
