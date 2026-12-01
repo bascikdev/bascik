@@ -41,7 +41,11 @@ import {
   type ByteRange,
 } from "./byte-range.ts";
 import { formatDuration } from "./format.ts";
-import { colorStatus, stdout as colorOut } from "./colors.ts";
+import {
+  colorStatus,
+  stderr as colorErr,
+  stdout as colorOut,
+} from "./colors.ts";
 import { stripBasePath, withBasePath } from "./base-path.ts";
 import { ServerScriptError } from "./build-error.ts";
 import {
@@ -72,7 +76,12 @@ import {
 } from "./server-lifecycle.ts";
 import { SseManager } from "./sse.ts";
 import { apiRouteRegistry } from "./server-api.ts";
-import { checkAllowedHost, hostGuardMessage } from "./host-guard.ts";
+import {
+  checkAllowedHostDetail,
+  createRefusedHostWarner,
+  effectiveAllowedHosts,
+  hostGuardMessage,
+} from "./host-guard.ts";
 import { setUnhandledRejectionPolicy } from "./crash-policy.ts";
 import { isApiPathname } from "./api-routes.ts";
 import { InvalidApiPathError, isPrivatePathname } from "./route-matching.ts";
@@ -571,6 +580,19 @@ export const accessLogPath = (path: string | undefined): string => {
     : path.slice(0, queryAt);
 };
 
+// The dev server names each refused host once per process in the terminal
+// (capped), with the config that allows it. The 403 body never does. Made on
+// first use: host-guard.ts and this module import each other indirectly.
+let refusedHostWarner: ReturnType<typeof createRefusedHostWarner> | undefined;
+const warnRefusedHost: ReturnType<typeof createRefusedHostWarner> = (
+  ...args
+) => {
+  refusedHostWarner ??= createRefusedHostWarner((message) =>
+    console.warn(`${colorErr.tag("warn", "[bascik] warning:")} ${message}`),
+  );
+  refusedHostWarner(...args);
+};
+
 export const createRequestHandler = () => {
   const distDir = resolve(BascikConfig.directory.out);
   const distDirPrefix = folderPrefix(distDir);
@@ -705,12 +727,22 @@ export const createRequestHandler = () => {
       // ── http.allowedHosts (DNS rebinding and cross-site writes) ─────────
       // After the health check, so probes that address the server by IP
       // keep working; before everything else, pages and API routes alike.
-      const hostRefusal = checkAllowedHost(
+      // Unset, the dev server checks its default (local names and IP
+      // addresses) and `bascik --server` checks nothing.
+      const configuredHosts = BascikConfig.http.allowedHosts;
+      const hostRefusalDetail = checkAllowedHostDetail(
         req,
-        BascikConfig.http.allowedHosts,
+        effectiveAllowedHosts(
+          configuredHosts,
+          BascikConfig.isProdServer,
+          BascikConfig.http.hostname,
+        ),
         BascikConfig.http.trustProxy === true,
       );
-      if (hostRefusal) {
+      if (hostRefusalDetail) {
+        const hostRefusal = hostRefusalDetail.reason;
+        if (!BascikConfig.isProdServer)
+          warnRefusedHost(hostRefusalDetail, configuredHosts !== undefined);
         responseStatus = 403;
         if (
           res.writable &&

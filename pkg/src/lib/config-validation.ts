@@ -704,12 +704,16 @@ export const validateConfigShape = (
       push("http.httpCache", http.httpCache, "expected true or false");
     }
     const allowedHosts = http.allowedHosts;
-    if (allowedHosts !== undefined && allowedHosts !== "local") {
+    if (
+      allowedHosts !== undefined &&
+      allowedHosts !== "local" &&
+      allowedHosts !== "*"
+    ) {
       if (!Array.isArray(allowedHosts)) {
         push(
           "http.allowedHosts",
           allowedHosts,
-          'expected "local" or an array of hostnames, such as ["local", "frontdesk.lan"]',
+          'expected "local", "*" (any host) or an array of hostnames, such as ["local", "frontdesk.lan"]',
         );
       } else {
         allowedHosts.forEach((entry, index) => {
@@ -717,6 +721,7 @@ export const validateConfigShape = (
             typeof entry !== "string" ||
             !(
               entry === "local" ||
+              entry === "*" ||
               /^(\*\.)?[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*\.?$/.test(entry) ||
               (/^\[?[0-9a-fA-F:.]+\]?$/.test(entry) &&
                 (entry.match(/:/g)?.length ?? 0) >= 2)
@@ -725,7 +730,7 @@ export const validateConfigShape = (
             push(
               `http.allowedHosts[${index}]`,
               entry,
-              'expected a hostname without scheme or port, such as "frontdesk.lan", "*.example.com" or "local"',
+              'expected a hostname without scheme or port, such as "frontdesk.lan", "*.example.com", "local" or "*" (any host)',
             );
           }
         });
