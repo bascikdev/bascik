@@ -55,9 +55,21 @@ import {
   __componentScanStatsForTests,
   __expansionProbeForTests,
 } from "./component-scan-stats.ts";
-import { getFirstComponent, replaceTag } from "./component-tags.ts";
+import {
+  findReplaceTagSpan,
+  getFirstComponent,
+  replaceTag,
+} from "./component-tags.ts";
 import type { ComponentSearchState } from "./component-attribute-scan.ts";
 import { stampDirectiveSources } from "./directive-source.ts";
+import { scriptOpenerPrefixStart } from "./element-content-scan.ts";
+import { SEAM_SEPARATOR } from "./html-scanner.ts";
+import {
+  sourceFileEndPrefix,
+  sourceFileStartPrefix,
+  sourceFileEnd,
+  sourceFileStart,
+} from "./source-file-markers.ts";
 import { numberInstanceSourceUrls } from "./script-source-lines.ts";
 import { stripPreserveDirectives } from "./shielding.ts";
 import type {
@@ -290,12 +302,55 @@ const removeMarkerComments = (html: string, opener: string): string => {
   return result + html.slice(cursor);
 };
 
-/** Strip the `bascik-source-file` markers that locate diagnostics. */
+/**
+ * Strip the `bascik-source-file` markers that locate diagnostics. Only the
+ * markers expansion wrote, which carry this process's nonce
+ * (source-file-markers.ts): a marker-shaped comment printed by a build script
+ * is text, and removing it would close the text around it up.
+ */
 export const stripSourceFileComments = (html: string): string =>
   removeMarkerComments(
-    removeMarkerComments(html, "<!--bascik-source-file:"),
-    "<!--bascik-source-file-end:",
+    removeMarkerComments(html, sourceFileStartPrefix()),
+    sourceFileEndPrefix(),
   );
+
+/**
+ * `text` as it is spliced in at `start` of `page`, with a `SEAM_SEPARATOR`
+ * wherever the splice would close text up into a tag: before it when the page
+ * text right before the splice is a lone `<`, and after it when the rendered
+ * text, inside the instance's own `fileName` markers, ends in `<` or in `<`
+ * and the start of `script`. Without them an empty template between a
+ * printed `<` and printed `script data-bascik-build>…` would join the two
+ * into a build script, and a template ending in `<` would do the same with
+ * the text after its usage. (A usage is never found right after `<scr`: a
+ * browser reads `<scr<x-empty>` as one tag name, and so does the search.)
+ * The separator is an empty comment, so the page renders the same; it is
+ * the HTML minifier's own seam.
+ */
+const withSeams = (
+  page: string,
+  start: number,
+  text: string,
+  fileName?: string,
+): string => {
+  const lead =
+    start > 0 && page.charCodeAt(start - 1) === 0x3c /* < */
+      ? SEAM_SEPARATOR
+      : "";
+  const endMarker = fileName ? sourceFileEnd(fileName) : "";
+  const renderedEnd =
+    endMarker && text.endsWith(endMarker)
+      ? text.length - endMarker.length
+      : text.length;
+  const trail = endsInScriptOpenerPrefix(text, renderedEnd)
+    ? SEAM_SEPARATOR
+    : "";
+  return lead === "" && trail === "" ? text : lead + text + trail;
+};
+
+/** Whether `html[0, end)` ends in `<`, or `<` and the start of `script`. Constant time. */
+const endsInScriptOpenerPrefix = (html: string, end: number): boolean =>
+  end > 0 && scriptOpenerPrefixStart(html, Math.max(0, end - 7), end) !== -1;
 
 /**
  * The start of a close of any component name: `</name` before tag
@@ -472,8 +527,8 @@ export const expandComponents = (
   usedComponents: BascikComponent[] = [],
   filePath?: string,
 ): TranspileResult => {
-  if (filePath && !transpiledHtmlBody.includes("<!--bascik-source-file:")) {
-    transpiledHtmlBody = `<!--bascik-source-file:${filePath}-->${transpiledHtmlBody}<!--bascik-source-file-end:${filePath}-->`;
+  if (filePath && !transpiledHtmlBody.includes(sourceFileStartPrefix())) {
+    transpiledHtmlBody = `${sourceFileStart(filePath)}${transpiledHtmlBody}${sourceFileEnd(filePath)}`;
   }
 
   const { ordinalMap } = opts.instanceState;
@@ -590,6 +645,15 @@ export const expandComponents = (
       typeof sIdx === "number" && typeof eIdx === "number"
         ? { startIndex: sIdx, endIndex: eIdx }
         : undefined;
+    // Seamed before any bookkeeping, so the delta, the open instances and the
+    // mask all describe the text that is spliced in.
+    if (offsets)
+      transpiledTag = withSeams(
+        transpiledHtmlBody,
+        offsets.startIndex,
+        transpiledTag,
+        component.fileName,
+      );
     if (offsets) {
       const delta =
         transpiledTag.length - (offsets.endIndex - offsets.startIndex);
@@ -1062,7 +1126,7 @@ export const expandComponents = (
         unexpanded = transpiledTag;
       } else {
         if (component.fileName) {
-          transpiledTag = `<!--bascik-source-file:${component.fileName}-->${transpiledTag}<!--bascik-source-file-end:${component.fileName}-->`;
+          transpiledTag = `${sourceFileStart(component.fileName)}${transpiledTag}${sourceFileEnd(component.fileName)}`;
         }
         spliceInstance(component, transpiledTag);
       }
@@ -1099,12 +1163,17 @@ export const expandComponents = (
         spliceInstance(usage, "");
         substitutions++;
       } else if (component.content) {
-        transpiledHtmlBody = replaceTag(
+        // Where the usage is, so the strip gets the same seam a splice does.
+        const span = findReplaceTagSpan(
           transpiledHtmlBody,
           component.name,
-          "",
           masked,
         );
+        if (span)
+          transpiledHtmlBody =
+            transpiledHtmlBody.slice(0, span.start) +
+            withSeams(transpiledHtmlBody, span.start, "") +
+            transpiledHtmlBody.slice(span.end);
         maskSource = blankCdata(transpiledHtmlBody);
         masked = maskBlankedHtml(maskSource);
         chargeScan(transpiledHtmlBody.length);

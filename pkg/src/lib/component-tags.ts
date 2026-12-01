@@ -198,25 +198,18 @@ const findOpenTag = (
   return null;
 };
 
-export const replaceTag = (
+/**
+ * Where the usage `replaceTag` replaces lies in `htmlString` when no offsets
+ * are known: the first paired `<tagName …>…</tagName>` outside raw text,
+ * else the first self-closing `<tagName … />`. Null when there is none, or
+ * when `tagName` is not a tag name.
+ */
+export const findReplaceTagSpan = (
   htmlString: string,
   tagName: string,
-  transpiledTag: string,
   masked?: string,
-  offsets?: { startIndex?: number; endIndex?: number },
-): string => {
-  if (
-    offsets &&
-    typeof offsets.startIndex === "number" &&
-    typeof offsets.endIndex === "number"
-  ) {
-    return (
-      htmlString.slice(0, offsets.startIndex) +
-      transpiledTag +
-      htmlString.slice(offsets.endIndex)
-    );
-  }
-  if (!/^[a-zA-Z][\w:-]*$/.test(tagName)) return htmlString;
+): { start: number; end: number } | null => {
+  if (!/^[a-zA-Z][\w:-]*$/.test(tagName)) return null;
   const tn = tagName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // Try paired tags first: <tagName ...>...</tagName>
   // Use findMatchingClose (a depth counter) instead of a lazy regex so nested
@@ -236,22 +229,14 @@ export const replaceTag = (
       const closeTagRegexp = closeAtPattern(tn);
       closeTagRegexp.lastIndex = closeIndex;
       const closeTagMatch = closeTagRegexp.exec(htmlString);
-      if (closeTagMatch) {
-        // Splice by index so that `$` characters in transpiledTag (e.g.
-        // SQL positional parameters like $1, $2 in slot content) are never
-        // interpreted as back-references, which would cause infinite
-        // expansion loops.
-        const endIndex = closeIndex + closeTagMatch[0].length;
-        return (
-          htmlString.slice(0, openTag.start) +
-          transpiledTag +
-          htmlString.slice(endIndex)
-        );
-      }
+      if (closeTagMatch)
+        return {
+          start: openTag.start,
+          end: closeIndex + closeTagMatch[0].length,
+        };
     }
   }
   // Fall back to self-closing: <tagName ... /> or <tagName/>
-  // Use a replacement function for the same `$`-safety reason.
   // Search the masked string so a literal tag inside <script>/<style>/<textarea>
   // content is never replaced; splice by index into the original string.
   // This is `<tagName(?=[\t\n\f\r />])(?:[^>"']|"[^"]*"|'[^']*')*\s*\/?>`
@@ -268,12 +253,32 @@ export const replaceTag = (
     if (attributeScan.isInsideTag(selfClosingMatch.start)) continue;
     break;
   }
-  if (!selfClosingMatch) return htmlString;
-  return (
-    htmlString.slice(0, selfClosingMatch.start) +
-    transpiledTag +
-    htmlString.slice(selfClosingMatch.end)
-  );
+  return selfClosingMatch
+    ? { start: selfClosingMatch.start, end: selfClosingMatch.end }
+    : null;
+};
+
+export const replaceTag = (
+  htmlString: string,
+  tagName: string,
+  transpiledTag: string,
+  masked?: string,
+  offsets?: { startIndex?: number; endIndex?: number },
+): string => {
+  const span =
+    offsets &&
+    typeof offsets.startIndex === "number" &&
+    typeof offsets.endIndex === "number"
+      ? { start: offsets.startIndex, end: offsets.endIndex }
+      : findReplaceTagSpan(htmlString, tagName, masked);
+  // Splice by index so that `$` characters in transpiledTag (e.g. SQL
+  // positional parameters like $1, $2 in slot content) are never interpreted
+  // as back-references, which would cause infinite expansion loops.
+  return span
+    ? htmlString.slice(0, span.start) +
+        transpiledTag +
+        htmlString.slice(span.end)
+    : htmlString;
 };
 
 /**

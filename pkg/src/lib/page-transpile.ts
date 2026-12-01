@@ -14,9 +14,7 @@ import {
   getDistPagePath,
   getRelativePath,
 } from "./file-system.ts";
-import { minifyHtml } from "./html-minifier.ts";
 import { scriptDirectiveFinder } from "./html-patterns.ts";
-import { scanElementContents } from "./element-content-scan.ts";
 import { getLiveReloadScript, nextLiveReloadVersion } from "./live-reload.ts";
 import { getHttpPath } from "./paths.ts";
 
@@ -34,7 +32,7 @@ import {
 import { collectAllScriptDeps, executeBuildScripts } from "./build-scripts.ts";
 import {
   checkServerScriptTypeScript,
-  inlinePageTypeScriptScripts,
+  compilePageTypeScript,
 } from "./page-typescript.ts";
 import { stdout as colorOut } from "./colors.ts";
 import { BascikConfig, shouldLog } from "./config.ts";
@@ -59,8 +57,6 @@ import type {
   RouteEntry,
   TranspilePageResult,
 } from "./types.ts";
-import { transformTypeScriptScriptTags } from "./typescript.ts";
-import { bundleBrowserImports } from "./browser-imports.ts";
 
 import { recursivelyTranspile } from "./component-expansion.ts";
 import { decodeSource } from "./source-text.ts";
@@ -69,6 +65,8 @@ import {
   relativePagePathForDiagnostics,
 } from "./page-diagnostics.ts";
 import {
+  minifyInlineStyles,
+  minifyPageHtml,
   minifyScriptTagsInHtml,
   resolveCssMinifier,
   resolveInlineStylesHtml,
@@ -291,38 +289,23 @@ const transpileCountedPage = async (
   // before component expansion, so component scripts, which were already
   // transformed and diagnosed in `listComponents`, are not re-inspected here.
   // This is the same pass in dev and build: TypeScript strip first, then
-  // scoping, then optional `minify.js`.
-  // A page's own <script src="name.ts"> is compiled and inlined, as a
-  // component's .ts companion is; the file becomes a page dependency.
-  const pendingPageTs = inlinePageTypeScriptScripts(
+  // scoping, then optional `minify.js`. A page's own <script src="name.ts">
+  // is compiled and inlined, as a component's .ts companion is, and a marked
+  // block's local imports are bundled into it; the files become page
+  // dependencies. The page fails if compiled code turned text into a
+  // directive script (`compilePageTypeScript`).
+  const pageTs = await compilePageTypeScript(
     htmlWithBuildOutput,
     pagePath,
     rawHtml,
-  );
-  pause();
-  const pageTs = await pendingPageTs;
-  resume();
-  htmlWithBuildOutput = pageTs.html;
-  // A marked inline block's local imports are bundled into it and become
-  // page dependencies, as a page's own .ts script's do.
-  const pendingTs = transformTypeScriptScriptTags(
-    htmlWithBuildOutput,
-    relativePagePathForDiagnostics(pagePath),
-    {
-      afterCompile: async (code) => {
-        const bundled = await bundleBrowserImports(code, {
-          sourceFile: pagePath,
-          inline: true,
-          wrap: true,
-        });
-        pageTs.dependencies.push(...bundled.dependencies);
-        return bundled.code;
-      },
+    async (pending) => {
+      pause();
+      const value = await pending;
+      resume();
+      return value;
     },
   );
-  pause();
-  htmlWithBuildOutput = await pendingTs;
-  resume();
+  htmlWithBuildOutput = pageTs.html;
 
   // Do NOT minify before component resolution. Minification runs after transpilation
   // so that whitespace-sensitive content (e.g. code inside resolved <pre> blocks
@@ -509,38 +492,19 @@ const transpileCountedPage = async (
   if (cssMinifier) {
     // Also minify any inline <style> blocks that came from the page source,
     // preserving their opening and closing tags (such as media="..." attributes).
-    // `(<style(?=[\t\n\f\r />])(?:[^>"']|"[^"]*"|'[^']*')*>)([\s\S]*?)(<\/style(?:[\t\n\f\r /][^>]*)?>)`
-    // (flags `gi`), in linear time.
-    const matches = scanElementContents(transpiledHead, "style", {
-      opener: "tag-space",
-      closer: "attributes",
-    }).map((match) => ({
-      full: transpiledHead.slice(match.start, match.end),
-      open: transpiledHead.slice(match.start, match.contentStart),
-      css: transpiledHead.slice(match.contentStart, match.contentEnd),
-      close: transpiledHead.slice(match.contentEnd, match.end),
-      index: match.start,
-    }));
-    if (matches.length > 0) {
-      let newHead = "";
-      let lastIndex = 0;
-      for (const m of matches) {
-        newHead += transpiledHead.slice(lastIndex, m.index);
-        const pendingInlineCss = cssMinifier(m.css);
-        pause();
-        const minifiedCss = await pendingInlineCss;
-        resume();
-        newHead += `${m.open}${minifiedCss}${m.close}`;
-        lastIndex = m.index + m.full.length;
-      }
-      newHead += transpiledHead.slice(lastIndex);
-      transpiledHead = newHead;
-    }
+    const pendingInlineCss = minifyInlineStyles(
+      transpiledHead,
+      cssMinifier,
+      relativePagePath,
+    );
+    pause();
+    transpiledHead = await pendingInlineCss;
+    resume();
   }
 
   if (isMinifyHtml) {
     try {
-      transpiledHead = minifyHtml(transpiledHead);
+      transpiledHead = minifyPageHtml(transpiledHead, relativePagePath);
     } catch (err) {
       const behavior = BascikConfig.onMinifyError ?? "error";
       if (behavior === "error") {
@@ -565,7 +529,7 @@ const transpileCountedPage = async (
   // components (e.g. <code-block> → <pre><code>…</code></pre>) are preserved intact.
   if (isMinifyHtml) {
     try {
-      transpiledHtmlBody = minifyHtml(transpiledHtmlBody);
+      transpiledHtmlBody = minifyPageHtml(transpiledHtmlBody, relativePagePath);
     } catch (err) {
       const behavior = BascikConfig.onMinifyError ?? "error";
       if (behavior === "error") {
@@ -588,12 +552,17 @@ const transpileCountedPage = async (
     const pendingBodyJs = minifyScriptTagsInHtml(
       transpiledHtmlBody,
       jsMinifier,
+      relativePagePath,
     );
     pause();
     transpiledHtmlBody = await pendingBodyJs;
     resume();
 
-    const pendingHeadJs = minifyScriptTagsInHtml(transpiledHead, jsMinifier);
+    const pendingHeadJs = minifyScriptTagsInHtml(
+      transpiledHead,
+      jsMinifier,
+      relativePagePath,
+    );
     pause();
     transpiledHead = await pendingHeadJs;
     resume();

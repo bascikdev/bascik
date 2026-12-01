@@ -6,7 +6,7 @@ import postcss from "postcss";
 import autoprefixer from "autoprefixer";
 import { BascikConfig } from "./config.ts";
 import { transpilePage } from "./processing.ts";
-import { minifyHtml } from "./html-minifier.ts";
+import { minifyHtmlWithoutComments } from "./html-minifier.ts";
 
 vi.mock("node:fs/promises", () => ({
   readFile: vi.fn(),
@@ -16,7 +16,10 @@ vi.mock("node:fs/promises", () => ({
 
 vi.mock("./html-minifier.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./html-minifier.ts")>();
-  return { ...actual, minifyHtml: vi.fn(actual.minifyHtml) };
+  return {
+    ...actual,
+    minifyHtmlWithoutComments: vi.fn(actual.minifyHtmlWithoutComments),
+  };
 });
 
 vi.mock("./config.js", () => ({
@@ -392,7 +395,8 @@ describe("BYOMinifier (Bring Your Own Minifier) – real library integrations", 
     (BascikConfig as any).onMinifyError = "warn";
     (BascikConfig.minify as any).html = true;
 
-    const mockedMinifyHtml = vi.mocked(minifyHtml);
+    // What the page's HTML minification calls (page-minification.ts).
+    const mockedMinifyHtml = vi.mocked(minifyHtmlWithoutComments);
     mockedMinifyHtml.mockImplementationOnce(() => {
       throw new Error("HTML Syntax Error");
     });

@@ -31,6 +31,11 @@ import {
 } from "./module-specifiers.ts";
 import { getScriptType } from "./script-types.ts";
 import { bundleBrowserImports } from "./browser-imports.ts";
+import { sameDirectiveScripts } from "./page-minification.ts";
+import {
+  PageProcessingError,
+  relativePagePathForDiagnostics,
+} from "./page-diagnostics.ts";
 import type { ServerScriptEntry } from "./server-sidecar.ts";
 import {
   TypeScriptTransformError,
@@ -40,6 +45,7 @@ import {
   isBrowserTypeScriptEnabled,
   isTypeScriptFile,
   transformBrowserTypeScript,
+  transformTypeScriptScriptTags,
   unbundledImportError,
   unbundledModuleImports,
 } from "./typescript.ts";
@@ -98,6 +104,62 @@ export interface PageTypeScriptResult {
   /** The `.ts` files inlined, as project paths, for the page's dependencies. */
   dependencies: string[];
 }
+
+/**
+ * The page's own browser TypeScript, compiled, as `transpilePage` runs it
+ * after the first build pass and before component expansion: each
+ * `<script src="name.ts">` the page names is compiled and inlined
+ * (`inlinePageTypeScriptScripts`), then each marked
+ * `<script type="text/typescript">` block is stripped and its local imports
+ * are bundled into it (`transformTypeScriptScriptTags`, `bundleBrowserImports`).
+ * The bundled files become page dependencies.
+ *
+ * Both read printed output, and a build script can print a marked block.
+ * The bundler folds string concatenation and decodes escapes
+ * (`'<'+'script data-bascik-server>'` and `"\x3cscript …"` both come out as
+ * `"<script data-bascik-server>"`), so compiled code can hold a directive
+ * script the page did not. Then the page fails instead: every directive
+ * script must come out as it went in (`sameDirectiveScripts`). `step` wraps
+ * each wait, for transpilePage's timing.
+ */
+export const compilePageTypeScript = async (
+  html: string,
+  pageFile: string,
+  authoredHtml: string,
+  step: <T>(pending: Promise<T>) => Promise<T> = (pending) => pending,
+): Promise<PageTypeScriptResult> => {
+  const pageTs = await step(
+    inlinePageTypeScriptScripts(html, pageFile, authoredHtml),
+  );
+  // A marked inline block's local imports are bundled into it and become
+  // page dependencies, as a page's own .ts script's do.
+  const compiled = await step(
+    transformTypeScriptScriptTags(
+      pageTs.html,
+      relativePagePathForDiagnostics(pageFile),
+      {
+        afterCompile: async (code) => {
+          const bundled = await bundleBrowserImports(code, {
+            sourceFile: pageFile,
+            inline: true,
+            wrap: true,
+          });
+          pageTs.dependencies.push(...bundled.dependencies);
+          return bundled.code;
+        },
+      },
+    ),
+  );
+  if (!sameDirectiveScripts(html, compiled))
+    throw new PageProcessingError(
+      pageFile,
+      "compile TypeScript",
+      new Error(
+        'a compiled or bundled <script> turned text into a directive script (data-bascik-build, data-bascik-server or a sidecar placeholder), which Bascik never runs from compiled code. Sanitize HTML from a CMS or an API before a build script prints it. In your own code, build such text at run time (["<", "script data-bascik-server>"].join("")), since bundling joins strings and decodes escapes.',
+      ),
+    );
+  return { html: compiled, dependencies: pageTs.dependencies };
+};
 
 /**
  * Compile and inline every page-level `<script src>` that names a `.ts` or

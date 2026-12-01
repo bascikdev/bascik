@@ -1016,9 +1016,31 @@ export const findWhitespaceMarkerAnchors = (
  * Whether `<script` at `start` opens a script tag: the name in any case, as
  * the whole tag name (`isTagNameEndCode`).
  */
-const isScriptOpenerAt = (html: string, start: number): boolean =>
+export const isScriptOpenerAt = (html: string, start: number): boolean =>
   nameAt(html, start + 1, "script") &&
   isTagNameEndCode(html.charCodeAt(start + 7));
+
+/**
+ * Where `html[from, to)` ends in `<` followed by an ASCII-case prefix of
+ * `script` (none of it, up to all six letters): the index of that `<`, or -1.
+ * Text after `to` could finish such a tail into a script opener, so a splice
+ * that puts other text after it must keep them apart. Constant time.
+ */
+export const scriptOpenerPrefixStart = (
+  html: string,
+  from: number,
+  to: number,
+): number => {
+  for (let letters = 0; letters <= 6; letters++) {
+    const lt = to - 1 - letters;
+    if (lt < from) return -1;
+    if (html.charCodeAt(lt) !== 0x3c) continue;
+    return nameAt(html.slice(lt + 1, to), 0, "script".slice(0, letters))
+      ? lt
+      : -1;
+  }
+  return -1;
+};
 
 /**
  * The start of the first match of `<script(?=[\t\n\f\r />])(?:[^>"']|"[^"]*"|'[^']*')*`

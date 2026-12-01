@@ -11,7 +11,7 @@
 import type { DistPageSegment } from "./adapter-contract.ts";
 import { withBasePath } from "./base-path.ts";
 import { createNamedOpenTagScanner } from "./element-content-scan.ts";
-import { getHtmlAttributeValue } from "./html-patterns.ts";
+import { getHtmlAttributeValue, scanRequestScripts } from "./html-patterns.ts";
 import { isPrivatePathname } from "./route-matching.ts";
 
 /**
@@ -47,13 +47,30 @@ const matchPlaceholderEndTag = (html: string, from: number): number => {
   return close === -1 ? -1 : close + 1;
 };
 
-/** Split built placeholder HTML into static text and script ids, in document order. */
+/**
+ * Split built placeholder HTML into static text and script ids, in document
+ * order.
+ *
+ * A placeholder counts only when the Node server's planner
+ * (`planServerScripts`, through `scanRequestScripts`) reads the same element
+ * there too, start and end. This module reads the `type` with
+ * `getHtmlAttributeValue`, whose grammar is looser than the planner's (it
+ * takes JavaScript's `\s` as attribute space, and finds `type=` inside another
+ * attribute's quoted value), and printed build output is cleaned of every
+ * placeholder the planner's grammar reads. So a placeholder that only this
+ * reading finds, as printed HTML could spell it, stays static text here as it
+ * does on the Node server.
+ */
 export const splitDistPageIntoSegments = (
   html: string,
 ): { segments: DistPageSegment[]; scriptIds: string[] } => {
   const segments: DistPageSegment[] = [];
   const scriptIds: string[] = [];
   let cursor = 0;
+  // Where the planner's elements start, and where each ends.
+  const plannerEnds = new Map<number, number>();
+  for (const match of scanRequestScripts(html, true))
+    plannerEnds.set(match.start, match.end);
   // The script open tags `/<script(?=[\t\n\f\r />])(?:[^>"']|"[^"]*"|'[^']*')*>/gi`
   // finds, in linear time.
   const openTags = createNamedOpenTagScanner(html, "script");
@@ -67,7 +84,7 @@ export const splitDistPageIntoSegments = (
     const openTag = html.slice(open.start, open.end);
     if (!isPlaceholderOpenTag(openTag)) continue;
     const end = matchPlaceholderEndTag(html, open.end);
-    if (end === -1) continue;
+    if (end === -1 || plannerEnds.get(open.start) !== end) continue;
     const id = getHtmlAttributeValue(openTag, "data-bascik-server-id");
     if (!id) continue;
     const index = open.start;
