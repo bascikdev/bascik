@@ -1,5 +1,13 @@
 import fc from "fast-check";
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+  onTestFinished,
+} from "vitest";
 import { resolve } from "node:path";
 import {
   recursivelyTranspile,
@@ -2547,6 +2555,9 @@ describe("removePage", () => {
 
   it("removes the deleted template's routes, not a re-created template's, when a write is landing", async () => {
     const template = resolve("src/pages/blog/[slug].html");
+    onTestFinished(() => {
+      templateToGeneratedRelativePaths.delete(template);
+    });
     const job = (slug: string): PageJob => ({
       pagePath: template,
       route: { params: { slug } },
@@ -2577,11 +2588,13 @@ describe("removePage", () => {
     expect(templateToGeneratedRelativePaths.get(template)).toBe(
       recreatedRoutes,
     );
-    templateToGeneratedRelativePaths.delete(template);
   });
 
   it("removes routes an older job recorded while the removal waited", async () => {
     const template = resolve("src/pages/notes/[slug].html");
+    onTestFinished(() => {
+      templateToGeneratedRelativePaths.delete(template);
+    });
     templateToGeneratedRelativePaths.set(
       template,
       new Set(["pages/notes/old.html"]),

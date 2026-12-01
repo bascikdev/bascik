@@ -1083,7 +1083,7 @@ export const MUTATIONS: readonly Mutation[] = [
     ],
     kind: "survives",
     caughtBy: [],
-    why: "templateToGeneratedRelativePaths is read only by removePage (processing.ts:1619-1620, 1629-1630) and route pruning (414-419). Keeping a deleted template's entry only lets a later removePage of it (the end of boot's, watch.ts:374) remove dist/post.html again, behind the writes already queued for the page; removePage waits for those writes, so none of them is left behind either way and no rule or count changes. With one route that never changes, pruning finds nothing to remove",
+    why: "templateToGeneratedRelativePaths is read only by removePage (processing.ts:1619-1620, 1629-1630), the zero-routes cleanup in expandPageToJobs (368-374) and route pruning (412-419). Keeping a deleted template's entry only lets a later removePage of it (the end of boot's, watch.ts:374) remove dist/post.html again, behind the writes already queued for the page; removePage waits for those writes, so none of them is left behind either way and no rule or count changes. With one route that never changes, pruning finds nothing to remove",
   },
   {
     id: "delete-reads-routes-after-wait",
