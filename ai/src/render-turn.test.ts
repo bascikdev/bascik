@@ -482,10 +482,38 @@ describe("component parts", () => {
       { type: "component", name: "book-card", props: null },
       { type: "component", props: {} },
       { type: "component", name: "__proto__", props: {} },
+      { type: "component", name: "book-card", props: ["Dune"] },
+      { type: "component", name: "book-card", props: "Dune" },
+      { type: "component", name: "book-card" },
     ] as unknown as ComponentPart[];
     expect(
       renderMessage({ role: "assistant", content: "", parts }, withCard),
-    ).toBe(`<book-card></book-card>`);
+    ).toBe("");
+  });
+
+  it("draws nothing for a damaged part of a component the app fills, as from an edited store", () => {
+    const asking: Catalog = new Map([
+      [
+        "ask-button",
+        describeComponent(
+          "ask-button.html",
+          `<form action="/api/send"><input name="text" data-bascik-attr-value="say" /><button data-bascik-attr-formaction="send-to"><span data-bascik-slot></span></button></form>`,
+        )!,
+      ],
+    ]);
+    const message = (props: unknown): ChatMessage =>
+      ({
+        role: "assistant",
+        content: "",
+        parts: [{ type: "component", name: "ask-button", props }],
+      }) as unknown as ChatMessage;
+    expect(renderMessage(message(null), asking, { sendTo: "/s" })).toBe("");
+    // A whole part draws, with the address the app gives.
+    expect(
+      renderMessage(message({ say: "Yes" }), asking, { sendTo: "/s" }),
+    ).toBe(
+      `<ask-button data-bascik-prop-say="Yes" data-bascik-prop-send-to="/s"></ask-button>`,
+    );
   });
 
   it("applies the app's resolver, and the component budget, to a component part", () => {

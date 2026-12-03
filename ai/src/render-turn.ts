@@ -97,7 +97,8 @@ export function renderMessage(
 /**
  * A component part the app wrote, through the catalog's rules
  * (`renderComponent`). A part that is not one, as from a store that was
- * edited, is drawn as nothing.
+ * edited (no name, or props that are not an object), is drawn as
+ * nothing.
  */
 export function renderComponentPart(
   part: ComponentPart,
@@ -105,10 +106,21 @@ export function renderComponentPart(
   options: RendererOptions = {},
   budget?: ComponentBudget,
 ): string {
-  if (typeof part.name !== "string") return "";
-  const props =
-    typeof part.props === "object" && part.props !== null ? part.props : {};
-  return renderComponent(catalog, part.name, props, options, budget);
+  const props: unknown = part.props;
+  if (
+    typeof part.name !== "string" ||
+    typeof props !== "object" ||
+    props === null ||
+    Array.isArray(props)
+  )
+    return "";
+  return renderComponent(
+    catalog,
+    part.name,
+    props as ComponentPart["props"],
+    options,
+    budget,
+  );
 }
 
 /**

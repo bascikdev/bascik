@@ -776,9 +776,7 @@ describe("actions", () => {
 
   it("leaves a component with an action prop out of the prompt when the page handles no action", () => {
     expect(catalogPrompt(acting)).not.toContain("pick-button");
-    expect(catalogPrompt(acting, { actions: [] })).not.toContain(
-      "pick-button",
-    );
+    expect(catalogPrompt(acting, { actions: [] })).not.toContain("pick-button");
   });
 });
 
