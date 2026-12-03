@@ -8,6 +8,13 @@ import {
   toWav,
   join as joinSound,
 } from "./voice-lab/signal.ts";
+import {
+  AZURE_VOICE_PORT,
+  MODEL_PORT,
+  PORT,
+  STARTER_PORT,
+  VOICE_PORT,
+} from "./e2e/ports.ts";
 
 /**
  * A recording for Chromium to use as the microphone itself: the browser's
@@ -30,12 +37,6 @@ writeFileSync(
     48_000,
   ),
 );
-
-const PORT = 4477;
-const STARTER_PORT = 4478;
-const MODEL_PORT = 4479;
-const VOICE_PORT = 4480;
-const AZURE_VOICE_PORT = 4481;
 
 export default defineConfig({
   testDir: "./e2e",

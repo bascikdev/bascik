@@ -8,9 +8,10 @@
  * with none of the others.
  */
 import { expect, test, type Page } from "@playwright/test";
+import { STARTER_PORT } from "./ports.ts";
 
 /** The starter's server, started by playwright.config.ts. */
-const STARTER = "http://127.0.0.1:4478";
+const STARTER = `http://127.0.0.1:${STARTER_PORT}`;
 
 /** True in the project that runs with the client runtime. */
 const withScripts = (): boolean => test.info().project.name === "js";

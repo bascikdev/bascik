@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { PORT } from "./ports.ts";
 
 /** True in the project that runs with the client runtime. */
 const withScripts = (): boolean => test.info().project.name === "js";
@@ -181,9 +182,9 @@ test("an open-ended page runs in a sandboxed frame and can only suggest a messag
 
   // A page that navigates its frame is stopped there, even before its own
   // page has finished loading.
-  await child.evaluate(() => {
-    location.href = "http://127.0.0.1:4477/robots.txt";
-  });
+  await child.evaluate((port) => {
+    location.href = `http://127.0.0.1:${port}/robots.txt`;
+  }, PORT);
   await expect(page.getByTestId("sandbox-stopped")).toBeVisible();
   await expect(suggestion).toHaveCount(0);
   await expect(page.getByTestId("turn-live").locator("iframe")).toHaveCount(0);
