@@ -9,11 +9,13 @@ export {
 } from "./catalog.ts";
 export {
   createRenderer,
+  DEFAULT_FRAME_SANDBOX,
   inline,
   renderStream,
   renderText,
   SAFE_ELEMENTS,
   type FenceRenderer,
+  type FrameOptions,
   type PropResolver,
   type Renderer,
   type RendererOptions,

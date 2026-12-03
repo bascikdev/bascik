@@ -597,3 +597,79 @@ describe("resolve", () => {
     ).toBe(`<card-grid>x</card-grid>`);
   });
 });
+
+describe("frames", () => {
+  const frames: Catalog = new Map(
+    [
+      describeComponent(
+        "frame-view.html",
+        `<!-- @app-props src allow sandbox height eager -->
+<figure data-bascik-attr-data-name="name" data-bascik-attr-data-src="src" data-bascik-attr-data-allow="allow" data-bascik-attr-data-sandbox="sandbox" data-bascik-attr-data-height="height" data-bascik-attr-data-eager="eager"><figcaption data-bascik-prop-title></figcaption></figure>`,
+      )!,
+    ].map((entry) => [entry.name, entry]),
+  );
+
+  it("gives a registered frame its address and settings, from the app", () => {
+    const html = renderText(
+      `<frame-view name="atlas" title="The map" src="javascript:alert(1)" sandbox="allow-top-navigation" />`,
+      frames,
+      {
+        frames: { atlas: { src: "/maps/atlas/index.html", allow: "autoplay" } },
+      },
+    );
+    expect(html).toBe(
+      `<frame-view data-bascik-prop-name="atlas" data-bascik-prop-title="The map" data-bascik-prop-src="/maps/atlas/index.html" data-bascik-prop-allow="autoplay" data-bascik-prop-sandbox="allow-scripts allow-same-origin" data-bascik-prop-height="360"></frame-view>`,
+    );
+  });
+
+  it("makes the address from the props the model wrote", () => {
+    const html = renderText(`<frame-view name="book" title="Dune" />`, frames, {
+      frames: {
+        book: {
+          src: ({ title }) => `/books?title=${encodeURIComponent(title ?? "")}`,
+          sandbox: "",
+          height: 500,
+          eager: true,
+        },
+      },
+    });
+    expect(html).toContain(`data-bascik-prop-src="/books?title=Dune"`);
+    expect(html).toContain(`data-bascik-prop-sandbox=""`);
+    expect(html).toContain(`data-bascik-prop-height="500"`);
+    expect(html).toContain(`data-bascik-prop-eager="eager"`);
+  });
+
+  it("renders nothing for a name the app did not register", () => {
+    const options = {
+      frames: {
+        atlas: { src: "/maps/atlas/" },
+        empty: { src: () => null },
+      },
+    };
+    for (const name of ["nope", "empty", "__proto__", "constructor", ""]) {
+      expect(
+        renderText(
+          `a <frame-view name="${name}" title="x" /> b`,
+          frames,
+          options,
+        ),
+      ).toBe("a  b");
+    }
+    expect(renderText(`<frame-view title="x" />`, frames, options)).toBe("");
+  });
+
+  it("runs a resolve of frame-view after the registration, which it may veto", () => {
+    const html = (title: string) =>
+      renderText(`<frame-view name="atlas" title="${title}" />`, frames, {
+        frames: { atlas: { src: "/maps/atlas/" } },
+        resolve: {
+          "frame-view": ({ title }) =>
+            title === "secret" ? null : { src: "/maps/atlas/?signed=1" },
+        },
+      });
+    expect(html("secret")).toBe("");
+    expect(html("ok")).toContain(
+      `data-bascik-prop-src="/maps/atlas/?signed=1"`,
+    );
+  });
+});

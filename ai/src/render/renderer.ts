@@ -7,12 +7,15 @@ import { esc } from "@bascik/bascik/html";
 import type { Catalog, CatalogEntry } from "../catalog.ts";
 import { inline, SAFE_ELEMENTS } from "./markup.ts";
 import { parseOpenTag, WAIT, type TagResolver } from "./tag.ts";
-import type {
-  ComponentBudget,
-  FenceRenderer,
-  OpenTag,
-  Renderer,
-  RendererOptions,
+import {
+  DEFAULT_FRAME_SANDBOX,
+  type ComponentBudget,
+  type FenceRenderer,
+  type FrameOptions,
+  type OpenTag,
+  type PropResolver,
+  type Renderer,
+  type RendererOptions,
 } from "./types.ts";
 
 /** A catalog element whose closing tag has not arrived yet. */
@@ -49,16 +52,54 @@ const openFrame = (tag: OpenTag, kept: boolean): Frame => ({
  * app prop, then what the component's own resolver returns. A resolver that
  * returns null, or throws, drops the tag.
  */
+/** The resolver `RendererOptions.frames` makes for `frame-view`. */
+export function frameResolver(
+  frames: Readonly<Record<string, FrameOptions>>,
+): PropResolver {
+  return (props) => {
+    const name = props.name ?? "";
+    const frame = Object.hasOwn(frames, name) ? frames[name] : undefined;
+    if (!frame) return null;
+    const src = typeof frame.src === "function" ? frame.src(props) : frame.src;
+    if (typeof src !== "string" || !src) return null;
+    return {
+      src,
+      allow: frame.allow ?? "",
+      sandbox: frame.sandbox ?? DEFAULT_FRAME_SANDBOX,
+      height: String(frame.height ?? 360),
+      ...(frame.eager ? { eager: "eager" } : {}),
+    };
+  };
+}
+
+/** Both resolvers must keep a tag; the second's values win. */
+function both(first: PropResolver, second: PropResolver): PropResolver {
+  return (props) => {
+    const one = first(props);
+    if (one === null) return null;
+    const two = second(props);
+    if (two === null) return null;
+    return { ...one, ...two };
+  };
+}
+
 export function tagResolver(options: RendererOptions): TagResolver {
-  const { sendTo, resolve = {} } = options;
+  const { sendTo, frames } = options;
+  const resolve: Record<string, PropResolver> = Object.assign(
+    Object.create(null),
+    options.resolve,
+  );
+  if (frames) {
+    const own = resolve["frame-view"];
+    const fromFrames = frameResolver(frames);
+    resolve["frame-view"] = own ? both(fromFrames, own) : fromFrames;
+  }
   return (entry, props) => {
     const base: Record<string, string> =
       sendTo && entry.appProps?.includes("send-to")
         ? { "send-to": sendTo }
         : {};
-    const own = Object.hasOwn(resolve, entry.name)
-      ? resolve[entry.name]
-      : undefined;
+    const own = resolve[entry.name];
     if (!own) return base;
     let values: Readonly<Record<string, string>> | null | undefined;
     try {

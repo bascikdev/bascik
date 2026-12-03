@@ -81,6 +81,42 @@ yield * renderStream(reply, catalog, render);
 
 A function that throws counts as null, so a bug fails closed. A returned key that is not one of the component's app props is ignored. With the server kit the same option is `render.resolve` in `createChat`, which applies to live replies and to history alike. `render.sendTo` is a resolver the package writes for you: it gives every catalog form with a `send-to` app prop the chat's send route.
 
+## Pages the app embeds
+
+`frame-view` shows a page in a frame, and the model only names it. The app registers each page it may show in the renderer's `frames` option (`render.frames` in `createChat`), with its address and how the frame is set up:
+
+```ts
+const render = {
+  frames: {
+    shelf: {
+      src: "/shelf/index.html",
+      description: "The reader's shelf, as a page.",
+    },
+    book: {
+      // Made from the props the model wrote.
+      src: ({ title }) => `/books/view?title=${encodeURIComponent(title)}`,
+      allow: "autoplay",
+      height: 480,
+    },
+  },
+};
+```
+
+| Field         | What it does                                                                                                                                                        |
+| :------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src`         | The address: a string, or a function of the props the model wrote that returns one. Null or empty renders nothing.                                                  |
+| `allow`       | The frame's permissions policy, such as `autoplay`. Default none.                                                                                                   |
+| `sandbox`     | The frame's sandbox tokens. Default `allow-scripts allow-same-origin`, and `""` is the strictest. A same-origin page with both of those is not sandboxed in effect. |
+| `height`      | The frame's height in CSS pixels, 80 to 4000. Default 360.                                                                                                          |
+| `eager`       | Load the frame at once instead of when the reader asks. Default false.                                                                                              |
+| `description` | What the model is told the page shows.                                                                                                                              |
+
+`catalogPrompt()` takes the same object as its `frames` option, and lists each name with its description under `frame-view`. Without it, `frame-view` is left out of the prompt, since every name would render nothing. `createChat` passes `render.frames` to the prompt for you.
+
+The address, permissions, sandbox and height are [props the app resolves](#props-the-app-resolves): `frame-view` lists them in its `@app-props` comment, so a value the model writes for one is dropped. A `render.resolve` for `frame-view` runs after the registration, and may add values or return null to drop the tag. To let the model pass more to `src`, add a prop to your copy of `frame-view.html`, such as `data-bascik-attr-data-show="show"`.
+
+The page loads when the reader presses "Show it here", in a frame with `referrerpolicy="no-referrer"`, and the browser module checks once more that the address is `http`, `https` or a path on your site. Without scripts the card is a link that opens the page in a new tab.
+
 ## Prose
 
 Outside tags, a model writes plain text with a small set of marks: `**bold**`, `` `code` ``, lines that start with `# ` for headings, `- ` for bullets, and fenced code blocks. Line breaks are kept. Anything else is shown as written.

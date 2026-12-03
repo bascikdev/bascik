@@ -161,6 +161,9 @@ export function signature(entry: CatalogEntry): string {
  * with the element they need. Without it, what they hold is shown as text,
  * so the prompt leaves them out.
  */
+/** The component that shows a page the app registered (`RendererOptions.frames`). */
+const FRAME_VIEW = "frame-view";
+
 const NEEDS_ELEMENT: Readonly<Record<string, string>> = {
   "data-table": "table",
 };
@@ -178,9 +181,16 @@ export function catalogPrompt(
      * draws, by language: what each fence may hold and when to use it.
      */
     fencePrompts?: Readonly<Record<string, string>>;
+    /**
+     * The frames `frame-view` may name (`RendererOptions.frames`): the
+     * prompt lists each name, with its `description`. Without any,
+     * `frame-view` is left out of the prompt, since it would render nothing.
+     */
+    frames?: Readonly<Record<string, { description?: string }>>;
   } = {},
 ): string {
   const allowed = new Set(options.elements ?? []);
+  const frames = Object.entries(options.frames ?? {});
   const lines = [
     "You answer in a chat interface that renders your reply as it streams.",
     "",
@@ -192,8 +202,16 @@ export function catalogPrompt(
   for (const entry of catalog.values()) {
     const needs = NEEDS_ELEMENT[entry.name];
     if (needs && !allowed.has(needs)) continue;
+    if (entry.name === FRAME_VIEW && !frames.length) continue;
     lines.push(signature(entry));
     if (entry.description) lines.push(`  ${entry.description}`);
+    if (entry.name === FRAME_VIEW) {
+      lines.push("  The frames you may name:");
+      for (const [name, frame] of frames) {
+        const about = frame.description?.replace(/\s+/g, " ").trim();
+        lines.push(`  - ${name}${about ? `: ${about}` : ""}`);
+      }
+    }
     lines.push("");
   }
   if (options.elements?.length) {

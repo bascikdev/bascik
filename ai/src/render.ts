@@ -23,9 +23,11 @@ import type { ComponentBudget, RendererOptions } from "./render/types.ts";
 
 export { inline, SAFE_ELEMENTS } from "./render/markup.ts";
 export { createRenderer } from "./render/renderer.ts";
+export { DEFAULT_FRAME_SANDBOX } from "./render/types.ts";
 export type {
   ComponentBudget,
   FenceRenderer,
+  FrameOptions,
   PropResolver,
   Renderer,
   RendererOptions,

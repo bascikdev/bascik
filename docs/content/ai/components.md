@@ -100,6 +100,18 @@ Content: exactly one table element.
 </data-table>
 ```
 
+### frame-view
+
+A page your app offers, shown inside the answer when the reader asks for it.
+Props: `name` (one of the frames the app registers in [`render.frames`](/ai/catalog#pages-the-app-embeds)), `title` (a few words that say what it shows).
+Content: None.
+
+```html
+<frame-view name="shelf" title="The reading shelf" />
+```
+
+The model never writes an address. The renderer sets the frame's address, `allow`, `sandbox` and height from the app's registration, and a name the app did not register renders nothing. The card shows a "Show it here" button and a link that opens the page in a new tab; at most three frames are live on a page at once, and loading a fourth puts the oldest back to its card. Set `data-frame-view-limit` on `<html>` for another limit. With scripts off it is the link.
+
 ### input-form
 
 A short form the reader fills in.

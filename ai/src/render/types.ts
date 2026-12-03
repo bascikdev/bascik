@@ -46,7 +46,45 @@ export type PropResolver = (
   props: Readonly<Record<string, string>>,
 ) => Readonly<Record<string, string>> | null | undefined;
 
+/**
+ * One page a `frame-view` may show, registered by the app under a name. The
+ * model writes only the name; everything here is the app's.
+ */
+export interface FrameOptions {
+  /**
+   * The address to load: a fixed one, or one made from the props the model
+   * wrote on the tag (`name`, `title`, and any prop your copy of
+   * `frame-view` adds). Null or "" drops the tag.
+   */
+  src:
+    | string
+    | ((props: Readonly<Record<string, string>>) => string | null | undefined);
+  /** The frame's `allow` (permissions policy), such as `"autoplay"`. Default none. */
+  allow?: string;
+  /**
+   * The frame's `sandbox` tokens. Default `"allow-scripts allow-same-origin"`;
+   * `""` is the strictest. A same-origin page given both of those tokens is
+   * not sandboxed in effect, so frame only pages you trust.
+   */
+  sandbox?: string;
+  /** The frame's height in CSS pixels, 80 to 4000. Default 360. */
+  height?: number;
+  /** Load at once, not when the reader asks (still within the page's frame limit). Default false. */
+  eager?: boolean;
+  /** What the model is told the frame shows, in the catalog prompt. */
+  description?: string;
+}
+
+/** The sandbox a frame gets when its registration names none. */
+export const DEFAULT_FRAME_SANDBOX = "allow-scripts allow-same-origin";
+
 export interface RendererOptions {
+  /**
+   * The pages `frame-view` may show, by name. A `frame-view` whose name is
+   * not here renders nothing, and the address, permissions, sandbox and
+   * height of one that is come from here, never from the model.
+   */
+  frames?: Readonly<Record<string, FrameOptions>>;
   /**
    * Props the app resolves, by component name. The renderer calls a
    * component's resolver for every tag of it that survives the catalog's

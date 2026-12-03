@@ -1,0 +1,93 @@
+<!-- @bascik
+A page the app offers, shown inside the answer: name is one of the frames listed for it below (only a listed name), and title is a few words that say what it shows. The page loads when the reader asks for it. Self-closing.
+-->
+<!-- @app-props src allow sandbox height eager -->
+<!-- The app resolves every address (RendererOptions.frames): the model names
+     a frame and never writes a URL. An unlisted name renders nothing. The
+     markup is inert, with its props as data attributes, so the same module
+     (frame-view/frames.ts) brings it to life from this script or as an
+     island in a fetched fragment. Without scripts it is a link. -->
+<style>
+  .frame {
+    margin: 0;
+    padding: 0.6rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+  .head {
+    margin: 0;
+    font-weight: 600;
+  }
+  .slot {
+    margin-block-start: 0.5rem;
+  }
+  .slot[hidden] {
+    display: none;
+  }
+  /* The frame is made by the script, so it carries no scoped class. */
+  .slot > :where(iframe) {
+    display: block;
+    inline-size: 100%;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.75rem;
+    align-items: center;
+    margin: 0.5rem 0 0;
+    font-size: 0.875rem;
+  }
+  .load {
+    padding: 0.3rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .load[hidden] {
+    display: none;
+  }
+</style>
+<figure
+  id="root"
+  class="frame"
+  data-frame-view
+  data-testid="frame-view"
+  data-bascik-attr-data-name="name"
+  data-bascik-attr-data-src="src"
+  data-bascik-attr-data-allow="allow"
+  data-bascik-attr-data-sandbox="sandbox"
+  data-bascik-attr-data-height="height"
+  data-bascik-attr-data-eager="eager"
+>
+  <figcaption class="head" data-frame-title data-bascik-prop-title></figcaption>
+  <div class="slot" data-frame-slot hidden></div>
+  <p class="actions">
+    <button
+      class="load"
+      type="button"
+      hidden
+      data-frame-load
+      data-testid="frame-view-load"
+    >
+      Show it here
+    </button>
+    <a
+      target="_blank"
+      rel="noopener noreferrer"
+      data-bascik-attr-href="src"
+      data-testid="frame-view-open"
+      >Open in a new tab</a
+    >
+  </p>
+  <script type="text/typescript">
+    import { setupFrameView } from "./frame-view/frames.ts";
+
+    setupFrameView(document.getElementById("root")!);
+  </script>
+</figure>
