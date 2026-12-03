@@ -89,3 +89,19 @@ test.describe("fragments and islands", () => {
     );
   });
 });
+
+test.describe("frame channel", () => {
+  test("the page and its frame take only accepted messages from each other", async ({
+    page,
+  }) => {
+    test.skip(!withScripts(), "JavaScript case");
+    await page.goto("/fixtures/frame-channel");
+    const log = page.getByTestId("channel-log");
+    await expect(log).toHaveText(
+      `${JSON.stringify({ type: "ready" })} ${JSON.stringify({ type: "pong", echo: "hello" })}`,
+    );
+    // The page's own message and the frame's unaccepted one never arrived.
+    await page.waitForTimeout(300);
+    await expect(log).not.toContainText("steal");
+  });
+});

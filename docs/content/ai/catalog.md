@@ -117,6 +117,36 @@ The address, permissions, sandbox and height are [props the app resolves](#props
 
 The page loads when the reader presses "Show it here", in a frame with `referrerpolicy="no-referrer"`, and the browser module checks once more that the address is `http`, `https` or a path on your site. Without scripts the card is a link that opens the page in a new tab.
 
+### Talking to a framed page
+
+A framed page that the chat page talks to, such as a map that says where the reader is or a tour the page can pause, needs both sides to check every message: any window can post to any other. `components/page/frame-channel.ts` is that check, for each side:
+
+```ts
+import { createFrameChannel } from "@/components/page/frame-channel.ts";
+
+// In the chat page, for a frame whose page is at https://maps.example.
+const channel = createFrameChannel(frame, "https://maps.example", {
+  accept: ["ready", "location"],
+  onMessage: (message) => console.log(message.type),
+});
+channel.send({ type: "control", action: "pause" });
+```
+
+```ts
+import { createParentChannel } from "@/components/page/frame-channel.ts";
+
+// In the framed page, for the chat page at https://chat.example.
+const channel = createParentChannel("https://chat.example", {
+  accept: ["control"],
+  onMessage: (message) => {
+    if (message.action === "pause") tour.pause();
+  },
+});
+channel.send({ type: "ready" });
+```
+
+A message is taken only when it comes from the other side's window (`event.source`), from exactly the origin named (`event.origin`), and is a plain object `{ type, ... }` whose `type` is in `accept`, at most `maxLength` characters as JSON (64 KiB by default). The handler gets a copy. `send` posts with that exact origin as the target, never `"*"`, so a frame that was navigated elsewhere receives nothing, and it returns false when there is no window to post to. The origin must be one origin: `"*"`, `"null"` and anything with a path throw. A frame sandboxed without `allow-same-origin` has the opaque origin `"null"`, which names no one, so a frame you talk to keeps its own origin. `close()` stops listening. `acceptFrameMessage` and `exactOrigin` are the checks on their own, for a page with a listener of its own.
+
 ## Prose
 
 Outside tags, a model writes plain text with a small set of marks: `**bold**`, `` `code` ``, lines that start with `# ` for headings, `- ` for bullets, and fenced code blocks. Line breaks are kept. Anything else is shown as written.
