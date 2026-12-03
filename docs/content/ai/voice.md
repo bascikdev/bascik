@@ -77,6 +77,31 @@ A control whose API is missing is not shown.
 
 > **Speech recognition can leave the device.** In some browsers, what the microphone hears is sent to the browser vendor's servers to be turned into text. Say so where your readers can see it before they press Talk.
 
+## Other audio on the page
+
+A page can play sound of its own beside the chat: a narrated tour in an embedded map, a recording. `chat-voice` and `voice-call` must not talk over it, and a call must not take it for the reader. Tell them about it with a hook from `components/chat/chat-root/external-audio.ts`, which `bascik add` copies with the chat parts:
+
+```ts
+import { setExternalAudio } from "@/components/chat/chat-root/external-audio.ts";
+
+setExternalAudio({
+  playing: () => !narration.paused,
+  pause: () => narration.pause(),
+  resume: () => void narration.play(),
+});
+```
+
+`setExternalAudio(null)` takes it away. A page that would rather not import anything uses the event pair instead: it sends `bascik:external-audio` on `document` with `{ playing: true }` or `{ playing: false }` whenever its audio starts or stops, and does what `bascik:external-audio-control` asks, with `{ action: "pause" }` or `{ action: "resume" }`. A hook, when set, wins over the events. A hook that throws counts as not playing.
+
+The voice parts then treat that audio like their own:
+
+- **It waits while they speak.** `chat-voice` pauses it when it starts to read a reply aloud and resumes it once the reply has been read to its end, not between sentences. A call pauses it while the model's voice plays and resumes it once the model is quiet and the reader is not speaking. Captions without sound pause nothing.
+- **A call hears the reader over it only when they are louder.** While the page's audio plays, the microphone's level must pass a higher mark before the call counts it as speech (`SPEECH_ON_OVER_AUDIO`, 0.3 against 0.15), and the call does not show the reader as speaking.
+- **A reader who speaks over it pauses it.** In a call, speech over the page's audio pauses it at once. If words of the reader's arrive, or the provider says the reader cut in, it stays paused until the page plays it again; if the reader goes quiet for 1.2 seconds and no words came, it goes on. With Dictate, the browser's recognizer has no level to compare, so what it hears while the page's audio plays may be that audio: the audio is paused, those words are dropped, and listening starts again. A message sent then keeps it paused; a listen that ends with nothing sent lets it go on.
+- **The page's own controls win.** Audio the page plays again by itself, because the reader pressed play, is no longer held, and a call that ends resumes only what it paused for its own voice or for a reader who said nothing.
+
+## A call with a speech model
+
 ## A call with a speech model
 
 The browser's voices are free and instant, and they sound like a browser. `voice-call` is the other kind of voice: a spoken conversation with a speech-to-speech model, which hears the reader and answers aloud with no text step in between. It works with Google's Gemini Live API and with Azure Voice Live.

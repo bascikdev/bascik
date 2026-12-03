@@ -310,6 +310,66 @@ for (const provider of ["gemini-live", "azure-voice-live"]) {
       await expectAllLetGo(page);
     });
 
+    /** Other audio on the page, as a page hands it over with setExternalAudio. */
+    async function installPageAudio(page: Page): Promise<void> {
+      await page.addInitScript(() => {
+        const audio = {
+          on: true,
+          log: [] as string[],
+          playing: () => audio.on,
+          pause: () => {
+            audio.on = false;
+            audio.log.push("pause");
+          },
+          resume: () => {
+            audio.on = true;
+            audio.log.push("resume");
+          },
+        };
+        (window as unknown as { __pageAudio: typeof audio }).__pageAudio =
+          audio;
+        // What setExternalAudio(audio) stores, set before any script runs.
+        (globalThis as unknown as Record<symbol, unknown>)[
+          Symbol.for("@bascik/ai:external-audio")
+        ] = { hook: audio, reported: false, listening: false };
+      });
+    }
+    const pageAudioLog = (page: Page): Promise<string> =>
+      page.evaluate(() =>
+        (
+          window as unknown as { __pageAudio: { log: string[] } }
+        ).__pageAudio.log.join(" "),
+      );
+
+    test("pauses the page's other audio while the model speaks, and lets it go on after", async ({
+      page,
+    }) => {
+      await installPageAudio(page);
+      await page.reload();
+      await startCall(page);
+      expect(await pageAudioLog(page)).toBe("");
+      await type(page, "lab:speak 2");
+      await expect.poll(() => pageAudioLog(page)).toBe("pause");
+      await playedOut(page);
+      await expect.poll(() => pageAudioLog(page)).toBe("pause resume");
+      await toggle(page).click();
+      expect(await pageAudioLog(page)).toBe("pause resume");
+    });
+
+    test("a reader who speaks over the page's audio pauses it, and it goes on when no words came", async ({
+      page,
+    }) => {
+      await installPageAudio(page);
+      await page.reload();
+      await startCall(page);
+      await speak(page, CUT_IN);
+      await expect.poll(() => pageAudioLog(page)).toBe("pause");
+      await expect
+        .poll(() => pageAudioLog(page), { timeout: 10_000 })
+        .toBe("pause resume");
+      await toggle(page).click();
+    });
+
     test("stops talking at once when the reader hangs up", async ({ page }) => {
       await startCall(page);
       await type(page, "lab:speak 8");

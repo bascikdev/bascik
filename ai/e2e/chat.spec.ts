@@ -1143,6 +1143,34 @@ test.describe("voice", () => {
     );
   });
 
+  test("pauses the page's other audio while it reads aloud, and lets it go on after", async ({
+    page,
+  }) => {
+    test.skip(!withScripts(), "voice is a script");
+    await page.addInitScript(fakeSpeech);
+    // The page's audio, told about with the event pair: it says when it
+    // plays, and does what the voice components ask.
+    await page.addInitScript(`
+      window.__pageAudio = [];
+      const say = (playing) => document.dispatchEvent(
+        new CustomEvent("bascik:external-audio", { detail: { playing } }));
+      document.addEventListener("bascik:external-audio-control", (event) => {
+        window.__pageAudio.push(event.detail.action);
+        say(event.detail.action === "resume");
+      });
+      window.addEventListener("load", () => say(true));
+    `);
+    await page.reload();
+    await page.getByTestId("chat-voice-summary").click();
+    await page.getByTestId("chat-voice-aloud").click();
+    await send(page, "Recommend a book");
+    await expect.poll(() => page.evaluate("window.__spoken")).toEqual(PROSE);
+    // Paused once for the whole reading, and on again once it was said.
+    await expect
+      .poll(() => page.evaluate("window.__pageAudio.join(' ')"))
+      .toBe("pause resume");
+  });
+
   test("listens again when the browser stops listening after a silence", async ({
     page,
   }) => {
