@@ -219,7 +219,9 @@ export function catalogPrompt(
     /**
      * The host actions the page handles (`RendererOptions.actions`). A
      * component whose markup names an action not listed here is left out,
-     * as the renderer drops it.
+     * as the renderer drops it. A prop bound to an action name is listed
+     * with these as its values, and a component with such a prop is left
+     * out when there are none.
      */
     actions?: readonly string[];
   } = {},
@@ -240,8 +242,14 @@ export function catalogPrompt(
     if (needs && !allowed.has(needs)) continue;
     if (entry.name === FRAME_VIEW && !frames.length) continue;
     if (entry.actions?.some((action) => !actions.has(action))) continue;
+    // A prop bound to an action name may name only an action the page
+    // handles: with none, every value would drop the tag.
+    if (entry.actionProps?.length && !actions.size) continue;
     lines.push(signature(entry));
     if (entry.description) lines.push(`  ${entry.description}`);
+    for (const prop of entry.actionProps ?? []) {
+      lines.push(`  \`${prop}\` is one of: ${[...actions].join(", ")}`);
+    }
     if (entry.name === FRAME_VIEW) {
       lines.push("  The frames you may name:");
       for (const [name, frame] of frames) {

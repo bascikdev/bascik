@@ -766,6 +766,20 @@ describe("actions", () => {
       `<map-card title="…" map="…" />`,
     );
   });
+
+  it("tells the model which actions an action prop may name", () => {
+    const prompt = catalogPrompt(acting, { actions: ["open-map", "play"] });
+    expect(prompt).toContain(
+      `<pick-button does="…" value="…">content</pick-button>\n  \`does\` is one of: open-map, play`,
+    );
+  });
+
+  it("leaves a component with an action prop out of the prompt when the page handles no action", () => {
+    expect(catalogPrompt(acting)).not.toContain("pick-button");
+    expect(catalogPrompt(acting, { actions: [] })).not.toContain(
+      "pick-button",
+    );
+  });
 });
 
 describe("only and except", () => {
