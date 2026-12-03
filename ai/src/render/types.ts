@@ -4,6 +4,7 @@
  * the renderer.
  */
 import type { CatalogEntry } from "../catalog.ts";
+import type { CatalogFilter } from "../catalog-filter.ts";
 
 export interface OpenTag {
   entry: CatalogEntry;
@@ -78,7 +79,12 @@ export interface FrameOptions {
 /** The sandbox a frame gets when its registration names none. */
 export const DEFAULT_FRAME_SANDBOX = "allow-scripts allow-same-origin";
 
-export interface RendererOptions {
+/**
+ * `only` and `except` (from `CatalogFilter`) narrow the catalog for one
+ * audience: a component they leave out is shown as text, as a tag that is
+ * not in the catalog is. Give `catalogPrompt` the same two.
+ */
+export interface RendererOptions extends CatalogFilter {
   /**
    * The host actions the page handles (`data-bascik-action`, sent to the
    * page as a `bascik:action` event by `components/page/actions.ts`). A

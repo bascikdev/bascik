@@ -5,6 +5,7 @@
  */
 import { esc } from "@bascik/bascik/html";
 import type { Catalog, CatalogEntry } from "../catalog.ts";
+import { filterCatalog } from "../catalog-filter.ts";
 import { inline, SAFE_ELEMENTS } from "./markup.ts";
 import { openTagHtml, parseOpenTag, WAIT, type TagResolver } from "./tag.ts";
 import {
@@ -124,10 +125,11 @@ export function tagResolver(options: RendererOptions): TagResolver {
 }
 
 export function createRenderer(
-  components: Catalog,
+  everyComponent: Catalog,
   options: RendererOptions = {},
   budget: ComponentBudget = { used: 0 },
 ): Renderer {
+  const components = filterCatalog(everyComponent, options);
   // Passed-through elements are looked up like components with no props.
   const catalog = new Map(components);
   for (const name of options.elements ?? []) {
@@ -573,7 +575,7 @@ export function renderComponent(
   options: RendererOptions = {},
   budget: ComponentBudget = { used: 0 },
 ): string {
-  const entry = components.get(name);
+  const entry = filterCatalog(components, options).get(name);
   if (!entry || entry.name !== name) return "";
   const written = new Map<string, string>();
   for (const prop of entry.props) {

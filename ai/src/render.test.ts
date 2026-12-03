@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { catalogPrompt, describeComponent, type Catalog } from "./catalog.ts";
+import {
+  catalogPrompt,
+  describeComponent,
+  filterCatalog,
+  type Catalog,
+} from "./catalog.ts";
 import {
   createRenderer,
   renderComponent,
@@ -748,5 +753,39 @@ describe("actions", () => {
     expect(catalogPrompt(acting, { actions: ["open-map"] })).toContain(
       `<map-card title="…" map="…" />`,
     );
+  });
+});
+
+describe("only and except", () => {
+  it("shows a component the filter leaves out as text, and keeps the rest", () => {
+    const text = `${CARD} <bar-row value="1" max="2" />`;
+    const options = { except: ["book-card"] };
+    expect(renderText(text, catalog, options)).toBe(
+      `&lt;book-card title=&quot;Refactoring the Monolith&quot; author=&quot;Grace Lin&quot;&gt;Best seller&lt;/book-card&gt; <bar-row data-bascik-prop-value="1" data-bascik-prop-max="2"></bar-row>`,
+    );
+    expect(renderText(text, catalog, { only: ["book-card"] })).toContain(
+      CARD_HTML,
+    );
+    expect(renderText(text, catalog, { only: ["book-card"] })).toContain(
+      "&lt;bar-row",
+    );
+    expect(renderComponent(catalog, "book-card", {}, options)).toBe("");
+  });
+
+  it("keeps the prompt and the renderer in step", () => {
+    const filter = { only: ["book-card", "bar-row"], except: ["bar-row"] };
+    const prompt = catalogPrompt(catalog, filter);
+    expect(prompt).toContain("<book-card");
+    expect(prompt).not.toContain("<bar-row");
+    expect(prompt).not.toContain("<card-grid");
+    expect(renderText(`<card-grid>x</card-grid>`, catalog, filter)).toBe(
+      "&lt;card-grid&gt;x&lt;/card-grid&gt;",
+    );
+  });
+
+  it("gives back the same catalog when there is nothing to filter", () => {
+    expect(filterCatalog(catalog)).toBe(catalog);
+    expect(filterCatalog(catalog, { except: [] })).toBe(catalog);
+    expect([...filterCatalog(catalog, { only: [] }).keys()]).toEqual([]);
   });
 });

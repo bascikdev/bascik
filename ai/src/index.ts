@@ -2,10 +2,12 @@ export { analyzeReply, type ReplyReport } from "./analyze.ts";
 export {
   catalogPrompt,
   describeComponent,
+  filterCatalog,
   readCatalog,
   signature,
   type Catalog,
   type CatalogEntry,
+  type CatalogFilter,
 } from "./catalog.ts";
 export {
   createRenderer,

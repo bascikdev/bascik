@@ -9,6 +9,9 @@
  */
 import { readdir, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { filterCatalog, type CatalogFilter } from "./catalog-filter.ts";
+
+export { filterCatalog, type CatalogFilter } from "./catalog-filter.ts";
 
 export interface CatalogEntry {
   /** The tag name, for example `book-card`. */
@@ -200,7 +203,7 @@ const NEEDS_ELEMENT: Readonly<Record<string, string>> = {
  */
 export function catalogPrompt(
   catalog: Catalog,
-  options: {
+  options: CatalogFilter & {
     elements?: readonly string[];
     /**
      * The sentences that tell the model about the code fences the renderer
@@ -232,7 +235,7 @@ export function catalogPrompt(
     "When a visual answers better than prose, write one of these components. Each starts on its own line. Attribute values are plain text in double quotes. A component marked `content` may hold text or other listed components.",
     "",
   ];
-  for (const entry of catalog.values()) {
+  for (const entry of filterCatalog(catalog, options).values()) {
     const needs = NEEDS_ELEMENT[entry.name];
     if (needs && !allowed.has(needs)) continue;
     if (entry.name === FRAME_VIEW && !frames.length) continue;
@@ -266,7 +269,7 @@ export function catalogPrompt(
   }
   // A link can only be shown by a component that takes an href: prose has no
   // link syntax, so a URL written in it is literal text.
-  const linked = [...catalog.values()].some((entry) =>
+  const linked = [...filterCatalog(catalog, options).values()].some((entry) =>
     entry.props.includes("href"),
   );
   lines.push(

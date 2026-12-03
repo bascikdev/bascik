@@ -1030,6 +1030,15 @@ describe("thread: a reply is written once and stored", () => {
     expect(await chat.systemPrompt()).toBe(system);
   });
 
+  it("narrows the prompt with render's only and except, as the renderer is", async () => {
+    expect(
+      await setup({ render: { except: ["book-card"] } }).systemPrompt(),
+    ).not.toContain("<book-card");
+    expect(
+      await setup({ render: { only: ["book-card"] } }).systemPrompt(),
+    ).toContain("<book-card");
+  });
+
   it("takes the whole prompt from a function", async () => {
     const chat = setup({
       system: ({ catalog: found, voice }) => `${[...found.keys()]} ${voice}`,

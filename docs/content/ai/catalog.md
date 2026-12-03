@@ -40,6 +40,18 @@ const system = `You are a reading assistant.\n\n${catalogPrompt(catalog)}`;
 
 `readCatalog` also takes several folders, for a catalog a package brought and your own beside it. A later folder's component replaces an earlier one of the same name.
 
+## One catalog, several audiences
+
+Some components are for some readers only: an admin's view, a page only a signed-in reader may embed. Narrow the catalog for one audience with `only` (keep just these) or `except` (leave these out), and give the prompt and the renderer the same object, so the model is taught exactly what will render:
+
+```ts
+const audience = reader.isStaff ? {} : { except: ["frame-view"] };
+const system = catalogPrompt(catalog, audience);
+yield * renderStream(reply, catalog, audience);
+```
+
+A component the filter leaves out is shown as text, as a tag that is not in the catalog is. `filterCatalog(catalog, { only, except })` gives the narrowed catalog itself. With the server kit, set them as `render.only` and `render.except` in `createChat`: they apply to the prompt, to live replies and to history. Keep `tool-note` in when your tools have notes, which are drawn through the same rules.
+
 ## The renderer is the trust boundary
 
 What a model writes is untrusted text. `renderStream()` and `renderText()` pass a tag on only when its name is in the catalog, keep only the props that component declares, and escape everything else, including every other `<`.
