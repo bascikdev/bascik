@@ -168,7 +168,7 @@ The script fails unless the git tag equals the prefix plus the `version` in the 
 
 ## Tagging a Release
 
-After merging version bumps into `main`, run `yarn release` from the repository root. `.github/scripts/release.mjs` reads versions from fetched `origin/main` and pushes tags in three stages: language server and Bascik, then scaffold and both adapters (Cloudflare and Netlify), then the extension. It waits for successful Actions runs and npm registry availability between stages, stops on failures, and refuses existing tags. Use `yarn release pkg lsp` to select packages or `yarn release --dry-run` to print commands without pushing. The examples below are the manual alternative.
+After merging version bumps into `main`, run `yarn release` from the repository root. `.github/scripts/release.mjs` reads versions from fetched `origin/main` and pushes tags in three stages: language server and Bascik, then scaffold and both adapters (Cloudflare and Netlify), then the extension. It waits for successful Actions runs and npm registry availability between stages, stops on failures, and refuses existing tags. After the last stage it creates the GitHub Release from the matching `CHANGELOG.md` section: `Bascik <version>` when `@bascik/bascik` ships, otherwise one per package with its own section, such as `create-bascik 1.1.1`. It reads that section before pushing any tag and stops when it is missing. Use `yarn release pkg lsp` to select packages or `yarn release --dry-run` to print commands without pushing. The examples below are the manual alternative.
 
 ### `@bascik/bascik`
 
