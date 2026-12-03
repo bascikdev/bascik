@@ -169,7 +169,7 @@ const SAMPLES: Record<string, string[]> = {
       name: "shelf",
       title: "The reading shelf",
       src: "/frame-sample",
-      sandbox: "allow-scripts allow-same-origin",
+      sandbox: "allow-scripts",
       allow: "",
       height: 200,
     }),

@@ -1313,10 +1313,7 @@ test.describe("frame-view", () => {
     await load.click();
     const frame = card.getByTestId("frame-view-frame");
     await expect(frame).toHaveAttribute("src", /\/frame-sample$/);
-    await expect(frame).toHaveAttribute(
-      "sandbox",
-      "allow-scripts allow-same-origin",
-    );
+    await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
     await expect(frame).toHaveAttribute("height", "200");
     await expect(frame).toHaveAttribute("title", "The reading shelf");
     await expect(load).toBeHidden();

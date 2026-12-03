@@ -63,9 +63,12 @@ export interface FrameOptions {
   /** The frame's `allow` (permissions policy), such as `"autoplay"`. Default none. */
   allow?: string;
   /**
-   * The frame's `sandbox` tokens. Default `"allow-scripts allow-same-origin"`;
-   * `""` is the strictest. A same-origin page given both of those tokens is
-   * not sandboxed in effect, so frame only pages you trust.
+   * The frame's `sandbox` tokens. Default `"allow-scripts"`: the page runs
+   * its script with an opaque origin, so it cannot reach the chat page, its
+   * cookies or its storage. `""` is the strictest. Add `allow-same-origin`
+   * only for a page on another origin that needs its own (its storage, or a
+   * frame channel, which needs a real origin): a same-origin page given both
+   * tokens can lift its own sandbox and script the chat page.
    */
   sandbox?: string;
   /** The frame's height in CSS pixels, 80 to 4000. Default 360. */
@@ -76,8 +79,11 @@ export interface FrameOptions {
   description?: string;
 }
 
-/** The sandbox a frame gets when its registration names none. */
-export const DEFAULT_FRAME_SANDBOX = "allow-scripts allow-same-origin";
+/**
+ * The sandbox a frame gets when its registration names none: scripts, with
+ * an opaque origin and nothing else.
+ */
+export const DEFAULT_FRAME_SANDBOX = "allow-scripts";
 
 /**
  * `only` and `except` (from `CatalogFilter`) narrow the catalog for one

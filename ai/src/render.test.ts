@@ -6,6 +6,7 @@ import {
   type Catalog,
 } from "./catalog.ts";
 import {
+  DEFAULT_FRAME_SANDBOX,
   createRenderer,
   renderComponent,
   renderStream,
@@ -628,8 +629,33 @@ describe("frames", () => {
       },
     );
     expect(html).toBe(
-      `<frame-view data-bascik-prop-name="atlas" data-bascik-prop-title="The map" data-bascik-prop-src="/maps/atlas/index.html" data-bascik-prop-allow="autoplay" data-bascik-prop-sandbox="allow-scripts allow-same-origin" data-bascik-prop-height="360"></frame-view>`,
+      `<frame-view data-bascik-prop-name="atlas" data-bascik-prop-title="The map" data-bascik-prop-src="/maps/atlas/index.html" data-bascik-prop-allow="autoplay" data-bascik-prop-sandbox="allow-scripts" data-bascik-prop-height="360"></frame-view>`,
     );
+  });
+
+  it("never gives a frame its own origin unless the app says so", () => {
+    // A same-site page with allow-scripts and allow-same-origin could lift
+    // its own sandbox and script the chat page.
+    expect(DEFAULT_FRAME_SANDBOX).toBe("allow-scripts");
+    const html = renderText(
+      `<frame-view name="shelf" title="Shelf" />`,
+      frames,
+      {
+        frames: { shelf: { src: "/shelf/index.html" } },
+      },
+    );
+    expect(html).toContain(`data-bascik-prop-sandbox="allow-scripts"`);
+    expect(html).not.toContain("allow-same-origin");
+    expect(
+      renderText(`<frame-view name="map" title="Map" />`, frames, {
+        frames: {
+          map: {
+            src: "https://maps.example/",
+            sandbox: "allow-scripts allow-same-origin",
+          },
+        },
+      }),
+    ).toContain(`data-bascik-prop-sandbox="allow-scripts allow-same-origin"`);
   });
 
   it("makes the address from the props the model wrote", () => {
