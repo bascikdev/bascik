@@ -28,12 +28,30 @@ export interface CatalogEntry {
    * `RendererOptions.sendTo` for `send-to`).
    */
   appProps?: string[];
+  /**
+   * The host actions the component's markup names (`data-bascik-action="name"`
+   * on an element). The renderer passes the component only when the app
+   * lists every one of them in `RendererOptions.actions`.
+   */
+  actions?: string[];
+  /**
+   * Props bound to an element's action name
+   * (`data-bascik-attr-data-bascik-action="prop"`): a value the model writes
+   * for one must be an action the app lists, or the tag is dropped.
+   */
+  actionProps?: string[];
 }
 
 export type Catalog = ReadonlyMap<string, CatalogEntry>;
 
 const TAG_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/;
 const DESCRIPTION = /^\s*@bascik\b/;
+/** A host action named in the markup, not inside a binding's name. */
+const ACTION_USE =
+  /(?<![\w-])data-bascik-action\s*=\s*["']([a-z][a-z0-9-]*)["']/g;
+/** A prop bound to an element's action name. */
+const ACTION_PROP_USE =
+  /\bdata-bascik-attr-data-bascik-action\s*=\s*["']([a-z][a-z0-9-]*)["']/g;
 /** `<!-- @app-props src allow -->`: props only the app sets. */
 const APP_PROPS_COMMENT = /^\s*@app-props\s/;
 const PROP_NAME = /^[a-z][a-z0-9-]*$/;
@@ -97,12 +115,20 @@ export function describeComponent(
       props.push(prop);
     }
   }
+  const actions = [
+    ...new Set([...markup.matchAll(ACTION_USE)].map((match) => match[1]!)),
+  ];
+  const actionProps = [
+    ...new Set([...markup.matchAll(ACTION_PROP_USE)].map((match) => match[1]!)),
+  ].filter((prop) => props.includes(prop));
   return {
     name,
     description,
     props,
     slot: /\bdata-bascik-slot(?![-\w])/.test(markup),
     ...(appProps.length ? { appProps } : {}),
+    ...(actions.length ? { actions } : {}),
+    ...(actionProps.length ? { actionProps } : {}),
   };
 }
 
@@ -187,8 +213,15 @@ export function catalogPrompt(
      * `frame-view` is left out of the prompt, since it would render nothing.
      */
     frames?: Readonly<Record<string, { description?: string }>>;
+    /**
+     * The host actions the page handles (`RendererOptions.actions`). A
+     * component whose markup names an action not listed here is left out,
+     * as the renderer drops it.
+     */
+    actions?: readonly string[];
   } = {},
 ): string {
+  const actions = new Set(options.actions ?? []);
   const allowed = new Set(options.elements ?? []);
   const frames = Object.entries(options.frames ?? {});
   const lines = [
@@ -203,6 +236,7 @@ export function catalogPrompt(
     const needs = NEEDS_ELEMENT[entry.name];
     if (needs && !allowed.has(needs)) continue;
     if (entry.name === FRAME_VIEW && !frames.length) continue;
+    if (entry.actions?.some((action) => !actions.has(action))) continue;
     lines.push(signature(entry));
     if (entry.description) lines.push(`  ${entry.description}`);
     if (entry.name === FRAME_VIEW) {

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { describeComponent, type Catalog } from "./catalog.ts";
-import { createRenderer, renderStream, renderText } from "./render.ts";
+import { catalogPrompt, describeComponent, type Catalog } from "./catalog.ts";
+import {
+  createRenderer,
+  renderComponent,
+  renderStream,
+  renderText,
+} from "./render.ts";
 
 const catalog: Catalog = new Map(
   [
@@ -670,6 +675,78 @@ describe("frames", () => {
     expect(html("secret")).toBe("");
     expect(html("ok")).toContain(
       `data-bascik-prop-src="/maps/atlas/?signed=1"`,
+    );
+  });
+});
+
+describe("actions", () => {
+  const acting: Catalog = new Map(
+    [
+      describeComponent(
+        "map-card.html",
+        `<article data-testid="map-card"><h3 data-bascik-prop-title></h3><button type="button" data-bascik-action="open-map" data-bascik-attr-data-map="map" data-testid="map-card-open">Open</button></article>`,
+      )!,
+      describeComponent(
+        "pick-button.html",
+        `<button type="button" data-bascik-attr-data-bascik-action="does" data-bascik-attr-data-value="value" data-testid="pick-button"><span data-bascik-slot></span></button>`,
+      )!,
+      describeComponent(
+        "book-card.html",
+        `<article><h3 data-bascik-prop-title></h3></article>`,
+      )!,
+    ].map((entry) => [entry.name, entry]),
+  );
+
+  it("reads the actions a component names, and the props bound to one", () => {
+    expect(acting.get("map-card")).toMatchObject({
+      props: ["title", "map"],
+      actions: ["open-map"],
+    });
+    expect(acting.get("pick-button")).toMatchObject({
+      props: ["does", "value"],
+      actionProps: ["does"],
+    });
+    expect(acting.get("pick-button")).not.toHaveProperty("actions");
+  });
+
+  it("passes a component only when the app lists every action it names", () => {
+    const tag = `<map-card title="Atlas" map="atlas" />`;
+    expect(renderText(tag, acting)).toBe("");
+    expect(renderText(tag, acting, { actions: ["other"] })).toBe("");
+    expect(renderText(tag, acting, { actions: ["open-map"] })).toBe(
+      `<map-card data-bascik-prop-title="Atlas" data-bascik-prop-map="atlas"></map-card>`,
+    );
+    // A component with no action is not affected.
+    expect(renderText(`<book-card title="Dune" />`, acting)).toContain(
+      "<book-card",
+    );
+  });
+
+  it("drops a tag whose action prop names an action the app does not list", () => {
+    const options = { actions: ["keep"] };
+    expect(
+      renderText(
+        `<pick-button does="keep" value="1">Keep</pick-button>`,
+        acting,
+        options,
+      ),
+    ).toContain(`data-bascik-prop-does="keep"`);
+    expect(
+      renderText(
+        `<pick-button does="delete-all">Go</pick-button>`,
+        acting,
+        options,
+      ),
+    ).toBe("");
+    expect(
+      renderComponent(acting, "pick-button", { does: "delete-all" }, options),
+    ).toBe("");
+  });
+
+  it("leaves a component out of the prompt when the page does not handle its action", () => {
+    expect(catalogPrompt(acting)).not.toContain("map-card");
+    expect(catalogPrompt(acting, { actions: ["open-map"] })).toContain(
+      `<map-card title="…" map="…" />`,
     );
   });
 });

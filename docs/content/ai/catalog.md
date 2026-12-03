@@ -186,6 +186,43 @@ A component that talks back is a `<form method="post">`. `ask-button` is a one-c
 
 What a form sends is written for the model, and it is not always what the reader should see as their own turn. A form can say what the thread shows in its place with a `show` field: a label, or nothing. `swipe-deck` does this: the model gets a line for each card, and the thread shows one line. See [What the thread shows for a form](/ai/server-kit#what-the-thread-shows-for-a-form).
 
+## Actions the page handles
+
+Some things a component asks for are the page's to do, not a server's: open a panel, play a recording, scroll to a part of a map. A catalog component asks with an element marked `data-bascik-action`, and carries what the page needs as `data-*` attributes bound from its props. It needs no script of its own:
+
+```html
+<!-- @bascik
+A book with a button that opens it in the reader's shelf panel: title, and book is its id.
+-->
+<article data-testid="shelf-book">
+  <h3 data-bascik-prop-title></h3>
+  <button
+    type="button"
+    data-bascik-action="open-book"
+    data-bascik-attr-data-book="book"
+    data-testid="shelf-book-open"
+  >
+    Open
+  </button>
+</article>
+```
+
+The page loads one module from the package, `components/page/actions.ts` (copied with the rest by `bascik add`), and handles the event it sends:
+
+```ts
+import { listenForActions } from "@/components/page/actions.ts";
+
+listenForActions();
+document.addEventListener("bascik:action", (event) => {
+  const { name, props, component } = (event as CustomEvent).detail;
+  if (name === "open-book") openShelf(props.book);
+});
+```
+
+A click on the element, or inside it, is one `bascik:action` event on `document`. Its `name` is the action, `props` holds the element's `data-*` attributes (not `data-testid` or Bascik's own `data-bascik-*`), and `component` is the component it is in, read from its root's `data-testid`. Calling `preventDefault()` on the event also stops the click's own default, for an action on a link. A disabled button sends nothing.
+
+The renderer only lets through actions the app handles. List them in the renderer's `actions` option (`render.actions` in `createChat`): a component whose markup names an action not in the list is dropped, and `catalogPrompt()` given the same list leaves it out of the prompt (`createChat` does this for you). With no list, no component that names an action is shown. A component may also let the model pick the action, with a prop bound to it (`data-bascik-attr-data-bascik-action="does"`): a tag whose value is not a listed action is dropped. Treat the props as untrusted, as you would a form's fields: they are what the model wrote.
+
 ## Share a catalog
 
 A catalog is a folder of components, so it is shared the way components are. To publish one, make it a [component package](/how-to/publishing-components): a `bascik.components` field that points at the folder. A reader copies it in with [`bascik add`](/how-to/sharing-components) and passes the folder it landed in to `readCatalog`:

@@ -85,6 +85,7 @@ function both(first: PropResolver, second: PropResolver): PropResolver {
 
 export function tagResolver(options: RendererOptions): TagResolver {
   const { sendTo, frames } = options;
+  const actions = new Set(options.actions ?? []);
   const resolve: Record<string, PropResolver> = Object.assign(
     Object.create(null),
     options.resolve,
@@ -95,6 +96,12 @@ export function tagResolver(options: RendererOptions): TagResolver {
     resolve["frame-view"] = own ? both(fromFrames, own) : fromFrames;
   }
   return (entry, props) => {
+    // A host action the page does not handle: the component goes.
+    if (entry.actions?.some((action) => !actions.has(action))) return null;
+    for (const prop of entry.actionProps ?? []) {
+      const named = props[prop];
+      if (named !== undefined && !actions.has(named)) return null;
+    }
     const base: Record<string, string> =
       sendTo && entry.appProps?.includes("send-to")
         ? { "send-to": sendTo }

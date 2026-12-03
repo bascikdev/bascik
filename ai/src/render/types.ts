@@ -80,6 +80,13 @@ export const DEFAULT_FRAME_SANDBOX = "allow-scripts allow-same-origin";
 
 export interface RendererOptions {
   /**
+   * The host actions the page handles (`data-bascik-action`, sent to the
+   * page as a `bascik:action` event by `components/page/actions.ts`). A
+   * component whose markup names an action not listed here is dropped, and
+   * so is a tag whose action prop names one. Unset lists none.
+   */
+  actions?: readonly string[];
+  /**
    * The pages `frame-view` may show, by name. A `frame-view` whose name is
    * not here renders nothing, and the address, permissions, sandbox and
    * height of one that is come from here, never from the model.

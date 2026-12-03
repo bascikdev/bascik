@@ -64,6 +64,7 @@ export function chatPrompts(base: ChatBase): ChatPrompts {
     elements: renderOptions.elements,
     fencePrompts: options.fencePrompts,
     frames: renderOptions.frames,
+    actions: renderOptions.actions,
   };
   const basePrompt = async (voice: boolean): Promise<string> => {
     const catalogNow = await catalog();
