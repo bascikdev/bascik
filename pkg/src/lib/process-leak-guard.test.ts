@@ -11,6 +11,7 @@ import {
   parsePsOutput,
   selectAbandonedProcesses,
   selectRunProcesses,
+  VITEST_WATCHDOG_TITLE,
   type LeakGuardSystem,
   type ProcessRow,
 } from "./process-leak-guard.test-helper.ts";
@@ -266,6 +267,23 @@ describe("selectRunProcesses", () => {
         ignore: new Set([103]),
       }),
     ).toEqual([]);
+  });
+
+  it("leaves out Vitest's own watchdog, and only when it is the root's direct child", () => {
+    const rows = [
+      ...BASE,
+      // Vitest 5.1.2+ forks it with the inherited environment.
+      row(104, ROOT, `${VITEST_WATCHDOG_TITLE} ${MARKED}`),
+      row(105, ROOT, VITEST_WATCHDOG_TITLE),
+      // Anything else under that name is still checked.
+      row(106, 1, `${VITEST_WATCHDOG_TITLE} ${MARKED}`),
+      row(107, ROOT, `node ${VITEST_WATCHDOG_TITLE}.js ${MARKED}`),
+    ];
+    expect(
+      selectRunProcesses(rows, { rootPid: ROOT, marker: MARKER }).map(
+        (entry) => entry.pid,
+      ),
+    ).toEqual([106, 107]);
   });
 });
 
