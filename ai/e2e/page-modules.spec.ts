@@ -90,6 +90,72 @@ test.describe("fragments and islands", () => {
   });
 });
 
+test.describe("fragments that try to run or retarget", () => {
+  test("placeFragment keeps nothing that runs script or changes the page", async ({
+    page,
+  }) => {
+    test.skip(!withScripts(), "JavaScript case");
+    await page.goto("/fixtures/islands");
+    const baseURI = await page.evaluate(() => document.baseURI);
+    await page.evaluate(() => {
+      const scope = window as unknown as {
+        hits: string[];
+        __placeFragment: (target: Element, html: string) => Node[];
+      };
+      scope.hits = [];
+      const target = document.querySelector('[data-testid="fragment-target"]')!;
+      scope.__placeFragment(
+        target,
+        [
+          `<a data-testid="tab" href="java&#9;script:hits.push('tab')">tab</a>`,
+          `<a data-testid="ctl" href="&#1;javascript:hits.push('ctl')">ctl</a>`,
+          `<a data-testid="newline" href="java&#10;script:hits.push('newline')">newline</a>`,
+          `<iframe data-testid="srcdoc" srcdoc="<script>parent.hits.push('srcdoc')</script>"></iframe>`,
+          `<iframe data-testid="same-origin" sandbox="allow-scripts allow-same-origin" srcdoc="<script>parent.hits.push('same-origin')</script>"></iframe>`,
+          `<iframe data-testid="isolated" sandbox="allow-scripts" srcdoc="<p>ok</p>"></iframe>`,
+          `<object data-testid="object" data="javascript:hits.push('object')"></object>`,
+          `<embed data-testid="embed" src="/fixtures/frame-sample">`,
+          `<svg><a data-testid="svg-link"><set attributeName="href" to="javascript:hits.push('set')"/><animate attributeName="xlink:href" values="javascript:hits.push('animate')"/><text y="20">set</text></a></svg>`,
+          `<base href="https://evil.example/">`,
+          `<meta http-equiv="refresh" content="0;url=https://evil.example/">`,
+          `<template data-testid="template"><b onclick="hits.push('template')">x</b></template>`,
+        ].join(""),
+      );
+    });
+    const target = page.getByTestId("fragment-target");
+
+    // The page's base URL is its own, so its forms post where they should.
+    expect(await page.evaluate(() => document.baseURI)).toBe(baseURI);
+    await expect(target.locator("base, meta, object, embed")).toHaveCount(0);
+
+    // Links keep their text and lose the script.
+    for (const id of ["tab", "ctl", "newline"]) {
+      await expect(target.getByTestId(id)).not.toHaveAttribute("href");
+      await target.getByTestId(id).click();
+    }
+    await expect(target.locator("set, animate")).toHaveCount(0);
+    await target.locator("svg text").click();
+
+    // Only a frame that cannot reach the page stays.
+    await expect(target.locator("iframe")).toHaveCount(1);
+    await expect(target.getByTestId("isolated")).toHaveCount(1);
+    expect(
+      await page.evaluate(() =>
+        document
+          .querySelector<HTMLTemplateElement>('[data-testid="template"]')!
+          .content.querySelector("b")!
+          .getAttribute("onclick"),
+      ),
+    ).toBeNull();
+
+    await page.waitForTimeout(300);
+    expect(
+      await page.evaluate(() => (window as unknown as { hits: string[] }).hits),
+    ).toEqual([]);
+    await expect(page).toHaveURL(/\/fixtures\/islands$/);
+  });
+});
+
 test.describe("frame channel", () => {
   test("the page and its frame take only accepted messages from each other", async ({
     page,

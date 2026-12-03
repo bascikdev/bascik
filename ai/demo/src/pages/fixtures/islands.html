@@ -31,6 +31,10 @@
       const PLACE = '[data-testid="place-fragment"]';
       const SOURCE = "[data-fragment-source]";
 
+      // For the spec's hostile fragments.
+      (window as unknown as { __placeFragment: typeof placeFragment }).__placeFragment =
+        placeFragment;
+
       const log = document.querySelector<HTMLOutputElement>(LOG)!;
       const seen: string[] = [];
       registerIsland(FRAME_VIEW, (element) => {

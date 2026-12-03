@@ -100,27 +100,90 @@ export function registerIsland(
 /** Script types that are data, not code: kept in a fragment. */
 const DATA_SCRIPTS = new Set(["application/json", "application/ld+json"]);
 
-/** Remove what could run from a parsed fragment: scripts, event handler attributes, `javascript:` URLs. */
+/**
+ * Elements a fragment never keeps: they load another document or plugin
+ * (`object`, `embed`, `frame`), or change the page itself rather than their
+ * place in it (`base` retargets every relative URL on the page, including
+ * the chat's forms; `meta` can refresh it to another address).
+ */
+const DROPPED = "object, embed, applet, frame, frameset, portal, base, meta";
+
+/** Attributes that hold a URL the browser may load or navigate to. */
+const URL_ATTRIBUTES = new Set([
+  "href",
+  "xlink:href",
+  "src",
+  "action",
+  "formaction",
+  "data",
+  "poster",
+  "background",
+  "ping",
+  "codebase",
+  "cite",
+]);
+
+/** SVG animation elements, which can set any attribute, a link's `href` among them. */
+const ANIMATIONS =
+  "set, animate, animateMotion, animateTransform, animateColor";
+
+/**
+ * True when a URL would run script: `javascript:`, read as the browser's URL
+ * parser reads it, which drops tabs and newlines anywhere and leading and
+ * trailing control characters and spaces (`java&#9;script:`, `&#1;javascript:`).
+ */
+export function runsScript(url: string): boolean {
+  const read = url
+    .replace(/[\t\n\r]/g, "")
+    .replace(/^[\u0000-\u0020]+/, "")
+    .toLowerCase();
+  return read.startsWith("javascript:");
+}
+
+/**
+ * A frame a fragment may keep: one sandboxed without `allow-same-origin`,
+ * as the `sandbox` fence renders, which cannot reach the page. Any other can
+ * (a `srcdoc` or a same-origin `src` shares the page's origin), so it goes.
+ */
+function isolatedFrame(frame: Element): boolean {
+  const sandbox = frame.getAttribute("sandbox");
+  if (sandbox === null) return false;
+  return !sandbox.toLowerCase().split(/\s+/).includes("allow-same-origin");
+}
+
+/**
+ * Remove what could run, or change the page, from a parsed fragment:
+ * scripts (JSON data blocks stay), event handler attributes, `javascript:`
+ * URLs however they are spelled, frames that could reach the page, plugins
+ * (`object`, `embed`), `base` and `meta`, and SVG animations that set a URL.
+ * Template contents are cleaned too, since a setup may clone them.
+ */
 export function inert(root: ParentNode): void {
   for (const script of root.querySelectorAll("script")) {
     const type = (script.getAttribute("type") ?? "").trim().toLowerCase();
     if (!DATA_SCRIPTS.has(type)) script.remove();
   }
+  for (const element of root.querySelectorAll(DROPPED)) element.remove();
+  for (const frame of root.querySelectorAll("iframe")) {
+    if (!isolatedFrame(frame)) frame.remove();
+  }
+  for (const animation of root.querySelectorAll(ANIMATIONS)) {
+    const target = (animation.getAttribute("attributeName") ?? "")
+      .trim()
+      .toLowerCase();
+    if (URL_ATTRIBUTES.has(target)) animation.remove();
+  }
   for (const element of root.querySelectorAll("*")) {
     for (const { name, value } of [...element.attributes]) {
       const lower = name.toLowerCase();
       if (lower.startsWith("on")) element.removeAttribute(name);
-      else if (
-        (lower === "href" ||
-          lower === "src" ||
-          lower === "action" ||
-          lower === "formaction" ||
-          lower === "xlink:href") &&
-        /^\s*javascript:/i.test(value)
-      ) {
+      else if (URL_ATTRIBUTES.has(lower) && runsScript(value)) {
         element.removeAttribute(name);
       }
     }
+  }
+  for (const template of root.querySelectorAll("template")) {
+    inert(template.content);
   }
 }
 
