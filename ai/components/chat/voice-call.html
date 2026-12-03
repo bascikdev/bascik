@@ -827,7 +827,8 @@ State and events: while a call is on, `data-genui-call="on"` is set on the `data
     /**
      * Barge-in on the page's audio: a reader who speaks over it pauses it at
      * once. If words of theirs come, it stays paused (`heard`); if they go
-     * quiet and none came, it goes on.
+     * quiet and none came, it goes on, or waits for the model's voice when
+     * that is playing by then.
      */
     function overAudio(current: Call, over: boolean, now: number): void {
       if (current.muted) return;
@@ -840,7 +841,10 @@ State and events: while a call is on, `data-genui-call="on"` is set on the `data
       quietSince ||= now;
       if (now - quietSince > RESUME_AFTER) {
         quietSince = 0;
-        external.release("reader");
+        // The model may be answering by now: the audio then waits for its
+        // voice, and goes on when that is done (captions).
+        if (isPlaying(current)) external.change("reader", "voice");
+        else external.release("reader");
       }
     }
 

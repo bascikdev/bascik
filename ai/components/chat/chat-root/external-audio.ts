@@ -122,9 +122,16 @@ export type HoldReason = "voice" | "reader" | "good";
  * audio that is playing, resumes only what it paused for the same reason,
  * and a pause for good wins over the others. Audio the page plays again by
  * itself (the reader pressed play) is no longer held.
+ *
+ * A pause may take effect later than `pause()` returns: a page that pauses a
+ * frame's tour by `postMessage` reports it as playing until the frame
+ * answers. So audio counts as played again only once it was seen paused
+ * since this paused it.
  */
 export class ExternalHold {
   #why: HoldReason | null = null;
+  /** The audio was seen not playing since this paused it. */
+  #sawPaused = false;
   readonly #audio: () => ExternalAudio;
 
   constructor(audio: () => ExternalAudio = externalAudio) {
@@ -152,7 +159,21 @@ export class ExternalHold {
     const audio = this.#audio();
     if (!audio.playing()) return;
     this.#why = why;
+    this.#sawPaused = false;
     audio.pause();
+    if (!audio.playing()) this.#sawPaused = true;
+  }
+
+  /**
+   * Hold a pause this holds for `from` for `to` instead, as when the reader
+   * went quiet while its own voice is speaking: the audio then waits for the
+   * voice, not for the reader. Nothing when it is not held for `from`.
+   */
+  change(
+    from: Exclude<HoldReason, "good">,
+    to: Exclude<HoldReason, "good">,
+  ): void {
+    if (this.#why === from) this.#why = to;
   }
 
   /** Resume the audio this paused for `why`; nothing for another reason, or for good. */
@@ -169,10 +190,14 @@ export class ExternalHold {
   }
 
   /**
-   * Look again: audio that plays while this holds it was played by the page
-   * (the reader pressed play), so whatever paused it is over.
+   * Look again: audio that plays while this holds it, after it was seen
+   * paused, was played by the page (the reader pressed play), so whatever
+   * paused it is over. Audio still playing because its pause has not taken
+   * effect yet is still held.
    */
   check(): void {
-    if (this.#why && this.#audio().playing()) this.#why = null;
+    if (!this.#why) return;
+    if (!this.#audio().playing()) this.#sawPaused = true;
+    else if (this.#sawPaused) this.#why = null;
   }
 }

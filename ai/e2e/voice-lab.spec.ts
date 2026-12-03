@@ -311,15 +311,20 @@ for (const provider of ["gemini-live", "azure-voice-live"]) {
     });
 
     /** Other audio on the page, as a page hands it over with setExternalAudio. */
-    async function installPageAudio(page: Page): Promise<void> {
-      await page.addInitScript(() => {
+    async function installPageAudio(page: Page, pauseAfter = 0): Promise<void> {
+      await page.addInitScript((pauseAfter: number) => {
         const audio = {
           on: true,
           log: [] as string[],
           playing: () => audio.on,
           pause: () => {
-            audio.on = false;
             audio.log.push("pause");
+            // A frame's tour paused by message reports it a while later.
+            if (pauseAfter) {
+              setTimeout(() => {
+                audio.on = false;
+              }, pauseAfter);
+            } else audio.on = false;
           },
           resume: () => {
             audio.on = true;
@@ -332,7 +337,7 @@ for (const provider of ["gemini-live", "azure-voice-live"]) {
         (globalThis as unknown as Record<symbol, unknown>)[
           Symbol.for("@bascik/ai:external-audio")
         ] = { hook: audio, reported: false, listening: false };
-      });
+      }, pauseAfter);
     }
     const pageAudioLog = (page: Page): Promise<string> =>
       page.evaluate(() =>
@@ -354,6 +359,38 @@ for (const provider of ["gemini-live", "azure-voice-live"]) {
       await expect.poll(() => pageAudioLog(page)).toBe("pause resume");
       await toggle(page).click();
       expect(await pageAudioLog(page)).toBe("pause resume");
+    });
+
+    test("lets the page's audio go on after the model speaks when its pause takes effect late", async ({
+      page,
+    }) => {
+      await installPageAudio(page, 300);
+      await page.reload();
+      await startCall(page);
+      await type(page, "lab:speak 2");
+      await expect.poll(() => pageAudioLog(page)).toBe("pause");
+      await playedOut(page);
+      await expect.poll(() => pageAudioLog(page)).toBe("pause resume");
+      await toggle(page).click();
+    });
+
+    test("a reader who goes quiet while the model answers leaves the page's audio paused until the answer is over", async ({
+      page,
+    }) => {
+      await installPageAudio(page);
+      await page.reload();
+      await startCall(page);
+      const said = await speak(page, CUT_IN);
+      await expect.poll(() => pageAudioLog(page)).toBe("pause");
+      // As soon as the reader is done, the answer arrives at once and plays
+      // for longer than the reader's quiet needs to let the page's audio go on.
+      await page.waitForTimeout(said.seconds * 1000 + 150);
+      await type(page, "lab:speak 4");
+      await playedFor(page, 3);
+      expect(await pageAudioLog(page)).toBe("pause");
+      await playedOut(page);
+      await expect.poll(() => pageAudioLog(page)).toBe("pause resume");
+      await toggle(page).click();
     });
 
     test("a reader who speaks over the page's audio pauses it, and it goes on when no words came", async ({
