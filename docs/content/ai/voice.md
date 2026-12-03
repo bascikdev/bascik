@@ -102,8 +102,6 @@ The voice parts then treat that audio like their own:
 
 ## A call with a speech model
 
-## A call with a speech model
-
 The browser's voices are free and instant, and they sound like a browser. `voice-call` is the other kind of voice: a spoken conversation with a speech-to-speech model, which hears the reader and answers aloud with no text step in between. It works with Google's Gemini Live API and with Azure Voice Live.
 
 ```html
