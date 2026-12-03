@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bascik Chat: islands</title>
+    <meta
+      name="description"
+      content="A fixture for the browser specs: a page that places fetched markup and brings its components to life as islands."
+    />
+    <meta name="robots" content="noindex" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <!-- For e2e/page-modules.spec.ts. The page registers its islands, then
+         places what /fixtures/fragment-source renders: its component styles
+         and its section, as a fragment route would send them. -->
+    <main>
+      <button type="button" data-testid="place-fragment">Place it</button>
+      <div data-testid="fragment-target"></div>
+      <output data-testid="islands-log"></output>
+    </main>
+    <script type="text/typescript">
+      import { placeFragment, registerIsland } from "../../../../components/page/islands.ts";
+      import { listenForActions } from "../../../../components/page/actions.ts";
+      import { FRAME_VIEW, setupFrameView } from "../../../../components/catalog/frame-view/frames.ts";
+      import { MAP_VIEW, setupMapView } from "../../../../components/catalog/map-view/map.ts";
+
+      const TARGET = '[data-testid="fragment-target"]';
+      const LOG = '[data-testid="islands-log"]';
+      const PLACE = '[data-testid="place-fragment"]';
+      const SOURCE = "[data-fragment-source]";
+
+      const log = document.querySelector<HTMLOutputElement>(LOG)!;
+      const seen: string[] = [];
+      registerIsland(FRAME_VIEW, (element) => {
+        seen.push(`frame-view:${element.dataset.name}`);
+        setupFrameView(element);
+      });
+      registerIsland(MAP_VIEW, setupMapView);
+      listenForActions();
+      document.addEventListener("bascik:action", (event) => {
+        seen.push(`action:${(event as CustomEvent).detail.name}`);
+        log.textContent = seen.join(" ");
+      });
+
+      document.querySelector(PLACE)!.addEventListener("click", async () => {
+        const page = new DOMParser().parseFromString(
+          await (await fetch("/fixtures/fragment-source")).text(),
+          "text/html",
+        );
+        const styles = [...page.querySelectorAll("style")].map((style) => style.outerHTML);
+        const html = styles.join("") + (page.querySelector(SOURCE)?.innerHTML ?? "");
+        const target = document.querySelector(TARGET)!;
+        placeFragment(target, html);
+        // The same markup again: each component's style is added once.
+        placeFragment(target, html);
+        log.textContent = seen.join(" ");
+      });
+    </script>
+  </body>
+</html>

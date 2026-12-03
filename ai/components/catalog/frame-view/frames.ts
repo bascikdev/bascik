@@ -14,6 +14,7 @@
 export const FRAME_VIEW = "[data-frame-view]";
 const SLOT = "[data-frame-slot]";
 const LOAD = "[data-frame-load]";
+const TITLE = "[data-frame-title]";
 
 /** How many frames are live on the page at once unless `<html data-frame-view-limit>` says otherwise. */
 export const FRAME_LIMIT = 3;
@@ -128,7 +129,7 @@ function load(card: Card): void {
   const frame = document.createElement("iframe");
   frame.src = src;
   frame.title =
-    card.root.querySelector("[data-frame-title]")?.textContent?.trim() ||
+    card.root.querySelector(TITLE)?.textContent?.trim() ||
     dataset.name ||
     "Embedded page";
   frame.referrerPolicy = "no-referrer";

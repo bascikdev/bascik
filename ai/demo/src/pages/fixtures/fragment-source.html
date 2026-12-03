@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bascik Chat: a fragment's source</title>
+    <meta
+      name="description"
+      content="A fixture for the browser specs: rendered components that the islands fixture fetches and places."
+    />
+    <meta name="robots" content="noindex" />
+  </head>
+  <body>
+    <!-- For e2e/page-modules.spec.ts: /fixtures/islands fetches this page and
+         places its component styles and the section below with
+         placeFragment, as a page places a fragment its server renders. Once
+         placed, its scripts must not run and its components come to life as
+         islands. -->
+    <main data-fragment-source>
+      <section data-testid="fragment">
+        <frame-view
+          data-bascik-prop-name="shelf"
+          data-bascik-prop-title="The reading shelf"
+          data-bascik-prop-src="/frame-sample"
+          data-bascik-prop-sandbox="allow-scripts allow-same-origin"
+          data-bascik-prop-height="160"
+        />
+        <book-actions
+          data-bascik-prop-title="Emma"
+          data-bascik-prop-book="emma"
+        />
+        <map-view
+          data-bascik-prop-title="Bookshops of Hay-on-Wye"
+          data-bascik-prop-zoom="15"
+        >
+          <map-pin
+            data-bascik-prop-label="Richard Booth's Bookshop"
+            data-bascik-prop-lat="52.0747"
+            data-bascik-prop-lng="-3.126"
+            >The shop that started the book town.</map-pin
+          >
+        </map-view>
+        <p
+          data-testid="fragment-handler"
+          onclick="window.__fragmentRan = 'onclick'"
+        >
+          Not a handler once placed.
+        </p>
+        <script>
+          window.__fragmentRan = "script";
+        </script>
+      </section>
+    </main>
+  </body>
+</html>
