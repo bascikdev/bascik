@@ -228,6 +228,21 @@ Found in Bascik on the way, each its own pull request against `main` and not in 
 
 Not tested: Safari and Firefox for the `::details-content` rule (only Chromium was run), and drag-and-drop of files.
 
+## What an app built on it had to build by hand
+
+2026-12-02: Frontdesk, a local voice assistant built on this package, added views of a system map inside its replies and wrote eight things itself that belong here. Each is now in the package, with the hand-built version as the test of what it must do:
+
+- **Props the app resolves.** The map card needed an address the model must never write. `@app-props` in a component file and `RendererOptions.resolve` generalize the old `send-to`: a resolver per component sets app props from the props the model wrote, or drops the tag. `sendTo` is now one resolver.
+- **A frame by name.** `frame-view` and `RendererOptions.frames`: the model names a frame, the app's registration says where it points and how it is sandboxed, and an unknown name renders nothing. Frames load when the reader asks, at most three at once.
+- **Component parts.** Frontdesk stored map views beside the reply and turned them back into tag text to render, escaping quotes by hand. A tool now returns `{ output, view }`, the turn stores a `component` part, and `renderComponent` builds it from structured props with the renderer's rules, so there is no tag text to escape.
+- **Host actions.** "Ask about this" in a map card was page code reaching into another component's markup. `data-bascik-action` and one page module (`components/page/actions.ts`) make it an event, and the renderer lets through only actions the app lists.
+- **Islands.** Frontdesk places fetched fragments under a strict CSP, where no component script runs, and set up its cards with a MutationObserver of its own. `placeFragment` and `registerIsland` are that, and `frame-view`, `map-view` and `scene-3d` now keep their behavior in modules that work either way. Moving the map and scene scripts into modules found that Bascik flags an attribute selector written inline in a component script (`js-attribute-selector`), and not one kept in a constant.
+- **Other audio.** A map's narrated tour and the voice components talked over each other. `setExternalAudio` (or an event pair) lets `voice-call` and `chat-voice` pause it while they speak and treat a reader speaking over it as barge-in. Not tested on a real microphone: the voice lab's stand-ins show the pauses and resumes, and the raised level for speech over other audio (0.3) is a guess until someone speaks over a real tour.
+- **A frame channel.** Frontdesk checked `event.source` and `event.origin` by hand for the map's messages. `createFrameChannel` and its mirror do both, and validate a typed envelope.
+- **Catalog filters.** `only` and `except`, given to `catalogPrompt` and the renderer alike, so an audience is never taught a component it cannot see.
+
+The browser suite's servers can now start from `BASCIK_AI_E2E_PORT` instead of 4477, for a machine where those ports are taken.
+
 ## A UI layer without a client framework
 
 AI SDK UI gives React apps a standard shape for chat: messages made of typed parts, tool calls with states, a stream protocol, and hooks that keep client state in step. This is the same idea for a server that sends HTML. The parts and states are kept; the protocol and the client state are not needed, because the stream is the page.
