@@ -112,7 +112,7 @@ export interface StarterTemplate {
  * rejects a compatibility date newer than itself and the adapter pins a recent one.
  */
 const WRANGLER_VERSION = "^4.153.0";
-const NETLIFY_CLI_VERSION = "^27.20.0";
+const NETLIFY_CLI_VERSION = "^27.20.1";
 
 export const PACKAGE_JSON = (
   name: string,

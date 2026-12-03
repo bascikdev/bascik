@@ -62,14 +62,14 @@
   },
   "devDependencies": {
     "@bascik/bascik": "^1.2.0",
-    "@netlify/functions": "^6.1.1",
+    "@netlify/functions": "^6.1.2",
     "@playwright/test": "^1.65.1",
     "@types/node": "^24.19.1",
-    "@vitest/coverage-v8": "^5.1.0",
-    "netlify-cli": "^27.20.0",
+    "@vitest/coverage-v8": "^5.1.1",
+    "netlify-cli": "^27.20.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.1"
   },
   "publishConfig": {
     "access": "public"
