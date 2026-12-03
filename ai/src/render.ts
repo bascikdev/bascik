@@ -26,6 +26,7 @@ export { createRenderer } from "./render/renderer.ts";
 export type {
   ComponentBudget,
   FenceRenderer,
+  PropResolver,
   Renderer,
   RendererOptions,
 } from "./render/types.ts";

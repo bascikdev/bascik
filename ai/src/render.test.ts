@@ -470,3 +470,130 @@ describe("sendTo", () => {
     );
   });
 });
+
+describe("resolve", () => {
+  const frames: Catalog = new Map(
+    [
+      describeComponent(
+        "embed-card.html",
+        `<!-- @app-props src -->
+<figure><figcaption data-bascik-prop-title></figcaption><a data-bascik-attr-href="src" data-bascik-attr-data-name="name">Open</a><span data-bascik-slot></span></figure>`,
+      )!,
+      describeComponent(
+        "ask-button.html",
+        `<form action="/api/send"><input name="text" data-bascik-attr-value="say" /><button data-bascik-attr-formaction="send-to"><span data-bascik-slot></span></button></form>`,
+      )!,
+      describeComponent(
+        "card-grid.html",
+        `<div><span data-bascik-slot></span></div>`,
+      )!,
+    ].map((entry) => [entry.name, entry]),
+  );
+  const SIGNED: Record<string, string> = { atlas: "/frames/atlas?sig=a&b" };
+  const resolve = {
+    "embed-card": (props: Readonly<Record<string, string>>) =>
+      Object.hasOwn(SIGNED, props.name ?? "")
+        ? { src: SIGNED[props.name!]!, title: "not an app prop" }
+        : null,
+  };
+
+  it("sets the props the app resolves, escaped, and never the model's", () => {
+    const text = `<embed-card name="atlas" title="Atlas" src="https://evil.example/">Map</embed-card>`;
+    expect(renderText(text, frames, { resolve })).toBe(
+      `<embed-card data-bascik-prop-title="Atlas" data-bascik-prop-name="atlas" data-bascik-prop-src="/frames/atlas?sig=a&amp;b">Map</embed-card>`,
+    );
+    // Without a resolver the app prop is simply unset: the model's is dropped.
+    expect(renderText(text, frames)).toBe(
+      `<embed-card data-bascik-prop-title="Atlas" data-bascik-prop-name="atlas">Map</embed-card>`,
+    );
+  });
+
+  it("gives the resolver the props the model wrote, as written", () => {
+    const seen: Record<string, string>[] = [];
+    renderText(
+      `<embed-card name='a "b" &amp; c' onclick="x" title="T" />`,
+      frames,
+      {
+        resolve: {
+          "embed-card": (props) => {
+            seen.push({ ...props });
+            return {};
+          },
+        },
+      },
+    );
+    expect(seen).toEqual([{ title: "T", name: 'a "b" &amp; c' }]);
+  });
+
+  it("drops a tag, and what it holds, when the resolver returns null or throws", () => {
+    const text = `Before <embed-card name="nope" title="X">Inside <ask-button say="Hi">Hi</ask-button></embed-card> after`;
+    expect(renderText(text, frames, { resolve })).toBe(`Before  after`);
+    expect(
+      renderText(`<embed-card name="atlas" title="X" />`, frames, {
+        resolve: {
+          "embed-card": () => {
+            throw new Error("no");
+          },
+        },
+      }),
+    ).toBe("");
+  });
+
+  it("drops a tag inside another one and keeps its siblings", () => {
+    const text = `<card-grid><embed-card name="nope" title="X" /><embed-card name="atlas" title="Y" /></card-grid>`;
+    expect(renderText(text, frames, { resolve })).toBe(
+      `<card-grid><embed-card data-bascik-prop-title="Y" data-bascik-prop-name="atlas" data-bascik-prop-src="/frames/atlas?sig=a&amp;b"></embed-card></card-grid>`,
+    );
+  });
+
+  it("gives the same HTML however the stream is sliced", () => {
+    const text = `One <embed-card name="nope" title="X">gone</embed-card> two <embed-card name="atlas" title="Y" /> three`;
+    const whole = renderText(text, frames, { resolve });
+    for (const size of [1, 2, 5, 13]) {
+      const renderer = createRenderer(frames, { resolve });
+      let html = "";
+      for (let at = 0; at < text.length; at += size) {
+        html += renderer.push(text.slice(at, at + size));
+      }
+      html += renderer.end();
+      expect(html).toBe(whole);
+    }
+  });
+
+  it("does not count a dropped tag against the component budget", () => {
+    const text = `<embed-card name="nope" title="X" /><embed-card name="atlas" title="Y" />`;
+    expect(
+      renderText(text, frames, { resolve, maxComponents: 1 }),
+    ).not.toContain("left out");
+  });
+
+  it("keeps sendTo working, under a resolver of the same component", () => {
+    const ask = `<ask-button say="More">More</ask-button>`;
+    expect(
+      renderText(ask, frames, {
+        sendTo: "/two/send",
+        resolve: { "ask-button": () => ({}) },
+      }),
+    ).toContain(`data-bascik-prop-send-to="/two/send"`);
+    expect(
+      renderText(ask, frames, {
+        sendTo: "/two/send",
+        resolve: { "ask-button": () => ({ "send-to": "/three/send" }) },
+      }),
+    ).toContain(`data-bascik-prop-send-to="/three/send"`);
+    expect(
+      renderText(ask, frames, {
+        sendTo: "/two/send",
+        resolve: { "ask-button": (props) => (props.say ? null : {}) },
+      }),
+    ).toBe("");
+  });
+
+  it("ignores a resolver named like an object's own property", () => {
+    expect(
+      renderText(`<card-grid>x</card-grid>`, frames, {
+        resolve: JSON.parse(`{"__proto__": null}`),
+      }),
+    ).toBe(`<card-grid>x</card-grid>`);
+  });
+});

@@ -55,6 +55,32 @@ Bascik's request-time renderer then applies its own rules to the tags that survi
 
 The renderer also solves a streaming mismatch. A model's slices end anywhere, in the middle of a word or a tag, and a stream script must yield whole elements. The renderer streams prose as it arrives, holds a component back until its closing tag arrives, and gives the same HTML however the stream is sliced. A component with no slot is complete at its opening tag, so a model that writes `<bar-row label="a" value="1" max="2">` with no closing tag loses none of what follows. A closing tag closes the component it names and every component still open inside it.
 
+## Props the app resolves
+
+Some props are never the model's to write: where a form posts, the address of a frame, a signed link. A component marks them as the app's in two ways. A prop bound to a form's `action` or a button's `formaction` is the app's, and so is every prop its file lists in an `@app-props` comment:
+
+```html
+<!-- @app-props src -->
+<figure data-testid="embed-card">
+  <figcaption data-bascik-prop-title></figcaption>
+  <a data-bascik-attr-href="src" data-bascik-attr-data-name="name">Open</a>
+</figure>
+```
+
+`catalogPrompt()` leaves app props out, so the model is shown `<embed-card name="…" title="…" />`, and the renderer drops any value the model writes for one. The app gives the values with the renderer's `resolve` option: one function per component, called for every tag of it that survives the rules above, with the props the model wrote (as written, before escaping). It returns the app props' values, which are escaped and set like any other prop, or null to drop the tag and everything inside it:
+
+```ts
+const render = {
+  resolve: {
+    "embed-card": ({ name }) =>
+      name === "atlas" ? { src: signedUrl("/frames/atlas") } : null,
+  },
+};
+yield * renderStream(reply, catalog, render);
+```
+
+A function that throws counts as null, so a bug fails closed. A returned key that is not one of the component's app props is ignored. With the server kit the same option is `render.resolve` in `createChat`, which applies to live replies and to history alike. `render.sendTo` is a resolver the package writes for you: it gives every catalog form with a `send-to` app prop the chat's send route.
+
 ## Prose
 
 Outside tags, a model writes plain text with a small set of marks: `**bold**`, `` `code` ``, lines that start with `# ` for headings, `- ` for bullets, and fenced code blocks. Line breaks are kept. Anything else is shown as written.

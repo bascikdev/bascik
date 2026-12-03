@@ -22,8 +22,10 @@ export interface CatalogEntry {
   /**
    * Props the app sets and the model never sees or writes: any prop bound to
    * a form's `action` or a button's `formaction`, because where a form posts
-   * is the app's to say. The renderer fills them from its options (see
-   * `RendererOptions.sendTo`).
+   * is the app's to say, and any prop the file names in an `@app-props`
+   * comment (`<!-- @app-props src allow -->`), such as an iframe's address.
+   * The renderer fills them from its options (`RendererOptions.resolve`, and
+   * `RendererOptions.sendTo` for `send-to`).
    */
   appProps?: string[];
 }
@@ -32,6 +34,9 @@ export type Catalog = ReadonlyMap<string, CatalogEntry>;
 
 const TAG_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/;
 const DESCRIPTION = /^\s*@bascik\b/;
+/** `<!-- @app-props src allow -->`: props only the app sets. */
+const APP_PROPS_COMMENT = /^\s*@app-props\s/;
+const PROP_NAME = /^[a-z][a-z0-9-]*$/;
 /** A prop bound to where a form posts: `data-bascik-attr-formaction="send-to"`. */
 const APP_PROP_USE =
   /\bdata-bascik-attr-(?:form)?action\s*=\s*["']([a-z][a-z0-9-]*)["']/g;
@@ -78,6 +83,12 @@ export function describeComponent(
   const appProps: string[] = [];
   for (const match of markup.matchAll(APP_PROP_USE)) {
     if (!appProps.includes(match[1]!)) appProps.push(match[1]!);
+  }
+  for (const comment of comments) {
+    if (!APP_PROPS_COMMENT.test(comment)) continue;
+    for (const prop of comment.replace(APP_PROPS_COMMENT, "").split(/\s+/)) {
+      if (PROP_NAME.test(prop) && !appProps.includes(prop)) appProps.push(prop);
+    }
   }
   const props: string[] = [];
   for (const match of markup.matchAll(PROP_USE)) {

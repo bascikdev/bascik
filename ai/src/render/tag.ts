@@ -22,6 +22,28 @@ function skipSpace(source: string, at: number): number {
 /** Values the app gives a tag's app props, by prop name. Never from the model. */
 export type AppPropValues = Readonly<Record<string, string>>;
 
+/**
+ * What the app gives one tag, from the props the model wrote for it: values
+ * for its app props, or null to drop the tag (`RendererOptions.resolve`).
+ */
+export type TagResolver = (
+  entry: CatalogEntry,
+  props: Readonly<Record<string, string>>,
+) => AppPropValues | null;
+
+/** The props the model wrote, declared ones only, as a plain object. */
+function writtenProps(
+  entry: CatalogEntry,
+  props: Map<string, string>,
+): Record<string, string> {
+  const written: Record<string, string> = Object.create(null);
+  for (const prop of entry.props) {
+    const value = props.get(prop);
+    if (value !== undefined) written[prop] = value;
+  }
+  return written;
+}
+
 function openTagHtml(
   entry: CatalogEntry,
   props: Map<string, string>,
@@ -52,8 +74,22 @@ function openTagHtml(
 export function parseOpenTag(
   catalog: Catalog,
   source: string,
-  appValues: AppPropValues = {},
+  app: AppPropValues | TagResolver = {},
 ): OpenTag | typeof WAIT | null {
+  /** The tag as it is sent, or dropped when the app's resolver says so. */
+  const finish = (
+    entry: CatalogEntry,
+    props: Map<string, string>,
+    selfClosed: boolean,
+    end: number,
+  ): OpenTag => {
+    const values =
+      typeof app === "function" ? app(entry, writtenProps(entry, props)) : app;
+    if (values === null) {
+      return { entry, html: "", selfClosed, end, dropped: true };
+    }
+    return { entry, html: openTagHtml(entry, props, values), selfClosed, end };
+  };
   NAME.lastIndex = 0;
   const named = NAME.exec(source);
   if (!named) return null;
@@ -67,22 +103,12 @@ export function parseOpenTag(
     position = skipSpace(source, position);
     if (position >= source.length) return WAIT;
     if (source[position] === ">") {
-      return {
-        entry,
-        html: openTagHtml(entry, props, appValues),
-        selfClosed: false,
-        end: position + 1,
-      };
+      return finish(entry, props, false, position + 1);
     }
     if (source[position] === "/") {
       if (position + 1 >= source.length) return WAIT;
       if (source[position + 1] !== ">") return null;
-      return {
-        entry,
-        html: openTagHtml(entry, props, appValues),
-        selfClosed: true,
-        end: position + 2,
-      };
+      return finish(entry, props, true, position + 2);
     }
     ATTRIBUTE.lastIndex = position;
     const attribute = ATTRIBUTE.exec(source);

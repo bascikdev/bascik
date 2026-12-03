@@ -165,3 +165,23 @@ describe("catalogPrompt", () => {
     expect(plain).toContain("do not write a URL unless the reader asks");
   });
 });
+
+describe("@app-props", () => {
+  it("makes the props a file lists the app's, kept out of the prompt", () => {
+    const entry = describeComponent(
+      "embed-card.html",
+      `<!-- @bascik
+An embedded page, by name.
+-->
+<!-- @app-props src  allow Bad_Name -->
+<figure data-bascik-attr-data-name="name"><a data-bascik-attr-href="src" data-bascik-prop-title></a></figure>`,
+    )!;
+    expect(entry.description).toBe("An embedded page, by name.");
+    expect(entry.props).toEqual(["name", "title"]);
+    expect(entry.appProps).toEqual(["src", "allow"]);
+    expect(signature(entry)).toBe(`<embed-card name="…" title="…" />`);
+    expect(catalogPrompt(new Map([[entry.name, entry]]))).not.toMatch(
+      /\bsrc\b|\ballow\b/,
+    );
+  });
+});

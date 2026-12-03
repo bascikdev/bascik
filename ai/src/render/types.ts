@@ -12,6 +12,11 @@ export interface OpenTag {
   selfClosed: boolean;
   /** Index just past the tag in the source. */
   end: number;
+  /**
+   * The app's resolver returned null for it: the element and everything in
+   * it are left out, with no note (`RendererOptions.resolve`).
+   */
+  dropped?: boolean;
 }
 
 export interface Renderer {
@@ -29,7 +34,28 @@ export interface Renderer {
  */
 export type FenceRenderer = (source: string) => string | null;
 
+/**
+ * The app's say on one component tag the model wrote. It gets the props the
+ * model wrote (declared props only, as written, before escaping) and returns
+ * values for the component's app props, which the model can never write:
+ * an iframe's address, a signed URL, where a form posts. Null drops the tag
+ * and everything inside it; a throw counts as null. A returned key that is
+ * not one of the component's app props is ignored.
+ */
+export type PropResolver = (
+  props: Readonly<Record<string, string>>,
+) => Readonly<Record<string, string>> | null | undefined;
+
 export interface RendererOptions {
+  /**
+   * Props the app resolves, by component name. The renderer calls a
+   * component's resolver for every tag of it that survives the catalog's
+   * rules and sets what it returns as app props (see `PropResolver`). A
+   * component's app props are those bound to a form's `action` or a
+   * button's `formaction`, and those its file lists in an `@app-props`
+   * comment. `sendTo` is one such value, given to every form.
+   */
+  resolve?: Readonly<Record<string, PropResolver>>;
   /**
    * Where the catalog's forms post the reader's answer (an ask-button, a
    * choice-form, an input-form, a choice-pair, a swipe-deck), for a chat

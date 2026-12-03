@@ -14,6 +14,7 @@ export {
   renderText,
   SAFE_ELEMENTS,
   type FenceRenderer,
+  type PropResolver,
   type Renderer,
   type RendererOptions,
 } from "./render.ts";
