@@ -44,7 +44,7 @@ function writtenProps(
   return written;
 }
 
-function openTagHtml(
+export function openTagHtml(
   entry: CatalogEntry,
   props: Map<string, string>,
   appValues: AppPropValues,

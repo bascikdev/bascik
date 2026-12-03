@@ -24,10 +24,11 @@ type MessagePart =
         | "failed";
       output?: string;
       error?: string;
-    };
+    }
+  | { type: "component"; name: string; props: Record<string, string> };
 ```
 
-A text part marked `spoken` is words from a [voice call](/ai/voice#a-call-with-a-speech-model), shown as plain text. A reader's message has no parts. It has its text, `content`, and sometimes `show`: what the thread shows in place of the text when the message came from a form (see [What the thread shows for a form](/ai/server-kit#what-the-thread-shows-for-a-form)). Parts are what you store, what the model is shown again, and what the page renders. A tool call therefore looks the same while it runs, after a reload, and to the model.
+A text part marked `spoken` is words from a [voice call](/ai/voice#a-call-with-a-speech-model), shown as plain text. A reader's message has no parts. It has its text, `content`, and sometimes `show`: what the thread shows in place of the text when the message came from a form (see [What the thread shows for a form](/ai/server-kit#what-the-thread-shows-for-a-form)). Parts are what you store, what the model is shown again, and what the page renders. A tool call therefore looks the same while it runs, after a reload, and to the model. A component part is one your code put in the reply, never something the model wrote: see [Show a component from a tool](#show-a-component-from-a-tool).
 
 ## Define a tool
 
@@ -72,6 +73,30 @@ The model's input is untrusted. A call is checked against the schema, `enum` inc
 Each tool needs its own name. `createChat` throws when two tools share one, when one has the name of a tool the chat adds itself (`remember`, `recall` and `forget` with `memory`, `search_conversations` with `history`), or when one has neither `run` nor `client`.
 
 `run` gets the turn's `signal`, which aborts on Stop and at the chat's time limit. Pass it on to `fetch` or a database call. A tool that ignores it is not waited for: once the signal aborts, its call is reported as interrupted and the turn ends.
+
+## Show a component from a tool
+
+A tool can show the reader a catalog component of your choosing beside the text it gives the model. `run` returns `{ output, view }` in place of a string, and the tool is typed `Tool<ToolResult>`:
+
+```ts
+import type { Tool, ToolResult } from "@bascik/ai";
+
+const showShelf: Tool<ToolResult> = {
+  name: "show_shelf",
+  description: "Show the reader's shelf.",
+  inputSchema: { type: "object", properties: {} },
+  run: () => ({
+    output: "The shelf is on the reader's screen.",
+    view: { name: "frame-view", props: { name: "shelf", title: "Your shelf" } },
+  }),
+};
+```
+
+The model reads `output`. The turn records the view as a `{ type: "component", name, props }` part after the call, and `renderTurn()` and `renderMessage()` draw it after the reply's text, live and after a reload alike. `renderTurn()` gets it on the finished call's event, as `event.view`.
+
+A component part goes through the same rules as a tag the model writes, each time it is drawn: the name must be in the catalog, only the props the component declares are kept, every value is escaped, [`resolve`](/ai/catalog#props-the-app-resolves) sets the app's props or drops it, and it counts toward `maxComponents`. Props are strings (a number or a boolean is kept as its text), at most 32 of them and 4096 characters each. `renderComponent(catalog, name, props, options)` is that step on its own, for markup your code builds from structured values instead of writing tag text.
+
+Model text never makes a component part: what a model writes is always a text part, and a stored part that names a component the catalog lacks draws nothing. In a voice call the view is put on the reader's screen with the call's result and stored with the turn.
 
 ## Run a turn
 

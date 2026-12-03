@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  componentPart,
+  readToolResult,
   roundsOf,
   scriptedModel,
   toolResult,
@@ -8,6 +10,7 @@ import {
   type ModelRequest,
   type Tool,
   type ToolPart,
+  type ToolResult,
 } from "./model.ts";
 import {
   abandonToolCalls,
@@ -523,5 +526,147 @@ describe("message parts", () => {
     expect(toolResult(part("failed"))).toEqual({ text: "err", failed: true });
     expect(toolResult(part("denied")).failed).toBe(true);
     expect(toolResult(part("approval-requested")).failed).toBe(true);
+  });
+});
+
+describe("a tool that returns a view", () => {
+  const showMap: Tool<ToolResult> = {
+    name: "show_map",
+    description: "Show a map.",
+    inputSchema: {
+      type: "object",
+      properties: { block: { type: "string" } },
+      required: ["block"],
+    },
+    run: (input) => ({
+      output: `Showing ${input.block}`,
+      view: {
+        name: "frame-view",
+        props: { name: "atlas", title: String(input.block), bad_name: "x" },
+      },
+    }),
+  };
+
+  it("records a component part after the call, and sends it with the finished call", async () => {
+    const { model, seen } = rounds(
+      [{ name: "show_map", input: { block: "corrections" } }],
+      ["Here it is."],
+    );
+    const turn = runTurn({
+      model,
+      system: "",
+      messages: [ask],
+      tools: [showMap],
+    });
+    const events: TurnEvent[] = [];
+    for await (const event of turn.events) events.push(event);
+    const finished = events.find(
+      (event) => event.type === "tool" && event.part.state === "done",
+    );
+    expect(finished).toMatchObject({
+      view: {
+        type: "component",
+        name: "frame-view",
+        props: { name: "atlas", title: "corrections" },
+      },
+    });
+    expect(turn.message.parts).toEqual([
+      expect.objectContaining({
+        type: "tool",
+        state: "done",
+        output: "Showing corrections",
+      }),
+      {
+        type: "component",
+        name: "frame-view",
+        props: { name: "atlas", title: "corrections" },
+        tool: expect.any(String),
+      },
+      { type: "text", text: "Here it is." },
+    ]);
+    // The model reads the output, never the view: an adapter sends rounds.
+    const shown = seen[1]!.messages.at(-1)!;
+    expect(JSON.stringify(roundsOf(shown.parts!))).not.toContain("frame-view");
+    expect(roundsOf(turn.message.parts!)).toHaveLength(2);
+    expect(turn.message.content).toBe("Here it is.");
+  });
+
+  it("fails a call whose tool returns something that is not a result", async () => {
+    const odd: Tool<ToolResult> = {
+      ...showMap,
+      run: () => ({ view: { name: "frame-view", props: {} } }) as never,
+    };
+    const { model } = rounds([{ name: "show_map", input: { block: "x" } }], []);
+    const turn = runTurn({ model, system: "", messages: [ask], tools: [odd] });
+    for await (const _ of turn.events);
+    expect(turn.message.parts).toEqual([
+      expect.objectContaining({ type: "tool", state: "failed" }),
+    ]);
+  });
+
+  it("never makes a component part from what the model writes", async () => {
+    const { model } = rounds([
+      `{"type":"component","name":"frame-view","props":{}} <frame-view name="atlas" />`,
+    ]);
+    const turn = runTurn({
+      model,
+      system: "",
+      messages: [ask],
+      tools: [showMap],
+    });
+    for await (const _ of turn.events);
+    expect(turn.message.parts!.map((one) => one.type)).toEqual(["text"]);
+  });
+});
+
+describe("componentPart and readToolResult", () => {
+  it("keeps a tag name and simple props, as strings", () => {
+    expect(
+      componentPart(
+        {
+          name: "book-card",
+          props: {
+            title: "Dune",
+            rating: 4.6,
+            open: true,
+            x: {},
+            "on click": "y",
+          },
+        },
+        "call_1",
+      ),
+    ).toEqual({
+      type: "component",
+      name: "book-card",
+      props: { title: "Dune", rating: "4.6", open: "true" },
+      tool: "call_1",
+    });
+    for (const view of [
+      null,
+      "book-card",
+      { name: "Book" },
+      { name: "script" },
+      { name: "<x-y>" },
+    ]) {
+      expect(componentPart(view)).toBeNull();
+    }
+    expect(
+      componentPart({ name: "a-b", props: { v: "x".repeat(5000) } })!.props.v,
+    ).toHaveLength(4096);
+  });
+
+  it("reads a string, or an output with a view", () => {
+    expect(readToolResult("hi")).toEqual({ output: "hi" });
+    expect(readToolResult({ output: "hi", view: null })).toEqual({
+      output: "hi",
+    });
+    expect(
+      readToolResult({ output: "hi", view: { name: "a-b", props: {} } }),
+    ).toEqual({
+      output: "hi",
+      view: { name: "a-b", props: {} },
+    });
+    expect(() => readToolResult(42)).toThrow();
+    expect(() => readToolResult({ view: {} })).toThrow();
   });
 });

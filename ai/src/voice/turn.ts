@@ -4,7 +4,12 @@
  * conversation, and the messages stored when the turn ends.
  */
 import { createHash } from "node:crypto";
-import type { ChatMessage, MessagePart, ToolPart } from "../model.ts";
+import type {
+  ChatMessage,
+  ComponentPart,
+  MessagePart,
+  ToolPart,
+} from "../model.ts";
 import type { VoiceTurn } from "./types.ts";
 
 export const newVoiceTurn = (): VoiceTurn => ({ parts: [] });
@@ -52,6 +57,7 @@ export function settleVoiceTool(
   turn: VoiceTurn,
   part: ToolPart,
   round: number = turn.round ?? 0,
+  component?: ComponentPart,
 ): void {
   if ((turn.round ?? 0) !== round) return;
   const at = turn.parts.findIndex(
@@ -70,6 +76,8 @@ export function settleVoiceTool(
       ...(part.error === undefined ? {} : { error: TOO_LONG_TO_KEEP }),
     };
   }
+  // What the tool showed (its `view`), when the turn has room for it.
+  if (component && roomFor(turn, component)) turn.parts.push(component);
 }
 
 const TOO_LONG_TO_KEEP = "(too long to keep)";

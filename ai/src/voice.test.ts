@@ -10,6 +10,7 @@ import {
 import {
   scriptedModel,
   toolResult,
+  type ToolResult,
   type Tool,
   type ToolPart,
 } from "./model.ts";
@@ -21,6 +22,7 @@ import {
   MAX_VOICE_TOOL_OUTPUT,
   MAX_VOICE_TURN_CHARS,
   MAX_VOICE_VIEWS,
+  finishVoiceTool,
   newVoiceTurn,
   runVoiceTool,
   FILL_TOOL,
@@ -1321,5 +1323,64 @@ describe("a voice tool that does not answer", () => {
       { timeoutMs: 1000 },
     );
     expect(result).toMatchObject({ state: "done", output: "aborted: false" });
+  });
+});
+
+describe("a voice tool that returns a view", () => {
+  const showBook: Tool<ToolResult> = {
+    name: "show_book",
+    description: "Show a book.",
+    inputSchema: {
+      type: "object",
+      properties: { title: { type: "string" } },
+      required: ["title"],
+    },
+    run: (input) => ({
+      output: `Shown ${input.title}`,
+      view: { name: "book-card", props: { title: String(input.title) } },
+    }),
+  };
+
+  it("puts the component on the screen and records it after the call", async () => {
+    const turn = newVoiceTurn();
+    const result = await runVoiceTool(
+      turn,
+      { id: "call_v", name: "show_book", input: { title: "Dune" } },
+      [showBook],
+      catalog,
+    );
+    expect(result.output).toBe("Shown Dune");
+    expect(result.html).toContain(
+      `<book-card data-bascik-prop-title="Dune"></book-card>`,
+    );
+    expect(turn.parts.map((part) => part.type)).toEqual(["tool", "component"]);
+    const [, assistant] = voiceMessages(turn, {
+      reader: "Show Dune",
+      model: "Here.",
+    });
+    expect(renderMessage(assistant!, catalog)).toContain(
+      `<book-card data-bascik-prop-title="Dune"></book-card>`,
+    );
+  });
+
+  it("is recorded by settleVoiceTool when the call ran apart from its turn", async () => {
+    const turn = newVoiceTurn();
+    const started = startVoiceTool(
+      turn,
+      { id: "call_w", name: "show_book", input: { title: "Emma" } },
+      [showBook],
+      catalog,
+    );
+    const run = structuredClone(started.run!);
+    const result = await finishVoiceTool(run, [showBook], catalog);
+    settleVoiceTool(turn, run, started.round, result.component);
+    expect(turn.parts).toEqual([
+      expect.objectContaining({ type: "tool", state: "done" }),
+      expect.objectContaining({
+        type: "component",
+        name: "book-card",
+        tool: "call_w",
+      }),
+    ]);
   });
 });

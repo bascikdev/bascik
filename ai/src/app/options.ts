@@ -6,7 +6,7 @@
 import type { Catalog } from "../catalog.ts";
 import type { FileLimits, FileStore } from "../files.ts";
 import type { MemoryStore } from "../memory.ts";
-import type { Model, Tool } from "../model.ts";
+import type { AnyTool, Model } from "../model.ts";
 import type { TurnRenderOptions } from "../render-turn.ts";
 import type { Shared } from "../shared.ts";
 import type { ConversationStore } from "../store.ts";
@@ -32,7 +32,7 @@ export interface ChatOptions {
    * starts, with the request that started it.
    */
   model: (request: Request) => Model | Promise<Model>;
-  tools?: Tool[];
+  tools?: AnyTool[];
   /**
    * What the assistant knows about each reader across conversations. When
    * set, every reply (typed or spoken) gets the reader's `remember`,

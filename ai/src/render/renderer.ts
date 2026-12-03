@@ -6,7 +6,7 @@
 import { esc } from "@bascik/bascik/html";
 import type { Catalog, CatalogEntry } from "../catalog.ts";
 import { inline, SAFE_ELEMENTS } from "./markup.ts";
-import { parseOpenTag, WAIT, type TagResolver } from "./tag.ts";
+import { openTagHtml, parseOpenTag, WAIT, type TagResolver } from "./tag.ts";
 import {
   DEFAULT_FRAME_SANDBOX,
   type ComponentBudget,
@@ -549,4 +549,41 @@ export function createRenderer(
       return drain(true);
     },
   };
+}
+
+/**
+ * One component from structured props, such as a `ComponentPart` the app
+ * wrote: the same rules as a tag in a model's text. The name must be in the
+ * catalog, only the props it declares are kept, every value is escaped, the
+ * app's resolver sets the app props or drops it, and it counts against the
+ * component budget. Returns "" for anything the rules leave out. A component
+ * with a slot is drawn empty.
+ */
+export function renderComponent(
+  components: Catalog,
+  name: string,
+  props: Readonly<Record<string, unknown>>,
+  options: RendererOptions = {},
+  budget: ComponentBudget = { used: 0 },
+): string {
+  const entry = components.get(name);
+  if (!entry || entry.name !== name) return "";
+  const written = new Map<string, string>();
+  for (const prop of entry.props) {
+    const value = Object.hasOwn(props, prop) ? props[prop] : undefined;
+    if (
+      typeof value === "string" ||
+      typeof value === "number" ||
+      typeof value === "boolean"
+    ) {
+      written.set(prop, String(value));
+    }
+  }
+  const values = tagResolver(options)(
+    entry,
+    Object.fromEntries(written) as Record<string, string>,
+  );
+  if (values === null) return "";
+  if (++budget.used > (options.maxComponents ?? 300)) return "";
+  return `${openTagHtml(entry, written, values)}</${entry.name}>`;
 }

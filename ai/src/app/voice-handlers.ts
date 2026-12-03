@@ -3,7 +3,7 @@
  * voice model made, store what was said in a turn, and show what a voice
  * tool call put on screen.
  */
-import type { ChatMessage } from "../model.ts";
+import type { ChatMessage, Tool } from "../model.ts";
 import { newConversation, type Conversation } from "../store.ts";
 import { abandonToolCalls } from "../turn.ts";
 import {
@@ -121,7 +121,8 @@ export function chatVoiceHandlers(
     try {
       ticket = await voice.createSession({
         system: await promptFor(true, session),
-        tools: voiceTools(toolsFor(session, conversation.id)),
+        // The provider only declares them (see VoiceSessionConfig.tools).
+        tools: voiceTools(toolsFor(session, conversation.id)) as Tool[],
         owner: session.reader,
       });
     } catch (error) {
@@ -222,7 +223,12 @@ export function chatVoiceHandlers(
           // recorded the call as ended, and the next one is not its own, even
           // when it holds a call with the same id.
           if ((latest.round ?? 0) !== started.round) return false;
-          settleVoiceTool(latest, started.run!, started.round);
+          settleVoiceTool(
+            latest,
+            started.run!,
+            started.round,
+            result.component,
+          );
           await keepView(latest, result.html);
           return result.html !== "";
         });

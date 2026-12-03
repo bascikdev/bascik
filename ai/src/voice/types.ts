@@ -3,7 +3,13 @@
  * with, the provider that makes it, the turn being recorded, and the request,
  * result and two-step start of one voice tool call.
  */
-import type { MessagePart, Tool, ToolPart } from "../model.ts";
+import type {
+  AnyTool,
+  ComponentPart,
+  MessagePart,
+  Tool,
+  ToolPart,
+} from "../model.ts";
 
 /** What a browser needs to open one voice session. It holds no API key. */
 export interface VoiceTicket {
@@ -20,7 +26,11 @@ export interface VoiceTicket {
 export interface VoiceSessionConfig {
   /** The system prompt, usually `voicePrompt(...)` after the app's own instructions. */
   system: string;
-  /** The tools the model may call, usually `voiceTools(...)`. */
+  /**
+   * The tools the model may call, usually `voiceTools(...)`. A provider
+   * declares them to the model and never runs one, so what `run` returns
+   * (a string, or a `ToolResult` with a view) is not its concern.
+   */
   tools: readonly Tool[];
   /**
    * Whose session this is, when the caller knows: the chat kit passes the
@@ -83,6 +93,11 @@ export interface VoiceToolResult {
   output?: string;
   /** What to put on the reader's screen for this call, if anything. */
   html: string;
+  /**
+   * The component the tool showed (its `view`), recorded after the call:
+   * its HTML is already in `html`.
+   */
+  component?: ComponentPart;
 }
 
 /** What `startVoiceTool` decided: an answer now, or a call to run. */

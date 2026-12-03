@@ -7,7 +7,7 @@
  * connects to Google with that token, so it never sees the API key and
  * cannot change what the session may do.
  */
-import type { Tool, ToolInputSchema } from "./model.ts";
+import type { AnyTool, ToolInputSchema } from "./model.ts";
 import { pauseMsOf, turnSettingsOf } from "./voice/pause.ts";
 import { positiveSeconds } from "./voice/seconds.ts";
 import type {
@@ -80,7 +80,7 @@ const WS_BASE = "wss://generativelanguage.googleapis.com";
 const SERVICE = "google.ai.generativelanguage.v1beta.GenerativeService";
 
 /** The provider writes JSON Schema types in capitals. */
-function declaration(tool: Tool): Record<string, unknown> {
+function declaration(tool: AnyTool): Record<string, unknown> {
   const schema: ToolInputSchema = tool.inputSchema;
   const properties = Object.fromEntries(
     Object.entries(schema.properties).map(([name, property]) => [

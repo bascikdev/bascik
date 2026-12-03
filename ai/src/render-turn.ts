@@ -15,12 +15,14 @@ import type { Catalog } from "./catalog.ts";
 import {
   partsOf,
   type ChatMessage,
-  type Tool,
+  type ComponentPart,
+  type AnyTool,
   type ToolPart,
 } from "./model.ts";
 import {
   createRenderer,
   type ComponentBudget,
+  renderComponent,
   renderText,
   type RendererOptions,
 } from "./render.ts";
@@ -28,7 +30,7 @@ import type { TurnEvent } from "./turn.ts";
 
 export interface TurnRenderOptions extends RendererOptions {
   /** The tools, for the `note` each call is shown as when `view` draws nothing. */
-  tools?: readonly Tool[];
+  tools?: readonly AnyTool[];
   /**
    * Draw a tool part in its current state. The result is sent as HTML, so
    * build it with an escaping helper; null or undefined falls back to the
@@ -71,10 +73,11 @@ export function renderMessage(
   options: TurnRenderOptions = {},
 ): string {
   const budget: ComponentBudget = { used: 0 };
-  return partsOf(message)
+  const parts = partsOf(message);
+  const drawn = parts
     .map((part) =>
-      part.type === "file"
-        ? "" // an attachment is drawn by the thread, beside its message
+      part.type === "file" || part.type === "component"
+        ? "" // an attachment is drawn by the thread; a component after the text
         : part.type === "tool"
           ? renderToolPart(part, catalog, options, budget)
           : part.spoken
@@ -82,6 +85,30 @@ export function renderMessage(
             : renderText(part.text, catalog, options, budget),
     )
     .join("");
+  return (
+    drawn +
+    parts
+      .filter((part): part is ComponentPart => part.type === "component")
+      .map((part) => renderComponentPart(part, catalog, options, budget))
+      .join("")
+  );
+}
+
+/**
+ * A component part the app wrote, through the catalog's rules
+ * (`renderComponent`). A part that is not one, as from a store that was
+ * edited, is drawn as nothing.
+ */
+export function renderComponentPart(
+  part: ComponentPart,
+  catalog: Catalog,
+  options: RendererOptions = {},
+  budget?: ComponentBudget,
+): string {
+  if (typeof part.name !== "string") return "";
+  const props =
+    typeof part.props === "object" && part.props !== null ? part.props : {};
+  return renderComponent(catalog, part.name, props, options, budget);
 }
 
 /**
@@ -107,12 +134,15 @@ export async function* renderTurn(
   // draws from what the ones before it left, as on reload.
   let shownRunning = 0;
   let renderer = createRenderer(catalog, options, budget);
+  /** Components the app showed: drawn after the text, as on reload. */
+  const components: ComponentPart[] = [];
   for await (const event of events) {
     if (event.type === "text") {
       const html = renderer.push(event.delta);
       if (html) yield html;
       continue;
     }
+    if (event.view) components.push(event.view);
     // A tool call ends the text before it: what follows is a new part.
     const rest = renderer.end();
     renderer = createRenderer(catalog, options, budget);
@@ -126,6 +156,10 @@ export async function* renderTurn(
     if (running) shownRunning += budget.used - before;
     yield rest + html;
   }
-  const rest = renderer.end();
+  const rest =
+    renderer.end() +
+    components
+      .map((part) => renderComponentPart(part, catalog, options, budget))
+      .join("");
   if (rest) yield rest;
 }

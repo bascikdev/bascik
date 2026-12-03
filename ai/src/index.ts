@@ -11,6 +11,7 @@ export {
   createRenderer,
   DEFAULT_FRAME_SANDBOX,
   inline,
+  renderComponent,
   renderStream,
   renderText,
   SAFE_ELEMENTS,
@@ -30,6 +31,8 @@ export {
   type Piece,
 } from "./attachments.ts";
 export {
+  componentPart,
+  componentsOf,
   filesOf,
   invalidToolInput,
   partsOf,
@@ -37,7 +40,10 @@ export {
   roundsOf,
   scriptedModel,
   toolResult,
+  type AnyTool,
   type ChatMessage,
+  type ComponentPart,
+  type ComponentView,
   type FilePart,
   type MessagePart,
   type Model,
@@ -50,9 +56,11 @@ export {
   type ToolInputProperty,
   type ToolInputSchema,
   type ToolPart,
+  type ToolResult,
   type ToolState,
 } from "./model.ts";
 export {
+  renderComponentPart,
   renderMessage,
   renderToolPart,
   renderTurn,
