@@ -15,6 +15,7 @@ import {
   scriptedModel,
   type ChatMessage,
   type ModelEvent,
+  type AnyTool,
   type Tool,
   type ToolPart,
 } from "./model.ts";
@@ -1471,7 +1472,7 @@ describe("voice", () => {
   };
 
   function voiced(options: Partial<ChatOptions> = {}) {
-    const configs: { system: string; tools: Tool[] }[] = [];
+    const configs: { system: string; tools: AnyTool[] }[] = [];
     const provider: VoiceProvider = {
       protocol: "fake",
       async createSession(config) {
@@ -1921,7 +1922,7 @@ describe("memory", () => {
 
   describe("voice", () => {
     it("offers the memory tools and prompt to a call, and runs them for the caller", async () => {
-      const configs: { system: string; tools: Tool[] }[] = [];
+      const configs: { system: string; tools: AnyTool[] }[] = [];
       const memory = inMemoryMemories();
       const chat = setup({
         memory,
@@ -2239,7 +2240,7 @@ describe("searching past conversations", () => {
     });
 
     it("is offered in voice, and runs there", async () => {
-      const configs: { tools: Tool[] }[] = [];
+      const configs: { tools: AnyTool[] }[] = [];
       const provider: VoiceProvider = {
         protocol: "fake",
         async createSession(config) {

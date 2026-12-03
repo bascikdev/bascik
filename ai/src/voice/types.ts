@@ -7,7 +7,6 @@ import type {
   AnyTool,
   ComponentPart,
   MessagePart,
-  Tool,
   ToolPart,
 } from "../model.ts";
 
@@ -31,7 +30,7 @@ export interface VoiceSessionConfig {
    * declares them to the model and never runs one, so what `run` returns
    * (a string, or a `ToolResult` with a view) is not its concern.
    */
-  tools: readonly Tool[];
+  tools: readonly AnyTool[];
   /**
    * Whose session this is, when the caller knows: the chat kit passes the
    * reader. A provider with a relay uses it to limit how many calls one

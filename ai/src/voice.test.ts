@@ -33,6 +33,7 @@ import {
   voiceMessages,
   voicePrompt,
   voiceTools,
+  type VoiceSessionConfig,
 } from "./voice.ts";
 
 const catalog: Catalog = new Map(
@@ -89,6 +90,25 @@ describe("voiceTools and voicePrompt", () => {
     ]);
     // Asking twice does not add them twice.
     expect(voiceTools(voiceTools(tools))).toHaveLength(4);
+  });
+
+  it("builds a session config from tools that return a view, with no cast", () => {
+    const viewing: Tool<ToolResult> = {
+      name: "open_map",
+      description: "Show a map.",
+      inputSchema: { type: "object", properties: {} },
+      run: () => ({ output: "shown", view: { name: "map-view", props: {} } }),
+    };
+    // A type error here is the failure: VoiceSessionConfig must take them.
+    const config: VoiceSessionConfig = {
+      system: "Be brief.",
+      tools: voiceTools([viewing]),
+    };
+    expect(config.tools.map((tool) => tool.name)).toEqual([
+      "open_map",
+      SHOW_TOOL,
+      FILL_TOOL,
+    ]);
   });
 
   it("teaches a speaking model the catalog and that only show puts things on screen", () => {
