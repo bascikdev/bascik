@@ -76,7 +76,7 @@
     "@bascik/bascik": "workspace:*",
     "ejs": "^7.0.2",
     "handlebars": "^4.7.10",
-    "marked": "^18.2.1",
+    "marked": "^18.3.0",
     "nunjucks": "^3.2.4"
   }
 }
