@@ -13,4 +13,25 @@ export declare const PACKAGES: ReadonlyArray<{
   dir: string;
   prefix: string;
   stage: number;
+  changelogName?: string;
+}>;
+export declare function changelogSection(
+  changelog: string,
+  heading: string,
+): string | null;
+export declare function githubReleases(
+  plan: ReadonlyArray<{
+    id: string;
+    name: string;
+    version: string;
+    tag: string;
+    changelogName?: string;
+  }>,
+  changelog: string,
+): Array<{
+  tag: string;
+  title: string;
+  notes: string;
+  prerelease: boolean;
+  latest: boolean;
 }>;
