@@ -205,10 +205,27 @@ function carriesMarker(command: string, marker: string): boolean {
   return false;
 }
 
+/** The process title of the helper Vitest 5.1.2 and newer forks to kill its workers if Vitest dies. */
+export const VITEST_WATCHDOG_TITLE = "vitest-watchdog";
+
+/**
+ * Vitest's own watchdog: a direct child of the Vitest process titled
+ * `vitest-watchdog`. Vitest keeps it connected until Vitest itself exits,
+ * which is after the global setup's teardown, and it exits on that
+ * disconnect, so it is alive at every look and is never a leak.
+ */
+function isVitestWatchdog(row: ProcessRow, rootPid: number): boolean {
+  return (
+    row.ppid === rootPid &&
+    row.command.split(/\s/, 1)[0] === VITEST_WATCHDOG_TITLE
+  );
+}
+
 /**
  * The live processes this run started: marked, descended from `rootPid`, or
- * tracked earlier with the same start time. Zombies, the root, and `ignore`
- * are left out. `rows` must come from an environment scan.
+ * tracked earlier with the same start time. Zombies, the root, Vitest's own
+ * watchdog, and `ignore` are left out. `rows` must come from an environment
+ * scan.
  */
 export function selectRunProcesses(
   rows: readonly ProcessRow[],
@@ -223,6 +240,7 @@ export function selectRunProcesses(
   return rows.filter((row) => {
     if (row.pid === options.rootPid || options.ignore?.has(row.pid))
       return false;
+    if (isVitestWatchdog(row, options.rootPid)) return false;
     // Exited and waiting for its parent to collect it: nothing is running.
     if (row.state.includes("Z")) return false;
     return (
