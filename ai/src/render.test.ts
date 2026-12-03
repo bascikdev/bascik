@@ -668,6 +668,18 @@ describe("frames", () => {
     expect(renderText(`<frame-view title="x" />`, frames, options)).toBe("");
   });
 
+  it("renders nothing at all without registered frames, whatever the model wrote", () => {
+    const tag = `a <frame-view name="x" title="Hi" /> b`;
+    expect(renderText(tag, frames, {})).toBe("a  b");
+    expect(renderText(tag, frames, { frames: {} })).toBe("a  b");
+    // A resolve of its own does not stand in for a registration.
+    expect(
+      renderText(tag, frames, {
+        resolve: { "frame-view": () => ({ src: "/x/" }) },
+      }),
+    ).toBe("a  b");
+  });
+
   it("runs a resolve of frame-view after the registration, which it may veto", () => {
     const html = (title: string) =>
       renderText(`<frame-view name="atlas" title="${title}" />`, frames, {

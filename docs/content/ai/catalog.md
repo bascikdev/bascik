@@ -123,7 +123,7 @@ const render = {
 | `eager`       | Load the frame at once instead of when the reader asks. Default false.                                                                                              |
 | `description` | What the model is told the page shows.                                                                                                                              |
 
-`catalogPrompt()` takes the same object as its `frames` option, and lists each name with its description under `frame-view`. Without it, `frame-view` is left out of the prompt, since every name would render nothing. `createChat` passes `render.frames` to the prompt for you.
+`catalogPrompt()` takes the same object as its `frames` option, and lists each name with its description under `frame-view`. Without it, `frame-view` is left out of the prompt, since every name renders nothing: with no `render.frames`, a `frame-view` the model writes anyway is dropped, and a `render.resolve` for `frame-view` alone does not register a page. `createChat` passes `render.frames` to the prompt for you.
 
 The address, permissions, sandbox and height are [props the app resolves](#props-the-app-resolves): `frame-view` lists them in its `@app-props` comment, so a value the model writes for one is dropped. A `render.resolve` for `frame-view` runs after the registration, and may add values or return null to drop the tag. To let the model pass more to `src`, add a prop to your copy of `frame-view.html`, such as `data-bascik-attr-data-show="show"`.
 

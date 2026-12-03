@@ -95,7 +95,8 @@ export interface RendererOptions extends CatalogFilter {
   /**
    * The pages `frame-view` may show, by name. A `frame-view` whose name is
    * not here renders nothing, and the address, permissions, sandbox and
-   * height of one that is come from here, never from the model.
+   * height of one that is come from here, never from the model. Unset
+   * registers none, so every `frame-view` renders nothing.
    */
   frames?: Readonly<Record<string, FrameOptions>>;
   /**

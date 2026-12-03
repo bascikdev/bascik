@@ -91,9 +91,11 @@ export function tagResolver(options: RendererOptions): TagResolver {
     Object.create(null),
     options.resolve,
   );
-  if (frames) {
+  // frame-view shows only a page the app registered: with no registrations,
+  // every name renders nothing, as the prompt leaves it out.
+  {
     const own = resolve["frame-view"];
-    const fromFrames = frameResolver(frames);
+    const fromFrames = frameResolver(frames ?? {});
     resolve["frame-view"] = own ? both(fromFrames, own) : fromFrames;
   }
   return (entry, props) => {
