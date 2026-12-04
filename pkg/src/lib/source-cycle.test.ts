@@ -2,6 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { resolve } from "node:path";
 import { createSourceCycle } from "./source-cycle.ts";
+import {
+  publishTranspiled,
+  withCompilationPublisher,
+} from "./compilation-events.ts";
 import { BuildScriptError } from "./build-error.ts";
 import {
   markShutdownStarted,
@@ -221,6 +225,38 @@ describe("source-owned phase cycles", () => {
     post.reject(new Error("post failed"));
     await cycle.idle();
     expect(reload).not.toHaveBeenCalled();
+    cycle.close();
+  });
+
+  it("drops a held reload whose page a newer job claimed during post, and sends the rest", async () => {
+    vi.useFakeTimers();
+    const emitter = new EventEmitter();
+    const reload = vi.fn();
+    emitter.on("transpiled", reload);
+    const post = gate();
+    let indexIsCurrent = true;
+    const cycle = createSourceCycle({
+      entries: [{ script: "post.ts", phase: "post", watch: ["content/"] }],
+      run: () => post.promise,
+      compile: (_paths, publish) =>
+        withCompilationPublisher(publish, async () => {
+          publishTranspiled(
+            { relativePagePath: "index.html" },
+            () => indexIsCurrent,
+          );
+          publishTranspiled({ relativePagePath: "about.html" }, () => true);
+        }),
+      emitter,
+    });
+    cycle.enqueue("content/a.md");
+    await vi.advanceTimersByTimeAsync(50);
+    expect(reload).not.toHaveBeenCalled();
+    // A save of index.html claims the page while the post script runs; its
+    // own job sends its reload when it stores.
+    indexIsCurrent = false;
+    post.resolve();
+    await cycle.idle();
+    expect(reload.mock.calls).toEqual([[{ relativePagePath: "about.html" }]]);
     cycle.close();
   });
 

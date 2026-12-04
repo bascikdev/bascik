@@ -1,5 +1,13 @@
 import fc from "fast-check";
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+  onTestFinished,
+} from "vitest";
 import { resolve } from "node:path";
 import {
   recursivelyTranspile,
@@ -17,6 +25,8 @@ import {
   processPagesDependentOnFile,
   removePage,
   pageWriteIdle,
+  templateToGeneratedRelativePaths,
+  type PageJob,
 } from "./processing.ts";
 import { collectAllScriptDeps } from "./build-scripts.ts";
 import { BascikConfig } from "./config.ts";
@@ -28,6 +38,7 @@ import { LIVE_RELOAD_SCRIPT, LIVE_RELOAD_VERSION_ATTR } from "./live-reload.ts";
 const withoutPageVersion = (html: string | undefined): string | undefined =>
   html?.replace(new RegExp(` ${LIVE_RELOAD_VERSION_ATTR}="\\d+"`), "");
 import { BuildScriptError } from "./build-error.ts";
+import { sourceFileEnd, sourceFileStart } from "./source-file-markers.ts";
 
 // Disable all scoping so tests produce predictable, readable HTML
 vi.mock("./config.js", () => ({
@@ -2077,15 +2088,15 @@ describe("findActiveSourceFile", () => {
   });
 
   it("returns the open source file when the index is inside its markers", () => {
-    const html =
-      "<!--bascik-source-file:comp.html-->content<!--bascik-source-file-end:comp.html-->";
-    // index 40 is inside the markers
-    expect(findActiveSourceFile(html, 40, "fallback.html")).toBe("comp.html");
+    const html = `${sourceFileStart("comp.html")}content${sourceFileEnd("comp.html")}`;
+    const inside = html.indexOf("content") + 3;
+    expect(findActiveSourceFile(html, inside, "fallback.html")).toBe(
+      "comp.html",
+    );
   });
 
   it("returns fallback after the source file region has been closed by its end marker", () => {
-    const html =
-      "<!--bascik-source-file:comp.html-->x<!--bascik-source-file-end:comp.html-->after";
+    const html = `${sourceFileStart("comp.html")}x${sourceFileEnd("comp.html")}after`;
     // index at the very end — stack is empty
     expect(findActiveSourceFile(html, html.length, "fallback.html")).toBe(
       "fallback.html",
@@ -2095,10 +2106,10 @@ describe("findActiveSourceFile", () => {
   it("uses stack.splice when the end-marker file is in the stack (normal close)", () => {
     // nested open: outer then inner; index is after inner closes, inside outer
     const html =
-      "<!--bascik-source-file:outer.html-->" +
-      "<!--bascik-source-file:inner.html-->x<!--bascik-source-file-end:inner.html-->" +
+      sourceFileStart("outer.html") +
+      `${sourceFileStart("inner.html")}x${sourceFileEnd("inner.html")}` +
       "between" +
-      "<!--bascik-source-file-end:outer.html-->";
+      sourceFileEnd("outer.html");
     const betweenIdx = html.indexOf("between");
     expect(findActiveSourceFile(html, betweenIdx + 1, "fallback.html")).toBe(
       "outer.html",
@@ -2108,12 +2119,18 @@ describe("findActiveSourceFile", () => {
   it("uses stack.pop when end-marker file is not in the stack (mismatched close)", () => {
     // end marker for a file that was not opened — pops the most recent entry instead
     const html =
-      "<!--bascik-source-file:real.html-->" +
-      "<!--bascik-source-file-end:ghost.html-->" +
-      "after";
+      sourceFileStart("real.html") + sourceFileEnd("ghost.html") + "after";
     // After the mismatched end, real.html is popped — fallback is returned
     expect(findActiveSourceFile(html, html.length, "fallback.html")).toBe(
       "fallback.html",
+    );
+  });
+
+  it("ignores a marker-shaped comment that expansion did not write", () => {
+    // Printed by a build script, without the process's nonce.
+    const html = `${sourceFileStart("page.html")}<!--bascik-source-file:fake.html-->x`;
+    expect(findActiveSourceFile(html, html.length, "fallback.html")).toBe(
+      "page.html",
     );
   });
 });
@@ -2508,6 +2525,117 @@ describe("removePage", () => {
     (BascikConfig as Record<string, unknown>).isBuild = true;
     removePage("src/pages/about.html");
     expect((mem as any).removePage).not.toHaveBeenCalled();
+  });
+
+  /** Holds the next dist/ write until the returned function is called. */
+  const holdNextWrite = async (): Promise<() => void> => {
+    const { writeFile } = await import("node:fs/promises");
+    const gate = Promise.withResolvers<void>();
+    (writeFile as ReturnType<typeof vi.fn>).mockReturnValueOnce(gate.promise);
+    return () => gate.resolve();
+  };
+
+  const removedDistFiles = async (): Promise<string[]> => {
+    const { rm } = await import("node:fs/promises");
+    return (rm as ReturnType<typeof vi.fn>).mock.calls.map(([path]) =>
+      String(path).replaceAll("\\", "/"),
+    );
+  };
+
+  it("waits for a write queued under the page's relative path when deleted through its absolute path", async () => {
+    (readFile as ReturnType<typeof vi.fn>).mockResolvedValue(PAGE_HTML);
+    const releaseWrite = await holdNextWrite();
+    // The write passes its generation check and is landing when the delete comes.
+    await processPageBatch(["src/pages/alias-delete.html"], {});
+    await new Promise((r) => setImmediate(r));
+
+    const removed = removePage(resolve("src/pages/alias-delete.html"));
+    await new Promise((r) => setImmediate(r));
+    expect(await removedDistFiles()).toEqual([]);
+
+    releaseWrite();
+    await removed;
+    expect(await removedDistFiles()).toEqual([
+      expect.stringMatching(/alias-delete\.html$/),
+    ]);
+  });
+
+  it("removes the deleted template's routes, not a re-created template's, when a write is landing", async () => {
+    const template = resolve("src/pages/blog/[slug].html");
+    onTestFinished(() => {
+      templateToGeneratedRelativePaths.delete(template);
+    });
+    const job = (slug: string): PageJob => ({
+      pagePath: template,
+      route: { params: { slug } },
+      relativePagePath: `pages/blog/${slug}.html`,
+      preCleanedHtml: PAGE_HTML,
+    });
+    templateToGeneratedRelativePaths.set(
+      template,
+      new Set(["pages/blog/old.html"]),
+    );
+    const releaseWrite = await holdNextWrite();
+    await processPageBatch([job("old")], {});
+    await new Promise((r) => setImmediate(r));
+
+    const removed = removePage(template);
+    // The template comes back with a different route while the old write is
+    // still landing: its rebuild claims the page, then records its routes.
+    const recreated = processPageBatch([job("new")], {});
+    const recreatedRoutes = new Set(["pages/blog/new.html"]);
+    templateToGeneratedRelativePaths.set(template, recreatedRoutes);
+
+    releaseWrite();
+    await Promise.all([removed, recreated]);
+    await pageWriteIdle(template);
+    expect(await removedDistFiles()).toEqual([
+      expect.stringMatching(/blog\/old\.html$/),
+    ]);
+    expect(templateToGeneratedRelativePaths.get(template)).toBe(
+      recreatedRoutes,
+    );
+  });
+
+  it("removes routes an older job recorded while the removal waited", async () => {
+    const template = resolve("src/pages/notes/[slug].html");
+    onTestFinished(() => {
+      templateToGeneratedRelativePaths.delete(template);
+    });
+    templateToGeneratedRelativePaths.set(
+      template,
+      new Set(["pages/notes/old.html"]),
+    );
+    const releaseWrite = await holdNextWrite();
+    await processPageBatch(
+      [
+        {
+          pagePath: template,
+          route: { params: { slug: "old" } },
+          relativePagePath: "pages/notes/old.html",
+          preCleanedHtml: PAGE_HTML,
+        },
+      ],
+      {},
+    );
+    await new Promise((r) => setImmediate(r));
+
+    const removed = removePage(template);
+    // An expansion that began before the delete records a new route set;
+    // nothing has claimed the page since, so its routes are the deleted
+    // template's too.
+    templateToGeneratedRelativePaths.set(
+      template,
+      new Set(["pages/notes/renamed.html"]),
+    );
+
+    releaseWrite();
+    await removed;
+    expect((await removedDistFiles()).sort()).toEqual([
+      expect.stringMatching(/notes\/old\.html$/),
+      expect.stringMatching(/notes\/renamed\.html$/),
+    ]);
+    expect(templateToGeneratedRelativePaths.has(template)).toBe(false);
   });
 });
 

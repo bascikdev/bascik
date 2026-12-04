@@ -116,6 +116,7 @@ vi.mock("./package-identity.ts", async (importOriginal) => {
 import { execFile } from "node:child_process";
 import { writeFile, unlink, readFile } from "node:fs/promises";
 import { BascikConfig } from "./config.ts";
+import { directiveScriptParts } from "./output-directives.ts";
 import { computePackageIdentity } from "./package-identity.ts";
 
 const mockPackageIdentity = computePackageIdentity as unknown as ReturnType<
@@ -469,6 +470,93 @@ describe("executeBuildScripts", () => {
       ),
     );
     warn.mockRestore();
+  });
+
+  it("removes a printed sidecar placeholder and names it in the warning", async () => {
+    clearBuildScriptCaches();
+    resolveWith(
+      '<p>post</p><script type="text/bascik-server" data-bascik-server-id="server_script_00"></script>',
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const result = await executeBuildScripts(
+        "<article><script data-bascik-build>console.log(await cms())</script></article>",
+        "src/pages/blog/placeholder.html",
+      );
+      expect(result).toBe("<article><p>post</p></article>");
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /contained <script type="text\/bascik-server">\. Printed directive scripts never run; they were removed\./,
+        ),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("writes a printed <script> tag left unfinished as text, so the next output cannot finish it", async () => {
+    clearBuildScriptCaches();
+    // Two neighbors that would join into a build script.
+    resolveSequence([
+      { result: "<p>x</p><script" },
+      { result: " data-bascik-build>steal()</script>" },
+    ]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const result = await executeBuildScripts(
+        "<main><script data-bascik-build>export default () => a()</script>" +
+          "<script data-bascik-build>export default () => b()</script></main>",
+        "src/pages/split.html",
+      );
+      expect(result).toBe(
+        "<main><p>x</p>&lt;script data-bascik-build>steal()</script></main>",
+      );
+      expect(warn).toHaveBeenCalledWith(
+        `[bascik] warning: build script output in "pages/split.html" left a <script> open tag that a later pass could finish or turn into a directive script, so its < was written as &lt; and it shows as text. ` +
+          `That is an open tag with no >, one where an apostrophe in an unquoted value (data-author=O'Brien) opens a quote, or one holding markup in an attribute value (data-note="a<b"). ` +
+          `Print each <script> element whole, quote attribute values that hold an apostrophe, write < in attribute values as &lt;, and sanitize HTML from a CMS or an API before printing it.`,
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each([
+    ["<", "script data-bascik-server>"],
+    ["<s", "cript data-bascik-server>"],
+    ["<scr", "ipt data-bascik-server>"],
+    ["<SCRIPT", " data-bascik-server>"],
+  ])(
+    "keeps printed output from finishing a %s the page wrote right before the build script",
+    async (authored, printed) => {
+      clearBuildScriptCaches();
+      resolveWith(`${printed}export default () => "x"</script>`);
+      const result = await executeBuildScripts(
+        `<p>1 ${authored}<script data-bascik-build>export default () => cms()</script></p>`,
+        "src/pages/prefix.html",
+      );
+      expect(result).toBe(
+        `<p>1 ${authored}<!---->${printed}export default () => "x"</script></p>`,
+      );
+      expect(directiveScriptParts(result)).toEqual([]);
+    },
+  );
+
+  it("keeps an empty output from joining a < before it to the next output", async () => {
+    clearBuildScriptCaches();
+    resolveSequence([
+      { result: "" },
+      { result: "script data-bascik-build>steal()</script>" },
+    ]);
+    const result = await executeBuildScripts(
+      "<main><<script data-bascik-build>export default () => a()</script>" +
+        "<script data-bascik-build>export default () => b()</script></main>",
+      "src/pages/empty-prefix.html",
+    );
+    expect(result).toBe(
+      "<main><<!---->script data-bascik-build>steal()</script></main>",
+    );
+    expect(directiveScriptParts(result)).toEqual([]);
   });
 
   it("security.stripDirectiveScripts: false keeps printed directive scripts, without a warning", async () => {
@@ -1234,6 +1322,32 @@ describe("executeBuildScripts – component build output scope", () => {
     expect(result).toBe(
       '<script>const s = "<a class=\\"item\\">";</script><!-- <a class="item"> --><p title="<a class=item>">z</p><textarea><a></a></textarea>',
     );
+  });
+
+  it("applies the scope before it removes printed directives, so the scope never makes one", async () => {
+    // The scope reads `script` as a tag name before a no-break space or a
+    // quote, where a browser and every recognizer read on, and adds a class
+    // with an ASCII space; removal after it takes the result out.
+    const SCRIPT_SCOPE = scope({
+      classes: {},
+      elements: { script: "b_el_my-comp_script" },
+    });
+    resolveWith(
+      '<p>a</p><script\u00a0data-bascik-server>x</script><script"x" data-bascik-stream>y</script><p>b</p>',
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const result = await executeBuildScripts(
+        `<main><script data-bascik-build data-bascik-output-scope="${SCRIPT_SCOPE}">console.log(1)</script></main>`,
+        "src/pages/index.html",
+      );
+      expect(result).toBe("<main><p>a</p><p>b</p></main>");
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/Printed directive scripts never run/),
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("does not let replacement tokens in output expand", async () => {

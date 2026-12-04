@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 const REPO = "bascikdev/bascik";
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-const PACKAGES = [
+export const PACKAGES = [
   { id: "lsp", dir: "lsp", prefix: "lsp-v", stage: 0 },
   { id: "pkg", dir: "pkg", prefix: "v", stage: 0 },
   { id: "create", dir: "create", prefix: "create-v", stage: 1 },
@@ -26,6 +26,8 @@ const PACKAGES = [
     dir: "extensions/vscode-bascik",
     prefix: "ext-v",
     stage: 2,
+    // Its manifest name is bascik-vscode; the changelog calls it this.
+    changelogName: "VS Code extension",
   },
 ];
 
@@ -37,6 +39,65 @@ function command(command, args) {
     stdio: ["ignore", "pipe", "inherit"],
     timeout: 120_000,
   }).trim();
+}
+
+/**
+ * The body of `## [<heading>]` in CHANGELOG.md, heading line included, or null.
+ * It ends at the next `## [` section or the comparison links at the bottom.
+ * @param {string} changelog @param {string} heading
+ */
+export function changelogSection(changelog, heading) {
+  const lines = changelog.split("\n");
+  const start = lines.findIndex((line) => line.startsWith(`## [${heading}]`));
+  if (start === -1) return null;
+  let end = start + 1;
+  while (
+    end < lines.length &&
+    !lines[end].startsWith("## [") &&
+    !/^\[[^\]]+\]: https?:\/\//.test(lines[end])
+  )
+    end++;
+  return lines.slice(start, end).join("\n").trim();
+}
+
+/**
+ * The GitHub Releases for a plan: one for `@bascik/bascik` when it ships,
+ * otherwise one per package with its own `## [<name> <version>]` section.
+ * Packages without a section ship inside the Bascik release's notes.
+ * @param {{id: string, name: string, version: string, tag: string, changelogName?: string}[]} plan
+ * @param {string} changelog
+ */
+export function githubReleases(plan, changelog) {
+  const core = plan.find((pkg) => pkg.id === "pkg");
+  const candidates = core
+    ? [{ pkg: core, heading: core.version, title: `Bascik ${core.version}` }]
+    : plan.map((pkg) => {
+        const heading = `${pkg.changelogName ?? pkg.name} ${pkg.version}`;
+        return { pkg, heading, title: heading };
+      });
+  const releases = [];
+  for (const { pkg, heading, title } of candidates) {
+    const notes = changelogSection(changelog, heading);
+    if (notes === null) {
+      if (core)
+        throw new Error(
+          `CHANGELOG.md on main has no "## [${heading}]" section for ${pkg.tag}. Add it before releasing (RELEASING.md, "Release checklist").`,
+        );
+      continue;
+    }
+    releases.push({
+      tag: pkg.tag,
+      title,
+      notes,
+      prerelease: pkg.version.includes("-") || pkg.tag.startsWith("ext-pre-v"),
+      latest: pkg === core && !pkg.version.includes("-"),
+    });
+  }
+  if (!core && plan.length && !releases.length)
+    throw new Error(
+      `CHANGELOG.md on main has no section for ${candidates.map(({ heading }) => `"## [${heading}]"`).join(" or ")}. Add one before releasing (RELEASING.md, "Release checklist").`,
+    );
+  return releases;
 }
 
 /** @param {string} name @param {string} version */
@@ -72,17 +133,24 @@ export async function release(args, dependencies = {}) {
   } = dependencies;
   if (args.includes("--help")) {
     log(
-      "Usage: yarn release [pkg lsp create cloudflare netlify extension] [--dry-run] [--extension-pre] [--latest]\n" +
-        "Default: release all six artifacts. Versions come from origin/main.\n" +
+      "Usage: yarn release [pkg lsp create cloudflare netlify extension] [--dry-run] [--extension-pre] [--latest] [--github-release]\n" +
+        "Default: release all six artifacts and create the GitHub Release. Versions come from origin/main.\n" +
         "--extension-pre selects the Marketplace pre-release channel.\n" +
-        "--latest prints npm dist-tag commands for selected packages without releasing.",
+        "--latest prints npm dist-tag commands for selected packages without releasing.\n" +
+        "--github-release only creates missing GitHub Releases for already pushed tags.",
     );
     return;
   }
   const dryRun = args.includes("--dry-run");
   const extensionPre = args.includes("--extension-pre");
   const latest = args.includes("--latest");
-  const options = ["--dry-run", "--extension-pre", "--latest"];
+  const githubReleaseOnly = args.includes("--github-release");
+  const options = [
+    "--dry-run",
+    "--extension-pre",
+    "--latest",
+    "--github-release",
+  ];
   const ids = args.filter((arg) => !options.includes(arg));
   for (const id of ids)
     if (!PACKAGES.some((pkg) => pkg.id === id))
@@ -146,8 +214,73 @@ export async function release(args, dependencies = {}) {
     return;
   }
 
+  // Read the notes before pushing anything, so a missing changelog section
+  // stops the release instead of leaving published packages without one.
+  const releases = githubReleases(
+    plan,
+    run("git", ["show", `${sha}:CHANGELOG.md`]),
+  );
+
+  /** @param {(typeof releases)[number]} item */
+  function createGitHubRelease(item) {
+    const releaseArgs = [
+      "release",
+      "create",
+      item.tag,
+      "--repo",
+      REPO,
+      "--verify-tag",
+      "--title",
+      item.title,
+      "--notes",
+      item.notes,
+      item.latest ? "--latest" : "--latest=false",
+      ...(item.prerelease ? ["--prerelease"] : []),
+    ];
+    if (dryRun) {
+      log(
+        `gh release create ${item.tag} --title "${item.title}" --notes <CHANGELOG.md section> ${releaseArgs.slice(10).join(" ")}`,
+      );
+      return;
+    }
+    run("gh", releaseArgs);
+    log(
+      `Created GitHub Release ${item.title}: https://github.com/${REPO}/releases/tag/${item.tag}`,
+    );
+  }
+
+  if (githubReleaseOnly) {
+    if (!dryRun) run("gh", ["auth", "status"]);
+    for (const item of releases) {
+      if (
+        !run("git", ["ls-remote", "--tags", "origin", `refs/tags/${item.tag}`])
+      )
+        throw new Error(
+          `${item.tag} is not on origin. Release the package first.`,
+        );
+      let exists = true;
+      try {
+        run("gh", [
+          "release",
+          "view",
+          item.tag,
+          "--repo",
+          REPO,
+          "--json",
+          "tagName",
+        ]);
+      } catch {
+        exists = false;
+      }
+      if (exists) log(`GitHub Release ${item.tag} already exists.`);
+      else createGitHubRelease(item);
+    }
+    return;
+  }
+
   log(`${dryRun ? "Previewing" : "Releasing"} ${sha}:`);
   for (const pkg of plan) log(`  ${pkg.id}: ${pkg.tag}`);
+  for (const item of releases) log(`  GitHub Release: ${item.title}`);
 
   if (!dryRun) {
     run("gh", ["auth", "status"]);
@@ -247,6 +380,16 @@ export async function release(args, dependencies = {}) {
           `${pkg.name}@${pkg.version} on npm`,
         );
       log(`${pkg.tag} succeeded.`);
+    }
+  }
+
+  for (const item of releases) {
+    try {
+      createGitHubRelease(item);
+    } catch (error) {
+      throw new Error(
+        `The packages are released, but creating the GitHub Release for ${item.tag} failed: ${error instanceof Error ? error.message : error}\nRerun with the same packages and --github-release.`,
+      );
     }
   }
 }

@@ -209,7 +209,7 @@ Bascik processes what a build script prints the same way it processes your own m
 
 Pass such HTML through an allowlist sanitizer (for example `sanitize-html`), insert the result with `raw()`, and build everything around it with [`html`](/html-helpers), which escapes plain text.
 
-Directive scripts are the one thing Bascik removes for you. A `<script data-bascik-build>`, `<script data-bascik-build-once>`, `<script data-bascik-server>`, `<script data-bascik-stream>`, or `<script data-bascik-routes>` in a build script's output never runs, and the build warns:
+Directive scripts are the one thing Bascik removes for you. A `<script data-bascik-build>`, `<script data-bascik-build-once>`, `<script data-bascik-server>`, `<script data-bascik-stream>`, or `<script data-bascik-routes>` in a build script's output never runs, and neither does a printed server-script placeholder (`<script type="text/bascik-server">`). The build warns:
 
 ```terminal
 [bascik] warning: build script output in "pages/index.html" contained <script data-bascik-build>.
@@ -217,7 +217,12 @@ Printed directive scripts never run; they were removed. Write directives in sour
 sanitize HTML from a CMS or an API before printing it.
 ```
 
-Write directives in page and component source files. To run more build-time code for printed markup, call a helper from the script that prints it. Bascik removes printed directive scripts before processing the generated markup, so they do not execute during the build or register as server scripts.
+Write directives in page and component source files. To run more build-time code for printed markup, call a helper from the script that prints it. Bascik removes printed directive scripts before processing the generated markup, so they do not execute during the build or register as server scripts. Each output is cleaned so that no later step can turn what is left into a directive:
+
+- A printed `<script` open tag that a later step could finish or turn into a directive is written as text (`&lt;script`), and so is a trailing `<` or `<scr`, so the next build script's output can never finish a tag. A `<` or `<scr` you wrote right before a build script gets an empty comment (`<!---->`) after it for the same reason, so the output cannot finish it either. That is an open tag with no `>`, one where an apostrophe in an unquoted value (`data-author=O'Brien`) opens a quote, and one with markup in an attribute value. Markup there is a `<` followed by a letter, `/` or `!`, even inside quotes: `data-note="a<b"` and `onload="if(a<b)go()"` both count, while `onload="if (a < b) go()"` does not. The build warns that the tag shows as text. Quote attribute values that hold an apostrophe, and write `<` in them as `&lt;` or with a space after it.
+- Script tag text inside a printed script's code (JavaScript, JSON or TypeScript) is written `<\u0073cript` instead when markup follows it in the same way, as in `s.replace(/<script/gi, ""); el.innerHTML = "<b>hi</b>"`, or when a quote after it never closes (`if (a <script && b) go() // don't`). In a string, a template literal, a regular expression and code, `\u0073` means `s`, so the code works the same. Inside a printed `<style>`, it is written `<\73 cript`, which means the same in CSS. A `String.raw` template keeps `\u0073` as written, so build the text as `"<scr" + "ipt"` there. Other raw text, such as a template script or an `<xmp>`, has no escape, so the tag text there becomes `&lt;script`.
+- A component that renders nothing or a quote, a component build script's scoped classes, a `base` other than `/`, compiled TypeScript and the production minifiers cannot join printed text into a directive either. When minifying would change a directive script on a page, that page's HTML, scripts or styles are left unminified, with a warning. When compiling a page's `<script type="text/typescript">` block, or a `.ts` file its `<script src>` names, would (one a build script printed, or your own, since bundling joins strings and decodes escapes), the page fails with `compile TypeScript: a compiled or bundled <script> turned text into a directive script`.
+- A page runs only the server scripts its own build staged. A page in `dist/` that holds another page's server-script placeholder, or one twice, fails at startup (`bascik --server`) or when an adapter reads the build, instead of running that script.
 
 A build script that prints directives from a template in your own repository, never from content editors, can keep them with [`security.stripDirectiveScripts: false`](/configuration#security). Printed directives then run like ones you wrote, with no warning, so CMS content can run code during your build or on your server. Leave it on unless every byte the script prints is yours.
 
@@ -523,7 +528,7 @@ rm -rf node_modules/.cache/bascik/script-cache
 - **No HMR awareness:** Local files imported or read by a build script are tracked as dependencies; edits under `directory.pages`, `directory.components`, or `pipeline.watchPaths` rebuild dependent pages. Other files, including helpers under the import root (`src/lib/`), need a `pipeline.watchPaths` entry or a restart (see [Watch Paths](/watch-paths)).
 - **ESM only:** Build scripts run as ES modules with standard `import`/`export` syntax and a callable default export. Write helpers as `.ts` (preferred on Node 24.21+), `.js`, or `.mjs`.
 - **Node.js only:** Browser globals like `window` and `document` are not available in build scripts.
-- **Printed directives never run:** A directive script in a build script's output is removed with a warning. Directives only run where they are written in a source file. See [Printing Untrusted HTML](#printing-untrusted-html).
+- **Printed directives never run:** A directive script or server-script placeholder in a build script's output is removed with a warning. Directives only run where they are written in a source file. See [Printing Untrusted HTML](#printing-untrusted-html).
 
 For per-request server-side rendering, see [Server Scripts](/scripts/server).
 

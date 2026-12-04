@@ -12,6 +12,7 @@
 import { maskRawTextContent } from "./component-masking.ts";
 import { declaredNamedSlots } from "./component-slots.ts";
 import { blankHtmlComments } from "./shielding.ts";
+import { sourceFileOpenAt } from "./source-file-markers.ts";
 
 export interface DeclaredMembers {
   /** Lowercase named slots. */
@@ -77,18 +78,4 @@ export const sourceFileAt = (
   html: string,
   index: number,
   fallback: string,
-): string => {
-  const marker =
-    /<!--bascik-source-file:(.*?)-->|<!--bascik-source-file-end:(.*?)-->/g;
-  const stack: string[] = [];
-  const prefix = html.slice(0, index);
-  for (const match of prefix.matchAll(marker)) {
-    if (match[1] !== undefined) stack.push(match[1]);
-    else {
-      const at = stack.lastIndexOf(match[2]);
-      if (at !== -1) stack.splice(at, 1);
-      else stack.pop();
-    }
-  }
-  return stack[stack.length - 1] || fallback;
-};
+): string => sourceFileOpenAt(html, index, fallback);
