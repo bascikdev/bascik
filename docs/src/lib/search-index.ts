@@ -65,8 +65,12 @@ export const SEARCH_TEXT_FILE_PATTERN = /^search-text\.[0-9a-f]{10}\.json$/;
  * raw size of a single file was raised about fifteen times, from 1.33 MB to 1.52 MB, as the docs grew; every
  * visitor downloaded all of it before seeing a result.
  */
-export const SEARCH_INDEX_MAX_COMPRESSED_BYTES = 45_000;
-export const SEARCH_TEXT_MAX_COMPRESSED_BYTES = 470_000;
+// Raised from 45,000 when the AI pages met the 1.2.0 release's pages (45,206 measured).
+export const SEARCH_INDEX_MAX_COMPRESSED_BYTES = 46_000;
+// Raised from 470,000 for the generative UI pages (Providers, then the server kit and how-tos), from
+// 520,000 for the Chat Parts page and the reference of every chat part (525,965 measured), and from 540,000
+// when the AI pages met the 1.2.0 release's pages (540,271 measured).
+export const SEARCH_TEXT_MAX_COMPRESSED_BYTES = 550_000;
 
 /** The size of a file as a host sends it. */
 export const compressedSize = (json: string): number =>

@@ -1,0 +1,73 @@
+<!-- @bascik
+One memory in a `memory-list`: its text, the day it was saved, and a Forget button. Written by the app from stored data, never by a model. The button is a plain form, so it works with no JavaScript.
+
+Props: `memory` (the memory's id, posted as `id`), `saved` (the day it was saved, as an ISO date; shown and set as the time's `datetime`), `app` (posted as `app`), `back` (posted as `back`: where the answer sends the reader, such as the memory page) and `route` (where Forget posts; `/api/forget` without it). Setting `route` prints one build line, "Attribute binding conflict … prop wins": that is the prop replacing the default, as meant.
+
+Slot: the default slot is the memory's text.
+
+Around it: a list, which `memory-list` is. The form carries `data-genui="native"`: it must load a page, so the client runtime (`chat-enhance`) leaves it to the browser, also inside a `data-chat` element. It reads the theme tokens `--border`, `--radius`, `--surface`, `--muted`, `--bg` and `--accent`.
+-->
+<style>
+  .item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.15rem 1rem;
+    align-items: center;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+  .text {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .saved {
+    grid-column: 1;
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
+  .forget {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    margin: 0;
+  }
+  .forget button {
+    padding: 0.4rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--bg);
+    color: inherit;
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .forget button:hover,
+  .forget button:focus-visible {
+    border-color: var(--accent);
+  }
+</style>
+<li class="item" data-testid="memory-item">
+  <p class="text" data-testid="memory-item-text">
+    <span data-bascik-slot></span>
+  </p>
+  <time
+    class="saved"
+    data-testid="memory-item-saved"
+    data-bascik-attr-datetime="saved"
+    data-bascik-prop-saved
+  ></time>
+  <form
+    class="forget"
+    method="post"
+    action="/api/forget"
+    data-bascik-attr-action="route"
+    data-genui="native"
+  >
+    <input type="hidden" name="app" data-bascik-attr-value="app" />
+    <input type="hidden" name="id" data-bascik-attr-value="memory" />
+    <input type="hidden" name="back" data-bascik-attr-value="back" />
+    <button data-testid="memory-item-forget">Forget</button>
+  </form>
+</li>

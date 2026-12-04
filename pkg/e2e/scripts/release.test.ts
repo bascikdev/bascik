@@ -21,6 +21,12 @@ const CHANGELOG = `# Changelog
 
 - \`create-bascik\` 1.2.3: a scaffold fix.
 
+## [@bascik/ai 1.2.3] - 2026-11-30
+
+### Added
+
+- \`@bascik/ai\` 1.2.3: a chat feature.
+
 ## [VS Code extension 1.2.3] - 2026-11-29
 
 ### Fixed
@@ -67,6 +73,7 @@ function fixture({
             "create/package.json": "create-bascik",
             "adapters/cloudflare/package.json": "@bascik/adapter-cloudflare",
             "adapters/netlify/package.json": "@bascik/adapter-netlify",
+            "ai/package.json": "@bascik/ai",
             "extensions/vscode-bascik/package.json": "bascik-vscode",
           };
           return JSON.stringify({
@@ -122,6 +129,7 @@ function fixture({
         "create-bascik",
         "@bascik/adapter-cloudflare",
         "@bascik/adapter-netlify",
+        "@bascik/ai",
       ]).toContain(name);
       expect(registryVersion).toBe(version);
       registryChecks++;
@@ -155,6 +163,7 @@ describe("release script", () => {
         `${SHA}:refs/tags/create-v1.2.3`,
         `${SHA}:refs/tags/adapter-cloudflare-v1.2.3`,
         `${SHA}:refs/tags/adapter-netlify-v1.2.3`,
+        `${SHA}:refs/tags/ai-v1.2.3`,
       ],
       ["git", "push", "--atomic", "origin", `${SHA}:refs/tags/ext-v1.2.3`],
     ]);
@@ -166,7 +175,7 @@ describe("release script", () => {
     ).toHaveLength(4);
     expect(
       calls.slice(second, third).filter((call) => call[0] === "registry"),
-    ).toHaveLength(6);
+    ).toHaveLength(8);
     expect(calls.slice(third).some((call) => call[0] === "registry")).toBe(
       false,
     );
@@ -308,6 +317,32 @@ describe("release script", () => {
     );
   });
 
+  it("releases @bascik/ai in the stage after @bascik/bascik, under ai-v", async () => {
+    const { dependencies, calls } = fixture();
+    await release(["ai"], dependencies);
+    expect(calls.filter((call) => call[1] === "push")).toEqual([
+      ["git", "push", "--atomic", "origin", `${SHA}:refs/tags/ai-v1.2.3`],
+    ]);
+    expect(calls).toContainEqual(["git", "show", `${SHA}:ai/package.json`]);
+
+    const all = fixture();
+    await release([], all.dependencies);
+    const pushes = all.calls.filter((call) => call[1] === "push");
+    expect(
+      pushes.findIndex((call) => call.includes(`${SHA}:refs/tags/v1.2.3`)),
+    ).toBeLessThan(
+      pushes.findIndex((call) => call.includes(`${SHA}:refs/tags/ai-v1.2.3`)),
+    );
+  });
+
+  it("names every artifact in the help text", async () => {
+    const { dependencies, logs } = fixture();
+    await release(["--help"], dependencies);
+    expect(logs.join("\n")).toMatch(
+      /pkg lsp create cloudflare netlify ai extension/,
+    );
+  });
+
   it("selects the extension pre-release channel explicitly", async () => {
     const { dependencies, calls } = fixture();
     await release(["extension", "--extension-pre"], dependencies);
@@ -330,6 +365,7 @@ describe("release script", () => {
       "npm dist-tag add create-bascik@1.2.3 latest --registry https://registry.npmjs.org",
       "npm dist-tag add @bascik/adapter-cloudflare@1.2.3 latest --registry https://registry.npmjs.org",
       "npm dist-tag add @bascik/adapter-netlify@1.2.3 latest --registry https://registry.npmjs.org",
+      "npm dist-tag add @bascik/ai@1.2.3 latest --registry https://registry.npmjs.org",
     ]);
     expect(
       calls.some(

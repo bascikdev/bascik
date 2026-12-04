@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bascik Chat: host actions</title>
+    <meta
+      name="description"
+      content="A fixture for the browser specs: a component that sends a host action, and the page that hears it."
+    />
+    <meta name="robots" content="noindex" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <!-- For e2e/page-modules.spec.ts: components/page/actions.ts turns the
+         button's click into a bascik:action event, which this page logs. -->
+    <main>
+      <book-actions
+        data-bascik-prop-title="Dune"
+        data-bascik-prop-book="dune"
+      />
+      <output data-testid="action-log"></output>
+    </main>
+    <script type="text/typescript">
+      import { listenForActions } from "../../../../components/page/actions.ts";
+
+      listenForActions();
+      listenForActions();
+      const log = document.querySelector<HTMLOutputElement>(
+        '[data-testid="action-log"]',
+      )!;
+      document.addEventListener("bascik:action", (event) => {
+        const { detail } = event as CustomEvent;
+        log.textContent += JSON.stringify(detail) + "\n";
+      });
+    </script>
+  </body>
+</html>
