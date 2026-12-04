@@ -10,6 +10,7 @@ import {
   ExitNotification,
   InitializedNotification,
   InitializeRequest,
+  type InitializeResult,
   PublishDiagnosticsNotification,
   ReferencesRequest,
   ShutdownRequest,
@@ -61,6 +62,8 @@ describe("the bundled language server", () => {
     return arrived;
   };
 
+  let initializeResult: InitializeResult | undefined;
+
   beforeAll(async () => {
     work = await mkdtemp(join(tmpdir(), "bascik-ext-server-"));
     project = join(work, "site");
@@ -86,7 +89,7 @@ describe("the bundled language server", () => {
       },
     );
     connection.listen();
-    await connection.sendRequest(InitializeRequest.type, {
+    initializeResult = await connection.sendRequest(InitializeRequest.type, {
       processId: process.pid,
       rootUri: pathToFileURL(project).toString(),
       workspaceFolders: [
@@ -109,6 +112,20 @@ describe("the bundled language server", () => {
 
   it("is the file the extension starts", () => {
     expect(SERVER_MODULE).toBe("dist/server.js");
+  });
+
+  // The extension bundles vscode-languageclient with minimatch 11 (the root `resolutions` raise it from
+  // the ^10 the client asks for, to clear minimatch advisories), and minimatch 11 has no `makeRe()`. The
+  // client calls `makeRe()` only for a document filter with a glob `pattern` and for server-registered
+  // `workspace.fileOperations`, so both must stay out; adding either throws in the client at runtime.
+  it("uses no glob patterns or file operations, which the bundled minimatch 11 cannot compile", () => {
+    expect(DOCUMENT_SELECTOR.every((filter) => !("pattern" in filter))).toBe(
+      true,
+    );
+    expect(initializeResult?.capabilities.workspace).toBeDefined();
+    expect(initializeResult?.capabilities.workspace).not.toHaveProperty(
+      "fileOperations",
+    );
   });
 
   it("selects HTML, CSS, JavaScript, and TypeScript files on disk only", () => {
