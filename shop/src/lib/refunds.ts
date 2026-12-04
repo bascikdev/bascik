@@ -1,6 +1,15 @@
 import type { Order, Quote } from "./checkout.ts";
 import { type Env, now } from "./platform.ts";
 import { stripe, printful, ProviderError } from "./providers.ts";
+import {
+  alertStatements,
+  errorReason,
+  refundCheckPrefix,
+  resolveAlerts,
+  safetyNetSeconds,
+  transientAttemptsBeforeAlert,
+  transientError,
+} from "./alerts.ts";
 
 export const refundEvents = [
   "charge.refunded",
@@ -48,18 +57,28 @@ interface Session {
   } | null;
 }
 
-async function alert(env: Env, id: string, reason: string) {
+/** A refund check failure that will not go away by trying again: the payment,
+ * order and fulfillment records disagree. */
+class ReconciliationInvariantError extends Error {}
+
+/** The reason the code before stored alert reasons wrote for a failed
+ * refund check. A later successful check still clears it. */
+const legacyReviewReason =
+  "Cancellation/refund reconciliation requires operator review.";
+
+async function alert(env: Env, id: string, message: string, key?: string) {
+  const reason = `${refundCheckPrefix}${message}`;
   await env.DB.batch([
     env.DB.prepare("UPDATE orders SET last_error=? WHERE id=?").bind(
       reason,
       id,
     ),
-    env.DB.prepare(
-      "INSERT OR IGNORE INTO notifications(id,order_id,kind,created_at) VALUES (?,?,?,?)",
-    ).bind(`${id}:alert`, id, "alert", now()),
-    env.DB.prepare(
-      "UPDATE notifications SET status='pending',attempts=0,retry_at=0 WHERE id=? AND status='resolved'",
-    ).bind(`${id}:alert`),
+    ...(await alertStatements(
+      env,
+      id,
+      reason,
+      key && `${refundCheckPrefix}${key}`,
+    )),
   ]);
   console.error("Shop cancellation/refund needs operator action", {
     orderId: id,
@@ -85,15 +104,22 @@ export async function refundPayment(
   order: Order,
 ) {
   if (!order.stripe_session)
-    throw new Error("Refund order has no Stripe session");
+    throw new ReconciliationInvariantError(
+      "Refund order has no Stripe session",
+    );
   const session = await stripe<Session>(
     env,
     `/checkout/sessions/${encodeURIComponent(order.stripe_session)}?expand[]=payment_intent.latest_charge`,
   );
   const intent = session.payment_intent;
   const charge = intent?.latest_charge;
-  const quote: Quote = JSON.parse(order.snapshot);
-  const shipping = quote.rates.find((rate) => rate.id === order.shipping_id);
+  let quote: Quote;
+  try {
+    quote = JSON.parse(order.snapshot);
+  } catch {
+    throw new ReconciliationInvariantError("Unreadable order snapshot");
+  }
+  const shipping = quote.rates?.find((rate) => rate.id === order.shipping_id);
   if (
     session.id !== order.stripe_session ||
     session.livemode !== true ||
@@ -125,7 +151,9 @@ export async function refundPayment(
     charge.amount_refunded < order.refund_amount ||
     charge.amount_refunded > charge.amount
   )
-    throw new Error("Refund payment/order identity or amount mismatch");
+    throw new ReconciliationInvariantError(
+      "Refund payment/order identity or amount mismatch",
+    );
   const refunds: Refund[] = [];
   let cursor = "";
   for (let page = 0; page < 100; page++) {
@@ -149,11 +177,13 @@ export async function refundPayment(
           ].includes(refund.status),
       )
     )
-      throw new Error("Invalid refund pagination or charge reference");
+      throw new ReconciliationInvariantError(
+        "Invalid refund pagination or charge reference",
+      );
     refunds.push(...result.data);
     if (!result.has_more) break;
     if (!result.data.length || page === 99)
-      throw new Error("Incomplete refund pagination");
+      throw new ReconciliationInvariantError("Incomplete refund pagination");
     cursor = result.data[result.data.length - 1].id;
   }
   const full =
@@ -195,18 +225,33 @@ export async function canceledPrintfulOrder(
       !Number.isSafeInteger(remote.id) ||
       (order.printful_id !== null && remote.id !== order.printful_id))
   )
-    throw new Error("Refund fulfillment reference mismatch");
+    throw new ReconciliationInvariantError(
+      "Refund fulfillment reference mismatch",
+    );
   return remote;
 }
 
 export async function reconcileOrderRefund(env: Env, orderId: string) {
   if (env.SHOP_MODE !== "live") return;
+  // The claim moves a reconciliation_at of 0 to 1, so a 0 written while this
+  // check runs means a refund webhook arrived meanwhile and the order needs
+  // checking again at the next sweep.
   const order = await env.DB.prepare(
-    "UPDATE orders SET reconciliation_lease=?,reconciliation_attempts=reconciliation_attempts+1 WHERE id=? AND stripe_session IS NOT NULL AND reconciliation_lease<? RETURNING *",
+    "UPDATE orders SET reconciliation_lease=?,reconciliation_attempts=reconciliation_attempts+1,reconciliation_at=CASE WHEN reconciliation_at=0 THEN 1 ELSE reconciliation_at END WHERE id=? AND stripe_session IS NOT NULL AND reconciliation_lease<? RETURNING *",
   )
     .bind(now() + 120, orderId, now())
     .first<Order>();
-  if (!order?.stripe_session) return;
+  if (!order) {
+    // Another check holds this order and may have read Stripe before the
+    // change that triggered this one: have the next sweep look again.
+    await env.DB.prepare(
+      "UPDATE orders SET reconciliation_at=0 WHERE id=? AND stripe_session IS NOT NULL AND reconciliation_lease>=?",
+    )
+      .bind(orderId, now())
+      .run();
+    return;
+  }
+  if (!order.stripe_session) return;
   try {
     const { intent, charge, state, full } = await refundPayment(env, order);
     const saved = await env.DB.prepare(
@@ -250,13 +295,20 @@ export async function reconcileOrderRefund(env: Env, orderId: string) {
               now() >= (cancellationAt ?? now()) + cancellationGraceSeconds
             ? "Printful canceled; a full Stripe refund is still outstanding."
             : null;
+    // Any earlier refund-check problem that this check no longer finds.
+    const legacyReason = order.last_error === legacyReviewReason;
     const clearAlert =
       resolved ||
       (!attention &&
-        order.last_error ===
-          "Cancellation/refund reconciliation requires operator review.");
+        (!!order.last_error?.startsWith(refundCheckPrefix) || legacyReason));
+    // A refund or cancellation still in progress is checked again soon; a
+    // settled order only by the daily safety net, since Stripe and Printful
+    // webhooks report later changes as they happen.
+    const inProgress =
+      !resolved &&
+      (canceled || full || state === "pending" || order.status === "cancelled");
     const finalized = await env.DB.prepare(
-      "UPDATE orders SET stripe_payment_intent=?,refund_amount=?,refund_state=?,refund_checked_at=?,printful_status=COALESCE(?,printful_status),cancellation_at=?,status=CASE WHEN ? THEN 'cancelled' WHEN ? THEN 'failed' ELSE status END,last_error=CASE WHEN ? THEN NULL ELSE last_error END,reconciliation_lease=0,reconciliation_attempts=0,reconciliation_at=?,lease_until=CASE WHEN ? THEN 0 ELSE lease_until END,updated_at=? WHERE id=? AND reconciliation_lease=? RETURNING id",
+      "UPDATE orders SET stripe_payment_intent=?,refund_amount=?,refund_state=?,refund_checked_at=?,printful_status=COALESCE(?,printful_status),cancellation_at=?,status=CASE WHEN ? THEN 'cancelled' WHEN ? THEN 'failed' ELSE status END,last_error=CASE WHEN ? THEN NULL ELSE last_error END,reconciliation_lease=0,reconciliation_attempts=0,reconciliation_at=CASE WHEN reconciliation_at=0 THEN 0 WHEN ? THEN ? ELSE ? END,lease_until=CASE WHEN ? THEN 0 ELSE lease_until END,updated_at=? WHERE id=? AND reconciliation_lease=? RETURNING id",
     )
       .bind(
         intent.id,
@@ -268,7 +320,9 @@ export async function reconcileOrderRefund(env: Env, orderId: string) {
         Number(canceled),
         Number(full && !canceled),
         Number(clearAlert),
-        resolved ? now() + 86400 : now() + cancellationGraceSeconds,
+        Number(inProgress),
+        now() + cancellationGraceSeconds,
+        now() + safetyNetSeconds,
         Number(full || canceled),
         now(),
         order.id,
@@ -276,12 +330,10 @@ export async function reconcileOrderRefund(env: Env, orderId: string) {
       )
       .first();
     if (!finalized) return;
-    if (clearAlert)
-      await env.DB.prepare(
-        "UPDATE notifications SET status='resolved',lease_until=0 WHERE order_id=? AND kind='alert'",
-      )
-        .bind(order.id)
-        .run();
+    // Resolved by the rows themselves, not by last_error, which a fulfillment
+    // failure may have overwritten since.
+    if (resolved || !attention)
+      await resolveAlerts(env, order.id, refundCheckPrefix, legacyReason).run();
     if (resolved) {
       await env.DB.batch([
         env.DB.prepare(
@@ -298,10 +350,12 @@ export async function reconcileOrderRefund(env: Env, orderId: string) {
     const reason =
       error instanceof ProviderError
         ? `${error.provider} HTTP ${error.status}`
-        : error instanceof Error
-          ? error.message
-          : "Unknown reconciliation failure";
-    console.error("Shop refund reconciliation failed", { orderId, reason });
+        : errorReason(error);
+    console.error("Shop refund reconciliation failed", {
+      orderId,
+      reason,
+      attempt: order.reconciliation_attempts,
+    });
     await env.DB.prepare(
       "UPDATE orders SET reconciliation_lease=0,reconciliation_at=? WHERE id=? AND reconciliation_lease=?",
     )
@@ -318,15 +372,22 @@ export async function reconcileOrderRefund(env: Env, orderId: string) {
         order.reconciliation_lease,
       )
       .run();
-    if (
-      order.reconciliation_attempts >= 8 ||
-      !(error instanceof ProviderError) ||
-      (error.status >= 400 && error.status < 500 && error.status !== 429)
-    )
+    // A timeout, network failure, provider 5xx or 429, or database hiccup is
+    // retried with backoff and alerts only when it keeps failing, as one
+    // problem however the error text varies. Mismatched records and other
+    // provider 4xx responses will not fix themselves, so they alert at once.
+    if (!transientError(error))
       await alert(
         env,
         order.id,
-        "Cancellation/refund reconciliation requires operator review.",
+        `could not verify the payment and refunds (${reason}); operator review required.`,
+      );
+    else if (order.reconciliation_attempts >= transientAttemptsBeforeAlert)
+      await alert(
+        env,
+        order.id,
+        `could not verify the payment and refunds after ${order.reconciliation_attempts} tries in a row (latest: ${reason}); operator review required.`,
+        "repeated transient failures",
       );
   }
 }
