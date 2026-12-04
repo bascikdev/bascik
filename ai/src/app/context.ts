@@ -7,7 +7,7 @@ import type { Catalog } from "../catalog.ts";
 import type { FileStore, ResolvedFileLimits } from "../files.ts";
 import type { SharedKeys } from "../keys.ts";
 import type { MemoryStore } from "../memory.ts";
-import type { ChatMessage, FilePart, Tool } from "../model.ts";
+import type { AnyTool, ChatMessage, FilePart } from "../model.ts";
 import type { TurnRenderOptions } from "../render-turn.ts";
 import type { Lease, Shared } from "../shared.ts";
 import type { Conversation, ConversationStore } from "../store.ts";
@@ -21,7 +21,7 @@ import type { Chat, HostContext, LiveTurn } from "./types.ts";
 export interface ChatBase {
   options: ChatOptions;
   id: string;
-  tools: Tool[];
+  tools: AnyTool[];
   memory: MemoryStore | undefined;
   memoryApproval: boolean;
   page: string;
@@ -38,7 +38,7 @@ export interface ChatBase {
 
 /** The catalog, and what a model is given: its tools and its prompt. */
 export interface ChatPrompts {
-  toolsFor(session: Session, conversationId?: string): Tool[];
+  toolsFor(session: Session, conversationId?: string): AnyTool[];
   catalog(): Promise<Catalog>;
   promptFor(voice: boolean, session?: Session): Promise<string>;
 }

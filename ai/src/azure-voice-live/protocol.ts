@@ -3,7 +3,7 @@
  * sends Azure itself, and the filter that rebuilds what a browser may say to
  * the provider, field by field.
  */
-import type { Tool } from "../model.ts";
+import type { AnyTool } from "../model.ts";
 import type { VoiceSessionConfig } from "../voice.ts";
 import { pauseMsOf } from "../voice/pause.ts";
 import { MAX_VOICE_TOOL_OUTPUT } from "../voice/tool-calls.ts";
@@ -11,7 +11,7 @@ import { MAX_VOICE_TOOL_OUTPUT } from "../voice/tool-calls.ts";
 const isAzureVoice = (name: string): boolean =>
   /^[a-z]{2,3}-[A-Z]{2}-/.test(name);
 
-function declaration(tool: Tool): Record<string, unknown> {
+function declaration(tool: AnyTool): Record<string, unknown> {
   return {
     type: "function",
     name: tool.name,

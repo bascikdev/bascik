@@ -9,6 +9,8 @@ Slots: none.
 
 Around it: it finds the `thread` (where it adds the reader's turn and the spoken reply, and whose forms it answers during a call), the `composer` and its `input` (a message typed during a call is said to the model) from the nearest `data-chat` element, by `data-chat-part`; on a page with no `data-chat` element, across the whole page by `data-chat-part` and then by their test hooks. The view page marks what it shows with `data-chat-part="view"`. In a composer its line carries `data-chat-line="above"` and its root has no box, which is how `chat-composer` lays a slotted part out. It reads the theme tokens `--border`, `--muted`, `--accent`, `--on-accent`, `--bg`, `--text` and `--radius`; the word being said is the highlight `voice-call-word`, which a page can restyle.
 
+Other audio on the page (`setExternalAudio` in `chat-root/external-audio.ts`, or the `bascik:external-audio` events) waits while it speaks, and a reader who speaks over it pauses it.
+
 State and events: while a call is on, `data-genui-call="on"` is set on the `data-chat` element and on `<html>`; `chat:call-start` and `chat:call-end` bubble from the `data-chat` element.
 -->
 <style>
@@ -418,7 +420,10 @@ State and events: while a call is on, `data-genui-call="on"` is set on the `data
       MUTE_TAIL,
       pcmChunker,
       silentChunk,
+      SPEECH_ON,
+      SPEECH_ON_OVER_AUDIO,
     } from "./voice-call/audio.ts";
+    import { ExternalHold } from "./chat-root/external-audio.ts";
     import { azureVoiceLive } from "./voice-call/azure-voice-live.ts";
     import {
       captionAt,
@@ -683,6 +688,8 @@ State and events: while a call is on, `data-genui-call="on"` is set on the `data
       }
       if (!samples.length) return;
       wake(call);
+      // The page's own audio waits while the model speaks.
+      external.hold("voice");
       const buffer = call.playback.createBuffer(1, samples.length, 24_000);
       buffer.getChannelData(0).set(samples);
       const source = call.playback.createBufferSource();
@@ -781,6 +788,9 @@ State and events: while a call is on, `data-genui-call="on"` is set on the `data
     /** Draw the word being spoken, a frame at a time, for as long as the call is on. */
     function captions(): void {
       if (!call) return;
+      // The page's audio goes on once the model is quiet and the reader is not speaking.
+      external.check();
+      if (!isPlaying(call) && !call.speaking) external.release("voice");
       const frame = captionAt(timeline.voiced, call.playback.currentTime);
       markWord(frame);
       if (!frame) {
@@ -806,11 +816,47 @@ State and events: while a call is on, `data-genui-call="on"` is set on the `data
 
     /* ---- Sound in: the microphone, as the provider wants it ---- */
 
+    /* ---- Other audio on the page (setExternalAudio, or its events) ---- */
+
+    const external = new ExternalHold();
+    /** How long the reader must be quiet before audio they may have spoken over goes on, in ms. */
+    const RESUME_AFTER = 1200;
+    /** When the reader went quiet while the page's audio was paused for them, or 0. */
+    let quietSince = 0;
+
+    /**
+     * Barge-in on the page's audio: a reader who speaks over it pauses it at
+     * once. If words of theirs come, it stays paused (`heard`); if they go
+     * quiet and none came, it goes on, or waits for the model's voice when
+     * that is playing by then.
+     */
+    function overAudio(current: Call, over: boolean, now: number): void {
+      if (current.muted) return;
+      if (current.speaking) {
+        quietSince = 0;
+        if (over && !isPlaying(current)) external.hold("reader");
+        return;
+      }
+      if (external.why !== "reader") return;
+      quietSince ||= now;
+      if (now - quietSince > RESUME_AFTER) {
+        quietSince = 0;
+        // The model may be answering by now: the audio then waits for its
+        // voice, and goes on when that is done (captions).
+        if (isPlaying(current)) external.change("reader", "voice");
+        else external.release("reader");
+      }
+    }
+
     /** One block of microphone sound: its level, and whether the reader speaks. */
     function measure(current: Call, rms: number): void {
-      measureSpeech(current, rms, performance.now());
+      const now = performance.now();
+      // Other audio on the page counts as playback: the reader must be louder than it.
+      const over = external.playing();
+      measureSpeech(current, rms, now, over ? SPEECH_ON_OVER_AUDIO : SPEECH_ON);
+      if (current === call) overAudio(current, over, now);
       if (!current.wire.byMeter || current !== call) return;
-      const hearing = current.speaking && !isPlaying(current);
+      const hearing = current.speaking && !isPlaying(current) && !external.playing();
       if (hearing === current.hearing) return;
       // Speaking again is not waiting for an answer; stopping is, if words were heard.
       const waits = !hearing && reader.trim() !== "" && !said.trim();
@@ -1076,6 +1122,8 @@ State and events: while a call is on, `data-genui-call="on"` is set on the `data
     }
 
     function heard(text: string, piece = "", whole = false): void {
+      // Words of the reader's: the page's audio they spoke over stays paused.
+      if (text.trim()) external.hold("good");
       hear(heardPieces, text, piece, whole);
       reader = readerText(heardPieces);
       // An utterance whose words have not come yet shows nothing.
@@ -1130,7 +1178,12 @@ State and events: while a call is on, `data-genui-call="on"` is set on the `data
         }
       },
       mark: (patch) => mark(patch, current),
-      quiet,
+      quiet: () => {
+        // The provider heard the reader cut in: audio of the page's they
+        // spoke over stays paused.
+        external.hold("good");
+        quiet();
+      },
       heard: (text, piece, whole) => {
         if (!piece || !closedPieces.has(piece)) heard(text, piece, whole);
       },
@@ -1173,6 +1226,9 @@ State and events: while a call is on, `data-genui-call="on"` is set on the `data
       call = null;
       endTurn();
       closeCall(ending);
+      // The call's own voice is gone: audio paused only for it goes on.
+      external.releaseAll();
+      quietSince = 0;
       clearInterval(idleCheck);
       clearWord();
       spokenIn = null;

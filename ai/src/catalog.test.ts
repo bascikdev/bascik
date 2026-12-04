@@ -97,7 +97,9 @@ describe("catalogPrompt", () => {
     const catalog = await readCatalog(
       join(import.meta.dirname, "..", "components", "catalog"),
     );
-    const forms = [...catalog.values()].filter((entry) => entry.appProps);
+    const forms = [...catalog.values()].filter(
+      (entry) => entry.appProps && entry.name !== "frame-view",
+    );
     expect(forms.map((entry) => entry.name).sort()).toEqual([
       "ask-button",
       "choice-form",
@@ -106,6 +108,12 @@ describe("catalogPrompt", () => {
       "swipe-deck",
     ]);
     for (const entry of forms) expect(entry.appProps).toEqual(["send-to"]);
+    // The one other component with app props: a frame the app resolves.
+    expect(catalog.get("frame-view")).toMatchObject({
+      props: ["name", "title"],
+      appProps: ["src", "allow", "sandbox", "height", "eager"],
+      slot: false,
+    });
   });
 
   it("lists each component as a line a model can copy", () => {
@@ -163,5 +171,56 @@ describe("catalogPrompt", () => {
     const plain = catalogPrompt(new Map());
     expect(plain).not.toContain("a component that has an href");
     expect(plain).toContain("do not write a URL unless the reader asks");
+  });
+});
+
+describe("@app-props", () => {
+  it("makes the props a file lists the app's, kept out of the prompt", () => {
+    const entry = describeComponent(
+      "embed-card.html",
+      `<!-- @bascik
+An embedded page, by name.
+-->
+<!-- @app-props src  allow Bad_Name -->
+<figure data-bascik-attr-data-name="name"><a data-bascik-attr-href="src" data-bascik-prop-title></a></figure>`,
+    )!;
+    expect(entry.description).toBe("An embedded page, by name.");
+    expect(entry.props).toEqual(["name", "title"]);
+    expect(entry.appProps).toEqual(["src", "allow"]);
+    expect(signature(entry)).toBe(`<embed-card name="…" title="…" />`);
+    expect(catalogPrompt(new Map([[entry.name, entry]]))).not.toMatch(
+      /\bsrc\b|\ballow\b/,
+    );
+  });
+});
+
+describe("catalogPrompt with frames", () => {
+  const frameView = describeComponent(
+    "frame-view.html",
+    `<!-- @bascik
+A page the app offers.
+-->
+<!-- @app-props src -->
+<figure data-bascik-attr-data-name="name" data-bascik-attr-data-src="src"><figcaption data-bascik-prop-title></figcaption></figure>`,
+  )!;
+  const catalog = new Map([[frameView.name, frameView]]);
+
+  it("leaves frame-view out when no frame is registered", () => {
+    expect(catalogPrompt(catalog)).not.toContain("frame-view");
+    expect(catalogPrompt(catalog, { frames: {} })).not.toContain("frame-view");
+  });
+
+  it("lists each frame's name and what it shows, never its address", () => {
+    const prompt = catalogPrompt(catalog, {
+      frames: {
+        atlas: { description: "The system map,\n one block at a time." },
+        shelf: {},
+      },
+    });
+    expect(prompt).toContain(`<frame-view name="…" title="…" />`);
+    expect(prompt).toContain(
+      "  The frames you may name:\n  - atlas: The system map, one block at a time.\n  - shelf\n",
+    );
+    expect(prompt).not.toContain("src");
   });
 });

@@ -6,12 +6,19 @@
 import type { Catalog } from "../catalog.ts";
 import {
   checkToolCall,
+  componentPart,
+  readToolResult,
   toolResult,
+  type ComponentPart,
   type MessagePart,
-  type Tool,
+  type AnyTool,
   type ToolPart,
 } from "../model.ts";
-import { renderToolPart, type TurnRenderOptions } from "../render-turn.ts";
+import {
+  renderComponentPart,
+  renderToolPart,
+  type TurnRenderOptions,
+} from "../render-turn.ts";
 import { renderText } from "../render.ts";
 import { FILL_TOOL, SHOW_TOOL, voiceTools } from "./tools.ts";
 import { roomFor, voiceCallId } from "./turn.ts";
@@ -78,7 +85,7 @@ const TOO_MUCH: VoiceToolResult = {
 export function startVoiceTool(
   turn: VoiceTurn,
   request: VoiceToolRequest,
-  tools: readonly Tool[],
+  tools: readonly AnyTool[],
   catalog: Catalog,
   options: TurnRenderOptions = {},
 ): VoiceToolStart {
@@ -213,7 +220,7 @@ function voiceToolResult(
  */
 export async function finishVoiceTool(
   part: ToolPart,
-  tools: readonly Tool[],
+  tools: readonly AnyTool[],
   catalog: Catalog,
   options: TurnRenderOptions = {},
   limits: { timeoutMs?: number } = {},
@@ -223,6 +230,7 @@ export async function finishVoiceTool(
   const tool = offered.find((candidate) => candidate.name === part.name);
   const stop = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let component: ComponentPart | null = null;
   try {
     if (!tool?.run) throw new Error(`There is no tool named ${part.name}.`);
     const late = new Promise<never>((_resolve, reject) => {
@@ -232,18 +240,29 @@ export async function finishVoiceTool(
         reject(new Error("The tool took too long to answer."));
       }, timeoutMs);
     });
-    part.output = await Promise.race([
-      Promise.resolve(tool.run(part.input, { signal: stop.signal })),
-      late,
-    ]);
+    const result = readToolResult(
+      await Promise.race([
+        Promise.resolve(tool.run(part.input, { signal: stop.signal })),
+        late,
+      ]),
+    );
+    part.output = result.output;
     part.state = "done";
+    component = result.view ? componentPart(result.view, part.id) : null;
   } catch (error) {
     part.error = error instanceof Error ? error.message : "The tool failed.";
     part.state = "failed";
   } finally {
     clearTimeout(timer);
   }
-  return voiceToolResult(part, catalog, { ...options, tools: offered });
+  const result = voiceToolResult(part, catalog, { ...options, tools: offered });
+  if (!component) return result;
+  // What the tool showed is drawn after its part, as in a typed reply.
+  return {
+    ...result,
+    html: result.html + renderComponentPart(component, catalog, options),
+    component,
+  };
 }
 
 /**
@@ -257,7 +276,7 @@ export async function finishVoiceTool(
 export async function runVoiceTool(
   turn: VoiceTurn,
   request: VoiceToolRequest,
-  tools: readonly Tool[],
+  tools: readonly AnyTool[],
   catalog: Catalog,
   options: TurnRenderOptions = {},
   limits: { timeoutMs?: number } = {},
@@ -265,5 +284,15 @@ export async function runVoiceTool(
   const started = startVoiceTool(turn, request, tools, catalog, options);
   if (!started.run) return started.result!;
   // The part is the turn's own, so finishing it records it.
-  return finishVoiceTool(started.run, tools, catalog, options, limits);
+  const result = await finishVoiceTool(
+    started.run,
+    tools,
+    catalog,
+    options,
+    limits,
+  );
+  if (result.component && roomFor(turn, result.component)) {
+    turn.parts.push(result.component);
+  }
+  return result;
 }

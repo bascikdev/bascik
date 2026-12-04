@@ -162,6 +162,18 @@ const SAMPLES: Record<string, string[]> = {
       tag("text-field", { label: "Last book you finished", name: "book" }),
     ),
   ],
+  // Props a model never writes: the address, sandbox and height are what
+  // the renderer sets from `render.frames` for the name the model wrote.
+  "frame-view": [
+    tag("frame-view", {
+      name: "shelf",
+      title: "The reading shelf",
+      src: "/frame-sample",
+      sandbox: "allow-scripts",
+      allow: "",
+      height: 200,
+    }),
+  ],
   "map-pin": [
     tag(
       "map-view",

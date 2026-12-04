@@ -2,18 +2,24 @@ export { analyzeReply, type ReplyReport } from "./analyze.ts";
 export {
   catalogPrompt,
   describeComponent,
+  filterCatalog,
   readCatalog,
   signature,
   type Catalog,
   type CatalogEntry,
+  type CatalogFilter,
 } from "./catalog.ts";
 export {
   createRenderer,
+  DEFAULT_FRAME_SANDBOX,
   inline,
+  renderComponent,
   renderStream,
   renderText,
   SAFE_ELEMENTS,
   type FenceRenderer,
+  type FrameOptions,
+  type PropResolver,
   type Renderer,
   type RendererOptions,
 } from "./render.ts";
@@ -27,6 +33,8 @@ export {
   type Piece,
 } from "./attachments.ts";
 export {
+  componentPart,
+  componentsOf,
   filesOf,
   invalidToolInput,
   partsOf,
@@ -34,7 +42,10 @@ export {
   roundsOf,
   scriptedModel,
   toolResult,
+  type AnyTool,
   type ChatMessage,
+  type ComponentPart,
+  type ComponentView,
   type FilePart,
   type MessagePart,
   type Model,
@@ -47,9 +58,11 @@ export {
   type ToolInputProperty,
   type ToolInputSchema,
   type ToolPart,
+  type ToolResult,
   type ToolState,
 } from "./model.ts";
 export {
+  renderComponentPart,
   renderMessage,
   renderToolPart,
   renderTurn,

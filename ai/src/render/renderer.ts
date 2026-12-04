@@ -5,14 +5,18 @@
  */
 import { esc } from "@bascik/bascik/html";
 import type { Catalog, CatalogEntry } from "../catalog.ts";
+import { filterCatalog } from "../catalog-filter.ts";
 import { inline, SAFE_ELEMENTS } from "./markup.ts";
-import { parseOpenTag, WAIT, type AppPropValues } from "./tag.ts";
-import type {
-  ComponentBudget,
-  FenceRenderer,
-  OpenTag,
-  Renderer,
-  RendererOptions,
+import { openTagHtml, parseOpenTag, WAIT, type TagResolver } from "./tag.ts";
+import {
+  DEFAULT_FRAME_SANDBOX,
+  type ComponentBudget,
+  type FenceRenderer,
+  type FrameOptions,
+  type OpenTag,
+  type PropResolver,
+  type Renderer,
+  type RendererOptions,
 } from "./types.ts";
 
 /** A catalog element whose closing tag has not arrived yet. */
@@ -25,6 +29,8 @@ interface Frame {
   text: string;
   /** False when the component budget ran out at its opening tag. */
   kept: boolean;
+  /** The app's resolver dropped it: it and what it holds are left out silently. */
+  dropped?: boolean;
 }
 
 const MAX_DEPTH = 6;
@@ -33,11 +39,99 @@ const MAX_TAG = 8_192;
 /** Past this much buffered content, open elements are closed where they stand. */
 const MAX_PENDING = 262_144;
 
+const openFrame = (tag: OpenTag, kept: boolean): Frame => ({
+  entry: tag.entry,
+  open: tag.html,
+  children: "",
+  text: "",
+  kept,
+  ...(tag.dropped ? { dropped: true } : {}),
+});
+
+/**
+ * The app's values for one tag: `sendTo` on every form that has a `send-to`
+ * app prop, then what the component's own resolver returns. A resolver that
+ * returns null, or throws, drops the tag.
+ */
+/** The resolver `RendererOptions.frames` makes for `frame-view`. */
+export function frameResolver(
+  frames: Readonly<Record<string, FrameOptions>>,
+): PropResolver {
+  return (props) => {
+    const name = props.name ?? "";
+    const frame = Object.hasOwn(frames, name) ? frames[name] : undefined;
+    if (!frame) return null;
+    const src = typeof frame.src === "function" ? frame.src(props) : frame.src;
+    if (typeof src !== "string" || !src) return null;
+    return {
+      src,
+      allow: frame.allow ?? "",
+      sandbox: frame.sandbox ?? DEFAULT_FRAME_SANDBOX,
+      height: String(frame.height ?? 360),
+      ...(frame.eager ? { eager: "eager" } : {}),
+    };
+  };
+}
+
+/** Both resolvers must keep a tag; the second's values win. */
+function both(first: PropResolver, second: PropResolver): PropResolver {
+  return (props) => {
+    const one = first(props);
+    if (one === null) return null;
+    const two = second(props);
+    if (two === null) return null;
+    return { ...one, ...two };
+  };
+}
+
+export function tagResolver(options: RendererOptions): TagResolver {
+  const { sendTo, frames } = options;
+  const actions = new Set(options.actions ?? []);
+  const resolve: Record<string, PropResolver> = Object.assign(
+    Object.create(null),
+    options.resolve,
+  );
+  // frame-view shows only a page the app registered: with no registrations,
+  // every name renders nothing, as the prompt leaves it out.
+  {
+    const own = resolve["frame-view"];
+    const fromFrames = frameResolver(frames ?? {});
+    resolve["frame-view"] = own ? both(fromFrames, own) : fromFrames;
+  }
+  return (entry, props) => {
+    // A host action the page does not handle: the component goes.
+    if (entry.actions?.some((action) => !actions.has(action))) return null;
+    for (const prop of entry.actionProps ?? []) {
+      const named = props[prop];
+      if (named !== undefined && !actions.has(named)) return null;
+    }
+    const base: Record<string, string> =
+      sendTo && entry.appProps?.includes("send-to")
+        ? { "send-to": sendTo }
+        : {};
+    const own = resolve[entry.name];
+    if (!own) return base;
+    let values: Readonly<Record<string, string>> | null | undefined;
+    try {
+      values = own(props);
+    } catch {
+      return null;
+    }
+    if (values === null) return null;
+    const merged = { ...base };
+    for (const [prop, value] of Object.entries(values ?? {})) {
+      if (typeof value === "string") merged[prop] = value;
+    }
+    return merged;
+  };
+}
+
 export function createRenderer(
-  components: Catalog,
+  everyComponent: Catalog,
   options: RendererOptions = {},
   budget: ComponentBudget = { used: 0 },
 ): Renderer {
+  const components = filterCatalog(everyComponent, options);
   // Passed-through elements are looked up like components with no props.
   const catalog = new Map(components);
   for (const name of options.elements ?? []) {
@@ -50,9 +144,7 @@ export function createRenderer(
   }
   const fences = new Map(Object.entries(options.fences ?? {}));
   const maxComponents = options.maxComponents ?? 300;
-  const appValues: AppPropValues = options.sendTo
-    ? { "send-to": options.sendTo }
-    : {};
+  const resolveTag = tagResolver(options);
   /** Components left out since the last note that said so. */
   let omitted = 0;
   let buffer = "";
@@ -104,7 +196,7 @@ export function createRenderer(
     if (/^<[a-z0-9-]*$/.test(source)) {
       tag = !final && couldBeTag(source) ? WAIT : null;
     } else {
-      tag = parseOpenTag(catalog, source, appValues);
+      tag = parseOpenTag(catalog, source, resolveTag);
       if (tag === WAIT && !final && source.length < MAX_TAG) {
         awaitingTagEnd = true;
       }
@@ -200,8 +292,12 @@ export function createRenderer(
     const take = (name: string): boolean =>
       !components.has(name) || ++budget.used <= maxComponents;
     /** A finished element goes to its parent, or out when it has none. */
-    const deliver = (html: string, kept: boolean): void => {
+    const deliver = (html: string, kept: boolean, dropped = false): void => {
       const parent = stack.at(-1);
+      if (dropped) {
+        if (!parent) pending = 0;
+        return;
+      }
       if (!kept) omitted++;
       if (parent) {
         if (!kept) return;
@@ -237,7 +333,20 @@ export function createRenderer(
     const closeAll = (): void => {
       while (stack.length) {
         const frame = stack.pop()!;
-        deliver(closeFrame(frame), frame.kept);
+        deliver(closeFrame(frame), frame.kept, frame.dropped);
+      }
+    };
+    /** A tag that opens: delivered whole when complete, else held open. */
+    const opened = (tag: OpenTag): void => {
+      if (tag.dropped) {
+        if (complete(tag)) deliver("", false, true);
+        else stack.push(openFrame(tag, false));
+        return;
+      }
+      if (complete(tag)) {
+        deliver(`${tag.html}</${tag.entry.name}>`, take(tag.entry.name));
+      } else {
+        stack.push(openFrame(tag, take(tag.entry.name)));
       }
     };
 
@@ -296,7 +405,7 @@ export function createRenderer(
         if (closing) {
           for (let closed = 0; closed < closing.frames; closed++) {
             const inner = stack.pop()!;
-            deliver(closeFrame(inner), inner.kept);
+            deliver(closeFrame(inner), inner.kept, inner.dropped);
           }
           buffer = source.slice(closing.end);
           continue;
@@ -311,17 +420,7 @@ export function createRenderer(
         const before = frame.text.trim();
         if (before) frame.children += inline(before);
         frame.text = "";
-        if (complete(tag)) {
-          deliver(`${tag.html}</${tag.entry.name}>`, take(tag.entry.name));
-        } else {
-          stack.push({
-            entry: tag.entry,
-            open: tag.html,
-            children: "",
-            text: "",
-            kept: take(tag.entry.name),
-          });
-        }
+        opened(tag);
         buffer = source.slice(tag.end);
         continue;
       }
@@ -432,17 +531,8 @@ export function createRenderer(
       if (tag === null) {
         text("&lt;");
         buffer = source.slice(1);
-      } else if (complete(tag)) {
-        deliver(`${tag.html}</${tag.entry.name}>`, take(tag.entry.name));
-        buffer = source.slice(tag.end);
       } else {
-        stack.push({
-          entry: tag.entry,
-          open: tag.html,
-          children: "",
-          text: "",
-          kept: take(tag.entry.name),
-        });
+        opened(tag);
         buffer = source.slice(tag.end);
       }
     }
@@ -470,4 +560,41 @@ export function createRenderer(
       return drain(true);
     },
   };
+}
+
+/**
+ * One component from structured props, such as a `ComponentPart` the app
+ * wrote: the same rules as a tag in a model's text. The name must be in the
+ * catalog, only the props it declares are kept, every value is escaped, the
+ * app's resolver sets the app props or drops it, and it counts against the
+ * component budget. Returns "" for anything the rules leave out. A component
+ * with a slot is drawn empty.
+ */
+export function renderComponent(
+  components: Catalog,
+  name: string,
+  props: Readonly<Record<string, unknown>>,
+  options: RendererOptions = {},
+  budget: ComponentBudget = { used: 0 },
+): string {
+  const entry = filterCatalog(components, options).get(name);
+  if (!entry || entry.name !== name) return "";
+  const written = new Map<string, string>();
+  for (const prop of entry.props) {
+    const value = Object.hasOwn(props, prop) ? props[prop] : undefined;
+    if (
+      typeof value === "string" ||
+      typeof value === "number" ||
+      typeof value === "boolean"
+    ) {
+      written.set(prop, String(value));
+    }
+  }
+  const values = tagResolver(options)(
+    entry,
+    Object.fromEntries(written) as Record<string, string>,
+  );
+  if (values === null) return "";
+  if (++budget.used > (options.maxComponents ?? 300)) return "";
+  return `${openTagHtml(entry, written, values)}</${entry.name}>`;
 }

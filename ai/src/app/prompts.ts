@@ -6,7 +6,7 @@
 import { catalogPrompt, type Catalog } from "../catalog.ts";
 import { historyTool } from "../history.ts";
 import { memoryPrompt, memoryTools } from "../memory.ts";
-import type { Tool } from "../model.ts";
+import type { AnyTool } from "../model.ts";
 import { voicePrompt } from "../voice.ts";
 import type { ChatBase, ChatPrompts } from "./context.ts";
 import type { Session } from "./sessions.ts";
@@ -22,7 +22,7 @@ export function chatPrompts(base: ChatBase): ChatPrompts {
    * given tools, so a tool can know whose memories and conversations it may
    * look in.
    */
-  const toolsFor = (session: Session, conversationId?: string): Tool[] => {
+  const toolsFor = (session: Session, conversationId?: string): AnyTool[] => {
     const open = conversationId ?? session.conversationId;
     return [
       ...tools,
@@ -63,6 +63,10 @@ export function chatPrompts(base: ChatBase): ChatPrompts {
   const promptOptions = {
     elements: renderOptions.elements,
     fencePrompts: options.fencePrompts,
+    frames: renderOptions.frames,
+    actions: renderOptions.actions,
+    ...(renderOptions.only ? { only: renderOptions.only } : {}),
+    ...(renderOptions.except ? { except: renderOptions.except } : {}),
   };
   const basePrompt = async (voice: boolean): Promise<string> => {
     const catalogNow = await catalog();

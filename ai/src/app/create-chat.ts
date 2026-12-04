@@ -6,7 +6,7 @@
 import { SEARCH_TOOL } from "../history.ts";
 import { sharedKeys } from "../keys.ts";
 import { memoryTools } from "../memory.ts";
-import type { Tool } from "../model.ts";
+import type { AnyTool } from "../model.ts";
 import type { TurnRenderOptions } from "../render-turn.ts";
 import { inProcessShared } from "../shared.ts";
 import { limitConversations } from "../store.ts";
@@ -28,7 +28,10 @@ import { chatVoiceState } from "./voice-state.ts";
  * (a provider refuses the list, and only the first would run), one named like
  * a tool the chat adds itself, and one with neither `run` nor `client`.
  */
-function checkTools(tools: readonly Tool[], builtIn: readonly string[]): void {
+function checkTools(
+  tools: readonly AnyTool[],
+  builtIn: readonly string[],
+): void {
   const seen = new Set<string>();
   for (const tool of tools) {
     if (seen.has(tool.name)) {

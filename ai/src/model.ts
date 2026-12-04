@@ -65,7 +65,36 @@ export interface FilePart {
   size: number;
 }
 
-export type MessagePart = TextPart | ToolPart | FilePart;
+/**
+ * A component the app put in a reply: written by app code (a tool's `view`),
+ * never parsed from what a model wrote. It is drawn after the message's text
+ * through the same catalog rules as a tag in the text (`renderComponent`),
+ * so it is checked again each time it is drawn, from history too.
+ */
+export interface ComponentPart {
+  type: "component";
+  /** A catalog component's tag name, such as `frame-view`. */
+  name: string;
+  /** Its props, by name. Only the ones the component declares are drawn. */
+  props: Record<string, string>;
+  /** The id of the tool call that showed it, when a tool did. */
+  tool?: string;
+}
+
+/** What a tool shows beside its result: a catalog component, by name and props. */
+export interface ComponentView {
+  name: string;
+  props: Record<string, string>;
+}
+
+/**
+ * What a tool's `run` returns: the text the model reads, or that text and a
+ * component to show the reader (`view`), which the turn records as a
+ * `ComponentPart` after the call.
+ */
+export type ToolResult = string | { output: string; view?: ComponentView };
+
+export type MessagePart = TextPart | ToolPart | FilePart | ComponentPart;
 
 export interface ChatMessage {
   role: "user" | "assistant";
@@ -95,6 +124,72 @@ export const shownOf = (message: ChatMessage): string =>
 export const partsOf = (message: ChatMessage): MessagePart[] =>
   message.parts ??
   (message.content ? [{ type: "text", text: message.content }] : []);
+
+/** The components the app put in a message, in order. */
+export const componentsOf = (message: ChatMessage): ComponentPart[] =>
+  (message.parts ?? []).filter(
+    (part): part is ComponentPart => part.type === "component",
+  );
+
+/** The longest prop value a component part keeps. */
+const MAX_VIEW_VALUE = 4096;
+/** The most props a component part keeps. */
+const MAX_VIEW_PROPS = 32;
+const VIEW_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/;
+const VIEW_PROP = /^[a-z][a-z0-9-]*$/;
+
+/**
+ * A view as a component part, or null when it is not one: a tag name, and
+ * props of string, number or boolean values (kept as strings, each at most
+ * 4096 characters). Whether the catalog has it is checked when it is drawn.
+ */
+export function componentPart(
+  view: unknown,
+  tool?: string,
+): ComponentPart | null {
+  if (typeof view !== "object" || view === null) return null;
+  const { name, props } = view as { name?: unknown; props?: unknown };
+  if (typeof name !== "string" || !VIEW_NAME.test(name)) return null;
+  const kept: Record<string, string> = {};
+  if (typeof props === "object" && props !== null && !Array.isArray(props)) {
+    for (const [prop, value] of Object.entries(props)) {
+      if (Object.keys(kept).length >= MAX_VIEW_PROPS) break;
+      if (!VIEW_PROP.test(prop)) continue;
+      if (
+        typeof value !== "string" &&
+        typeof value !== "number" &&
+        typeof value !== "boolean"
+      ) {
+        continue;
+      }
+      kept[prop] = String(value).slice(0, MAX_VIEW_VALUE);
+    }
+  }
+  return { type: "component", name, props: kept, ...(tool ? { tool } : {}) };
+}
+
+/**
+ * What a tool's `run` returned, read: the text the model is told, and the
+ * view to show, if any. Anything but a string or `{ output: string }` is an
+ * error, reported to the model as a failed call.
+ */
+export function readToolResult(result: unknown): {
+  output: string;
+  view?: ComponentView;
+} {
+  if (typeof result === "string") return { output: result };
+  if (
+    typeof result === "object" &&
+    result !== null &&
+    typeof (result as { output?: unknown }).output === "string"
+  ) {
+    const { output, view } = result as { output: string; view?: unknown };
+    return view === undefined || view === null
+      ? { output }
+      : { output, view: view as ComponentView };
+  }
+  throw new Error("The tool returned something that is not a result.");
+}
 
 /** The files attached to a message, in order. */
 export const filesOf = (message: ChatMessage): FilePart[] =>
@@ -173,14 +268,14 @@ export type ToolInputSchema = {
  * text for the model to read, usually JSON. A thrown error is reported to the
  * model as a failed call, so it can try something else.
  */
-export interface Tool {
+export interface Tool<Output extends ToolResult = string> {
   name: string;
   description: string;
   inputSchema: ToolInputSchema;
   run?(
     input: Record<string, unknown>,
     options: { signal?: AbortSignal },
-  ): Promise<string> | string;
+  ): Promise<Output> | Output;
   /**
    * True for a tool the reader's side answers, such as their local time or
    * a choice only they can make. It has no `run`: the reply stops at the
@@ -200,10 +295,16 @@ export interface Tool {
   approval?: boolean | ((input: Record<string, unknown>) => boolean);
 }
 
+/**
+ * A tool whose `run` may also return a view (`ToolResult`). Every place that
+ * takes tools takes this, so a `Tool` and a `Tool<ToolResult>` both fit.
+ */
+export type AnyTool = Tool<ToolResult>;
+
 export interface ModelRequest {
   system: string;
   messages: ChatMessage[];
-  tools?: Tool[];
+  tools?: AnyTool[];
   signal?: AbortSignal;
   /**
    * The bytes of an attached file, or null when they are gone. Supplied by
@@ -260,7 +361,7 @@ export function invalidToolInput(
  * allow it first. `tool` is the offered tool of that name, if there is one.
  */
 export function checkToolCall(
-  tool: Tool | undefined,
+  tool: AnyTool | undefined,
   name: string,
   input: unknown,
 ): { error: string } | { approval: boolean } {

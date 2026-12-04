@@ -4,7 +4,7 @@
  * and how to answer a form for the reader.
  */
 import { catalogPrompt, type Catalog } from "../catalog.ts";
-import type { Tool } from "../model.ts";
+import type { AnyTool, Tool } from "../model.ts";
 
 /** The name of the tool a voice model calls to put something on screen. */
 export const SHOW_TOOL = "show";
@@ -21,7 +21,9 @@ export const FILL_TOOL = "fill_form";
  * A client tool is left out: it is answered by a form in a text reply, which
  * a voice session has no turn for.
  */
-export function voiceTools(tools: readonly Tool[]): Tool[] {
+export function voiceTools<T extends AnyTool = Tool>(
+  tools: readonly T[],
+): (T | Tool)[] {
   return [
     ...tools.filter(
       (tool) =>

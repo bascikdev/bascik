@@ -7,19 +7,31 @@
  */
 import {
   checkToolCall,
+  componentPart,
   partsOf,
+  readToolResult,
   type ChatMessage,
+  type ComponentPart,
   type MessagePart,
   type Model,
   type ModelRequest,
-  type Tool,
+  type AnyTool,
   type ToolCall,
   type ToolPart,
 } from "./model.ts";
 
 /** What happens during a turn, in order. A tool part is sent again each time its state changes. */
 export type TurnEvent =
-  { type: "text"; delta: string } | { type: "tool"; part: ToolPart };
+  | { type: "text"; delta: string }
+  | {
+      type: "tool";
+      part: ToolPart;
+      /**
+       * On a finished call whose tool returned a `view`: the component part
+       * the turn recorded after the call. It is drawn after the text.
+       */
+      view?: ComponentPart;
+    };
 
 export interface TurnOptions {
   model: Model;
@@ -30,7 +42,7 @@ export interface TurnOptions {
    * calls the reader approved, then asks the model again.
    */
   messages: ChatMessage[];
-  tools?: Tool[];
+  tools?: AnyTool[];
   signal?: AbortSignal;
   /**
    * How many times this turn may ask the model (default 8). A turn carried on
@@ -146,6 +158,9 @@ export function runTurn(options: TurnOptions): Turn {
     return { promise, done };
   };
 
+  /** Views the calls of this round returned, by call id, in the order they ended. */
+  const views = new Map<string, ComponentPart>();
+
   const run = async (part: ToolPart): Promise<void> => {
     const tool = tools.find((candidate) => candidate.name === part.name);
     const cut = cutOff();
@@ -162,8 +177,11 @@ export function runTurn(options: TurnOptions): Turn {
         part.state = "failed";
         return;
       }
-      part.output = output;
+      const result = readToolResult(output);
+      part.output = result.output;
       part.state = "done";
+      const view = result.view && componentPart(result.view, part.id);
+      if (view) views.set(part.id, view);
     } catch (error) {
       part.error = error instanceof Error ? error.message : "The tool failed.";
       part.state = "failed";
@@ -179,7 +197,21 @@ export function runTurn(options: TurnOptions): Turn {
       yield { type: "tool", part: { ...part } };
     }
     await Promise.all(calls.map(run));
-    for (const part of calls) yield { type: "tool", part: { ...part } };
+    for (const part of calls) {
+      const view = views.get(part.id);
+      if (!view) {
+        yield { type: "tool", part: { ...part } };
+        continue;
+      }
+      // What a call showed is recorded after the calls, in the order called.
+      views.delete(part.id);
+      parts.push(view);
+      yield {
+        type: "tool",
+        part: { ...part },
+        view: { ...view, props: { ...view.props } },
+      };
+    }
   }
 
   async function* events(): AsyncGenerator<TurnEvent, void, undefined> {

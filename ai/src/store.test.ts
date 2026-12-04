@@ -664,3 +664,45 @@ describe("limitConversations", () => {
     });
   });
 });
+
+describe("a component part in a stored conversation", () => {
+  let made = "";
+  afterEach(async () => {
+    if (made) await rm(made, { recursive: true });
+    made = "";
+  });
+  const folder = async (): Promise<string> =>
+    (made = await mkdtemp(join(tmpdir(), "genui-store-")));
+
+  it("comes back from a file store as it was saved, and draws the same", async () => {
+    const { renderMessage } = await import("./render-turn.ts");
+    const { describeComponent } = await import("./catalog.ts");
+    const card = describeComponent(
+      "book-card.html",
+      `<article><h3 data-bascik-prop-title></h3></article>`,
+    )!;
+    const catalog = new Map([[card.name, card]]);
+    const directory = await folder();
+    const conversation = newConversation();
+    const reply: ChatMessage = {
+      role: "assistant",
+      content: "Here.",
+      parts: [
+        { type: "text", text: "Here." },
+        {
+          type: "component",
+          name: "book-card",
+          props: { title: "Dune" },
+          tool: "call_1",
+        },
+      ],
+    };
+    conversation.messages.push({ role: "user", content: "Show Dune" }, reply);
+    await fileStore(directory).save(READER, conversation);
+    const loaded = await fileStore(directory).load(READER, conversation.id);
+    expect(loaded!.messages[1]).toEqual(reply);
+    expect(renderMessage(loaded!.messages[1]!, catalog)).toBe(
+      `Here.<book-card data-bascik-prop-title="Dune"></book-card>`,
+    );
+  });
+});

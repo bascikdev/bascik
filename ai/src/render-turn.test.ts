@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { describeComponent, type Catalog } from "./catalog.ts";
-import type { ChatMessage, Tool, ToolPart } from "./model.ts";
+import type { ChatMessage, ComponentPart, Tool, ToolPart } from "./model.ts";
+import { renderComponent } from "./render.ts";
 import { esc } from "@bascik/bascik/html";
 import {
   renderMessage,
@@ -432,5 +433,142 @@ describe("renderMessage", () => {
     expect(
       renderMessage({ role: "assistant", content: "**Hi**" }, catalog),
     ).toBe("<strong>Hi</strong>");
+  });
+});
+
+describe("component parts", () => {
+  const withCard: Catalog = new Map(
+    [
+      ...catalog.values(),
+      describeComponent(
+        "book-card.html",
+        `<article><h3 data-bascik-prop-title></h3><p data-bascik-prop-author></p><span data-bascik-slot></span></article>`,
+      )!,
+    ].map((entry) => [entry.name, entry]),
+  );
+  const card: ComponentPart = {
+    type: "component",
+    name: "book-card",
+    props: { title: `Dune "<1965>"`, author: "Frank Herbert", onclick: "x" },
+    tool: "call_1",
+  };
+
+  it("draws a stored message's components after its text, through the catalog's rules", () => {
+    const message: ChatMessage = {
+      role: "assistant",
+      content: "Here.",
+      parts: [part("done"), card, { type: "text", text: "Here." }],
+    };
+    expect(renderMessage(message, withCard, { tools })).toBe(
+      `<div class="part" data-part="call_1" data-tool="look_up" data-state="done"><tool-note>Looking up Dune</tool-note></div>Here.<book-card data-bascik-prop-title="Dune &quot;&lt;1965&gt;&quot;" data-bascik-prop-author="Frank Herbert"></book-card>`,
+    );
+  });
+
+  it("draws the same after a reload from the store", () => {
+    const message: ChatMessage = {
+      role: "assistant",
+      content: "Here.",
+      parts: [{ type: "text", text: "Here." }, card],
+    };
+    const reloaded = JSON.parse(JSON.stringify(message)) as ChatMessage;
+    expect(renderMessage(reloaded, withCard)).toBe(
+      renderMessage(message, withCard),
+    );
+  });
+
+  it("draws nothing for a component the catalog does not have, or a damaged part", () => {
+    const parts = [
+      { type: "component", name: "admin-panel", props: {} },
+      { type: "component", name: "book-card", props: null },
+      { type: "component", props: {} },
+      { type: "component", name: "__proto__", props: {} },
+      { type: "component", name: "book-card", props: ["Dune"] },
+      { type: "component", name: "book-card", props: "Dune" },
+      { type: "component", name: "book-card" },
+    ] as unknown as ComponentPart[];
+    expect(
+      renderMessage({ role: "assistant", content: "", parts }, withCard),
+    ).toBe("");
+  });
+
+  it("draws nothing for a damaged part of a component the app fills, as from an edited store", () => {
+    const asking: Catalog = new Map([
+      [
+        "ask-button",
+        describeComponent(
+          "ask-button.html",
+          `<form action="/api/send"><input name="text" data-bascik-attr-value="say" /><button data-bascik-attr-formaction="send-to"><span data-bascik-slot></span></button></form>`,
+        )!,
+      ],
+    ]);
+    const message = (props: unknown): ChatMessage =>
+      ({
+        role: "assistant",
+        content: "",
+        parts: [{ type: "component", name: "ask-button", props }],
+      }) as unknown as ChatMessage;
+    expect(renderMessage(message(null), asking, { sendTo: "/s" })).toBe("");
+    // A whole part draws, with the address the app gives.
+    expect(
+      renderMessage(message({ say: "Yes" }), asking, { sendTo: "/s" }),
+    ).toBe(
+      `<ask-button data-bascik-prop-say="Yes" data-bascik-prop-send-to="/s"></ask-button>`,
+    );
+  });
+
+  it("applies the app's resolver, and the component budget, to a component part", () => {
+    const message: ChatMessage = {
+      role: "assistant",
+      content: "",
+      parts: [card, card],
+    };
+    expect(
+      renderMessage(message, withCard, {
+        resolve: { "book-card": () => null },
+      }),
+    ).toBe("");
+    expect(
+      renderMessage(message, withCard, { maxComponents: 1 }).match(
+        /<book-card /g,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("draws a live turn's view after all its text, as a reload does", async () => {
+    const events: TurnEvent[] = [
+      { type: "text", delta: "Looking. " },
+      { type: "tool", part: part("running") },
+      { type: "tool", part: part("done"), view: card },
+      { type: "text", delta: "Here." },
+    ];
+    let live = "";
+    for await (const chunk of renderTurn(play(events), withCard, { tools }))
+      live += chunk;
+    expect(
+      live.endsWith(
+        `Here.<book-card data-bascik-prop-title="Dune &quot;&lt;1965&gt;&quot;" data-bascik-prop-author="Frank Herbert"></book-card>`,
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("renderComponent", () => {
+  it("is the renderer's rules for structured props", () => {
+    const one: Catalog = new Map([
+      [
+        "book-card",
+        describeComponent(
+          "book-card.html",
+          `<article><h3 data-bascik-prop-title></h3><span data-bascik-slot></span></article>`,
+        )!,
+      ],
+    ]);
+    expect(
+      renderComponent(one, "book-card", { title: "A & B", rating: "5" }),
+    ).toBe(`<book-card data-bascik-prop-title="A &amp; B"></book-card>`);
+    expect(renderComponent(one, "script", {})).toBe("");
+    expect(renderComponent(one, "book-card", { title: 4.5 })).toBe(
+      `<book-card data-bascik-prop-title="4.5"></book-card>`,
+    );
   });
 });

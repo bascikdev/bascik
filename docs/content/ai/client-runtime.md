@@ -124,6 +124,32 @@ Three rules keep an interactive component honest:
 2. **What only the script can do starts `hidden`,** and the script reveals it. Nothing is shown that does not work.
 3. **It talks to the model with a form.** A component that sends something back posts a form, which works with scripts off and is streamed by the runtime with them on.
 
+## Fragments under a strict CSP
+
+A page that fetches rendered HTML and puts it in place itself, such as a reply or a task's result from a fragment route of yours, gets markup whose scripts never run: `innerHTML` does not run them, and a Content-Security-Policy whose `script-src` has no `'unsafe-inline'` refuses them anyway. Components used this way are inert markup, with their props as data attributes, and the page brings them to life from its own script. `components/page/islands.ts` (copied with the rest by `bascik add`) does both halves:
+
+```ts
+import { placeFragment, registerIsland } from "@/components/page/islands.ts";
+import {
+  FRAME_VIEW,
+  setupFrameView,
+} from "@/components/catalog/frame-view/frames.ts";
+import { MAP_VIEW, setupMapView } from "@/components/catalog/map-view/map.ts";
+import { SCENE_3D, setupScene3d } from "@/components/catalog/scene-3d/scene.ts";
+
+registerIsland(FRAME_VIEW, setupFrameView);
+registerIsland(MAP_VIEW, setupMapView);
+registerIsland(SCENE_3D, setupScene3d);
+
+const html = await (await fetch(`/fragment/entry?id=${id}`)).text();
+placeFragment(thread, html);
+```
+
+- `placeFragment(target, html, options)` parses the HTML without running anything, drops its scripts (a `application/json` or `application/ld+json` data block stays), removes event handler attributes and `javascript:` URLs (however they are spelled: the browser drops tabs, newlines and leading control characters from a URL, and so does the check), removes what would load another document into the page's origin or change the page itself (an `iframe` that is not sandboxed without `allow-same-origin`, such as one with `srcdoc`; `object`, `embed`, `base`, `meta`; an SVG animation that sets a URL), cleans `template` contents the same way, moves its `<style>` elements to `<head>` (each one once, with `options.styleNonce` as their nonce when your `style-src` allows styles by nonce), appends its nodes to `target` (`mode: "replace"` replaces what it holds), and runs the islands on them. It returns the nodes it placed. It is a safety net for markup your renderer made, not a sanitizer for arbitrary HTML: a policy with `script-src` and `base-uri` limits is still the page's real defense.
+- `registerIsland(selector, setup)` calls `setup(element)` for every element that matches, on the page now and added later by any means: `placeFragment`, a stream, your own code. Each element is set up once per island. It returns a function that stops it. `hydrate(root)` runs every island on `root` at once, for markup you place yourself.
+
+In the starter catalog, `frame-view`, `map-view` and `scene-3d` are built this way: each keeps its behavior in a module beside it that finds its markup by data attributes only, and its own `<script>` only calls that module, so the same component works on a full page and as an island. [Host actions](/ai/catalog#actions-the-page-handles) need no island: `listenForActions()` hears clicks on markup placed at any time. `data-table`, `swipe-deck` and `choice-pair` still keep their script inside the component: in a fragment they are what they are without scripts (a table, a form), and they need a full page for the rest. A component of your own that should work in fragments follows the same pattern: no logic in its `<script>`, its markup found by data attributes kept in constants (Bascik does not rewrite attribute selectors, and flags one written inline), and a `setup(root)` that is safe to call twice.
+
 ## Stopping a reply
 
 `chat-composer`'s Stop button takes Send's place while its chat's reply streams. It posts to `/api/stop`, a route of yours that ends the turn (`chat.stop`) and answers once what it had written is stored. The open response then ends by itself. Stopping this way, and not by closing the connection, means the stored conversation is settled before the reader sends anything else.

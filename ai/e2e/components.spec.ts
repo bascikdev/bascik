@@ -1282,3 +1282,45 @@ test.describe("scene-3d", () => {
     await expect(molecule.getByTestId("scene-3d-table")).toBeVisible();
   });
 });
+
+/* ---- frame-view ---- */
+
+test.describe("frame-view", () => {
+  test("is a link to the page the app named, with no frame until asked", async ({
+    page,
+  }) => {
+    await page.goto("/gallery");
+    const card = section(page, "frame-view").getByTestId("frame-view");
+    await expect(card.getByText("The reading shelf")).toBeVisible();
+    await expect(card.getByTestId("frame-view-open")).toHaveAttribute(
+      "href",
+      "/frame-sample",
+    );
+    await expect(card.locator("iframe")).toHaveCount(0);
+    if (!withScripts()) {
+      await expect(card.getByTestId("frame-view-load")).toBeHidden();
+    }
+  });
+
+  test("JavaScript: loads the frame when the reader asks, sandboxed as the app said", async ({
+    page,
+  }) => {
+    test.skip(!withScripts(), "JavaScript case");
+    await page.goto("/gallery");
+    const card = section(page, "frame-view").getByTestId("frame-view");
+    const load = card.getByTestId("frame-view-load");
+    await expect(load).toBeVisible();
+    await load.click();
+    const frame = card.getByTestId("frame-view-frame");
+    await expect(frame).toHaveAttribute("src", /\/frame-sample$/);
+    await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+    await expect(frame).toHaveAttribute("height", "200");
+    await expect(frame).toHaveAttribute("title", "The reading shelf");
+    await expect(load).toBeHidden();
+    await expect(
+      page
+        .frameLocator('[data-testid="frame-view-frame"]')
+        .getByTestId("frame-sample"),
+    ).toContainText("Dune");
+  });
+});

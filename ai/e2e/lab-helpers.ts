@@ -8,11 +8,12 @@ import type { Page } from "@playwright/test";
 import { VOICE_LAB } from "../voice-lab/browser.ts";
 import { fromPcm16, toPcm16 } from "../voice-lab/signal.ts";
 import type { LabEvent } from "./fake-lab.ts";
+import { AZURE_VOICE_PORT, VOICE_PORT } from "./ports.ts";
 
 /** The stand-in providers' ports (see playwright.config.ts). */
 export const LAB_PORTS: Readonly<Record<string, number>> = {
-  "gemini-live": 4480,
-  "azure-voice-live": 4481,
+  "gemini-live": VOICE_PORT,
+  "azure-voice-live": AZURE_VOICE_PORT,
 };
 
 /** Put the lab in the page. It takes effect on the next load. */

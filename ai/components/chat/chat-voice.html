@@ -3,6 +3,8 @@ Reading aids for a chat: captions each reply a few words at a time as it streams
 
 Put it in `chat-composer`'s default slot (`<chat-composer><chat-voice /></chat-composer>`): its button joins the row of the message box, before Send, the caption is the first line above the message box, and the controls the button opens are the line next to the message box, under any other part's line. It also works on its own, beside the composer in the same `data-chat` element: its lines and its button are then laid out by whatever holds it.
 
+Other audio on the page (`setExternalAudio` in `chat-root/external-audio.ts`, or the `bascik:external-audio` events) waits while it speaks, and a reader who speaks over it pauses it.
+
 Props: none. Slots: none.
 
 Around it: it finds the reply being written (the turn with `data-live`, read until its `done` marker) and the composer's `input` (dictation fills and sends it) from the nearest `data-chat` element, by `data-chat-part`; on a page with no `data-chat` element, across the whole page by `data-chat-part` and then by their test hooks. It steps aside while `<html>` has `data-genui-call` (a voice call is on). In a composer its caption carries `data-chat-line="top"`, its controls `data-chat-line="near"`, and its root has no box, which is how `chat-composer` lays a slotted part out. It reads the theme tokens `--border`, `--muted`, `--accent`, `--on-accent`, `--bg` and `--radius`.
@@ -208,6 +210,7 @@ Around it: it finds the reply being written (the turn with `data-live`, read unt
     import { afterListening } from "./chat-voice/listening.ts";
     import type { Recognizer } from "./chat-voice/types.ts";
     import { findPart, liveTurn, partIn } from "./chat-root/parts.ts";
+    import { ExternalHold } from "./chat-root/external-audio.ts";
 
     const root = document.getElementById("voice")!;
     const caption = document.getElementById("caption")!;
@@ -229,6 +232,9 @@ Around it: it finds the reply being written (the turn with `data-live`, read unt
     const active = (): boolean => isActive(settings);
 
     /* ---- What to say: the reply's prose, as it streams ---- */
+
+    /** Other audio on the page (setExternalAudio, or its events): it waits while this speaks. */
+    const external = new ExternalHold();
 
     let reply: Element | null = null;
     /** How much of the current reply's text is already queued. */
@@ -281,6 +287,9 @@ Around it: it finds the reply being written (the turn with `data-live`, read unt
 
     /** The reply has been said to its end: in a conversation, listen again. */
     function drained(): void {
+      // The reply has been said to its end: the page's audio goes on. Not
+      // between its sentences, while more of it is still coming.
+      if (!playing && (!reply || ended(reply))) external.release("voice");
       if (finished || !reply || !ended(reply)) return;
       finished = true;
       if (settings.talk) listen();
@@ -359,6 +368,9 @@ Around it: it finds the reply being written (the turn with `data-live`, read unt
         if (utterance === spoken) next();
       };
       show(words, 0);
+      // A voice is about to speak: the page's own audio waits for it.
+      external.check();
+      external.hold("voice");
       synth.speak(spoken);
     }
 
@@ -371,6 +383,7 @@ Around it: it finds the reply being written (the turn with `data-live`, read unt
       playing = false;
       shown = null;
       caption.replaceChildren();
+      external.release("voice");
     }
 
     /* ---- Listening: the reader's turn ---- */
@@ -396,8 +409,19 @@ Around it: it finds the reply being written (the turn with `data-live`, read unt
       caption.textContent = "Listening…";
       let sent = false;
       let error: string | undefined;
+      /** Heard over the page's audio, which may be all it heard: listen again. */
+      let overAudio = false;
       hearing.onresult = (event) => {
         failures = 0;
+        // The recognizer has no level to hold other audio below, so what it
+        // heard while the page's audio played may be that audio. That audio
+        // is paused at once, and listening starts again without these words.
+        if (external.why !== "reader" && external.playing()) {
+          external.hold("reader");
+          overAudio = true;
+          hearing.abort();
+          return;
+        }
         const results = [...event.results];
         input.value = results.map((result) => result[0]!.transcript).join("");
         caption.textContent = input.value;
@@ -415,6 +439,14 @@ Around it: it finds the reply being written (the turn with `data-live`, read unt
         recognizer = null;
         delete root.dataset.state;
         if (!playing) caption.replaceChildren();
+        if (overAudio) {
+          listen();
+          return;
+        }
+        // Words of the reader's were sent: the page's audio they spoke over
+        // stays paused. Nothing was: it goes on.
+        if (sent) external.hold("good");
+        else external.release("reader");
         // A browser stops listening after a silence: Dictate stays a conversation.
         const next = afterListening({
           ...(error === undefined ? {} : { error }),
@@ -479,6 +511,7 @@ Around it: it finds the reply being written (the turn with `data-live`, read unt
         listen();
       } else {
         recognizer?.abort();
+        external.release("reader");
       }
       save();
       reflect();

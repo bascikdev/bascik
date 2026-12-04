@@ -9,6 +9,8 @@ import {
   encodePcm16,
   isPlaying,
   measureSpeech,
+  SPEECH_ON,
+  SPEECH_ON_OVER_AUDIO,
   pcmChunker,
 } from "./audio.ts";
 
@@ -110,5 +112,20 @@ describe("muting", () => {
     expect([...taken].every((sample) => Math.abs(sample - 0.25) < 0.001)).toBe(
       true,
     );
+  });
+});
+
+describe("measureSpeech over other audio", () => {
+  test("needs a louder voice to count as speech", () => {
+    const quietly = (on?: number) => {
+      const speech = { level: 0, speaking: false, quietAt: 0 };
+      // A level of 0.2 once smoothed: over SPEECH_ON, under SPEECH_ON_OVER_AUDIO.
+      for (let at = 0; at < 20; at++) measureSpeech(speech, 0.025, at * 8, on);
+      return speech.speaking;
+    };
+    expect(SPEECH_ON).toBeLessThan(0.2);
+    expect(SPEECH_ON_OVER_AUDIO).toBeGreaterThan(0.2);
+    expect(quietly()).toBe(true);
+    expect(quietly(SPEECH_ON_OVER_AUDIO)).toBe(false);
   });
 });

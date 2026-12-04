@@ -121,6 +121,7 @@ export function chatVoiceHandlers(
     try {
       ticket = await voice.createSession({
         system: await promptFor(true, session),
+        // The provider only declares them (see VoiceSessionConfig.tools).
         tools: voiceTools(toolsFor(session, conversation.id)),
         owner: session.reader,
       });
@@ -222,7 +223,12 @@ export function chatVoiceHandlers(
           // recorded the call as ended, and the next one is not its own, even
           // when it holds a call with the same id.
           if ((latest.round ?? 0) !== started.round) return false;
-          settleVoiceTool(latest, started.run!, started.round);
+          settleVoiceTool(
+            latest,
+            started.run!,
+            started.round,
+            result.component,
+          );
           await keepView(latest, result.html);
           return result.html !== "";
         });

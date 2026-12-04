@@ -7,6 +7,12 @@
 /** Above this the reader counts as speaking; below the lower one, as quiet. */
 export const SPEECH_ON = 0.15;
 export const SPEECH_OFF = 0.08;
+/**
+ * The level speech must pass while other audio on the page plays
+ * (`ExternalHold`): the microphone may hear that audio, and it is not the
+ * reader.
+ */
+export const SPEECH_ON_OVER_AUDIO = 0.3;
 /** How long it must stay quiet before speech is over, in milliseconds. */
 export const QUIET_FOR = 500;
 /** The meter's bars, tallest in the middle. */
@@ -99,14 +105,21 @@ export interface Speech {
 
 /**
  * One block of microphone sound: smooth the level, and tell when speech
- * starts and ends. `now` is in milliseconds. Changes `speech` in place.
+ * starts and ends. `now` is in milliseconds. `on` is the level speech must
+ * pass to start (`SPEECH_ON_OVER_AUDIO` over other audio). Changes `speech`
+ * in place.
  */
-export function measureSpeech(speech: Speech, rms: number, now: number): void {
+export function measureSpeech(
+  speech: Speech,
+  rms: number,
+  now: number,
+  on: number = SPEECH_ON,
+): void {
   // A voice is far quieter than a full-scale tone: this puts speech near the top.
   const target = Math.min(1, rms * 8);
   speech.level +=
     (target - speech.level) * (target > speech.level ? 0.5 : 0.06);
-  if (!speech.speaking && speech.level > SPEECH_ON) {
+  if (!speech.speaking && speech.level > on) {
     speech.speaking = true;
     speech.quietAt = 0;
   } else if (speech.speaking && speech.level < SPEECH_OFF) {
