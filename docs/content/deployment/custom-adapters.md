@@ -781,6 +781,8 @@ export interface DistPageSegment {
 }
 ```
 
+A page's `segments` and `jobs` hold only the server scripts that page's own build staged. `readSiteGraph` throws when a page in `dist/` holds another page's server-script placeholder (`<script type="text/bascik-server" data-bascik-server-id="…">`) or the same one twice, as `bascik --server` refuses to start, and `splitDistPageIntoSegments` leaves a placeholder the Node server would not run as static text.
+
 ### `SiteGraphJob`
 
 Describes an individual request-time script execution:

@@ -605,6 +605,7 @@ export const CLI_USAGE = `Usage: bascik [command] [options]
 Commands:
   init               Scaffold a new Bascik project in the current directory
   add <package...>   Copy components from an installed npm package into src/components/
+                     (<package>/<component> for one, <package>/<folder> for a folder)
 
 Options:
   (no flags)         Start the dev server with watch mode

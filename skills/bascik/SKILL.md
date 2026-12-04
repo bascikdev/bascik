@@ -162,7 +162,7 @@ New components are picked up by the running dev server automatically; no restart
 | Prop into an attribute   | `<img data-bascik-attr-src="image" data-bascik-attr-alt="alt">` | `<my-card data-bascik-prop-image="/a.png" data-bascik-prop-alt="A" />`        |
 | Forward attributes       | (nothing)                                                       | `<my-card class="wide" aria-label="Promo" />` lands on the first root element |
 
-Pass props as `data-bascik-prop-<name>="..."` on the usage tag. A plain attribute such as `label="..."` is not a prop: it is forwarded to the root element and the prop keeps its default. A forwarded attribute the root already has keeps the root's value, except `data-testid`: the usage tag's replaces it, so a page can name one instance. The slot element itself is replaced by the content, so named-slot wrappers disappear: wrap headings and links in a `<div data-bascik-slot="x">` rather than putting the attribute on the `<h1>` or `<a>`. Details: `read-doc.mjs /slots`, `/props`, `/attribute-inheritance`.
+Pass props as `data-bascik-prop-<name>="..."` on the usage tag. A plain attribute such as `label="..."` is not a prop: it is forwarded to the root element and the prop keeps its default. A forwarded attribute the root already has keeps the root's value, except `data-testid`: the usage tag's replaces it, so a page can name one instance. The slot element itself is replaced by the content, so named-slot wrappers disappear: wrap headings and links in a `<div data-bascik-slot="x">` rather than putting the attribute on the `<h1>` or `<a>`. A component tag is the exception: `<my-card><my-badge data-bascik-slot="x" /></my-card>` keeps and renders `<my-badge>` in slot `x`. Details: `read-doc.mjs /slots`, `/props`, `/attribute-inheritance`.
 
 ## Script tags at a glance
 
@@ -187,6 +187,7 @@ bascik --server             # serve a built dist/ (needed for server/stream scri
 bascik --check              # project checks, plus the per-file checks when @bascik/language-server is installed
 bascik --check --fix        # also rewrite fixable findings (needs @bascik/language-server)
 bascik add <package>        # copy components from an installed npm package into src/components/
+bascik add <package>/<folder>   # copy only the components in one folder of the package
 bascik init                 # add Bascik to an existing project
 npx @bascik/language-server --check   # the per-file checks on their own (bascik --check already runs them)
 ```

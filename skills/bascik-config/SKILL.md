@@ -168,7 +168,7 @@ Bascik changes the author's output only to protect it, and each change has a swi
 | `headers`               | Five security headers; `{ "x-frame-options": "DENY" }` changes one, `false` as a value removes one                                 |
 | `hsts`                  | `max-age=31536000` over HTTPS; `{ maxAge, includeSubDomains, preload }`                                                            |
 | `privateDynamicPages`   | `cache-control: private, no-store` on pages with server or stream scripts                                                          |
-| `stripDirectiveScripts` | Directive scripts printed by build scripts are removed                                                                             |
+| `stripDirectiveScripts` | Directive scripts and server-script placeholders printed by build scripts are removed                                              |
 | `hideDotfiles`          | Dot paths 404 (except `/.well-known/`) and dotfiles in `src/pages` are not published                                               |
 
 - HSTS no longer sends `includeSubDomains` by default; opt in with `hsts: { includeSubDomains: true }` only when every subdomain serves HTTPS. `hsts: { maxAge: 0 }` makes browsers forget an earlier policy.

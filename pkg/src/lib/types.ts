@@ -1,3 +1,4 @@
+import type { UnhandledRejectionPolicy } from "./crash-policy.ts";
 // Central TypeScript types for the Bascik transpile pipeline
 //
 // Config naming: three concepts, three names.
@@ -236,6 +237,14 @@ export interface ComponentsOptions {
    * unchanged; use `scoping.preserve` to stop attribute scoping.
    */
   external: string[];
+  /**
+   * Component files written as tags only at request time, for example by a
+   * model that outputs generative UI. Entries are folders or `node:path`
+   * globs relative to the project root (`src/components/catalog` or
+   * `src/components/catalog/**`). `bascik --check` does not report them as
+   * unused. Building and rendering are unchanged.
+   */
+  runtime: string[];
   /** Build-time runaway guard for one page's component expansion. */
   expansionLimits: ExpansionLimitsOptions;
 }
@@ -476,6 +485,27 @@ export interface HttpOptions {
   timeouts?: HttpTimeoutsOptions;
   maxBodySize: number;
   apiTimeout: number;
+  /**
+   * Hosts the server answers for. `"local"`: `localhost`, `*.localhost`,
+   * `127.0.0.0/8` and `::1`. A list names hostnames (no port),
+   * `*.example.com` for subdomains, and may include `"local"`. Other `Host`
+   * values get 403, and so does a `POST`, `PUT`, `PATCH` or `DELETE` whose
+   * `Origin` is not an allowed host. `"*"` (or a list with `"*"`) allows any
+   * host and origin. Unset: the dev server allows local names, the
+   * machine's own name and any IP address; `bascik --server` allows any.
+   */
+  allowedHosts?: "local" | "*" | string[];
+  /**
+   * Per-route overrides of `maxBodySize` and `apiTimeout`, keyed by the route
+   * as it maps to a URL without `base` (`/api/upload`, `/api/users/[id]`).
+   */
+  apiRoutes?: Record<string, ApiRouteLimits>;
+}
+
+/** The limits one API route may set apart from `http.maxBodySize` and `http.apiTimeout`. */
+export interface ApiRouteLimits {
+  maxBodySize?: number;
+  apiTimeout?: number;
 }
 
 export interface LoggingOptions {
@@ -484,6 +514,30 @@ export interface LoggingOptions {
   copies: boolean;
   deletes: boolean;
   transpiles: boolean;
+  /** Warn when `bascik --build` finds API routes a static build cannot serve. */
+  staticApiRouteWarning: boolean;
+}
+
+/** What `hooks.start` is told about the server it runs in. */
+export interface ServerStartInfo {
+  /** `"dev"` for `bascik`, `"server"` for `bascik --server`. */
+  mode: "dev" | "server";
+}
+
+/**
+ * The app's own start-up and shutdown in the dev server and `bascik --server`.
+ * A build never calls them, and neither do the page workers, which load the
+ * config too.
+ */
+export interface ServerHooks {
+  /** Runs once before the server binds its port; awaited. Throwing stops the start. */
+  start?: (info: ServerStartInfo) => void | Promise<void>;
+  /**
+   * Runs once on graceful shutdown, after the last request has finished and
+   * within `http.timeouts.drain`; awaited. Throwing, or running past the
+   * deadline, makes the exit code 1.
+   */
+  shutdown?: () => void | Promise<void>;
 }
 
 export interface BascikConfigOptions {
@@ -496,12 +550,15 @@ export interface BascikConfigOptions {
   pipeline: PipelineOptions;
   scripts: ScriptsOptions;
   onMinifyError: "warn" | "error";
+  /** What a running server does with an unhandled promise rejection. */
+  onUnhandledRejection: UnhandledRejectionPolicy;
   http: HttpOptions;
   logging: LoggingOptions;
   base: string;
   /** Opt-in Content-Security-Policy header for HTML responses (unset: none). */
   contentSecurityPolicy?: ContentSecurityPolicyConfig;
   security: SecurityOptions;
+  hooks?: ServerHooks;
   isBuild: boolean;
   isProdServer: boolean;
   only?: string[];
@@ -513,6 +570,7 @@ export type UserConfig = {
   directory?: DirectoryInput;
   components?: {
     external?: string[];
+    runtime?: string[];
     expansionLimits?: Partial<ExpansionLimitsOptions>;
   };
   scoping?: {
@@ -547,6 +605,15 @@ export type UserConfig = {
     renderLimits?: Partial<RenderLimitsOptions>;
   };
   onMinifyError?: "warn" | "error";
+  /** Start-up and shutdown hooks for the dev server and `bascik --server`. */
+  hooks?: ServerHooks;
+  /**
+   * What the dev server and `bascik --server` do with an unhandled promise
+   * rejection: `"exit"` (default) ends the process, `"log"` prints it and keeps
+   * serving, a function receives the reason and the server keeps serving.
+   * A build always exits, and an uncaught exception always exits.
+   */
+  onUnhandledRejection?: UnhandledRejectionPolicy;
   http?: {
     httpCache?: boolean;
     /** TCP port to listen on. Defaults to `8080` for HTTP, or `8443` when TLS is enabled. */
@@ -565,6 +632,14 @@ export type UserConfig = {
     timeouts?: HttpTimeoutsOptions;
     maxBodySize?: number;
     apiTimeout?: number;
+    /**
+     * Hosts the server answers for: `"local"`, `"*"` (any), or a list of
+     * hostnames that may include `"local"` and `"*"`. Unset, the dev server
+     * allows local names, the machine's own name and any IP address, and
+     * `bascik --server` allows any host.
+     */
+    allowedHosts?: "local" | "*" | string[];
+    apiRoutes?: Record<string, ApiRouteLimits>;
   };
   logging?: Partial<LoggingOptions>;
   base?: string;

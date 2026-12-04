@@ -78,12 +78,12 @@ describe("dashboard feedback source regressions", () => {
   });
 });
 
-describe("fresh dashboard production browser regressions on 43932", () => {
+describe("fresh dashboard production browser regressions on 19462", () => {
   let parent: string;
   let project: string;
   let server: ChildProcess;
   let browser: Browser;
-  const url = "http://127.0.0.1:43932";
+  const url = "http://127.0.0.1:19462";
 
   beforeAll(async () => {
     parent = await mkdtemp(join(root, ".dashboard-feedback-"));
@@ -136,7 +136,7 @@ describe("fresh dashboard production browser regressions on 43932", () => {
         "--host",
         "127.0.0.1",
         "--port",
-        "43932",
+        "19462",
       ],
       { cwd: project, stdio: "pipe" },
     );

@@ -116,7 +116,7 @@ bascik init --no-skills  # skip the agent skills
 
 - creates `src/pages/index.html` and `src/components/`
 - adds `node_modules/`, `dist/`, `node_modules/.cache/bascik/`, and the generated TLS files `bascik-privkey.pem` and `bascik-cert.pem` to `.gitignore`, keeping the file's line endings
-- adds `"type": "module"`, the `dev` and `build` scripts, and the `@bascik/bascik` dependency to `package.json`; the dependency is a caret range on the running version (such as `^1.1.0`) and is skipped when `dependencies` or `devDependencies` already lists it
+- adds `"type": "module"`, the `dev` and `build` scripts, and the `@bascik/bascik` dependency to `package.json`; the dependency is a caret range on the running version (such as `^1.2.0`) and is skipped when `dependencies` or `devDependencies` already lists it
 - sets up VS Code and writes the `AGENTS.md` and `CLAUDE.md` [project brief](/agent-skills#project-brief)
 - asks whether to install the [agent skills](/agent-skills#new-projects) at the installed Bascik version
 
@@ -199,12 +199,17 @@ bascik add @acme/ui
 # Copy a single component
 bascik add @acme/ui/card
 
+# Copy only the components in one folder of the package
+bascik add @acme/ui/forms
+
 # Preview what would be copied without writing files
 bascik add @acme/ui --dry-run
 
 # Overwrite locally modified components
 bascik add @acme/ui --force
 ```
+
+A target after the package name is a component (`card`, matched by its tag name or its path in the package) or a folder (`forms`), which copies every file below that folder and nothing else. See [Sharing Components](/how-to/sharing-components).
 
 The package is looked up the way Node resolves a dependency: `node_modules/<package>` in the project folder, then in each parent folder, so a package a workspace hoisted to the repository root is found from a site in `packages/site`. The package's `exports` map does not need to list `package.json`.
 
@@ -316,6 +321,8 @@ If port `8080` is already in use, Bascik automatically tries the next available 
 Port 8080 is in use, trying 8081…
 Server running at http://localhost:8081
 ```
+
+The dev server answers local names (`localhost`, `127.0.0.1`, `[::1]`), any IP address, such as `http://192.168.1.20:8080` from a phone on your network, and the machine's own name. A request for another name, such as a tunnel's, gets `403 Forbidden`, and the terminal names the host with the config that allows it: add it to [`http.allowedHosts`](/configuration#http), or set `allowedHosts: "*"` to answer any host. This stops a web page from reaching your dev server through DNS rebinding.
 
 If you explicitly configure the server to run with TLS (`http.tls.enabled: true` in `bascik.config.ts`), Bascik will serve over HTTPS (default port `8443`) and generate local TLS certificates if needed via `mkcert` or `openssl` fallback.
 
@@ -492,6 +499,14 @@ Unused components (1)
 ```
 
 The same note is the `note` field of the finding in `--json` output.
+
+Some components are never written as a tag in source at all, because they are written at request time: the catalog a model draws on for generative UI, for example. List their folders in [`components.runtime`](/configuration#componentsruntime) and `--check` leaves them out of "Unused components", so `--check --strict` passes:
+
+```ts
+export default defineConfig({
+  components: { runtime: ["src/components/catalog"] },
+});
+```
 
 The `dist-html-spec` check requires [parse5](https://parse5.js.org/), the reference WHATWG HTML5 parser, to be installed as a dev dependency. When parse5 is present, `--check` parses every compiled HTML file in `dist/` and reports any spec violation with a `file:line:col [error-code]` location. When parse5 is not installed, `--check` prints a one-line hint but does not fail:
 

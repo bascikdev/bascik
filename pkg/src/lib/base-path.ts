@@ -243,7 +243,11 @@ const rewriteTagAttributes = (tag: string, base: string): string => {
       if (rewritten === value) return match;
       const quote =
         doubleValue !== undefined ? '"' : singleValue !== undefined ? "'" : "";
-      return ` ${rawName}=${quote}${rewritten}${quote}`;
+      // The separator stays as written. This scan reads JavaScript's `\s`
+      // after a tag name where a browser reads on (`<script\u00a0href=/a`
+      // names no script); an ASCII space there would make a script tag of
+      // text that build script output left inert (output-directives.ts).
+      return `${match[0]}${rawName}=${quote}${rewritten}${quote}`;
     },
   );
 };

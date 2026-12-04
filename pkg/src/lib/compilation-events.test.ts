@@ -4,6 +4,7 @@ import { eventEmitter } from "./events.ts";
 import {
   getCompilationPageErrorPolicy,
   hasCompilationPublisher,
+  isHeldPublicationCurrent,
   publishTranspiled,
   trackCompilationWrite,
   withCompilationPublisher,
@@ -27,6 +28,28 @@ it("buffers only the associated async compilation, not unrelated events", async 
   } finally {
     eventEmitter.removeListener("transpiled", listener);
   }
+});
+
+it("marks a held reload stale once its job is no longer the newest for its page", async () => {
+  const held: [string, unknown][] = [];
+  let indexIsCurrent = true;
+  await withCompilationPublisher(
+    (event, payload) => held.push([event, payload]),
+    async () => {
+      publishTranspiled(
+        { relativePagePath: "index.html" },
+        () => indexIsCurrent,
+      );
+      publishTranspiled({ relativePagePath: "about.html" });
+    },
+  );
+  const current = () =>
+    held.map(([, payload]) => isHeldPublicationCurrent(payload));
+  expect(current()).toEqual([true, true]);
+  // A newer save of index.html claims the page before the hold ends.
+  indexIsCurrent = false;
+  expect(current()).toEqual([false, true]);
+  expect(isHeldPublicationCurrent(undefined)).toBe(true);
 });
 
 it("does not leak a completed publisher scope into later async resources", async () => {

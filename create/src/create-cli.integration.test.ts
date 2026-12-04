@@ -10,13 +10,16 @@
  * Collaborators:
  * - The TypeScript compiler, which builds `src/` into a temporary folder once, so the test runs the
  *   same JavaScript `npm create bascik` runs without depending on a separate `yarn create:build`.
+ * - A local stand-in for the npm registry, or an address that refuses connections, so the lookup of
+ *   the newest @bascik/bascik never depends on the real registry.
  * - The real skills CLI through npx. `BASCIK_SKILLS_SOURCE` points it at this repository's checkout,
  *   so it installs the skills on this branch without GitHub; npx needs the network only the first
  *   time it fetches the pinned CLI.
  *
  * Contract asserted:
- * 1. `-y --no-skills` writes AGENTS.md and CLAUDE.md, installs no skills, and prints the pinned
- *    command to install them later, as `bascik init` does.
+ * 1. `-y --no-skills` writes AGENTS.md and CLAUDE.md, installs no skills, and prints the command to
+ *    install them later, as `bascik init` does: pinned to the tag of the newest @bascik/bascik the
+ *    registry names, or from the default branch when the registry cannot be reached.
  * 2. `-y` installs every project skill, byte for byte, as real copies in `.agents/skills/` and
  *    `.claude/skills/`, without the opt-in `bascik-refactor`.
  * 3. Without a terminal and without `-y`, the run finishes (it used to exit 13 mid-way): piped
@@ -27,7 +30,7 @@
  *    starter's files or is a file, is refused in one line, exit 1, with nothing written.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -38,6 +41,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -49,12 +54,12 @@ import {
   agentsMd,
   skillsCommand,
   skillsLaterLines,
-  skillsRef,
 } from "./agent-setup.ts";
-import { BASCIK_VERSION } from "./scaffold.ts";
+/** The command to run later when the registry cannot be asked: from the default branch, with no release tag. */
+const LATER = skillsLaterLines(undefined);
 
-/** The command to run later, pinned to the version create-bascik scaffolds. */
-const LATER = skillsLaterLines(skillsRef(BASCIK_VERSION));
+/** A registry address nothing listens on, so the newest-release lookup fails at once and offline. */
+const UNREACHABLE_REGISTRY = "http://127.0.0.1:9/";
 
 const CREATE_DIR = resolve(import.meta.dirname, "..");
 const REPO_ROOT = resolve(CREATE_DIR, "..");
@@ -106,6 +111,10 @@ async function create(
   delete env.npm_config_skills;
   delete env.npm_config_install;
   delete env.npm_config_template;
+  // The registry lookup is skipped when the skills come from a checkout, and npx needs the real
+  // registry to fetch the skills CLI then.
+  if (!options.env?.[SKILLS_SOURCE_ENV])
+    env.npm_config_registry = UNREACHABLE_REGISTRY;
   Object.assign(env, options.env);
   const result = spawnSync(process.execPath, [entry, ...args], {
     cwd: parent,
@@ -144,7 +153,53 @@ describe("npm create bascik and the agent skills", { timeout: 60_000 }, () => {
     expect(output).toContain(
       `To install the Bascik agent skills later, run this in my-site:\n${LATER.join("\n")}\n`,
     );
-    expect(LATER[0]).toContain(`#v${BASCIK_VERSION}`);
+    expect(LATER[0]).toContain("bascikdev/bascik ");
+    expect(LATER.join("\n")).not.toContain("#v");
+  });
+
+  it("-y --no-skills pins the command to the tag of the newest @bascik/bascik the registry names", async () => {
+    const asked: string[] = [];
+    const registry = createServer((request, response) => {
+      asked.push(request.url ?? "");
+      response.setHeader("content-type", "application/json");
+      response.end(
+        JSON.stringify({ name: "@bascik/bascik", version: "1.2.0" }),
+      );
+    });
+    await new Promise<void>((done) => registry.listen(0, "127.0.0.1", done));
+    try {
+      const parent = await mkdtemp(join(work, "run-"));
+      const { port } = registry.address() as AddressInfo;
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        npm_config_registry: `http://127.0.0.1:${port}/`,
+      };
+      delete env.npm_config_yes;
+      delete env.npm_config_skills;
+      delete env.npm_config_install;
+      delete env.npm_config_template;
+      delete env[SKILLS_SOURCE_ENV];
+      // spawn, not spawnSync: the registry answers from this process, which must keep running.
+      const child = spawn(
+        process.execPath,
+        [entry, "my-site", "-y", "--no-skills", ...QUIET],
+        { cwd: parent, env, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let output = "";
+      child.stdout.on("data", (chunk) => (output += chunk));
+      child.stderr.on("data", (chunk) => (output += chunk));
+      const status = await new Promise<number | null>((done) =>
+        child.on("close", done),
+      );
+      expect(status, output).toBe(0);
+      expect(asked).toEqual(["/@bascik/bascik/latest"]);
+      expect(output).toContain(
+        `To install the Bascik agent skills later, run this in my-site:\n${skillsLaterLines("v1.2.0").join("\n")}\n`,
+      );
+      expect(output).toContain("bascikdev/bascik#v1.2.0 ");
+    } finally {
+      await new Promise((done) => registry.close(done));
+    }
   });
 
   it("the built CLI does not generate optional Webhint config", async () => {
@@ -357,7 +412,7 @@ describe("npm create bascik and the agent skills", { timeout: 60_000 }, () => {
     expect(output).toMatch(
       /Could not install the Bascik agent skills \(.+\)\./,
     );
-    expect(output).toContain(`  ${skillsCommand(skillsRef(BASCIK_VERSION))}\n`);
+    expect(output).toContain(`  ${skillsCommand(undefined)}\n`);
     expect(existsSync(join(parent, "my-site", "src/pages/index.html"))).toBe(
       true,
     );

@@ -20,7 +20,14 @@
 
 import { withOpenFileSlot } from "./open-file-limit.ts";
 import { readFile, readdir } from "node:fs/promises";
-import { resolve, relative, join, dirname, extname } from "node:path";
+import {
+  resolve,
+  relative,
+  join,
+  dirname,
+  extname,
+  matchesGlob,
+} from "node:path";
 import { existsSync, statSync } from "node:fs";
 import {
   listPages,
@@ -334,6 +341,30 @@ export const extractCustomTags = (html: string): Set<string> => {
     tags.add(o.tag);
   }
   return tags;
+};
+
+/**
+ * Whether a component file is covered by `components.runtime`: written as a
+ * tag only at request time, so never reported as unused. An entry without
+ * glob characters names a folder; any other entry is a `path.matchesGlob`
+ * pattern. Both are relative to the project root.
+ */
+export const isRuntimeComponentFile = (
+  fileName: string,
+  patterns: readonly string[] | undefined,
+  root: string = process.cwd(),
+): boolean => {
+  if (!patterns || patterns.length === 0) return false;
+  const rel = relative(root, resolve(root, fileName)).replace(/\\/g, "/");
+  if (rel.startsWith("../")) return false;
+  return patterns.some((raw) => {
+    const pattern = raw.replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!/[*?[\]{}]/.test(pattern)) {
+      const folder = pattern.replace(/\/+$/, "");
+      return rel === folder || rel.startsWith(`${folder}/`);
+    }
+    return matchesGlob(rel, pattern);
+  });
 };
 
 /** Return a human-readable relative path for a file. */
@@ -1335,7 +1366,15 @@ const checkProjectFiles = async (options: {
   }
 
   // Unused components -> warnings
-  const unused = [...knownComponents].filter((c) => !usedComponents.has(c));
+  const runtimeComponents = BascikConfig.components?.runtime;
+  const unused = [...knownComponents].filter(
+    (c) =>
+      !usedComponents.has(c) &&
+      !isRuntimeComponentFile(
+        componentList[c]?.fileName ?? "",
+        runtimeComponents,
+      ),
+  );
   const computedNote = computedTagNote(computedTagSites);
   for (const comp of unused) {
     const rawPath = componentList[comp]?.fileName;
