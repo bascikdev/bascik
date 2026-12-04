@@ -9,6 +9,6 @@
   "devDependencies": {
     "@bascik/adapter-netlify": "workspace:*",
     "@bascik/bascik": "workspace:*",
-    "@netlify/functions": "^6.1.1"
+    "@netlify/functions": "^6.1.2"
   }
 }

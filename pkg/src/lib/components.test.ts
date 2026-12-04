@@ -1165,6 +1165,24 @@ describe("extractNamedSlotContent", () => {
 
     expect(extractNamedSlotContent(inner, new Set(["inner-demo"]))).toEqual({});
   });
+
+  it("keeps only the last fill of a name, whatever its letter case", () => {
+    // Slot names match regardless of case, so `start` and `Start` fill the
+    // same slot and the last one wins, as the repeated-fill warning says.
+    const inner =
+      '<div data-bascik-slot="start">Dune</div>' +
+      '<div data-bascik-slot="Start">Emma</div>';
+    const slots = extractNamedSlotContent(inner);
+    expect(slots).toEqual({ Start: "Emma" });
+    for (const declared of ["start", "Start", "START"]) {
+      expect(
+        replaceNamedSlots(
+          `<p><span data-bascik-slot="${declared}"></span></p>`,
+          slots,
+        ),
+      ).toBe("<p>Emma</p>");
+    }
+  });
 });
 
 describe("replaceNamedSlots", () => {
@@ -1340,6 +1358,20 @@ describe("listComponents", () => {
     // The test cwd is pkg/, which has no src/components, and the config is the default.
     invalidateComponentListCache();
     await expect(listComponents()).resolves.toEqual({});
+  });
+
+  it("does not cache a list whose load an invalidation came during", async () => {
+    invalidateComponentListCache();
+    const first = await listComponents();
+    expect(await listComponents()).toBe(first);
+    invalidateComponentListCache();
+    const loading = listComponents();
+    // A component edit lands while that load reads the files.
+    invalidateComponentListCache();
+    const older = await loading;
+    const next = await listComponents();
+    expect(next).not.toBe(older);
+    expect(await listComponents()).toBe(next);
   });
 
   it("emits compatibility warnings with file and line numbers when loading components with unsupported patterns", async () => {

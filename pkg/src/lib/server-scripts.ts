@@ -35,7 +35,10 @@ import {
   trimmedStartPosition,
 } from "./directive-source.ts";
 import { ServerScriptError } from "./build-error.ts";
-import { serverSidecarRegistry } from "./server-sidecar.ts";
+import {
+  serverScriptPagePath,
+  serverSidecarRegistry,
+} from "./server-sidecar.ts";
 import {
   scriptRegistry,
   resolveModuleIdentity,
@@ -255,15 +258,34 @@ export interface ServerScriptPlan {
 }
 
 /**
+ * Why a page can hold a sidecar placeholder its own build did not write, or
+ * one twice, and what to do: shared with the adapters' site graph
+ * (site-graph.ts), which refuses the same pages.
+ */
+export const FOREIGN_PLACEHOLDER_CAUSES =
+  "Its HTML in dist/ was copied or edited from another page (by hand or by a pipeline.exec step), or a build script printed the placeholder with security.stripDirectiveScripts off. " +
+  "Remove the placeholder from the page, or run `bascik --build` again if dist/ is out of date.";
+
+/**
  * Locate every `data-bascik-server` / `data-bascik-stream` block or sidecar
  * placeholder in `html` and build the response plan. Pure with respect to the
  * request: no script runs here.
+ *
+ * `pagePath` names the stored page (`pages/blog/post.html`, the path its
+ * build staged it under). With it, a placeholder runs only a script that
+ * page's own build staged, once: a `server_script_*` id staged for another
+ * page, or an id that appears twice, fails the plan. Ids are predictable, so
+ * this is what keeps a placeholder copied into a page (by hand, or printed by
+ * a build script past every other check) from running another page's script.
  */
 export const planServerScripts = (
   html: string,
   filePath?: string,
+  pagePath?: string,
 ): ServerScriptPlan => {
   const matches = scanRequestScripts(html, true);
+  const ownPage = pagePath?.replace(/\\/g, "/");
+  const plannedIds = new Set<string>();
   const segments: Array<StaticSegment | ScriptSegment> = [];
   let firstStreamIndex = -1;
   let cursor = 0;
@@ -314,6 +336,21 @@ export const planServerScripts = (
 
     if (placeholderValue) {
       placeholderId = placeholderValue;
+      if (ownPage !== undefined) {
+        const where = filePath ? ` in "${filePath}"` : "";
+        const owner = serverScriptPagePath(placeholderId)?.replace(/\\/g, "/");
+        if (owner !== undefined && owner !== ownPage)
+          throw new Error(
+            `[bascik] Server script placeholder "${placeholderId}"${where} names a server script of "${owner}", not of "${ownPage}". ` +
+              `A page runs only the server scripts its own build staged. ${FOREIGN_PLACEHOLDER_CAUSES}`,
+          );
+        if (plannedIds.has(placeholderId))
+          throw new Error(
+            `[bascik] Server script placeholder "${placeholderId}" appears more than once${where}. ` +
+              `Each server script runs once, where its build put it. ${FOREIGN_PLACEHOLDER_CAUSES}`,
+          );
+        plannedIds.add(placeholderId);
+      }
       const entry = serverSidecarRegistry.getScript(placeholderId);
       if (!entry) {
         throw new Error(
@@ -841,8 +878,9 @@ export const executeServerScripts = async (
   context: ServerScriptContext,
   timeoutMs: number = DEFAULT_SCRIPT_TIMEOUT_MS,
   filePath?: string,
+  pagePath?: string,
 ): Promise<string> => {
-  const plan = planServerScripts(html, filePath);
+  const plan = planServerScripts(html, filePath, pagePath);
   if (plan.segments.every((segment) => segment.kind === "static")) return html;
   return (
     await executeServerScriptPlan(plan, request, context, timeoutMs, filePath)

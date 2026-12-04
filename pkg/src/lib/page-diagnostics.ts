@@ -8,6 +8,7 @@ import { getProjectPath, getRelativePath } from "./file-system.ts";
 import { locateBuildError } from "./build-error.ts";
 import { BascikConfig } from "./config.ts";
 import { eventEmitter } from "./events.ts";
+import { sourceFileOpenAt } from "./source-file-markers.ts";
 
 export const getFilePosition = (
   filePath: string,
@@ -61,30 +62,16 @@ export const getDisplayPath = (path: string): string => {
   return path;
 };
 
+/**
+ * The file of the innermost `bascik-source-file` marker open at `index`: the
+ * page or component a diagnostic is about. Only markers component expansion
+ * wrote count; one printed by a build script is text.
+ */
 export const findActiveSourceFile = (
   html: string,
   index: number,
   fallback: string,
-): string => {
-  const substring = html.slice(0, index);
-  const regex =
-    /<!--bascik-source-file:(.*?)-->|<!--bascik-source-file-end:(.*?)-->/g;
-  const stack: string[] = [];
-  let match;
-  while ((match = regex.exec(substring)) !== null) {
-    if (match[1] !== undefined) {
-      stack.push(match[1]);
-    } else if (match[2] !== undefined) {
-      const idx = stack.lastIndexOf(match[2]);
-      if (idx !== -1) {
-        stack.splice(idx, 1);
-      } else {
-        stack.pop();
-      }
-    }
-  }
-  return stack[stack.length - 1] || fallback;
-};
+): string => sourceFileOpenAt(html, index, fallback);
 
 export class PageProcessingError extends Error {
   readonly pagePath: string;

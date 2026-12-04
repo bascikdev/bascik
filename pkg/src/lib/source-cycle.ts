@@ -5,6 +5,7 @@ import type { ExecEntry } from "./types.ts";
 import { execWatchCoversPath } from "./exec.ts";
 import { locateBuildError } from "./build-error.ts";
 import { isExitInProgress } from "./exit-stoppers.ts";
+import { isHeldPublicationCurrent } from "./compilation-events.ts";
 import {
   nativeClock,
   type FrameworkClock,
@@ -148,8 +149,11 @@ export const createSourceCycle = (options: {
             ]);
           }
           if (pending.size === 0) {
+            // A held reload whose page a newer job has claimed since is
+            // dropped: that job sends its own.
             for (const [event, payload] of heldPublications.values())
-              options.emitter.emit(event, payload);
+              if (isHeldPublicationCurrent(payload))
+                options.emitter.emit(event, payload);
             heldPublications.clear();
           }
         }

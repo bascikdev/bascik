@@ -68,10 +68,34 @@ export const getCompilationPageErrorPolicy = ():
   CompilationPageErrorPolicy | undefined =>
   readCompilationPublisher()?.onPageErrors;
 
-export const publishTranspiled = (payload: {
-  relativePagePath: string;
-}): void => {
+/** Whether the job behind a held `transpiled` publication is still the newest for its page. */
+const heldPublicationIsCurrent = new WeakMap<object, () => boolean>();
+
+/**
+ * Sends the reload for a stored page, or hands it to the compilation that
+ * holds its publications until it ends (the dev boot, an exec source cycle).
+ * `isCurrent` says whether the publishing job is still the newest for the
+ * page: a held reload is sent only while it is (see
+ * {@link isHeldPublicationCurrent}), so it never announces older content
+ * after a newer save or delete was reported.
+ */
+export const publishTranspiled = (
+  payload: { relativePagePath: string },
+  isCurrent?: () => boolean,
+): void => {
   const store = readCompilationPublisher();
-  if (store) store.publish("transpiled", payload);
-  else eventEmitter.emit("transpiled", payload);
+  if (store) {
+    if (isCurrent) heldPublicationIsCurrent.set(payload, isCurrent);
+    store.publish("transpiled", payload);
+  } else eventEmitter.emit("transpiled", payload);
 };
+
+/**
+ * Whether a publication held until its compilation ended is still to be
+ * sent: false once a newer job has claimed the page a held reload announces,
+ * whose own reload follows when it stores.
+ */
+export const isHeldPublicationCurrent = (payload: unknown): boolean =>
+  typeof payload !== "object" ||
+  payload === null ||
+  (heldPublicationIsCurrent.get(payload)?.() ?? true);

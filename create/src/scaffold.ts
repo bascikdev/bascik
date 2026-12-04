@@ -13,10 +13,22 @@ import { vscodeReportLines, writeVscodeFiles } from "./vscode-settings.js";
 import { LANDING_ICONS } from "./templates/landing/icons.js";
 
 /**
- * The `@bascik/bascik` release a new project depends on. The agent skills are
- * installed from the same release's tag, so the two always match.
+ * The range a new project depends on `@bascik/bascik` with: the oldest release
+ * a new project should run. npm installs the newest release a caret range
+ * admits, so a new project starts on the newest 1.x without create-bascik naming
+ * it, and a Bascik release needs no create-bascik release. It is 1.2.0, not the
+ * oldest release the templates build with, because 1.2.0 fixed security issues
+ * (`http.allowedHosts` against DNS rebinding, tokens in query strings written to
+ * the request log).
  */
-export const BASCIK_VERSION = "1.1.0";
+export const BASCIK_RANGE = "^1.2.0";
+
+/**
+ * The range a new project depends on `@bascik/language-server` with: the
+ * oldest release the templates need. The language server is versioned on its
+ * own, so it does not follow `BASCIK_RANGE`.
+ */
+export const LANGUAGE_SERVER_RANGE = "^1.0.0";
 
 // ─── Templates and adapters ───────────────────────────────────────────────────
 
@@ -100,7 +112,7 @@ export interface StarterTemplate {
  * rejects a compatibility date newer than itself and the adapter pins a recent one.
  */
 const WRANGLER_VERSION = "^4.153.0";
-const NETLIFY_CLI_VERSION = "^27.20.0";
+const NETLIFY_CLI_VERSION = "^27.20.1";
 
 export const PACKAGE_JSON = (
   name: string,
@@ -150,13 +162,13 @@ export const PACKAGE_JSON = (
           ...extra.scripts,
         },
         dependencies: {
-          "@bascik/bascik": `^${BASCIK_VERSION}`,
+          "@bascik/bascik": BASCIK_RANGE,
           ...extra.dependencies,
         },
         devDependencies: {
           ...(cloudflare && { "@bascik/adapter-cloudflare": "^1.0.0" }),
           ...(netlify && { "@bascik/adapter-netlify": "^1.0.0" }),
-          "@bascik/language-server": "^1.1.1",
+          "@bascik/language-server": LANGUAGE_SERVER_RANGE,
           "@playwright/test": "^1.62.0",
           "@types/node": "^24.0.0",
           "@vitest/coverage-v8": "^5.0.3",

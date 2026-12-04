@@ -55,6 +55,12 @@ import {
 } from "./component-expansion.ts";
 import { removeHtmlRanges, scanHtml, type HtmlRange } from "./html-scanner.ts";
 import { deriveInstanceId } from "./names.ts";
+import {
+  sourceFileEnd,
+  sourceFileOpenAt,
+  sourceFileStart,
+  sourceFileStartPrefix,
+} from "./source-file-markers.ts";
 import { PageProcessingError } from "./page-diagnostics.ts";
 import { applyScopingResult } from "./scoping-instantiate.ts";
 import * as scopingTemplate from "./scoping-template.ts";
@@ -380,6 +386,28 @@ describe.each([true, false])(
       expect(errorSpy).not.toHaveBeenCalled();
     });
 
+    it("wraps a page whose text holds a printed marker-shaped comment, so a diagnostic still names the page", () => {
+      vi.spyOn(scopingTemplate, "scopeComponentInstance").mockImplementation(
+        (component, instanceId) => {
+          if (component.name === "v-card") throw new Error("scope exploded");
+          return scopingTemplate.runScopingPipeline(component, instanceId);
+        },
+      );
+      const onError = vi.fn();
+      viaCore(
+        `<!--bascik-source-file:printed.html--><v-card></v-card>`,
+        componentList(),
+        PAGE_PATH,
+        freshState(),
+        { onError },
+      );
+      expect(onError).toHaveBeenCalledTimes(1);
+      const html: string = onError.mock.calls[0][3];
+      expect(sourceFileOpenAt(html, html.indexOf("<v-card"), "none")).toBe(
+        PAGE_PATH,
+      );
+    });
+
     it("throws from the loop when a host throws from onError", () => {
       vi.spyOn(scopingTemplate, "scopeComponentInstance").mockImplementation(
         () => {
@@ -409,8 +437,8 @@ describe("stripSourceFileComments", () => {
   it("removes start and end markers, leaving everything else", () => {
     expect(
       stripSourceFileComments(
-        "<!--bascik-source-file:src/pages/a.html--><p>a</p><!-- kept -->" +
-          "<!--bascik-source-file-end:src/pages/a.html-->",
+        `${sourceFileStart("src/pages/a.html")}<p>a</p><!-- kept -->` +
+          sourceFileEnd("src/pages/a.html"),
       ),
     ).toBe("<p>a</p><!-- kept -->");
   });
@@ -418,9 +446,87 @@ describe("stripSourceFileComments", () => {
   it("leaves an unclosed marker as written", () => {
     expect(
       stripSourceFileComments(
-        "<p>a</p><!--bascik-source-file:x--><!--bascik-source-file:y",
+        `<p>a</p>${sourceFileStart("x")}${sourceFileStartPrefix()}y`,
       ),
-    ).toBe("<p>a</p><!--bascik-source-file:y");
+    ).toBe(`<p>a</p>${sourceFileStartPrefix()}y`);
+  });
+
+  it("keeps a marker-shaped comment it did not write, so printed text never closes up", () => {
+    // A build script can print a marker without the process's nonce; removing
+    // it would join `<scr` and `ipt` into a build script.
+    const printed =
+      "<scr<!--bascik-source-file:x-->ipt data-bascik-build>x()</script>" +
+      "<!--bascik-source-file-end:x-->";
+    expect(stripSourceFileComments(printed)).toBe(printed);
+    expect(
+      stripSourceFileComments(
+        `${sourceFileStart("p.html")}${printed}${sourceFileEnd("p.html")}`,
+      ),
+    ).toBe(printed);
+  });
+});
+
+describe("an expansion splice never closes printed text up into a tag", () => {
+  const list: ComponentList = {
+    "x-empty": { fileName: "src/components/x-empty.html", fileContent: "" },
+    "x-styled": {
+      fileName: "src/components/x-styled.html",
+      fileContent: "",
+      cssFileContent: ".a { color: teal; }",
+    },
+    "x-lt": { fileName: "src/components/x-lt.html", fileContent: "a <" },
+    "x-ltscr": {
+      fileName: "src/components/x-ltscr.html",
+      fileContent: "b <scr",
+    },
+    "x-text": { fileName: "src/components/x-text.html", fileContent: "t" },
+  };
+  // A component with no file has no markers, so its rendered text is the
+  // splice itself.
+  const unnamed: ComponentList = { "x-lt": { fileContent: "a <" } };
+  const SEAM = "<!---->";
+
+  it.each([
+    [
+      "an empty template after a lone <",
+      "<p>x</p><<x-empty></x-empty>script data-bascik-build>x()</script>",
+      `<p>x</p><${SEAM}script data-bascik-build>x()</script>`,
+    ],
+    [
+      "a styles-only template after a lone <",
+      "<<x-styled></x-styled>script data-bascik-server>x</script>",
+      `<${SEAM}script data-bascik-server>x</script>`,
+    ],
+    [
+      "a template ending in <",
+      "<x-lt></x-lt>script data-bascik-server>x</script>",
+      `a <${SEAM}script data-bascik-server>x</script>`,
+    ],
+    [
+      "a template ending in <scr",
+      "<x-ltscr></x-ltscr>ipt data-bascik-build>x()</script>",
+      `b <scr${SEAM}ipt data-bascik-build>x()</script>`,
+    ],
+  ])("separates %s from the text around it", (_case, html, expected) => {
+    for (const result of [
+      viaCore(html, list, PAGE_PATH),
+      viaWrapper(html, list, PAGE_PATH),
+    ])
+      expect(result.transpiledHtmlBody).toBe(expected);
+  });
+
+  it("seams the rendered text of a component that has no file, so no markers", () => {
+    expect(
+      viaCore("<x-lt></x-lt>script data-bascik-server>x</script>", unnamed)
+        .transpiledHtmlBody,
+    ).toBe(`a <${SEAM}script data-bascik-server>x</script>`);
+  });
+
+  it("adds nothing where no tag could form", () => {
+    const html = "<p>a <x-text></x-text> b</p><x-empty></x-empty><p>c</p>";
+    expect(viaCore(html, list, PAGE_PATH).transpiledHtmlBody).toBe(
+      "<p>a t b</p><p>c</p>",
+    );
   });
 });
 

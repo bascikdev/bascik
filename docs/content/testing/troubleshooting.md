@@ -228,13 +228,40 @@ One script cannot run at build time and at request time. Remove one directive; s
 
 ### `build script output ... contained <script data-bascik-build>. Printed directive scripts never run; they were removed.`
 
-HTML returned by a build script is expanded like page markup, but a directive script inside it is removed rather than executed. Write directives in source files, and sanitize HTML that comes from a CMS or an API before printing it. See [Printing Untrusted HTML](/scripts/build#printing-untrusted-html).
+HTML returned by a build script is expanded like page markup, but a directive script inside it is removed rather than executed. The same goes for a printed server-script placeholder, `<script type="text/bascik-server">`. Write directives in source files, and sanitize HTML that comes from a CMS or an API before printing it. See [Printing Untrusted HTML](/scripts/build#printing-untrusted-html).
+
+### `build script output ... left a <script> open tag that a later pass could finish or turn into a directive script, so its < was written as &lt;`
+
+A build script printed a `<script` open tag that a later step could finish or rewrite into a directive script. Bascik writes its `<` as `&lt;`, so the tag shows as text. The tag is one of these:
+
+- It has no `>`: the output ends in the middle of it, or a quote in it never closes.
+- An apostrophe in an unquoted value opens a quote that runs past the tag's end, as in `<script src=/a.js data-author=O'Brien>`. Quote the value: `data-author="O'Brien"`.
+- An attribute value holds markup, as in `data-note="a<b"`, or the tag's attributes run across other markup (`<script x=a'b></script>…'>`). Markup is a `<` followed by a letter, `/` or `!`, even inside quotes, so `onload="if(a<b)init()"` counts. Write `<` in attribute values as `&lt;`, or put a space after it (`a < b`).
+
+Any other `<`, such as one followed by a space, is kept as written. Script tag text inside a printed script's code is kept too, unless it is one of the tags above: then, in a JavaScript, JSON or TypeScript script, it is written `<\u0073cript`, with no warning, which means the same in a string, a template literal, a regular expression or code (`s.replace(/<\u0073cript/gi, ""); el.innerHTML = "<b>hi</b>"`), and in a `<style>` it is written `<\73 cript`, which means the same in CSS. Print each `<script>` element whole, from its `<script` to its `</script>`, in one build script's output, and sanitize HTML from a CMS or an API before printing it.
+
+### `minifying the HTML of "…" would have turned text into a directive script … so it is left unminified`
+
+The same warning names the inline scripts or inline styles when their minifier is the one. Minifying would have joined text into a directive script (`0 < script data-bascik-server >` becomes `0<script data-bascik-server>` once the spaces go), or moved part of an authored one, so Bascik keeps that part of the page unminified. Two things cause it:
+
+- HTML a build script printed from a CMS or an API. Sanitize it before printing it.
+- Directive text in the page's own code, such as `"<script data-bascik-server>"` in a string in a client script that the HTML minifier moves to the end of the page. Write its `<` as `\x3c`.
+
+Comments the HTML minifier drops never cause it: in a minified build, a server script you commented out goes with its comment, and a comment that only mentions `<script data-bascik-server>` does not change the script after it. On the dev server and with `minify.html: false`, nothing drops the comment, and Bascik still reads directive text inside it, so delete a server script you disabled rather than commenting it out, and leave the tag name out of a comment that describes one.
+
+### `compile TypeScript: a compiled or bundled <script> turned text into a directive script`
+
+A `<script type="text/typescript">` block, or a `.ts` file a `<script src>` names (one a build script printed, or your own), compiled into code that holds directive text: bundling its imports joins strings and decodes escapes, so `'<' + 'script data-bascik-server>'` becomes `"<script data-bascik-server>"`. The page fails instead of staging that text as a server script. Sanitize printed HTML. In your own code, build such text at run time, as in `["<", "script data-bascik-server>"].join("")`, which the bundler does not join; an escape such as `\x3c` does not help there, because the bundler decodes it.
 
 ### A build script reads the wrong `process.env` values
 
 Build scripts receive `BASCIK_SITE_URL`, `BASCIK_BASE`, and the page-context variables; your own `.env` values are loaded from the project root. A variable that changes the output must also be listed in `scripts.cache.environment`, or the cached output from the previous value is reused. See [Environment Variables](/scripts/build#environment-variables).
 
 ## Server and stream scripts
+
+### `Server script placeholder "…" names a server script of "…", not of "…"`
+
+A page in `dist/` holds the placeholder of another page's server script (`<script type="text/bascik-server" data-bascik-server-id="…">`), or the same placeholder twice (`appears more than once`). A page runs only the server scripts its own build staged, so `bascik --server` refuses to start, and an adapter build (`--target`) fails with the same reason. The page's HTML was copied or edited from another page, by hand or by a `pipeline.exec` step, or a build script printed the placeholder with [`security.stripDirectiveScripts: false`](/configuration#security). Remove the placeholder from the page, or run `bascik --build` again if `dist/` is out of date.
 
 ### The server script section is empty on my static host
 

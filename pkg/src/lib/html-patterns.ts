@@ -201,6 +201,33 @@ const REQUEST_DIRECTIVE_MARKER_RE =
 const PLACEHOLDER_TYPE_RE =
   /[\t\n\f\r /]type[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[\t\n\f\r ]*text\/bascik-server[\t\n\f\r ]*"|'[\t\n\f\r ]*text\/bascik-server[\t\n\f\r ]*'|text\/bascik-server(?=[\t\n\f\r >]))/gi;
 
+/**
+ * Where a sidecar placeholder's `type` attribute starts in `html` (the
+ * separator before `type`), in increasing order, in the request planner's
+ * grammar (`PLACEHOLDER_TYPE_RE`). The planner is the only reader that runs
+ * a placeholder: an adapter's site graph serves only what the planner reads
+ * (`splitDistPageIntoSegments`). Anchors for `createMarkerWalk`: they hold
+ * neither `>` nor quotes.
+ */
+export const findPlaceholderTypeAnchors = (html: string): number[] =>
+  findMarkerAnchors(html, PLACEHOLDER_TYPE_RE, (at) => at);
+
+/**
+ * Any script directive's name, for `findWhitespaceMarkerAnchors`: the literal
+ * (`gi`) and the sticky marker (`iy`), JavaScript's `\s` and then the name as
+ * a whole attribute name, which ends at `\s`, `=`, `/`, `>` or the end of
+ * the text. Group 1 of the marker is the name. Every recognizer reads a
+ * directive name after `\s` (the gate, `scanRequestScripts`) or after tag
+ * whitespace (`BUILD_SCRIPT_RE`), and none reads less after it, so
+ * `removeOutputDirectives`, which anchors here, removes a superset of what
+ * each of them reads. A new recognizer of printed output must read a subset
+ * of this marker, or this marker must grow.
+ */
+export const ANY_DIRECTIVE_NAME_LITERAL_RE =
+  /data-bascik-(?:build-once|build|server|stream|routes)/gi;
+export const ANY_DIRECTIVE_NAME_MARKER_RE =
+  /\s(data-bascik-(?:build-once|build|server|stream|routes))(?=[\s=/>]|$)/iy;
+
 /** Where each placeholder `type` marker starts, and where it ends. */
 const findPlaceholderTypeMarkers = (
   html: string,

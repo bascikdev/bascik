@@ -1,7 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { parse } from "parse5";
-import { minifyScriptTagsInHtml } from "./page-minification.ts";
+import {
+  minifyInlineStyles,
+  minifyPageHtml,
+  minifyScriptTagsInHtml,
+  sameDirectiveScripts,
+} from "./page-minification.ts";
+import { minifyCss } from "./css-minifier.ts";
+import { minifyHtml } from "./html-minifier.ts";
 import { minifyJs } from "./js-minifier.ts";
+import { scanRequestScripts } from "./html-patterns.ts";
+import { removeOutputDirectives } from "./output-directives.ts";
 
 /** The tag names of `<body>`'s children, and each `<script>`'s text, as a browser parses it. */
 const bodyAsParsed = (html: string): string[] => {
@@ -157,5 +166,163 @@ describe("inline script minification uses original source spans", () => {
       "<!-- <script>comment()</script> --><textarea><script>text()</script></textarea><script>real()</script>",
     );
     expect(minifier).toHaveBeenCalledExactlyOnceWith(" real() ");
+  });
+});
+
+describe("minification never makes or changes a directive script", () => {
+  const PAYLOAD = 'export default () => "PWNED"';
+  const AUTHORED =
+    '<script\n  type="module"\n  data-bascik-server\n>export default () => "ok"</script\n>';
+
+  it("keeps the inline scripts unminified when minifying would join one into a server script", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const html = `<p>a</p><script>0 < script data-bascik-server > ${PAYLOAD} < /script></script>`;
+      // The built-in minifier drops the spaces around `<`.
+      expect(minifyJs(`0 < script data-bascik-server > x`)).toBe(
+        "0<script data-bascik-server>x",
+      );
+      expect(await minifyScriptTagsInHtml(html, minifyJs, "pages/a.html")).toBe(
+        html,
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /minifying the inline scripts of "pages\/a\.html" would have turned text into a directive script/,
+        ),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps the inline styles unminified when minifying would join one into a server script", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const html = `<style>a{color:red}</**/script data-bascik-server>${PAYLOAD}</**//script></style>`;
+      expect(await minifyInlineStyles(html, minifyCss)).toBe(html);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps the HTML unminified when hoisting would move an authored server script's open tag onto printed text", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // A browser reads the unclosed `x="` as stretching over the authored
+      // open tag up to its first `"`, so the minifier hoists the two.
+      const html = `<main><script>x()</script x=">${AUTHORED}<script async>${PAYLOAD}</script></main>`;
+      expect(sameDirectiveScripts(html, minifyHtml(html), true)).toBe(false);
+      expect(minifyPageHtml(html)).toBe(html);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("still minifies a page whose authored directive scripts Prettier wrapped", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const html = `<main>\n  <p>a</p>\n  ${AUTHORED}\n  <script>\n    const a = 1;\n    console.log(a);\n  </script>\n  <style>\n    a { color: red; }\n  </style>\n</main>`;
+      const minifiedHtml = minifyPageHtml(html);
+      expect(minifiedHtml).not.toBe(html);
+      expect(minifiedHtml).toContain(
+        '<script type="module" data-bascik-server >export default () => "ok"</script >',
+      );
+      expect(await minifyScriptTagsInHtml(html, minifyJs)).toContain(
+        "const a=1;",
+      );
+      expect(await minifyInlineStyles(html, minifyCss)).toContain(
+        "<style>a{color:red;}</style>",
+      );
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each([
+    [
+      "a server script the author commented out",
+      `<main><p>a</p><!-- Disabled for now: <script data-bascik-server>${PAYLOAD}</script> --><p>b</p></main>`,
+      "<main><p>a</p><p>b</p></main>",
+    ],
+    [
+      "a comment that mentions the tag before a server script",
+      `<main><!-- The <script data-bascik-server> below prints the time -->\n${AUTHORED}</main>`,
+      `<main><script type="module" data-bascik-server >export default () => "ok"</script ></main>`,
+    ],
+  ])(
+    "minifies a page with %s: the comments it drops never count",
+    (_case, html, expected) => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        expect(minifyPageHtml(html, "pages/a.html")).toBe(expected);
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
+
+  it("compares with the comments dropped the way the minifier drops them, seams included", () => {
+    // Dropping the comment would join `<` and `script …` into a server
+    // script tag; the minifier writes a seam there, and so does the
+    // baseline, so the page minifies with no warning.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const html = `<main><p>a</p><<!-- c -->script data-bascik-server>${PAYLOAD}</script></main>`;
+      const minified = minifyPageHtml(html, "pages/a.html");
+      expect(minified).not.toBe(html);
+      expect(minified).not.toContain("<!-- c -->");
+      expect(scanRequestScripts(minified, false)).toEqual([]);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("compares with the comments dropped, so a tag whose quote a comment closes must reach it as text", () => {
+    // The chain from `<script` reads `'b"><!--'` as one quoted value; without
+    // the comment it reads `'b">'` and then the directive name. The guard
+    // takes the page without that comment as its baseline, so it lets this
+    // through: removal writes such a printed tag as text instead
+    // (output-directives.ts), and the cleaned page minifies to no directive.
+    const printed = `<p title="<script x=a'b"><!--'-->' data-bascik-server>${PAYLOAD}</script>`;
+    const raw = minifyPageHtml(`<main>${printed}</main>`);
+    expect(scanRequestScripts(raw, false)).toHaveLength(1);
+    const cleaned = removeOutputDirectives(printed).html;
+    const minified = minifyPageHtml(`<main>${cleaned}</main>`);
+    expect(minified).toContain("&lt;script");
+    expect(scanRequestScripts(minified, false)).toEqual([]);
+  });
+
+  it("compares open and end tags exactly, or with tag whitespace collapsed", () => {
+    const wrapped = `<script\n  data-bascik-server\n>x</script\n>`;
+    const collapsed = `<script data-bascik-server >x</script >`;
+    expect(sameDirectiveScripts(wrapped, collapsed)).toBe(false);
+    expect(sameDirectiveScripts(wrapped, collapsed, true)).toBe(true);
+    // A body, an attribute or a new element is a change either way.
+    expect(
+      sameDirectiveScripts(
+        wrapped,
+        `<script data-bascik-server >y</script >`,
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      sameDirectiveScripts(
+        wrapped,
+        `<script src="data:," data-bascik-server >x</script >`,
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      sameDirectiveScripts(
+        wrapped,
+        `${collapsed}<script data-bascik-stream>z</script>`,
+        true,
+      ),
+    ).toBe(false);
   });
 });
