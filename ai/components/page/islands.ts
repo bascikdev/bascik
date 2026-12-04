@@ -127,17 +127,41 @@ const URL_ATTRIBUTES = new Set([
 const ANIMATIONS =
   "set, animate, animateMotion, animateTransform, animateColor";
 
+/** Attributes that only ever load an image, where a `data:image/` URL is safe. */
+const IMAGE_ATTRIBUTES = new Set(["src", "poster", "background"]);
+
+/** Elements whose `src` loads only an image (or a video's frames). */
+const IMAGE_ELEMENTS = new Set(["img", "input", "video", "image", "source"]);
+
 /**
- * True when a URL would run script: `javascript:`, read as the browser's URL
- * parser reads it, which drops tabs and newlines anywhere and leading and
- * trailing control characters and spaces (`java&#9;script:`, `&#1;javascript:`).
+ * True when a URL could run script, read as the browser's URL parser reads
+ * it, which drops tabs and newlines anywhere and leading and trailing control
+ * characters and spaces (`java&#9;script:`, `&#1;javascript:`): any
+ * `javascript:` or `vbscript:` URL, and a `data:` URL unless it is an image
+ * that an image element's image attribute loads. Without the attribute and
+ * element, every `data:` URL counts.
  */
-export function runsScript(url: string): boolean {
+export function runsScript(
+  url: string,
+  attribute?: string,
+  element?: string,
+): boolean {
   const read = url
     .replace(/[\t\n\r]/g, "")
     .replace(/^[\u0000-\u0020]+/, "")
     .toLowerCase();
-  return read.startsWith("javascript:");
+  if (read.startsWith("javascript:") || read.startsWith("vbscript:"))
+    return true;
+  if (!read.startsWith("data:")) return false;
+  // An image element never runs script from what it loads, even SVG, so
+  // any `data:image/` URL is safe in its image attribute.
+  return !(
+    read.startsWith("data:image/") &&
+    attribute !== undefined &&
+    IMAGE_ATTRIBUTES.has(attribute) &&
+    element !== undefined &&
+    IMAGE_ELEMENTS.has(element)
+  );
 }
 
 /**
@@ -153,8 +177,8 @@ function isolatedFrame(frame: Element): boolean {
 
 /**
  * Remove what could run, or change the page, from a parsed fragment:
- * scripts (JSON data blocks stay), event handler attributes, `javascript:`
- * URLs however they are spelled, frames that could reach the page, plugins
+ * scripts (JSON data blocks stay), event handler attributes, `javascript:`,
+ * `vbscript:` and non-image `data:` URLs however they are spelled, frames that could reach the page, plugins
  * (`object`, `embed`), `base` and `meta`, and SVG animations that set a URL.
  * Template contents are cleaned too, since a setup may clone them.
  */
@@ -177,7 +201,10 @@ export function inert(root: ParentNode): void {
     for (const { name, value } of [...element.attributes]) {
       const lower = name.toLowerCase();
       if (lower.startsWith("on")) element.removeAttribute(name);
-      else if (URL_ATTRIBUTES.has(lower) && runsScript(value)) {
+      else if (
+        URL_ATTRIBUTES.has(lower) &&
+        runsScript(value, lower, element.localName.toLowerCase())
+      ) {
         element.removeAttribute(name);
       }
     }
