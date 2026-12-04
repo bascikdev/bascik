@@ -14,6 +14,9 @@ Every release goes through one pull request and then `yarn release`:
    `## [create-bascik 1.1.1] - 2026-11-22`, with a comparison link between that
    package's tags (`[create-bascik 1.1.1]: .../compare/create-v1.1.0...create-v1.1.1`).
    Remove the `## [Unreleased]` heading when nothing is left under it.
+   `yarn release` uses this section as the GitHub Release notes and refuses to push
+   any tag when it is missing. The VS Code extension's own section is named
+   `## [VS Code extension <version>]`.
 2. **Versions and ranges.** Each package that changed should already have a new
    `version` from the pull request that changed it; `yarn check:versions` lists any
    package whose released version no longer matches what it ships. Packages that did
@@ -71,6 +74,7 @@ yarn release extension --extension-pre
 yarn release --latest               # Print npm dist-tag commands; does not release
 yarn release pkg create --latest    # Print commands for selected npm packages
 yarn release --dry-run             # Print tag-push commands without publishing
+yarn release pkg --github-release  # Only create a missing GitHub Release for a pushed tag
 ```
 
 1.0.0 bumps all six artifacts, so the plain `yarn release` is its command. A later release
@@ -85,7 +89,19 @@ commit ships in stages:
 3. VS Code extension.
 
 The script waits for successful Actions runs and npm availability between stages.
-Failures stop later stages. `--dry-run` fetches `main` and prints commands without
+Failures stop later stages. After the last stage it creates the GitHub Release from the
+changelog section, since the release workflow only publishes the packages:
+
+- When `@bascik/bascik` ships, one release, `Bascik <version>`, from `## [<version>]`.
+  It becomes the repository's Latest release (a prerelease version is marked as a
+  prerelease instead).
+- Otherwise one release per package with its own section (`create-bascik 1.1.1`,
+  `VS Code extension 1.0.3`). These never take Latest. A package whose bullets sit in
+  a Bascik section ships inside that release's notes.
+
+If creating the GitHub Release fails after the packages are out, rerun with the same
+packages and `--github-release`: it pushes nothing and creates only the releases that
+are missing for tags already on origin. `--dry-run` fetches `main` and prints commands without
 pushing. CI independently rejects off-main tags with `.github/scripts/release-on-main.mjs`.
 
 Existing tags are never replaced. Select only unreleased packages; their
@@ -107,13 +123,9 @@ Extension versions must be plain `x.y.z`; `--extension-pre` uses
 
 ## After publishing
 
-1. **GitHub Release.** The release workflow pushes tags but creates no GitHub Release,
-   and the repository's Releases panel is what evaluators look at. Create one for the
-   `@bascik/bascik` tag from the changelog section:
-
-   ```sh
-   gh release create v1.0.0 --title "Bascik 1.0.0" --notes-file <(sed -n '/^## \[1.0.0\]/,/^## \[/p' CHANGELOG.md | sed '$d')
-   ```
+1. **GitHub Release.** `yarn release` created it; check that
+   [Releases](https://github.com/bascikdev/bascik/releases) shows it, with Latest on
+   the newest Bascik version. When it is missing, run `yarn release <packages> --github-release`.
 
 2. **Prerelease dist-tags.** When a stable version follows a prerelease channel, point
    that channel at the stable version so old install commands keep working. Before 1.0.0,
