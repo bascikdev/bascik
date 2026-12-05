@@ -1,0 +1,12 @@
+<!-- @bascik
+A responsive grid. Put two or more stat-tile components, or other small components of the same kind, in it so they sit side by side.
+-->
+<style>
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 0.75rem;
+    margin: 0;
+  }
+</style>
+<div class="grid" data-testid="card-grid"><span data-bascik-slot></span></div>

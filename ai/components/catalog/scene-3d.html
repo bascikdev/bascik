@@ -1,0 +1,121 @@
+<!-- @bascik
+A simple interactive 3D illustration: a molecule, a floor layout, a comparison of sizes, points in space. title names it and caption says what to notice. Put one scene-object inside per object (up to 200). Readers can drag to rotate it; a table of the objects is always shown below. Use it when depth or position in space is the point; for plain numbers use bar-chart.
+-->
+<style>
+  .scene {
+    margin: 0;
+  }
+  .title {
+    margin-bottom: 0.5rem;
+    font-weight: 600;
+  }
+  .stage {
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: pan-y;
+    cursor: grab;
+  }
+  .canvas:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .caption {
+    margin: 0.5rem 0 0;
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
+  .objects {
+    margin-top: 0.75rem;
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  .table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8125rem;
+  }
+  .head {
+    text-align: left;
+    padding: 0.35rem 0.6rem;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .status {
+    margin: 0.5rem 0 0;
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
+</style>
+<figure id="root" class="scene" data-scene-3d data-testid="scene-3d">
+  <figcaption
+    class="title"
+    data-scene-title
+    data-bascik-prop-title
+  ></figcaption>
+  <div class="stage" id="stage" data-scene-stage hidden>
+    <canvas
+      id="canvas"
+      class="canvas"
+      data-scene-canvas
+      tabindex="0"
+      data-testid="scene-3d-canvas"
+    ></canvas>
+  </div>
+  <p class="caption" data-bascik-prop-caption></p>
+  <div class="objects">
+    <div class="scroll">
+      <table class="table" data-testid="scene-3d-table">
+        <caption class="sr">
+          Objects in the scene
+        </caption>
+        <thead>
+          <tr>
+            <th class="head">Shape</th>
+            <th class="head">X</th>
+            <th class="head">Y</th>
+            <th class="head">Z</th>
+            <th class="head">Size</th>
+            <th class="head">Color</th>
+            <th class="head">Label</th>
+          </tr>
+        </thead>
+        <tbody class="rows" data-scene-rows>
+          <span data-bascik-slot></span>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p
+    id="status"
+    class="status"
+    role="status"
+    data-scene-status
+    data-testid="scene-3d-status"
+  ></p>
+  <script type="text/typescript">
+    import { setupScene3d } from "./scene-3d/scene.ts";
+
+    setupScene3d(document.getElementById("root")!);
+  </script>
+</figure>

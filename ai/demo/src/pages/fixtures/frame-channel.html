@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bascik Chat: frame channel</title>
+    <meta
+      name="description"
+      content="A fixture for the browser specs: a page and its frame talk through a checked channel."
+    />
+    <meta name="robots" content="noindex" />
+  </head>
+  <body>
+    <!-- For e2e/page-modules.spec.ts: the page's side of a frame channel,
+         which logs every message it accepts. -->
+    <main>
+      <iframe
+        src="/fixtures/frame-child"
+        title="The shelf"
+        data-testid="channel-frame"
+      ></iframe>
+      <output data-testid="channel-log"></output>
+    </main>
+    <script type="text/typescript">
+      import { createFrameChannel } from "../../../../components/page/frame-channel.ts";
+
+      const FRAME = '[data-testid="channel-frame"]';
+      const LOG = '[data-testid="channel-log"]';
+      const frame = document.querySelector<HTMLIFrameElement>(FRAME)!;
+      const log = document.querySelector<HTMLOutputElement>(LOG)!;
+      const seen: string[] = [];
+      const channel = createFrameChannel(frame, location.origin, {
+        accept: ["ready", "pong"],
+        onMessage: (message) => {
+          seen.push(JSON.stringify(message));
+          log.textContent = seen.join(" ");
+          if (message.type === "ready") channel.send({ type: "ping", text: "hello" });
+        },
+      });
+      // A message from this page itself is from the wrong window.
+      window.postMessage({ type: "ready" }, location.origin);
+    </script>
+  </body>
+</html>
