@@ -19,9 +19,13 @@ import { finalizeOwnedArtifacts } from "./lib/ownership.ts";
 import {
   scanApiRouteFiles,
   formatApiRouteWarning,
+  shouldWarnStaticApiRoutes,
   buildApiRouteTree,
 } from "./lib/api-routes.ts";
-import { withCompilationPublisher } from "./lib/compilation-events.ts";
+import {
+  isHeldPublicationCurrent,
+  withCompilationPublisher,
+} from "./lib/compilation-events.ts";
 import { eventEmitter } from "./lib/events.ts";
 import {
   assertProductionBuildState,
@@ -311,7 +315,10 @@ export const runTranspile = async (
       const apiDir = BascikConfig.directory?.api ?? "src/api";
       const absoluteApiDir = resolve(projectRoot, apiDir);
       const apiFiles = await scanApiRouteFiles(absoluteApiDir);
-      if (apiFiles.length > 0) {
+      if (
+        apiFiles.length > 0 &&
+        shouldWarnStaticApiRoutes(BascikConfig.logging)
+      ) {
         try {
           const routes = buildApiRouteTree(
             apiFiles,
@@ -361,8 +368,10 @@ export const runTranspile = async (
         ),
     });
     await toleratingExecFailure(() => runExecPhase("post"));
+    // A held reload whose page a newer save or delete has claimed since is
+    // dropped: that job sends its own.
     for (const [event, payload] of publications)
-      eventEmitter.emit(event, payload);
+      if (isHeldPublicationCurrent(payload)) eventEmitter.emit(event, payload);
     const version = await readVersion();
     await writeBuildState("development", version);
     const sidecarPath = await serverSidecarRegistry.writeSidecar(version);

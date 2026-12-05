@@ -141,7 +141,7 @@ import type {
   TranspilePageResult,
 } from "./types.ts";
 import { READY_GRACE_MS, WorkerPool } from "./worker-pool.ts";
-import { registerExitStopper } from "./exit-stoppers.ts";
+import { isExitInProgress, registerExitStopper } from "./exit-stoppers.ts";
 
 import {
   PageProcessingError,
@@ -328,7 +328,7 @@ const withRequestRenderedPages = (pages: string[]): string[] => [
   ...new Set([...pages, ...mem.pagesWithServerScriptPlan()]),
 ];
 
-export const templateToGeneratedRelativePaths = new Map<string, Set<string>>();
+export const templateToGeneratedRelativePaths = pagePathMap<Set<string>>();
 
 export const clearTemplateRoutesCache = (): void => {
   templateToGeneratedRelativePaths.clear();
@@ -523,7 +523,7 @@ const createCompileQueue = <T extends string | PageJob>(items: T[]) => {
   };
 };
 
-const pageProcessingQueues = new Map<string, Promise<unknown>>();
+const pageProcessingQueues = pagePathMap<Promise<unknown>>();
 
 // ─── Generation ownership ─────────────────────────────────────────────────────
 // Every compilation/publication entrypoint for a page claims a monotonically
@@ -639,6 +639,11 @@ export const processPageBatch = async (
   initialPageErrors: PageProcessingError[] = [],
   /** Receives every page's build-script counts, for the boot summary line. */
   scriptStats?: BuildScriptStats,
+  /**
+   * Generations the caller claimed for some pages before it read them; those
+   * pages are not claimed again here.
+   */
+  claimed?: ReadonlyMap<string, number>,
 ): Promise<string[]> => {
   // A shared syntax checker that stopped in an earlier build gets a fresh start.
   resetModuleCheckerForBuild();
@@ -658,7 +663,7 @@ export const processPageBatch = async (
   const claimPage = (pagePath: string): number => {
     let gen = pagesClaimed.get(pagePath);
     if (gen === undefined) {
-      gen = nextPageGeneration(pagePath);
+      gen = claimed?.get(pagePath) ?? nextPageGeneration(pagePath);
       pagesClaimed.set(pagePath, gen);
     }
     return gen;
@@ -738,6 +743,12 @@ export const processPageBatch = async (
         }
       }
       if (!BascikConfig.isBuild) {
+        const componentManifest = await devManifestForPage(
+          componentList!,
+          result.distHtml,
+        );
+        // A newer job may have claimed the page while the manifest built.
+        if (!isCurrentGeneration(job.pagePath, generation)) return result;
         await mem.storePage({
           relativePagePath: result.relativePagePath,
           absolutePagePath: result.absolutePagePath,
@@ -745,10 +756,7 @@ export const processPageBatch = async (
           usedComponentsNames: result.usedComponentsNames,
           fileDependencies: result.fileDependencies,
           cspHashes: result.cspHashes,
-          componentManifest: await devManifestForPage(
-            componentList!,
-            result.distHtml,
-          ),
+          componentManifest,
         });
         void queueTranspiledPageWrite({
           relativePagePath: result.relativePagePath,
@@ -758,7 +766,9 @@ export const processPageBatch = async (
           generation,
         });
       }
-      publishTranspiled({ relativePagePath: result.relativePagePath });
+      publishTranspiled({ relativePagePath: result.relativePagePath }, () =>
+        isCurrentGeneration(job.pagePath, generation),
+      );
     }
     return result;
   };
@@ -1159,20 +1169,36 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
       useWorkers && pageList.length > 0
         ? startPagePool(pageList, maxWorkers)
         : null;
-    return { pageList, pool };
+    // Each page's generation is claimed as soon as the pages are known,
+    // before any of them is read (a route template is read during
+    // expansion) and before the component list loads, on both paths. So a
+    // save, delete or component edit that comes later supersedes this
+    // rebuild for that page, and one that came earlier, whose job may still
+    // be compiling what it read then, is superseded by it: this rebuild
+    // reads after it.
+    const generations = new Map(
+      pageList.map((pagePath) => [pagePath, nextPageGeneration(pagePath)]),
+    );
+    return { pageList, pool, generations };
   });
   const phase: PagePoolPhase = { listed };
   if (useWorkers) pagePoolPhases.add(phase);
   let pageList: string[];
   let pool: PagePool | null;
+  let generations: Map<string, number>;
   let componentList: ComponentList;
   let globalStylesHtml: string;
   try {
-    [{ pageList, pool }, componentList, globalStylesHtml] = await Promise.all([
-      listed,
-      loadComponentList(),
-      resolveInlineStylesHtml(),
-    ]);
+    [{ pageList, pool, generations }, componentList, globalStylesHtml] =
+      await Promise.all([
+        listed,
+        // Loaded only once the pages are listed and their generations taken:
+        // a component edit that lands while it loads then claims after this
+        // rebuild and supersedes it, instead of the rebuild claiming over the
+        // edit and storing the old component.
+        listed.then(() => loadComponentList()),
+        resolveInlineStylesHtml(),
+      ]);
   } catch (error) {
     // Promise.all rejects on the first failure, which can come before the
     // page list (and so the pool) exists: wait for it, then stop the pool,
@@ -1251,20 +1277,9 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
     ];
     const results: PageWorkerResult[] = [];
     const pageErrors: PageProcessingError[] = [...expansionErrors];
-    // A broad worker rebuild captures each page's current generation WITHOUT
-    // bumping it, so a concurrent specific page edit (pageProcessing) or a
-    // newer batch that bumps a higher generation always supersedes this broad
-    // pass. The worker publishes only if its captured generation is still the
-    // latest when the result finally lands.
-    const pagesClaimed = new Map<string, number>();
-    for (const job of allJobs) {
-      if (!pagesClaimed.has(job.pagePath)) {
-        pagesClaimed.set(
-          job.pagePath,
-          pageGenerations.get(pageGenKey(job.pagePath)) ?? 0,
-        );
-      }
-    }
+    // Claimed when the pages were listed (above). A worker result is
+    // published only if its generation is still the latest when it lands.
+    const pagesClaimed = generations;
 
     // Apply main-thread side effects for one worker result. The page bytes
     // arrived as a transferred ArrayBuffer (prompt 86); wrap them in a Buffer
@@ -1308,6 +1323,12 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
               cspHashes: result.cspHashes,
             });
           } else {
+            const componentManifest = await devManifestForPage(
+              componentList,
+              pageBytes,
+            );
+            // A newer job may have claimed the page while the manifest built.
+            if (!isCurrentGeneration(job.pagePath, generation)) return result;
             await mem.storePage({
               relativePagePath: result.relativePagePath,
               absolutePagePath: result.absolutePagePath,
@@ -1315,10 +1336,7 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
               usedComponentsNames: result.usedComponentsNames,
               fileDependencies: result.fileDependencies,
               cspHashes: result.cspHashes,
-              componentManifest: await devManifestForPage(
-                componentList,
-                pageBytes,
-              ),
+              componentManifest,
             });
             void queueTranspiledPageWrite({
               relativePagePath: result.relativePagePath,
@@ -1328,7 +1346,9 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
               generation,
             });
           }
-          publishTranspiled({ relativePagePath: result.relativePagePath });
+          publishTranspiled({ relativePagePath: result.relativePagePath }, () =>
+            isCurrentGeneration(job.pagePath, generation),
+          );
         }
         return result;
       } catch (error) {
@@ -1414,6 +1434,7 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
       globalStylesHtml,
       expansionErrors,
       scriptStats,
+      generations,
     );
   }
 
@@ -1429,10 +1450,14 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
   // means a cold cache (the first dev boot after a build, or a shared helper
   // edited), all cached means the time went elsewhere. Painted only when
   // present: `styleText` wraps even an empty string in escape codes on a TTY.
+  // A shutdown that began while the last pages finished (a Ctrl-C or SIGTERM
+  // during the first dev build) is the last thing the terminal says: a
+  // success line after "shutting down" would read as the server carrying on.
   const scriptSummary = formatBuildScriptSummary(scriptStats);
-  console.log(
-    `\n${colorOut.green(`✓ ${count} page${count !== 1 ? "s" : ""} transpiled`)} in ${colorOut.bold(formatDuration(elapsed))}${scriptSummary ? colorOut.dim(scriptSummary) : ""}`,
-  );
+  if (!isExitInProgress())
+    console.log(
+      `\n${colorOut.green(`✓ ${count} page${count !== 1 ? "s" : ""} transpiled`)} in ${colorOut.bold(formatDuration(elapsed))}${scriptSummary ? colorOut.dim(scriptSummary) : ""}`,
+    );
 
   if (
     !useWorkers &&
@@ -1498,6 +1523,16 @@ export const pageProcessing = (
               cspHashes,
             } = result;
             if (!BascikConfig.isBuild) {
+              const componentManifest = await devManifestForPage(
+                componentList,
+                distHtml,
+              );
+              // A newer job may have claimed the page while the manifest
+              // built.
+              if (!isCurrentGeneration(pagePath, generation)) {
+                resolveAvailable(undefined);
+                return undefined;
+              }
               await mem.storePage({
                 relativePagePath,
                 absolutePagePath,
@@ -1505,10 +1540,7 @@ export const pageProcessing = (
                 usedComponentsNames,
                 fileDependencies,
                 cspHashes,
-                componentManifest: await devManifestForPage(
-                  componentList,
-                  distHtml,
-                ),
+                componentManifest,
               });
               void queueTranspiledPageWrite({
                 relativePagePath,
@@ -1518,7 +1550,9 @@ export const pageProcessing = (
                 generation,
               });
             }
-            publishTranspiled({ relativePagePath });
+            publishTranspiled({ relativePagePath }, () =>
+              isCurrentGeneration(pagePath, generation),
+            );
             resolveAvailable(relativePagePath);
             return relativePagePath;
           }
@@ -1532,10 +1566,15 @@ export const pageProcessing = (
           resolveAvailable(undefined);
           return undefined;
         }
+        // The batch publishes under this save's own generation, claimed
+        // before the template was read, instead of claiming one after it.
         const relativePaths = await processPageBatch(
           jobs,
           componentList,
           globalStylesHtml,
+          [],
+          undefined,
+          new Map([[pagePath, generation]]),
         );
         resolveAvailable(relativePaths[0]);
         return relativePaths[0];
@@ -1570,13 +1609,70 @@ export const removePage = async (absolutePagePath: string): Promise<void> => {
     mem.removePage(absolutePagePath);
   }
 
-  const tracked = templateToGeneratedRelativePaths.get(absolutePagePath);
-  if (tracked) {
-    for (const rel of tracked) {
-      await deleteDistFile(rel);
-    }
-    templateToGeneratedRelativePaths.delete(absolutePagePath);
-  } else {
-    await deleteDistFile(relativePagePath);
-  }
+  // dist/ is cleared on the page's queue, after the writes already queued for
+  // it: one that passed its generation check before the bump may still be
+  // landing, and would put the file back after an earlier removal. A write
+  // queued later waits for this removal.
+  // A template's routes are read now, before that wait: a template re-created
+  // meanwhile records its own routes, which are not this deletion's to remove.
+  const deletedGeneration = pageGenerations.get(pageGenKey(absolutePagePath));
+  const recordedAtDelete =
+    templateToGeneratedRelativePaths.get(absolutePagePath);
+  const current =
+    pageProcessingQueues.get(absolutePagePath) ?? Promise.resolve();
+  const removal = current
+    .catch(() => {})
+    .then(async () => {
+      // Routes recorded while the removal waited are still the deleted
+      // template's when no job has claimed the page since the delete (an
+      // older job's expansion); after a re-create's claim they are its own.
+      const recordedNow =
+        templateToGeneratedRelativePaths.get(absolutePagePath);
+      const ownsRecordedNow =
+        pageGenerations.get(pageGenKey(absolutePagePath)) === deletedGeneration;
+      const tracked = new Set([
+        ...(recordedAtDelete ?? []),
+        ...((ownsRecordedNow && recordedNow) || []),
+      ]);
+      if (tracked.size > 0) {
+        for (const rel of tracked) {
+          await deleteDistFile(rel);
+        }
+        if (ownsRecordedNow || recordedNow === recordedAtDelete) {
+          templateToGeneratedRelativePaths.delete(absolutePagePath);
+        }
+      } else {
+        await deleteDistFile(relativePagePath);
+      }
+    })
+    .finally(() => {
+      if (pageProcessingQueues.get(absolutePagePath) === removal) {
+        pageProcessingQueues.delete(absolutePagePath);
+      }
+    });
+  pageProcessingQueues.set(absolutePagePath, removal);
+  await removal;
 };
+
+/**
+ * A map keyed by page path that treats relative and absolute aliases of a page
+ * as one key ({@link pageGenKey}), as generation ownership does: a removal
+ * through one alias waits for a write queued through the other, and finds the
+ * routes a template recorded under either.
+ */
+function pagePathMap<V>(): Map<string, V> {
+  return new (class extends Map<string, V> {
+    override get(pagePath: string): V | undefined {
+      return super.get(pageGenKey(pagePath));
+    }
+    override has(pagePath: string): boolean {
+      return super.has(pageGenKey(pagePath));
+    }
+    override set(pagePath: string, value: V): this {
+      return super.set(pageGenKey(pagePath), value);
+    }
+    override delete(pagePath: string): boolean {
+      return super.delete(pageGenKey(pagePath));
+    }
+  })();
+}

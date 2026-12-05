@@ -182,6 +182,75 @@ describe("executeGracefulShutdown", () => {
     expect(mockExit).toHaveBeenCalledWith(0, "SIGTERM");
   });
 
+  it("runs afterServerClose once the server has closed, and exits only after it settles", async () => {
+    const mockExit = vi.fn();
+    const order: string[] = [];
+    let closeCallback: ((err?: Error) => void) | undefined;
+    let finishHook: () => void = () => {};
+    const shutdown = createGracefulShutdownHandler({
+      server: {
+        close: vi.fn((cb?: (err?: Error) => void) => {
+          closeCallback = cb;
+        }),
+      } as any,
+      drainTimeout: 5000,
+      runShutdownHandlers: vi.fn().mockResolvedValue(undefined),
+      afterServerClose: () => {
+        order.push("hook started");
+        return new Promise<void>((done) => {
+          finishHook = done;
+        });
+      },
+      exit: mockExit,
+    });
+
+    shutdown("SIGTERM");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(order).toEqual([]);
+
+    order.push("server closed");
+    closeCallback?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(order).toEqual(["server closed", "hook started"]);
+    expect(mockExit).not.toHaveBeenCalled();
+
+    finishHook();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mockExit).toHaveBeenCalledWith(0, "SIGTERM");
+  });
+
+  it("exits 1 when afterServerClose throws, and at the deadline when it hangs", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    const failing = vi.fn();
+    createGracefulShutdownHandler({
+      server: { close: vi.fn((cb?: () => void) => cb?.()) } as any,
+      drainTimeout: 5000,
+      runShutdownHandlers: vi.fn().mockResolvedValue(undefined),
+      afterServerClose: async () => {
+        throw new Error("flush failed");
+      },
+      exit: failing,
+    })("SIGTERM");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(failing).toHaveBeenCalledWith(1, "SIGTERM");
+
+    const hanging = vi.fn();
+    createGracefulShutdownHandler({
+      server: { close: vi.fn((cb?: () => void) => cb?.()) } as any,
+      drainTimeout: 5000,
+      runShutdownHandlers: vi.fn().mockResolvedValue(undefined),
+      afterServerClose: () => new Promise<void>(() => {}),
+      exit: hanging,
+    })("SIGTERM");
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(hanging).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(hanging).toHaveBeenCalledWith(1, "SIGTERM");
+    consoleError.mockRestore();
+  });
+
   it("exits with code 1 if shutdown handlers reject", async () => {
     const mockExit = vi.fn();
     const mockServer = {

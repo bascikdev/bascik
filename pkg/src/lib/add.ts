@@ -20,6 +20,13 @@ import { BascikConfig } from "./config.ts";
 import { deepReadDirFlat } from "./file-system.ts";
 import { COMPONENT_FILE_RE, deriveComponentName } from "./components.ts";
 
+/**
+ * A relative module specifier in an import: `from "./x.ts"`, a bare
+ * `import "../x.ts"`, or `import("./x.ts")`. Group 1 is the specifier.
+ */
+const RELATIVE_IMPORT_RE =
+  /\b(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"'\n]+)["']/g;
+
 export interface AddOptions {
   cwd?: string;
   componentsDir?: string;
@@ -312,7 +319,7 @@ export const addComponents = async (
     existingTagToFilePath.set(tag, fileName);
   }
 
-  const allFilesToCopy: Array<{
+  const queuedFiles: Array<{
     srcPath: string;
     destPath: string;
     relFromCompDir: string;
@@ -343,7 +350,12 @@ export const addComponents = async (
     // Filter by componentSelector if provided
     let candidateFiles = packageFiles as string[];
     if (componentSelector) {
-      const normalizedSelector = componentSelector.toLowerCase();
+      // A folder selector may be written with a trailing slash
+      // (`@acme/ui/forms/`, as shell completion leaves it).
+      const normalizedSelector = componentSelector
+        .replace(/\\/g, "/")
+        .replace(/\/+$/, "")
+        .toLowerCase();
       candidateFiles = candidateFiles.filter((filePath) => {
         const rel = relative(pkgComponentsDir, filePath).replace(/\\/g, "/");
         const normalizedRel = rel.toLowerCase();
@@ -382,8 +394,8 @@ export const addComponents = async (
           const ownFolder = dir.endsWith(`/${name}/`) || dir === `${name}/`;
           return ownFolder ? [`${stem}/`, dir] : [`${stem}/`];
         });
+      const chosen = new Set(candidateFiles);
       if (siblingFolders.length > 0) {
-        const chosen = new Set(candidateFiles);
         for (const filePath of packageFiles as string[]) {
           if (chosen.has(filePath)) continue;
           const rel = relOf(filePath);
@@ -391,6 +403,22 @@ export const addComponents = async (
           if (siblingFolders.some((folder) => rel.startsWith(folder))) {
             candidateFiles.push(filePath);
             chosen.add(filePath);
+          }
+        }
+      }
+
+      // A module several components share lives in neither's folder
+      // (`chat/chat-enhance.html` and `chat/voice-call.html` both import
+      // `./chat-root/parts.ts`). Follow each chosen file's relative imports,
+      // and theirs, to the package files they name.
+      const inPackage = new Set(packageFiles as string[]);
+      for (const filePath of candidateFiles) {
+        const source = await readFile(filePath, "utf8");
+        for (const [, specifier] of source.matchAll(RELATIVE_IMPORT_RE)) {
+          const imported = resolve(dirname(filePath), specifier!);
+          if (inPackage.has(imported) && !chosen.has(imported)) {
+            candidateFiles.push(imported);
+            chosen.add(imported);
           }
         }
       }
@@ -411,7 +439,7 @@ export const addComponents = async (
       );
       const derivedTag = isHtml ? deriveComponentName(srcFilePath) : undefined;
 
-      allFilesToCopy.push({
+      queuedFiles.push({
         srcPath: srcFilePath,
         destPath: destFilePath,
         relFromCompDir,
@@ -425,11 +453,15 @@ export const addComponents = async (
     }
   }
 
-  // Check 1: Destination path collisions across multiple targets/files in the batch
+  // Check 1: Destination path collisions across multiple targets/files in the batch.
+  // Two targets can bring the same file (a module both components import):
+  // copy it once. A different source aimed at the same destination still fails.
   const destPathToSrcMap = new Map<string, string>();
-  for (const item of allFilesToCopy) {
+  const allFilesToCopy: typeof queuedFiles = [];
+  for (const item of queuedFiles) {
     if (destPathToSrcMap.has(item.destPath)) {
       const existingSrc = destPathToSrcMap.get(item.destPath)!;
+      if (existingSrc === item.srcPath) continue;
       throw new Error(
         `error: destination file collision for "${item.destPath}"\n` +
           `  source 1: ${existingSrc}\n` +
@@ -438,6 +470,7 @@ export const addComponents = async (
       );
     }
     destPathToSrcMap.set(item.destPath, item.srcPath);
+    allFilesToCopy.push(item);
   }
 
   // Check 2: Collision check against existing project components and within the batch

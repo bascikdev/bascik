@@ -6,6 +6,12 @@ import { minifyCss } from "./css-minifier.ts";
 import { memoizedMinifyJs } from "./js-minifier.ts";
 import { isJavaScriptScript } from "./script-types.ts";
 import { scanHtml, type ScannedScript } from "./html-scanner.ts";
+import { scanElementContents } from "./element-content-scan.ts";
+import { minifyHtmlWithoutComments } from "./html-minifier.ts";
+import {
+  directiveScriptParts,
+  type ScriptElementParts,
+} from "./output-directives.ts";
 
 type AsyncMinifier = (code: string) => Promise<string>;
 
@@ -143,12 +149,109 @@ export const appendSourceUrl = (
 };
 
 /**
+ * The directive script elements of `html` (`directiveScriptParts`), each
+ * with its open tag, body and end tag. Every element a recognizer acts on
+ * is one of them, the request planner's included. With `collapseTagSpace`,
+ * runs of tag whitespace in each open and end tag read as one space, as the
+ * HTML minifier writes them.
+ */
+const actedOnScripts = (
+  html: string,
+  collapseTagSpace: boolean,
+): Pick<ScriptElementParts, "open" | "body" | "close">[] => {
+  const tag = (text: string): string =>
+    collapseTagSpace ? text.replace(/[\t\n\f\r ]+/g, " ") : text;
+  return directiveScriptParts(html).map(({ open, body, close }) => ({
+    open: tag(open),
+    body,
+    close: tag(close),
+  }));
+};
+
+/**
+ * Whether `after` holds the same directive scripts as `before`: the same
+ * elements in the same order, each with the same open tag, body and end tag
+ * (`actedOnScripts`). A minifier only rewrites what a browser reads as
+ * script and style bodies, comments and whitespace; when the result still
+ * changes a directive, it joined or moved text into one. The built-in
+ * JavaScript minifier drops the spaces in `0 < script data-bascik-server >
+ * …`, the CSS minifier the comment in `</**\/script …`, and the HTML
+ * minifier hoists what a browser reads as one script element, which an
+ * unfinished tag that a build script printed can stretch over the open tag
+ * of an authored server script. Text that was clean when it was printed
+ * would then become a server script once the page is minified.
+ * `collapseTagSpace`: tag whitespace may differ in amount (`minifyHtml`
+ * collapses it inside tags).
+ */
+export const sameDirectiveScripts = (
+  before: string,
+  after: string,
+  collapseTagSpace = false,
+): boolean => {
+  const was = actedOnScripts(before, collapseTagSpace);
+  const is = actedOnScripts(after, collapseTagSpace);
+  return (
+    was.length === is.length &&
+    was.every(
+      (element, index) =>
+        element.open === is[index].open &&
+        element.body === is[index].body &&
+        element.close === is[index].close,
+    )
+  );
+};
+
+/**
+ * `minified`, or `html` with a warning when minifying changed its directive
+ * scripts: when `minified` holds other ones than `baseline` (`html`, or what
+ * the minifier may drop from it in any case).
+ */
+const unlessDirectivesChanged = (
+  html: string,
+  minified: string,
+  what: string,
+  where: string | undefined,
+  { baseline = html, collapseTagSpace = false } = {},
+): string => {
+  if (
+    minified === html ||
+    sameDirectiveScripts(baseline, minified, collapseTagSpace)
+  )
+    return minified;
+  console.warn(
+    `[bascik] warning: minifying the ${what}${where ? ` of "${where}"` : ""} would have turned text into a directive script (data-bascik-build, data-bascik-server, data-bascik-stream or a sidecar placeholder) or changed one, so ${what === "HTML" ? "it is" : "they are"} left unminified. HTML that a build script prints from a CMS or an API can do that: sanitize it before printing. So can directive text inside a client script's code or a tag on the page, such as "<script data-bascik-server>" in a string: write its < as \\x3c or &lt;.`,
+  );
+  return html;
+};
+
+/**
+ * `minifyHtml(html)` under the same guard as `minifyScriptTagsInHtml`: when
+ * the minified HTML would change a directive script (tag whitespace aside),
+ * `html` is returned as it is, with a warning naming `where`. The comments
+ * the minifier drops never count: a directive the browser reads as part of
+ * a comment (`<!-- <script data-bascik-server> … -->`) goes with it, and one
+ * a comment only mentions stays as it is after it. The minifier writes a
+ * seam where dropping a comment would join the text on either side.
+ */
+export const minifyPageHtml = (html: string, where?: string): string => {
+  const { html: minified, withoutComments } = minifyHtmlWithoutComments(html);
+  return unlessDirectivesChanged(html, minified, "HTML", where, {
+    baseline: withoutComments,
+    collapseTagSpace: true,
+  });
+};
+
+/**
  * Minify the content of every inline `<script>` tag in `html` (excluding
- * external scripts and non-JS types such as application/ld+json).
+ * external scripts and non-JS types such as application/ld+json). When the
+ * minified scripts would change a directive script in `html`
+ * (`sameDirectiveScripts`), `html` is returned as it is, with a warning.
+ * `where` names the page in that warning.
  */
 export const minifyScriptTagsInHtml = async (
   html: string,
   minifyFn: (code: string) => string | Promise<string>,
+  where?: string,
 ): Promise<string> => {
   const ops: InlineScriptReplacement[] = [];
   const scripts: ScannedScript[] = [];
@@ -199,5 +302,36 @@ export const minifyScriptTagsInHtml = async (
     cursor = index + len;
   });
   parts.push(html.slice(cursor));
-  return parts.join("");
+  return unlessDirectivesChanged(html, parts.join(""), "inline scripts", where);
+};
+
+/**
+ * Minify the content of every inline `<style>` block in `html` with
+ * `cssMinifier`, keeping each opening and closing tag (such as `media="…"`
+ * attributes) as written. Under the same guard as `minifyScriptTagsInHtml`:
+ * when the minified styles would change a directive script, `html` is
+ * returned as it is, with a warning naming `where`.
+ */
+export const minifyInlineStyles = async (
+  html: string,
+  cssMinifier: (code: string) => string | Promise<string>,
+  where?: string,
+): Promise<string> => {
+  // `(<style(?=[\t\n\f\r />])(?:[^>"']|"[^"]*"|'[^']*')*>)([\s\S]*?)(<\/style(?:[\t\n\f\r /][^>]*)?>)`
+  // (flags `gi`), in linear time.
+  const matches = scanElementContents(html, "style", {
+    opener: "tag-space",
+    closer: "attributes",
+  });
+  if (matches.length === 0) return html;
+  let minified = "";
+  let cursor = 0;
+  for (const match of matches) {
+    minified +=
+      html.slice(cursor, match.contentStart) +
+      (await cssMinifier(html.slice(match.contentStart, match.contentEnd)));
+    cursor = match.contentEnd;
+  }
+  minified += html.slice(cursor);
+  return unlessDirectivesChanged(html, minified, "inline styles", where);
 };

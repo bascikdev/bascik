@@ -126,6 +126,17 @@ describe("rewriteHtmlBasePaths", () => {
     expect(result).toContain(`'/sub/two.png' 2x`);
   });
 
+  it("keeps the separator before each attribute it rewrites", () => {
+    // A no-break space after `script` is part of the tag name to a browser
+    // and to every recognizer of directive scripts; an ASCII space written
+    // there would make build script output a script tag.
+    const html =
+      '<script\u00a0href=/a data-bascik-server>x</script><img\tsrc="/b.png"><a\nhref=/c>c</a>';
+    expect(rewriteHtmlBasePaths(html, "/sub/")).toBe(
+      '<script\u00a0href=/sub/a data-bascik-server>x</script><img\tsrc="/sub/b.png"><a\nhref=/sub/c>c</a>',
+    );
+  });
+
   it("leaves fragments for ID-reference rewriting and transforms paths once", () => {
     const html = `<a href="#local-id">Local</a><a href="/about">About</a>`;
     const once = rewriteHtmlBasePaths(html, "/sub/");

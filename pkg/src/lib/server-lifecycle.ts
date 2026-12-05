@@ -61,6 +61,9 @@ export interface GracefulShutdownOptions {
   };
   drainTimeout?: number;
   onShutdown?: () => void | Promise<void>;
+  /** Runs once the server has closed (every request finished), inside the
+   * drain deadline: `hooks.shutdown` from the config. A failure exits 1. */
+  afterServerClose?: () => void | Promise<void>;
   onForceClose?: () => void;
   /** `signal`: the one that started the shutdown, so the page worker pools
    * are not waited for (`runShutdownHandlers`). */
@@ -153,14 +156,29 @@ export const createGracefulShutdownHandler = (
       }
     };
 
+    // The app's own shutdown runs after the last request has finished, so a
+    // flush sees every write; the deadline above still bounds it.
+    const runAfterServerClose = async (): Promise<void> => {
+      try {
+        await options.afterServerClose?.();
+      } catch (err) {
+        serverCloseError = err as Error;
+        console.error("[bascik] Error in hooks.shutdown:", err);
+      }
+    };
+
     try {
       options.server.close((err) => {
-        serverClosed = true;
         if (err) {
           serverCloseError = err;
           console.error("Error closing server:", err);
         }
-        checkCompletion();
+        const closed = () => {
+          serverClosed = true;
+          checkCompletion();
+        };
+        if (options.afterServerClose) void runAfterServerClose().then(closed);
+        else closed();
       });
     } catch (err) {
       serverClosed = true;

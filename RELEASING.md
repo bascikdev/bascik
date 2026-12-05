@@ -14,13 +14,34 @@ Every release goes through one pull request and then `yarn release`:
    `## [create-bascik 1.1.1] - 2026-11-22`, with a comparison link between that
    package's tags (`[create-bascik 1.1.1]: .../compare/create-v1.1.0...create-v1.1.1`).
    Remove the `## [Unreleased]` heading when nothing is left under it.
-2. **Versions and ranges.** Bump `version` in each package that changed: `pkg/`,
-   `create/`, `adapters/cloudflare/`, `adapters/netlify/`, `lsp/`, `ai/`,
-   `extensions/vscode-bascik/`. Then the ranges that must include the new versions:
-   `pkg/package.json` peer `@bascik/language-server`, both adapters' and `ai/`'s peer and dev
-   `@bascik/bascik`, `BASCIK_VERSION` and the dependency ranges in
-   `create/src/scaffold.ts`, and `examples/starter-site/package.json`.
-   `pkg/e2e/scripts/release-manifests.test.ts` fails when a range excludes a version.
+   `yarn release` uses this section as the GitHub Release notes and refuses to push
+   any tag when it is missing. The VS Code extension's own section is named
+   `## [VS Code extension <version>]`.
+2. **Versions and ranges.** Each package that changed should already have a new
+   `version` from the pull request that changed it; `yarn check:versions` lists any
+   package whose released version no longer matches what it ships. Packages that did
+   not change keep their version and are not released. Then the ranges: every
+   first-party range (`pkg/package.json` peer `@bascik/language-server`, both
+   adapters' and `ai/`'s peer and dev `@bascik/bascik`, `BASCIK_RANGE` and
+   `LANGUAGE_SERVER_RANGE` in `create/src/scaffold.ts`, `examples/starter-site/package.json`) states the oldest
+   version the dependent needs, since npm installs the newest one it admits. A caret
+   range such as `^1.0.0` already admits a new minor or patch, so leave it alone
+   unless the dependent now needs the newer version, which makes the dependent a
+   changed package too. Only a new major needs
+   every range raised. A prerelease (such as `1.2.0-rc.1`) is not admitted by
+   `^1.0.0` either, so a dependent that ships against one needs a range that names
+   it, such as `^1.2.0-rc.1` (see `docs/content/internals/ci-cd.md`, "Release
+   candidates"). `pkg/e2e/scripts/release-manifests.test.ts` fails when a range
+   excludes a version. The `adapter-core-floor` CI job (stage 4) proves the adapters'
+   floor: it runs both adapters' tests against the oldest `@bascik/bascik` their peer
+   range admits, installed from npm (`yarn adapter:core-floor`). When it fails, the
+   adapter uses something newer than its floor: raise the peer range to the release
+   that added it. A release can also raise the floor to its own version, as 1.2.0 did
+   for its security fixes; until that version is on npm, the job tests the workspace
+   core packed with `npm pack` instead.
+   The VS Code extension is the exception to "leave it alone": it compiles `lsp/src`
+   into its VSIX instead of depending on `@bascik/language-server`, so a language
+   server release that changes `lsp/src` comes with an extension release.
    Extension versions are plain `x.y.z`: an even minor publishes to the stable
    Marketplace channel (`ext-v`), an odd minor to pre-release (`ext-pre-v`).
 3. **Docs sweep.** `grep -rn '<old version>' docs/content skills README.md pkg/README.md
@@ -53,6 +74,7 @@ yarn release extension --extension-pre
 yarn release --latest               # Print npm dist-tag commands; does not release
 yarn release pkg create --latest    # Print commands for selected npm packages
 yarn release --dry-run             # Print tag-push commands without publishing
+yarn release pkg --github-release  # Only create a missing GitHub Release for a pushed tag
 ```
 
 1.0.0 bumps six artifacts, so the plain `yarn release` is its command, and `@bascik/ai`
@@ -69,7 +91,19 @@ commit ships in stages:
 3. VS Code extension.
 
 The script waits for successful Actions runs and npm availability between stages.
-Failures stop later stages. `--dry-run` fetches `main` and prints commands without
+Failures stop later stages. After the last stage it creates the GitHub Release from the
+changelog section, since the release workflow only publishes the packages:
+
+- When `@bascik/bascik` ships, one release, `Bascik <version>`, from `## [<version>]`.
+  It becomes the repository's Latest release (a prerelease version is marked as a
+  prerelease instead).
+- Otherwise one release per package with its own section (`create-bascik 1.1.1`,
+  `@bascik/ai 0.1.0`, `VS Code extension 1.0.3`). These never take Latest. A package whose bullets sit in
+  a Bascik section ships inside that release's notes.
+
+If creating the GitHub Release fails after the packages are out, rerun with the same
+packages and `--github-release`: it pushes nothing and creates only the releases that
+are missing for tags already on origin. `--dry-run` fetches `main` and prints commands without
 pushing. CI independently rejects off-main tags with `.github/scripts/release-on-main.mjs`.
 
 Existing tags are never replaced. Select only unreleased packages; their
@@ -91,13 +125,9 @@ Extension versions must be plain `x.y.z`; `--extension-pre` uses
 
 ## After publishing
 
-1. **GitHub Release.** The release workflow pushes tags but creates no GitHub Release,
-   and the repository's Releases panel is what evaluators look at. Create one for the
-   `@bascik/bascik` tag from the changelog section:
-
-   ```sh
-   gh release create v1.0.0 --title "Bascik 1.0.0" --notes-file <(sed -n '/^## \[1.0.0\]/,/^## \[/p' CHANGELOG.md | sed '$d')
-   ```
+1. **GitHub Release.** `yarn release` created it; check that
+   [Releases](https://github.com/bascikdev/bascik/releases) shows it, with Latest on
+   the newest Bascik version. When it is missing, run `yarn release <packages> --github-release`.
 
 2. **Prerelease dist-tags.** When a stable version follows a prerelease channel, point
    that channel at the stable version so old install commands keep working. Before 1.0.0,
