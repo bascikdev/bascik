@@ -109,7 +109,9 @@ beforeAll(async () => {
     "\n" +
     (await readFile("migrations/0006_order_refunds.sql", "utf8")) +
     "\n" +
-    (await readFile("migrations/0007_organic_sweatshirts.sql", "utf8"));
+    (await readFile("migrations/0007_organic_sweatshirts.sql", "utf8")) +
+    "\n" +
+    (await readFile("migrations/0008_alert_details.sql", "utf8"));
   await DB.batch(
     sql
       .split(";")
@@ -417,7 +419,8 @@ test("restored refund read permission resolves only reconciliation alerts withou
   await reconcileOrderRefund(env, id);
   expect(await refundOrder()).toMatchObject({
     status: "submitted",
-    last_error: "Cancellation/refund reconciliation requires operator review.",
+    last_error:
+      "Refund check: could not verify the payment and refunds (Stripe HTTP 403); operator review required.",
   });
   fetcher.mockImplementation(implementation);
   await reconcileOrderRefund(env, id);
@@ -428,10 +431,12 @@ test("restored refund read permission resolves only reconciliation alerts withou
     reconciliation_attempts: 0,
   });
   expect(
-    await env.DB.prepare("SELECT status FROM notifications WHERE id=?")
-      .bind(`${id}:alert`)
-      .first(),
-  ).toEqual({ status: "resolved" });
+    await env.DB.prepare(
+      "SELECT status FROM notifications WHERE order_id=? AND kind='alert'",
+    )
+      .bind(id)
+      .all(),
+  ).toMatchObject({ results: [{ status: "resolved" }] });
   expect(
     await env.DB.prepare("SELECT id FROM notifications WHERE kind=?")
       .bind("cancellation-refund")
@@ -1734,11 +1739,35 @@ test("shipped orders cannot create or confirm drafts when provider state regress
   expect(fetcher.mock.calls.some(([, init]) => init?.method === "POST")).toBe(
     false,
   );
+  // The parcel already shipped: the customer's order stays shipped, the
+  // operator is alerted, and the order is checked again tomorrow.
+  const order = await env.DB.prepare(
+    "SELECT status,last_error,retry_at FROM orders WHERE id=?",
+  )
+    .bind(id)
+    .first<{ status: string; last_error: string; retry_at: number }>();
+  expect(order).toMatchObject({
+    status: "shipped",
+    last_error:
+      "Shipped order check: Shipped order has no matching production order",
+  });
+  expect(order!.retry_at).toBeGreaterThan(now() + 86000);
   expect(
-    await env.DB.prepare("SELECT status FROM orders WHERE id=?")
+    await env.DB.prepare(
+      "SELECT kind,status,detail FROM notifications WHERE order_id=?",
+    )
       .bind(id)
-      .first(),
-  ).toMatchObject({ status: "failed" });
+      .all(),
+  ).toMatchObject({
+    results: [
+      {
+        kind: "alert",
+        status: "pending",
+        detail:
+          "Shipped order check: Shipped order has no matching production order",
+      },
+    ],
+  });
 });
 test.each(["stripe", "printful"])(
   "%s webhooks reject oversized multibyte payloads before signature processing",
@@ -2635,3 +2664,364 @@ test.each([
     ).rejects.toThrow("not ready for ordering");
   },
 );
+
+const alerts = async () =>
+  (
+    await env.DB.prepare(
+      "SELECT id,status,detail FROM notifications WHERE order_id=? AND kind='alert' ORDER BY created_at,id",
+    )
+      .bind(id)
+      .all<{ id: string; status: string; detail: string | null }>()
+  ).results;
+const withShipments = (
+  fetcher: Awaited<ReturnType<typeof refundFixture>>["fetcher"],
+) => {
+  const implementation = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input, init) =>
+    new URL(String(input)).pathname === "/v2/orders/123/shipments"
+      ? Response.json({
+          data: [],
+          paging: { total: 0, offset: 0, limit: 100 },
+        })
+      : implementation(input, init),
+  );
+};
+
+test("a timed-out refund check is retried without alerting until it keeps failing", async () => {
+  const { fetcher } = await refundFixture(0, "succeeded", "inprocess");
+  fetcher.mockRejectedValue(
+    new DOMException(
+      "The operation was aborted due to timeout",
+      "TimeoutError",
+    ),
+  );
+  await reconcileOrderRefund(env, id);
+  const retried = await refundOrder();
+  expect(retried).toMatchObject({
+    status: "submitted",
+    last_error: null,
+    reconciliation_lease: 0,
+    reconciliation_attempts: 1,
+  });
+  expect(retried!.reconciliation_at).toBeGreaterThan(now());
+  expect(retried!.reconciliation_at).toBeLessThanOrEqual(now() + 120);
+  expect(await alerts()).toEqual([]);
+
+  // The eighth failure in a row alerts once, with the reason, and the
+  // email says why.
+  await env.DB.prepare(
+    "UPDATE orders SET reconciliation_attempts=7,reconciliation_lease=0 WHERE id=?",
+  )
+    .bind(id)
+    .run();
+  await reconcileOrderRefund(env, id);
+  const reason =
+    "Refund check: could not verify the payment and refunds after 8 tries in a row (latest: TimeoutError: The operation was aborted due to timeout); operator review required.";
+  expect(await refundOrder()).toMatchObject({ last_error: reason });
+  expect(await alerts()).toMatchObject([{ status: "pending", detail: reason }]);
+  await sendNotifications(env);
+  expect(env.EMAIL?.send).toHaveBeenCalledTimes(1);
+  expect(env.EMAIL?.send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      to: env.ALERT_EMAIL,
+      text: expect.stringContaining(`Reason: ${reason}`),
+    }),
+  );
+
+  // The same problem found again, even with different error text, is not
+  // emailed again.
+  await env.DB.prepare("UPDATE orders SET reconciliation_lease=0 WHERE id=?")
+    .bind(id)
+    .run();
+  fetcher.mockResolvedValue(new Response("Unavailable", { status: 503 }));
+  await reconcileOrderRefund(env, id);
+  expect((await refundOrder())!.last_error).toContain(
+    "after 9 tries in a row (latest: Stripe HTTP 503)",
+  );
+  await sendNotifications(env);
+  expect(env.EMAIL?.send).toHaveBeenCalledTimes(1);
+  expect(await alerts()).toMatchObject([{ status: "sent", detail: reason }]);
+});
+
+test("a network failure is retried and a later success leaves no alert", async () => {
+  const { fetcher } = await refundFixture(0, "succeeded", "inprocess");
+  const implementation = fetcher.getMockImplementation()!;
+  fetcher.mockRejectedValueOnce(new TypeError("Network connection lost."));
+  await reconcileOrderRefund(env, id);
+  expect(await alerts()).toEqual([]);
+  fetcher.mockImplementation(implementation);
+  await env.DB.prepare("UPDATE orders SET reconciliation_lease=0 WHERE id=?")
+    .bind(id)
+    .run();
+  await reconcileOrderRefund(env, id);
+  expect(await refundOrder()).toMatchObject({
+    refund_state: "none",
+    last_error: null,
+    reconciliation_attempts: 0,
+  });
+  expect(await alerts()).toEqual([]);
+});
+
+test("a settled order's refund and Printful checks run daily, an in-progress refund's sooner", async () => {
+  const { fetcher } = await refundFixture(0, "succeeded", "inprocess");
+  withShipments(fetcher);
+  await reconcileOrderRefund(env, id);
+  const settled = (await refundOrder())!.reconciliation_at;
+  expect(settled).toBeGreaterThan(now() + 86000);
+  expect(settled).toBeLessThanOrEqual(now() + 86400);
+
+  await env.DB.prepare("UPDATE orders SET retry_at=0 WHERE id=?")
+    .bind(id)
+    .run();
+  await processOrder(env, id);
+  const synced = (await refundOrder())!;
+  expect(synced.status).toBe("submitted");
+  expect(synced.retry_at).toBeGreaterThan(now() + 86000);
+
+  // A refund the buyer is still waiting on is checked again within 15 minutes.
+  const { charge } = await refundFixture(1000, "pending", "inprocess");
+  expect(charge.amount_refunded).toBe(1000);
+  await reconcileOrderRefund(env, id);
+  const pending = (await refundOrder())!;
+  expect(pending.refund_state).toBe("pending");
+  expect(pending.reconciliation_at).toBeLessThanOrEqual(
+    now() + cancellationGraceSeconds,
+  );
+});
+
+test("a Printful sync keeps a refund-check alert reason until a refund check clears it", async () => {
+  const { fetcher } = await refundFixture(0, "succeeded", "inprocess");
+  withShipments(fetcher);
+  const reason = "Refund check: Stripe refund failed or was canceled.";
+  await env.DB.prepare("UPDATE orders SET last_error=? WHERE id=?")
+    .bind(reason, id)
+    .run();
+  await processOrder(env, id);
+  const synced = (await refundOrder())!;
+  expect(synced).toMatchObject({ last_error: reason, attempts: 0 });
+  expect(synced.retry_at).toBeGreaterThan(now() + 86000);
+  await reconcileOrderRefund(env, id);
+  expect((await refundOrder())!.last_error).toBeNull();
+});
+
+test("an earlier sent alert never hides a different problem on the same order", async () => {
+  // A row in the old one-alert-per-order format, already emailed.
+  await env.DB.prepare(
+    "INSERT INTO notifications(id,order_id,kind,status,created_at) VALUES (?,?,'alert','sent',?)",
+  )
+    .bind(`${id}:alert`, id, now() - 60)
+    .run();
+  const { fetcher } = await refundFixture(0, "succeeded", "inprocess");
+  const implementation = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input, init) =>
+    new URL(String(input)).pathname === "/v1/refunds"
+      ? new Response("Unauthorized", { status: 401 })
+      : implementation(input, init),
+  );
+  await reconcileOrderRefund(env, id);
+  await sendNotifications(env);
+  expect(env.EMAIL?.send).toHaveBeenCalledTimes(1);
+  expect(env.EMAIL?.send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      text: expect.stringContaining("Stripe HTTP 401"),
+    }),
+  );
+  // Resolved, then back: emailed again.
+  fetcher.mockImplementation(implementation);
+  await reconcileOrderRefund(env, id);
+  expect(await alerts()).toMatchObject([
+    { status: "sent", detail: null },
+    { status: "resolved" },
+  ]);
+  fetcher.mockImplementation(async (input, init) =>
+    new URL(String(input)).pathname === "/v1/refunds"
+      ? new Response("Unauthorized", { status: 401 })
+      : implementation(input, init),
+  );
+  await reconcileOrderRefund(env, id);
+  await sendNotifications(env);
+  expect(env.EMAIL?.send).toHaveBeenCalledTimes(2);
+});
+
+test("a shipped order's check alert resolves when the next check succeeds", async () => {
+  const { fetcher, remote } = await refundFixture(0, "succeeded", "fulfilled");
+  withShipments(fetcher);
+  await env.DB.prepare("UPDATE orders SET status='shipped' WHERE id=?")
+    .bind(id)
+    .run();
+  const implementation = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input, init) =>
+    new URL(String(input)).pathname === `/v2/orders/@${id}`
+      ? new Response("Unauthorized", { status: 401 })
+      : implementation(input, init),
+  );
+  await processOrder(env, id);
+  expect(await refundOrder()).toMatchObject({
+    status: "shipped",
+    last_error: "Shipped order check: Printful HTTP 401",
+  });
+  expect(await alerts()).toMatchObject([{ status: "pending" }]);
+  fetcher.mockImplementation(implementation);
+  await env.DB.prepare("UPDATE orders SET retry_at=0 WHERE id=?")
+    .bind(id)
+    .run();
+  await processOrder(env, id);
+  expect(remote.status).toBe("fulfilled");
+  expect(await refundOrder()).toMatchObject({
+    status: "shipped",
+    last_error: null,
+  });
+  expect(await alerts()).toMatchObject([{ status: "resolved" }]);
+});
+
+test.each(["onhold", "failed", "canceled"])(
+  "a shipped order Printful later reports as %s stays shipped and alerts",
+  async (state) => {
+    const { fetcher } = await refundFixture(0, "succeeded", state);
+    withShipments(fetcher);
+    await env.DB.prepare("UPDATE orders SET status='shipped' WHERE id=?")
+      .bind(id)
+      .run();
+    await processOrder(env, id);
+    const order = (await refundOrder())!;
+    expect(order).toMatchObject({
+      status: "shipped",
+      last_error: `Shipped order check: Printful reports the shipped order as ${state}`,
+      attempts: 0,
+    });
+    expect(order.retry_at).toBeGreaterThan(now() + 86000);
+    expect(await alerts()).toMatchObject([{ status: "pending" }]);
+  },
+);
+
+test("a Printful webhook that arrives during a check is not pushed back a day", async () => {
+  const { fetcher } = await refundFixture(0, "succeeded", "inprocess");
+  const implementation = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input, init) => {
+    if (new URL(String(input)).pathname === "/v2/orders/123/shipments") {
+      // The webhook handler's write, while this check holds the lease.
+      await env.DB.prepare("UPDATE orders SET retry_at=0 WHERE id=?")
+        .bind(id)
+        .run();
+      return Response.json({
+        data: [],
+        paging: { total: 0, offset: 0, limit: 100 },
+      });
+    }
+    return implementation(input, init);
+  });
+  await processOrder(env, id);
+  expect(await refundOrder()).toMatchObject({
+    status: "submitted",
+    retry_at: 0,
+  });
+});
+
+test("a refund webhook that arrives during a refund check gets the order checked again", async () => {
+  const { fetcher } = await refundFixture(0, "succeeded", "inprocess");
+  const implementation = fetcher.getMockImplementation()!;
+  let nested = false;
+  fetcher.mockImplementation(async (input, init) => {
+    if (!nested && new URL(String(input)).pathname === "/v1/refunds") {
+      nested = true;
+      // The refund webhook's check, while this one holds the lease.
+      await reconcileOrderRefund(env, id);
+    }
+    return implementation(input, init);
+  });
+  await reconcileOrderRefund(env, id);
+  expect(nested).toBe(true);
+  expect(await refundOrder()).toMatchObject({
+    reconciliation_at: 0,
+    reconciliation_lease: 0,
+    last_error: null,
+  });
+});
+
+test("an unreadable order snapshot alerts at once instead of retrying", async () => {
+  await refundFixture(0, "succeeded", "inprocess");
+  await env.DB.prepare("UPDATE orders SET snapshot='{' WHERE id=?")
+    .bind(id)
+    .run();
+  await reconcileOrderRefund(env, id);
+  expect((await refundOrder())!.last_error).toBe(
+    "Refund check: could not verify the payment and refunds (Error: Unreadable order snapshot); operator review required.",
+  );
+});
+
+test("a cancelled and refunded order still emails a refund-check alert", async () => {
+  await refundFixture();
+  await env.DB.prepare(
+    "UPDATE orders SET status='cancelled',refund_state='refunded' WHERE id=?",
+  )
+    .bind(id)
+    .run();
+  await env.DB.prepare(
+    "INSERT INTO notifications(id,order_id,kind,detail,created_at) VALUES (?,?,'alert',?,?),(?,?,'alert',?,?)",
+  )
+    .bind(
+      `${id}:alert:refund`,
+      id,
+      "Refund check: Refund payment/order identity or amount mismatch",
+      now(),
+      `${id}:alert:fulfillment`,
+      id,
+      "Printful status: failed",
+      now(),
+    )
+    .run();
+  await sendNotifications(env);
+  expect(env.EMAIL?.send).toHaveBeenCalledTimes(1);
+  expect(await alerts()).toMatchObject([
+    { id: `${id}:alert:fulfillment`, status: "resolved" },
+    { id: `${id}:alert:refund`, status: "sent" },
+  ]);
+});
+
+test("a refund-check alert resolves even after a fulfillment failure replaced the order's error", async () => {
+  const { fetcher } = await refundFixture(0, "succeeded", "inprocess");
+  const implementation = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input, init) =>
+    new URL(String(input)).pathname === "/v1/refunds"
+      ? new Response("Forbidden", { status: 403 })
+      : implementation(input, init),
+  );
+  await reconcileOrderRefund(env, id);
+  await env.DB.prepare("UPDATE orders SET last_error=? WHERE id=?")
+    .bind("Printful status: onhold", id)
+    .run();
+  fetcher.mockImplementation(implementation);
+  await reconcileOrderRefund(env, id);
+  expect(await refundOrder()).toMatchObject({
+    last_error: "Printful status: onhold",
+  });
+  expect(await alerts()).toMatchObject([{ status: "resolved" }]);
+});
+
+test("a shipped order's daily check that keeps failing for different transient reasons emails once", async () => {
+  const { fetcher } = await refundFixture(0, "succeeded", "fulfilled");
+  withShipments(fetcher);
+  await env.DB.prepare("UPDATE orders SET status='shipped' WHERE id=?")
+    .bind(id)
+    .run();
+  const implementation = fetcher.getMockImplementation()!;
+  for (const status of [503, 502]) {
+    fetcher.mockImplementation(async (input, init) =>
+      new URL(String(input)).pathname === `/v2/orders/@${id}`
+        ? new Response("Unavailable", { status })
+        : implementation(input, init),
+    );
+    await env.DB.prepare(
+      "UPDATE orders SET attempts=7,retry_at=0,lease_until=0 WHERE id=?",
+    )
+      .bind(id)
+      .run();
+    await processOrder(env, id);
+    expect(await refundOrder()).toMatchObject({
+      status: "shipped",
+      attempts: 0,
+      last_error: `Shipped order check: failed 8 times in a row (latest: Printful HTTP ${status})`,
+    });
+  }
+  expect(await alerts()).toHaveLength(1);
+});
