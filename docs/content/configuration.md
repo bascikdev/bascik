@@ -247,6 +247,7 @@ export default defineConfig({
     hideDotfiles: true,
   },
   sourcePositions: false,
+  devScripts: [],
 });
 ```
 
@@ -302,6 +303,20 @@ sourcePositions: true,
 - `<html>`, `<head>`, `<body>`, `<title>`, `<meta>`, `<link>`, `<base>`, `<script>`, `<style>` and `<noscript>` get no position. Neither does markup a build script prints, which was not written in a file.
 
 Only the dev server (`bascik`) records positions. `bascik --build` never does, whatever the config says, so a published site does not carry your file names; `bascik dev --target` builds the same way, so it has none either. The default is `false`: positions add an attribute to every element, and nothing in the page reads them. With them removed, the HTML is the same as without the setting.
+
+### `devScripts`
+
+Load a tool's scripts on every compiled dev page without editing your page or component files. For example, a visual editor can use this together with `sourcePositions`:
+
+```ts
+devScripts: ["http://localhost:4321/studio.js", "/dev-tools.js"],
+```
+
+Each entry must be an absolute `http://` or `https://` URL, or a root-relative path starting with `/`. Protocol-relative URLs (`//example.com/tool.js`), relative paths, other schemes, double quotes, `<`, `>`, whitespace, control characters, and backslashes are rejected. A root-relative path follows your configured `base`, like other page URLs.
+
+The dev server adds a script tag marked `data-bascik-dev-script` for each entry, in order, at the end of the body after live reload. Every compiled page gets them, including your custom `src/pages/404.html` and `src/pages/500.html` pages, so a visual editor can frame and edit those pages too. The "Building site" placeholder gets no dev scripts. Neither `bascik --build` nor `bascik --server` adds them, whatever the config says. The default is `[]`, which leaves the page unchanged.
+
+With `contentSecurityPolicy` configured, the dev header adds each script's origin, or `'self'` for a root-relative path, to `script-src` and to `script-src-elem` when present. A missing `script-src` inherits `default-src`; a policy that does not restrict scripts stays unrestricted. Production policies are unchanged. Other restrictions still apply: `'strict-dynamic'` ignores origin allowlists, and a separate CSP meta tag or an HTTPS page loading an HTTP script can still block the URL. Configure your development policy and script URL accordingly.
 
 ### `directory`
 

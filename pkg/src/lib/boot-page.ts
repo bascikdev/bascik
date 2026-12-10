@@ -8,6 +8,7 @@ import { getLiveReloadScript } from "./live-reload.ts";
  * the build completes or when the user focuses the tab. The message is a
  * status message in the page's <main>, and the spinner stops for visitors
  * who ask for reduced motion.
+ * Only live reload is injected here, never devScripts: tools need a compiled page.
  */
 
 export const getBootPageHtml = (

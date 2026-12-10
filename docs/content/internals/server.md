@@ -144,7 +144,11 @@ When a page's build fails because a helper does not exist yet, Bascik records th
 
 ### Live reload (`live-reload.ts`, `sse.ts`)
 
-Live reload uses Server-Sent Events (SSE) via `GET /bascik-live-reload`. Bascik injects a lightweight SSE client script into HTML pages in development mode. The SSE system features:
+Live reload uses Server-Sent Events (SSE) via `GET /bascik-live-reload`. Bascik injects a lightweight SSE client script into HTML pages in development mode.
+
+`page-transpile.ts` appends configured [`devScripts`](/configuration#devscripts) after the live-reload script, in order, on every author-compiled dev page, including custom `/404` and `/500` pages. A visual editor can frame and edit those pages like any other page. The "Building site" placeholder (`boot-page.ts`) retains live reload but gets no dev scripts. Built-in error responses add neither. Builds and the production server never add dev scripts. With a CSP configured, `csp-header-node.ts` adds their origins (or `'self'` for root-relative paths) to the dev header's script source lists without changing the configured policy or production headers.
+
+The SSE system features:
 
 - **Monotonic Generation Counter:** Reload events include an incrementing integer generation counter (`data: reload <gen>`). The client-side script tracks `lastGeneration` and ignores stale, duplicate, or out-of-order reload messages.
 - **Page Versions:** Each compiled page's live-reload script carries a version (`data-bascik-live-reload-version`), and a connecting page receives the stored page's version (`data: connected <version>`) and reloads when the two differ, which catches a tab that loaded the old page just before its rebuild's reload went out. A version is unique in the process across threads: it is the compiling thread's `threadId` times 2^32 plus that thread's own count, so a page re-stamped by a fresh worker pool (every full dev rebuild starts one) never gets the version it had.

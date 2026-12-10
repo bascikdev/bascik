@@ -18,6 +18,7 @@ import {
 import { scriptDirectiveFinder } from "./html-patterns.ts";
 import { getLiveReloadScript, nextLiveReloadVersion } from "./live-reload.ts";
 import { getHttpPath } from "./paths.ts";
+import { escapeHtml } from "./url-safety.ts";
 
 import {
   rewriteCssBasePaths,
@@ -529,6 +530,13 @@ const transpileCountedPage = async (
 
   if (!BascikConfig.isBuild) {
     transpiledHtmlBody = `${transpiledHtmlBody}${getLiveReloadScript(withBasePath("/bascik-live-reload", BascikConfig.base), nextLiveReloadVersion(threadId))}`;
+    // Dev tools run on every author-compiled dev page, including custom 404
+    // and 500 pages, but never on the boot placeholder.
+    if (!BascikConfig.isProdServer) {
+      for (const url of BascikConfig.devScripts ?? []) {
+        transpiledHtmlBody += `<script src="${escapeHtml(url)}" data-bascik-dev-script></script>`;
+      }
+    }
   }
 
   // Minify the body AFTER component resolution so that <pre> blocks from resolved

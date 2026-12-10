@@ -203,6 +203,7 @@ const KNOWN_KEYS: Record<string, unknown> = {
   },
   base: null,
   sourcePositions: null,
+  devScripts: null,
   contentSecurityPolicy: {
     directives: null,
     hashes: { scripts: null, styles: null },
@@ -957,6 +958,29 @@ export const validateConfigShape = (
     typeof raw.sourcePositions !== "boolean"
   ) {
     push("sourcePositions", raw.sourcePositions, "expected true or false");
+  }
+
+  if (raw.devScripts !== undefined) {
+    if (!Array.isArray(raw.devScripts)) {
+      push("devScripts", raw.devScripts, "expected an array of script URLs");
+    } else {
+      for (const [index, url] of raw.devScripts.entries()) {
+        if (
+          typeof url !== "string" ||
+          /["<>\s\\\u0000-\u001f\u007f]/.test(url) ||
+          !(
+            (url.startsWith("/") && !url.startsWith("//")) ||
+            (/^https?:\/\/[^/]/i.test(url) && URL.canParse(url))
+          )
+        ) {
+          push(
+            `devScripts[${index}]`,
+            url,
+            'expected an absolute HTTP(S) URL or a root-relative path starting with / (not //), without ", <, >, whitespace, control characters, or backslashes',
+          );
+        }
+      }
+    }
   }
 
   if (raw.hooks !== undefined) {

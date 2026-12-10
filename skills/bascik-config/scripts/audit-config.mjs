@@ -86,6 +86,7 @@ export const KNOWN_DEFAULTS = {
   "logging.staticApiRouteWarning": true,
   base: "/",
   sourcePositions: false,
+  devScripts: [],
   "security.blockScriptUrls": true,
   "security.blockCodeBindings": true,
   "security.headers": true,

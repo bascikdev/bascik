@@ -561,6 +561,12 @@ export interface BascikConfigOptions {
    * where it was used, as `data-bascik-used-at`. Never applied in a build.
    */
   sourcePositions: boolean;
+  /**
+   * Dev server only: script URLs added in order to compiled pages, except
+   * error pages. HTTP(S) URLs or root-relative paths. Default `[]`.
+   * Never added by a build or the production server.
+   */
+  devScripts: string[];
   /** Opt-in Content-Security-Policy header for HTML responses (unset: none). */
   contentSecurityPolicy?: ContentSecurityPolicyConfig;
   security: SecurityOptions;
@@ -655,6 +661,12 @@ export type UserConfig = {
    * from the rendered page. Default `false`. Never applied in a build.
    */
   sourcePositions?: boolean;
+  /**
+   * Dev server only: script URLs added in order to compiled pages, except
+   * error pages. HTTP(S) URLs or root-relative paths. Default `[]`.
+   * Never added by a build or the production server.
+   */
+  devScripts?: string[];
   /**
    * Opt in to a Content-Security-Policy header on every HTML response: the
    * directives as written, plus each route's inline script and style hashes
