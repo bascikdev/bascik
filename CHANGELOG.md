@@ -9,6 +9,12 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Added
+
+- `sourcePositions`: set it to `true` and the dev server records on every element where it was written (`data-bascik-at="src/pages/index.html:12:5"`), and on a component's root where the component was used (`data-bascik-used-at`). It is for tools that edit your source from the rendered page, such as a visual editor or an agent you point at an element. `bascik --build` never records positions. Released in `@bascik/bascik` 1.3.0. See [Configuration](https://bascik.dev/configuration#sourcepositions).
+
 ## [1.2.0] - 2026-11-30
 
 ### Security

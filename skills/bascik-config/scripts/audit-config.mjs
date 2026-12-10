@@ -85,6 +85,7 @@ export const KNOWN_DEFAULTS = {
   onUnhandledRejection: "exit",
   "logging.staticApiRouteWarning": true,
   base: "/",
+  sourcePositions: false,
   "security.blockScriptUrls": true,
   "security.blockCodeBindings": true,
   "security.headers": true,

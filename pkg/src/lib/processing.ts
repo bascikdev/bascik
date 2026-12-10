@@ -78,6 +78,7 @@ import {
   invalidateComponentListCache,
   listComponents,
 } from "./components.ts";
+import { withElementSources } from "./dev-element-sources.ts";
 import { stampDirectiveSources } from "./directive-source.ts";
 import { resetModuleCheckerForBuild } from "./typescript.ts";
 import { executeBuildScripts } from "./build-scripts.ts";
@@ -350,8 +351,10 @@ export const expandPageToJobs = async (
 
   let rawHtml: string;
   try {
-    rawHtml = stampDirectiveSources(
-      decodeSource(await readFile(pagePath)),
+    const source = decodeSource(await readFile(pagePath));
+    rawHtml = withElementSources(
+      stampDirectiveSources(source, pagePath),
+      source,
       pagePath,
     );
   } catch (err) {

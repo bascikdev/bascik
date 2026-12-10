@@ -47,6 +47,7 @@ import {
 } from "./typescript.ts";
 import { getScriptType, JAVASCRIPT_SCRIPT_TYPES } from "./script-types.ts";
 import { stampScriptLines, withScriptLine } from "./script-source-lines.ts";
+import { withElementSources } from "./dev-element-sources.ts";
 import { stampDirectiveSources } from "./directive-source.ts";
 import {
   BUILD_ATTR_NAME,
@@ -1244,8 +1245,10 @@ export const listComponents = async (
       // scripts, and minification below all move scripts around. Directive
       // scripts first, because the browser-script stamp adds characters that
       // would shift columns on a shared line. Neither stamp adds newlines.
-      const stampedContent = stampScriptLines(
-        stampDirectiveSources(rawContent, fileName),
+      const stampedContent = withElementSources(
+        stampScriptLines(stampDirectiveSources(rawContent, fileName)),
+        rawContent,
+        fileName,
       );
       // Once scripts render component-wide markup before expansion. The result
       // then follows the same scoping and expansion path as authored markup.

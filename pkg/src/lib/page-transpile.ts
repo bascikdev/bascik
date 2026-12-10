@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { threadId } from "node:worker_threads";
 import { getTag, listComponents, maskRawTextContent } from "./components.ts";
+import { withElementSources } from "./dev-element-sources.ts";
 import { stampDirectiveSources } from "./directive-source.ts";
 import { createExternalTagMatcher } from "./external-components.ts";
 import {
@@ -240,7 +241,12 @@ const transpileCountedPage = async (
       const fileBuf = await pendingRead;
       resume();
       // Directive scripts record where they are before the routes script is removed.
-      rawHtml = stampDirectiveSources(decodeSource(fileBuf), pagePath);
+      const source = decodeSource(fileBuf);
+      rawHtml = withElementSources(
+        stampDirectiveSources(source, pagePath),
+        source,
+        pagePath,
+      );
       if (isDynamicPagePath(pagePath)) {
         const pendingRoutes = executeRoutesScript(rawHtml, pagePath);
         pause();

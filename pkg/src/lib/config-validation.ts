@@ -202,6 +202,7 @@ const KNOWN_KEYS: Record<string, unknown> = {
     staticApiRouteWarning: null,
   },
   base: null,
+  sourcePositions: null,
   contentSecurityPolicy: {
     directives: null,
     hashes: { scripts: null, styles: null },
@@ -949,6 +950,13 @@ export const validateConfigShape = (
     !VALID_MINIFY_ERROR_VALUES.has(raw.onMinifyError as string)
   ) {
     push("onMinifyError", raw.onMinifyError, 'expected "warn" or "error"');
+  }
+
+  if (
+    raw.sourcePositions !== undefined &&
+    typeof raw.sourcePositions !== "boolean"
+  ) {
+    push("sourcePositions", raw.sourcePositions, "expected true or false");
   }
 
   if (raw.hooks !== undefined) {

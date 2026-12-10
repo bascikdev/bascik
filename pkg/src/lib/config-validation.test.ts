@@ -929,6 +929,13 @@ describe("error action enums", () => {
     ]);
   });
 
+  it("takes only true or false for sourcePositions", () => {
+    expect(validateConfigShape({ sourcePositions: true })).toEqual([]);
+    const errors = validateConfigShape({ sourcePositions: "dev" as any });
+    expect(errors).toHaveLength(1);
+    expect(errors[0].key).toBe("sourcePositions");
+  });
+
   it("rejects ignore for onMinifyError (only warn or error)", () => {
     const errors = validateConfigShape({ onMinifyError: "ignore" as any });
     expect(errors).toHaveLength(1);
