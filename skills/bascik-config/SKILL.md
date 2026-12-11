@@ -19,6 +19,8 @@ Create `bascik.config.ts` only after naming a concrete requirement that differs 
 - `pipeline.exec` for an existing lifecycle script (Tailwind, esbuild bundle, feed, search index)
 - `pipeline.watchPaths` for helpers or content outside pages and components
 - `base` for a subdirectory deployment
+- `sourcePositions` when a tool edits source from the rendered dev page (dev server only)
+- `devScripts` to load a tool's script on compiled dev pages without editing page files; see `/configuration#devscripts`
 - `scoping.attributes.class: false` for Tailwind
 - `generate.sitemapLastmod`, `generate.cspHashes`, or a custom `minify.js`
 - `contentSecurityPolicy` to send a Content-Security-Policy header (see below)

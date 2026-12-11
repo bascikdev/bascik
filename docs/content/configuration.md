@@ -246,6 +246,8 @@ export default defineConfig({
     stripDirectiveScripts: true,
     hideDotfiles: true,
   },
+  sourcePositions: false,
+  devScripts: [],
 });
 ```
 
@@ -274,6 +276,47 @@ base: '/docs/',
 Bascik normalizes `docs`, `/docs`, and `/docs/` to `/docs/`. Nested paths such as `/products/docs` normalize to `/products/docs/`. An empty value is treated as `/` and spaces around a value are ignored, but a value of only spaces is rejected, and full URLs such as `https://example.com/docs` are rejected. Use `BASCIK_SITE_URL` for the origin instead.
 
 For a non-root base, the build rewrites root-relative URLs in HTML URL attributes, `srcset`, inline and hoisted CSS, copied stylesheets, and web app manifest URL fields. Absolute URLs, protocol-relative URLs, other schemes, fragments, and already-relative paths remain unchanged. Serving the resulting site under this prefix is described in [Deployment Overview](/deployment).
+
+### `sourcePositions`
+
+For tools that edit your source from the rendered page, such as a visual editor or an agent you point at an element. Set it to `true` and the dev server records on every element where it was written:
+
+```ts
+sourcePositions: true,
+```
+
+```html
+<!-- src/pages/index.html, line 12: <book-card data-bascik-prop-title="Shipping Small Changes" /> -->
+<article
+  data-bascik-at="src/components/book-card/book-card.html:14:1"
+  data-bascik-used-at="src/pages/index.html:12:5"
+  data-testid="book-card"
+>
+  <h2 data-bascik-at="src/components/book-card/book-card.html:15:3">
+    Shipping Small Changes
+  </h2>
+</article>
+```
+
+- `data-bascik-at` is `<file>:<line>:<column>` of the element's `<` in the file it was written in. The file is named from the project folder, with `/`. Lines and columns start at 1.
+- `data-bascik-used-at` is on a component's root element only: the position of the tag that used the component. When that tag is itself the root of another component, it is the position of the outermost tag, the one in the page.
+- `<html>`, `<head>`, `<body>`, `<title>`, `<meta>`, `<link>`, `<base>`, `<script>`, `<style>` and `<noscript>` get no position. Neither does markup a build script prints, which was not written in a file.
+
+Only the dev server (`bascik`) records positions. `bascik --build` never does, whatever the config says, so a published site does not carry your file names; `bascik dev --target` builds the same way, so it has none either. The default is `false`: positions add an attribute to every element, and nothing in the page reads them. With them removed, the HTML is the same as without the setting.
+
+### `devScripts`
+
+Load a tool's scripts on every compiled dev page without editing your page or component files. For example, a visual editor can use this together with `sourcePositions`:
+
+```ts
+devScripts: ["http://localhost:4321/studio.js", "/dev-tools.js"],
+```
+
+Each entry must be an absolute `http://` or `https://` URL, or a root-relative path starting with `/`. Protocol-relative URLs (`//example.com/tool.js`), relative paths, other schemes, double quotes, `<`, `>`, whitespace, control characters, and backslashes are rejected. A root-relative path follows your configured `base`, like other page URLs.
+
+The dev server adds a script tag marked `data-bascik-dev-script` for each entry, in order, at the end of the body after live reload. Every compiled page gets them, including your custom `src/pages/404.html` and `src/pages/500.html` pages, so a visual editor can frame and edit those pages too. The "Building site" placeholder gets no dev scripts. Neither `bascik --build` nor `bascik --server` adds them, whatever the config says. The default is `[]`, which leaves the page unchanged.
+
+With `contentSecurityPolicy` configured, the dev header adds each script's origin, or `'self'` for a root-relative path, to `script-src` and to `script-src-elem` when present. A missing `script-src` inherits `default-src`; a policy that does not restrict scripts stays unrestricted. Production policies are unchanged. Other restrictions still apply: `'strict-dynamic'` ignores origin allowlists, and a separate CSP meta tag or an HTTPS page loading an HTTP script can still block the URL. Configure your development policy and script URL accordingly.
 
 ### `directory`
 

@@ -929,6 +929,67 @@ describe("error action enums", () => {
     ]);
   });
 
+  it("takes only true or false for sourcePositions", () => {
+    expect(validateConfigShape({ sourcePositions: true })).toEqual([]);
+    const errors = validateConfigShape({ sourcePositions: "dev" as any });
+    expect(errors).toHaveLength(1);
+    expect(errors[0].key).toBe("sourcePositions");
+  });
+
+  it("accepts devScripts only as an array of HTTP(S) URLs or root-relative paths", () => {
+    for (const devScripts of [
+      [],
+      [
+        "/studio.js",
+        "http://localhost:4321/editor.js",
+        "https://tools.example/editor.js?book=1&author=2",
+      ],
+    ]) {
+      expect(validateConfigShape({ devScripts })).toEqual([]);
+    }
+    for (const devScripts of [null, false, 1, {}, "/studio.js"]) {
+      expect(validateConfigShape({ devScripts })).toEqual([
+        expect.objectContaining({
+          key: "devScripts",
+          message: expect.stringContaining("array"),
+        }),
+      ]);
+    }
+    for (const entry of [
+      null,
+      false,
+      1,
+      {},
+      "",
+      "studio.js",
+      "./studio.js",
+      "//tools.example/studio.js",
+      "/\\tools.example/studio.js",
+      "javascript:alert(1)",
+      "data:text/javascript,alert(1)",
+      "ftp://tools.example/studio.js",
+      "http://",
+      "https://[invalid",
+      '/studio".js',
+      "/studio<.js",
+      "/studio>.js",
+      "/studio file.js",
+      "/studio\t.js",
+      "/studio\n.js",
+      "/studio\u00a0.js",
+    ]) {
+      expect(
+        validateConfigShape({ devScripts: ["/valid.js", entry] }),
+        String(entry),
+      ).toEqual([
+        expect.objectContaining({
+          key: "devScripts[1]",
+          message: expect.stringContaining("HTTP"),
+        }),
+      ]);
+    }
+  });
+
   it("rejects ignore for onMinifyError (only warn or error)", () => {
     const errors = validateConfigShape({ onMinifyError: "ignore" as any });
     expect(errors).toHaveLength(1);
