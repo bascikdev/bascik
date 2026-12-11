@@ -1,0 +1,329 @@
+<!-- @bascik
+The canvas: every frame is one page of the project, shown live from the project's own dev server. Drag a frame's title to move it and its corner to resize it; drag the background or scroll to pan, and pinch or Ctrl+scroll to zoom. It reads `/api/canvas` every second and a half, so what an agent changes appears without a reload. With Select on, a click in a frame selects the element under it (a double click selects inside a component), and a selected element can be dragged among its siblings; the page's own script `/in-frame.js` reports those.
+
+Events, on `document`: it sends `studio:pick` with the selected element (`{ frame, at, version?, path }`) or null, and listens for `studio:described` (`{ frame, at, version }`, the inspector's file version), `studio:changed` (`{ from, at, version }`, after the inspector changed the element `from`) and `studio:repick` (`{ at }`, to select another element of the path).
+
+Props and slots: none. Around it: a parent that gives it a height. It needs the studio's routes `/api/canvas`, `/api/frame`, `/api/page`, `/api/element` and `/api/selection`, and the studio's tokens from `style.css` (`--bg`, `--surface`, `--elevated`, `--border`, `--border-strong`, `--text`, `--text-muted`, `--accent`, `--on-accent`, the type, space and radius scales, and `--mono`).
+-->
+<style>
+  .canvas {
+    position: relative;
+    overflow: hidden;
+    min-block-size: 0;
+    block-size: 100%;
+    /* Neutral, so the framed pages are the subject. The dots show the
+       canvas move when it is panned. */
+    background-color: var(--bg);
+    background-image: radial-gradient(var(--border) 1px, transparent 1px);
+    background-size: 24px 24px;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+  .world {
+    position: absolute;
+    inset: 0 auto auto 0;
+    transform-origin: 0 0;
+  }
+  .frame {
+    position: absolute;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 0.5em;
+  }
+  .title {
+    justify-self: start;
+    max-inline-size: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0.15em 0.5em;
+    border: 0;
+    border-radius: 0.4em;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: var(--mono);
+    /* The world's font size, which the script keeps one size on screen
+       however far the canvas is zoomed. */
+    font-size: 1em;
+    cursor: move;
+  }
+  .frame.selected .title {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .view {
+    inline-size: 100%;
+    block-size: 100%;
+    border: 1px solid var(--border);
+    /* A page with no background of its own is white, as in a browser. */
+    background: #fff;
+  }
+  .frame.selected .view {
+    outline: 2px solid var(--accent);
+  }
+  /* While something is dragged, a frame's page must not take the pointer. */
+  .canvas.dragging .view {
+    pointer-events: none;
+  }
+  .grip {
+    position: absolute;
+    /* In em, the world's font size, so the grip is one size on screen. */
+    inset: auto -0.6em -0.6em auto;
+    inline-size: 1.2em;
+    block-size: 1.2em;
+    border: 0.15em solid var(--accent);
+    border-radius: 50%;
+    background: var(--surface);
+    cursor: nwse-resize;
+    visibility: hidden;
+  }
+  .frame.selected .grip {
+    visibility: visible;
+  }
+  .bar {
+    position: absolute;
+    inset: var(--space-3) auto auto var(--space-3);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    max-inline-size: calc(100% - 2 * var(--space-3));
+    padding: var(--space-1);
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    background: var(--surface);
+    cursor: default;
+  }
+  .bar button {
+    min-block-size: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-md);
+  }
+  .bar button:hover:not(:disabled) {
+    background: var(--elevated);
+  }
+  .bar button[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .bar button:disabled {
+    color: var(--text-muted);
+  }
+  /* The zoom shows a number: its digits keep one width as it changes. */
+  .bar .zoom {
+    min-inline-size: 4.5em;
+    font-variant-numeric: tabular-nums;
+  }
+  .rule {
+    align-self: stretch;
+    inline-size: 1px;
+    margin: var(--space-1) 2px;
+    background: var(--border);
+  }
+  .status {
+    position: absolute;
+    inset: auto auto var(--space-3) var(--space-3);
+    max-inline-size: calc(100% - 2 * var(--space-3));
+    margin: 0;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    background: var(--surface);
+    font-size: var(--text-md);
+    cursor: default;
+  }
+  .status:empty {
+    display: none;
+  }
+  .source {
+    inline-size: min(56rem, 90vw);
+    padding: var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    background: var(--surface);
+    color: var(--text);
+  }
+  .source::backdrop {
+    background: rgb(0 0 0 / 0.4);
+  }
+  .source h2 {
+    margin: 0 0 var(--space-2);
+    font-family: var(--mono);
+    font-size: var(--text-lg);
+    font-weight: 600;
+  }
+  .code {
+    display: block;
+    inline-size: 100%;
+    block-size: 60vh;
+    padding: var(--space-2);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: var(--bg);
+    color: var(--text);
+    font: var(--text-sm) / 1.5 var(--mono);
+    resize: none;
+  }
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    margin-block-start: var(--space-3);
+  }
+  .actions button {
+    min-block-size: 36px;
+    padding: 0 14px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+  }
+  .actions .primary {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+</style>
+<section
+  class="canvas"
+  id="canvas"
+  aria-label="Canvas"
+  data-testid="studio-canvas"
+>
+  <div class="world" id="world"></div>
+  <template id="frame">
+    <article class="frame" data-testid="studio-frame">
+      <button
+        class="title"
+        type="button"
+        data-part="title"
+        data-testid="studio-frame-title"
+      ></button>
+      <iframe class="view" data-part="view"></iframe>
+      <span
+        class="grip"
+        data-part="grip"
+        data-testid="studio-frame-grip"
+      ></span>
+    </article>
+  </template>
+  <div
+    class="bar"
+    id="bar"
+    role="toolbar"
+    aria-label="Canvas"
+    data-testid="studio-canvas-bar"
+  >
+    <button
+      type="button"
+      id="zoom-out"
+      aria-label="Zoom out"
+      data-testid="studio-canvas-zoom-out"
+    >
+      −
+    </button>
+    <button
+      class="zoom"
+      type="button"
+      id="fit"
+      title="Show every frame"
+      data-testid="studio-canvas-fit"
+    >
+      100%
+    </button>
+    <button
+      type="button"
+      id="zoom-in"
+      aria-label="Zoom in"
+      data-testid="studio-canvas-zoom-in"
+    >
+      +
+    </button>
+    <span class="rule"></span>
+    <button
+      type="button"
+      id="mode"
+      aria-pressed="true"
+      title="On: a click in a frame selects. Off: the page is used as a visitor would."
+      data-testid="studio-canvas-mode"
+    >
+      Select
+    </button>
+    <span class="rule"></span>
+    <button type="button" id="phone" disabled data-testid="studio-canvas-phone">
+      + Phone
+    </button>
+    <button
+      type="button"
+      id="tablet"
+      disabled
+      data-testid="studio-canvas-tablet"
+    >
+      + Tablet
+    </button>
+    <button
+      type="button"
+      id="copy"
+      disabled
+      title="Copy the selected page to a draft, to try another direction beside it."
+      data-testid="studio-canvas-copy"
+    >
+      Duplicate
+    </button>
+    <button type="button" id="edit" disabled data-testid="studio-canvas-edit">
+      Source
+    </button>
+    <button
+      type="button"
+      id="remove"
+      disabled
+      data-testid="studio-canvas-remove"
+    >
+      Remove frame
+    </button>
+  </div>
+  <p
+    class="status"
+    id="status"
+    role="status"
+    data-testid="studio-canvas-status"
+  ></p>
+  <dialog
+    class="source"
+    id="source"
+    aria-labelledby="source-title"
+    data-testid="studio-canvas-source"
+  >
+    <h2 id="source-title">Source</h2>
+    <label>
+      <span class="visually-hidden">Page source</span>
+      <textarea
+        class="code"
+        id="code"
+        spellcheck="false"
+        data-testid="studio-canvas-code"
+      ></textarea>
+    </label>
+    <div class="actions">
+      <button type="button" id="cancel" data-testid="studio-canvas-cancel">
+        Cancel
+      </button>
+      <button
+        class="primary"
+        type="button"
+        id="save"
+        data-testid="studio-canvas-save"
+      >
+        Save
+      </button>
+    </div>
+  </dialog>
+</section>
+<script src="studio-canvas.ts"></script>

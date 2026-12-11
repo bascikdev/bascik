@@ -1,0 +1,50 @@
+{
+  "name": "@bascik/studio",
+  "version": "0.1.0",
+  "description": "Experimental: a local design canvas for a Bascik project. Every frame is one of the project's real pages, and your own agent builds on it over MCP.",
+  "keywords": [
+    "bascik",
+    "design canvas",
+    "mcp",
+    "html components"
+  ],
+  "bugs": {
+    "url": "https://github.com/bascikdev/bascik/issues"
+  },
+  "homepage": "https://bascik.dev",
+  "author": "Collin Thomas",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bascikdev/bascik.git",
+    "directory": "studio"
+  },
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.21.0"
+  },
+  "bin": {
+    "bascik-studio": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "unit": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "e2e": "playwright test --reporter=line"
+  },
+  "dependencies": {
+    "@bascik/bascik": "^1.2.0",
+    "esbuild": "^0.28.2",
+    "parse5": "^8.1.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^24.19.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.0"
+  }
+}

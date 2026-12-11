@@ -1,0 +1,49 @@
+import { defineConfig } from "@playwright/test";
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+export const PORT = 4800;
+export const PROJECT_PORT = 4801;
+
+// The specs change the project (pages, studio.json), so each run works on a
+// fresh copy of the fixture, outside the repository, with the shared
+// component folder beside it as the fixture's config names it
+// (../shared-components). Only this process makes the copy: Playwright loads
+// the config again in each worker.
+process.env.STUDIO_E2E_PROJECT ??= (() => {
+  const base = mkdtempSync(join(tmpdir(), "bascik-studio-e2e-"));
+  const copy = join(base, "fixture");
+  for (const folder of ["fixture", "shared-components"]) {
+    cpSync(join(import.meta.dirname, "e2e", folder), join(base, folder), {
+      recursive: true,
+    });
+  }
+  // An upgrade removes the retired generated copy, not the author's files.
+  mkdirSync(join(copy, ".bascik/studio/src"), { recursive: true });
+  writeFileSync(
+    join(copy, ".bascik/studio/src/legacy.html"),
+    "<p>Old copy</p>",
+  );
+  writeFileSync(join(copy, ".bascik/studio.config.mjs"), "export default {};");
+  return copy;
+})();
+
+export default defineConfig({
+  testDir: "./e2e",
+  reporter: "line",
+  // One project on disk: keep the specs in one worker, in order.
+  workers: 1,
+  use: {
+    baseURL: `http://localhost:${PORT}`,
+    viewport: { width: 1440, height: 900 },
+    launchOptions: process.env.CHROMIUM_PATH
+      ? { executablePath: process.env.CHROMIUM_PATH }
+      : {},
+  },
+  webServer: {
+    command: `node src/cli.ts "${process.env.STUDIO_E2E_PROJECT}" --port ${PORT} --project-port ${PROJECT_PORT}`,
+    url: `http://localhost:${PORT}/api/canvas`,
+    reuseExistingServer: false,
+  },
+});

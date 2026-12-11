@@ -1,0 +1,744 @@
+/**
+ * One element of the project, named by the mark it is drawn with: what the
+ * inspector shows for it, and the changes the canvas makes to it. Every
+ * change is made to the author's file, and only when that file still has the
+ * version the inspector read; otherwise it is refused, never guessed.
+ */
+import { existsSync } from "node:fs";
+import { readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { relative, resolve, sep } from "node:path";
+import {
+  addRule,
+  readRule,
+  readScoped,
+  setRule,
+  setScoped,
+  styleBlock,
+  VARIANT_ATTRIBUTE,
+  VARIANT_NAME,
+  variantBase,
+  variantSelector,
+  variantsOf,
+} from "./css.ts";
+import {
+  componentFile,
+  editableRoot,
+  inheritsAttributes,
+  listComponents,
+  readComponent,
+  MAX_SOURCE_BYTES,
+  temporaryName,
+  writeComponent,
+  type Project,
+} from "./project.ts";
+import {
+  duplicateElement,
+  editableText,
+  declaredProps,
+  elementAt,
+  insertAfter,
+  extractComponent,
+  moveElement,
+  parseSource,
+  UNMARKED,
+  offsetOf,
+  positionOf,
+  readMark,
+  removeElement,
+  setAttribute,
+  setText,
+  textHash,
+  type Mark,
+  type SourceElement,
+} from "./source.ts";
+
+interface Located {
+  mark: Mark;
+  path: string;
+  html: string;
+  element: SourceElement;
+  /** Whether the file is a page or a component's template. */
+  kind: "page" | "component";
+  /** True when the file is in a component root outside the project. */
+  shared: boolean;
+}
+
+const NOT_EDITABLE =
+  "That is not an element of this project: it is not in its pages folder or one of its component roots.";
+
+async function locate(
+  project: Project,
+  at: string,
+  version?: string,
+): Promise<Located> {
+  const mark = readMark(at);
+  // The mark names the file from the project's folder, with `/`; a
+  // component root outside the project gives `../`.
+  if (!mark.file.endsWith(".html") || mark.file.includes("\\")) {
+    throw new Error(NOT_EDITABLE);
+  }
+  const path = resolve(project.root, mark.file);
+  if (!existsSync(path)) {
+    throw new Error(
+      editableRoot(project, path)
+        ? `${mark.file} is no longer there. Select the element again.`
+        : NOT_EDITABLE,
+    );
+  }
+  // Only the real path counts: a file is editable when it really is in the
+  // pages folder or in one of the component roots, whatever links led to it.
+  const real = await realpath(path);
+  const owner = editableRoot(project, real);
+  if (!owner) throw new Error(NOT_EDITABLE);
+  const bytes = await readFile(path);
+  const html = bytes.toString("utf8");
+  // Written back as UTF-8, a file in another encoding would be damaged.
+  if (!Buffer.from(html, "utf8").equals(bytes)) {
+    throw new Error(
+      `${mark.file} is not UTF-8 text, so the studio does not change it.`,
+    );
+  }
+  const start = offsetOf(html, mark);
+  if ((version !== undefined && textHash(html) !== version) || start === -1) {
+    throw new Error(
+      `${mark.file} changed since this was drawn. Select the element again.`,
+    );
+  }
+  let element: SourceElement;
+  try {
+    element = elementAt(html, start);
+  } catch {
+    throw new Error(
+      `${mark.file} changed since this was drawn. Select the element again.`,
+    );
+  }
+  return {
+    mark,
+    path,
+    html,
+    element,
+    kind: owner.kind,
+    shared: !real.startsWith(project.root + sep),
+  };
+}
+
+const PROP = "data-bascik-prop-";
+/** The most of an element's source that is shown or sent to a model. */
+const MAX_SNIPPET = 4000;
+
+export interface ElementDetails {
+  at: string;
+  version: string;
+  tag: string;
+  file: string;
+  /** The line the element starts on, from 1. */
+  line: number;
+  /** Its text, when it holds only text; null when it holds elements. */
+  text: string | null;
+  /** The props written on it: `title` for `data-bascik-prop-title`. */
+  props: Record<string, string>;
+  /**
+   * For a component's tag: every prop the component's template declares,
+   * with the text it shows when the prop is not written.
+   */
+  defaults: Record<string, string>;
+  /** Whether it is written in a page or in a component's template. */
+  kind: "page" | "component";
+  /**
+   * True when its file is in a component root outside the project: other
+   * sites that use that folder change too.
+   */
+  shared: boolean;
+  /**
+   * For an element of a component: its rule in the component's scoped style
+   * block, shared by every use of the component. Null for an element of a
+   * page: styles live in components, never on a page's elements.
+   */
+  style: Record<string, string> | null;
+  /** Why its component styles cannot be changed here, when they cannot. */
+  styleProblem: string | null;
+  /**
+   * For a component's tag: the variants the component defines and the one
+   * this tag picks. Null for any other element.
+   */
+  variant: VariantDetails | null;
+  /** Its source, cut short when long. */
+  source: string;
+}
+
+export interface VariantDetails {
+  component: string;
+  /** The component's file, relative to the project. */
+  file: string;
+  /** The component file's version: a change to a variant gives it back. */
+  version: string;
+  /** True when the component is in a folder outside the project. */
+  shared: boolean;
+  /** The variants the component defines, in the order written. */
+  names: string[];
+  /** The variant this tag picks (its `data-variant`), or null. */
+  current: string | null;
+  /** The picked variant's rule; null when none is picked or it is not defined. */
+  style: Record<string, string> | null;
+  /** Why this component cannot take a variant, when it cannot. */
+  problem: string | null;
+}
+
+export async function describeElement(
+  project: Project,
+  at: string,
+  version?: string,
+): Promise<ElementDetails> {
+  const located = await locate(project, at, version);
+  const { mark, html, element } = located;
+  const source = html.slice(element.start, element.end);
+  return {
+    at,
+    version: textHash(html),
+    tag: element.tag,
+    file: mark.file,
+    line: html.slice(0, element.start).split("\n").length,
+    text: editableText(html, element),
+    props: Object.fromEntries(
+      element.attributes
+        .filter((attribute) => attribute.name.startsWith(PROP))
+        .map((attribute) => [
+          attribute.name.slice(PROP.length),
+          attribute.value,
+        ]),
+    ),
+    defaults: await defaultsOf(project, element.tag),
+    kind: located.kind,
+    shared: located.shared,
+    ...stylesOf(located),
+    variant: await variantOf(project, element),
+    source:
+      source.length > MAX_SNIPPET ? `${source.slice(0, MAX_SNIPPET)}…` : source,
+  };
+}
+
+async function defaultsOf(
+  project: Project,
+  tag: string,
+): Promise<Record<string, string>> {
+  if (!tag.includes("-")) return {};
+  try {
+    return declaredProps(await readComponent(project, tag));
+  } catch {
+    // Not one of the project's components (a custom element, say).
+    return {};
+  }
+}
+
+interface VariantComponent {
+  path: string;
+  file: string;
+  html: string;
+  /** The root's selector the variants are written under. */
+  base: string;
+  shared: boolean;
+}
+
+/**
+ * The component a tag names, read for its variants, or null when the tag is
+ * not one of the project's components. Throws, with the reason, when the
+ * component cannot take a variant.
+ */
+async function variantComponent(
+  project: Project,
+  tag: string,
+): Promise<VariantComponent | null> {
+  if (!tag.includes("-")) return null;
+  const path = await componentFile(project, tag);
+  if (!existsSync(path)) return null;
+  const file = relative(project.root, path).split(sep).join("/");
+  if (existsSync(path.replace(/\.html$/, ".css"))) {
+    throw new Error(
+      `<${tag}> keeps its CSS in ${file.replace(/\.html$/, ".css")}, and the studio edits a component's <style> block only. Write the variant there in the source.`,
+    );
+  }
+  if (!(await inheritsAttributes(project.root))) {
+    throw new Error(
+      `This project turns attribute inheritance off (scoping.inheritAttributes: false), so ${VARIANT_ATTRIBUTE} on a tag never reaches the component's root. Variants need it on.`,
+    );
+  }
+  const html = await readFile(path, "utf8");
+  return {
+    path,
+    file,
+    html,
+    base: variantBase(html, tag),
+    shared: !path.startsWith(project.root + sep),
+  };
+}
+
+const currentVariant = (element: SourceElement): string | null =>
+  element.attributes.find((each) => each.name === VARIANT_ATTRIBUTE)?.value ??
+  null;
+
+async function variantOf(
+  project: Project,
+  element: SourceElement,
+): Promise<VariantDetails | null> {
+  const current = currentVariant(element);
+  try {
+    const component = await variantComponent(project, element.tag);
+    if (!component) return null;
+    const names = variantsOf(component.html, component.base);
+    return {
+      component: element.tag,
+      file: component.file,
+      version: textHash(component.html),
+      shared: component.shared,
+      names,
+      current,
+      style:
+        current !== null && names.includes(current)
+          ? readRule(component.html, variantSelector(component.base, current))
+          : null,
+      problem: null,
+    };
+  } catch (error) {
+    return {
+      component: element.tag,
+      file: "",
+      version: "",
+      shared: false,
+      names: [],
+      current,
+      style: null,
+      problem: (error as Error).message,
+    };
+  }
+}
+
+function stylesOf(
+  located: Located,
+): Pick<ElementDetails, "style" | "styleProblem"> {
+  if (located.kind === "page") return { style: null, styleProblem: null };
+  try {
+    return {
+      style: readScoped(located.html, located.element),
+      styleProblem: null,
+    };
+  } catch (error) {
+    return { style: {}, styleProblem: (error as Error).message };
+  }
+}
+
+/** Why a page's element takes no style, said where a style change is refused. */
+export const PAGE_STYLE_REFUSED =
+  "Styles live in components, not on a page's elements. Make this markup a component, or double-click into the component to change its styles.";
+
+export type ElementChange =
+  | { op: "text"; text: string }
+  | { op: "prop"; name: string; value: string | null }
+  | { op: "style"; property: string; value: string | null }
+  | { op: "remove" }
+  | { op: "duplicate" }
+  /** Put a component's tag after it. */
+  | { op: "insert"; name: string }
+  /** Make a component of it, with this name, and put its tag in its place. */
+  | { op: "extract"; name: string }
+  | { op: "move"; target: string; where: "before" | "after" }
+  /** Past the sibling before it (-1) or after it (1). */
+  | { op: "step"; by: -1 | 1 }
+  /** Pick one of the component's variants for this tag, or none (null). */
+  | { op: "variant"; name: string | null }
+  /** Add an empty variant to the component, and pick it for this tag. */
+  | { op: "new-variant"; name: string; componentVersion: string }
+  /** Set a property of the variant this tag picks, in the component. */
+  | {
+      op: "variant-style";
+      property: string;
+      value: string | null;
+      componentVersion: string;
+    };
+
+const PROP_NAME = /^[a-z][a-z0-9-]*$/;
+const isText = (value: unknown): value is string => typeof value === "string";
+const textOrNull = (value: unknown): value is string | null =>
+  value === null || isText(value);
+
+/** A change as the canvas sent it, checked. */
+export function readChange(body: Record<string, unknown>): ElementChange {
+  const { op } = body;
+  if (op === "text" && isText(body.text)) return { op, text: body.text };
+  if (
+    op === "prop" &&
+    isText(body.name) &&
+    PROP_NAME.test(body.name) &&
+    textOrNull(body.value)
+  ) {
+    return { op, name: body.name, value: body.value };
+  }
+  if (op === "style" && isText(body.property) && textOrNull(body.value)) {
+    return { op, property: body.property, value: body.value };
+  }
+  if (op === "remove" || op === "duplicate") return { op };
+  if ((op === "extract" || op === "insert") && isText(body.name)) {
+    return { op, name: body.name };
+  }
+  if (
+    op === "move" &&
+    isText(body.target) &&
+    (body.where === "before" || body.where === "after")
+  ) {
+    return { op, target: body.target, where: body.where };
+  }
+  if (op === "step" && (body.by === -1 || body.by === 1)) {
+    return { op, by: body.by };
+  }
+  if (op === "variant" && textOrNull(body.name)) {
+    return { op, name: body.name };
+  }
+  if (
+    op === "new-variant" &&
+    isText(body.name) &&
+    isText(body.componentVersion)
+  ) {
+    return { op, name: body.name, componentVersion: body.componentVersion };
+  }
+  if (
+    op === "variant-style" &&
+    isText(body.property) &&
+    textOrNull(body.value) &&
+    isText(body.componentVersion)
+  ) {
+    return {
+      op,
+      property: body.property,
+      value: body.value,
+      componentVersion: body.componentVersion,
+    };
+  }
+  throw new Error("That is not a change the studio makes.");
+}
+
+/**
+ * Write the new component's file, and return the page with its tag where
+ * the element was. The component is written first: if the page then cannot
+ * be written, what is left is a component nothing uses yet, not a page that
+ * names a component that is not there.
+ */
+async function extract(
+  project: Project,
+  located: Located,
+  name: string,
+): Promise<string> {
+  if (located.kind === "component") {
+    throw new Error(
+      "This is inside a component already. A component is made from a part of a page.",
+    );
+  }
+  if (!name.includes("-")) {
+    throw new Error(
+      `"${name}" needs two words joined by a hyphen (for example book-card), so it is never an HTML element's name.`,
+    );
+  }
+  if ((await listComponents(project)).some((each) => each.name === name)) {
+    throw new Error(`There is already a component <${name}>.`);
+  }
+  const { template, tag } = extractComponent(
+    located.html,
+    located.element,
+    name,
+  );
+  await writeComponent(project, name, template);
+  return (
+    located.html.slice(0, located.element.start) +
+    tag +
+    located.html.slice(located.element.end)
+  );
+}
+
+/**
+ * Add an empty variant to a component: the rule
+ * `<root rule>[data-variant="<variant>"]` at the end of its style block (a
+ * style block is made when it has none). With `version`, only when the
+ * component's file still has that version.
+ */
+export async function createVariant(
+  project: Project,
+  name: string,
+  variant: string,
+  version?: string,
+): Promise<void> {
+  const component = await variantComponent(project, name);
+  if (!component) throw new Error(`There is no component <${name}>.`);
+  if (version !== undefined && textHash(component.html) !== version) {
+    throw new Error(
+      `${component.file} changed since this was drawn. Select the element again.`,
+    );
+  }
+  if (!VARIANT_NAME.test(variant)) {
+    throw new Error(
+      `"${variant}" is not a variant name. Use lowercase letters and digits, words joined by hyphens (for example featured or on-sale).`,
+    );
+  }
+  if (variantsOf(component.html, component.base).includes(variant)) {
+    throw new Error(
+      `<${name}> already has the variant "${variant}". Pick it from the list.`,
+    );
+  }
+  await writeChecked(
+    component.path,
+    component.file,
+    component.html,
+    addRule(component.html, variantSelector(component.base, variant)),
+  );
+}
+
+/** The variants a component defines, or why it cannot take one. */
+export async function componentVariants(
+  project: Project,
+  name: string,
+): Promise<{ variants: string[]; variantProblem: string | null }> {
+  try {
+    const component = await variantComponent(project, name);
+    return {
+      variants: component ? variantsOf(component.html, component.base) : [],
+      variantProblem: null,
+    };
+  } catch (error) {
+    return { variants: [], variantProblem: (error as Error).message };
+  }
+}
+
+/**
+ * Make a variant change: write the component when the change is to it, and
+ * return the page with the tag's `data-variant` as it is to be. A new
+ * variant's rule is written first: if the page then cannot be written, what
+ * is left is a variant nothing picks yet, never a tag that picks a variant
+ * that is not there.
+ */
+async function variantChange(
+  project: Project,
+  located: Located,
+  change: Extract<
+    ElementChange,
+    { op: "variant" | "new-variant" | "variant-style" }
+  >,
+): Promise<string> {
+  const { element, html } = located;
+  const component = await variantComponent(project, element.tag);
+  if (!component) {
+    throw new Error(
+      `<${element.tag}> is not one of the project's components, so it has no variants.`,
+    );
+  }
+  const names = variantsOf(component.html, component.base);
+  const tag = `<${element.tag}>`;
+  if (change.op === "variant") {
+    if (change.name !== null && !names.includes(change.name)) {
+      throw new Error(
+        `${tag} has no variant "${change.name}". Make it with New variant first.`,
+      );
+    }
+    return setAttribute(html, element, VARIANT_ATTRIBUTE, change.name);
+  }
+  if (change.op === "new-variant") {
+    await createVariant(
+      project,
+      element.tag,
+      change.name,
+      change.componentVersion,
+    );
+    return setAttribute(html, element, VARIANT_ATTRIBUTE, change.name);
+  }
+  if (textHash(component.html) !== change.componentVersion) {
+    throw new Error(
+      `${component.file} changed since this was drawn. Select the element again.`,
+    );
+  }
+  const current = currentVariant(element);
+  if (current === null || !names.includes(current)) {
+    throw new Error(
+      current === null
+        ? `This ${tag} picks no variant. Pick or make one first.`
+        : `${tag} has no variant "${current}". Make it with New variant first.`,
+    );
+  }
+  await writeChecked(
+    component.path,
+    component.file,
+    component.html,
+    setRule(
+      component.html,
+      variantSelector(component.base, current),
+      change.property,
+      change.value,
+    ),
+  );
+  return html;
+}
+
+function apply(
+  located: Located,
+  change: ElementChange,
+  target?: Located,
+): string {
+  const { html, element } = located;
+  switch (change.op) {
+    case "text":
+      return setText(html, element, change.text);
+    case "prop":
+      return setAttribute(html, element, PROP + change.name, change.value);
+    case "style":
+      if (located.kind === "page") throw new Error(PAGE_STYLE_REFUSED);
+      return setScoped(html, element, change.property, change.value);
+    case "extract":
+      throw new Error("A component is made by extract().");
+    case "variant":
+    case "new-variant":
+    case "variant-style":
+      throw new Error("A variant is changed by variantChange().");
+    case "insert":
+      return insertAfter(html, element, `<${change.name} />`);
+    case "remove":
+      return removeElement(html, element);
+    case "duplicate":
+      return duplicateElement(html, element);
+    case "move":
+      return moveElement(html, element, target!.element, change.where);
+    case "step": {
+      // Scripts and styles beside it are not places on the page.
+      const siblings = (
+        element.parent ? element.parent.children : parseSource(html)
+      ).filter(
+        (each) => each.start === element.start || !UNMARKED.has(each.tag),
+      );
+      const beside =
+        siblings[
+          siblings.findIndex((each) => each.start === element.start) + change.by
+        ];
+      if (!beside) {
+        throw new Error(
+          change.by < 0
+            ? "It is already the first."
+            : "It is already the last.",
+        );
+      }
+      return moveElement(
+        html,
+        element,
+        beside,
+        change.by < 0 ? "before" : "after",
+      );
+    }
+  }
+}
+
+/**
+ * Make a change. Returns the element's new mark, for the canvas to keep it
+ * selected once the frame redraws, or null when the element is gone.
+ */
+export function changeElement(
+  project: Project,
+  at: string,
+  version: string,
+  change: ElementChange,
+): Promise<{ at: string | null; version: string }> {
+  // One change at a time: two at once would both pass the check that the
+  // file is as it was drawn, and the second would undo the first.
+  const mine = turn.then(() => changeNow(project, at, version, change));
+  turn = mine.catch(() => undefined);
+  return mine;
+}
+
+let turn: Promise<unknown> = Promise.resolve();
+
+async function changeNow(
+  project: Project,
+  at: string,
+  version: string,
+  change: ElementChange,
+): Promise<{ at: string | null; version: string }> {
+  if (typeof version !== "string" || !/^[0-9a-f]{10}$/.test(version)) {
+    throw new Error(
+      "The file changed since this was drawn. Select the element again.",
+    );
+  }
+  const located = await locate(project, at, version);
+  let target: Located | undefined;
+  if (change.op === "move") {
+    if (readMark(change.target).file !== located.mark.file) {
+      throw new Error("An element moves only within its own file.");
+    }
+    target = await locate(project, change.target, version);
+  }
+  if (
+    change.op === "insert" &&
+    !(await listComponents(project)).some((each) => each.name === change.name)
+  ) {
+    throw new Error(`There is no component <${change.name}>.`);
+  }
+  const html =
+    change.op === "extract"
+      ? await extract(project, located, change.name)
+      : change.op === "variant" ||
+          change.op === "new-variant" ||
+          change.op === "variant-style"
+        ? await variantChange(project, located, change)
+        : apply(located, change, target);
+  if (html === located.html) return { at, version };
+  await writeChecked(located.path, located.mark.file, located.html, html);
+  return { at: markAfter(located, change, html), version: textHash(html) };
+}
+
+/**
+ * Put `after` in the file at `path` in place of `before`, which is what was
+ * read. Written through a temporary file, and only when the file still holds
+ * `before`: an editor may have saved it while the change was worked out.
+ */
+async function writeChecked(
+  path: string,
+  file: string,
+  before: string,
+  after: string,
+): Promise<void> {
+  if (Buffer.byteLength(after) > MAX_SOURCE_BYTES) {
+    throw new Error("The file would be larger than 1 MiB.");
+  }
+  if (after === before) return;
+  const temporary = temporaryName(path);
+  await writeFile(temporary, after);
+  if ((await readFile(path, "utf8")) !== before) {
+    await rm(temporary, { force: true });
+    throw new Error(
+      `${file} changed since this was drawn. Select the element again.`,
+    );
+  }
+  await rename(temporary, path);
+}
+
+/**
+ * Where the changed element is in the new text. A change to its own start
+ * tag or content leaves its start where it was. A move or a step is found
+ * by its text, which is the same; when that text is there more than once,
+ * the selection is dropped rather than put on the wrong one.
+ */
+function markAfter(
+  located: Located,
+  change: ElementChange,
+  html: string,
+): string | null {
+  const { mark, element } = located;
+  const next = (start: number) => positionOf(html, mark.file, start);
+  if (change.op === "remove") return null;
+  if (change.op === "style") {
+    // The style block changed, not the element. Text added or taken away
+    // before the element moves its start by that much.
+    const block = styleBlock(located.html);
+    const before = block === undefined || block.start < element.start;
+    return next(
+      element.start + (before ? html.length - located.html.length : 0),
+    );
+  }
+  if (change.op !== "move" && change.op !== "step") return next(element.start);
+  const text = located.html.slice(element.start, element.end);
+  const first = html.indexOf(text);
+  return first !== -1 && html.indexOf(text, first + 1) === -1
+    ? next(first)
+    : null;
+}

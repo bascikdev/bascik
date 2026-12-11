@@ -1,0 +1,88 @@
+<!-- @bascik
+How to connect the person's own agent (Claude Code, VS Code Copilot, a local model) to the studio: the studio has no chat, and an agent works on the canvas through the studio's MCP server. It shows the command for Claude Code and the plain command for any other agent, both for this project, from `/api/agent`. Dismiss hides it, and the browser keeps that choice (`localStorage`), so it stays hidden after a reload.
+
+Props and slots: none. Around it: any block container; it takes the width it is given. It needs the studio's tokens from `style.css`.
+-->
+<style>
+  .connect {
+    display: grid;
+    gap: var(--space-2);
+    padding-block-start: var(--space-4);
+    border-block-start: 1px solid var(--border);
+  }
+  .connect[hidden] {
+    display: none;
+  }
+  .title {
+    margin: 0;
+    font-size: var(--text-md);
+    font-weight: 600;
+  }
+  .text {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+  }
+  .code {
+    margin: 0;
+    padding: var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--bg);
+    font: var(--text-xs) / 1.5 var(--mono);
+    /* One line that scrolls: a path broken mid-word is hard to read. A click
+       selects the whole command, to copy. */
+    overflow-x: auto;
+    white-space: pre;
+    user-select: all;
+  }
+  .dismiss {
+    justify-self: start;
+    min-block-size: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-sm);
+  }
+  .dismiss:hover {
+    background: var(--elevated);
+  }
+</style>
+<section
+  class="connect"
+  id="connect"
+  hidden
+  aria-labelledby="connect-title"
+  data-testid="studio-connect"
+>
+  <h2 class="title" id="connect-title">Connect your agent</h2>
+  <p class="text">
+    Your own agent builds on this canvas through the studio's MCP server. Keep
+    it beside this window. For Claude Code, run:
+  </p>
+  <pre
+    class="code"
+    id="connect-claude"
+    tabindex="0"
+    data-testid="studio-connect-claude"
+  ></pre>
+  <p class="text">For another agent, add an MCP server that runs:</p>
+  <pre
+    class="code"
+    id="connect-command"
+    tabindex="0"
+    data-testid="studio-connect-command"
+  ></pre>
+  <button
+    class="dismiss"
+    type="button"
+    id="connect-dismiss"
+    data-testid="studio-connect-dismiss"
+  >
+    Dismiss
+  </button>
+</section>
+<script src="studio-connect.ts"></script>

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bascik Studio</title>
+    <meta
+      name="description"
+      content="A design canvas for a Bascik project: every frame is one of its pages."
+    />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <!-- The canvas, and the inspector beside it. The person's own agent works
+         on the same project over MCP, in a window beside this one; what it
+         changes reaches the canvas through /api/canvas and the project's own
+         live reload. -->
+    <main class="studio">
+      <h1 class="visually-hidden">Bascik Studio</h1>
+      <studio-canvas />
+      <studio-inspector />
+    </main>
+  </body>
+</html>
