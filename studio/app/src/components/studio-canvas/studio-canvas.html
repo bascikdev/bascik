@@ -1,18 +1,23 @@
 <!-- @bascik
-The canvas: every frame is one page of the project, shown live from the project's own dev server. Drag a frame's title to move it and its corner to resize it; drag the background or scroll to pan, and pinch or Ctrl+scroll to zoom. It reads `/api/canvas` every second and a half, so what an agent changes appears without a reload. With Select on, a click in a frame selects the element under it (a double click selects inside a component), and a selected element can be dragged among its siblings; the page's own script `/in-frame.js` reports those. Its toolbar is always one row: zoom and Select stay, and the frame actions that do not fit move, from the right, into a More menu (a native popover), measured with a ResizeObserver at every width.
+The canvas: every frame is one page of the project, shown live from the project's own dev server. Drag a frame's title to move it and its corner to resize it; drag the background or scroll to pan, and pinch or Ctrl+scroll to zoom. It reads `/api/canvas` every second and a half, so what an agent changes appears without a reload. With Select on, a click in a frame selects the element under it (a double click selects inside a component), and a selected element can be dragged among its siblings; the page's own script `/in-frame.js` reports those. Its toolbar is always one row: zoom, Select and the Inspector button stay, and the frame switcher and the frame actions that do not fit move, from the right, into a More menu (a native popover), measured with a ResizeObserver at every width.
 
-When an agent changes a page or a component through a tool, `/api/canvas` names the pages it changed: their frames' titles say "changed" for 4 seconds, and when none of them is in view the canvas fits the view to them, unless the person is dragging or has something selected in another frame.
+The canvas gets the room (`narrow.ts` states the numbers): the Inspector button (`aria-expanded`) shows and hides the inspector by setting `data-panel` on the root element; under 1024px wide it is closed while nothing is selected, a selection or a review opens it, and clearing the selection closes what the selection opened; from 1024px up it is open until the person closes it, remembered in `localStorage`. "Fit" shows every frame from 1024px up, and under it one frame's width at 50% or more (`view.ts`, `fitWidth`): the selected frame, else the one an agent changed last, else the home page's. The frame switcher (a native select) fits one frame, or every frame. Under 1024px a page with no frame under 768 wide gets a "+ Phone" offer at the bottom of the canvas.
+
+When an agent changes a page or a component through a tool, `/api/canvas` names the pages it changed: their frames' titles say "changed" for 4 seconds, and the changed frame fills the canvas (fitted by its width) unless one of them is already in view at 50% or more, the person is dragging, or something is selected in another frame.
 
 Its Review action checks the selected frame's page at every width (`POST /api/review`) and sends the result as `studio:review`.
 
 Events, on `document`: it sends `studio:pick` with the selected element (`{ frame, at, version?, path }`) or null, and `studio:review` (`{ page, state: "running" }`, then `{ page, frame, state: "done", review }` or `{ page, state: "failed", error }`), and listens for `studio:described` (`{ frame, at, version }`, the inspector's file version), `studio:changed` (`{ from, at, version }`, after the inspector changed the element `from`), `studio:repick` (`{ at }`, to select another element of the path) and `studio:select` (`{ frame, at }`, to select an element by its source position, as a review finding does).
 
-Props and slots: none. Around it: a parent that gives it a height. It needs the studio's routes `/api/canvas`, `/api/frame`, `/api/page`, `/api/element`, `/api/selection` and `/api/review`, and the studio's tokens from `style.css` (`--bg`, `--surface`, `--elevated`, `--border`, `--border-strong`, `--text`, `--text-muted`, `--accent`, `--on-accent`, the type, space and radius scales, and `--mono`).
+Props and slots: none. Around it: a parent that gives it a height. It needs the studio's routes `/api/canvas` (frames, `frameOrigin`, `maxFrames`, the last change), `/api/frame`, `/api/page`, `/api/element`, `/api/selection` and `/api/review`, and the studio's tokens from `style.css` (`--bg`, `--surface`, `--elevated`, `--border`, `--border-strong`, `--text`, `--text-muted`, `--accent`, `--on-accent`, the type, space and radius scales, and `--mono`).
 -->
 <style>
   .canvas {
     position: relative;
-    overflow: hidden;
+    /* Clip, not hidden: a hidden box can still be scrolled by script, and
+       focusing a frame's title or a click in a frame half out of view
+       scrolled it, moving the toolbar out of the window. */
+    overflow: clip;
     min-block-size: 0;
     block-size: 100%;
     /* Neutral, so the framed pages are the subject. The dots show the
@@ -71,6 +76,9 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
   .frame[data-changed] .title {
     outline: 2px solid var(--accent-line);
     outline-offset: 1px;
+  }
+  /* A selected title keeps its accent colors; only the outline is added. */
+  .frame[data-changed]:not(.selected) .title {
     color: var(--text);
   }
   .frame[data-changed] .view {
@@ -111,10 +119,6 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
     border-radius: var(--r);
     background: var(--surface);
     cursor: default;
-  }
-  .bar > button,
-  .menu > button {
-    border-color: transparent;
   }
   /* An icon button is square. */
   .icon {
@@ -157,21 +161,45 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
     justify-content: start;
     padding-inline: var(--space-2) var(--space-3);
   }
-  .status {
+  /* The frame switcher: as wide as its longest frame name, up to 12rem. */
+  .frames {
+    inline-size: auto;
+    max-inline-size: 12rem;
+  }
+  .menu > .frames {
+    max-inline-size: 100%;
+  }
+  /* Under the frames, at the canvas's bottom left: what went wrong, then
+     the "+ Phone" offer of a narrow window. */
+  .foot {
     position: absolute;
     inset: auto var(--space-2) var(--space-2) var(--space-2);
-    justify-self: start;
-    inline-size: fit-content;
-    max-inline-size: calc(100% - 2 * var(--space-2));
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    gap: var(--space-1);
+    pointer-events: none;
+  }
+  .status,
+  .offer {
+    max-inline-size: 100%;
     margin: 0;
     padding: var(--space-1) var(--space-2);
     border: 1px solid var(--border);
     border-radius: var(--r-sm);
     background: var(--surface);
     cursor: default;
+    pointer-events: auto;
   }
   .status:empty {
     display: none;
+  }
+  .offer {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding-inline-start: var(--space-2);
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
   }
   .source {
     inline-size: min(56rem, calc(100vw - 2 * var(--space-3)));
@@ -283,6 +311,15 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
       Select
     </button>
     <span class="rule" id="actions-rule" aria-hidden="true"></span>
+    <select
+      class="frames"
+      id="frames"
+      aria-label="Show a frame"
+      title="Show one frame at a readable size, or every frame"
+      data-testid="studio-canvas-frames"
+    >
+      <option value="">All frames</option>
+    </select>
     <button
       type="button"
       id="review"
@@ -339,6 +376,30 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
         <circle cx="12.5" cy="8" r="1.25" fill="currentColor" />
       </svg>
     </button>
+    <span class="rule" aria-hidden="true"></span>
+    <button
+      class="icon"
+      type="button"
+      id="panel"
+      aria-label="Inspector"
+      aria-expanded="true"
+      title="Show or hide the inspector (what is selected, the review, and how to connect your agent)"
+      data-testid="studio-canvas-panel"
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <rect
+          x="2"
+          y="2.75"
+          width="12"
+          height="10.5"
+          rx="1.5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+        />
+        <path d="M10 3v10" stroke="currentColor" stroke-width="1.5" />
+      </svg>
+    </button>
   </div>
   <div
     class="menu"
@@ -347,12 +408,25 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
     aria-label="More actions"
     data-testid="studio-canvas-menu"
   ></div>
-  <p
-    class="status"
-    id="status"
-    role="status"
-    data-testid="studio-canvas-status"
-  ></p>
+  <div class="foot">
+    <p
+      class="status"
+      id="status"
+      role="status"
+      data-testid="studio-canvas-status"
+    ></p>
+    <p class="offer" id="offer" hidden data-testid="studio-canvas-offer">
+      <span id="offer-text" data-testid="studio-canvas-offer-text"></span>
+      <button
+        class="primary"
+        type="button"
+        id="offer-phone"
+        data-testid="studio-canvas-offer-phone"
+      >
+        + Phone
+      </button>
+    </p>
+  </div>
   <dialog
     class="source"
     id="source"

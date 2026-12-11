@@ -1,33 +1,48 @@
 /**
- * The studio writes files, so a request that changes something must come
- * from the studio's own page. Another site open in the same browser, and
- * another server on this computer, are both refused: `Sec-Fetch-Site` has to
- * say `same-origin`, or, from a browser that does not send it, `Origin` has
- * to name this address. A request with neither is not a browser's.
+ * The studio writes files, so a request that changes something must have
+ * come through the studio's own address (src/gateway.ts), which checks the
+ * address it was sent to, the auth hook and the write guard (the origin
+ * rule, src/hosting.ts `decideWrite`). This dev server listens on
+ * 127.0.0.1 at a port only the gateway uses; the gateway adds a token made
+ * when the studio started, and a request without it is refused here.
  */
-const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
+import { timingSafeEqual } from "node:crypto";
+import { GATEWAY_HEADER, USER_HEADER } from "../../../src/gateway.ts";
+import { withSaves } from "../../../src/saves.ts";
+
+const same = (a: string, b: string): boolean =>
+  a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 export function fromAnotherPage(request: Request): Response | null {
-  const site = request.headers.get("sec-fetch-site");
-  const origin = request.headers.get("origin");
-  const url = new URL(request.url);
-  // The studio is opened at this computer's own name. A request addressed
-  // to any other name is a site that pointed its name at this computer, for
-  // which the browser's "same-origin" would mean that site.
-  const allowed =
-    LOCAL.has(url.hostname) &&
-    (site !== null
-      ? site.trim().toLowerCase() === "same-origin"
-      : origin === null || origin === url.origin);
-  return allowed
+  const token = process.env.STUDIO_GATEWAY_TOKEN ?? "";
+  const given = request.headers.get(GATEWAY_HEADER) ?? "";
+  return token !== "" && same(given, token)
     ? null
     : Response.json(
-        { error: "This request did not come from the studio." },
+        {
+          error:
+            "This request did not come through the studio's own address. Use the address bascik-studio printed.",
+        },
         { status: 403 },
       );
 }
 
-/** Run a change and answer with what it returns, or with why it failed. */
+/** Who the auth hook said made the request, as the gateway passed it on. */
+function userOf(request: Request): string | undefined {
+  const user = request.headers.get(USER_HEADER);
+  if (user === null) return undefined;
+  try {
+    return decodeURIComponent(user);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Run a change and answer with what it returns, or with why it failed. A
+ * save hook's failure (src/saves.ts) is added as `warnings`: the change was
+ * made.
+ */
 export async function answer(
   request: Request,
   change: (body: Record<string, unknown>) => Promise<unknown>,
@@ -47,7 +62,13 @@ export async function answer(
     );
   }
   try {
-    return Response.json((await change(body as Record<string, unknown>)) ?? {});
+    const { value, warnings } = await withSaves(
+      `${request.method} ${new URL(request.url).pathname}`,
+      userOf(request),
+      () => change(body as Record<string, unknown>),
+    );
+    const result = (value ?? {}) as object;
+    return Response.json(warnings.length ? { ...result, warnings } : result);
   } catch (error) {
     // Every refusal below this (a bad name, a missing frame, a size out of
     // range) is an Error whose message says what to change.

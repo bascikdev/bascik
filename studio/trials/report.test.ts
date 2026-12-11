@@ -3,11 +3,13 @@ import { checkIdiom } from "./idiom.ts";
 import type { CallRecord } from "./logged-mcp.ts";
 import {
   callStats,
+  eyeLines,
   newFindings,
   reportMarkdown,
   sharedInOrder,
   summaryRow,
   summaryTable,
+  type EyeRecord,
   type TrialResult,
 } from "./report.ts";
 
@@ -210,6 +212,7 @@ describe("summary", () => {
       findings: "2 (1 new)",
       blankFrames: "not measured",
       focusInView720: "not measured",
+      phoneHeaderOneRow: "not measured",
       reviewedBeforeDone: "1/1 turns",
       calls: "2",
       errors: "0",
@@ -241,4 +244,62 @@ test("the report shows what was said, what the agent did and what appeared", () 
     "![turn-1/studio-1440.png](turn-1/studio-1440.png)",
   );
   expect(markdown).toContain("bascik --build: passed.");
+});
+
+describe("the designer's eye", () => {
+  const eye = (over: Partial<EyeRecord> = {}): EyeRecord => ({
+    page: "index.html",
+    focus: true,
+    error: null,
+    phoneHeaderOneRow: false,
+    phoneHeaderLines: "5 + 1",
+    phoneHeaderHeight: 108,
+    phone: "turn-1/index-390.png",
+    tablet: "turn-1/index-768.png",
+    desktop: "turn-1/index-1440.png",
+    firstScreenPhone: "eye/index-first-screen-390.png",
+    firstScreenDesktop: "eye/index-first-screen-1440.png",
+    headerDesktop: "eye/index-header-1440.png",
+    ...over,
+  });
+
+  test("the summary says whether the focus page's phone header is one row", () => {
+    expect(summaryRow(result()).phoneHeaderOneRow).toBe("not measured");
+    expect(summaryRow(result({ eye: [eye()] })).phoneHeaderOneRow).toBe(
+      "no (5 + 1)",
+    );
+    expect(
+      summaryRow(
+        result({
+          eye: [eye({ phoneHeaderOneRow: true, phoneHeaderLines: "6" })],
+        }),
+      ).phoneHeaderOneRow,
+    ).toBe("yes");
+    expect(
+      summaryRow(result({ eye: [eye({ phoneHeaderOneRow: null })] }))
+        .phoneHeaderOneRow,
+    ).toBe("no header");
+    expect(
+      summaryRow(result({ eye: [eye({ focus: false })] })).phoneHeaderOneRow,
+    ).toBe("no focus page");
+    expect(summaryTable([summaryRow(result())])).toContain(
+      "Phone header one row?",
+    );
+  });
+
+  test("each page's three widths sit beside its findings, and palette coherence is left to a person", () => {
+    const text = eyeLines(result({ eye: [eye()] })).join("\n");
+    expect(text).toContain("## Designer's eye");
+    expect(text).toContain("### index.html (the focus page)");
+    expect(text).toContain(
+      "Phone header (390): 5 + 1 controls per row, 108px tall: not one row.",
+    );
+    expect(text).toContain(
+      "| ![index.html at 390](turn-1/index-390.png) | ![index.html at 768](turn-1/index-768.png) | ![index.html at 1440](turn-1/index-1440.png) |",
+    );
+    expect(text).toContain("- `contrast` at 390 (src/pages/index.html:20:7)");
+    expect(text).toContain("Palette coherence (not checked by the review");
+    expect(text).toContain("![header at 1440](eye/index-header-1440.png)");
+    expect(eyeLines(result())).toEqual([]);
+  });
 });

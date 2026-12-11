@@ -1,5 +1,20 @@
 import { frameUrl } from "./frame-url.ts";
-import { fitView, parseView, zoomAt, type View } from "./view.ts";
+import {
+  focusFrame,
+  layoutOf,
+  offersPhone,
+  PANEL_KEY,
+  preferred,
+  restingOpen,
+} from "./narrow.ts";
+import {
+  fitView,
+  fitWidth,
+  MIN_READABLE,
+  parseView,
+  zoomAt,
+  type View,
+} from "./view.ts";
 
 interface Frame {
   id: string;
@@ -34,7 +49,7 @@ const world = byId<HTMLElement>(document.getElementById("world"));
 const template = byId<HTMLTemplateElement>(document.getElementById("frame"));
 const bar = byId<HTMLElement>(document.getElementById("bar"));
 const status = byId<HTMLElement>(document.getElementById("status"));
-const fit = byId<HTMLButtonElement>(document.getElementById("fit"));
+const fitButton = byId<HTMLButtonElement>(document.getElementById("fit"));
 const zoomIn = byId<HTMLButtonElement>(document.getElementById("zoom-in"));
 const zoomOut = byId<HTMLButtonElement>(document.getElementById("zoom-out"));
 const mode = byId<HTMLButtonElement>(document.getElementById("mode"));
@@ -52,11 +67,26 @@ const cancel = byId<HTMLButtonElement>(document.getElementById("cancel"));
 const more = byId<HTMLButtonElement>(document.getElementById("more"));
 const menu = byId<HTMLElement>(document.getElementById("menu"));
 const actionsRule = byId<HTMLElement>(document.getElementById("actions-rule"));
+const switcher = byId<HTMLSelectElement>(document.getElementById("frames"));
+const panel = byId<HTMLButtonElement>(document.getElementById("panel"));
+const offer = byId<HTMLElement>(document.getElementById("offer"));
+const offerText = byId<HTMLElement>(document.getElementById("offer-text"));
+const offerPhone = byId<HTMLButtonElement>(
+  document.getElementById("offer-phone"),
+);
 
 /* ---- The toolbar: one row, and a More menu for what does not fit ---- */
 
-/** The actions that can go to the More menu, in the toolbar's order. */
-const OVERFLOW = [review, phone, tablet, copy, edit, remove];
+/** The controls that can go to the More menu, in the toolbar's order. */
+const OVERFLOW: HTMLElement[] = [
+  switcher,
+  review,
+  phone,
+  tablet,
+  copy,
+  edit,
+  remove,
+];
 /** The toolbar's distance from each side of the canvas. */
 const BAR_INSET = 8;
 
@@ -95,6 +125,7 @@ menu.addEventListener("beforetoggle", (event) => {
 menu.addEventListener("click", (event) => {
   if ((event.target as Element).closest("button")) menu.hidePopover();
 });
+menu.addEventListener("change", () => menu.hidePopover());
 
 /** Each frame on the canvas with its element, by id. */
 const shown = new Map<
@@ -121,8 +152,69 @@ let held: string | null = null;
 let picked: Pick | null = null;
 /** True while a click in a frame selects; false while the page is used. */
 let design = true;
-/** Where the project's pages are served. */
-let projectUrl = "";
+/** Where the frames' pages are served: an origin, `{n}` for the frame's number. */
+let frameOrigin = "";
+/** The most frames the canvas holds, as the studio says. */
+let maxFrames = 100;
+/** The frame an agent changed last, since the canvas was opened. */
+let lastChanged: string | null = null;
+/** The frame the view was last fitted to by its width; null after "every frame". */
+let focused: string | null = null;
+
+/* ---- The inspector panel: the canvas gets the room (narrow.ts) ---- */
+
+let panelOpen = restingOpen(
+  layoutOf(innerWidth),
+  localStorage.getItem(PANEL_KEY),
+);
+/** True while the panel is open only because something was selected. */
+let openedForSelection = false;
+let layoutNow = layoutOf(innerWidth);
+
+/** The panel's state is the page's: style.css hides the inspector. */
+function drawPanel(): void {
+  document.documentElement.dataset.panel = panelOpen ? "open" : "closed";
+  panel.setAttribute("aria-expanded", String(panelOpen));
+  drawOffer();
+}
+panel.addEventListener("click", () => {
+  panelOpen = !panelOpen;
+  openedForSelection = false;
+  // Remembered beside the canvas only: a narrow window always starts with
+  // the canvas given the room.
+  if (layoutOf(innerWidth) === "side") {
+    localStorage.setItem(PANEL_KEY, panelOpen ? "open" : "closed");
+  }
+  drawPanel();
+});
+/** Something to show in the panel (a selection, a review): open it. */
+function openForSelection(): void {
+  if (panelOpen) return;
+  panelOpen = true;
+  openedForSelection = true;
+  drawPanel();
+}
+/** Nothing selected any more: a panel the selection opened closes again. */
+function closeAfterSelection(): void {
+  if (!openedForSelection) return;
+  openedForSelection = false;
+  panelOpen = false;
+  drawPanel();
+}
+// Crossing 1024 changes the layout: with nothing selected, the panel takes
+// that layout's resting state.
+addEventListener("resize", () => {
+  const now = layoutOf(innerWidth);
+  if (now === layoutNow) return;
+  layoutNow = now;
+  if (picked === null) {
+    openedForSelection = false;
+    panelOpen = restingOpen(now, localStorage.getItem(PANEL_KEY));
+    drawPanel();
+  }
+  drawOffer();
+});
+drawPanel();
 
 const part = <T extends HTMLElement>(element: HTMLElement, name: string): T =>
   byId<T>(element.querySelector<HTMLElement>(`[data-part="${name}"]`));
@@ -132,10 +224,12 @@ function drawView(): void {
   // A frame's title is drawn in the world, so it would shrink with it.
   world.style.fontSize = `${0.8125 / view.scale}rem`;
   canvas.style.backgroundPosition = `${view.x}px ${view.y}px`;
-  fit.textContent = `${Math.round(view.scale * 100)}%`;
+  fitButton.textContent = `${Math.round(view.scale * 100)}%`;
   sessionStorage.setItem(VIEW_KEY, JSON.stringify(view));
   // The titles' font follows the zoom, so what fits in them changes.
   for (const { frame, element } of shown.values()) fitTitle(frame, element);
+  drawSwitcher();
+  drawOffer();
 }
 
 function drawFrame(frame: Frame, element: HTMLElement): void {
@@ -214,11 +308,13 @@ function inView(frame: Frame): boolean {
 
 /**
  * Show the person what an agent changed. The rule: every frame of a
- * changed page is marked; the view moves, to fit the changed frames, only
- * when none of them is in view, and never while the person drags (a frame,
- * a resize or the background) or has a frame or element selected in a
- * frame that did not change. A change from before the canvas was opened is
- * not shown.
+ * changed page is marked, and the changed frame fills the canvas (fitted by
+ * its width, fitOne), unless one of the changed frames is already in view
+ * at a readable zoom (50% or more). The view never moves while the person
+ * drags (a frame, a resize or the background) or has a frame or element
+ * selected in a frame that did not change. Which changed frame: the one
+ * already fitted, else the home page's, else the first. A change from
+ * before the canvas was opened is not shown.
  */
 function showChange(change: { id: string; pages: string[] } | null): void {
   if (lastChangeId === undefined) {
@@ -232,13 +328,18 @@ function showChange(change: { id: string; pages: string[] } | null): void {
   );
   for (const entry of changed) markChanged(entry.frame.id);
   if (changed.length === 0) return;
+  const frames = changed.map((entry) => entry.frame);
+  const target =
+    frames.find((frame) => frame.id === focused) ?? preferred(frames)!;
+  lastChanged = target.id;
   const busy =
     held !== null ||
     canvas.classList.contains("dragging") ||
-    (selected !== null &&
-      !changed.some((entry) => entry.frame.id === selected));
-  if (busy || changed.some((entry) => inView(entry.frame))) return;
-  fitTo(changed.map((entry) => entry.frame));
+    (selected !== null && !frames.some((frame) => frame.id === selected));
+  const readable =
+    view.scale >= MIN_READABLE && frames.some((frame) => inView(frame));
+  if (busy || readable) return;
+  fitOne(target);
 }
 
 /** True while a review runs: one at a time. */
@@ -253,6 +354,7 @@ function select(id: string | null): void {
     button.disabled = selected === null;
   }
   review.disabled = selected === null || reviewing;
+  drawOffer();
 }
 
 /** What went wrong with the last change, and with the last read. */
@@ -262,29 +364,41 @@ function say(kind: keyof typeof problems, message: string): void {
   status.textContent = problems.change || problems.read;
 }
 
-/** Send a change. Its error is shown, and the canvas is read again. */
+/**
+ * Send a change. Its error is shown, and the canvas is read again. Answers
+ * with what the studio answered, or null when the change failed.
+ */
 async function send(
   method: string,
   route: string,
   body: object,
-): Promise<boolean> {
+): Promise<Record<string, unknown> | null> {
   let problem = "";
+  let ok = false;
+  let data: Record<string, unknown> = {};
   try {
     const response = await fetch(route, {
       method,
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    if (!response.ok) {
-      problem = ((await response.json()) as { error?: string }).error ?? "";
-      problem ||= `The studio answered ${response.status}.`;
+    data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    ok = response.ok;
+    if (!ok) {
+      problem =
+        typeof data.error === "string" && data.error
+          ? data.error
+          : `The studio answered ${response.status}.`;
+    } else if (Array.isArray(data.warnings) && data.warnings.length > 0) {
+      // Saved, with something the person should know (a save hook failed).
+      problem = data.warnings.join(" ");
     }
   } catch {
     problem = "The studio's server is not answering. The change was not saved.";
   }
   say("change", problem);
   await refresh();
-  return problem === "";
+  return ok ? data : null;
 }
 
 function add(frame: Frame, src: URL): HTMLElement {
@@ -292,6 +406,7 @@ function add(frame: Frame, src: URL): HTMLElement {
     (template.content.cloneNode(true) as DocumentFragment)
       .firstElementChild as HTMLElement | null,
   );
+  element.dataset.frame = frame.id;
   const page = part<HTMLIFrameElement>(element, "view");
   page.title = frame.page;
   page.src = src.href;
@@ -331,7 +446,8 @@ function loadAgainUntilReady(id: string, delay: number): void {
 /** Read the canvas and make the page match it. O(frames). */
 async function refresh(): Promise<void> {
   let data: {
-    projectUrl: string;
+    frameOrigin: string;
+    maxFrames: number;
     frames: Frame[];
     changed?: { id: string; pages: string[] } | null;
     error?: string;
@@ -351,13 +467,14 @@ async function refresh(): Promise<void> {
     return;
   }
   say("read", "");
-  projectUrl = data.projectUrl;
+  frameOrigin = data.frameOrigin;
+  maxFrames = data.maxFrames;
   const seen = new Set<string>();
   for (const frame of data.frames) {
     seen.add(frame.id);
     if (frame.id === held) continue;
     const entry = shown.get(frame.id);
-    const src = frameUrl(frame, data.projectUrl);
+    const src = frameUrl(frame, data.frameOrigin);
     const element = entry?.element ?? add(frame, src);
     shown.set(frame.id, {
       frame,
@@ -376,12 +493,96 @@ async function refresh(): Promise<void> {
     if (picked?.frame === id) pick(null);
   }
   select(selected);
+  drawSwitcher();
   if (fitOnLoad && shown.size > 0) {
     fitOnLoad = false;
-    fitAll();
+    fit();
   }
   showChange(data.changed ?? null);
 }
+
+/** The frames on the canvas. A function declaration: drawPanel, at start, uses it. */
+function frameList(): Frame[] {
+  return [...shown.values()].map((entry) => entry.frame);
+}
+
+/**
+ * "Fit": every frame from 1024 wide up; in a narrower window, one frame's
+ * width at a readable zoom (narrow.ts, focusFrame), since every frame at
+ * once is unreadable there (six 1280 frames fitted at 7% at 720 wide).
+ */
+function fit(): void {
+  if (layoutOf(innerWidth) === "side") {
+    fitAll();
+    return;
+  }
+  const frame = focusFrame(frameList(), selected, lastChanged);
+  if (frame) fitOne(frame);
+}
+
+/** Fit the view to one frame's width (view.ts, fitWidth), under the toolbar. */
+function fitOne(frame: Frame): void {
+  const { top, width } = room();
+  const fitted = fitWidth(frame, { width });
+  view = { ...fitted, y: fitted.y + top };
+  focused = frame.id;
+  drawView();
+}
+
+/**
+ * The frame switcher: "All frames", then every frame by page and width.
+ * Rebuilt only when the frames change, so an open list is not reset. It
+ * shows the frame the view was fitted to, else "All frames". O(frames).
+ */
+function drawSwitcher(): void {
+  const frames = frameList();
+  const names = frames.map((frame) => `${frame.page} · ${frame.width}`);
+  const key = frames.map((frame, i) => `${frame.id}=${names[i]}`).join("|");
+  if (switcher.dataset.key !== key) {
+    switcher.dataset.key = key;
+    const all = new Option("All frames", "");
+    switcher.replaceChildren(
+      all,
+      ...frames.map((frame, i) => new Option(names[i], frame.id)),
+    );
+    // The select is as wide as its longest option, so the toolbar is
+    // measured again; the canvas's size did not change, so the
+    // ResizeObserver would not.
+    layoutBar();
+  }
+  switcher.value = focused !== null && shown.has(focused) ? focused : "";
+}
+switcher.addEventListener("change", () => {
+  const entry = shown.get(switcher.value);
+  if (!entry) {
+    fitAll();
+    return;
+  }
+  select(entry.frame.id);
+  pick(null);
+  fitOne(entry.frame);
+});
+
+/**
+ * Offer "+ Phone" in a narrow window for the page the canvas is about
+ * (narrow.ts, offersPhone), since a phone frame is what reads at full size
+ * there.
+ */
+function drawOffer(): void {
+  const frames = frameList();
+  const focus = focusFrame(frames, selected, focused ?? lastChanged);
+  // Not over the open inspector's sheet, where it would cover the frame:
+  // the person is working on a selection then.
+  const show =
+    !panelOpen && offersPhone(frames, focus, layoutOf(innerWidth), maxFrames);
+  offer.hidden = !show;
+  if (show) offerText.textContent = `${focus!.page} on a phone:`;
+  offer.dataset.page = show ? focus!.page : "";
+}
+offerPhone.addEventListener("click", () => {
+  const page = offer.dataset.page;
+  if (page) void another(page, PHONE);
+});
 
 /**
  * Show every frame, centered in the part of the canvas the toolbar leaves,
@@ -390,6 +591,7 @@ async function refresh(): Promise<void> {
  * room the frames are fitted to.
  */
 function fitAll(): void {
+  focused = null;
   fitTo([...shown.values()].map(({ frame }) => frame));
 }
 
@@ -541,24 +743,39 @@ function zoomButton(factor: number): void {
 }
 zoomIn.addEventListener("click", () => zoomButton(1.25));
 zoomOut.addEventListener("click", () => zoomButton(0.8));
-fit.addEventListener("click", fitAll);
+fitButton.addEventListener("click", fit);
 
 const selectedFrame = (): Frame | undefined =>
   selected === null ? undefined : shown.get(selected)?.frame;
 
-async function another(size: { width: number; height: number }): Promise<void> {
-  const frame = selectedFrame();
+/**
+ * Select a frame just added and show it as "fit" would: beside the
+ * inspector, every frame; in a narrow window, the new frame's width.
+ */
+function showNew(frame: Frame | undefined): void {
   if (!frame) return;
-  // The new frame goes to the right of every other, often out of view.
-  if (await send("PUT", "/api/frame", { page: frame.page, ...size })) fitAll();
+  select(frame.id);
+  pick(null);
+  if (layoutOf(innerWidth) === "side") fitAll();
+  else fitOne(frame);
+}
+
+/** Add a frame of a page at a size; it goes right of every other frame. */
+async function another(
+  page: string,
+  size: { width: number; height: number },
+): Promise<void> {
+  const added = await send("PUT", "/api/frame", { page, ...size });
+  if (typeof added?.id === "string") showNew(shown.get(added.id)?.frame);
 }
 copy.addEventListener("click", async () => {
   const frame = selectedFrame();
+  if (!frame) return;
+  const copied = await send("PUT", "/api/page", { page: frame.page });
+  if (typeof copied?.page !== "string") return;
   // The draft's frame arrives with the next read of the canvas.
-  if (frame && (await send("PUT", "/api/page", { page: frame.page }))) {
-    await refresh();
-    fitAll();
-  }
+  await refresh();
+  showNew(frameList().find((each) => each.page === copied.page));
 });
 /** Tell the inspector how a review is going. */
 const reviewNews = (detail: object) =>
@@ -569,6 +786,7 @@ review.addEventListener("click", async () => {
   if (!frame || reviewing) return;
   reviewing = true;
   select(selected);
+  openForSelection();
   reviewNews({ page: frame.page, state: "running" });
   try {
     const response = await fetch("/api/review", {
@@ -597,8 +815,14 @@ review.addEventListener("click", async () => {
     select(selected);
   }
 });
-phone.addEventListener("click", () => void another(PHONE));
-tablet.addEventListener("click", () => void another(TABLET));
+phone.addEventListener("click", () => {
+  const frame = selectedFrame();
+  if (frame) void another(frame.page, PHONE);
+});
+tablet.addEventListener("click", () => {
+  const frame = selectedFrame();
+  if (frame) void another(frame.page, TABLET);
+});
 remove.addEventListener("click", () => {
   if (selected !== null) void send("DELETE", "/api/frame", { id: selected });
 });
@@ -647,7 +871,7 @@ function tell(
   message: { type: string; at?: string | null; on?: boolean },
   only?: Window,
 ): void {
-  if (projectUrl === "") return;
+  if (frameOrigin === "") return;
   for (const entry of shown.values()) {
     const { element } = entry;
     if (message.type === "select" && !onPage(entry)) continue;
@@ -692,6 +916,8 @@ function pick(next: Pick | null): void {
   picked = next;
   tell({ type: "select", at: next?.at ?? null });
   document.dispatchEvent(new CustomEvent("studio:pick", { detail: next }));
+  if (next) openForSelection();
+  else closeAfterSelection();
   remember();
 }
 

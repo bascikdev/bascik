@@ -6,14 +6,16 @@
  * Which pages a file change affects: a page file is that page; a file in a
  * component folder (the template or a file beside it, such as links.ts) is
  * every page that uses that component, directly or through other
- * components (`pagesUsing`). Any other file (a global stylesheet, a shared
- * script) names no page: the canvas shows nothing for it, since every page
- * may change.
+ * components (`pagesUsing`); a stylesheet in the pages folder is every page
+ * that links it, itself or through a component (`pagesLinking`, so a token
+ * change shows on the pages it restyles). Any other file (a shared script)
+ * names no page: the canvas shows nothing for it.
  */
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { pagesUsing } from "./review/scope.ts";
+import { pagesLinking } from "./tokens.ts";
 import { temporaryName, type Project } from "./project.ts";
 
 export interface Change {
@@ -42,6 +44,8 @@ export async function pagesOf(
     if (inside(project.pagesDir, path)) {
       if (path.endsWith(".html")) {
         pages.add(relative(project.pagesDir, path).split(sep).join("/"));
+      } else if (path.endsWith(".css")) {
+        for (const page of await pagesLinking(project, path)) pages.add(page);
       }
       continue;
     }

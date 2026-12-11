@@ -197,7 +197,7 @@ test("a clean page has no findings, and says what was checked and what was not",
   const result = await review(page, "review-clean.html");
   expect(result.findings).toEqual([]);
   expect(result.summary).toBe(
-    "No findings at 6 widths for the 10 rules checked. No earlier review of this page to compare with.",
+    "No findings at 6 widths for the 12 rules checked. No earlier review of this page to compare with.",
   );
   expect(result.checked.map((each: { rule: string }) => each.rule)).toEqual([
     "page-overflow",
@@ -206,6 +206,8 @@ test("a clean page has no findings, and says what was checked and what was not",
     "text-overflow",
     "overlap",
     "wrapped-row",
+    "nav-no-collapse",
+    "default-control",
     "contrast",
     "input-name",
     "image-alt",
@@ -213,13 +215,13 @@ test("a clean page has no findings, and says what was checked and what was not",
   ]);
   expect(result.notChecked.length).toBeGreaterThan(0);
   await expect(page.getByTestId("studio-review-summary")).toHaveText(
-    "No findings at 6 widths for the 10 rules checked. No earlier review of this page to compare with.",
+    "No findings at 6 widths for the 12 rules checked. No earlier review of this page to compare with.",
   );
   await expect(page.getByTestId("studio-review-finding")).toHaveCount(0);
   await page.getByTestId("studio-review-lists").locator("summary").click();
   await expect(
     page.getByTestId("studio-review-checked").locator("li"),
-  ).toHaveCount(10);
+  ).toHaveCount(12);
   await expect(page.getByTestId("studio-review-hide")).toBeVisible();
   await page.getByTestId("studio-review-hide").click();
   await expect(page.getByTestId("studio-review")).toBeHidden();

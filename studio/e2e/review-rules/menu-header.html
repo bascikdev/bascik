@@ -1,0 +1,87 @@
+<!doctype html>
+<!-- A header that collapses on a phone: under 480px its links are behind a
+     Menu button (closed here), so nav-no-collapse finds nothing. Its buttons
+     are styled, so default-control finds nothing. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Menu header</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+      }
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 1rem;
+        padding: 1rem;
+      }
+      .brand {
+        margin-right: auto;
+        font-weight: 700;
+        color: inherit;
+        text-decoration: none;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1rem;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .menu,
+      .theme {
+        min-height: 44px;
+        padding: 0 1rem;
+        border: 1px solid #5b616e;
+        border-radius: 0.5rem;
+        background: #fff;
+        color: #1b1d21;
+        font: inherit;
+      }
+      .menu {
+        display: none;
+      }
+      @media (max-width: 479px) {
+        .menu {
+          display: inline-block;
+        }
+        .links {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a class="skip" href="#main" style="position: absolute; top: -10rem"
+        >Skip to content</a
+      >
+      <div class="bar">
+        <a class="brand" href="/">Bakery</a>
+        <button
+          class="menu"
+          type="button"
+          aria-expanded="false"
+          aria-controls="links"
+        >
+          Menu
+        </button>
+        <nav aria-label="Site">
+          <ul class="links" id="links">
+            <li><a href="/">Home</a></li>
+            <li><a href="/about">About</a></li>
+            <li><a href="/blog">Blog</a></li>
+            <li><a href="/contact">Contact</a></li>
+          </ul>
+        </nav>
+        <button class="theme" type="button">Dark theme</button>
+      </div>
+    </header>
+    <main id="main"><h1>Fresh bread</h1></main>
+  </body>
+</html>

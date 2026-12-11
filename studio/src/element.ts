@@ -5,7 +5,7 @@
  * version the inspector read; otherwise it is refused, never guessed.
  */
 import { existsSync } from "node:fs";
-import { readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 import {
   addRule,
@@ -26,9 +26,8 @@ import {
   inheritsAttributes,
   listComponents,
   readComponent,
-  MAX_SOURCE_BYTES,
-  temporaryName,
   writeComponent,
+  writeIfUnchanged,
   type Project,
 } from "./project.ts";
 import {
@@ -688,31 +687,19 @@ async function changeNow(
   return { at: markAfter(located, change, html), version: textHash(html) };
 }
 
-/**
- * Put `after` in the file at `path` in place of `before`, which is what was
- * read. Written through a temporary file, and only when the file still holds
- * `before`: an editor may have saved it while the change was worked out.
- */
-async function writeChecked(
+/** `writeIfUnchanged`, for a change drawn from a selection. */
+const writeChecked = (
   path: string,
   file: string,
   before: string,
   after: string,
-): Promise<void> {
-  if (Buffer.byteLength(after) > MAX_SOURCE_BYTES) {
-    throw new Error("The file would be larger than 1 MiB.");
-  }
-  if (after === before) return;
-  const temporary = temporaryName(path);
-  await writeFile(temporary, after);
-  if ((await readFile(path, "utf8")) !== before) {
-    await rm(temporary, { force: true });
-    throw new Error(
-      `${file} changed since this was drawn. Select the element again.`,
-    );
-  }
-  await rename(temporary, path);
-}
+): Promise<void> =>
+  writeIfUnchanged(
+    path,
+    before,
+    after,
+    `${file} changed since this was drawn. Select the element again.`,
+  );
 
 /**
  * Where the changed element is in the new text. A change to its own start

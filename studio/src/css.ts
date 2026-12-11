@@ -381,3 +381,138 @@ export function rootCustomProperties(css: string): {
   }
   return { declarations, skipped };
 }
+
+/** One token as `setRootCustomProperties` changed it. */
+export interface TokenChange {
+  name: string;
+  /** Null for a token the stylesheet did not declare: added. */
+  before: string | null;
+  after: string;
+}
+
+const isRootRule = (rule: Rule) =>
+  !rule.selector.startsWith("@") &&
+  rule.selector
+    .split(",")
+    .every((each) => [":root", "html"].includes(each.trim()));
+
+/**
+ * The custom properties written in `text` (`--name: value;` each), as
+ * set_tokens takes them. Anything else in it is an error that says what.
+ */
+export function tokenDeclarations(
+  text: string,
+): { name: string; value: string }[] {
+  const wrapped = `:root{${text}}`;
+  const [rule] = rulesIn(wrapped, 0, wrapped.length);
+  const found = rule ? declarationsIn(wrapped, rule) : [];
+  if (rulesIn(wrapped, 0, wrapped.length).length !== 1 || /[{}]/.test(text)) {
+    throw new Error(
+      "Write only declarations, such as --color-accent: #b5541c;",
+    );
+  }
+  const rest = found.reduceRight(
+    (left, each) => left.slice(0, each.start) + left.slice(each.end),
+    wrapped.slice(0, rule!.bodyEnd),
+  );
+  const left = rest
+    .slice(rule!.bodyStart)
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .trim();
+  if (left !== "") {
+    throw new Error(
+      `Not a declaration: "${left}". Write each as --name: value;`,
+    );
+  }
+  if (found.length === 0) {
+    throw new Error("No tokens given. Write --name: value; for each.");
+  }
+  for (const each of found) {
+    if (!/^--[A-Za-z_][\w-]*$/.test(each.property)) {
+      throw new Error(
+        `${each.property} is not a custom property: a token's name starts with --.`,
+      );
+    }
+    if (each.value === "") throw new Error(`${each.property} has no value.`);
+  }
+  return found.map((each) => ({ name: each.property, value: each.value }));
+}
+
+/**
+ * Set custom properties on `:root` in a global stylesheet. A token declared
+ * there has its value replaced where it is written (its last declaration,
+ * the one that wins); a new one is added at the end of the first `:root`
+ * rule, or in a new `:root` rule at the start when there is none. A token
+ * written as `light-dark(light, dark)` keeps both: a new value for it must
+ * be `light-dark(…)` too, or the change is refused with what to write. Only
+ * top-level `:root`/`html` rules are read, as `rootCustomProperties` does.
+ * O(length + tokens).
+ */
+export function setRootCustomProperties(
+  css: string,
+  tokens: readonly { name: string; value: string }[],
+): { css: string; changes: TokenChange[] } {
+  const roots = rulesIn(css, 0, css.length).filter(isRootRule);
+  const declared = new Map<string, Declaration>();
+  for (const rule of roots) {
+    for (const each of declarationsIn(css, rule)) {
+      if (each.property.startsWith("--")) declared.set(each.property, each);
+    }
+  }
+  const edits: { at: number; end: number; text: string }[] = [];
+  const added: string[] = [];
+  const changes: TokenChange[] = [];
+  const seen = new Set<string>();
+  for (const { name, value } of tokens) {
+    if (seen.has(name)) throw new Error(`${name} is given twice.`);
+    seen.add(name);
+    const before = declared.get(name);
+    if (
+      before &&
+      /^light-dark\(/i.test(before.value) &&
+      !/^light-dark\(/i.test(value)
+    ) {
+      throw new Error(
+        `${name} is ${before.value}, a light and a dark value. Give both: ${name}: light-dark(<light>, <dark>);`,
+      );
+    }
+    if (before) {
+      edits.push({ at: before.valueStart, end: before.valueEnd, text: value });
+    } else {
+      added.push(`${name}: ${value};`);
+    }
+    changes.push({ name, before: before?.value ?? null, after: value });
+  }
+  if (added.length > 0) {
+    const first = roots[0];
+    if (first) {
+      const indent = `${first.indent}  `;
+      const body = css.slice(first.bodyStart, first.bodyEnd);
+      const trimmed = body.trimEnd();
+      const at = first.bodyStart + trimmed.length;
+      // A last declaration written without its semicolon gets one first.
+      const open =
+        trimmed.trim() !== "" && !/[;{]$|\*\/$/.test(trimmed) ? ";" : "";
+      edits.push({
+        at,
+        end: at,
+        text: open + added.map((line) => `\n${indent}${line}`).join(""),
+      });
+    } else {
+      edits.push({
+        at: 0,
+        end: 0,
+        text: `:root {\n${added.map((line) => `  ${line}`).join("\n")}\n}\n\n`,
+      });
+    }
+  }
+  const result = edits
+    // From the end, so each edit leaves the places of those before it; at
+    // one place, an insertion before the replacement that ends there.
+    .sort((a, b) => b.at - a.at || a.end - a.at - (b.end - b.at))
+    .reduce(
+      (text, edit) => text.slice(0, edit.at) + edit.text + text.slice(edit.end),
+      css,
+    );
+  return { css: result, changes };
+}

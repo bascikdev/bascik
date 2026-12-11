@@ -8,7 +8,12 @@ import { addReviewPages, removeReviewPages } from "./review-fixture.ts";
 // in 20px steps, at two heights, in four states, and checks the layout rules
 // mechanically:
 // - the document never scrolls sideways or down (the inspector scrolls in
-//   itself) and, in the narrow layout, the canvas keeps 45% of the height;
+//   itself);
+// - the canvas gets the room (studio-canvas/narrow.ts): the inspector, when
+//   open, is a column of at most 35% of the width from 1024 up, and a sheet
+//   under the canvas of at most 40% of the height under 1024; closed, the
+//   canvas is the whole window; the toolbar's Inspector button says which
+//   (aria-expanded);
 // - the toolbar is one row inside the canvas, its contents on one center line
 //   with equal space above and below, its buttons one height;
 // - every group of buttons is one row;
@@ -18,8 +23,11 @@ import { addReviewPages, removeReviewPages } from "./review-fixture.ts";
 // - a label's text sits directly above its field (8px at most, same left
 //   edge) or beside it (8px from the label column, which is only as wide as
 //   the longest label in its grid);
-// - after "fit", the frames with their titles are centered in the part of the
-//   canvas under the toolbar (2px), and no frame title is cut inside its
+// - after "fit", from 1024 up the frames with their titles are centered in
+//   the part of the canvas under the toolbar (2px); under 1024 one frame
+//   (the one the frame switcher names) is fitted by its width: at 50% or
+//   more, centered across when it fits whole, else its left edge 16px in,
+//   its title 16px under the toolbar; and no frame title is cut inside its
 //   size: it shows "name · W × H" whole, or the name alone (which may end in
 //   an ellipsis), with the full title as its accessible name;
 // - no step of the path is named "component" (a component's tag is named
@@ -43,17 +51,35 @@ const WIDTHS = Array.from(
   (_, i) => 360 + i * 20,
 );
 const HEIGHTS = [800, 600];
+/**
+ * For the sweeps that force the panel open or closed: every 40px, and each
+ * side of the 1024 switch between sheet and column, so the whole run stays
+ * inside its timeout.
+ */
+const PANEL_WIDTHS = [
+  ...new Set([
+    ...WIDTHS.filter((width) => width % 40 === 0),
+    1000,
+    1020,
+    1024,
+    1040,
+  ]),
+].sort((a, b) => a - b);
 
 /** The rules, checked in the page. Returns one line per broken rule. */
 async function audit(): Promise<string[]> {
-  // Fit the frames to this window, as a person would after resizing it.
+  // The window's resize event (the panel's layout) and the toolbar's
+  // ResizeObserver run in the next frames: let them, fit the frames to this
+  // window as a person would after resizing it, and let the toolbar settle.
+  const frames2 = () =>
+    new Promise((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(done)),
+    );
+  await frames2();
   document
     .querySelector<HTMLButtonElement>('[data-testid="studio-canvas-fit"]')!
     .click();
-  // The toolbar lays itself out in a ResizeObserver callback: let it run.
-  await new Promise((done) =>
-    requestAnimationFrame(() => requestAnimationFrame(done)),
-  );
+  await frames2();
   const problems: string[] = [];
   const width = innerWidth;
   const box = (element: Element) => element.getBoundingClientRect();
@@ -79,11 +105,37 @@ async function audit(): Promise<string[]> {
   }
   const canvas = document.querySelector('[data-testid="studio-canvas"]')!;
   const inspector = document.querySelector("aside")!;
-  // Stacked: the inspector is under the canvas.
-  if (box(inspector).top >= box(canvas).bottom - 1) {
-    if (box(canvas).height < 0.45 * innerHeight - 1) {
+  const toggle = document.querySelector('[data-testid="studio-canvas-panel"]')!;
+  const open = inspector.checkVisibility();
+  if (toggle.getAttribute("aria-expanded") !== String(open)) {
+    problems.push(
+      `panel: ${open ? "open" : "closed"} but its button says aria-expanded=${toggle.getAttribute("aria-expanded")}`,
+    );
+  }
+  if (!open) {
+    if (
+      Math.abs(box(canvas).width - width) > 1 ||
+      Math.abs(box(canvas).height - innerHeight) > 1
+    ) {
+      problems.push("canvas: not the whole window while the panel is closed");
+    }
+  } else if (width < 1024) {
+    // A sheet under the canvas, at most 40% of the height.
+    if (box(inspector).top < box(canvas).bottom - 1) {
+      problems.push("panel: not under the canvas under 1024 wide");
+    }
+    if (box(inspector).height > 0.4 * innerHeight + 1) {
       problems.push(
-        `canvas: ${Math.round(box(canvas).height)}px tall, under 45% of ${innerHeight}`,
+        `panel: ${Math.round(box(inspector).height)}px tall, over 40% of ${innerHeight}`,
+      );
+    }
+  } else {
+    if (box(inspector).left < box(canvas).right - 1) {
+      problems.push("panel: not beside the canvas from 1024 wide");
+    }
+    if (box(inspector).width > 0.35 * width + 1) {
+      problems.push(
+        `panel: ${Math.round(box(inspector).width)}px wide, over 35% of ${width}`,
       );
     }
   }
@@ -249,11 +301,56 @@ async function audit(): Promise<string[]> {
     }
   }
 
-  // Fit centers the frames, titles included, under the toolbar.
+  // Fit centers the frames, titles included, under the toolbar; in a narrow
+  // window it fits one frame's width.
   const frames = [
     ...document.querySelectorAll('[data-testid="studio-frame"]'),
   ].map(box);
-  if (frames.length > 0) {
+  const zoom =
+    Number(
+      document
+        .querySelector('[data-testid="studio-canvas-fit"]')!
+        .textContent!.replace("%", ""),
+    ) / 100;
+  const switcher = document.querySelector<HTMLSelectElement>(
+    '[data-testid="studio-canvas-frames"]',
+  )!;
+  if (frames.length > 0 && width < 1024) {
+    const index = [...switcher.options]
+      .slice(1)
+      .findIndex((option) => option.value === switcher.value);
+    const element = document.querySelectorAll('[data-testid="studio-frame"]')[
+      index
+    ];
+    if (!element) {
+      problems.push("canvas: fit named no frame in the switcher");
+    } else {
+      const b = box(element);
+      const view = box(element.querySelector("iframe")!);
+      const room = box(canvas).width - 32;
+      if (zoom < 0.5 - 0.005) {
+        problems.push(`canvas: one frame fitted at ${zoom * 100}%, under 50%`);
+      }
+      if (view.width <= room + 1) {
+        const dx =
+          (b.left + b.right - box(canvas).left - box(canvas).right) / 2;
+        if (Math.abs(dx) > 2) {
+          problems.push(
+            `canvas: the fitted frame is off center (${dx.toFixed(1)})`,
+          );
+        }
+      } else if (Math.abs(b.left - box(canvas).left - 16) > 2) {
+        problems.push(
+          `canvas: the fitted frame's left edge is ${(b.left - box(canvas).left).toFixed(1)}px in, not 16`,
+        );
+      }
+      if (Math.abs(b.top - barBox.bottom - 16) > 2) {
+        problems.push(
+          `canvas: the fitted frame's title is ${(b.top - barBox.bottom).toFixed(1)}px under the toolbar, not 16`,
+        );
+      }
+    }
+  } else if (frames.length > 0) {
     const area = {
       left: box(canvas).left,
       right: box(canvas).right,
@@ -329,18 +426,44 @@ async function audit(): Promise<string[]> {
   return problems;
 }
 
-/** Every width at both heights: the broken rules, each with where. */
-async function sweep(page: Page, state: string): Promise<string[]> {
+/**
+ * Every width at both heights: the broken rules, each with where. With
+ * `panel`, the inspector is opened or closed by its button at each size
+ * when it is not so already (the person's choice); without, it is as the
+ * studio's rules leave it.
+ */
+async function sweep(
+  page: Page,
+  state: string,
+  panel?: "open" | "closed",
+): Promise<string[]> {
   const problems: string[] = [];
+  const toggle = page.getByTestId("studio-canvas-panel");
   for (const height of HEIGHTS) {
-    for (const width of WIDTHS) {
+    for (const width of panel ? PANEL_WIDTHS : WIDTHS) {
       await page.setViewportSize({ width, height });
+      if (panel) {
+        // The resize event has run once the panel's layout is the new one.
+        await page.evaluate(
+          () => new Promise((done) => requestAnimationFrame(done)),
+        );
+        if (
+          (await toggle.getAttribute("aria-expanded")) !==
+          String(panel === "open")
+        ) {
+          await toggle.click();
+        }
+      }
       for (const problem of await page.evaluate(audit)) {
         problems.push(`${state} ${width}×${height}: ${problem}`);
       }
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 });
+  // The canvas clips (it never scrolls), so fit the frames to the window the
+  // next steps click in, as a person would.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
+  await page.getByTestId("studio-canvas-fit").click();
   return problems;
 }
 
@@ -360,67 +483,8 @@ test.afterAll(() => {
   removeReviewPages(PROJECT);
 });
 
-test("the layout holds at every width from 360 to 1920, in every state", async ({
-  page,
-}) => {
-  test.setTimeout(300_000);
-  await page.goto("/");
-  await expect(home(page).getByTestId("book-card")).toHaveCount(2);
-  const problems: string[] = [];
-
-  problems.push(...(await sweep(page, "nothing selected")));
-
-  await home(page).getByRole("heading", { level: 1 }).click();
-  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
-  await expect(page.getByTestId("studio-inspector-extract")).toBeVisible();
-  problems.push(...(await sweep(page, "page element")));
-
-  await home(page).getByText("Ada Okafor").click();
-  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
-    "<book-card>",
-  );
-  await page.getByTestId("studio-inspector-variant").selectOption("+new");
-  problems.push(...(await sweep(page, "new variant form")));
-  await page.getByTestId("studio-inspector-new-variant-name").fill("featured");
-  await page.getByTestId("studio-inspector-new-variant-make").click();
-  await expect(page.getByTestId("studio-inspector-style-where")).toHaveText(
-    /^Variant featured of book-card/,
-  );
-  // One style set from a token, so the variant's rule has a row.
-  await page.getByTestId("studio-inspector-add-style").selectOption("color");
-  await page
-    .getByTestId("studio-inspector-color-token")
-    .selectOption("--color-accent");
-  await expect(page.getByTestId("studio-inspector-color")).toHaveValue(
-    "var(--color-accent)",
-  );
-  problems.push(...(await sweep(page, "component variant")));
-
-  await home(page).getByText("Grace Lin").dblclick();
-  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<p>");
-  await expect(page.getByTestId("studio-inspector-color")).toBeVisible();
-  problems.push(...(await sweep(page, "inside a component")));
-
-  // A review's findings in the panel, and the element one of them selected.
-  addReviewPages(PROJECT);
-  const broken = page
-    .getByTestId("studio-frame")
-    .filter({ hasText: "review-broken.html" });
-  await expect(broken).toHaveCount(1, { timeout: 15_000 });
-  await expect(
-    broken.frameLocator("iframe").getByRole("heading", { level: 1 }),
-  ).toBeVisible({ timeout: 15_000 });
-  await broken.getByTestId("studio-frame-title").click();
-  await page.getByTestId("studio-canvas-review").click();
-  await expect(page.getByTestId("studio-review-finding")).toHaveCount(5, {
-    timeout: 60_000,
-  });
-  await page
-    .getByRole("button", { name: /Text contrast is below WCAG AA/ })
-    .click();
-  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<p>");
-  problems.push(...(await sweep(page, "review findings")));
-
+/** Fails with the problems grouped by rule, and the first 20 in full. */
+function expectNone(problems: string[]): void {
   const byRule = new Map<string, number>();
   for (const problem of problems) {
     const rule = problem.replace(/^[^:]*: /, "").replace(/\(.*\)|".*"/g, "");
@@ -430,6 +494,109 @@ test("the layout holds at every width from 360 to 1920, in every state", async (
     problems,
     `${problems.length} broken: ${JSON.stringify(Object.fromEntries(byRule), null, 1)}\nFirst ones:\n${problems.slice(0, 20).join("\n")}`,
   ).toEqual([]);
+}
+
+// One page through every state, in order, one test per state so each sweep
+// has its own timeout (all of them in one test passed 20 minutes).
+test.describe.serial("the layout holds at every width from 360 to 1920", () => {
+  let page: Page;
+  test.beforeAll(async ({ browser, baseURL }) => {
+    page = await browser.newPage({ baseURL });
+  });
+  test.afterAll(async () => {
+    await page.close();
+  });
+  test.beforeEach(() => test.setTimeout(600_000));
+
+  test("nothing selected, as the studio leaves the panel", async () => {
+    await page.goto("/");
+    await expect(home(page).getByTestId("book-card")).toHaveCount(2);
+    expectNone(await sweep(page, "nothing selected"));
+  });
+
+  test("nothing selected, the panel opened and closed by the person", async () => {
+    expectNone([
+      ...(await sweep(page, "nothing selected, panel open", "open")),
+      ...(await sweep(page, "nothing selected, panel closed", "closed")),
+    ]);
+  });
+
+  test("a page element selected, the panel as left and closed", async () => {
+    await home(page).getByRole("heading", { level: 1 }).click();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<h1>",
+    );
+    await expect(page.getByTestId("studio-inspector-extract")).toBeVisible();
+    expectNone([
+      ...(await sweep(page, "page element")),
+      ...(await sweep(page, "page element, panel closed", "closed")),
+    ]);
+    await page.getByTestId("studio-canvas-panel").click();
+    await expect(page.getByTestId("studio-inspector-heading")).toBeVisible();
+  });
+
+  test("the new variant form", async () => {
+    await home(page).getByText("Ada Okafor").click();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<book-card>",
+    );
+    await page.getByTestId("studio-inspector-variant").selectOption("+new");
+    expectNone(await sweep(page, "new variant form"));
+  });
+
+  test("a component variant with a style from a token", async () => {
+    await page
+      .getByTestId("studio-inspector-new-variant-name")
+      .fill("featured");
+    await page.getByTestId("studio-inspector-new-variant-make").click();
+    await expect(page.getByTestId("studio-inspector-style-where")).toHaveText(
+      /^Variant featured of book-card/,
+    );
+    // One style set from a token, so the variant's rule has a row.
+    await page.getByTestId("studio-inspector-add-style").selectOption("color");
+    await page
+      .getByTestId("studio-inspector-color-token")
+      .selectOption("--color-accent");
+    await expect(page.getByTestId("studio-inspector-color")).toHaveValue(
+      "var(--color-accent)",
+    );
+    expectNone(await sweep(page, "component variant"));
+  });
+
+  test("an element inside a component", async () => {
+    await home(page).getByText("Grace Lin").dblclick();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<p>",
+    );
+    await expect(page.getByTestId("studio-inspector-color")).toBeVisible();
+    expectNone(await sweep(page, "inside a component"));
+  });
+
+  test("a review's findings in the panel, one of them selected", async () => {
+    addReviewPages(PROJECT);
+    const broken = page
+      .getByTestId("studio-frame")
+      .filter({ hasText: "review-broken.html" });
+    await expect(broken).toHaveCount(1, { timeout: 15_000 });
+    await expect(
+      broken.frameLocator("iframe").getByRole("heading", { level: 1 }),
+    ).toBeVisible({ timeout: 15_000 });
+    // The new frame is placed beside the others: fit, so none is under the
+    // inspector's column.
+    await page.getByTestId("studio-canvas-fit").click();
+    await broken.getByTestId("studio-frame-title").click();
+    await page.getByTestId("studio-canvas-review").click();
+    await expect(page.getByTestId("studio-review-finding")).toHaveCount(5, {
+      timeout: 60_000,
+    });
+    await page
+      .getByRole("button", { name: /Text contrast is below WCAG AA/ })
+      .click();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<p>",
+    );
+    expectNone(await sweep(page, "review findings"));
+  });
 });
 
 test("the toolbar's More menu holds what does not fit, and works from the keyboard; the connect help folds on select", async ({
@@ -486,20 +653,24 @@ test("the toolbar's More menu holds what does not fit, and works from the keyboa
   // Wide again: everything is back in the toolbar, in order.
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(more).toBeHidden();
-  await expect(bar.getByRole("button")).toHaveText(
-    [
-      "",
-      "100%",
-      "",
-      "Select",
-      "Review",
-      "+ Phone",
-      "+ Tablet",
-      "Duplicate",
-      "Source",
-      "Remove frame",
-    ].map((text) => (text === "100%" ? /%$/ : text)),
-  );
+  const names = [
+    "Zoom out",
+    /%$/,
+    "Zoom in",
+    "Select",
+    "Review",
+    "+ Phone",
+    "+ Tablet",
+    "Duplicate",
+    "Source",
+    "Remove frame",
+    "Inspector",
+  ];
+  await expect(bar.getByRole("button")).toHaveCount(names.length);
+  for (const [i, name] of names.entries()) {
+    await expect(bar.getByRole("button").nth(i)).toHaveAccessibleName(name);
+  }
+  await expect(bar.getByTestId("studio-canvas-frames")).toBeVisible();
 });
 
 test("the style section shows what the rule sets, one field per property, and adds the rest one at a time", async ({

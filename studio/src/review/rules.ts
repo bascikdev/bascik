@@ -21,6 +21,8 @@ export type RuleId =
   | "text-overflow"
   | "overlap"
   | "wrapped-row"
+  | "nav-no-collapse"
+  | "default-control"
   | "contrast"
   | "input-name"
   | "image-alt"
@@ -65,6 +67,17 @@ export const RULES: Readonly<Record<RuleId, Rule>> = {
     message: "A row of controls wrapped onto more than one line.",
     definition:
       "A flex container in a row direction with flex-wrap whose visible children sit on more than one line (a child starts a line when it does not overlap the line's height), when either every child is a control, or the last line holds only one child, a control, while another line holds two or more (the control is orphaned). A control is a button, link, input, select, textarea or summary, or an element whose only child is one, such as a list item with a link. Let through: every child as wide as the row (stacked on purpose, one per line). Grid containers are not checked.",
+  },
+  "nav-no-collapse": {
+    message:
+      "On a phone, the header shows every link at once and takes more than one row: put the links behind a menu button.",
+    definition:
+      "At a width under 480px, a header element, or a nav element not inside one, holding more than 3 links (a[href]; not counted: one visually hidden, or positioned entirely above or beside the page, as a skip link is until it has focus) that are all shown (none hidden behind a menu: every one visible, with a box), while its shown controls (those links, buttons and summary elements) sit on more than one line (a control starts a line when it does not overlap the line's height).",
+  },
+  "default-control": {
+    message: "A button has the browser's default look.",
+    definition:
+      "A visible button element whose computed background color, border (width, style and color on each side), border radius and font (family, size and weight) all equal those of an unstyled button in an empty document with the same color scheme.",
   },
   contrast: {
     message: "Text contrast is below WCAG AA (4.5:1, or 3:1 for large text).",
@@ -174,6 +187,17 @@ export interface Snapshot {
   colorsLeftOut: number;
   images: Spot[];
   unnamed: Spot[];
+  /** Headers, and navs not in a header: their links and shown controls. */
+  headers: (Spot & {
+    /** Links in it that are not visually hidden. */
+    links: number;
+    /** Of those, the ones shown (visible, with a box). */
+    shownLinks: number;
+    /** The boxes of its shown controls (links, buttons, summary). */
+    controls: Rect[];
+  })[];
+  /** Visible buttons whose look is the browser's default. */
+  plainButtons: Spot[];
 }
 
 /** One thing wrong at one width. */
@@ -327,6 +351,40 @@ export function wrappedRows(snapshot: Snapshot): Defect[] {
     });
   }
   return defects;
+}
+
+/** Under this width, a header showing every link on more than one row is a finding. */
+export const PHONE_BELOW = 480;
+/** More links than this need a menu on a phone. */
+export const MAX_INLINE_LINKS = 3;
+
+export function navNoCollapse(snapshot: Snapshot): Defect[] {
+  if (snapshot.width >= PHONE_BELOW) return [];
+  const defects: Defect[] = [];
+  for (const header of snapshot.headers) {
+    if (header.links <= MAX_INLINE_LINKS) continue;
+    if (header.shownLinks < header.links) continue;
+    const lines = linesOf(header.controls);
+    if (lines.length < 2) continue;
+    defects.push({
+      rule: "nav-no-collapse",
+      width: snapshot.width,
+      spot: header,
+      fact: `${header.links} links all shown; its ${header.controls.length} controls sit on ${lines.length} lines (${lines.join(" + ")})`,
+      key: keyOf("nav-no-collapse", header),
+    });
+  }
+  return defects;
+}
+
+export function defaultControls(snapshot: Snapshot): Defect[] {
+  return snapshot.plainButtons.map((spot) => ({
+    rule: "default-control" as const,
+    width: snapshot.width,
+    spot,
+    fact: "background, border and font are the browser's defaults",
+    key: keyOf("default-control", spot),
+  }));
 }
 
 export function overlaps(snapshot: Snapshot): Defect[] {
@@ -499,6 +557,8 @@ export function detect(snapshot: Snapshot): {
       ...clippedText(snapshot),
       ...overlaps(snapshot),
       ...wrappedRows(snapshot),
+      ...navNoCollapse(snapshot),
+      ...defaultControls(snapshot),
       ...colors.defects,
       ...fieldsWithoutName(snapshot),
       ...imagesWithoutAlt(snapshot),

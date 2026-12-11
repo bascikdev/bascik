@@ -568,6 +568,98 @@ export function collect(width: number): Snapshot {
     .filter((field) => exposed(field) && !named(field))
     .map(spot);
 
+  // Headers, and navs not in a header: how many links, how many shown, and
+  // where their shown controls sit (rules.ts, nav-no-collapse).
+  const headers: Snapshot["headers"] = [];
+  for (const element of document.body.querySelectorAll("header, nav")) {
+    if (headers.length >= 20) break;
+    if (element.localName === "nav" && element.closest("header")) continue;
+    if (!visible(element)) continue;
+    // Away on purpose, not hidden behind a menu: visually hidden, or
+    // positioned entirely above or beside the page (a skip link until it
+    // has focus).
+    const away = (control: Element) => {
+      if (visuallyHidden(control)) return true;
+      const position = getComputedStyle(control).position;
+      if (position !== "absolute" && position !== "fixed") return false;
+      const r = box(control);
+      return r.y + r.height <= 0 || r.x + r.width <= 0 || r.x >= clientWidth;
+    };
+    const links = [...element.querySelectorAll("a[href]")].filter(
+      (link) => !away(link),
+    );
+    const shown = (control: Element) => visible(control) && !away(control);
+    headers.push({
+      ...spot(element),
+      links: links.length,
+      shownLinks: links.filter(shown).length,
+      controls: [...element.querySelectorAll("a[href], button, summary")]
+        .filter(shown)
+        .map(box),
+    });
+  }
+
+  // Buttons with the browser's own look: compared with a button in an
+  // empty document of the same color scheme (rules.ts, default-control).
+  const plainButtons: Snapshot["plainButtons"] = [];
+  const buttons = [...document.body.querySelectorAll("button")].filter(
+    (button) => visible(button) && !visuallyHidden(button),
+  );
+  if (buttons.length > 0) {
+    const blank = document.createElement("iframe");
+    blank.setAttribute("aria-hidden", "true");
+    blank.style.cssText = "position:absolute;width:0;height:0;border:0;";
+    document.body.append(blank);
+    const empty = blank.contentDocument!;
+    const looks = new Map<string, string>();
+    const LOOK = [
+      "backgroundColor",
+      "borderTopWidth",
+      "borderTopStyle",
+      "borderTopColor",
+      "borderRightWidth",
+      "borderRightStyle",
+      "borderRightColor",
+      "borderBottomWidth",
+      "borderBottomStyle",
+      "borderBottomColor",
+      "borderLeftWidth",
+      "borderLeftStyle",
+      "borderLeftColor",
+      "borderTopLeftRadius",
+      "fontFamily",
+      "fontSize",
+      "fontWeight",
+    ] as const;
+    const lookOf = (style: CSSStyleDeclaration) =>
+      LOOK.map((name) => style[name]).join("|");
+    const defaultLook = (scheme: string) => {
+      if (!looks.has(scheme)) {
+        empty.documentElement.style.colorScheme = scheme;
+        const plain = empty.createElement("button");
+        plain.textContent = "x";
+        empty.body.append(plain);
+        looks.set(scheme, lookOf(blank.contentWindow!.getComputedStyle(plain)));
+        plain.remove();
+      }
+      return looks.get(scheme)!;
+    };
+    for (const button of buttons) {
+      if (plainButtons.length >= 50) break;
+      const style = getComputedStyle(button);
+      // The scheme the button is drawn in: "light dark" picks by the
+      // system, and the review loads pages in light.
+      const scheme =
+        style.colorScheme.includes("dark") &&
+        !style.colorScheme.includes("light")
+          ? "dark"
+          : "light";
+      if (lookOf(style) === defaultLook(scheme))
+        plainButtons.push(spot(button));
+    }
+    blank.remove();
+  }
+
   return {
     width,
     clientWidth,
@@ -581,5 +673,7 @@ export function collect(width: number): Snapshot {
     colorsLeftOut: Math.max(0, colorsOf.length - 1000),
     images,
     unnamed,
+    headers,
+    plainButtons,
   };
 }

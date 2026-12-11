@@ -4,9 +4,11 @@
  * nothing else, so it answers `initialize` (with the server's
  * `instructions`, when it has them), `ping`, `tools/list` and `tools/call`.
  * A tool answers with text, or with text and images (MCP image content).
+ * The same `answer` serves MCP over HTTP (mcp-http.ts).
  */
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
+import { withSaves } from "./saves.ts";
 import type { Tool, ToolInputSchema } from "./tools.ts";
 
 /** Who the server is, and what it tells every client that connects. */
@@ -21,17 +23,17 @@ type Content =
   | { type: "image"; data: string; mimeType: string };
 
 /** The protocol versions this server speaks, newest first. */
-const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+export const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 type Id = string | number;
-interface RpcMessage {
+export interface RpcMessage {
   jsonrpc?: string;
   id?: Id | null;
   method?: string;
   params?: Record<string, unknown>;
 }
 
-const fail = (id: Id | null, code: number, message: string) => ({
+export const fail = (id: Id | null, code: number, message: string) => ({
   jsonrpc: "2.0",
   id,
   error: { code, message },
@@ -72,9 +74,15 @@ export function invalidToolInput(
   return null;
 }
 
+/**
+ * Run a tool. A save hook's failure (saves.ts) is added to the answer as a
+ * warning: the file was written, and the agent should know its backup or
+ * history may be missing.
+ */
 async function callTool(
   tools: readonly Tool[],
   params: Record<string, unknown> = {},
+  user?: string,
 ): Promise<{ content: Content[]; isError: boolean }> {
   const text = (value: string, isError = false) => ({
     content: [{ type: "text" as const, text: value }] as Content[],
@@ -86,11 +94,16 @@ async function callTool(
   const wrong = invalidToolInput(tool.inputSchema, input);
   if (wrong) return text(wrong, true);
   try {
-    const answer = await tool.run(input as Record<string, unknown>);
-    if (typeof answer === "string") return text(answer);
+    const { value: answer, warnings } = await withSaves(
+      tool.name,
+      user,
+      async () => tool.run(input as Record<string, unknown>),
+    );
+    const said = warnings.map((warning) => `\n\nWarning: ${warning}`).join("");
+    if (typeof answer === "string") return text(answer + said);
     return {
       content: [
-        { type: "text", text: answer.text },
+        { type: "text", text: answer.text + said },
         ...answer.images.map((image) => ({
           type: "image" as const,
           data: image.data,
@@ -110,6 +123,7 @@ export async function answer(
   tools: readonly Tool[],
   message: RpcMessage,
   server: ServerInfo,
+  user?: string,
 ): Promise<object | null> {
   if (message.id === undefined || message.id === null) return null;
   const result = (value: object) => ({
@@ -140,7 +154,7 @@ export async function answer(
         })),
       });
     case "tools/call":
-      return result(await callTool(tools, message.params));
+      return result(await callTool(tools, message.params, user));
     default:
       return fail(message.id, -32601, `Unknown method ${message.method}.`);
   }

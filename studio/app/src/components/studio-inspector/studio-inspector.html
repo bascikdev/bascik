@@ -1,7 +1,7 @@
 <!-- @bascik
 The inspector: what is selected inside a frame, and the controls that change it in its source file. It shows the element's text when it holds only text, the props written on a component's tag, and, for an element inside a component, the CSS properties its rule in the component's scoped `<style>` sets, so shared by every use: one row per property set, an "Add a style" select for the others, and a remove button per row. Each value field has the site's design tokens attached (a compact native `<select>` at the field's end: the tokens that fit the property, then the rest under "Other"); choosing one writes `var(--name)`. For a component's tag it has a Variant control: pick one of the variants the component defines (`.root[data-variant="name"]` rules in its style block), none, or make a new one; the choice is `data-variant` on that tag, and while a variant is picked the style fields edit that variant's rule in the component. An element of a page takes no style: the panel says styles live in components and points at "Make a component" (plain markup) or a double click into the component (a component's tag). It has buttons to reorder, duplicate and remove the element, and, for plain markup on a page, a form that makes a component of it. An element in a component folder outside the project is marked as shared. Each change is saved when the field loses the keyboard or Enter is pressed. Above everything, after the canvas's Review action runs, it shows the review: a summary line, the findings as a list (rule, where it comes from (on this page, a shared component and how many pages use it, or outside the project) and whether it is new since the page's previous review, widths, file:line and what was measured; a finding with a source position is a button that selects its element in the frame), and what was and was not checked. After its content, `studio-connect` says how to connect an agent: directly under the intro while nothing is selected, one line after the controls once something is.
 
-Props and slots: none. Around it: a grid or flex parent that gives it a column beside the canvas (or, in a window under 720px wide, a panel under it) and a height; it scrolls in itself. It always takes its column, so selecting never moves the canvas; with nothing selected it says how to select. It needs the studio's `/api/element`, `/api/components` and `/api/tokens` routes and the studio's tokens from `style.css`.
+Props and slots: none. Around it: a grid or flex parent that gives it a column beside the canvas (or, in a window under 1024px wide, a sheet under it, 40% of the window's height) and a height; it scrolls in itself. The page shows or hides it (the canvas toolbar's Inspector button, `data-panel` on the root element, `style.css`); with nothing selected it says how to select. It needs the studio's `/api/element`, `/api/components` and `/api/tokens` routes and the studio's tokens from `style.css`.
 
 Events, on `document`: it listens for `studio:pick` and `studio:review` from `studio-canvas`, and sends `studio:select` (`{ frame, at }`, a finding was chosen), `studio:described` (`{ frame, at, version }`, the file version it read), `studio:changed` (`{ from, at, version }`: the position the change was made to, the element's new position or null when it is gone, and its new file version) and `studio:repick` (`{ at }`, a step of the path was chosen).
 -->
@@ -22,12 +22,16 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
     border-inline-start: 1px solid var(--border);
     background: var(--surface);
   }
-  /* Under 720px: a panel under the canvas, as wide as the window. */
-  @media (max-width: 719.98px) {
+  /* Under 1024px: a sheet under the canvas, as wide as the window and
+     40% of its height (studio-canvas/narrow.ts). */
+  @media (max-width: 1023.98px) {
     .inspector {
       inline-size: 100%;
+      block-size: 40dvh;
       border-inline-start: 0;
-      border-block-start: 1px solid var(--border);
+      border-block-start: 1px solid var(--border-strong);
+      /* A white sheet over a white page: the shadow lifts it off the frame. */
+      box-shadow: 0 -6px 16px rgb(0 0 0 / 0.14);
     }
   }
   .body {
@@ -94,13 +98,12 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
   .step {
     min-block-size: 1.5rem;
     padding: 0 var(--space-2);
-    border-color: var(--border);
     border-radius: 999px;
     color: var(--text-muted);
   }
   .step[aria-current="true"] {
     border-color: var(--border-strong);
-    background: var(--elevated);
+    background: var(--pressed);
     color: var(--text);
     font-weight: 600;
   }
@@ -493,7 +496,11 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
             title="Lowercase letters and digits, words joined by hyphens, such as featured or on-sale."
             data-testid="studio-inspector-new-variant-name"
           />
-          <button type="submit" data-testid="studio-inspector-new-variant-make">
+          <button
+            class="primary"
+            type="submit"
+            data-testid="studio-inspector-new-variant-make"
+          >
             Make
           </button>
           <button
@@ -609,7 +616,11 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
           title="Lowercase words joined by hyphens, such as book-card."
           data-testid="studio-inspector-extract-name"
         />
-        <button type="submit" data-testid="studio-inspector-extract-make">
+        <button
+          class="primary"
+          type="submit"
+          data-testid="studio-inspector-extract-make"
+        >
           Make component
         </button>
       </div>

@@ -22,6 +22,7 @@ import {
   type Project,
 } from "./project.ts";
 import { parseSource, walk } from "./source.ts";
+import { pagesUsing } from "./review/scope.ts";
 
 /** What a token is for, by the rule in `tokenKind`. */
 export type TokenKind = "color" | "length" | "font" | "other";
@@ -117,6 +118,55 @@ function linkTarget(
   return real;
 }
 
+/** The stylesheets a page's or component's HTML links, as `linkTarget` reads them. */
+function linksIn(
+  project: Project,
+  html: string,
+  from: { kind: "page" | "component"; file: string },
+): (string | { skip: string })[] {
+  if (!html.includes("stylesheet")) return [];
+  const found: (string | { skip: string })[] = [];
+  for (const element of walk(parseSource(html))) {
+    const attribute = (name: string) =>
+      element.attributes.find((each) => each.name === name)?.value;
+    const rel = attribute("rel")?.toLowerCase().split(/\s+/) ?? [];
+    const href = attribute("href");
+    if (element.tag !== "link" || !rel.includes("stylesheet") || !href) {
+      continue;
+    }
+    found.push(linkTarget(project, href, from));
+  }
+  return found;
+}
+
+/**
+ * The pages a global stylesheet (absolute path) styles: those that link it,
+ * and those that use a component that links it (the starter's `site-head`),
+ * directly or through other components. O(size of the pages and components).
+ */
+export async function pagesLinking(
+  project: Project,
+  sheet: string,
+): Promise<string[]> {
+  const pages = new Set<string>();
+  for (const page of await listPages(project)) {
+    const file = join(project.pagesDir, page);
+    const html = await readFile(file, "utf8");
+    if (linksIn(project, html, { kind: "page", file }).includes(sheet)) {
+      pages.add(page);
+    }
+  }
+  const using = await pagesUsing(project);
+  for (const component of await listComponents(project)) {
+    const file = join(project.root, component.path);
+    const html = await readFile(file, "utf8");
+    if (linksIn(project, html, { kind: "component", file }).includes(sheet)) {
+      for (const page of using.get(component.name) ?? []) pages.add(page);
+    }
+  }
+  return [...pages].sort();
+}
+
 /** The project's global stylesheets and the tokens they declare. */
 export async function readTokens(project: Project): Promise<Tokens> {
   const skipped: string[] = [];
@@ -134,16 +184,7 @@ export async function readTokens(project: Project): Promise<Tokens> {
   // O(size of the pages and components): each is read once.
   for (const from of files) {
     const html = await readFile(from.file, "utf8");
-    if (!html.includes("stylesheet")) continue;
-    for (const element of walk(parseSource(html))) {
-      const attribute = (name: string) =>
-        element.attributes.find((each) => each.name === name)?.value;
-      const rel = attribute("rel")?.toLowerCase().split(/\s+/) ?? [];
-      const href = attribute("href");
-      if (element.tag !== "link" || !rel.includes("stylesheet") || !href) {
-        continue;
-      }
-      const target = linkTarget(project, href, from);
+    for (const target of linksIn(project, html, from)) {
       if (typeof target !== "string") {
         if (!skipped.includes(target.skip)) skipped.push(target.skip);
       } else if (!sheets.includes(target)) sheets.push(target);

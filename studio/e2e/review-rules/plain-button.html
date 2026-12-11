@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- Two buttons: one with the browser's default look (default-control finds
+     it), one styled by the page (nothing found). -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Buttons</title>
+    <style>
+      .styled {
+        padding: 0.5rem 1rem;
+        border: 0;
+        border-radius: 0.5rem;
+        background: #2457d6;
+        color: #fff;
+        font: inherit;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Order</h1>
+      <button type="button" data-testid="plain">Order for pickup</button>
+      <button type="button" class="styled">Add to basket</button>
+    </main>
+  </body>
+</html>

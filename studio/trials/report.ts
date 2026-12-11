@@ -143,6 +143,30 @@ export interface TrialResult {
     note: string | null;
   }[];
   structure: { reference: string[]; result: string[]; shared: number } | null;
+  /**
+   * The designer's eye after the last turn, for each page the runner
+   * reviewed then (eye1 on; absent in older runs). Paths from the run's
+   * folder.
+   */
+  eye?: EyeRecord[];
+}
+
+/** One page as a designer looks at it: its header on a phone and its pictures. */
+export interface EyeRecord {
+  page: string;
+  /** The trial's focus page. */
+  focus: boolean;
+  error: string | null;
+  phoneHeaderOneRow: boolean | null;
+  phoneHeaderLines: string | null;
+  phoneHeaderHeight: number | null;
+  /** The review's screenshots at 390, 768 and 1440 (null when missing). */
+  phone: string | null;
+  tablet: string | null;
+  desktop: string | null;
+  firstScreenPhone: string | null;
+  firstScreenDesktop: string | null;
+  headerDesktop: string | null;
 }
 
 /** The numbers for one row of the summary table. */
@@ -163,6 +187,8 @@ export interface SummaryRow {
   blankFrames: string;
   /** Whether the focus page's frame was in view in the 720 window after the last turn. */
   focusInView720: string;
+  /** Whether the focus page's header sits on one row at 390, after the last turn. */
+  phoneHeaderOneRow: string;
   reviewedBeforeDone: string;
   calls: string;
   errors: string;
@@ -218,6 +244,7 @@ export function summaryRow(result: TrialResult): SummaryRow {
       findings: cell,
       blankFrames: cell,
       focusInView720: cell,
+      phoneHeaderOneRow: cell,
       reviewedBeforeDone: cell,
       calls: cell,
       errors: cell,
@@ -261,6 +288,7 @@ export function summaryRow(result: TrialResult): SummaryRow {
           ? "yes"
           : "no";
     })(),
+    phoneHeaderOneRow: phoneHeaderCell(result),
     reviewedBeforeDone: `${changingTurns.filter((stats) => stats.reviewedAfterLastChange).length}/${changingTurns.length} turns`,
     calls: String(allStats.reduce((sum, stats) => sum + stats.calls, 0)),
     errors: String(
@@ -268,6 +296,16 @@ export function summaryRow(result: TrialResult): SummaryRow {
     ),
     time: seconds(result.ms),
   };
+}
+
+/** "yes", "no (5 + 1)", "no header", or why it was not measured. */
+function phoneHeaderCell(result: TrialResult): string {
+  if (!result.eye) return "not measured";
+  const focus = result.eye.find((each) => each.focus);
+  if (!focus) return "no focus page";
+  if (focus.error) return `not measured: ${focus.error}`;
+  if (focus.phoneHeaderOneRow === null) return "no header";
+  return focus.phoneHeaderOneRow ? "yes" : `no (${focus.phoneHeaderLines})`;
 }
 
 const COLUMNS: [keyof SummaryRow, string][] = [
@@ -284,6 +322,7 @@ const COLUMNS: [keyof SummaryRow, string][] = [
   ["findings", "Findings at end"],
   ["blankFrames", "Blank frames"],
   ["focusInView720", "Focus frame in view at 720"],
+  ["phoneHeaderOneRow", "Phone header one row?"],
   ["reviewedBeforeDone", "Reviewed after last change"],
   ["calls", "Calls"],
   ["errors", "Tool errors"],
@@ -397,6 +436,7 @@ export function reportMarkdown(result: TrialResult): string {
     }
     lines.push("", ...turn.shots.map((shot) => `![${shot}](${shot})`));
   }
+  lines.push(...eyeLines(result));
   lines.push("", "## At the end", "");
   lines.push(
     `bascik --build: ${result.build ? (result.build.ok ? "passed" : "failed") : "not run"}.`,
@@ -425,6 +465,57 @@ export function reportMarkdown(result: TrialResult): string {
     );
   }
   return lines.join("\n") + "\n";
+}
+
+const image = (path: string | null, alt: string) =>
+  path ? `![${alt}](${path})` : "(none)";
+
+/**
+ * The designer's eye: for each page reviewed after the last turn, its phone,
+ * tablet and desktop screenshots side by side with the review's findings,
+ * whether its header holds one row on a phone, and the header and first
+ * screens side by side for palette coherence, which no rule checks: a
+ * person judges it.
+ */
+export function eyeLines(result: TrialResult): string[] {
+  if (!result.eye || result.eye.length === 0) return [];
+  const lines = ["", "## Designer's eye", ""];
+  const last = result.turns.at(-1);
+  for (const each of result.eye) {
+    lines.push(`### ${each.page}${each.focus ? " (the focus page)" : ""}`, "");
+    if (each.error) {
+      lines.push(`Not measured: ${each.error}`, "");
+      continue;
+    }
+    lines.push(
+      `Phone header (390): ${
+        each.phoneHeaderOneRow === null
+          ? "no header"
+          : each.phoneHeaderOneRow
+            ? `one row, ${each.phoneHeaderHeight}px tall`
+            : `${each.phoneHeaderLines} controls per row, ${each.phoneHeaderHeight}px tall: not one row`
+      }.`,
+      "",
+      "| Phone 390 | Tablet 768 | Desktop 1440 |",
+      "| --- | --- | --- |",
+      `| ${image(each.phone, `${each.page} at 390`)} | ${image(each.tablet, `${each.page} at 768`)} | ${image(each.desktop, `${each.page} at 1440`)} |`,
+      "",
+      "Findings:",
+      "",
+      ...findingLines(
+        last?.reviews.find((review) => review.page === each.page)?.findings ??
+          [],
+      ),
+      "",
+      "Palette coherence (not checked by the review; judge whether the header, links and buttons match the page's own colors):",
+      "",
+      "| Header 1440 | First screen 390 | First screen 1440 |",
+      "| --- | --- | --- |",
+      `| ${image(each.headerDesktop, "header at 1440")} | ${image(each.firstScreenPhone, "first screen at 390")} | ${image(each.firstScreenDesktop, "first screen at 1440")} |`,
+      "",
+    );
+  }
+  return lines;
 }
 
 /**

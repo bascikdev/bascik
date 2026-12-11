@@ -13,6 +13,7 @@
   },
   "include": [
     "src/**/*",
+    "hosting/**/*.ts",
     "app/src/**/*.ts",
     "e2e/**/*",
     "trials/**/*",

@@ -123,11 +123,11 @@ test("the view does not move while the person has something selected in another 
   await page.goto("/");
   const index = frameOf(page, "index.html");
   await expect(index.frameLocator("iframe").locator("h1")).toBeVisible();
-  // Show only the index frame, then select its heading.
-  await index.getByTestId("studio-frame-title").click();
-  await page.getByTestId("studio-canvas-zoom-in").click();
-  await page.getByTestId("studio-canvas-zoom-in").click();
-  await page.getByTestId("studio-canvas-zoom-in").click();
+  // Show only the index frame (the frame switcher fits its width), then
+  // select its heading.
+  await page
+    .getByTestId("studio-canvas-frames")
+    .selectOption({ label: "index.html · 1280" });
   await index.frameLocator("iframe").locator("h1").click();
   await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
   await page.waitForTimeout(1600);
@@ -169,14 +169,10 @@ test("a new page's frame is added in view", async ({ page }) => {
   }
 });
 
-test("at 720 wide the view fits the changed frame, not every frame", async ({
+test("at 720 wide the changed frame fills the canvas: its width, at a readable zoom", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 720, height: 900 });
-  await page.goto("/");
-  await expect(page.getByTestId("studio-frame")).toHaveCount(2);
-  await page.getByTestId("studio-canvas-fit").click();
-  const all = await zoom(page);
   await openLookingAway(page);
   try {
     await changeAbout();
@@ -186,8 +182,49 @@ test("at 720 wide the view fits the changed frame, not every frame", async ({
       { timeout: 5_000 },
     );
     await expect.poll(() => mostlyInCanvas(page, "about.html")).toBe(true);
-    expect(await zoom(page)).toBeGreaterThan(all);
+    // One 1280 frame across 720 - 2 × 16: 54%, never every frame (under 30%).
+    expect(await zoom(page)).toBe(Math.round(((720 - 32) / 1280) * 100));
+    const about = await frameOf(page, "about.html").getAttribute("data-frame");
+    await expect(page.getByTestId("studio-canvas-frames")).toHaveValue(about!);
   } finally {
     await restoreAbout();
+  }
+});
+
+test("at 720 wide a change to a frame out of view moves the view to it; one readable in view stays", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 720, height: 900 });
+  await page.goto("/");
+  await expect(page.getByTestId("studio-frame")).toHaveCount(2);
+  // Fit shows the home page's frame, the first frame in a narrow window.
+  await page.getByTestId("studio-canvas-fit").click();
+  await expect.poll(() => mostlyInCanvas(page, "index.html")).toBe(true);
+  expect(await mostlyInCanvas(page, "about.html")).toBe(false);
+  await page.waitForTimeout(1600);
+  try {
+    await changeAbout();
+    await expect.poll(() => mostlyInCanvas(page, "about.html")).toBe(true);
+    await expect(frameOf(page, "about.html")).not.toHaveAttribute(
+      "data-changed",
+      /.*/,
+      { timeout: 8_000 },
+    );
+    // Changed again while it is in view and readable: the view stays.
+    const before = await page.evaluate(() =>
+      sessionStorage.getItem("bascik-studio-view"),
+    );
+    await restoreAbout();
+    await expect(frameOf(page, "about.html")).toHaveAttribute(
+      "data-changed",
+      /\d+/,
+      { timeout: 5_000 },
+    );
+    expect(
+      await page.evaluate(() => sessionStorage.getItem("bascik-studio-view")),
+    ).toBe(before);
+  } catch (error) {
+    await restoreAbout().catch(() => undefined);
+    throw error;
   }
 });

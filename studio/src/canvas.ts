@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { listPages, temporaryName, type Project } from "./project.ts";
+import { saved, textBefore } from "./saves.ts";
 
 export interface Frame {
   /** `f1`, `f2`, ...: one frame per id. */
@@ -190,9 +191,13 @@ function update<Result>(
   const run = queue.then(async () => {
     const { frames, result } = change((await current(project)).frames);
     const file = canvasFile(project);
+    const before = await textBefore(file);
+    const after = JSON.stringify({ frames }, null, 2) + "\n";
+    if (after === before) return result;
     const temporary = temporaryName(file);
-    await writeFile(temporary, JSON.stringify({ frames }, null, 2) + "\n");
+    await writeFile(temporary, after);
     await rename(temporary, file);
+    await saved(file, before, after);
     return result;
   });
   queue = run.catch(() => undefined);

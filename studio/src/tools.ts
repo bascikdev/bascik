@@ -18,6 +18,7 @@ import {
 } from "./canvas.ts";
 import { changeElement, componentVariants, createVariant } from "./element.ts";
 import { readTokens } from "./tokens.ts";
+import { setTokens } from "./set-tokens.ts";
 import { styleWarnings, withWarnings } from "./style-warnings.ts";
 import { told } from "./changes.ts";
 import {
@@ -78,16 +79,17 @@ export interface Tool {
 
 /**
  * What every connected agent is told when it connects (the MCP
- * `instructions`): the studio's working rules. Under 250 words.
+ * `instructions`): the studio's working rules. 250 words at most.
  */
 export const STUDIO_INSTRUCTIONS = [
   "Bascik Studio: you build this Bascik project's pages on the person's canvas.",
-  "- Before designing, read what the project has: list_components and list_tokens (and the global stylesheet with read_file).",
-  "- Build with the project's components, their variants and its tokens (var(--name) wherever a token fits). Never write a style attribute: styles go in a component's scoped <style>, and a look for one use is a variant.",
-  "- A page is a list of component tags: keep the site's own header, footer and head components, and add a component for a new section. No pictures from other sites.",
-  "- Design for 360px wide first, then let the layout grow; it must hold at every width, not only at breakpoints.",
-  "- Review a page with review_page before you change it and after. Fix every finding that is new or scoped to this page, then review again, before you say the page is done. A shared or outside-the-project finding that was already there: tell the person and ask before changing that component; never hide it with a one-page variant. Look at the screenshots; check its notChecked list yourself or say so.",
-  "- If the person has design guidance or design skills installed, follow them. They can add some with: npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y",
+  "- Before designing, read what the project has: list_components and list_tokens.",
+  "- Build with the project's components, their variants and its tokens (var(--name)). Never write a style attribute: styles go in a component's scoped <style>; a look for one use is a variant.",
+  "- A page is a list of component tags: keep the site's own header, footer and head components; a new section is a new component. No pictures from other sites.",
+  "- Design for 360px wide first; it must hold at every width.",
+  "- For a look the person asks for, first set the accent, link, surface, text and font tokens with set_tokens, so the header, footer, links and buttons match.",
+  "- Review a page with review_page before you change it and after, and fix every finding at its source before saying it is done. In a shared component of this project: fix the component (every page using it improves) and say which pages change. After changing one, review_page another page that uses it. Never hide a finding with a one-page variant. Only outside the project (shared with other sites): say what is wrong and ask first. Look at the screenshots; check notChecked yourself or say so.",
+  "- If the person has design guidance or design skills installed, follow them. Add some with: npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y",
   "- Say what you changed and which file; the canvas shows it live.",
 ].join("\n");
 
@@ -303,7 +305,7 @@ export function studioTools(project: Project): Tool[] {
     {
       name: "review_page",
       description:
-        'Check a page for layout and accessibility defects at every width that matters, in a real browser, and get screenshots. It loads the page from the project\'s dev server at 360px, every breakpoint its CSS declares (B - 1, B, B + 1), the midpoints between them, and 1920, and reports each finding with its rule, the widths, the element\'s file:line (and where its component is used), its scope ("this page", "shared" with how many pages use the component, or "outside the project") and its status against the page\'s previous review ("new" or "already there"; review a page before you change it so later reviews can tell). Rules: sideways scrolling, elements past the window, clipped or overflowing text, overlapping siblings, wrapped rows of buttons, contrast below AA, fields without a name, images without alt, targets under 24px. Returns JSON (findings, widths and why, checked and notChecked) and screenshots at 390, 768 and 1440 (images: small JPEGs by default, full PNGs, or none; full PNGs are always saved, with their paths). Fix every finding you introduced (new) and every finding scoped to this page; a shared or outside-the-project finding that was already there: tell the person and ask before changing that component, never silence it with a one-page variant. Needs the studio\'s canvas to be running.',
+        'Check a page for layout and accessibility defects at every width that matters, in a real browser, and get screenshots. It loads the page from the project\'s dev server at 360px, every breakpoint its CSS declares (B - 1, B, B + 1), the midpoints between them, and 1920, and reports each finding with its rule, the widths, the element\'s file:line (and where its component is used), its scope (where the fix goes: "this page", "shared" with how many pages use the component, or "outside the project") and its status against the page\'s previous review ("new" or "already there"; review a page before you change it so later reviews can tell). Rules: sideways scrolling, elements past the window, clipped or overflowing text, overlapping siblings, wrapped rows of buttons, a phone header showing every link on more than one row, buttons with the browser\'s default look, contrast below AA, fields without a name, images without alt, targets under 24px. Returns JSON (findings, widths and why, checked and notChecked) and screenshots at 390, 768 and 1440 (images: small JPEGs by default, full PNGs, or none; full PNGs are always saved, with their paths). Fix every finding at its source, new or already there: the person sees the page. "shared": fix the component properly, which improves every page using it, and tell the person what you fixed and which pages change. "outside the project" (a file outside the project\'s folder and its component folders, shared with other sites): say what is wrong and ask before changing it. Never silence a finding with a one-page variant. Needs the studio\'s canvas to be running.',
       inputSchema: schema(
         {
           page: PAGE,
@@ -422,9 +424,51 @@ export function studioTools(project: Project): Tool[] {
     {
       name: "list_tokens",
       description:
-        "List the site's design tokens: the custom properties its global stylesheets (those its pages and components link from src/pages) declare on :root or html, each with its value, file and kind (color, length, font or other). Write var(--name) in a component's styles rather than a raw value when a token fits.",
+        "List the site's design tokens: the custom properties its global stylesheets (those its pages and components link from src/pages) declare on :root or html, each with its value, file and kind (color, length, font or other). Write var(--name) in a component's styles rather than a raw value when a token fits. For a new look (a brand, a mood), change the tokens first with set_tokens, so the shared header, footer, links and buttons follow.",
       inputSchema: schema({}),
       run: async () => json(await readTokens(project)),
+    },
+    {
+      name: "set_tokens",
+      description:
+        "Set the site's design tokens: custom properties on :root in its global stylesheet (list_tokens shows each with its value and file). When the person asks for a look (a brand, a mood, colors, fonts), set the tokens first, the accent, link, surface, text and font ones, then build with var(--name): the shared header, footer, links, buttons and focus rings follow, so the whole site matches. Write CSS declarations, such as --color-accent: light-dark(#b5541c, #f0a070); --font-sans: Georgia, serif;. A token the site writes as light-dark(light, dark) takes both values again. A token the site does not have is added. The answer gives each token's old and new value and the pages the stylesheet styles.",
+      inputSchema: schema(
+        {
+          tokens: {
+            type: "string",
+            description: "Declarations: --name: value; for each token.",
+          },
+          stylesheet: {
+            type: "string",
+            description:
+              "The stylesheet, as list_tokens names it (src/pages/css/styles.css). Leave it out for the one that declares the tokens, else the first.",
+          },
+        },
+        ["tokens"],
+      ),
+      run: async (input) => {
+        const done = await setTokens(
+          project,
+          input.tokens as string,
+          input.stylesheet as string | undefined,
+        );
+        const lines = done.changes.map((each) =>
+          each.before === null
+            ? `${each.name}: added, ${each.after}`
+            : each.before === each.after
+              ? `${each.name}: already ${each.after}`
+              : `${each.name}: ${each.before} -> ${each.after}`,
+        );
+        const pages =
+          done.pages.length === 0
+            ? "No page links it yet."
+            : `It styles ${done.pages.length} page${done.pages.length === 1 ? "" : "s"}: ${done.pages.join(", ")}.`;
+        return told(
+          project,
+          [done.path],
+          `Set in ${done.file}:\n${lines.join("\n")}\n${pages}`,
+        );
+      },
     },
     {
       name: "read_page",
@@ -435,7 +479,7 @@ export function studioTools(project: Project): Tool[] {
     {
       name: "write_page",
       description:
-        "Create a page, or replace all of an existing page, with the HTML given. A new page gets a frame on the canvas. A page is a whole document that reads as a list of component tags: keep the site's own head, header and footer components (read another page first), and put a new section in its own component. Use no pictures from other sites. Write no style attributes: styles go in a component's scoped <style>.",
+        "Create a page, or replace all of an existing page, with the HTML given. A new page gets a frame on the canvas. A page is a whole document that reads as a list of component tags: keep the site's own head, header and footer components (read another page first), and put a new section in its own component. Use no pictures from other sites. Write no style attributes: styles go in a component's scoped <style>. For a look the person asked for (a brand, a mood), set the site's tokens with set_tokens first, so the shared header and footer match the page. Then review_page, and fix every finding at its source, a shared component of this project included (say which pages change).",
       inputSchema: schema({
         page: PAGE,
         html: { type: "string", description: "The whole page." },
@@ -498,7 +542,7 @@ export function studioTools(project: Project): Tool[] {
     {
       name: "write_component",
       description:
-        "Create a component, or replace an existing one's template, in whichever component folder has it; a new one goes in the first folder the config names. One component is one section or part, not a page. Order: <style>, then the markup with one semantic root element, then an optional <script>. Its CSS is scoped to it; write no style attributes. Tokens first: var(--name) from list_tokens for every color and length the site has a token for. A look for only some uses is a variant (create_variant), not a copy of the component. Children passed to the tag go where an element with data-bascik-slot is (the element itself is replaced, so style its parent); a native <slot> is not one. The answer lists warnings (a literal value the site has a token for, its own palette, page-sized markup): fix them.",
+        "Create a component, or replace an existing one's template, in whichever component folder has it; a new one goes in the first folder the config names. One component is one section or part, not a page. Order: <style>, then the markup with one semantic root element, then an optional <script>. Its CSS is scoped to it; write no style attributes. Tokens first: var(--name) from list_tokens for every color and length the site has a token for; for a new look, change the tokens with set_tokens rather than writing new colors here. A look for only some uses is a variant (create_variant), not a copy of the component. Children passed to the tag go where an element with data-bascik-slot is (the element itself is replaced, so style its parent); a native <slot> is not one. The answer lists warnings (a literal value the site has a token for, its own palette, page-sized markup): fix them.",
       inputSchema: schema({
         name: {
           type: "string",
@@ -715,7 +759,12 @@ async function projectUrl(project: Project): Promise<string> {
     const { projectUrl: url } = JSON.parse(
       await readFile(serverFile(project), "utf8"),
     ) as { projectUrl?: unknown };
-    if (typeof url === "string" && /^http:\/\/localhost:\d+$/.test(url)) {
+    // The project's dev server listens on 127.0.0.1 behind the studio's
+    // gateway (gateway.ts); a canvas before that wrote localhost.
+    if (
+      typeof url === "string" &&
+      /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(url)
+    ) {
       return url;
     }
   } catch {

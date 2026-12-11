@@ -20,6 +20,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { saved, textBefore } from "./saves.ts";
 
 export interface Project {
   /** The project's folder, absolute and with links resolved. */
@@ -229,13 +230,43 @@ let temporaries = 0;
 export const temporaryName = (path: string): string =>
   `${path}.${process.pid}.${temporaries++}.tmp`;
 
-/** Write through a temporary file, so a reader never sees half a file. */
+/**
+ * Write through a temporary file, so a reader never sees half a file. The
+ * save hook, if any, hears of it after (saves.ts).
+ */
 async function writeWhole(path: string, source: string): Promise<void> {
   checkSource(source);
   await mkdir(dirname(path), { recursive: true });
+  const before = await textBefore(path);
   const temporary = temporaryName(path);
   await writeFile(temporary, source);
   await rename(temporary, path);
+  await saved(path, before, source);
+}
+
+/**
+ * Put `after` in the file at `path` in place of `before`, which is what was
+ * read, through a temporary file, and only when the file still holds
+ * `before`: an editor or another agent may have saved it while the change
+ * was worked out. Otherwise nothing is written and the error is `stale`,
+ * which says what to do.
+ */
+export async function writeIfUnchanged(
+  path: string,
+  before: string,
+  after: string,
+  stale: string,
+): Promise<void> {
+  checkSource(after);
+  if (after === before) return;
+  const temporary = temporaryName(path);
+  await writeFile(temporary, after);
+  if ((await readFile(path, "utf8")) !== before) {
+    await rm(temporary, { force: true });
+    throw new Error(stale);
+  }
+  await rename(temporary, path);
+  await saved(path, before, after);
 }
 
 export function pageExists(project: Project, page: string): boolean {
@@ -265,7 +296,9 @@ export async function deletePage(
 ): Promise<void> {
   const file = pageFile(project, page);
   if (!existsSync(file)) throw new Error(`There is no page ${page}.`);
+  const before = await textBefore(file);
   await rm(file);
+  await saved(file, before, null);
 }
 
 export interface ComponentFile {

@@ -51,12 +51,25 @@ test("the rules a Copilot user's agent needs are in the tool descriptions, which
   );
   // Trials (featured-variant, rebuild-home): Copilot "fixed" a shared
   // header's baseline finding per page; home-section: its own palette.
+  // Owner, Dec 11: a defect the review proves on a page the person sees is
+  // never "already there, leave it": fix it at its source.
   expect(tool("review_page").description).toContain(
-    "Fix every finding you introduced (new) and every finding scoped to this page",
+    "Fix every finding at its source, new or already there",
   );
   expect(tool("review_page").description).toContain(
-    "never silence it with a one-page variant",
+    '"shared": fix the component properly, which improves every page using it, and tell the person what you fixed and which pages change',
   );
+  expect(tool("review_page").description).toContain(
+    '"outside the project" (a file outside the project\'s folder and its component folders, shared with other sites): say what is wrong and ask before changing it',
+  );
+  expect(tool("review_page").description).toContain(
+    "Never silence a finding with a one-page variant",
+  );
+  // Owner, Dec 11: a bakery page under the starter's blue links. A look
+  // starts with the site's tokens, so the shared chrome follows.
+  for (const name of ["write_page", "write_component", "list_tokens"]) {
+    expect(tool(name).description).toContain("set_tokens");
+  }
   expect(tool("write_component").description).toContain("Tokens first");
   expect(tool("write_component").description).toContain(
     "One component is one section or part, not a page",

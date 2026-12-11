@@ -139,6 +139,12 @@ const part = <T extends HTMLElement>(element: HTMLElement, name: string): T =>
   byId<T>(element.querySelector<HTMLElement>(`[data-part="${name}"]`));
 
 /** Send a change for the shown element, and tell the canvas its new mark. */
+/**
+ * What a save hook said about the last change (it was saved; its backup or
+ * history may be missing), shown once the element is read again.
+ */
+let saveWarning = "";
+
 async function change(body: object): Promise<void> {
   if (!shown) {
     note.textContent =
@@ -157,12 +163,15 @@ async function change(body: object): Promise<void> {
       at?: string | null;
       version: string;
       error?: string;
+      warnings?: string[];
     };
     if (!response.ok) {
       note.textContent =
         data.error ?? `The studio answered ${response.status}.`;
       return;
     }
+    saveWarning = data.warnings?.join(" ") ?? "";
+    note.textContent = saveWarning;
     document.dispatchEvent(
       new CustomEvent("studio:changed", {
         detail: { from, at: data.at ?? null, version: data.version },
@@ -495,7 +504,8 @@ async function show(pick: Pick | null): Promise<void> {
       note.textContent = data.error ?? "That could not be selected.";
       return;
     }
-    note.textContent = "";
+    note.textContent = saveWarning;
+    saveWarning = "";
     draw(data, pick);
     document.dispatchEvent(
       new CustomEvent("studio:described", {

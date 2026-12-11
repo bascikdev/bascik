@@ -53,9 +53,16 @@ test("each finding's file gets the scope the rule states", async () => {
       using,
     ),
   ).toEqual({ scope: "shared", usedByPages: 1 });
+  // A component folder the config names is the project's own, outside its
+  // folder too: the fix goes in the component (owner, 11 Dec 2026).
   expect(of("../shared/site-header/site-header.html")).toEqual({
-    scope: "outside the project",
+    scope: "shared",
     usedByPages: 2,
+  });
+  // Outside the folder and every named component folder: another site's.
+  expect(of("../elsewhere/widget/widget.html")).toEqual({
+    scope: "outside the project",
+    usedByPages: null,
   });
   expect(of("src/lib/other.html")).toEqual({
     scope: "shared",

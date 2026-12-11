@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import type { Browser, Page } from "playwright-core";
 import { launchChromium } from "../src/review/browser.ts";
+import { linesOf } from "../src/review/rules.ts";
 
 export interface Watcher {
   browser: Browser;
@@ -45,7 +46,11 @@ export interface WindowState {
    * in it (the blank frame of NEXT.md finding 1).
    */
   blank: number;
-  /** Whether at least half of the focus page's first frame is inside the canvas; null when it has no frame. */
+  /**
+   * Whether at least half of one of the focus page's frames is inside the
+   * canvas (in a narrow window the canvas fits one frame of the page, not
+   * every one); null when it has no frame.
+   */
   focusInView: boolean | null;
 }
 
@@ -67,25 +72,22 @@ async function windowState(
     if (drawn === 0) blank++;
   }
   const canvas = await page.getByTestId("studio-canvas").boundingBox();
-  const focused = frames
-    .filter({
-      has: page.getByTestId("studio-frame-title").filter({ hasText: focus }),
-    })
-    .first();
-  const box =
-    (await focused.count()) > 0
-      ? await focused.locator("iframe").boundingBox()
-      : null;
+  const focused = frames.filter({
+    has: page.getByTestId("studio-frame-title").filter({ hasText: focus }),
+  });
   let focusInView: boolean | null = null;
-  if (box && canvas) {
+  for (let i = 0; i < (await focused.count()) && canvas; i++) {
+    const box = await focused.nth(i).locator("iframe").boundingBox();
+    if (!box) continue;
     const across =
       Math.min(box.x + box.width, canvas.x + canvas.width) -
       Math.max(box.x, canvas.x);
     const down =
       Math.min(box.y + box.height, canvas.y + canvas.height) -
       Math.max(box.y, canvas.y);
-    focusInView =
+    const inView =
       Math.max(0, across) * Math.max(0, down) >= 0.5 * box.width * box.height;
+    focusInView = (focusInView ?? false) || inView;
   }
   return { width, frames: count, blank, focusInView };
 }
@@ -262,6 +264,86 @@ export async function diffRatio(
       }
       return differ / (width * height);
     }, urls);
+  } finally {
+    await page.close();
+  }
+}
+
+/** What a page's header does on a phone, and the pictures a designer looks at. */
+export interface Eye {
+  /** At 390: whether the header's shown controls sit on one line; null with no header. */
+  phoneHeaderOneRow: boolean | null;
+  /** Its controls per line, top to bottom ("5 + 1"); null with no header. */
+  phoneHeaderLines: string | null;
+  /** The header's height at 390, in CSS px; null with no header. */
+  phoneHeaderHeight: number | null;
+  /** Files written, from `name`: the first screen at 390 and 1440, the header at 1440. */
+  firstScreenPhone: string;
+  firstScreenDesktop: string;
+  headerDesktop: string | null;
+}
+
+/**
+ * Load a page at 390 and 1440 (light): measure its header at 390 (the first
+ * `header`, else the first `nav`: its links, buttons and summary elements
+ * that are shown, not positioned away like a skip link, grouped into lines
+ * as the review's nav-no-collapse rule does), and screenshot the first
+ * screen at both widths and the header at 1440, for palette coherence,
+ * which no rule checks. `file(label)` names each picture.
+ */
+export async function designerEye(
+  browser: Browser,
+  url: string,
+  file: (label: string) => string,
+): Promise<Eye> {
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 812 },
+    deviceScaleFactor: 1,
+    colorScheme: "light",
+    reducedMotion: "reduce",
+  });
+  try {
+    await page.goto(url, { waitUntil: "load" });
+    const header = await page.evaluate(() => {
+      const element =
+        document.querySelector("header") ?? document.querySelector("nav");
+      if (!element) return null;
+      const shown = (control: Element) => {
+        const r = control.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return false;
+        if (!control.checkVisibility({ visibilityProperty: true }))
+          return false;
+        const position = getComputedStyle(control).position;
+        const away =
+          (position === "absolute" || position === "fixed") &&
+          (r.bottom + scrollY <= 0 || r.right <= 0 || r.left >= innerWidth);
+        return !away;
+      };
+      const rects = [...element.querySelectorAll("a[href], button, summary")]
+        .filter(shown)
+        .map((control) => {
+          const r = control.getBoundingClientRect();
+          return { x: r.x, y: r.y + scrollY, width: r.width, height: r.height };
+        });
+      return { rects, height: element.getBoundingClientRect().height };
+    });
+    await page.screenshot({ path: file("first-screen-390") });
+    let lines: number[] | null = null;
+    if (header) lines = linesOf(header.rects);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.screenshot({ path: file("first-screen-1440") });
+    const desktopHeader = page.locator("header, nav").first();
+    const headerDesktop =
+      (await desktopHeader.count()) > 0 ? file("header-1440") : null;
+    if (headerDesktop) await desktopHeader.screenshot({ path: headerDesktop });
+    return {
+      phoneHeaderOneRow: lines ? lines.length <= 1 : null,
+      phoneHeaderLines: lines ? lines.join(" + ") : null,
+      phoneHeaderHeight: header ? Math.round(header.height) : null,
+      firstScreenPhone: file("first-screen-390"),
+      firstScreenDesktop: file("first-screen-1440"),
+      headerDesktop,
+    };
   } finally {
     await page.close();
   }

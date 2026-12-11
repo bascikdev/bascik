@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import {
   clippedText,
   contrast,
@@ -17,6 +17,8 @@ import {
   targetSize,
   uncheckedContrast,
   wrappedRows,
+  defaultControls,
+  navNoCollapse,
   type Defect,
   type Rect,
   type Snapshot,
@@ -46,6 +48,8 @@ const snapshot = (overrides: Partial<Snapshot> = {}): Snapshot => ({
   colorsLeftOut: 0,
   images: [],
   unnamed: [],
+  headers: [],
+  plainButtons: [],
   ...overrides,
 });
 
@@ -398,6 +402,8 @@ test("the rule order is the severity order", () => {
     "text-overflow",
     "overlap",
     "wrapped-row",
+    "nav-no-collapse",
+    "default-control",
     "contrast",
     "input-name",
     "image-alt",
@@ -455,4 +461,66 @@ test("a finding's descriptor is its element's tag and own words, not its childre
   );
   expect(finding!.element).toBe("<div> “Example Site Home About”");
   expect(finding!.descriptor).toBe("<div>");
+});
+
+describe("nav-no-collapse: a phone header showing every link on more than one row", () => {
+  // The starter's old header at 390: the brand, 4 links on one line, the
+  // theme button alone on the next.
+  const starter = {
+    ...spot({ tag: "header" }),
+    links: 5,
+    shownLinks: 5,
+    controls: [
+      rect(16, 12, 90, 24),
+      rect(120, 12, 40, 24),
+      rect(170, 12, 40, 24),
+      rect(220, 12, 30, 24),
+      rect(260, 12, 50, 24),
+      rect(16, 44, 90, 32),
+    ],
+  };
+  test("found under 480 wide", () => {
+    const [defect] = navNoCollapse(
+      snapshot({ width: 390, headers: [starter] }),
+    );
+    expect(defect?.rule).toBe("nav-no-collapse");
+    expect(defect?.fact).toBe(
+      "5 links all shown; its 6 controls sit on 2 lines (5 + 1)",
+    );
+  });
+  test("not from 480 wide up", () => {
+    expect(navNoCollapse(snapshot({ width: 480, headers: [starter] }))).toEqual(
+      [],
+    );
+  });
+  test("a header with a menu button: its links are hidden, so none", () => {
+    const menu = {
+      ...starter,
+      shownLinks: 1,
+      controls: [rect(16, 12, 90, 24), rect(300, 12, 44, 44)],
+    };
+    expect(navNoCollapse(snapshot({ width: 390, headers: [menu] }))).toEqual(
+      [],
+    );
+  });
+  test("every link on one row, or 3 links or fewer: none", () => {
+    const oneRow = { ...starter, controls: starter.controls.slice(0, 5) };
+    const few = { ...starter, links: 3, shownLinks: 3 };
+    expect(
+      navNoCollapse(snapshot({ width: 390, headers: [oneRow, few] })),
+    ).toEqual([]);
+  });
+});
+
+test("default-control: each plain button is a finding", () => {
+  const button = spot({ tag: "button", text: "Dark theme" });
+  expect(defaultControls(snapshot({ plainButtons: [button] }))).toEqual([
+    {
+      rule: "default-control",
+      width: 360,
+      spot: button,
+      fact: "background, border and font are the browser's defaults",
+      key: expect.any(String),
+    },
+  ]);
 });

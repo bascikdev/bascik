@@ -1,5 +1,14 @@
 import { expect, test } from "vitest";
-import { fitView, MAX_SCALE, MIN_SCALE, parseView, zoomAt } from "./view.ts";
+import {
+  fitView,
+  fitWidth,
+  MAX_SCALE,
+  MIN_READABLE,
+  MIN_SCALE,
+  parseView,
+  WIDTH_MARGIN,
+  zoomAt,
+} from "./view.ts";
 
 test("zooming keeps the world point under the pointer where it is", () => {
   const view = { x: 40, y: -20, scale: 0.5 };
@@ -47,6 +56,37 @@ test("fit with nothing to show, or no room, is the plain view", () => {
     fitView([{ x: 0, y: 0, width: 10, height: 10 }], { width: 0, height: 0 })
       .scale,
   ).toBe(1);
+});
+
+test("fitting one frame's width: whole and centered when it fits at 50% or more", () => {
+  const box = { x: 1360, y: 40, width: 1280, height: 800 };
+  const view = fitWidth(box, { width: 720 });
+  expect(view.scale).toBeCloseTo((720 - 32) / 1280);
+  // Centered across, its top at the margin.
+  const left = box.x * view.scale + view.x;
+  expect(left).toBeCloseTo(720 - (left + 1280 * view.scale));
+  expect(box.y * view.scale + view.y).toBe(WIDTH_MARGIN);
+});
+
+test("fitting one frame's width never goes under 50%: the left edge shows, the rest pans", () => {
+  const box = { x: 0, y: 0, width: 1280, height: 800 };
+  for (const width of [360, 520, 640]) {
+    const view = fitWidth(box, { width });
+    expect(view.scale).toBe(MIN_READABLE);
+    expect(view.x).toBe(WIDTH_MARGIN);
+  }
+  // 672 is the narrowest window that shows a 1280 frame whole at 50%.
+  expect(fitWidth(box, { width: 672 }).scale).toBe(MIN_READABLE);
+  expect(fitWidth(box, { width: 672 }).x).toBe(WIDTH_MARGIN);
+});
+
+test("fitting one frame's width never enlarges: a phone frame shows at 100%", () => {
+  const view = fitWidth(
+    { x: 0, y: 0, width: 375, height: 812 },
+    { width: 720 },
+  );
+  expect(view.scale).toBe(1);
+  expect(view.x).toBeCloseTo((720 - 375) / 2);
 });
 
 test.each([

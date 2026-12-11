@@ -34,6 +34,7 @@ import { parseArgs } from "node:util";
 import {
   configuredComponentRoots,
   openProject,
+  routeOf,
   type Project,
 } from "../src/project.ts";
 import { reviewPage } from "../src/review/review.ts";
@@ -56,6 +57,7 @@ import {
   sharedInOrder,
   summaryRow,
   summaryTable,
+  type EyeRecord,
   type FindingBrief,
   type TrialResult,
   type TurnRecord,
@@ -63,6 +65,7 @@ import {
 import { TRIALS, type Trial } from "./trials.ts";
 import {
   capturePage,
+  designerEye,
   diffRatio,
   openWatcher,
   outline,
@@ -642,6 +645,51 @@ async function runTrial(
       before = after;
     }
     rmSync(cwd, { recursive: true, force: true });
+
+    // The designer's eye on each page reviewed after the last turn.
+    result.eye = [];
+    for (const review of result.turns.at(-1)?.reviews ?? []) {
+      const name = review.page.replaceAll("/", "_").replace(/\.html$/, "");
+      const shot = (width: number) =>
+        result.turns
+          .at(-1)!
+          .shots.find((each) => each.endsWith(`${name}-${width}.png`)) ?? null;
+      const record: EyeRecord = {
+        page: review.page,
+        focus: review.page === trial.focus,
+        error: null,
+        phoneHeaderOneRow: null,
+        phoneHeaderLines: null,
+        phoneHeaderHeight: null,
+        phone: shot(390),
+        tablet: shot(768),
+        desktop: shot(1440),
+        firstScreenPhone: null,
+        firstScreenDesktop: null,
+        headerDesktop: null,
+      };
+      try {
+        mkdirSync(join(dir, "eye"), { recursive: true });
+        const eye = await designerEye(
+          browser,
+          studio.projectUrl + routeOf(review.page),
+          (label) => join(dir, "eye", `${name}-${label}.png`),
+        );
+        Object.assign(record, {
+          phoneHeaderOneRow: eye.phoneHeaderOneRow,
+          phoneHeaderLines: eye.phoneHeaderLines,
+          phoneHeaderHeight: eye.phoneHeaderHeight,
+          firstScreenPhone: relative(dir, eye.firstScreenPhone),
+          firstScreenDesktop: relative(dir, eye.firstScreenDesktop),
+          headerDesktop: eye.headerDesktop
+            ? relative(dir, eye.headerDesktop)
+            : null,
+        });
+      } catch (error) {
+        record.error = (error as Error).message;
+      }
+      result.eye.push(record);
+    }
 
     if (referenceShots.size > 0) {
       for (const [width, file] of referenceShots) {

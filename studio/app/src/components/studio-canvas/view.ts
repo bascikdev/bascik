@@ -64,6 +64,34 @@ export function fitView(
   };
 }
 
+/**
+ * The smallest zoom a frame is fitted at: at 50% a page's 16px body text is
+ * drawn 8 CSS px (16 device px on a 2x display), the smallest size its words
+ * still read at; headings, buttons and layout read plainly. A 1280 frame
+ * needs 640 + 2 × 16 = 672 px of canvas to be seen whole at it.
+ */
+export const MIN_READABLE = 0.5;
+/** The margin around a frame fitted by its width. */
+export const WIDTH_MARGIN = 16;
+
+/**
+ * The view that shows one box's whole width (its top at the top of the
+ * window, with a margin), never above 1:1 and never under MIN_READABLE.
+ * When the box is wider than the window at MIN_READABLE, its left edge is
+ * at the margin and the rest is reached by panning.
+ */
+export function fitWidth(
+  box: Box,
+  window: { width: number },
+  margin = WIDTH_MARGIN,
+): View {
+  const room = window.width - 2 * margin;
+  const scale = clamp(room / box.width, MIN_READABLE, 1);
+  const drawn = box.width * scale;
+  const left = drawn <= room ? (window.width - drawn) / 2 : margin;
+  return { scale, x: left - box.x * scale, y: margin - box.y * scale };
+}
+
 /** A view read back from storage, or null when it is not one. */
 export function parseView(text: string | null): View | null {
   if (text === null) return null;
