@@ -1,6 +1,8 @@
 <!-- @bascik
 The canvas: every frame is one page of the project, shown live from the project's own dev server. Drag a frame's title to move it and its corner to resize it; drag the background or scroll to pan, and pinch or Ctrl+scroll to zoom. It reads `/api/canvas` every second and a half, so what an agent changes appears without a reload. With Select on, a click in a frame selects the element under it (a double click selects inside a component), and a selected element can be dragged among its siblings; the page's own script `/in-frame.js` reports those. Its toolbar is always one row: zoom and Select stay, and the frame actions that do not fit move, from the right, into a More menu (a native popover), measured with a ResizeObserver at every width.
 
+When an agent changes a page or a component through a tool, `/api/canvas` names the pages it changed: their frames' titles say "changed" for 4 seconds, and when none of them is in view the canvas fits the view to them, unless the person is dragging or has something selected in another frame.
+
 Its Review action checks the selected frame's page at every width (`POST /api/review`) and sends the result as `studio:review`.
 
 Events, on `document`: it sends `studio:pick` with the selected element (`{ frame, at, version?, path }`) or null, and `studio:review` (`{ page, state: "running" }`, then `{ page, frame, state: "done", review }` or `{ page, state: "failed", error }`), and listens for `studio:described` (`{ frame, at, version }`, the inspector's file version), `studio:changed` (`{ from, at, version }`, after the inspector changed the element `from`), `studio:repick` (`{ at }`, to select another element of the path) and `studio:select` (`{ frame, at }`, to select an element by its source position, as a review finding does).
@@ -61,6 +63,17 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
     background: #fff;
   }
   .frame.selected .view {
+    outline: 2px solid var(--accent-line);
+  }
+  /* A frame an agent just changed, for a few seconds: its title says
+     "changed" and both are outlined. Static, so nothing moves for a person
+     who asked for reduced motion. */
+  .frame[data-changed] .title {
+    outline: 2px solid var(--accent-line);
+    outline-offset: 1px;
+    color: var(--text);
+  }
+  .frame[data-changed] .view {
     outline: 2px solid var(--accent-line);
   }
   /* While something is dragged, a frame's page must not take the pointer. */

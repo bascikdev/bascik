@@ -594,6 +594,24 @@ interface Finding {
   own: boolean;
   usedAt: string | null;
   element: string | null;
+  scope: "this page" | "shared" | "outside the project";
+  usedByPages: number | null;
+  status: "new" | "already there" | null;
+}
+
+/** "Shared component, used by 3 pages · new": whose job, and since when. */
+function findingLabels(finding: Finding): string {
+  const pages =
+    finding.usedByPages === null
+      ? ""
+      : `, used by ${finding.usedByPages} page${finding.usedByPages === 1 ? "" : "s"}`;
+  const scope =
+    finding.scope === "this page"
+      ? "On this page"
+      : finding.scope === "shared"
+        ? `Shared${pages}`
+        : `Outside the project${pages}`;
+  return finding.status === null ? scope : `${scope} · ${finding.status}`;
 }
 
 /** A review as `/api/review` answers it (src/review/review.ts). */
@@ -669,6 +687,9 @@ function drawFinding(finding: Finding, frame: string): HTMLLIElement {
   // name written as a literal there, not one passed in a variable.
   const rule = span(finding.message);
   rule.className = "finding-rule";
+  const labels = span(findingLabels(finding));
+  labels.className = "finding-labels";
+  labels.dataset.testid = "studio-review-finding-labels";
   const widths = span(where);
   widths.className = "finding-where";
   const fact = span(
@@ -677,7 +698,7 @@ function drawFinding(finding: Finding, frame: string): HTMLLIElement {
       : finding.fact,
   );
   fact.className = "finding-fact";
-  const parts = [rule, widths, fact];
+  const parts = [rule, labels, widths, fact];
   const at = finding.at;
   if (at) {
     const button = document.createElement("button");

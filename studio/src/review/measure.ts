@@ -103,6 +103,17 @@ export function collect(width: number): Snapshot {
     const text = (raw ?? "").replace(/\s+/g, " ").trim();
     return text.length > 40 ? `${text.slice(0, 39)}…` : text;
   };
+  // Its own words: the text nodes directly in it, not its children's. A
+  // container's descriptor then does not change when text inside it does.
+  const ownTextOf = (element: Element) => {
+    const text = [...element.childNodes]
+      .filter((node) => node.nodeType === Node.TEXT_NODE)
+      .map((node) => node.textContent ?? "")
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return text.length > 40 ? `${text.slice(0, 39)}…` : text;
+  };
   const spot = (element: Element) => {
     const marked = element.closest(`[${MARK}]`);
     const at = marked?.getAttribute(MARK) ?? null;
@@ -119,6 +130,7 @@ export function collect(width: number): Snapshot {
       usedAt,
       tag: element.localName,
       text: textOf(element),
+      ownText: ownTextOf(element),
       path: pathOf(element),
     };
   };

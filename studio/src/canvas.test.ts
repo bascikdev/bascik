@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import {
+  MAX_FRAMES,
   addFrame,
   loadCanvas,
   placeBeside,
@@ -160,4 +161,20 @@ test("a fourth page starts a second row, so frames stay readable", () => {
     [0, 960],
     [1360, 960],
   ]);
+});
+
+test("the canvas holds at most MAX_FRAMES frames, and says so", async () => {
+  const project = testProject({ "src/pages/index.html": "" });
+  const frames = Array.from({ length: MAX_FRAMES }, (_, i) => ({
+    id: `f${i + 1}`,
+    page: "index.html",
+    x: 0,
+    y: i * 900,
+    width: 375,
+    height: 800,
+  }));
+  writeFileSync(join(project.root, "studio.json"), JSON.stringify({ frames }));
+  await expect(addFrame(project, "index.html")).rejects.toThrow(
+    `The canvas holds at most ${MAX_FRAMES} frames, and it has ${MAX_FRAMES}. Remove a frame first.`,
+  );
 });

@@ -110,6 +110,8 @@ export interface Spot {
   tag: string;
   /** Its first 40 characters of text. */
   text: string;
+  /** Its own words (direct text nodes), first 40 characters: for matching across reviews. */
+  ownText?: string;
   /** Its place in the DOM, child indexes from html: for ancestry. */
   path: string;
 }
@@ -524,6 +526,11 @@ export interface Finding {
   /** Where the component it is in is used, when it is in one. */
   usedAt: string | null;
   element: string | null;
+  /**
+   * The element as findings are matched across reviews (baseline.ts): its
+   * tag and its own words, not its children's.
+   */
+  descriptor: string | null;
 }
 
 /** "src/pages/index.html:12:5" as file and line. */
@@ -568,6 +575,9 @@ export function group(
       own: first.spot?.own ?? false,
       usedAt: first.spot?.usedAt ?? null,
       element: first.spot ? nameOf(first.spot) : null,
+      descriptor: first.spot
+        ? nameOf({ ...first.spot, text: first.spot.ownText ?? first.spot.text })
+        : null,
     });
   }
   const rank = (rule: RuleId) => RULE_ORDER.indexOf(rule);

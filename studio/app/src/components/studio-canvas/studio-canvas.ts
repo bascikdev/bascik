@@ -1,3 +1,4 @@
+import { frameUrl } from "./frame-url.ts";
 import { fitView, parseView, zoomAt, type View } from "./view.ts";
 
 interface Frame {
@@ -98,7 +99,14 @@ menu.addEventListener("click", (event) => {
 /** Each frame on the canvas with its element, by id. */
 const shown = new Map<
   string,
-  { frame: Frame; element: HTMLElement; ready: boolean; pathname?: string }
+  {
+    frame: Frame;
+    element: HTMLElement;
+    ready: boolean;
+    pathname?: string;
+    /** The origin this frame's page is served from, and speaks from. */
+    origin: string;
+  }
 >();
 let view: View = parseView(sessionStorage.getItem(VIEW_KEY)) ?? {
   x: 48,
@@ -113,8 +121,8 @@ let held: string | null = null;
 let picked: Pick | null = null;
 /** True while a click in a frame selects; false while the page is used. */
 let design = true;
-/** Where the project's pages are served: the only origin frames speak from. */
-let projectOrigin = "";
+/** Where the project's pages are served. */
+let projectUrl = "";
 
 const part = <T extends HTMLElement>(element: HTMLElement, name: string): T =>
   byId<T>(element.querySelector<HTMLElement>(`[data-part="${name}"]`));
@@ -148,11 +156,89 @@ function drawFrame(frame: Frame, element: HTMLElement): void {
  */
 function fitTitle(frame: Frame, element: HTMLElement): void {
   const title = part(element, "title");
-  const full = `${frame.page} · ${frame.width} × ${frame.height}`;
+  const changed = element.dataset.changed !== undefined ? "changed · " : "";
+  const full = `${changed}${frame.page} · ${frame.width} × ${frame.height}`;
   title.title = full;
   title.setAttribute("aria-label", full);
   title.textContent = full;
-  if (title.scrollWidth > title.clientWidth) title.textContent = frame.page;
+  if (title.scrollWidth > title.clientWidth) {
+    title.textContent = `${changed}${frame.page}`;
+  }
+}
+
+/* ---- What an agent changed: brought into view and marked ---- */
+
+/** How long a changed frame's title says so. */
+const CHANGED_MS = 4000;
+/** The last change seen; undefined until the first read of the canvas. */
+let lastChangeId: string | null | undefined;
+
+/** Mark a frame's title "changed" for CHANGED_MS; a newer change restarts it. */
+function markChanged(id: string): void {
+  const entry = shown.get(id);
+  if (!entry) return;
+  entry.element.dataset.changed = String(Date.now());
+  const mark = entry.element.dataset.changed;
+  fitTitle(entry.frame, entry.element);
+  setTimeout(() => {
+    const now = shown.get(id);
+    if (!now || now.element.dataset.changed !== mark) return;
+    delete now.element.dataset.changed;
+    fitTitle(now.frame, now.element);
+  }, CHANGED_MS);
+}
+
+/** The part of the canvas under the toolbar, on screen. */
+const room = () => {
+  const { width, height } = canvas.getBoundingClientRect();
+  const top = bar.offsetTop + bar.offsetHeight;
+  return { top, width, height: height - top };
+};
+
+/**
+ * True when at least half of a frame is on screen (or, for a frame larger
+ * than the canvas, when it covers at least half of the canvas).
+ */
+function inView(frame: Frame): boolean {
+  const area = room();
+  const left = view.x + frame.x * view.scale;
+  const top = view.y + frame.y * view.scale;
+  const width = frame.width * view.scale;
+  const height = frame.height * view.scale;
+  const across = Math.min(left + width, area.width) - Math.max(left, 0);
+  const down =
+    Math.min(top + height, area.top + area.height) - Math.max(top, area.top);
+  const seen = Math.max(0, across) * Math.max(0, down);
+  return seen >= 0.5 * Math.min(width * height, area.width * area.height);
+}
+
+/**
+ * Show the person what an agent changed. The rule: every frame of a
+ * changed page is marked; the view moves, to fit the changed frames, only
+ * when none of them is in view, and never while the person drags (a frame,
+ * a resize or the background) or has a frame or element selected in a
+ * frame that did not change. A change from before the canvas was opened is
+ * not shown.
+ */
+function showChange(change: { id: string; pages: string[] } | null): void {
+  if (lastChangeId === undefined) {
+    lastChangeId = change?.id ?? null;
+    return;
+  }
+  if (change === null || change.id === lastChangeId) return;
+  lastChangeId = change.id;
+  const changed = [...shown.values()].filter((entry) =>
+    change.pages.includes(entry.frame.page),
+  );
+  for (const entry of changed) markChanged(entry.frame.id);
+  if (changed.length === 0) return;
+  const busy =
+    held !== null ||
+    canvas.classList.contains("dragging") ||
+    (selected !== null &&
+      !changed.some((entry) => entry.frame.id === selected));
+  if (busy || changed.some((entry) => inView(entry.frame))) return;
+  fitTo(changed.map((entry) => entry.frame));
 }
 
 /** True while a review runs: one at a time. */
@@ -201,14 +287,14 @@ async function send(
   return problem === "";
 }
 
-function add(frame: Frame, projectUrl: string): HTMLElement {
+function add(frame: Frame, src: URL): HTMLElement {
   const element = byId<HTMLElement>(
     (template.content.cloneNode(true) as DocumentFragment)
       .firstElementChild as HTMLElement | null,
   );
   const page = part<HTMLIFrameElement>(element, "view");
   page.title = frame.page;
-  page.src = projectUrl + frame.route;
+  page.src = src.href;
   const title = part<HTMLButtonElement>(element, "title");
   title.addEventListener("pointerdown", (event) =>
     drag(event, frame.id, "move"),
@@ -244,7 +330,12 @@ function loadAgainUntilReady(id: string, delay: number): void {
 
 /** Read the canvas and make the page match it. O(frames). */
 async function refresh(): Promise<void> {
-  let data: { projectUrl: string; frames: Frame[]; error?: string };
+  let data: {
+    projectUrl: string;
+    frames: Frame[];
+    changed?: { id: string; pages: string[] } | null;
+    error?: string;
+  };
   try {
     const response = await fetch("/api/canvas");
     data = await response.json();
@@ -260,18 +351,20 @@ async function refresh(): Promise<void> {
     return;
   }
   say("read", "");
-  projectOrigin = new URL(data.projectUrl).origin;
+  projectUrl = data.projectUrl;
   const seen = new Set<string>();
   for (const frame of data.frames) {
     seen.add(frame.id);
     if (frame.id === held) continue;
     const entry = shown.get(frame.id);
-    const element = entry?.element ?? add(frame, data.projectUrl);
+    const src = frameUrl(frame, data.projectUrl);
+    const element = entry?.element ?? add(frame, src);
     shown.set(frame.id, {
       frame,
       element,
       ready: entry?.ready ?? false,
       pathname: entry?.pathname,
+      origin: entry?.origin ?? src.origin,
     });
     if (!entry) loadAgainUntilReady(frame.id, 2000);
     drawFrame(frame, element);
@@ -287,6 +380,7 @@ async function refresh(): Promise<void> {
     fitOnLoad = false;
     fitAll();
   }
+  showChange(data.changed ?? null);
 }
 
 /**
@@ -296,17 +390,18 @@ async function refresh(): Promise<void> {
  * room the frames are fitted to.
  */
 function fitAll(): void {
-  const { width, height } = canvas.getBoundingClientRect();
-  const top = bar.offsetTop + bar.offsetHeight;
+  fitTo([...shown.values()].map(({ frame }) => frame));
+}
+
+/** Fit the view to some frames, as fitAll does to every frame. */
+function fitTo(frames: Frame[]): void {
+  const { top, width, height } = room();
   const first = shown.values().next().value?.element;
   const band = first
     ? part(first, "view").getBoundingClientRect().top -
       part(first, "title").getBoundingClientRect().top
     : 0;
-  const fitted = fitView(
-    [...shown.values()].map(({ frame }) => frame),
-    { width, height: height - top - band },
-  );
+  const fitted = fitView(frames, { width, height: height - band });
   // A frame's place is its title's top, so the frames' boxes start there
   // and the band adds to their height: room for it was kept out above.
   view = { ...fitted, y: fitted.y + top };
@@ -552,13 +647,13 @@ function tell(
   message: { type: string; at?: string | null; on?: boolean },
   only?: Window,
 ): void {
-  if (projectOrigin === "") return;
+  if (projectUrl === "") return;
   for (const entry of shown.values()) {
     const { element } = entry;
     if (message.type === "select" && !onPage(entry)) continue;
     const page = part<HTMLIFrameElement>(element, "view").contentWindow;
     if (page && (only === undefined || only === page)) {
-      page.postMessage({ studio: true, ...message }, projectOrigin);
+      page.postMessage({ studio: true, ...message }, entry.origin);
     }
   }
 }
@@ -623,11 +718,13 @@ const navigatedNote =
   "This frame is showing another page. Reload the canvas to select its original page.";
 
 window.addEventListener("message", (event) => {
-  // Only a page of the project, in one of the canvas's own frames, is heard.
-  if (event.origin !== projectOrigin || event.data?.studio !== true) return;
+  // Only a page of the project, in one of the canvas's own frames, speaking
+  // from that frame's own origin, is heard.
+  if (event.data?.studio !== true) return;
   const frame = frameOfWindow(event.source);
   if (frame === null) return;
   const entry = shown.get(frame)!;
+  if (event.origin !== entry.origin) return;
   const message = event.data as Record<string, unknown>;
   if (message.type === "ready") {
     entry.ready = true;

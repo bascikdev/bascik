@@ -51,7 +51,7 @@ Copilot CLI passes an MCP server's `instructions` to the model only for allow-li
 
 With no model in the loop, after every turn:
 
-- **Review findings**: the studio's own `reviewPage()` on the focus page, every page the trial changed, and every page that uses a changed component (at most 4), with its screenshots at 390, 768 and 1440. "New" findings are those whose rule and source position were not in the baseline.
+- **Review findings**: the studio's own `reviewPage()` on the focus page, every page the trial changed, and every page that uses a changed component (at most 4), with its screenshots at 390, 768 and 1440. "New" findings are those the studio's own matcher (`src/review/baseline.ts`) finds no baseline finding for, page by page: rule and element identity (the element's file and description, whether the mark is its own, the file of the page that uses its component), not line numbers, so an edit that moves an old finding down its file does not make it new. Runs before `fix1` matched by rule and line, so their "new" counts include old findings whose line moved (rebuild2 copilot: 3 "new" were the baseline header finding at line 80 instead of 74).
 - **Idiom** (`idiom.ts`, each rule stated there and unit tested). The rules about values and repeats read only files the agent created or changed, so the starter's own components never count against it:
   - `style=` attributes in pages and components (start tags with an attribute named `style`). Must be 0.
   - Repeated markup: the same shape (tag, classes, children's shapes; text ignored) with at least 3 elements inside, 3 or more times in one page or component, outermost only; component tags never count.
@@ -60,9 +60,9 @@ With no model in the loop, after every turn:
   - Global stylesheets edited: CSS under `src/pages` changed, which is styling written site-wide instead of in a component.
   - A class on a component tag in a page (an inherited class stays global and never matches the component's scoped rule).
   - Components and variants (`[data-variant="…"]` in a component) in all and created since the start; created components named like an existing one plus a suffix (a copy where a variant was meant); tokens the site declares that pages and components use as `var(--name)`.
-- **Tool calls** (from `logged-mcp.ts`): which tools, in order, failures and their messages, how many, how many changed something, whether `review_page` was called after the turn's last change, the finding counts its reviews returned, and whether the last review came back cleaner than the first.
+- **Tool calls** (from `logged-mcp.ts`, which also records each reply's size as a client receives it, text plus image base64, as `replyChars` from `fix1` on): which tools, in order, failures and their messages, how many, how many changed something, whether `review_page` was called after the turn's last change, the finding counts its reviews returned, and whether the last review came back cleaner than the first.
 - **Time** of each turn (wall clock of the CLI run), and **tokens** when the CLI reports them (Claude Code's result `usage` and cost, input including cache reads and writes; Copilot's `--usage-output-file`, summed).
-- **The studio window** at 1440 and 720 wide, as the person sees it.
+- **The studio window** at 1440 and 720 wide, as the person sees it, with two numbers from `fix1` on: blank frames (a frame whose page has no element in its body) out of all frames in each window, and whether the focus page's frame is at least half inside the canvas in the 720 window.
 
 At the end: `bascik --build` of the project succeeds or not (with its output when it fails), and for a rebuild the share of pixels that differ from the reference at 390, 768 and 1440 (a pixel differs when red, green and blue differ by more than 48 in sum; the canvas is the larger of the two images, white where one does not reach) and the page's outline (landmarks, headings and controls in order) against the reference's, as the longest run in common. Neither is a gate.
 

@@ -93,7 +93,14 @@ function studioConfig(project: Project, studioUrl: string): string {
         : "const original = {};",
       "const config = original.default ?? {};",
       "const devConfig = original.dev ?? {};",
+      // Frames load from f<N>.localhost (one origin each, see the canvas's
+      // frame-url.ts). A project that lists its allowed hosts gets "local"
+      // added in dev, so those names are accepted; unset, the dev server's
+      // default already accepts them.
+      "const hosts = devConfig.http?.allowedHosts ?? config.http?.allowedHosts;",
+      "const http = Array.isArray(hosts) ? { http: { ...config.http, ...devConfig.http, allowedHosts: [...hosts, 'local'] } } : {};",
       "const studio = {",
+      "  ...http,",
       "  sourcePositions: true,",
       `  devScripts: [...(devConfig.devScripts ?? config.devScripts ?? []), ${JSON.stringify(`${studioUrl}/in-frame.js`)}],`,
       "  security: {",

@@ -156,15 +156,18 @@ test("initialize carries the studio's working rules for every connected agent", 
   expect(instructions).toBe(STUDIO_INSTRUCTIONS);
   // Not part of who the server is.
   expect(serverInfo).toEqual({ name: "bascik-studio", version: "0.0.0" });
-  // Short enough to be read: under about 200 words.
-  expect(instructions.split(/\s+/).length).toBeLessThan(210);
+  // Short enough to be read: under about 230 words.
+  expect(instructions.split(/\s+/).length).toBeLessThan(235);
   for (const rule of [
     "list_components",
     "list_tokens",
     "style attribute",
     "360px",
     "review_page",
-    "fix every finding",
+    "Fix every finding that is new or scoped to this page",
+    "ask before changing that component",
+    "never hide it with a one-page variant",
+    "var(--name)",
     "screenshots",
     "design guidance or design skills",
     "npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y",

@@ -10,14 +10,16 @@
  * repeats them.
  */
 import { parseSource, walk, type SourceElement } from "../src/source.ts";
+import {
+  RAW_COLOR,
+  RAW_LENGTH,
+  tokenValues,
+  type TokenValue,
+} from "../src/style-warnings.ts";
 
 export type Files = Readonly<Record<string, string>>;
 
-/** A design token as `list_tokens` gives it. */
-export interface TokenValue {
-  name: string;
-  value: string;
-}
+export type { TokenValue };
 
 export interface Idiom {
   /** `style=` attributes in pages and components. Must be 0. */
@@ -134,16 +136,6 @@ export function rawColors(html: string): string[] {
   return declaredValues(styleText(html)).flatMap((value) =>
     [...value.matchAll(RAW_COLOR)].map((match) => match[0]),
   );
-}
-
-const RAW_COLOR = /#[0-9a-f]{3,8}\b|(?:rgba?|hsla?|oklch|oklab)\([^)]*\)/gi;
-const RAW_LENGTH = /(?<![\w.-])-?\d*\.?\d+(?:px|rem|em)\b/g;
-
-/** A token's plain values: its value, and both arms of light-dark(). */
-function tokenValues(token: TokenValue): string[] {
-  const value = token.value.trim().toLowerCase();
-  const arms = /^light-dark\((.*),(.*)\)$/.exec(value);
-  return arms ? [value, arms[1]!.trim(), arms[2]!.trim()] : [value];
 }
 
 /**

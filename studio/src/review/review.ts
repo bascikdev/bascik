@@ -7,8 +7,11 @@
  * Clean means clean for the rules in `checked`, at the widths in `widths`;
  * everything in `notChecked` was not looked at.
  */
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { compareFindings, type Comparable, type Status } from "./baseline.ts";
+import { pagesUsing, scopeOf, type Scope } from "./scope.ts";
 import { join } from "node:path";
+import type { Page } from "playwright-core";
 import { launchChromium } from "./browser.ts";
 import { collect, readMediaQueries, settle } from "./measure.ts";
 import {
@@ -55,13 +58,58 @@ export interface Screenshot {
   path: string;
   /** Set when the page was taller than SHOT_MAX_HEIGHT. */
   cut: string | null;
+  /**
+   * The small JPEG copy an agent gets inline (see SMALL_SHOT), or null when
+   * none fit under its byte cap.
+   */
+  small: {
+    path: string;
+    width: number;
+    height: number;
+    bytes: number;
+    quality: number;
+  } | null;
+}
+
+/**
+ * The small copy of each screenshot that review_page returns inline, so a
+ * reply with three of them stays under the reply budget (tools.ts,
+ * REPLY_BUDGET). The top SMALL_SHOT.maxHeight CSS px of the page, scaled to
+ * the first width, as JPEG at the first quality; while it is over maxBytes,
+ * the quality steps down, then the width. 12,000 bytes is 16,000 characters
+ * of base64, so three fit in 48,000 with room for the findings' text.
+ * Measured on the e2e fixture and the starter site (README, "Review").
+ */
+export const SMALL_SHOT = {
+  maxHeight: 2000,
+  widths: [400, 300, 200],
+  qualities: [60, 40, 25],
+  maxBytes: 12_000,
+} as const;
+
+/** A finding with where it comes from and whether it is new. */
+export interface ReviewFinding extends Finding {
+  /** See scope.ts: "this page", "shared" or "outside the project". */
+  scope: Scope;
+  /** How many of the project's pages use the element's component. */
+  usedByPages: number | null;
+  /** Against the page's previous review; null when there was none. */
+  status: Status | null;
 }
 
 export interface Review {
   page: string;
   url: string;
   summary: string;
-  findings: Finding[];
+  findings: ReviewFinding[];
+  /** The previous review of the page the statuses compare with, or null. */
+  baseline: {
+    reviewedAt: string;
+    findings: number;
+    /** Its findings not found again: fixed, or their element changed. */
+    gone: number;
+  } | null;
+  reviewedAt: string;
   /** Findings past MAX_FINDINGS, counted by rule. */
   more: { count: number; byRule: Partial<Record<RuleId, number>> };
   widths: MatrixWidth[];
@@ -85,6 +133,7 @@ export function summarize(
 
 /** The review's answer from what was measured. Pure: tested without a browser. */
 export function report(input: {
+  reviewedAt?: string;
   page: string;
   url: string;
   widths: MatrixWidth[];
@@ -116,7 +165,14 @@ export function report(input: {
     page: input.page,
     url: input.url,
     summary: summarize(all.length, matrix.length, contrast.elements),
-    findings,
+    findings: findings.map((finding) => ({
+      ...finding,
+      scope: "this page",
+      usedByPages: null,
+      status: null,
+    })),
+    baseline: null,
+    reviewedAt: input.reviewedAt ?? new Date().toISOString(),
     more: { count: all.length - findings.length, byRule },
     widths: input.widths,
     checked: RULE_ORDER.map((rule) => ({
@@ -126,6 +182,121 @@ export function report(input: {
     notChecked,
     screenshots: input.screenshots,
   };
+}
+
+/** What a review keeps of itself, for the next review of the page to compare with. */
+export interface StoredReview {
+  reviewedAt: string;
+  findings: Comparable[];
+}
+
+const SCOPE_WORDS: Record<Scope, string> = {
+  "this page": "on this page",
+  shared: "in shared components",
+  "outside the project": "outside the project",
+};
+
+/**
+ * The review with each finding's scope and status, and the summary saying
+ * them. Pure: `scopes` are each finding's scope, in order; `previous` is
+ * the page's last review, or null.
+ */
+export function label(
+  review: Review,
+  scopes: { scope: Scope; usedByPages: number | null }[],
+  previous: StoredReview | null,
+): Review {
+  const compared = previous
+    ? compareFindings(previous.findings, review.findings)
+    : null;
+  const findings = review.findings.map((finding, i) => ({
+    ...finding,
+    ...scopes[i]!,
+    status: compared ? compared.statuses[i]! : null,
+  }));
+  const parts: string[] = [];
+  if (findings.length > 0) {
+    const byScope = (Object.keys(SCOPE_WORDS) as Scope[])
+      .map(
+        (scope) =>
+          [scope, findings.filter((f) => f.scope === scope).length] as const,
+      )
+      .filter(([, count]) => count > 0)
+      .map(([scope, count]) => `${count} ${SCOPE_WORDS[scope]}`);
+    parts.push(byScope.join(", "));
+  }
+  if (compared) {
+    const fresh = compared.statuses.filter((each) => each === "new").length;
+    parts.push(
+      `against the review of ${previous!.reviewedAt}: ${fresh} new, ${findings.length - fresh} already there, ${compared.gone} gone`,
+    );
+  } else {
+    parts.push("no earlier review of this page to compare with");
+  }
+  const labels = parts.join("; ");
+  return {
+    ...review,
+    findings,
+    summary: `${review.summary} ${labels[0]!.toUpperCase()}${labels.slice(1)}.`,
+    baseline: previous
+      ? {
+          reviewedAt: previous.reviewedAt,
+          findings: previous.findings.length,
+          gone: compared!.gone,
+        }
+      : null,
+  };
+}
+
+/** The page's last review as saved, or null when there is none or it cannot be read. */
+async function lastReview(file: string): Promise<StoredReview | null> {
+  try {
+    const stored = JSON.parse(await readFile(file, "utf8")) as StoredReview;
+    return typeof stored.reviewedAt === "string" &&
+      Array.isArray(stored.findings)
+      ? stored
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A screenshot scaled down by Chromium itself: the PNG drawn in a tab at
+ * the smaller width, captured as JPEG. Null when no step of SMALL_SHOT
+ * fits under its byte cap. O(widths × qualities) captures, at most 9.
+ */
+async function smallShot(
+  tab: Page,
+  png: Buffer,
+  width: number,
+  height: number,
+): Promise<{
+  data: Buffer;
+  width: number;
+  height: number;
+  quality: number;
+} | null> {
+  const top = Math.min(height, SMALL_SHOT.maxHeight);
+  for (const to of SMALL_SHOT.widths) {
+    const scaledHeight = Math.max(1, Math.round((top * to) / width));
+    await tab.setViewportSize({ width: to, height: scaledHeight });
+    await tab.setContent(
+      `<style>html,body{margin:0}img{display:block;width:${to}px}</style><img src="data:image/png;base64,${png.toString("base64")}">`,
+    );
+    await tab.waitForFunction(() => document.images[0]?.complete === true);
+    for (const quality of SMALL_SHOT.qualities) {
+      const data = await tab.screenshot({
+        type: "jpeg",
+        quality,
+        clip: { x: 0, y: 0, width: to, height: scaledHeight },
+      });
+      if (data.length <= SMALL_SHOT.maxBytes) {
+        return { data, width: to, height: scaledHeight, quality };
+      }
+    }
+  }
+  return null;
 }
 
 /** Where a page's screenshots go, from the project's folder. */
@@ -153,6 +324,26 @@ export async function reviewPage(
       deviceScaleFactor: 1,
       colorScheme: "light",
       reducedMotion: "reduce",
+    });
+    // The dev server's live reload would reload the page when a file
+    // changes mid-review, and the measuring would fail with "Execution
+    // context was destroyed" (pricing-page copilot, fix1). The review
+    // measures the page as it was when loaded, so its live-reload
+    // connection is never opened: the page's own EventSources still work.
+    await context.addInitScript(() => {
+      const Real = window.EventSource;
+      const Quiet = function (url: string | URL, init?: EventSourceInit) {
+        if (String(url).includes("/bascik-live-reload")) {
+          return {
+            readyState: 0,
+            close() {},
+            addEventListener() {},
+          } as unknown as EventSource;
+        }
+        return new Real(url, init);
+      } as unknown as typeof EventSource;
+      Object.assign(Quiet, { CONNECTING: 0, OPEN: 1, CLOSED: 2 });
+      window.EventSource = Quiet;
     });
     const tab = await context.newPage();
     let status: number | undefined;
@@ -194,6 +385,8 @@ export async function reviewPage(
     }
 
     const folder = reviewFolder(page);
+    const stored = join(project.root, folder, "review.json");
+    const previous = await lastReview(stored);
     await rm(join(project.root, folder), { recursive: true, force: true });
     await mkdir(join(project.root, folder), { recursive: true });
     const shots = new Map<number, Screenshot["label"]>(
@@ -205,6 +398,7 @@ export async function reviewPage(
     const defects: Defect[] = [];
     const unchecked: Unchecked[] = [];
     const screenshots: Screenshot[] = [];
+    const pngs: { png: Buffer; height: number }[] = [];
     let leftOut = 0;
     for (const { width } of matrix.widths) {
       await tab.setViewportSize({ width, height: heightFor(width) });
@@ -220,7 +414,7 @@ export async function reviewPage(
         const height = await tab.evaluate(
           () => document.documentElement.scrollHeight,
         );
-        await tab.screenshot({
+        const png = await tab.screenshot({
           path: join(project.root, path),
           fullPage: true,
           ...(height > SHOT_MAX_HEIGHT
@@ -235,7 +429,26 @@ export async function reviewPage(
             height > SHOT_MAX_HEIGHT
               ? `cut at ${SHOT_MAX_HEIGHT}px of ${height}px`
               : null,
+          small: null,
         });
+        // Its small copy is made after the matrix, in another tab.
+        pngs.push({ png, height: Math.min(height, SHOT_MAX_HEIGHT) });
+      }
+    }
+    const scaler = await context.newPage();
+    for (const [i, shot] of screenshots.entries()) {
+      const { png, height } = pngs[i]!;
+      const small = await smallShot(scaler, png, shot.width, height);
+      if (small) {
+        const smallPath = join(folder, `${shot.width}.small.jpg`);
+        await writeFile(join(project.root, smallPath), small.data);
+        shot.small = {
+          path: smallPath,
+          width: small.width,
+          height: small.height,
+          bytes: small.data.length,
+          quality: small.quality,
+        };
       }
     }
     if (leftOut > 0) {
@@ -243,7 +456,7 @@ export async function reviewPage(
         `Contrast of ${leftOut} text elements past the first 1000 of the page.`,
       );
     }
-    return report({
+    const plain = report({
       page,
       url,
       widths: matrix.widths,
@@ -252,7 +465,45 @@ export async function reviewPage(
       notes,
       screenshots,
     });
+    const using = await pagesUsing(project);
+    const labeled = label(
+      plain,
+      plain.findings.map((finding) =>
+        scopeOf(project, page, finding.file, using),
+      ),
+      previous,
+    );
+    const keep: StoredReview = {
+      reviewedAt: labeled.reviewedAt,
+      findings: labeled.findings.map(
+        ({ rule, at, own, element, descriptor, usedAt, status }) => ({
+          rule,
+          at,
+          own,
+          element,
+          descriptor,
+          usedAt,
+          // A first review's findings are what was there before.
+          status: status ?? "already there",
+        }),
+      ),
+    };
+    await writeFile(stored, JSON.stringify(keep, null, 2) + "\n");
+    return labeled;
+  } catch (error) {
+    throw new Error(navigatedMessage(error, url) ?? (error as Error).message);
   } finally {
     await browser.close();
   }
+}
+
+/**
+ * The stated message for a page that navigated while it was measured (its
+ * own script went to another address), or null for any other error.
+ */
+export function navigatedMessage(error: unknown, url: string): string | null {
+  return error instanceof Error &&
+    /Execution context was destroyed|frame was detached/i.test(error.message)
+    ? `${url} went to another address while it was reviewed, so nothing was measured. Review it again; if this repeats, the page navigates by itself after it loads.`
+    : null;
 }

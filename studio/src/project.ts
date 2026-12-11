@@ -386,56 +386,124 @@ const TEXT_FILE = /\.(html|css|ts|js|mjs|json|md|txt|svg)$/;
 /** The most files listed: more than a site's `src` holds. */
 const MAX_FILES = 2000;
 
-/** A path under `src`, checked: no `..`, no link out, a text file. */
-function sourceFile(project: Project, path: string): string {
-  const src = join(project.root, "src");
-  if (
-    path.startsWith("/") ||
-    path.split("/").includes("..") ||
-    !TEXT_FILE.test(path)
-  ) {
+/** A component root as list_components writes paths: from the project's folder. */
+const shownRoot = (project: Project, root: string): string =>
+  relative(project.root, root).split(sep).join("/");
+
+/**
+ * The folders read_file and edit_file reach, as said in their errors: `src`
+ * (paths from it) and every component root outside `src` (paths from the
+ * project's folder, as list_components shows them).
+ */
+function allowedFolders(project: Project): string {
+  const outside = project.componentRoots
+    .map((root) => shownRoot(project, root))
+    .filter((root) => root !== "src" && !root.startsWith("src/"));
+  return [
+    "src (give the path from src, such as pages/css/styles.css)",
+    ...outside.map(
+      (root) =>
+        `${root}/ (give the path as list_components shows it, such as ${root}/site-header/links.ts)`,
+    ),
+  ].join(" and ");
+}
+
+/**
+ * A text file an agent may read or replace: a path from `src`, or a path
+ * from the project's folder that starts with a component root outside
+ * `src` (`../components/site-header/links.ts`, the companion files beside a
+ * shared component). No `..` beyond the root's own prefix, no absolute
+ * path, a text file only, and its real path (links followed) inside `src`
+ * or inside that root. Returns the file and the name it is shown by.
+ */
+function sourceFile(
+  project: Project,
+  path: string,
+): { file: string; shown: string } {
+  const refuse = (): never => {
     throw new Error(
-      `"${path}" is not a text file under src. Give a path such as pages/css/styles.css or lib/links.ts.`,
+      `"${path}" is not a text file the studio can reach. It reaches text files in ${allowedFolders(project)}.`,
+    );
+  };
+  if (path.startsWith("/") || path.includes("\\") || !TEXT_FILE.test(path)) {
+    return refuse();
+  }
+  for (const root of project.componentRoots) {
+    const prefix = shownRoot(project, root) + "/";
+    if (prefix.startsWith("src/") || !path.startsWith(prefix)) continue;
+    const rest = path.slice(prefix.length);
+    if (rest.split("/").includes("..")) return refuse();
+    return { file: linkInside(root, join(root, rest)), shown: path };
+  }
+  if (path.split("/").includes("..")) return refuse();
+  const src = join(project.root, "src");
+  return { file: linkInside(src, join(src, path)), shown: `src/${path}` };
+
+  /** insideOrThrow, with a message that names the path as it was given. */
+  function linkInside(dir: string, file: string): string {
+    try {
+      return insideOrThrow(dir, file);
+    } catch {
+      throw new Error(
+        `"${path}" leads outside its folder through a link. The studio reaches text files in ${allowedFolders(project)}.`,
+      );
+    }
+  }
+}
+
+/**
+ * Every text file under `src`, as paths from it, then every text file in
+ * each component root outside `src`, as paths from the project's folder
+ * (`../components/site-header/links.ts`), sorted. O(files).
+ */
+export async function listFiles(project: Project): Promise<string[]> {
+  const textFiles = async (dir: string): Promise<string[]> => {
+    if (!existsSync(dir)) return [];
+    const entries = await readdir(dir, {
+      recursive: true,
+      withFileTypes: true,
+    });
+    return entries
+      .filter((entry) => entry.isFile() && TEXT_FILE.test(entry.name))
+      .map((entry) =>
+        relative(dir, join(entry.parentPath, entry.name)).split(sep).join("/"),
+      );
+  };
+  const src = join(project.root, "src");
+  const found = (await textFiles(src)).sort();
+  for (const root of project.componentRoots) {
+    const shown = shownRoot(project, root);
+    if (shown === "src" || shown.startsWith("src/")) continue;
+    found.push(
+      ...(await textFiles(root)).map((file) => `${shown}/${file}`).sort(),
     );
   }
-  return insideOrThrow(src, join(src, path));
+  return found.slice(0, MAX_FILES);
 }
 
-/** Every text file under `src`, as paths from it, sorted. O(files). */
-export async function listFiles(project: Project): Promise<string[]> {
-  const src = join(project.root, "src");
-  const entries = await readdir(src, { recursive: true, withFileTypes: true });
-  return entries
-    .filter((entry) => entry.isFile() && TEXT_FILE.test(entry.name))
-    .map((entry) =>
-      relative(src, join(entry.parentPath, entry.name)).split(sep).join("/"),
-    )
-    .sort()
-    .slice(0, MAX_FILES);
-}
-
-/** Read a text file under `src`: a stylesheet, a shared script, a page. */
+/** Read a text file under `src` or beside a component: a stylesheet, a shared script, a page. */
 export async function readSourceFile(
   project: Project,
   path: string,
 ): Promise<string> {
-  const file = sourceFile(project, path);
-  if (!existsSync(file)) throw new Error(`There is no file src/${path}.`);
+  const { file, shown } = sourceFile(project, path);
+  if (!existsSync(file)) throw new Error(`There is no file ${shown}.`);
   if ((await stat(file)).size > MAX_SOURCE_BYTES) {
-    throw new Error(`src/${path} is larger than 1 MiB.`);
+    throw new Error(`${shown} is larger than 1 MiB.`);
   }
   return readFile(file, "utf8");
 }
 
-/** Replace a text file under `src` that is already there. */
+/** Replace a text file under `src` or beside a component that is already there. */
 export async function writeSourceFile(
   project: Project,
   path: string,
   source: string,
-): Promise<void> {
-  const file = sourceFile(project, path);
-  if (!existsSync(file)) throw new Error(`There is no file src/${path}.`);
+): Promise<string> {
+  const { file, shown } = sourceFile(project, path);
+  if (!existsSync(file)) throw new Error(`There is no file ${shown}.`);
   await writeWhole(file, source);
+  return shown;
 }
 
 /** Where a running canvas writes down the address of the project's dev server. */

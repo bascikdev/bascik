@@ -61,6 +61,13 @@ export function invalidToolInput(
         ? Number.isInteger(value)
         : typeof value === property.type;
     if (!ok) return `"${name}" must be a ${property.type}`;
+    if (
+      property.type === "string" &&
+      property.enum &&
+      !property.enum.includes(value as string)
+    ) {
+      return `"${name}" must be one of ${property.enum.map((each) => JSON.stringify(each)).join(", ")}`;
+    }
   }
   return null;
 }

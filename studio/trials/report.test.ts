@@ -153,6 +153,48 @@ describe("summary", () => {
     ]);
   });
 
+  test("an old finding whose line moved is not new (rebuild2 copilot: line 74 to 80)", () => {
+    const moved = result();
+    moved.turns[0]!.reviews[0]!.findings[0] = finding(
+      "wrapped-row",
+      "../components/site-header/site-header.html:80:5",
+    );
+    expect(newFindings(moved).map((each) => each.rule)).toEqual(["contrast"]);
+  });
+
+  test("a new page's shared-header finding is matched against the other pages' baseline (pricing-page, fix1)", () => {
+    const added = result();
+    added.turns[0]!.reviews.push({
+      page: "pricing.html",
+      error: null,
+      findings: [
+        {
+          ...finding(
+            "wrapped-row",
+            "../components/site-header/site-header.html:74:5",
+          ),
+          usedAt: "src/pages/pricing.html:22:5",
+        },
+        finding("overlap", "src/pages/pricing.html:30:5"),
+      ],
+    });
+    expect(newFindings(added).map((each) => each.rule)).toEqual([
+      "contrast",
+      "overlap",
+    ]);
+  });
+
+  test("blank frames and the focus frame at 720 are read from the last turn's windows", () => {
+    const shown = result();
+    shown.turns[0]!.windows = [
+      { width: 1440, frames: 9, blank: 0, focusInView: true },
+      { width: 720, frames: 9, blank: 1, focusInView: false },
+    ];
+    const row = summaryRow(shown);
+    expect(row.blankFrames).toBe("0/9 @1440, 1/9 @720");
+    expect(row.focusInView720).toBe("no");
+  });
+
   test("a row reads the last turn, the build and every turn's calls", () => {
     expect(summaryRow(result())).toEqual({
       trial: "home-section",
@@ -166,6 +208,8 @@ describe("summary", () => {
       rawAndRepeats: "0 / 0 / 0",
       globalCss: "0",
       findings: "2 (1 new)",
+      blankFrames: "not measured",
+      focusInView720: "not measured",
       reviewedBeforeDone: "1/1 turns",
       calls: "2",
       errors: "0",

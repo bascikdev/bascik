@@ -79,11 +79,12 @@ test("the real sources stay unmarked and dev output alone loads Studio", async (
   expect(await script.getAttribute("data-page")).toBeNull();
   expect(existsSync(join(PROJECT, ".bascik/studio/src"))).toBe(false);
   expect(existsSync(join(PROJECT, ".bascik/studio.config.mjs"))).toBe(false);
-  expect(readdirSync(join(PROJECT, ".bascik/studio")).sort()).toEqual([
-    "config.mjs",
-    "selection.json",
-    "server.json",
-  ]);
+  // changed.json is there once an agent has changed a page (changes.spec.ts).
+  expect(
+    readdirSync(join(PROJECT, ".bascik/studio"))
+      .filter((name) => name !== "changed.json")
+      .sort(),
+  ).toEqual(["config.mjs", "selection.json", "server.json"]);
   const authored = readFileSync(join(PROJECT, "src/pages/index.html"), "utf8");
   expect(authored).not.toMatch(/data-bascik-(?:at|used-at)|in-frame\.js/);
   expect(

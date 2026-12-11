@@ -2,7 +2,9 @@ import { createRequire } from "node:module";
 import { expect, test } from "vitest";
 import { INSTALL_COMMAND } from "./browser.ts";
 import {
+  label,
   MAX_FINDINGS,
+  navigatedMessage,
   report,
   reviewFolder,
   reviewPage,
@@ -132,4 +134,82 @@ test("the review's Playwright is the version CI installs Chromium for", () => {
   expect(INSTALL_COMMAND).toBe(
     `npx playwright-core@${core.version} install chromium`,
   );
+});
+
+test("label gives each finding its scope and status, and the summary says them", () => {
+  const plain = report({
+    page: "index.html",
+    url: "http://localhost:4801/",
+    widths,
+    defects: [imageAt(14), imageAt(30)],
+    unchecked: [],
+    notes: [],
+    screenshots: [],
+    reviewedAt: "2026-12-11T10:00:00.000Z",
+  });
+  const scopes = [
+    { scope: "this page" as const, usedByPages: null },
+    { scope: "outside the project" as const, usedByPages: 4 },
+  ];
+  const first = label(plain, scopes, null);
+  expect(first.findings.map((f) => [f.scope, f.status])).toEqual([
+    ["this page", null],
+    ["outside the project", null],
+  ]);
+  expect(first.baseline).toBeNull();
+  expect(first.summary).toBe(
+    "2 findings at 3 widths. 1 on this page, 1 outside the project; no earlier review of this page to compare with.",
+  );
+  // The image at 14 was there before at line 11 (three lines added above);
+  // the one at 30 was not; one earlier finding is gone.
+  const previous = {
+    reviewedAt: "2026-12-11T09:00:00.000Z",
+    findings: [
+      {
+        rule: "image-alt",
+        at: "src/pages/index.html:11:5",
+        own: true,
+        element: "<img>",
+        usedAt: null,
+        status: "already there" as const,
+      },
+      {
+        rule: "contrast",
+        at: "src/pages/index.html:3:5",
+        own: true,
+        element: "<p> “Hi”",
+        usedAt: null,
+        status: "already there" as const,
+      },
+    ],
+  };
+  const second = label(plain, scopes, previous);
+  expect(second.findings.map((f) => f.status)).toEqual([
+    "already there",
+    "new",
+  ]);
+  expect(second.baseline).toEqual({
+    reviewedAt: "2026-12-11T09:00:00.000Z",
+    findings: 2,
+    gone: 1,
+  });
+  expect(second.summary).toBe(
+    "2 findings at 3 widths. 1 on this page, 1 outside the project; against the review of 2026-12-11T09:00:00.000Z: 1 new, 1 already there, 1 gone.",
+  );
+});
+
+test("a page that navigates while it is reviewed gets a stated message, not Playwright's", () => {
+  // pricing-page copilot (fix1): "page.evaluate: Execution context was
+  // destroyed, most likely because of a navigation."
+  expect(
+    navigatedMessage(
+      new Error(
+        "page.evaluate: Execution context was destroyed, most likely because of a navigation.",
+      ),
+      "http://localhost:4801/contact",
+    ),
+  ).toBe(
+    "http://localhost:4801/contact went to another address while it was reviewed, so nothing was measured. Review it again; if this repeats, the page navigates by itself after it loads.",
+  );
+  expect(navigatedMessage(new Error("Timeout"), "http://x")).toBeNull();
 });

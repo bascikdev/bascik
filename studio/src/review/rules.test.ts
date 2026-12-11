@@ -430,3 +430,29 @@ test("contrast not checked is counted once per element, by its first reason", ()
     reasons: { "covered by another element": 1, "outside the window": 1 },
   });
 });
+
+test("a finding's descriptor is its element's tag and own words, not its children's", () => {
+  const spot = {
+    at: "../components/site-header/site-header.html:74:3",
+    own: true,
+    usedAt: "src/pages/index.html:22:5",
+    tag: "div",
+    text: "Example Site Home About",
+    ownText: "",
+    path: "1.2",
+  };
+  const [finding] = group(
+    [
+      {
+        rule: "wrapped-row",
+        width: 390,
+        spot,
+        fact: "3 items",
+        key: "k",
+      },
+    ],
+    [390],
+  );
+  expect(finding!.element).toBe("<div> “Example Site Home About”");
+  expect(finding!.descriptor).toBe("<div>");
+});

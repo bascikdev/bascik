@@ -24,6 +24,8 @@ export interface CallRecord {
   ms: number;
   answerChars: number;
   images: number;
+  /** The text plus every image's base64, the reply's size as a client receives it (fix1 on). */
+  replyChars?: number;
   /** For review_page: how many findings it returned, more included. */
   findings: number | null;
 }
@@ -56,10 +58,11 @@ function logged(tool: Tool, log: string): Tool {
           typeof answer === "string"
             ? answer
             : ((answer as { text?: string } | null)?.text ?? "");
-        const images =
+        const imageList =
           typeof answer === "object" && answer !== null
-            ? ((answer as { images?: unknown[] }).images?.length ?? 0)
-            : 0;
+            ? ((answer as { images?: { data: string }[] }).images ?? [])
+            : [];
+        const images = imageList.length;
         const line: CallRecord = {
           at: new Date(started).toISOString(),
           tool: tool.name,
@@ -69,6 +72,9 @@ function logged(tool: Tool, log: string): Tool {
           ms: Date.now() - started,
           answerChars: text.length,
           images,
+          replyChars:
+            text.length +
+            imageList.reduce((sum, image) => sum + image.data.length, 0),
           findings: tool.name === "review_page" && ok ? findingsIn(text) : null,
         };
         appendFileSync(log, JSON.stringify(line) + "\n");

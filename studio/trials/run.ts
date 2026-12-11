@@ -293,6 +293,12 @@ async function reviewPages(
           widths: each.widths,
           at: each.at,
           message: each.message,
+          own: each.own,
+          element: each.element,
+          descriptor: each.descriptor,
+          usedAt: each.usedAt,
+          scope: each.scope,
+          usedByPages: each.usedByPages,
         })),
       });
       for (const shot of review.screenshots) {
@@ -531,8 +537,10 @@ async function runTrial(
       dir,
     );
     result.baseline = baseline.reviews;
-    await shootWindows(watcher, (width) =>
-      join(dir, "turn-0", `studio-${width}.png`),
+    await shootWindows(
+      watcher,
+      (width) => join(dir, "turn-0", `studio-${width}.png`),
+      trial.focus,
     );
 
     const mcpConfig = join(dir, "mcp.json");
@@ -593,8 +601,10 @@ async function runTrial(
         turnDir,
         dir,
       );
-      const windows = await shootWindows(watcher, (width) =>
-        join(turnDir, `studio-${width}.png`),
+      const shotWindows = await shootWindows(
+        watcher,
+        (width) => join(turnDir, `studio-${width}.png`),
+        trial.focus,
       );
       result.turns.push({
         turn,
@@ -608,8 +618,9 @@ async function runTrial(
         changedFiles: changed,
         reviews: reviewed.reviews,
         idiom: checkIdiom(start, after, tokens),
+        windows: shotWindows.windows,
         shots: [
-          ...windows.map((file) => relative(dir, file)),
+          ...shotWindows.files.map((file) => relative(dir, file)),
           ...reviewed.shots,
         ],
       });

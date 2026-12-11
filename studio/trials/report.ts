@@ -6,6 +6,8 @@
 import type { Idiom } from "./idiom.ts";
 import { styleCount } from "./idiom.ts";
 import type { CallRecord } from "./logged-mcp.ts";
+import type { WindowState } from "./watch.ts";
+import { compareFindings } from "../src/review/baseline.ts";
 
 /** Tools that change the project. Every other tool only reads. */
 export const CHANGE_TOOLS: ReadonlySet<string> = new Set([
@@ -80,12 +82,18 @@ export function callStats(calls: readonly CallRecord[]): CallStats {
   };
 }
 
-/** One finding of the runner's own review, short. */
+/** One finding of the runner's own review, short. Runs before 11 Dec 2026 (fix1) lack the fields after `message`. */
 export interface FindingBrief {
   rule: string;
   widths: string;
   at: string | null;
   message: string;
+  own?: boolean;
+  element?: string | null;
+  descriptor?: string | null;
+  usedAt?: string | null;
+  scope?: string;
+  usedByPages?: number | null;
 }
 
 /** What the runner measured after one turn. */
@@ -103,6 +111,8 @@ export interface TurnRecord {
   /** The runner's review of each page it looked at after the turn. */
   reviews: { page: string; findings: FindingBrief[]; error: string | null }[];
   idiom: Idiom;
+  /** What each studio window showed (fix1 on; absent in older runs). */
+  windows?: WindowState[];
   /** Screenshots, relative to the run's folder. */
   shots: string[];
 }
@@ -149,6 +159,10 @@ export interface SummaryRow {
   rawAndRepeats: string;
   globalCss: string;
   findings: string;
+  /** Blank frames / frames in each window after the last turn. */
+  blankFrames: string;
+  /** Whether the focus page's frame was in view in the 720 window after the last turn. */
+  focusInView720: string;
   reviewedBeforeDone: string;
   calls: string;
   errors: string;
@@ -157,19 +171,33 @@ export interface SummaryRow {
 
 const seconds = (ms: number) => `${Math.round(ms / 1000)}s`;
 
-/** A finding is the same one as a baseline finding with the same rule and place. */
-const key = (finding: FindingBrief) => `${finding.rule}@${finding.at}`;
-
-/** The runner's findings after the last turn that were not there before the agent started. */
+/**
+ * The runner's findings after the last turn that were not there before the
+ * agent started: matched page by page with the studio's own matcher (rule
+ * and element identity, not line numbers: src/review/baseline.ts), so an
+ * edit that moves an old finding down its file does not make it new. A
+ * page with no baseline review (one the agent created) is matched against
+ * every baseline page's findings, ignoring where a component is used.
+ */
 export function newFindings(result: TrialResult): FindingBrief[] {
   const last = result.turns.at(-1);
   if (!last) return [];
-  const before = new Set(
-    result.baseline.flatMap((each) => each.findings).map(key),
-  );
-  return last.reviews
-    .flatMap((each) => each.findings)
-    .filter((finding) => !before.has(key(finding)));
+  return last.reviews.flatMap((review) => {
+    const own = result.baseline.find((each) => each.page === review.page);
+    if (own) {
+      const { statuses } = compareFindings(own.findings, review.findings);
+      return review.findings.filter((_, i) => statuses[i] === "new");
+    }
+    // A page that was not reviewed before (a new page) is compared with
+    // every page that was, without the page that uses a component: the
+    // shared header's finding on a new page was there before the agent.
+    const unused = (finding: FindingBrief) => ({ ...finding, usedAt: null });
+    const { statuses } = compareFindings(
+      result.baseline.flatMap((each) => each.findings.map(unused)),
+      review.findings.map(unused),
+    );
+    return review.findings.filter((_, i) => statuses[i] === "new");
+  });
 }
 
 /** One row of the summary. A skipped trial says why in every cell after its names. */
@@ -188,6 +216,8 @@ export function summaryRow(result: TrialResult): SummaryRow {
       rawAndRepeats: cell,
       globalCss: cell,
       findings: cell,
+      blankFrames: cell,
+      focusInView720: cell,
       reviewedBeforeDone: cell,
       calls: cell,
       errors: cell,
@@ -217,6 +247,20 @@ export function summaryRow(result: TrialResult): SummaryRow {
       : "–",
     globalCss: idiom ? String(idiom.globalCssChanged.length) : "–",
     findings: `${total} (${newFindings(result).length} new)`,
+    blankFrames: last?.windows
+      ? last.windows
+          .map((each) => `${each.blank}/${each.frames} @${each.width}`)
+          .join(", ")
+      : "not measured",
+    focusInView720: (() => {
+      const narrow = last?.windows?.find((each) => each.width === 720);
+      if (!narrow) return "not measured";
+      return narrow.focusInView === null
+        ? "no frame"
+        : narrow.focusInView
+          ? "yes"
+          : "no";
+    })(),
     reviewedBeforeDone: `${changingTurns.filter((stats) => stats.reviewedAfterLastChange).length}/${changingTurns.length} turns`,
     calls: String(allStats.reduce((sum, stats) => sum + stats.calls, 0)),
     errors: String(
@@ -238,6 +282,8 @@ const COLUMNS: [keyof SummaryRow, string][] = [
   ["rawAndRepeats", "Token values written raw / raw colors / repeats"],
   ["globalCss", "Global CSS files edited"],
   ["findings", "Findings at end"],
+  ["blankFrames", "Blank frames"],
+  ["focusInView720", "Focus frame in view at 720"],
   ["reviewedBeforeDone", "Reviewed after last change"],
   ["calls", "Calls"],
   ["errors", "Tool errors"],

@@ -29,6 +29,15 @@ export const MIN_SIZE = 200;
 export const MAX_SIZE = 4000;
 /** How far from the origin a frame may be placed. */
 export const MAX_OFFSET = 1_000_000;
+/**
+ * The most frames the canvas holds. Each frame is a live page from its own
+ * origin (`f<N>.localhost`) holding one live-reload connection, so the
+ * browser's 6 connections per host never block a frame; a browser keeps
+ * about 256 connections in all (Chromium), and 100 frames stay well under
+ * that with room for each page's own requests. Pages always get a frame;
+ * this caps the frames added on top of them.
+ */
+export const MAX_FRAMES = 100;
 /** The space between a new frame and the one before it. */
 const GAP = 80;
 
@@ -242,6 +251,11 @@ export function addFrame(
   return update(project, (frames) => {
     if (!frames.some((frame) => frame.page === page)) {
       throw new Error(`There is no page ${page}.`);
+    }
+    if (frames.length >= MAX_FRAMES) {
+      throw new Error(
+        `The canvas holds at most ${MAX_FRAMES} frames, and it has ${frames.length}. Remove a frame first.`,
+      );
     }
     const frame = {
       id: nextId(frames),

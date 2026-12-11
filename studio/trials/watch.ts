@@ -36,18 +36,78 @@ export async function openWatcher(studioUrl: string): Promise<Watcher> {
   return { browser, tabs };
 }
 
-/** Screenshot each studio window, after the canvas has caught up. Returns the files written. */
+/** What one studio window showed after a turn. */
+export interface WindowState {
+  width: number;
+  frames: number;
+  /**
+   * Frames whose page drew nothing: no document, or a body with no element
+   * in it (the blank frame of NEXT.md finding 1).
+   */
+  blank: number;
+  /** Whether at least half of the focus page's first frame is inside the canvas; null when it has no frame. */
+  focusInView: boolean | null;
+}
+
+/** Count a window's frames and blank frames, and whether the focus page is in view. */
+async function windowState(
+  page: Page,
+  width: number,
+  focus: string,
+): Promise<WindowState> {
+  const frames = page.getByTestId("studio-frame");
+  const count = await frames.count();
+  let blank = 0;
+  for (let i = 0; i < count; i++) {
+    const child = await frames.nth(i).locator("iframe").contentFrame();
+    const drawn = await child
+      .locator("body > *")
+      .count()
+      .catch(() => 0);
+    if (drawn === 0) blank++;
+  }
+  const canvas = await page.getByTestId("studio-canvas").boundingBox();
+  const focused = frames
+    .filter({
+      has: page.getByTestId("studio-frame-title").filter({ hasText: focus }),
+    })
+    .first();
+  const box =
+    (await focused.count()) > 0
+      ? await focused.locator("iframe").boundingBox()
+      : null;
+  let focusInView: boolean | null = null;
+  if (box && canvas) {
+    const across =
+      Math.min(box.x + box.width, canvas.x + canvas.width) -
+      Math.max(box.x, canvas.x);
+    const down =
+      Math.min(box.y + box.height, canvas.y + canvas.height) -
+      Math.max(box.y, canvas.y);
+    focusInView =
+      Math.max(0, across) * Math.max(0, down) >= 0.5 * box.width * box.height;
+  }
+  return { width, frames: count, blank, focusInView };
+}
+
+/**
+ * Screenshot each studio window, after the canvas has caught up, and say
+ * what each showed. Returns the files written and the windows' states.
+ */
 export async function shootWindows(
   watcher: Watcher,
   file: (width: number) => string,
-): Promise<string[]> {
+  focus: string,
+): Promise<{ files: string[]; windows: WindowState[] }> {
   await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-  const written: string[] = [];
+  const files: string[] = [];
+  const windows: WindowState[] = [];
   for (const { width, page } of watcher.tabs) {
     await page.screenshot({ path: file(width) });
-    written.push(file(width));
+    files.push(file(width));
+    windows.push(await windowState(page, width, focus));
   }
-  return written;
+  return { files, windows };
 }
 
 /**

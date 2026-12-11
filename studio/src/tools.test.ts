@@ -2,10 +2,18 @@ import { expect, test } from "vitest";
 import { invalidToolInput } from "./mcp.ts";
 import { readPage } from "./project.ts";
 import { testProject } from "./test-project.ts";
-import { studioTools, type Tool } from "./tools.ts";
+import {
+  MAX_RENDERED_REPLY,
+  renderedReply,
+  REPLY_BUDGET,
+  reviewReply,
+  studioTools,
+  type Tool,
+} from "./tools.ts";
+import type { Review, ReviewFinding } from "./review/review.ts";
 import { describeElement } from "./element.ts";
 import { saveSelection } from "./selection.ts";
-import { writeFileSync } from "node:fs";
+import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 function setup(files: Record<string, string> = {}) {
@@ -40,6 +48,18 @@ test("the rules a Copilot user's agent needs are in the tool descriptions, which
   );
   expect(tool("create_variant").description).toContain(
     '.card[data-variant="featured"]',
+  );
+  // Trials (featured-variant, rebuild-home): Copilot "fixed" a shared
+  // header's baseline finding per page; home-section: its own palette.
+  expect(tool("review_page").description).toContain(
+    "Fix every finding you introduced (new) and every finding scoped to this page",
+  );
+  expect(tool("review_page").description).toContain(
+    "never silence it with a one-page variant",
+  );
+  expect(tool("write_component").description).toContain("Tokens first");
+  expect(tool("write_component").description).toContain(
+    "One component is one section or part, not a page",
   );
 });
 
@@ -194,8 +214,88 @@ test("an agent reads the site's stylesheet and shared files, and changes one", a
   }
   await expect(
     run("edit_file", { path: "../x.ts", find: "a", replace: "b" }),
-  ).rejects.toThrow("is not a text file under src");
+  ).rejects.toThrow(
+    '"../x.ts" is not a text file the studio can reach. It reaches text files in src (give the path from src, such as pages/css/styles.css).',
+  );
   expect(project.root).toBeTruthy();
+});
+
+test("an agent reaches the files beside a shared component outside src, and nothing past them", async () => {
+  // pricing-page (trials, 11 Dec 2026): the nav links live in
+  // ../components/site-header/links.ts, which read_file could not reach.
+  const project = testProject(
+    {
+      "src/pages/index.html": "<site-header></site-header>",
+      "../components/site-header/site-header.html": "<header>Shop</header>",
+      "../components/site-header/links.ts":
+        'export const links = ["/", "/about"];',
+      "../secret.ts": "export const key = 1;",
+    },
+    ["src/components", "../components"],
+  );
+  const tools = studioTools(project);
+  const run = async (name: string, input: Record<string, unknown> = {}) => {
+    const answer = await tools.find((each) => each.name === name)!.run(input);
+    return typeof answer === "string" ? answer : answer.text;
+  };
+  expect(JSON.parse(await run("list_files"))).toEqual([
+    "pages/index.html",
+    "../components/site-header/links.ts",
+    "../components/site-header/site-header.html",
+  ]);
+  expect(
+    await run("read_file", { path: "../components/site-header/links.ts" }),
+  ).toContain("/about");
+  expect(
+    await run("edit_file", {
+      path: "../components/site-header/links.ts",
+      find: '"/about"',
+      replace: '"/about", "/pricing"',
+    }),
+  ).toBe("Changed ../components/site-header/links.ts.");
+  expect(
+    await run("read_file", { path: "../components/site-header/links.ts" }),
+  ).toContain("/pricing");
+  const allowed =
+    "It reaches text files in src (give the path from src, such as pages/css/styles.css) and ../components/ (give the path as list_components shows it, such as ../components/site-header/links.ts).";
+  // Past the root with .., beside the root, and an absolute path.
+  for (const path of [
+    "../components/../secret.ts",
+    "../secret.ts",
+    "/etc/hosts",
+  ]) {
+    await expect(run("read_file", { path })).rejects.toThrow(
+      `"${path}" is not a text file the studio can reach. ${allowed}`,
+    );
+  }
+  // A link inside the component folder that leads out of it.
+  symlinkSync(
+    join(project.root, "..", "secret.ts"),
+    join(project.root, "..", "components", "site-header", "escape.ts"),
+  );
+  await expect(
+    run("read_file", { path: "../components/site-header/escape.ts" }),
+  ).rejects.toThrow(
+    '"../components/site-header/escape.ts" leads outside its folder through a link.',
+  );
+  await expect(
+    run("edit_file", {
+      path: "../components/site-header/escape.ts",
+      find: "1",
+      replace: "2",
+    }),
+  ).rejects.toThrow("leads outside its folder through a link");
+  // A folder that is a link out of the root.
+  symlinkSync(
+    join(project.root, ".."),
+    join(project.root, "..", "components", "out"),
+  );
+  await expect(
+    run("read_file", { path: "../components/out/secret.ts" }),
+  ).rejects.toThrow("leads outside its folder through a link");
+  expect(readFileSync(join(project.root, "..", "secret.ts"), "utf8")).toBe(
+    "export const key = 1;",
+  );
 });
 
 test("render_page says plainly when the canvas is not running", async () => {
@@ -303,5 +403,194 @@ test("an agent makes a variant, picks it for the selected tag, and reads the tok
     ],
     stylesheets: ["src/pages/css/site.css"],
     skipped: [],
+  });
+});
+
+/** A review with three screenshots whose small copies are `smallChars` of base64 each. */
+function fakeReview(findings: number, small: (number | null)[]): Review {
+  const finding: ReviewFinding = {
+    rule: "contrast",
+    message: "Text contrast is below WCAG AA.",
+    fact: "<p> is #aaa on #fff: 2.3:1, needs 4.5:1 at 360px",
+    widths: "360–1920",
+    widthList: [360, 1920],
+    at: "src/pages/index.html:9:5",
+    file: "src/pages/index.html",
+    line: 9,
+    own: true,
+    usedAt: null,
+    element: "<p>",
+    descriptor: "<p>",
+    scope: "this page",
+    usedByPages: null,
+    status: null,
+  };
+  return {
+    page: "index.html",
+    url: "http://localhost:4801/",
+    summary: "",
+    findings: Array.from({ length: findings }, () => finding),
+    more: { count: 0, byRule: {} },
+    baseline: null,
+    reviewedAt: "2026-12-11T10:00:00.000Z",
+    widths: [],
+    checked: [],
+    notChecked: [],
+    screenshots: ([390, 768, 1440] as const).map((width, i) => ({
+      label: (["phone", "middle", "desktop"] as const)[i]!,
+      width,
+      path: `.bascik/studio/review/index/${width}.png`,
+      cut: null,
+      small:
+        small[i] === null
+          ? null
+          : {
+              path: `.bascik/studio/review/index/${width}.small.jpg`,
+              width: 400,
+              height: 800,
+              bytes: Math.round((small[i]! * 3) / 4),
+              quality: 60,
+            },
+    })),
+  };
+}
+
+/** Base64 of a given length per file: a PNG is 50,000 characters, a small copy its stated size. */
+const reader = (sizes: Record<string, number>) => async (path: string) =>
+  "A".repeat(sizes[path] ?? 50_000);
+
+const replyLength = (answer: { text: string; images: { data: string }[] }) =>
+  answer.text.length +
+  answer.images.reduce((sum, image) => sum + image.data.length, 0);
+
+test("a review reply with small images stays under the budget, images first to go", async () => {
+  const review = fakeReview(3, [16_000, 16_000, 16_000]);
+  const sizes = Object.fromEntries(
+    review.screenshots.map((shot) => [shot.small!.path, 16_000]),
+  );
+  const answer = await reviewReply(review, "small", reader(sizes));
+  expect(answer.images).toHaveLength(3);
+  expect(answer.images.every((each) => each.mimeType === "image/jpeg")).toBe(
+    true,
+  );
+  expect(replyLength(answer)).toBeLessThanOrEqual(REPLY_BUDGET);
+
+  // Bigger copies: the desktop one would pass the budget and is left out.
+  const big = Object.fromEntries(
+    review.screenshots.map((shot) => [shot.small!.path, 24_000]),
+  );
+  const fewer = await reviewReply(review, "small", reader(big));
+  expect(fewer.images).toHaveLength(2);
+  expect(replyLength(fewer)).toBeLessThanOrEqual(REPLY_BUDGET);
+  expect(JSON.parse(fewer.text).images.leftOut).toEqual([
+    {
+      path: ".bascik/studio/review/index/1440.png",
+      why: `the reply would pass ${REPLY_BUDGET} characters`,
+    },
+  ]);
+});
+
+test("findings are never dropped to make room: a long review sends its text whole and no image", async () => {
+  const review = fakeReview(200, [16_000, 16_000, 16_000]);
+  const answer = await reviewReply(review, "small", reader({}));
+  expect(JSON.parse(answer.text).findings).toHaveLength(200);
+  expect(answer.images).toHaveLength(0);
+  expect(JSON.parse(answer.text).images.leftOut).toHaveLength(3);
+});
+
+test('images "full" sends the PNGs, "none" sends none, and both name every path', async () => {
+  const review = fakeReview(1, [16_000, null, 16_000]);
+  const full = await reviewReply(review, "full", reader({}));
+  expect(full.images.map((each) => each.mimeType)).toEqual([
+    "image/png",
+    "image/png",
+    "image/png",
+  ]);
+  const none = await reviewReply(review, "none", reader({}));
+  expect(none.images).toEqual([]);
+  expect(
+    JSON.parse(none.text).images.leftOut.map(
+      (each: { path: string }) => each.path,
+    ),
+  ).toEqual(review.screenshots.map((shot) => shot.path));
+  // A screenshot with no small copy is said, not silently missing.
+  const small = await reviewReply(
+    review,
+    "small",
+    reader({
+      ".bascik/studio/review/index/390.small.jpg": 16_000,
+      ".bascik/studio/review/index/1440.small.jpg": 16_000,
+    }),
+  );
+  expect(JSON.parse(small.text).images.leftOut).toEqual([
+    {
+      path: ".bascik/studio/review/index/768.png",
+      why: "no small copy fit under its byte cap",
+    },
+  ]);
+});
+
+test("review_page takes only the stated image choices", () => {
+  const { tool } = setup();
+  expect(
+    invalidToolInput(tool("review_page").inputSchema, {
+      page: "index.html",
+      images: "huge",
+    }),
+  ).toBe('"images" must be one of "none", "small", "full"');
+});
+
+test("write_component and edit_component answer with tokens-first warnings, and still write", async () => {
+  // home-section (trials): Copilot wrote 24 to 32 literal colors in one
+  // page-sized component on a site with color tokens.
+  const { run, project } = setup({
+    "src/pages/index.html":
+      '<head><link rel="stylesheet" href="/css/styles.css"></head><h1>Home</h1>',
+    "src/pages/css/styles.css":
+      ":root { --color-accent: #b4512c; --space-3: 1rem; }",
+  });
+  const answer = await run("write_component", {
+    name: "promo-band",
+    html: '<style>.band { color: #b4512c; padding: 1rem; }</style><section class="band">Sale</section>',
+  });
+  expect(answer).toBe(
+    [
+      "Wrote the component <promo-band>.",
+      "Warnings (written anyway; fix these):",
+      "- token-value: line 1: #b4512c is the site's token --color-accent. Write var(--color-accent).",
+      "- token-value: line 1: 1rem is the site's token --space-3. Write var(--space-3).",
+    ].join("\n"),
+  );
+  expect(
+    readFileSync(
+      join(project.root, "src/components/promo-band/promo-band.html"),
+      "utf8",
+    ),
+  ).toContain("#b4512c");
+  expect(
+    await run("edit_component", {
+      name: "promo-band",
+      find: "color: #b4512c; padding: 1rem;",
+      replace: "color: var(--color-accent); padding: var(--space-3);",
+    }),
+  ).toBe("Changed the component <promo-band>.");
+});
+
+test("render_page's reply stays under Copilot CLI's 20 KB tool output, quotes and all", () => {
+  // fix1 trials: a page cut at 20,000 characters made a 20.3 KB reply,
+  // which Copilot CLI saved to a file the agent could not read.
+  const html = '<a href="/x" class="y">"quoted"</a>\n'.repeat(2000);
+  const reply = renderedReply(200, html);
+  expect(reply.length).toBeLessThanOrEqual(MAX_RENDERED_REPLY);
+  expect(Buffer.byteLength(reply)).toBeLessThan(20_000);
+  const parsed = JSON.parse(reply);
+  expect(parsed.status).toBe(200);
+  expect(
+    parsed.html.endsWith(`… (cut: ${html.length} characters in all)`),
+  ).toBe(true);
+  // A short page is whole.
+  expect(JSON.parse(renderedReply(404, "<p>Gone</p>"))).toEqual({
+    status: 404,
+    html: "<p>Gone</p>",
   });
 });
