@@ -456,14 +456,14 @@ async function extract(
  * Add an empty variant to a component: the rule
  * `<root rule>[data-variant="<variant>"]` at the end of its style block (a
  * style block is made when it has none). With `version`, only when the
- * component's file still has that version.
+ * component's file still has that version. Returns the rule's selector.
  */
 export async function createVariant(
   project: Project,
   name: string,
   variant: string,
   version?: string,
-): Promise<void> {
+): Promise<string> {
   const component = await variantComponent(project, name);
   if (!component) throw new Error(`There is no component <${name}>.`);
   if (version !== undefined && textHash(component.html) !== version) {
@@ -481,12 +481,14 @@ export async function createVariant(
       `<${name}> already has the variant "${variant}". Pick it from the list.`,
     );
   }
+  const selector = variantSelector(component.base, variant);
   await writeChecked(
     component.path,
     component.file,
     component.html,
-    addRule(component.html, variantSelector(component.base, variant)),
+    addRule(component.html, selector),
   );
+  return selector;
 }
 
 /** The variants a component defines, or why it cannot take one. */

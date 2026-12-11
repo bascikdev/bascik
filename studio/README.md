@@ -126,11 +126,19 @@ claude mcp add bascik-studio -- bascik-studio mcp path/to/project
 
 In this repository, where `bascik-studio` is not installed, use `node studio/src/cli.ts mcp path/to/project` in its place. Keep the canvas open beside the agent while it works: a page it writes appears as a frame within a second and a half.
 
-The tools are `get_selection`, `extract_selection`, `list_files`, `read_file`, `edit_file`, `render_page`, `list_frames`, `list_components` (with each component's variants), `create_variant`, `set_variant` (on the selected tag), `list_tokens`, `review_page`, `read_page`, `write_page`, `edit_page`, `duplicate_page`, `promote_page`, `delete_page`, `read_component`, `write_component`, `edit_component`, `add_frame`, `place_frame` and `remove_frame`. What your agent may run without asking is up to its own permission settings: the studio adds no prompt of its own.
+The tools are `get_selection`, `extract_selection`, `list_files`, `read_file`, `edit_file`, `render_page`, `list_frames`, `list_components` (with each component's variants), `create_variant` (its answer names the exact rule to fill, such as `.card[data-variant="featured"]`), `set_variant` (on the selected tag), `list_tokens`, `review_page`, `read_page`, `write_page`, `edit_page`, `duplicate_page`, `promote_page`, `delete_page`, `read_component`, `write_component`, `edit_component`, `add_frame`, `place_frame` and `remove_frame`. What your agent may run without asking is up to its own permission settings: the studio adds no prompt of its own.
 
 **Directions side by side.** Ask for a few versions of a page and the agent copies it with `duplicate_page` (to `drafts/index-1.html`, or a name it gives) and changes each copy; every copy has its own frame, so they sit next to the original. The **Duplicate** button does the same for the selected page. When you have picked one, say so: `promote_page` replaces the page with the draft and deletes the draft. Pages under `src/pages/drafts` are real pages: delete the ones you do not keep before you deploy.
 
-When an agent connects, the studio's MCP server sends it the working rules (the protocol's `instructions`): read the components and tokens first, build with components, variants and tokens and never a `style` attribute, design from 360px up, run `review_page` after changing a page and fix every finding before saying it is done, look at its screenshots, and follow the person's own design guidance or skills when they have them.
+When an agent connects, the studio's MCP server sends it the working rules (the protocol's `instructions`): read the components and tokens first, build with components, variants and tokens and never a `style` attribute, design from 360px up, run `review_page` after changing a page and fix every finding before saying it is done, look at its screenshots, keep the site's own header, footer and head components and use no pictures from other sites, and follow the person's own design guidance or skills when they have them.
+
+Design guidance skills can be added to your agent with this command (it is also under "Connect your agent"):
+
+```sh
+npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y
+```
+
+Copilot CLI passes a server's `instructions` to the model only for servers it allow-lists; run it with `--allow-all-mcp-server-instructions`, or the rules above reach the model only through the tools' own descriptions.
 
 An agent can read any text file under `src` (the global stylesheet and shared scripts, so what it makes matches the site), change one that is not a page or component, read and change components in every component folder, and ask the project's dev server for a page as built (`render_page`) to check its own work. The tools tell it to write no `style` attributes. Frame ids never change once given.
 

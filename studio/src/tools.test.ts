@@ -24,6 +24,25 @@ function setup(files: Record<string, string> = {}) {
   return { project, tools, tool, run };
 }
 
+test("the rules a Copilot user's agent needs are in the tool descriptions, which every client sends", () => {
+  // Copilot CLI passes the server's instructions only for allow-listed
+  // servers (trials, 11 Dec 2026), so these must not live only there.
+  const { tool } = setup();
+  expect(tool("write_page").description).toContain(
+    "keep the site's own head, header and footer components",
+  );
+  expect(tool("write_page").description).toContain(
+    "no pictures from other sites",
+  );
+  expect(tool("write_component").description).toContain("data-bascik-slot");
+  expect(tool("write_component").description).toContain(
+    "a native <slot> is not one",
+  );
+  expect(tool("create_variant").description).toContain(
+    '.card[data-variant="featured"]',
+  );
+});
+
 test("an agent builds a page from a new component and sees its frame", async () => {
   const { run } = setup();
   await run("write_component", {
@@ -230,14 +249,25 @@ test("an agent makes a variant, picks it for the selected tag, and reads the tok
   expect(
     await run("create_variant", { component: "book-card", name: "featured" }),
   ).toBe(
-    '<book-card> has the variant "featured". Fill its rule with edit_component.',
+    '<book-card> has the variant "featured": an empty rule for .card[data-variant="featured"] is at the end of its <style>. Fill that rule with edit_component (find ".card[data-variant="featured"] {" and add the declarations after it), then pick it for one tag with set_variant or data-variant="featured" on that tag.',
   );
   expect(JSON.parse(await run("list_components"))).toMatchObject([
     { name: "book-card", variants: ["featured"], variantProblem: null },
   ]);
+  // The text the answer says to find is in the file, so an edit can start there.
+  expect(
+    await run("edit_component", {
+      name: "book-card",
+      find: '.card[data-variant="featured"] {',
+      replace:
+        '.card[data-variant="featured"] {\n    color: var(--color-accent);',
+    }),
+  ).toContain("book-card");
   await expect(
     run("create_variant", { component: "book-card", name: "featured" }),
-  ).rejects.toThrow('already has the variant "featured"');
+  ).rejects.toThrow(
+    '<book-card> already has the variant "featured". Change its look with edit_component, and pick it for one tag with set_variant or data-variant="featured" on that tag.',
+  );
 
   await expect(run("set_variant", { name: "featured" })).rejects.toThrow(
     "No element is selected.",

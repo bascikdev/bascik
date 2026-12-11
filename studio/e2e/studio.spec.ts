@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { PROJECT_PORT } from "../playwright.config.ts";
+import { PORT, PROJECT_PORT } from "../playwright.config.ts";
 
 const PROJECT = process.env.STUDIO_E2E_PROJECT!;
 
@@ -74,7 +74,7 @@ test("the real sources stay unmarked and dev output alone loads Studio", async (
   const script = frame.locator("script[data-bascik-dev-script]");
   await expect(script).toHaveAttribute(
     "src",
-    "http://localhost:4800/in-frame.js",
+    `http://localhost:${PORT}/in-frame.js`,
   );
   expect(await script.getAttribute("data-page")).toBeNull();
   expect(existsSync(join(PROJECT, ".bascik/studio/src"))).toBe(false);
@@ -286,6 +286,10 @@ test("the canvas says how to connect an agent, with a command that works, folded
   expect(command).toContain(realpathSync(PROJECT));
   await expect(page.getByTestId("studio-connect-claude")).toHaveText(
     `claude mcp add bascik-studio -- ${command}`,
+  );
+  // The design guidance hint is the design-intel README's command, verbatim.
+  await expect(page.getByTestId("studio-connect-design")).toHaveText(
+    "npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y",
   );
   // The command, run as an agent's client runs it, is the studio's MCP server.
   const server = spawn("sh", ["-c", command], {

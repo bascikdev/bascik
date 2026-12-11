@@ -15,6 +15,10 @@ const copyClaude = byId<HTMLButtonElement>(
 const copyCommand = byId<HTMLButtonElement>(
   document.getElementById("copy-command"),
 );
+const design = byId<HTMLElement>(document.getElementById("connect-design"));
+const copyDesign = byId<HTMLButtonElement>(
+  document.getElementById("copy-design"),
+);
 const dismiss = byId<HTMLButtonElement>(
   document.getElementById("connect-dismiss"),
 );
@@ -54,6 +58,7 @@ function copier(button: HTMLButtonElement, from: HTMLElement): void {
 }
 copier(copyClaude, claude);
 copier(copyCommand, command);
+copier(copyDesign, design);
 
 dismiss.addEventListener("click", () => {
   connect.open = false;

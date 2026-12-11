@@ -11,5 +11,11 @@
     "erasableSyntaxOnly": true,
     "skipLibCheck": true
   },
-  "include": ["src/**/*", "app/src/**/*.ts", "e2e/**/*", "*.config.ts"]
+  "include": [
+    "src/**/*",
+    "app/src/**/*.ts",
+    "e2e/**/*",
+    "trials/**/*",
+    "*.config.ts"
+  ]
 }

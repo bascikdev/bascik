@@ -167,6 +167,8 @@ test("initialize carries the studio's working rules for every connected agent", 
     "fix every finding",
     "screenshots",
     "design guidance or design skills",
+    "npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y",
+    "header, footer and head components",
   ]) {
     expect(instructions).toContain(rule);
   }

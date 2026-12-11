@@ -1,0 +1,208 @@
+/**
+ * The person's side of a trial: the studio window as they would have it
+ * open beside their agent (one tab 1440 wide, one 720 wide, kept open for
+ * the whole trial, so the view stays where they left it), clicks they make
+ * in it, and the browser measurements a trial needs (reference screenshots,
+ * a page's outline, a pixel comparison). Uses the studio's own Chromium
+ * (`src/review/browser.ts`).
+ */
+import { readFileSync } from "node:fs";
+import type { Browser, Page } from "playwright-core";
+import { launchChromium } from "../src/review/browser.ts";
+
+export interface Watcher {
+  browser: Browser;
+  tabs: { width: number; page: Page }[];
+}
+
+export const WINDOW_WIDTHS = [1440, 720] as const;
+const WINDOW_HEIGHT = 900;
+/** The canvas reads the project every 1.5 s, and a new frame loads after that. */
+const SETTLE_MS = 3500;
+
+export async function openWatcher(studioUrl: string): Promise<Watcher> {
+  const browser = await launchChromium();
+  const tabs = [];
+  for (const width of WINDOW_WIDTHS) {
+    const page = await browser.newPage({
+      viewport: { width, height: WINDOW_HEIGHT },
+      deviceScaleFactor: 1,
+      colorScheme: "light",
+    });
+    await page.goto(studioUrl, { waitUntil: "load" });
+    await page.getByTestId("studio-frame").first().waitFor({ timeout: 30_000 });
+    tabs.push({ width, page });
+  }
+  return { browser, tabs };
+}
+
+/** Screenshot each studio window, after the canvas has caught up. Returns the files written. */
+export async function shootWindows(
+  watcher: Watcher,
+  file: (width: number) => string,
+): Promise<string[]> {
+  await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+  const written: string[] = [];
+  for (const { width, page } of watcher.tabs) {
+    await page.screenshot({ path: file(width) });
+    written.push(file(width));
+  }
+  return written;
+}
+
+/**
+ * Click an element in a page's frame, as the person would with Select on,
+ * in the wide window. Throws with what was not found.
+ */
+export async function selectInFrame(
+  watcher: Watcher,
+  target: { page: string; testId: string; nth: number },
+): Promise<void> {
+  const page = watcher.tabs[0]!.page;
+  const frame = page.getByTestId("studio-frame").filter({
+    has: page
+      .getByTestId("studio-frame-title")
+      .filter({ hasText: target.page }),
+  });
+  const element = frame
+    .frameLocator("iframe")
+    .getByTestId(target.testId)
+    .nth(target.nth);
+  await element.waitFor({ timeout: 30_000 });
+  await element.click();
+  // The selection is saved for the agent by the canvas's POST.
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+}
+
+/** Screenshot a URL at a width, the whole page (cut at 4000px), in its own tab. */
+export async function capturePage(
+  browser: Browser,
+  url: string,
+  width: number,
+  path: string,
+): Promise<void> {
+  const page = await browser.newPage({
+    viewport: { width, height: 900 },
+    deviceScaleFactor: 1,
+    colorScheme: "light",
+    reducedMotion: "reduce",
+  });
+  try {
+    await page.goto(url, { waitUntil: "load" });
+    const height = await page.evaluate(
+      () => document.documentElement.scrollHeight,
+    );
+    await page.screenshot({
+      path,
+      fullPage: true,
+      ...(height > 4000 ? { clip: { x: 0, y: 0, width, height: 4000 } } : {}),
+    });
+  } finally {
+    await page.close();
+  }
+}
+
+/**
+ * A page's outline: its landmarks, headings and controls in document order,
+ * each as `tag: text` (text cut to 40 characters). Elements inside the
+ * site's header and footer count once, as the landmark.
+ */
+export async function outline(
+  browser: Browser,
+  url: string,
+): Promise<string[]> {
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+  });
+  try {
+    await page.goto(url, { waitUntil: "load" });
+    return await page.evaluate(() => {
+      const items: string[] = [];
+      const wanted =
+        "header, nav, main, footer, section, article, h1, h2, h3, a, button, img, form, input";
+      for (const element of document.body.querySelectorAll(wanted)) {
+        const tag = element.tagName.toLowerCase();
+        if (
+          tag !== "header" &&
+          tag !== "footer" &&
+          element.closest("header, footer")
+        ) {
+          continue;
+        }
+        const text =
+          tag === "img"
+            ? ((element as HTMLImageElement).alt ?? "")
+            : [
+                  "header",
+                  "footer",
+                  "main",
+                  "section",
+                  "article",
+                  "nav",
+                  "form",
+                ].includes(tag)
+              ? ""
+              : (element.textContent ?? "")
+                  .replace(/\s+/g, " ")
+                  .trim()
+                  .slice(0, 40);
+        items.push(text ? `${tag}: ${text}` : tag);
+      }
+      return items;
+    });
+  } finally {
+    await page.close();
+  }
+}
+
+/**
+ * The share of pixels that differ between two PNGs, compared on a canvas the
+ * size of the larger one (white where one image does not reach). A pixel
+ * differs when its red, green and blue differ by more than 48 in sum.
+ */
+export async function diffRatio(
+  browser: Browser,
+  first: string,
+  second: string,
+): Promise<number> {
+  const page = await browser.newPage();
+  try {
+    const urls = [first, second].map(
+      (file) =>
+        `data:image/png;base64,${readFileSync(file).toString("base64")}`,
+    );
+    return await page.evaluate(async ([a, b]) => {
+      const load = (src: string) =>
+        new Promise<HTMLImageElement>((resolve, reject) => {
+          const image = new Image();
+          image.onload = () => resolve(image);
+          image.onerror = () => reject(new Error("an image did not load"));
+          image.src = src;
+        });
+      const [one, two] = await Promise.all([load(a!), load(b!)]);
+      const width = Math.max(one.width, two.width);
+      const height = Math.max(one.height, two.height);
+      const pixels = (image: HTMLImageElement) => {
+        const canvas = new OffscreenCanvas(width, height);
+        const context = canvas.getContext("2d")!;
+        context.fillStyle = "#fff";
+        context.fillRect(0, 0, width, height);
+        context.drawImage(image, 0, 0);
+        return context.getImageData(0, 0, width, height).data;
+      };
+      const p = pixels(one);
+      const q = pixels(two);
+      let differ = 0;
+      for (let index = 0; index < p.length; index += 4) {
+        const sum =
+          Math.abs(p[index]! - q[index]!) +
+          Math.abs(p[index + 1]! - q[index + 1]!) +
+          Math.abs(p[index + 2]! - q[index + 2]!);
+        if (sum > 48) differ++;
+      }
+      return differ / (width * height);
+    }, urls);
+  } finally {
+    await page.close();
+  }
+}

@@ -80,9 +80,10 @@ export const STUDIO_INSTRUCTIONS = [
   "Bascik Studio: you build this Bascik project's pages on the person's canvas.",
   "- Before designing, read what the project has: list_components and list_tokens (and the global stylesheet with read_file).",
   "- Build with the project's components, their variants and its tokens. Never write a style attribute: styles go in a component's scoped <style>, and a look for one use is a variant.",
+  "- A page is a list of component tags: keep the site's own header, footer and head components, and add a component for a new section. No pictures from other sites.",
   "- Design for 360px wide first, then let the layout grow; it must hold at every width, not only at breakpoints.",
   "- After you change a page, run review_page on it and fix every finding, then run it again, before you tell the person the page is done. Look at the screenshots it returns. Its notChecked list is what it did not check: check those yourself or say so.",
-  "- If the person has design guidance or design skills installed, follow them.",
+  "- If the person has design guidance or design skills installed, follow them. They can add some with: npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y",
   "- Say what you changed and which file; the canvas shows it live.",
 ].join("\n");
 
@@ -326,7 +327,7 @@ export function studioTools(project: Project): Tool[] {
     {
       name: "create_variant",
       description:
-        'Add a named variant to a component, for "this one should look different": an empty rule .root[data-variant="<name>"] at the end of its scoped <style>, under its root element\'s class. A variant styles the root element only. Then fill the rule with edit_component (prefer the site\'s tokens from list_tokens), and pick it with set_variant or data-variant="<name>" on the tag. Never a style attribute or a class on the tag: an inherited class stays global, so the component\'s own rule would not match it.',
+        'Add a named variant to a component, for "this one should look different": an empty rule <root>[data-variant="<name>"] at the end of its scoped <style>, where <root> is its root element\'s first class (for a root <article class="card">, the rule is .card[data-variant="featured"]). The answer gives the exact rule. A variant styles the root element; style a part inside it with a longer selector such as .card[data-variant="featured"] .title. Then fill the rule with edit_component (prefer the site\'s tokens from list_tokens), and pick it for one tag with set_variant (the person\'s selection) or data-variant="<name>" on that tag with edit_page. Never a style attribute or a class on the tag: an inherited class stays global, so the component\'s own rule would not match it.',
       inputSchema: schema({
         component: { type: "string", description: "The tag name." },
         name: {
@@ -338,8 +339,14 @@ export function studioTools(project: Project): Tool[] {
       run: async (input) => {
         const component = input.component as string;
         const name = input.name as string;
-        await createVariant(project, component, name);
-        return `<${component}> has the variant "${name}". Fill its rule with edit_component.`;
+        const { variants } = await componentVariants(project, component);
+        if (variants.includes(name)) {
+          throw new Error(
+            `<${component}> already has the variant "${name}". Change its look with edit_component, and pick it for one tag with set_variant or data-variant="${name}" on that tag.`,
+          );
+        }
+        const selector = await createVariant(project, component, name);
+        return `<${component}> has the variant "${name}": an empty rule for ${selector} is at the end of its <style>. Fill that rule with edit_component (find "${selector} {" and add the declarations after it), then pick it for one tag with set_variant or data-variant="${name}" on that tag.`;
       },
     },
     {
@@ -392,7 +399,7 @@ export function studioTools(project: Project): Tool[] {
     {
       name: "write_page",
       description:
-        "Create a page, or replace all of an existing page, with the HTML given. A new page gets a frame on the canvas. A page is a whole document that reads as a list of component tags. Write no style attributes: styles go in a component's scoped <style>.",
+        "Create a page, or replace all of an existing page, with the HTML given. A new page gets a frame on the canvas. A page is a whole document that reads as a list of component tags: keep the site's own head, header and footer components (read another page first), and put a new section in its own component. Use no pictures from other sites. Write no style attributes: styles go in a component's scoped <style>.",
       inputSchema: schema({
         page: PAGE,
         html: { type: "string", description: "The whole page." },
@@ -451,7 +458,7 @@ export function studioTools(project: Project): Tool[] {
     {
       name: "write_component",
       description:
-        "Create a component, or replace an existing one's template, in whichever component folder has it; a new one goes in the first folder the config names. Order: <style>, then the markup with one semantic root element, then an optional <script>. Its CSS is scoped to it; write no style attributes. A look for only some uses is a variant (create_variant), not a copy of the component.",
+        "Create a component, or replace an existing one's template, in whichever component folder has it; a new one goes in the first folder the config names. Order: <style>, then the markup with one semantic root element, then an optional <script>. Its CSS is scoped to it; write no style attributes. A look for only some uses is a variant (create_variant), not a copy of the component. Children passed to the tag go where an element with data-bascik-slot is (the element itself is replaced, so style its parent); a native <slot> is not one.",
       inputSchema: schema({
         name: {
           type: "string",

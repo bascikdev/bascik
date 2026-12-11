@@ -33,7 +33,8 @@
   "scripts": {
     "unit": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "e2e": "playwright test --reporter=line"
+    "e2e": "playwright test --reporter=line",
+    "trial": "node trials/run.ts"
   },
   "dependencies": {
     "@bascik/bascik": "^1.2.0",

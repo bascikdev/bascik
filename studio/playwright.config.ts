@@ -3,8 +3,9 @@ import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export const PORT = 4800;
-export const PROJECT_PORT = 4801;
+// STUDIO_E2E_PORT moves both, for a machine where another studio holds 4800.
+export const PORT = Number(process.env.STUDIO_E2E_PORT ?? 4800);
+export const PROJECT_PORT = PORT + 1;
 
 // The specs change the project (pages, studio.json), so each run works on a
 // fresh copy of the fixture, outside the repository, with the shared
