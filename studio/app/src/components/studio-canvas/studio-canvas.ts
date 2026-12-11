@@ -125,6 +125,8 @@ function drawView(): void {
   canvas.style.backgroundPosition = `${view.x}px ${view.y}px`;
   fit.textContent = `${Math.round(view.scale * 100)}%`;
   sessionStorage.setItem(VIEW_KEY, JSON.stringify(view));
+  // The titles' font follows the zoom, so what fits in them changes.
+  for (const { frame, element } of shown.values()) fitTitle(frame, element);
 }
 
 function drawFrame(frame: Frame, element: HTMLElement): void {
@@ -133,8 +135,23 @@ function drawFrame(frame: Frame, element: HTMLElement): void {
   element.style.width = `${frame.width}px`;
   // The title sits above the page, so the page itself is `height` tall.
   part(element, "view").style.height = `${frame.height}px`;
-  part(element, "title").textContent =
-    `${frame.page} · ${frame.width} × ${frame.height}`;
+  fitTitle(frame, element);
+}
+
+/**
+ * A frame's title is "name · W × H" when that fits the frame's drawn width;
+ * otherwise the name alone, the size dropped whole (and a name too long
+ * for even that ends in an ellipsis, from CSS). The full title is always
+ * the button's accessible name and tooltip. Measured, so it is right at
+ * every zoom. O(1) per frame.
+ */
+function fitTitle(frame: Frame, element: HTMLElement): void {
+  const title = part(element, "title");
+  const full = `${frame.page} · ${frame.width} × ${frame.height}`;
+  title.title = full;
+  title.setAttribute("aria-label", full);
+  title.textContent = full;
+  if (title.scrollWidth > title.clientWidth) title.textContent = frame.page;
 }
 
 function select(id: string | null): void {
@@ -267,12 +284,27 @@ async function refresh(): Promise<void> {
   }
 }
 
+/**
+ * Show every frame, centered in the part of the canvas the toolbar leaves,
+ * titles included: a title is drawn above its frame at one size on screen
+ * whatever the zoom, so its band is measured on screen and kept out of the
+ * room the frames are fitted to.
+ */
 function fitAll(): void {
   const { width, height } = canvas.getBoundingClientRect();
-  view = fitView(
+  const top = bar.offsetTop + bar.offsetHeight;
+  const first = shown.values().next().value?.element;
+  const band = first
+    ? part(first, "view").getBoundingClientRect().top -
+      part(first, "title").getBoundingClientRect().top
+    : 0;
+  const fitted = fitView(
     [...shown.values()].map(({ frame }) => frame),
-    { width, height },
+    { width, height: height - top - band },
   );
+  // A frame's place is its title's top, so the frames' boxes start there
+  // and the band adds to their height: room for it was kept out above.
+  view = { ...fitted, y: fitted.y + top };
   drawView();
 }
 

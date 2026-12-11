@@ -50,7 +50,7 @@ interface Pick {
   path: { at: string; tag: string }[];
 }
 
-/** The properties always offered; others written on the element follow. */
+/** The properties "Add a style" offers; a rule may set others, shown too. */
 const STYLES = [
   "color",
   "background",
@@ -101,6 +101,7 @@ const newVariantCancel = byId<HTMLButtonElement>(
 );
 const field = byId<HTMLTemplateElement>(document.getElementById("field"));
 const prop = byId<HTMLTemplateElement>(document.getElementById("prop"));
+const addStyle = byId<HTMLSelectElement>(document.getElementById("add-style"));
 const earlier = byId<HTMLButtonElement>(document.getElementById("earlier"));
 const later = byId<HTMLButtonElement>(document.getElementById("later"));
 const duplicate = byId<HTMLButtonElement>(document.getElementById("duplicate"));
@@ -206,72 +207,112 @@ function tokenChoices(select: HTMLSelectElement, property: string): void {
   );
 }
 
-/**
- * One labeled input that saves when its value was changed and committed: a
- * prop (its label above it) or a style property (a row of the style grid,
- * with the token choices beside it).
- */
-function addField(
-  list: HTMLElement,
+/** One prop: its label above its field, saved when the value is committed. */
+function addProp(
   name: string,
   value: string,
+  placeholder: string,
   save: (value: string) => void,
-  placeholder = "",
-  offerTokens = false,
 ): void {
-  const row = clone(offerTokens ? field : prop);
+  const row = clone(prop);
   part(row, "name").textContent = name;
   const input = part<HTMLInputElement>(row, "value");
   input.value = value;
   input.placeholder = placeholder;
   input.dataset.testid = `studio-inspector-${name}`;
   input.addEventListener("change", () => save(input.value));
-  if (!offerTokens) {
-    list.append(row);
-    return;
-  }
+  props.append(row);
+}
+
+/** What saves a style property of the rule shown; set by addStyleFields. */
+let saveStyle: (property: string, value: string) => void = () => {};
+
+/**
+ * One style row: the property, its value field with the token choice
+ * attached, and a remove button. A row the rule does not set yet (just
+ * added) writes nothing until a value is committed.
+ */
+function addStyleRow(property: string, value: string, focus = false): void {
+  const row = clone(field);
+  const input = part<HTMLInputElement>(row, "value");
+  part(row, "name").textContent = property;
+  // The row's name is drawn beside the field; the field carries it too.
+  input.setAttribute("aria-label", property);
+  input.value = value;
+  input.dataset.testid = `studio-inspector-${property}`;
+  input.addEventListener("change", () => saveStyle(property, input.value));
+  const remove = part<HTMLButtonElement>(row, "remove");
+  remove.setAttribute("aria-label", `Remove ${property}`);
+  remove.title = `Remove ${property}`;
+  remove.dataset.testid = `studio-inspector-${property}-remove`;
+  remove.addEventListener("click", () => {
+    // Set in the file: an empty value takes the declaration off. Only
+    // added here: the row goes, and nothing is written.
+    if (value !== "") saveStyle(property, "");
+    else {
+      row.remove();
+      offerStyles();
+    }
+  });
   const select = part<HTMLSelectElement>(row, "token");
   if ((tokens?.tokens.length ?? 0) > 0) {
-    tokenChoices(select, name);
+    tokenChoices(select, property);
     select.hidden = false;
-    select.setAttribute("aria-label", `Token for ${name}`);
-    select.dataset.testid = `studio-inspector-${name}-token`;
+    select.setAttribute("aria-label", `Token for ${property}`);
+    select.title = `Token for ${property}`;
+    select.dataset.testid = `studio-inspector-${property}-token`;
     const showToken = () => {
       const named = tokenOf(input.value);
       select.value =
         named && tokens!.tokens.some((token) => token.name === named)
           ? named
           : "";
-      select.classList.toggle("chosen", select.value !== "");
     };
     showToken();
     input.addEventListener("input", showToken);
     select.addEventListener("change", () => {
       if (select.value === "") return;
       input.value = `var(${select.value})`;
-      showToken();
-      save(input.value);
+      saveStyle(property, input.value);
     });
   }
-  list.append(row);
+  styles.append(row);
+  if (focus) input.focus();
 }
 
-/** The style fields for one rule, each saved through `save`. */
+/** The properties shown as rows, in order. */
+const shownStyles = (): string[] =>
+  [...styles.children].map(
+    (row) => part(row as HTMLElement, "name").textContent ?? "",
+  );
+
+/** "Add a style" offers the usual properties that have no row yet. */
+function offerStyles(): void {
+  const taken = shownStyles();
+  addStyle.replaceChildren(
+    new Option("Add a style…", ""),
+    ...STYLES.filter((name) => !taken.includes(name)).map(
+      (name) => new Option(name, name),
+    ),
+  );
+  addStyle.hidden = addStyle.options.length === 1;
+}
+addStyle.addEventListener("change", () => {
+  if (addStyle.value === "") return;
+  addStyleRow(addStyle.value, "", true);
+  offerStyles();
+});
+
+/** The style rows for one rule (only what it sets), each saved through `save`. */
 function addStyleFields(
   rule: Record<string, string>,
   save: (property: string, value: string) => void,
 ): void {
-  const written = Object.keys(rule).filter((name) => !STYLES.includes(name));
-  for (const property of [...STYLES, ...written]) {
-    addField(
-      styles,
-      property,
-      rule[property] ?? "",
-      (value) => save(property, value),
-      "",
-      true,
-    );
+  saveStyle = save;
+  for (const [property, value] of Object.entries(rule)) {
+    if (value !== "") addStyleRow(property, value);
   }
+  offerStyles();
   // Say where the tokens come from when there are none, so an empty list
   // is not a mystery.
   if (tokens === null) {
@@ -358,13 +399,12 @@ function draw(details: Details, pick: Pick): void {
   ];
   propsGroup.hidden = names.length === 0;
   for (const name of names) {
-    addField(
-      props,
+    addProp(
       name,
       details.props[name] ?? "",
+      details.defaults[name] ?? "",
       (value) =>
         void change({ op: "prop", name, value: value === "" ? null : value }),
-      details.defaults[name] ?? "",
     );
   }
 
@@ -375,6 +415,7 @@ function draw(details: Details, pick: Pick): void {
 
   drawVariant(details);
   styles.replaceChildren();
+  addStyle.hidden = true;
   tokensNote.hidden = true;
   const picked = details.variant;
   // Say where a style change goes before it is made. A page's element has

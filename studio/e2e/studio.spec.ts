@@ -156,9 +156,11 @@ test("a phone frame is added for the selected page, resized and removed", async 
   await expect(page.getByTestId("studio-canvas-phone")).toBeDisabled();
   await frameOf(page, "index.html").getByTestId("studio-frame-title").click();
   await page.getByTestId("studio-canvas-phone").click();
-  const phone = page
-    .getByTestId("studio-frame")
-    .filter({ hasText: "index.html · 375 × 812" });
+  // The full title is the title's accessible name; its text drops the size
+  // when the frame is drawn too narrow for it.
+  const phone = page.getByTestId("studio-frame").filter({
+    has: page.getByRole("button", { name: "index.html · 375 × 812" }),
+  });
   await expect(phone).toHaveCount(1);
   await expect(
     phone.frameLocator("iframe").getByRole("heading", { level: 1 }),

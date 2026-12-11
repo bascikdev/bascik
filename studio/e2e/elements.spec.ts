@@ -116,11 +116,12 @@ test("a double click selects inside the component, in the component's file", asy
   await expect(page.getByTestId("studio-inspector-where")).toContainText(
     "src/components/book-card/book-card.html",
   );
-  // The path leads back out to the tag written in the page.
-  await page
-    .getByTestId("studio-inspector-step")
-    .filter({ hasText: "component" })
-    .click();
+  // The path leads back out to the tag written in the page, named after
+  // its component.
+  const steps = page.getByTestId("studio-inspector-step");
+  await expect(steps).toContainText(["book-card", "article", "p"]);
+  await expect(steps.filter({ hasText: "component" })).toHaveCount(0);
+  await steps.filter({ hasText: /^book-card$/ }).click();
   await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
     "<book-card>",
   );

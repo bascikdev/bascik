@@ -16,7 +16,17 @@ import { join } from "node:path";
 //   (marked `data-scrolls`);
 // - a label's text sits directly above its field (8px at most, same left
 //   edge) or beside it (8px from the label column, which is only as wide as
-//   the longest label in its grid).
+//   the longest label in its grid);
+// - after "fit", the frames with their titles are centered in the part of the
+//   canvas under the toolbar (2px), and no frame title is cut inside its
+//   size: it shows "name · W × H" whole, or the name alone (which may end in
+//   an ellipsis), with the full title as its accessible name;
+// - no step of the path is named "component" (a component's tag is named
+//   after its component);
+// - a style row is shown only for a property the rule sets (its value is not
+//   empty, unless it was just added and has the keyboard);
+// - the connect help follows the content directly (16px), never pinned to
+//   the bottom of the panel.
 
 const PROJECT = process.env.STUDIO_E2E_PROJECT!;
 const INDEX = join(PROJECT, "src", "pages", "index.html");
@@ -34,6 +44,10 @@ const HEIGHTS = [800, 600];
 
 /** The rules, checked in the page. Returns one line per broken rule. */
 async function audit(): Promise<string[]> {
+  // Fit the frames to this window, as a person would after resizing it.
+  document
+    .querySelector<HTMLButtonElement>('[data-testid="studio-canvas-fit"]')!
+    .click();
   // The toolbar lays itself out in a ResizeObserver callback: let it run.
   await new Promise((done) =>
     requestAnimationFrame(() => requestAnimationFrame(done)),
@@ -214,8 +228,11 @@ async function audit(): Promise<string[]> {
       f.top >= t.bottom - 1 &&
       f.top - t.bottom <= 9 &&
       Math.abs(f.left - t.left) <= 1;
-    const column =
-      text.parent === label || text.parent.contains(label.control!)
+    // The label's column: the element that holds its text, or the label
+    // itself when it is a grid cell of its own (not wrapping its field).
+    const column = !label.contains(label.control!)
+      ? box(label)
+      : text.parent === label || text.parent.contains(label.control!)
         ? t
         : box(text.parent);
     const beside =
@@ -226,6 +243,84 @@ async function audit(): Promise<string[]> {
     if (!stacked && !beside) {
       problems.push(
         `label "${label.textContent!.replace(/\s+/g, " ").trim().slice(0, 24)}": not directly above or beside ${nameOf(label.control!)}`,
+      );
+    }
+  }
+
+  // Fit centers the frames, titles included, under the toolbar.
+  const frames = [
+    ...document.querySelectorAll('[data-testid="studio-frame"]'),
+  ].map(box);
+  if (frames.length > 0) {
+    const area = {
+      left: box(canvas).left,
+      right: box(canvas).right,
+      top: barBox.bottom,
+      bottom: box(canvas).bottom,
+    };
+    const all = {
+      left: Math.min(...frames.map((b) => b.left)),
+      right: Math.max(...frames.map((b) => b.right)),
+      top: Math.min(...frames.map((b) => b.top)),
+      bottom: Math.max(...frames.map((b) => b.bottom)),
+    };
+    const dx = (all.left + all.right - area.left - area.right) / 2;
+    const dy = (all.top + all.bottom - area.top - area.bottom) / 2;
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+      problems.push(
+        `canvas: fit leaves the frames off center (${dx.toFixed(1)}, ${dy.toFixed(1)})`,
+      );
+    }
+  }
+  // A frame title is never cut inside its size.
+  for (const title of document.querySelectorAll<HTMLElement>(
+    '[data-testid="studio-frame-title"]',
+  )) {
+    const text = title.textContent!.trim();
+    const full = title.getAttribute("aria-label") ?? "";
+    const clipped = title.scrollWidth > title.clientWidth + 1;
+    if (!/ · \d+ × \d+$/.test(full) || !full.startsWith(text)) {
+      problems.push(`frame title "${text}": no full title as its name`);
+    }
+    if (clipped && / · /.test(text)) {
+      problems.push(`frame title "${text}": cut inside its size`);
+    }
+  }
+
+  // A component's tag is named after its component in the path.
+  for (const step of document.querySelectorAll(
+    '[data-testid="studio-inspector-step"]',
+  )) {
+    if (step.textContent!.trim() === "component") {
+      problems.push('path: a step is named "component"');
+    }
+  }
+
+  // Style rows only for what the rule sets.
+  for (const row of document.querySelectorAll(
+    '[data-testid="studio-inspector-styles"] input',
+  )) {
+    const input = row as HTMLInputElement;
+    if (input.value === "" && document.activeElement !== input) {
+      problems.push(`style: an empty row for ${input.dataset.testid}`);
+    }
+  }
+
+  // The connect help follows the content.
+  const connect = document.querySelector('[data-testid="studio-connect"]');
+  if (connect && shown(connect)) {
+    // The content before it: an element that shows something (an empty
+    // spacer pushing it down is not content).
+    let before = connect.previousElementSibling;
+    while (
+      before &&
+      !(shown(before) && (before.textContent!.trim() || before.children.length))
+    ) {
+      before = before.previousElementSibling;
+    }
+    if (before && box(connect).top - box(before).bottom > 17) {
+      problems.push(
+        `connect: ${Math.round(box(connect).top - box(before).bottom)}px under the content`,
       );
     }
   }
@@ -287,6 +382,14 @@ test("the layout holds at every width from 360 to 1920, in every state", async (
   await page.getByTestId("studio-inspector-new-variant-make").click();
   await expect(page.getByTestId("studio-inspector-style-where")).toHaveText(
     /^Variant featured of book-card/,
+  );
+  // One style set from a token, so the variant's rule has a row.
+  await page.getByTestId("studio-inspector-add-style").selectOption("color");
+  await page
+    .getByTestId("studio-inspector-color-token")
+    .selectOption("--color-accent");
+  await expect(page.getByTestId("studio-inspector-color")).toHaveValue(
+    "var(--color-accent)",
   );
   problems.push(...(await sweep(page, "component variant")));
 
@@ -373,4 +476,69 @@ test("the toolbar's More menu holds what does not fit, and works from the keyboa
       "Remove frame",
     ].map((text) => (text === "100%" ? /%$/ : text)),
   );
+});
+
+test("the style section shows what the rule sets, one field per property, and adds the rest one at a time", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(home(page).getByTestId("book-card")).toHaveCount(2);
+  await home(page).getByText("Grace Lin").dblclick();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<p>");
+  const before = read(CARD);
+
+  // The author's rule sets margin and color: two rows, in the rule's order,
+  // nothing else.
+  await expect(page.getByTestId("studio-inspector-style-name")).toHaveText([
+    "margin",
+    "color",
+  ]);
+  // Each row is one field: the token choice inside the value's border.
+  const combo = await page
+    .getByTestId("studio-inspector-color")
+    .evaluate((input) => {
+      const field = input.parentElement!.getBoundingClientRect();
+      const token = input.parentElement!.querySelector("select")!;
+      const at = token.getBoundingClientRect();
+      return (
+        at.left >= field.left &&
+        at.right <= field.right &&
+        at.top >= field.top &&
+        at.bottom <= field.bottom &&
+        getComputedStyle(input.parentElement!).borderTopStyle === "solid"
+      );
+    });
+  expect(combo).toBe(true);
+  await expect(
+    page.getByRole("button", { name: "Remove color" }),
+  ).toBeVisible();
+
+  // "Add a style" offers the rest, adds a row, and gives it the keyboard.
+  const add = page.getByTestId("studio-inspector-add-style");
+  await expect(add.locator("option", { hasText: "color" })).toHaveCount(0);
+  await add.selectOption("padding");
+  await expect(page.getByTestId("studio-inspector-style-name")).toHaveText([
+    "margin",
+    "color",
+    "padding",
+  ]);
+  await expect(page.getByTestId("studio-inspector-padding")).toBeFocused();
+  await expect(add.locator("option", { hasText: "padding" })).toHaveCount(0);
+  // A row only added writes nothing, and its remove takes just the row.
+  await page.getByRole("button", { name: "Remove padding" }).click();
+  await expect(page.getByTestId("studio-inspector-style-name")).toHaveText([
+    "margin",
+    "color",
+  ]);
+  expect(read(CARD)).toBe(before);
+  // A row the rule sets: its remove takes the declaration out of the file.
+  try {
+    await page.getByRole("button", { name: "Remove margin" }).click();
+    await expect(page.getByTestId("studio-inspector-style-name")).toHaveText([
+      "color",
+    ]);
+    expect(read(CARD)).toBe(before.replace("    margin: 0.25rem 0 0;\n", ""));
+  } finally {
+    writeFileSync(CARD, before);
+  }
 });

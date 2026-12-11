@@ -1,5 +1,5 @@
 <!-- @bascik
-The inspector: what is selected inside a frame, and the controls that change it in its source file. It shows the element's text when it holds only text, the props written on a component's tag, and, for an element inside a component, a short list of CSS properties kept in the component's scoped `<style>` rule, so shared by every use. Each style field offers the site's design tokens first (a native `<select>` beside the raw value: the tokens that fit the property, then the rest under "Other"); choosing one writes `var(--name)`. For a component's tag it has a Variant control: pick one of the variants the component defines (`.root[data-variant="name"]` rules in its style block), none, or make a new one; the choice is `data-variant` on that tag, and while a variant is picked the style fields edit that variant's rule in the component. An element of a page takes no style: the panel says styles live in components and points at "Make a component" (plain markup) or a double click into the component (a component's tag). It has buttons to reorder, duplicate and remove the element, and, for plain markup on a page, a form that makes a component of it. An element in a component folder outside the project is marked as shared. Each change is saved when the field loses the keyboard or Enter is pressed. Under it, `studio-connect` says how to connect an agent until it is dismissed.
+The inspector: what is selected inside a frame, and the controls that change it in its source file. It shows the element's text when it holds only text, the props written on a component's tag, and, for an element inside a component, the CSS properties its rule in the component's scoped `<style>` sets, so shared by every use: one row per property set, an "Add a style" select for the others, and a remove button per row. Each value field has the site's design tokens attached (a compact native `<select>` at the field's end: the tokens that fit the property, then the rest under "Other"); choosing one writes `var(--name)`. For a component's tag it has a Variant control: pick one of the variants the component defines (`.root[data-variant="name"]` rules in its style block), none, or make a new one; the choice is `data-variant` on that tag, and while a variant is picked the style fields edit that variant's rule in the component. An element of a page takes no style: the panel says styles live in components and points at "Make a component" (plain markup) or a double click into the component (a component's tag). It has buttons to reorder, duplicate and remove the element, and, for plain markup on a page, a form that makes a component of it. An element in a component folder outside the project is marked as shared. Each change is saved when the field loses the keyboard or Enter is pressed. After its content, `studio-connect` says how to connect an agent: directly under the intro while nothing is selected, one line after the controls once something is.
 
 Props and slots: none. Around it: a grid or flex parent that gives it a column beside the canvas (or, in a window under 720px wide, a panel under it) and a height; it scrolls in itself. It always takes its column, so selecting never moves the canvas; with nothing selected it says how to select. It needs the studio's `/api/element`, `/api/components` and `/api/tokens` routes and the studio's tokens from `style.css`.
 
@@ -146,11 +146,13 @@ Events, on `document`: it listens for `studio:pick` from `studio-canvas`, and se
     font-family: var(--mono);
     font-size: var(--text-xs);
   }
-  /* Style rows: the property, its raw value, the token that writes it. The
-     property column is only as wide as the longest property. */
+  /* Style rows: only the properties the rule sets. Each row is the
+     property, one field (the raw value with the token choice attached,
+     sharing one border), and a remove button. The property column is only
+     as wide as the longest property. */
   .styles {
     display: grid;
-    grid-template-columns: max-content minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: max-content minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--space-1) var(--space-2);
   }
@@ -163,14 +165,70 @@ Events, on `document`: it listens for `studio:pick` from `studio-canvas`, and se
     grid-template-columns: subgrid;
     align-items: center;
   }
-  .property:has(.token[hidden]) .value {
-    grid-column: span 2;
+  .combo {
+    position: relative;
+    display: flex;
+    min-inline-size: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: var(--field);
   }
-  /* The token beside a raw value: quieter until one is chosen. */
+  /* The field's focus ring is drawn around the whole field. */
+  .combo:has(.value:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .combo > .value {
+    flex: 1 1 auto;
+    min-block-size: calc(var(--control) - 2px);
+    border: 0;
+    background: transparent;
+  }
+  .combo > .value:focus-visible {
+    outline: none;
+  }
+  /* The token choice: a compact button-sized select at the field's end,
+     showing only its chevron; the value field shows what it wrote. */
   .token {
+    flex: none;
+    inline-size: var(--control);
+    min-block-size: calc(var(--control) - 2px);
+    padding: 0;
+    border: 0;
+    border-inline-start: 1px solid var(--border-strong);
+    border-radius: 0 var(--r-sm) var(--r-sm) 0;
+    background: transparent;
+    color: transparent;
+    appearance: none;
+    cursor: pointer;
+  }
+  .token:hover {
+    background: var(--elevated);
+  }
+  .token:focus-visible {
+    outline-offset: -3px;
+  }
+  .token :is(option, optgroup) {
+    color: var(--text);
+    background: var(--field);
+  }
+  .chevron {
+    position: absolute;
+    inset-inline-end: calc((var(--control) - 2px - 12px) / 2);
+    inset-block-start: calc(50% - 6px);
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+  .token[hidden] + .chevron {
+    display: none;
+  }
+  .remove {
+    inline-size: var(--control);
+    padding: 0;
+    border-color: transparent;
     color: var(--text-muted);
   }
-  .token.chosen {
+  .remove:hover {
     color: var(--text);
   }
   .text {
@@ -191,9 +249,6 @@ Events, on `document`: it listens for `studio:pick` from `studio-canvas`, and se
   }
   .note:empty {
     display: none;
-  }
-  .spacer {
-    flex: 1 0 0;
   }
 </style>
 <aside class="inspector" aria-label="Selected element">
@@ -355,13 +410,47 @@ Events, on `document`: it listens for `studio:pick` from `studio-canvas`, and se
         id="styles"
         data-testid="studio-inspector-styles"
       ></div>
+      <select
+        id="add-style"
+        aria-label="Add a style"
+        data-testid="studio-inspector-add-style"
+      ></select>
     </fieldset>
     <template id="field">
-      <label class="property" data-row>
-        <span class="label" data-part="name"></span>
-        <input class="value code" data-part="value" autocomplete="off" />
-        <select class="token" data-part="token" hidden></select>
-      </label>
+      <div class="property" data-row data-testid="studio-inspector-style">
+        <span
+          class="label"
+          data-part="name"
+          data-testid="studio-inspector-style-name"
+        ></span>
+        <span class="combo">
+          <input class="value code" data-part="value" autocomplete="off" />
+          <select class="token" data-part="token" hidden></select>
+          <svg
+            class="chevron"
+            width="12"
+            height="12"
+            viewBox="0 0 12 12"
+            aria-hidden="true"
+          >
+            <path
+              d="M3 4.5 6 7.5 9 4.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+        </span>
+        <button class="remove" type="button" data-part="remove">
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+            <path
+              d="M3 3l6 6M9 3l-6 6"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+        </button>
+      </div>
     </template>
   </div>
   <form class="field" id="insert" hidden data-testid="studio-inspector-insert">
@@ -413,7 +502,6 @@ Events, on `document`: it listens for `studio:pick` from `studio-canvas`, and se
     role="status"
     data-testid="studio-inspector-note"
   ></p>
-  <span class="spacer"></span>
   <studio-connect />
 </aside>
 <script src="studio-inspector.ts"></script>

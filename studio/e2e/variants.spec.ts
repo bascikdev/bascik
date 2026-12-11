@@ -63,7 +63,10 @@ test("a new variant on one of two cards changes only that card, in the page and 
     ),
   );
 
+  // A new variant's rule sets nothing: no style rows, only "Add a style".
+  await expect(page.getByTestId("studio-inspector-style")).toHaveCount(0);
   // A token in the variant's color field writes var(--…) into its rule.
+  await page.getByTestId("studio-inspector-add-style").selectOption("color");
   const token = page.getByTestId("studio-inspector-color-token");
   await expect(token.locator("optgroup").first()).toHaveAttribute(
     "label",
@@ -150,6 +153,8 @@ test("a component's style field offers tokens, and with none it says where it lo
       { timeout: 2000 },
     );
   }).toPass();
+  // The author's rule sets no padding: add its row to see its choices.
+  await page.getByTestId("studio-inspector-add-style").selectOption("padding");
   const padding = page.getByTestId("studio-inspector-padding-token");
   await expect(padding.locator("optgroup").first()).toHaveAttribute(
     "label",
@@ -164,6 +169,9 @@ test("a component's style field offers tokens, and with none it says where it lo
       "<book-card>",
     );
     await home(page).getByText("Grace Lin").dblclick();
+    await page
+      .getByTestId("studio-inspector-add-style")
+      .selectOption("padding");
     await expect(page.getByTestId("studio-inspector-tokens-note")).toHaveText(
       "No design tokens found. The studio looks for custom properties on :root and html in the stylesheets the pages and components link from src/pages: none are linked. /css/styles.css is not a file in src/pages.",
     );

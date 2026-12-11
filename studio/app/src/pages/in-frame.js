@@ -45,21 +45,31 @@
     return boxes[index];
   };
 
+  /** The component a root belongs to: its template file's name, as in
+   * `src/components/book-card/book-card.html:3:1`, read from the root's own
+   * mark. */
+  const componentName = (root) =>
+    (root.getAttribute(MARK) ?? "")
+      .replace(/:\d+:\d+$/, "")
+      .split("/")
+      .pop()
+      .replace(/\.html$/, "") || "component";
+
   /** The marks on an element and its ancestors, innermost first. */
   function marksFrom(target) {
     const found = [];
     for (let el = target; el && el.nodeType === 1; el = el.parentElement) {
       for (const attribute of [MARK, USE_MARK]) {
         const at = el.getAttribute(attribute);
-        // A component's root carries two marks: where its tag is written
-        // (named "component" in the path) and its own template's.
+        // A component's root carries two marks: where its tag is written,
+        // named in the path after the component, and its own template's.
         const isUse = attribute === USE_MARK;
         if (at) {
           found.push({
             element: el,
             at,
             attribute,
-            tag: isUse ? "component" : el.localName,
+            tag: isUse ? componentName(el) : el.localName,
           });
         }
       }
