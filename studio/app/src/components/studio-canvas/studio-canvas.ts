@@ -38,6 +38,7 @@ const zoomIn = byId<HTMLButtonElement>(document.getElementById("zoom-in"));
 const zoomOut = byId<HTMLButtonElement>(document.getElementById("zoom-out"));
 const mode = byId<HTMLButtonElement>(document.getElementById("mode"));
 const copy = byId<HTMLButtonElement>(document.getElementById("copy"));
+const review = byId<HTMLButtonElement>(document.getElementById("review"));
 const phone = byId<HTMLButtonElement>(document.getElementById("phone"));
 const tablet = byId<HTMLButtonElement>(document.getElementById("tablet"));
 const edit = byId<HTMLButtonElement>(document.getElementById("edit"));
@@ -54,7 +55,7 @@ const actionsRule = byId<HTMLElement>(document.getElementById("actions-rule"));
 /* ---- The toolbar: one row, and a More menu for what does not fit ---- */
 
 /** The actions that can go to the More menu, in the toolbar's order. */
-const OVERFLOW = [phone, tablet, copy, edit, remove];
+const OVERFLOW = [review, phone, tablet, copy, edit, remove];
 /** The toolbar's distance from each side of the canvas. */
 const BAR_INSET = 8;
 
@@ -154,6 +155,9 @@ function fitTitle(frame: Frame, element: HTMLElement): void {
   if (title.scrollWidth > title.clientWidth) title.textContent = frame.page;
 }
 
+/** True while a review runs: one at a time. */
+let reviewing = false;
+
 function select(id: string | null): void {
   selected = id !== null && shown.has(id) ? id : null;
   for (const [frameId, { element }] of shown) {
@@ -162,6 +166,7 @@ function select(id: string | null): void {
   for (const button of [phone, tablet, copy, edit, remove]) {
     button.disabled = selected === null;
   }
+  review.disabled = selected === null || reviewing;
 }
 
 /** What went wrong with the last change, and with the last read. */
@@ -460,6 +465,43 @@ copy.addEventListener("click", async () => {
     fitAll();
   }
 });
+/** Tell the inspector how a review is going. */
+const reviewNews = (detail: object) =>
+  document.dispatchEvent(new CustomEvent("studio:review", { detail }));
+
+review.addEventListener("click", async () => {
+  const frame = selectedFrame();
+  if (!frame || reviewing) return;
+  reviewing = true;
+  select(selected);
+  reviewNews({ page: frame.page, state: "running" });
+  try {
+    const response = await fetch("/api/review", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ page: frame.page }),
+    });
+    const data = (await response.json()) as { error?: string };
+    reviewNews(
+      response.ok
+        ? { page: frame.page, frame: frame.id, state: "done", review: data }
+        : {
+            page: frame.page,
+            state: "failed",
+            error: data.error ?? `The studio answered ${response.status}.`,
+          },
+    );
+  } catch {
+    reviewNews({
+      page: frame.page,
+      state: "failed",
+      error: "The studio's server is not answering. The page was not reviewed.",
+    });
+  } finally {
+    reviewing = false;
+    select(selected);
+  }
+});
 phone.addEventListener("click", () => void another(PHONE));
 tablet.addEventListener("click", () => void another(TABLET));
 remove.addEventListener("click", () => {
@@ -699,6 +741,19 @@ document.addEventListener("studio:repick", (event) => {
       at.replace(/:\d+:\d+$/, "") === picked.at.replace(/:\d+:\d+$/, "");
     pick({ ...picked, at, version: sameFile ? picked.version : undefined });
   }
+});
+
+// A review finding selects its element by its source position. The frame
+// draws the selection and sends its path when it has the element.
+document.addEventListener("studio:select", (event) => {
+  const { frame, at } = (event as CustomEvent<{ frame: string; at: string }>)
+    .detail;
+  if (!shown.has(frame)) {
+    say("change", "That frame is no longer on the canvas.");
+    return;
+  }
+  select(frame);
+  pick({ frame, at, path: [] });
 });
 
 // A frame that slides out from under a still pointer (frames are laid out

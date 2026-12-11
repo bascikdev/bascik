@@ -126,17 +126,48 @@ claude mcp add bascik-studio -- bascik-studio mcp path/to/project
 
 In this repository, where `bascik-studio` is not installed, use `node studio/src/cli.ts mcp path/to/project` in its place. Keep the canvas open beside the agent while it works: a page it writes appears as a frame within a second and a half.
 
-The tools are `get_selection`, `extract_selection`, `list_files`, `read_file`, `edit_file`, `render_page`, `list_frames`, `list_components` (with each component's variants), `create_variant`, `set_variant` (on the selected tag), `list_tokens`, `read_page`, `write_page`, `edit_page`, `duplicate_page`, `promote_page`, `delete_page`, `read_component`, `write_component`, `edit_component`, `add_frame`, `place_frame` and `remove_frame`. What your agent may run without asking is up to its own permission settings: the studio adds no prompt of its own.
+The tools are `get_selection`, `extract_selection`, `list_files`, `read_file`, `edit_file`, `render_page`, `list_frames`, `list_components` (with each component's variants), `create_variant`, `set_variant` (on the selected tag), `list_tokens`, `review_page`, `read_page`, `write_page`, `edit_page`, `duplicate_page`, `promote_page`, `delete_page`, `read_component`, `write_component`, `edit_component`, `add_frame`, `place_frame` and `remove_frame`. What your agent may run without asking is up to its own permission settings: the studio adds no prompt of its own.
 
 **Directions side by side.** Ask for a few versions of a page and the agent copies it with `duplicate_page` (to `drafts/index-1.html`, or a name it gives) and changes each copy; every copy has its own frame, so they sit next to the original. The **Duplicate** button does the same for the selected page. When you have picked one, say so: `promote_page` replaces the page with the draft and deletes the draft. Pages under `src/pages/drafts` are real pages: delete the ones you do not keep before you deploy.
 
+When an agent connects, the studio's MCP server sends it the working rules (the protocol's `instructions`): read the components and tokens first, build with components, variants and tokens and never a `style` attribute, design from 360px up, run `review_page` after changing a page and fix every finding before saying it is done, look at its screenshots, and follow the person's own design guidance or skills when they have them.
+
 An agent can read any text file under `src` (the global stylesheet and shared scripts, so what it makes matches the site), change one that is not a page or component, read and change components in every component folder, and ask the project's dev server for a page as built (`render_page`) to check its own work. The tools tell it to write no `style` attributes. Frame ids never change once given.
+
+## Review
+
+AI agents are poor at layout: they build for one width and call it done. **Review** checks a page in a real browser at every width that matters and lists what is wrong, with where it is in the source, so the agent (or you) can fix it. Select a frame and press **Review** in the toolbar (it moves to the More menu when the toolbar is short of room), or let your agent call `review_page`. `POST /api/review` with `{ "page": "index.html" }` does the same.
+
+The findings show above the inspector: a summary line ("3 findings at 12 widths; contrast not checked on 4 elements."), then one row per finding with its rule, the widths, the file and line, where its component is used, and what was measured. A finding with a source position selects its element in the frame when clicked. Under "What was checked, at which widths" are the rules, what was not checked, every width with why, and the screenshots.
+
+**The widths.** 360 (the narrowest width the studio designs for) and 1920; 390, 768 and 1440 (the screenshots); for every breakpoint B the page's CSS declares, B - 1, B and B + 1; and the midpoint between neighboring breakpoints (360 and 1920 count at the ends). Breakpoints are read in the browser from every stylesheet the page loads (its linked stylesheets and its components' `<style>` blocks): `min-width`, `max-width` and range queries (`width < 720px`) in px, em or rem (an em is 16px, the browser's initial size), a fraction floored (`max-width: 719.98px` is 719, so 719 and 720 are both checked). `@container` queries, heights and other features are not breakpoints. At most 40 widths: past that, the bounds and screenshots stay first, then every B, then every B - 1 and B + 1, then midpoints, and the widths left out are listed as not checked. Each width is paired with a height: 812 under 768 wide, 1024 under 1024, else 900. A breakpoint under 360 or over 1920 is listed as not checked.
+
+**What is checked**, one rule each (the rule's definition is in the review's `checked` list, word for word as `src/review/rules.ts` states it):
+
+- `page-overflow`: the document is wider than the window.
+- `past-viewport`: a visible element ends more than 1px past the window's right edge or starts before its left edge; the outermost one only. Let through: clipped or scrolled inside a box that is within the window (a carousel; html and body do not count), and an element entirely off-screen that is positioned or transformed (a skip link, a closed menu).
+- `text-clipped`: text of an element's own cut off by overflow hidden or clip, by more than 1px. An ellipsis (`text-overflow: ellipsis`) or a line clamp is intended; overflow auto or scroll is not clipping.
+- `text-overflow`: text wider than its box with overflow visible.
+- `overlap`: two sibling elements in the flow, both holding content, crossing by more than 1px both ways. Let through: negative margins, relative offsets and transforms (pulled on purpose); inline boxes.
+- `wrapped-row`: a flex row with `flex-wrap` whose children sit on more than one line, when every child is a control, or the last line holds one control alone while another line holds two or more. Let through: every child as wide as the row (stacked on purpose). Grid is not checked.
+- `contrast`: text against the colors painted under it (the browser's hit test, translucent colors composited, a page with no background is white) below 4.5:1, or 3:1 for large text (24px, or 18.66px bold). When the background is an image, a gradient or media, under opacity, a filter or a blend mode, covered, outside the window, or the text color is transparent, the element is counted as **not checked**, never passed.
+- `input-name`: a field with no aria-labelledby text, aria-label, label text, title or placeholder.
+- `image-alt`: an `img` with no `alt` (`alt=""` is decorative and passes).
+- `target-size`: a control under 24 × 24 CSS px, unless WCAG 2.2's exceptions hold (a 24px circle on it touches no other target; inline in text; a native checkbox or radio).
+
+Findings are grouped across widths (one per rule and element, with a width range over the matrix), ordered by the list above, then by how many widths; at most 50, the rest counted by rule.
+
+**What is not checked**, and says so in every review: heights other than the paired one, states after an interaction (open menus, hover, focus, form errors), keyboard order and focus visibility, the dark color scheme (pages load with `prefers-color-scheme: light`), grid wrapping, positioned overlap, placeholder contrast, aspect ratios and motion. "No findings" means no findings for the listed rules at the listed widths.
+
+**Screenshots** at 390, 768 and 1440, full page (cut at 4000px tall, and said), are saved to `.bascik/studio/review/<page>/<width>.png` and returned with their paths; over MCP, `review_page` also returns the three as images.
+
+**Chromium.** The studio depends on `playwright-core` (no browser download; the same version as the repository's `@playwright/test`, kept equal by a test). A review uses, in order: the executable in `CHROMIUM_PATH`, the Chromium Playwright installs (`npx playwright-core@<version> install chromium`; `npx playwright install chromium` in this repository and in CI installs the same build), or Google Chrome. When none starts, the review answers `Review needs a Chromium, and none could start. Install one with: npx playwright-core@<version> install chromium …` and changes nothing. A review needs the canvas running (it loads the page from the project's dev server); without it, it says to start `bascik-studio`.
 
 ## What it will and will not do
 
 - It writes only `src/pages`, the component folders the project's config names (`directory.components`, read from the config when the studio starts, `dev` export first, as the dev server reads it), existing text files under `src`, and `studio.json`. An element is edited only when its file's real path is inside the pages folder or one of those component folders; any other file, or a link that leads out of them, is refused with "That is not an element of this project". A page or component name with `..`, a leading `/`, or a folder that links outside its folder is refused before the disk is touched. Two component files with the same name are refused, as Bascik refuses them.
 - A request that changes something must come from the studio's own page, opened at `localhost`. Another site open in the same browser, and another server on the same computer, get a 403.
-- The project's dev server compiles your real sources. A generated `.bascik/studio/config.mjs` enables Bascik's `sourcePositions` and adds the studio's `/in-frame.js` through `devScripts`. Elements carry `data-bascik-at="<file>:<line>:<column>"`; a component root also carries `data-bascik-used-at` for its usage tag. `x-frame-options` stays off so pages may be framed. Nothing from Studio is written into `src`, and your own config is untouched. `.bascik/studio/` holds only the generated config, selection and server files; add `.bascik/` to `.gitignore`. Positions and dev scripts are absent from production builds.
+- The project's dev server compiles your real sources. A generated `.bascik/studio/config.mjs` enables Bascik's `sourcePositions` and adds the studio's `/in-frame.js` through `devScripts`. Elements carry `data-bascik-at="<file>:<line>:<column>"`; a component root also carries `data-bascik-used-at` for its usage tag. `x-frame-options` stays off so pages may be framed. Nothing from Studio is written into `src`, and your own config is untouched. `.bascik/studio/` holds only the generated config, selection and server files and the review screenshots; add `.bascik/` to `.gitignore`. Positions and dev scripts are absent from production builds.
 - A frame identifies itself by its window, not a page name supplied by its script. The script reports its URL path when ready. After following a link to another route, that frame cannot select or move elements: the canvas shows a note asking you to reload it. Query strings and fragments do not change the route, and a trailing slash is accepted.
 - When the studio's server stops answering, the canvas says so and keeps what is on screen; a change that could not be saved says it was not saved. A `studio.json` that cannot be read is reported, never reset.
 
@@ -154,7 +185,7 @@ An agent can read any text file under `src` (the global stylesheet and shared sc
 
 ## Not here yet
 
-Moving an element into another parent, a color picker, undo in the studio (your editor's and git's still work), component frames, screenshots for agents, paste from Figma or a web page, comments and multiplayer.
+Moving an element into another parent, a color picker, undo in the studio (your editor's and git's still work), component frames, a screenshot of one frame for agents (Review saves and returns screenshots of a page), paste from Figma or a web page, comments and multiplayer.
 
 ## License
 

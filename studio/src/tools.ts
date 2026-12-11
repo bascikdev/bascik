@@ -5,6 +5,8 @@
  * permission prompt, so the tools carry no approval rule of their own.
  */
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { reviewPage } from "./review/review.ts";
 import { declaredProps } from "./source.ts";
 import {
   addFrame,
@@ -50,17 +52,39 @@ export interface ToolInputSchema {
   required?: readonly string[];
 }
 
+/** A tool's answer with images: text, then PNG images, base64. */
+export interface ToolAnswer {
+  text: string;
+  images: { data: string; mimeType: "image/png" }[];
+}
+
 /**
  * Something an agent can call. `run` returns text for the agent to read,
- * usually JSON; a thrown error is reported to it as a failed call, with the
- * error's message, so it can try something else.
+ * usually JSON, or text with images; a thrown error is reported to it as a
+ * failed call, with the error's message, so it can try something else.
  */
 export interface Tool {
   name: string;
   description: string;
   inputSchema: ToolInputSchema;
-  run(input: Record<string, unknown>): Promise<string> | string;
+  run(
+    input: Record<string, unknown>,
+  ): Promise<string | ToolAnswer> | string | ToolAnswer;
 }
+
+/**
+ * What every connected agent is told when it connects (the MCP
+ * `instructions`): the studio's working rules. Under 200 words.
+ */
+export const STUDIO_INSTRUCTIONS = [
+  "Bascik Studio: you build this Bascik project's pages on the person's canvas.",
+  "- Before designing, read what the project has: list_components and list_tokens (and the global stylesheet with read_file).",
+  "- Build with the project's components, their variants and its tokens. Never write a style attribute: styles go in a component's scoped <style>, and a look for one use is a variant.",
+  "- Design for 360px wide first, then let the layout grow; it must hold at every width, not only at breakpoints.",
+  "- After you change a page, run review_page on it and fix every finding, then run it again, before you tell the person the page is done. Look at the screenshots it returns. Its notChecked list is what it did not check: check those yourself or say so.",
+  "- If the person has design guidance or design skills installed, follow them.",
+  "- Say what you changed and which file; the canvas shows it live.",
+].join("\n");
 
 const PAGE = {
   type: "string",
@@ -254,6 +278,30 @@ export function studioTools(project: Project): Tool[] {
               ? `${html.slice(0, MAX_RENDERED)}\n… (cut: ${html.length} characters in all)`
               : html,
         });
+      },
+    },
+    {
+      name: "review_page",
+      description:
+        "Check a page for layout and accessibility defects at every width that matters, in a real browser, and get screenshots. It loads the page from the project's dev server at 360px, every breakpoint its CSS declares (B - 1, B, B + 1), the midpoints between them, and 1920, and reports each finding with its rule, the widths, and the element's file:line (and where its component is used): sideways scrolling, elements past the window, clipped or overflowing text, overlapping siblings, wrapped rows of buttons, contrast below AA, fields without a name, images without alt, targets under 24px. Returns JSON (findings, the widths and why each, checked and notChecked) and screenshots at 390, 768 and 1440. Run it after every change to a page and fix every finding before saying the page is done. Needs the studio's canvas to be running.",
+      inputSchema: schema({ page: PAGE }),
+      run: async (input) => {
+        const review = await reviewPage(
+          project,
+          input.page as string,
+          await projectUrl(project),
+        );
+        return {
+          text: json(review),
+          images: await Promise.all(
+            review.screenshots.map(async (shot) => ({
+              data: (await readFile(join(project.root, shot.path))).toString(
+                "base64",
+              ),
+              mimeType: "image/png" as const,
+            })),
+          ),
+        };
       },
     },
     {

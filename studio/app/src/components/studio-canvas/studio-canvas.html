@@ -1,9 +1,11 @@
 <!-- @bascik
 The canvas: every frame is one page of the project, shown live from the project's own dev server. Drag a frame's title to move it and its corner to resize it; drag the background or scroll to pan, and pinch or Ctrl+scroll to zoom. It reads `/api/canvas` every second and a half, so what an agent changes appears without a reload. With Select on, a click in a frame selects the element under it (a double click selects inside a component), and a selected element can be dragged among its siblings; the page's own script `/in-frame.js` reports those. Its toolbar is always one row: zoom and Select stay, and the frame actions that do not fit move, from the right, into a More menu (a native popover), measured with a ResizeObserver at every width.
 
-Events, on `document`: it sends `studio:pick` with the selected element (`{ frame, at, version?, path }`) or null, and listens for `studio:described` (`{ frame, at, version }`, the inspector's file version), `studio:changed` (`{ from, at, version }`, after the inspector changed the element `from`) and `studio:repick` (`{ at }`, to select another element of the path).
+Its Review action checks the selected frame's page at every width (`POST /api/review`) and sends the result as `studio:review`.
 
-Props and slots: none. Around it: a parent that gives it a height. It needs the studio's routes `/api/canvas`, `/api/frame`, `/api/page`, `/api/element` and `/api/selection`, and the studio's tokens from `style.css` (`--bg`, `--surface`, `--elevated`, `--border`, `--border-strong`, `--text`, `--text-muted`, `--accent`, `--on-accent`, the type, space and radius scales, and `--mono`).
+Events, on `document`: it sends `studio:pick` with the selected element (`{ frame, at, version?, path }`) or null, and `studio:review` (`{ page, state: "running" }`, then `{ page, frame, state: "done", review }` or `{ page, state: "failed", error }`), and listens for `studio:described` (`{ frame, at, version }`, the inspector's file version), `studio:changed` (`{ from, at, version }`, after the inspector changed the element `from`), `studio:repick` (`{ at }`, to select another element of the path) and `studio:select` (`{ frame, at }`, to select an element by its source position, as a review finding does).
+
+Props and slots: none. Around it: a parent that gives it a height. It needs the studio's routes `/api/canvas`, `/api/frame`, `/api/page`, `/api/element`, `/api/selection` and `/api/review`, and the studio's tokens from `style.css` (`--bg`, `--surface`, `--elevated`, `--border`, `--border-strong`, `--text`, `--text-muted`, `--accent`, `--on-accent`, the type, space and radius scales, and `--mono`).
 -->
 <style>
   .canvas {
@@ -268,6 +270,15 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
       Select
     </button>
     <span class="rule" id="actions-rule" aria-hidden="true"></span>
+    <button
+      type="button"
+      id="review"
+      disabled
+      title="Check the selected frame's page at every width, in a browser, and list what is wrong."
+      data-testid="studio-canvas-review"
+    >
+      Review
+    </button>
     <button type="button" id="phone" disabled data-testid="studio-canvas-phone">
       + Phone
     </button>

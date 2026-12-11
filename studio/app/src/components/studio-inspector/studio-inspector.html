@@ -1,9 +1,9 @@
 <!-- @bascik
-The inspector: what is selected inside a frame, and the controls that change it in its source file. It shows the element's text when it holds only text, the props written on a component's tag, and, for an element inside a component, the CSS properties its rule in the component's scoped `<style>` sets, so shared by every use: one row per property set, an "Add a style" select for the others, and a remove button per row. Each value field has the site's design tokens attached (a compact native `<select>` at the field's end: the tokens that fit the property, then the rest under "Other"); choosing one writes `var(--name)`. For a component's tag it has a Variant control: pick one of the variants the component defines (`.root[data-variant="name"]` rules in its style block), none, or make a new one; the choice is `data-variant` on that tag, and while a variant is picked the style fields edit that variant's rule in the component. An element of a page takes no style: the panel says styles live in components and points at "Make a component" (plain markup) or a double click into the component (a component's tag). It has buttons to reorder, duplicate and remove the element, and, for plain markup on a page, a form that makes a component of it. An element in a component folder outside the project is marked as shared. Each change is saved when the field loses the keyboard or Enter is pressed. After its content, `studio-connect` says how to connect an agent: directly under the intro while nothing is selected, one line after the controls once something is.
+The inspector: what is selected inside a frame, and the controls that change it in its source file. It shows the element's text when it holds only text, the props written on a component's tag, and, for an element inside a component, the CSS properties its rule in the component's scoped `<style>` sets, so shared by every use: one row per property set, an "Add a style" select for the others, and a remove button per row. Each value field has the site's design tokens attached (a compact native `<select>` at the field's end: the tokens that fit the property, then the rest under "Other"); choosing one writes `var(--name)`. For a component's tag it has a Variant control: pick one of the variants the component defines (`.root[data-variant="name"]` rules in its style block), none, or make a new one; the choice is `data-variant` on that tag, and while a variant is picked the style fields edit that variant's rule in the component. An element of a page takes no style: the panel says styles live in components and points at "Make a component" (plain markup) or a double click into the component (a component's tag). It has buttons to reorder, duplicate and remove the element, and, for plain markup on a page, a form that makes a component of it. An element in a component folder outside the project is marked as shared. Each change is saved when the field loses the keyboard or Enter is pressed. Above everything, after the canvas's Review action runs, it shows the review: a summary line, the findings as a list (rule, widths, file:line and what was measured; a finding with a source position is a button that selects its element in the frame), and what was and was not checked. After its content, `studio-connect` says how to connect an agent: directly under the intro while nothing is selected, one line after the controls once something is.
 
 Props and slots: none. Around it: a grid or flex parent that gives it a column beside the canvas (or, in a window under 720px wide, a panel under it) and a height; it scrolls in itself. It always takes its column, so selecting never moves the canvas; with nothing selected it says how to select. It needs the studio's `/api/element`, `/api/components` and `/api/tokens` routes and the studio's tokens from `style.css`.
 
-Events, on `document`: it listens for `studio:pick` from `studio-canvas`, and sends `studio:described` (`{ frame, at, version }`, the file version it read), `studio:changed` (`{ from, at, version }`: the position the change was made to, the element's new position or null when it is gone, and its new file version) and `studio:repick` (`{ at }`, a step of the path was chosen).
+Events, on `document`: it listens for `studio:pick` and `studio:review` from `studio-canvas`, and sends `studio:select` (`{ frame, at }`, a finding was chosen), `studio:described` (`{ frame, at, version }`, the file version it read), `studio:changed` (`{ from, at, version }`: the position the change was made to, the element's new position or null when it is gone, and its new file version) and `studio:repick` (`{ at }`, a step of the path was chosen).
 -->
 <style>
   .inspector {
@@ -243,6 +243,82 @@ Events, on `document`: it listens for `studio:pick` from `studio-canvas`, and se
   .actions > button {
     padding-inline: var(--space-1);
   }
+  /* The review: a summary, then one row per finding. */
+  .review {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .review-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .review-head > .legend {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  .review-head > button {
+    flex: none;
+  }
+  .findings {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .findings:empty,
+  .more:empty {
+    display: none;
+  }
+  /* A finding: its rule, then where (widths, file:line), then the fact. */
+  .finding {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    inline-size: 100%;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    text-align: start;
+    white-space: normal;
+  }
+  button.finding {
+    border-color: var(--border-strong);
+  }
+  .finding > span {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
+  .finding-rule {
+    font-weight: 600;
+  }
+  .finding-fact {
+    color: var(--text-muted);
+  }
+  /* Widths and file:line: code. */
+  .finding-where {
+    color: var(--text-muted);
+    font-family: var(--mono);
+    font-size: var(--text-xs);
+  }
+  .lists {
+    color: var(--text-muted);
+  }
+  .lists summary {
+    cursor: pointer;
+  }
+  .lists ul {
+    margin: var(--space-1) 0 var(--space-2);
+    padding-inline-start: var(--space-3);
+  }
+  .lists li {
+    overflow-wrap: anywhere;
+  }
   .note {
     margin: 0;
     color: var(--text-muted);
@@ -252,6 +328,43 @@ Events, on `document`: it listens for `studio:pick` from `studio-canvas`, and se
   }
 </style>
 <aside class="inspector" aria-label="Selected element">
+  <section
+    class="review"
+    id="review"
+    hidden
+    aria-labelledby="review-title"
+    data-testid="studio-review"
+  >
+    <div class="review-head">
+      <h2 class="legend" id="review-title" data-testid="studio-review-title">
+        Review
+      </h2>
+      <button type="button" id="review-hide" data-testid="studio-review-hide">
+        Hide
+      </button>
+    </div>
+    <p
+      class="where"
+      id="review-summary"
+      data-testid="studio-review-summary"
+    ></p>
+    <ol
+      class="findings"
+      id="findings"
+      data-testid="studio-review-findings"
+    ></ol>
+    <p class="where more" id="review-more" data-testid="studio-review-more"></p>
+    <details class="lists" id="review-lists" data-testid="studio-review-lists">
+      <summary>What was checked, at which widths</summary>
+      <ul id="review-checked" data-testid="studio-review-checked"></ul>
+      <p class="where">Not checked:</p>
+      <ul id="review-not-checked" data-testid="studio-review-not-checked"></ul>
+      <p class="where">Widths:</p>
+      <ul id="review-widths" data-testid="studio-review-widths"></ul>
+      <p class="where">Screenshots:</p>
+      <ul id="review-shots" class="file" data-testid="studio-review-shots"></ul>
+    </details>
+  </section>
   <p class="empty" id="empty" data-testid="studio-inspector-empty">
     Click something in a frame to select it. Double-click to select inside a
     component. Drag what is selected to reorder it.

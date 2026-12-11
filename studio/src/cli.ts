@@ -27,7 +27,7 @@ import {
   serverFile,
   type Project,
 } from "./project.ts";
-import { studioTools } from "./tools.ts";
+import { STUDIO_INSTRUCTIONS, studioTools } from "./tools.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const APP_DIR = join(HERE, "..", "app");
@@ -208,6 +208,7 @@ async function main(argv: string[]): Promise<number> {
     await serveMcp(studioTools(project), {
       name: "bascik-studio",
       version: PACKAGE.version,
+      instructions: STUDIO_INSTRUCTIONS,
     });
     return 0;
   }

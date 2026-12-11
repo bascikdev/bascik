@@ -578,3 +578,172 @@ earlier.addEventListener("click", () => void change({ op: "step", by: -1 }));
 later.addEventListener("click", () => void change({ op: "step", by: 1 }));
 duplicate.addEventListener("click", () => void change({ op: "duplicate" }));
 remove.addEventListener("click", () => void change({ op: "remove" }));
+
+/* ---- The review of a page: its findings, and what was checked ---- */
+
+/** A finding as the review answers it (src/review/rules.ts). */
+interface Finding {
+  rule: string;
+  message: string;
+  fact: string;
+  widths: string;
+  widthList: number[];
+  at: string | null;
+  file: string | null;
+  line: number | null;
+  own: boolean;
+  usedAt: string | null;
+  element: string | null;
+}
+
+/** A review as `/api/review` answers it (src/review/review.ts). */
+interface ReviewResult {
+  page: string;
+  summary: string;
+  findings: Finding[];
+  more: { count: number; byRule: Record<string, number> };
+  widths: { width: number; why: string[] }[];
+  checked: { rule: string; definition: string }[];
+  notChecked: string[];
+  screenshots: {
+    label: string;
+    width: number;
+    path: string;
+    cut: string | null;
+  }[];
+}
+
+type ReviewNews =
+  | { page: string; state: "running" }
+  | { page: string; state: "failed"; error: string }
+  | { page: string; frame: string; state: "done"; review: ReviewResult };
+
+const reviewSection = byId<HTMLElement>(document.getElementById("review"));
+const reviewTitle = byId<HTMLElement>(document.getElementById("review-title"));
+const reviewSummary = byId<HTMLElement>(
+  document.getElementById("review-summary"),
+);
+const findings = byId<HTMLElement>(document.getElementById("findings"));
+const reviewMore = byId<HTMLElement>(document.getElementById("review-more"));
+const reviewLists = byId<HTMLElement>(document.getElementById("review-lists"));
+const reviewChecked = byId<HTMLElement>(
+  document.getElementById("review-checked"),
+);
+const reviewNotChecked = byId<HTMLElement>(
+  document.getElementById("review-not-checked"),
+);
+const reviewWidths = byId<HTMLElement>(
+  document.getElementById("review-widths"),
+);
+const reviewShots = byId<HTMLElement>(document.getElementById("review-shots"));
+byId<HTMLButtonElement>(
+  document.getElementById("review-hide"),
+).addEventListener("click", () => (reviewSection.hidden = true));
+
+const item = (text: string): HTMLLIElement => {
+  const li = document.createElement("li");
+  li.textContent = text;
+  return li;
+};
+const span = (text: string): HTMLSpanElement => {
+  const element = document.createElement("span");
+  element.textContent = text;
+  return element;
+};
+
+/**
+ * One finding: its rule, its widths and source position, and what was
+ * measured. With a source position it is a button that selects the element
+ * in the frame; without one (the page as a whole) it is text.
+ */
+function drawFinding(finding: Finding, frame: string): HTMLLIElement {
+  const li = document.createElement("li");
+  const where = [
+    `at ${finding.widths} px`,
+    finding.file ? `${finding.file}:${finding.line}` : null,
+    finding.usedAt ? `used at ${finding.usedAt.replace(/:\d+$/, "")}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  // Class names written out at each assignment: Bascik scopes a class
+  // name written as a literal there, not one passed in a variable.
+  const rule = span(finding.message);
+  rule.className = "finding-rule";
+  const widths = span(where);
+  widths.className = "finding-where";
+  const fact = span(
+    finding.at && !finding.own
+      ? `${finding.fact} (the position is its nearest ancestor's)`
+      : finding.fact,
+  );
+  fact.className = "finding-fact";
+  const parts = [rule, widths, fact];
+  const at = finding.at;
+  if (at) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "finding";
+    button.dataset.testid = "studio-review-finding";
+    button.dataset.rule = finding.rule;
+    button.title = "Select this element in the frame";
+    button.append(...parts);
+    button.addEventListener("click", () =>
+      document.dispatchEvent(
+        new CustomEvent("studio:select", { detail: { frame, at } }),
+      ),
+    );
+    li.append(button);
+  } else {
+    const box = document.createElement("div");
+    box.className = "finding";
+    box.dataset.testid = "studio-review-finding";
+    box.dataset.rule = finding.rule;
+    box.append(...parts);
+    li.append(box);
+  }
+  return li;
+}
+
+function drawReview(news: ReviewNews): void {
+  reviewSection.hidden = false;
+  reviewTitle.textContent = `Review of ${news.page}`;
+  findings.replaceChildren();
+  reviewMore.textContent = "";
+  reviewLists.hidden = news.state !== "done";
+  if (news.state === "running") {
+    reviewSummary.textContent = `Reviewing ${news.page} at every width…`;
+    return;
+  }
+  if (news.state === "failed") {
+    reviewSummary.textContent = news.error;
+    return;
+  }
+  const { review, frame } = news;
+  reviewSummary.textContent = review.summary;
+  findings.append(...review.findings.map((each) => drawFinding(each, frame)));
+  if (review.more.count > 0) {
+    reviewMore.textContent = `${review.more.count} more not listed: ${Object.entries(
+      review.more.byRule,
+    )
+      .map(([rule, count]) => `${count} ${rule}`)
+      .join(", ")}. Fix these and review again.`;
+  }
+  reviewChecked.replaceChildren(
+    ...review.checked.map((each) => item(`${each.rule}: ${each.definition}`)),
+  );
+  reviewNotChecked.replaceChildren(...review.notChecked.map(item));
+  reviewWidths.replaceChildren(
+    ...review.widths.map((each) =>
+      item(`${each.width}: ${each.why.join("; ")}`),
+    ),
+  );
+  reviewShots.replaceChildren(
+    ...review.screenshots.map((each) =>
+      item(`${each.path}${each.cut ? ` (${each.cut})` : ""}`),
+    ),
+  );
+}
+
+document.addEventListener("studio:review", (event) =>
+  drawReview((event as CustomEvent<ReviewNews>).detail),
+);

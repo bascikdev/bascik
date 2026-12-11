@@ -1,0 +1,573 @@
+/**
+ * What the review measures inside the page. These functions run in the
+ * browser (Playwright serializes them with `page.evaluate`), so each is
+ * self-contained: no imports and nothing from outside its own body. They
+ * collect candidates only; `rules.ts` decides what is a defect.
+ *
+ * The visually hidden test is ported from
+ * skills/bascik-refactor/scripts/production-defects.mjs.
+ */
+import type { Snapshot } from "./rules.ts";
+
+/** The media queries of every stylesheet the page loads, and the ones it could not read. */
+export function readMediaQueries(): { queries: string[]; unread: string[] } {
+  const queries: string[] = [];
+  const unread: string[] = [];
+  const walk = (rules: CSSRuleList) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule) queries.push(rule.media.mediaText);
+      if (rule instanceof CSSImportRule) {
+        if (rule.media.mediaText) queries.push(rule.media.mediaText);
+        if (rule.styleSheet) read(rule.styleSheet);
+      } else if ("cssRules" in rule) {
+        walk((rule as CSSGroupingRule).cssRules);
+      }
+    }
+  };
+  const read = (sheet: CSSStyleSheet) => {
+    if (sheet.media.mediaText) queries.push(sheet.media.mediaText);
+    let rules: CSSRuleList;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      // Another origin's stylesheet (a font service) cannot be read.
+      unread.push(sheet.href ?? "an inline stylesheet");
+      return;
+    }
+    walk(rules);
+  };
+  for (const sheet of document.styleSheets) read(sheet);
+  return { queries, unread };
+}
+
+/**
+ * Make the page still before it is measured: load lazy images, wait for
+ * fonts, and finish running animations and transitions (cancel endless
+ * ones). Bounded: 5 seconds for images.
+ */
+export async function settle(): Promise<void> {
+  for (const image of document.querySelectorAll("img")) {
+    if (image.loading === "lazy") image.loading = "eager";
+  }
+  const images = [...document.images]
+    .filter((image) => !image.complete)
+    .map(
+      (image) =>
+        new Promise((done) => {
+          image.addEventListener("load", done, { once: true });
+          image.addEventListener("error", done, { once: true });
+        }),
+    );
+  await Promise.race([
+    Promise.all(images),
+    new Promise((done) => setTimeout(done, 5000)),
+  ]);
+  await document.fonts.ready;
+  await new Promise((done) =>
+    requestAnimationFrame(() => requestAnimationFrame(done)),
+  );
+  for (const animation of document.getAnimations()) {
+    try {
+      animation.finish();
+    } catch {
+      animation.cancel();
+    }
+  }
+}
+
+/** Everything the rules need at the window's current width. */
+export function collect(width: number): Snapshot {
+  const MARK = "data-bascik-at";
+  const USED = "data-bascik-used-at";
+  const root = document.documentElement;
+  const clientWidth = root.clientWidth;
+  const viewHeight = innerHeight;
+  scrollTo(0, 0);
+
+  const pathOf = (element: Element): string => {
+    const parts: number[] = [];
+    for (
+      let node: Element | null = element;
+      node?.parentElement;
+      node = node.parentElement
+    ) {
+      parts.unshift([...node.parentElement.children].indexOf(node));
+    }
+    return parts.join(".");
+  };
+  const fileOf = (at: string | null) => at?.replace(/:\d+:\d+$/, "") ?? null;
+  const textOf = (element: Element) => {
+    // innerText, as drawn: words in separate boxes stay apart.
+    const raw =
+      element instanceof HTMLElement ? element.innerText : element.textContent;
+    const text = (raw ?? "").replace(/\s+/g, " ").trim();
+    return text.length > 40 ? `${text.slice(0, 39)}…` : text;
+  };
+  const spot = (element: Element) => {
+    const marked = element.closest(`[${MARK}]`);
+    const at = marked?.getAttribute(MARK) ?? null;
+    // The component this element's template belongs to: the closest root
+    // with a usage mark whose own template is the file this element is from.
+    const used = element.closest(`[${USED}]`);
+    const usedAt =
+      used && fileOf(used.getAttribute(MARK)) === fileOf(at)
+        ? used.getAttribute(USED)
+        : null;
+    return {
+      at,
+      own: marked === element,
+      usedAt,
+      tag: element.localName,
+      text: textOf(element),
+      path: pathOf(element),
+    };
+  };
+  const box = (element: Element) => {
+    const r = element.getBoundingClientRect();
+    return {
+      x: r.x + scrollX,
+      y: r.y + scrollY,
+      width: r.width,
+      height: r.height,
+    };
+  };
+  const visible = (element: Element) => {
+    if (
+      !element.checkVisibility({
+        opacityProperty: true,
+        visibilityProperty: true,
+      })
+    ) {
+      return false;
+    }
+    const r = element.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  // Visually hidden on purpose: an sr-only label (a box of 1px or less that
+  // clips its content) or clip-path inset(50%).
+  const visuallyHidden = (element: Element) => {
+    for (
+      let node: Element | null = element;
+      node && node !== document.body;
+      node = node.parentElement
+    ) {
+      const style = getComputedStyle(node);
+      if (/^inset\(\s*50%/.test(style.clipPath)) return true;
+      const r = node.getBoundingClientRect();
+      const clips =
+        style.overflowX !== "visible" ||
+        style.overflowY !== "visible" ||
+        style.clip !== "auto" ||
+        style.clipPath !== "none";
+      if ((r.width <= 1 || r.height <= 1) && clips) return true;
+    }
+    return false;
+  };
+  const ownText = (element: Element) =>
+    [...element.childNodes].some(
+      (node) =>
+        node.nodeType === Node.TEXT_NODE && node.textContent!.trim() !== "",
+    );
+  const SKIP = new Set([
+    "SCRIPT",
+    "STYLE",
+    "NOSCRIPT",
+    "TEMPLATE",
+    "OPTION",
+    "INPUT",
+    "SELECT",
+    "TEXTAREA",
+  ]);
+  const all = [...document.body.querySelectorAll("*")].filter(
+    (element) => !SKIP.has(element.tagName) && !element.closest("svg *"),
+  );
+
+  // Past the window's edges.
+  const pastViewport: Snapshot["pastViewport"] = [];
+  for (const element of all) {
+    if (pastViewport.length >= 200) break;
+    const r = element.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    if (r.right <= clientWidth + 1 && r.left >= -1) continue;
+    if (!visible(element) || visuallyHidden(element)) continue;
+    let clippedByAncestor = false;
+    let moved = false;
+    for (
+      let node = element.parentElement;
+      node && node !== document.body;
+      node = node.parentElement
+    ) {
+      const style = getComputedStyle(node);
+      if (
+        style.position === "absolute" ||
+        style.position === "fixed" ||
+        style.transform !== "none"
+      ) {
+        moved = true;
+      }
+      if (style.overflowX !== "visible") {
+        const outer = node.getBoundingClientRect();
+        if (outer.left >= -1 && outer.right <= clientWidth + 1) {
+          clippedByAncestor = true;
+          break;
+        }
+      }
+    }
+    const own = getComputedStyle(element);
+    moved ||=
+      own.position === "absolute" ||
+      own.position === "fixed" ||
+      own.transform !== "none";
+    const outside = r.right <= 0 || r.left >= clientWidth;
+    pastViewport.push({
+      ...spot(element),
+      rect: box(element),
+      clippedByAncestor,
+      offscreenOnPurpose: outside && moved,
+    });
+  }
+
+  // Text bigger than its box.
+  const texts: Snapshot["texts"] = [];
+  for (const element of all) {
+    if (texts.length >= 200) break;
+    if (!(element instanceof HTMLElement) || !ownText(element)) continue;
+    if (element.clientWidth === 0) continue;
+    const wide = element.scrollWidth - element.clientWidth > 1;
+    const tall = element.scrollHeight - element.clientHeight > 1;
+    if (!wide && !tall) continue;
+    const style = getComputedStyle(element);
+    if (style.display.startsWith("inline") && style.display !== "inline-block")
+      continue;
+    if (!visible(element) || visuallyHidden(element)) continue;
+    const clamp = style.getPropertyValue("-webkit-line-clamp");
+    texts.push({
+      ...spot(element),
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
+      overflowX: style.overflowX,
+      overflowY: style.overflowY,
+      intended:
+        style.textOverflow === "ellipsis" || (clamp !== "" && clamp !== "none"),
+    });
+  }
+
+  // Rows of controls that wrap.
+  const CONTROL =
+    'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"]';
+  const isControl = (element: Element) =>
+    element.matches(CONTROL) ||
+    (!ownText(element) &&
+      element.children.length === 1 &&
+      element.children[0]!.matches(CONTROL));
+  const inFlow = (element: Element) => {
+    const position = getComputedStyle(element).position;
+    return position !== "absolute" && position !== "fixed";
+  };
+  const rows: Snapshot["rows"] = [];
+  for (const element of all) {
+    if (rows.length >= 200) break;
+    const style = getComputedStyle(element);
+    if (!style.display.endsWith("flex") || style.flexWrap === "nowrap")
+      continue;
+    if (style.flexDirection.startsWith("column")) continue;
+    const children = [...element.children].filter(
+      (child) => visible(child) && inFlow(child),
+    );
+    if (children.length < 2) continue;
+    rows.push({
+      ...spot(element),
+      contentWidth:
+        element.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight),
+      children: children.map((child) => ({
+        ...box(child),
+        control: isControl(child),
+      })),
+    });
+  }
+
+  // Siblings that overlap.
+  const REPLACED =
+    "img, svg, video, canvas, iframe, input, select, textarea, button";
+  const holdsContent = (element: Element) =>
+    (element.textContent ?? "").trim() !== "" ||
+    element.matches(REPLACED) ||
+    element.querySelector(REPLACED) !== null;
+  const pulled = (style: CSSStyleDeclaration) =>
+    [
+      style.marginTop,
+      style.marginRight,
+      style.marginBottom,
+      style.marginLeft,
+    ].some((margin) => parseFloat(margin) < 0) ||
+    style.transform !== "none" ||
+    (style.position === "relative" &&
+      [style.top, style.right, style.bottom, style.left].some(
+        (offset) => offset !== "auto" && parseFloat(offset) !== 0,
+      ));
+  const overlaps: Snapshot["overlaps"] = [];
+  for (const parent of [document.body, ...all]) {
+    if (overlaps.length >= 200) break;
+    if (parent.children.length < 2 || parent.closest("svg")) continue;
+    const kids = [...parent.children]
+      .slice(0, 60)
+      .filter((child) => {
+        if (
+          SKIP.has(child.tagName) &&
+          !child.matches("input, select, textarea")
+        )
+          return false;
+        // An inline box that wraps spans the width of its lines, so
+        // inline siblings in a paragraph would always seem to overlap.
+        const { position, display } = getComputedStyle(child);
+        return (
+          (position === "static" || position === "relative") &&
+          display !== "inline" &&
+          display !== "contents" &&
+          visible(child) &&
+          holdsContent(child)
+        );
+      })
+      .map((child) => ({ child, r: child.getBoundingClientRect() }));
+    for (let i = 0; i < kids.length; i++) {
+      for (let j = i + 1; j < kids.length; j++) {
+        const a = kids[i]!;
+        const b = kids[j]!;
+        const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+        const h = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+        if (w <= 0 || h <= 0) continue;
+        overlaps.push({
+          a: spot(a.child),
+          b: spot(b.child),
+          width: w,
+          height: h,
+          pulled:
+            pulled(getComputedStyle(a.child)) ||
+            pulled(getComputedStyle(b.child)),
+        });
+      }
+    }
+  }
+
+  // Targets.
+  const TARGETS =
+    'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"]';
+  const targets: Snapshot["targets"] = [];
+  for (const element of document.body.querySelectorAll(TARGETS)) {
+    if (targets.length >= 500) break;
+    if (
+      element.matches(":disabled") ||
+      !visible(element) ||
+      visuallyHidden(element)
+    )
+      continue;
+    const style = getComputedStyle(element);
+    const parent = element.parentElement;
+    const inline =
+      style.display === "inline" &&
+      parent !== null &&
+      [...parent.childNodes].some(
+        (node) =>
+          node !== element &&
+          node.nodeType === Node.TEXT_NODE &&
+          node.textContent!.trim() !== "",
+      );
+    targets.push({
+      ...spot(element),
+      rect: box(element),
+      inline,
+      native: element.matches('input[type="checkbox"], input[type="radio"]'),
+    });
+  }
+
+  // Text colors against what is painted under them. Colors are read
+  // through a canvas, so any CSS color (oklch, color-mix) becomes sRGB.
+  const canvas = document.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = 1;
+  const paint = canvas.getContext("2d", { willReadFrequently: true })!;
+  const rgba = (css: string): [number, number, number, number] => {
+    paint.clearRect(0, 0, 1, 1);
+    paint.fillStyle = "#000";
+    paint.fillStyle = css;
+    paint.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = paint.getImageData(0, 0, 1, 1).data;
+    return [r!, g!, b!, Math.round((a! / 255) * 1000) / 1000];
+  };
+  const MEDIA = new Set([
+    "IMG",
+    "VIDEO",
+    "CANVAS",
+    "IFRAME",
+    "PICTURE",
+    "OBJECT",
+    "EMBED",
+  ]);
+  const colorsOf = all.filter(
+    (element) =>
+      ownText(element) &&
+      !element.closest(":disabled") &&
+      visible(element) &&
+      !visuallyHidden(element),
+  );
+  const colors: Snapshot["colors"] = [];
+  for (const element of colorsOf.slice(0, 1000)) {
+    const style = getComputedStyle(element);
+    const color = rgba(style.color);
+    const entry = {
+      ...spot(element),
+      color,
+      layers: null as Snapshot["colors"][number]["layers"],
+      why: null as string | null,
+      fontSize: parseFloat(style.fontSize),
+      fontWeight: Number(style.fontWeight) || 400,
+    };
+    colors.push(entry);
+    const node = [...element.childNodes].find(
+      (child) =>
+        child.nodeType === Node.TEXT_NODE && child.textContent!.trim() !== "",
+    )!;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const line = [...range.getClientRects()].find(
+      (r) => r.width > 0 && r.height > 0,
+    );
+    if (!line) {
+      entry.why = "it has no box to test";
+      continue;
+    }
+    for (let up: Element | null = element; up; up = up.parentElement) {
+      const s = getComputedStyle(up);
+      if (parseFloat(s.opacity) < 1)
+        entry.why = "a translucent ancestor (opacity)";
+      else if (s.filter !== "none" || s.mixBlendMode !== "normal") {
+        entry.why = "a filter or blend mode";
+      }
+      if (entry.why) break;
+    }
+    if (entry.why) continue;
+    const x = line.left + scrollX + Math.min(line.width, 8) / 2;
+    const y = line.top + scrollY + line.height / 2;
+    if (x < 0 || x >= clientWidth || y < 0) {
+      entry.why = "outside the window";
+      continue;
+    }
+    if (y < scrollY || y >= scrollY + viewHeight) {
+      scrollTo(0, Math.max(0, y - viewHeight / 2));
+    }
+    const stack = document.elementsFromPoint(x - scrollX, y - scrollY);
+    const at = stack.findIndex(
+      (hit) => hit === element || element.contains(hit),
+    );
+    if (at === -1) {
+      entry.why =
+        "not found at its own place (covered, or pointer-events: none)";
+      continue;
+    }
+    const covers = (hit: Element) => {
+      const s = getComputedStyle(hit);
+      return (
+        MEDIA.has(hit.tagName) ||
+        s.backgroundImage !== "none" ||
+        rgba(s.backgroundColor)[3] > 0
+      );
+    };
+    if (
+      stack.slice(0, at).some((hit) => !element.contains(hit) && covers(hit))
+    ) {
+      entry.why = "covered by another element";
+      continue;
+    }
+    const layers: [number, number, number, number][] = [];
+    for (const hit of stack.slice(at)) {
+      if (hit !== element && element.contains(hit)) continue;
+      const s = getComputedStyle(hit);
+      if (s.backgroundImage !== "none") {
+        entry.why = "a background image or gradient under it";
+        break;
+      }
+      if (
+        MEDIA.has(hit.tagName) ||
+        (hit !== element && hit.localName === "svg")
+      ) {
+        entry.why = "an image or media under it";
+        break;
+      }
+      const background = rgba(s.backgroundColor);
+      if (background[3] > 0) layers.push(background);
+      if (background[3] >= 1) break;
+    }
+    if (!entry.why) entry.layers = layers;
+  }
+  scrollTo(0, 0);
+
+  // Images without alt, fields without a name.
+  const exposed = (element: Element) =>
+    !element.closest('[aria-hidden="true"]') && visible(element);
+  const images = [...document.body.querySelectorAll("img:not([alt])")]
+    .filter(
+      (image) =>
+        exposed(image) &&
+        !image.matches('[role="presentation"], [role="none"]'),
+    )
+    .map(spot);
+  const textWithout = (label: Element, control: Element) => {
+    let text = "";
+    const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!control.contains(node)) text += node.textContent;
+    }
+    return text.trim();
+  };
+  const named = (
+    field: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
+  ) => {
+    const ids = (field.getAttribute("aria-labelledby") ?? "")
+      .split(/\s+/)
+      .filter(Boolean);
+    if (
+      ids.some(
+        (id) => (document.getElementById(id)?.textContent ?? "").trim() !== "",
+      )
+    ) {
+      return true;
+    }
+    if ((field.getAttribute("aria-label") ?? "").trim() !== "") return true;
+    if (
+      [...(field.labels ?? [])].some(
+        (label) => textWithout(label, field) !== "",
+      )
+    )
+      return true;
+    if ((field.getAttribute("title") ?? "").trim() !== "") return true;
+    return (field.getAttribute("placeholder") ?? "").trim() !== "";
+  };
+  const unnamed = [
+    ...document.body.querySelectorAll<
+      HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+    >(
+      'input:not([type="hidden"]):not([type="submit"]):not([type="reset"]):not([type="button"]):not([type="image"]), select, textarea',
+    ),
+  ]
+    .filter((field) => exposed(field) && !named(field))
+    .map(spot);
+
+  return {
+    width,
+    clientWidth,
+    scrollWidth: root.scrollWidth,
+    pastViewport,
+    texts,
+    rows,
+    overlaps,
+    targets,
+    colors,
+    colorsLeftOut: Math.max(0, colorsOf.length - 1000),
+    images,
+    unnamed,
+  };
+}

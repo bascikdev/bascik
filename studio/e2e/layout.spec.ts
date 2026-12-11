@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { addReviewPages, removeReviewPages } from "./review-fixture.ts";
 
 // The studio is used split screen, beside the person's agent, so every width
 // from the minimum, 360px, to 1920px is a normal case. This walks all of them
@@ -26,7 +27,8 @@ import { join } from "node:path";
 // - a style row is shown only for a property the rule sets (its value is not
 //   empty, unless it was just added and has the keyboard);
 // - the connect help follows the content directly (16px), never pinned to
-//   the bottom of the panel.
+//   the bottom of the panel;
+// - all of this with a review's findings listed in the panel too.
 
 const PROJECT = process.env.STUDIO_E2E_PROJECT!;
 const INDEX = join(PROJECT, "src", "pages", "index.html");
@@ -355,12 +357,13 @@ test.beforeAll(() => {
 test.afterAll(() => {
   writeFileSync(INDEX, INDEX_HTML);
   writeFileSync(CARD, CARD_HTML);
+  removeReviewPages(PROJECT);
 });
 
 test("the layout holds at every width from 360 to 1920, in every state", async ({
   page,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   await page.goto("/");
   await expect(home(page).getByTestId("book-card")).toHaveCount(2);
   const problems: string[] = [];
@@ -397,6 +400,26 @@ test("the layout holds at every width from 360 to 1920, in every state", async (
   await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<p>");
   await expect(page.getByTestId("studio-inspector-color")).toBeVisible();
   problems.push(...(await sweep(page, "inside a component")));
+
+  // A review's findings in the panel, and the element one of them selected.
+  addReviewPages(PROJECT);
+  const broken = page
+    .getByTestId("studio-frame")
+    .filter({ hasText: "review-broken.html" });
+  await expect(broken).toHaveCount(1, { timeout: 15_000 });
+  await expect(
+    broken.frameLocator("iframe").getByRole("heading", { level: 1 }),
+  ).toBeVisible({ timeout: 15_000 });
+  await broken.getByTestId("studio-frame-title").click();
+  await page.getByTestId("studio-canvas-review").click();
+  await expect(page.getByTestId("studio-review-finding")).toHaveCount(5, {
+    timeout: 60_000,
+  });
+  await page
+    .getByRole("button", { name: /Text contrast is below WCAG AA/ })
+    .click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<p>");
+  problems.push(...(await sweep(page, "review findings")));
 
   const byRule = new Map<string, number>();
   for (const problem of problems) {
@@ -469,6 +492,7 @@ test("the toolbar's More menu holds what does not fit, and works from the keyboa
       "100%",
       "",
       "Select",
+      "Review",
       "+ Phone",
       "+ Tablet",
       "Duplicate",

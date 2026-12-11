@@ -1,12 +1,24 @@
 /**
  * An MCP server over standard input and output: one JSON-RPC message per
  * line, as the protocol's stdio transport sends them. It offers tools and
- * nothing else, so it answers `initialize`, `ping`, `tools/list` and
- * `tools/call`.
+ * nothing else, so it answers `initialize` (with the server's
+ * `instructions`, when it has them), `ping`, `tools/list` and `tools/call`.
+ * A tool answers with text, or with text and images (MCP image content).
  */
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import type { Tool, ToolInputSchema } from "./tools.ts";
+
+/** Who the server is, and what it tells every client that connects. */
+export interface ServerInfo {
+  name: string;
+  version: string;
+  instructions?: string;
+}
+
+type Content =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: string };
 
 /** The protocol versions this server speaks, newest first. */
 const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -56,9 +68,9 @@ export function invalidToolInput(
 async function callTool(
   tools: readonly Tool[],
   params: Record<string, unknown> = {},
-): Promise<{ content: { type: "text"; text: string }[]; isError: boolean }> {
+): Promise<{ content: Content[]; isError: boolean }> {
   const text = (value: string, isError = false) => ({
-    content: [{ type: "text" as const, text: value }],
+    content: [{ type: "text" as const, text: value }] as Content[],
     isError,
   });
   const tool = tools.find((candidate) => candidate.name === params.name);
@@ -67,7 +79,19 @@ async function callTool(
   const wrong = invalidToolInput(tool.inputSchema, input);
   if (wrong) return text(wrong, true);
   try {
-    return text(await tool.run(input as Record<string, unknown>));
+    const answer = await tool.run(input as Record<string, unknown>);
+    if (typeof answer === "string") return text(answer);
+    return {
+      content: [
+        { type: "text", text: answer.text },
+        ...answer.images.map((image) => ({
+          type: "image" as const,
+          data: image.data,
+          mimeType: image.mimeType,
+        })),
+      ],
+      isError: false,
+    };
   } catch (error) {
     // The agent reads why, and can try something else.
     return text(error instanceof Error ? error.message : String(error), true);
@@ -78,7 +102,7 @@ async function callTool(
 export async function answer(
   tools: readonly Tool[],
   message: RpcMessage,
-  server: { name: string; version: string },
+  server: ServerInfo,
 ): Promise<object | null> {
   if (message.id === undefined || message.id === null) return null;
   const result = (value: object) => ({
@@ -94,7 +118,8 @@ export async function answer(
           ? asked
           : VERSIONS[0],
         capabilities: { tools: {} },
-        serverInfo: server,
+        serverInfo: { name: server.name, version: server.version },
+        ...(server.instructions ? { instructions: server.instructions } : {}),
       });
     }
     case "ping":
@@ -114,10 +139,22 @@ export async function answer(
   }
 }
 
+/**
+ * Write one line and wait until it is handed to the operating system. A
+ * reply with screenshots is larger than a pipe's buffer, and the CLI exits
+ * when the input ends: without the wait, the end of the reply would be lost.
+ */
+const writeLine = (output: Writable, value: object): Promise<void> =>
+  new Promise((done, failed) =>
+    output.write(JSON.stringify(value) + "\n", (error) =>
+      error ? failed(error) : done(),
+    ),
+  );
+
 /** Serve until `input` ends. Messages are answered in the order they came. */
 export async function serveMcp(
   tools: readonly Tool[],
-  server: { name: string; version: string },
+  server: ServerInfo,
   input: Readable = process.stdin,
   output: Writable = process.stdout,
 ): Promise<void> {
@@ -127,10 +164,10 @@ export async function serveMcp(
     try {
       message = JSON.parse(line);
     } catch {
-      output.write(JSON.stringify(fail(null, -32700, "Not JSON.")) + "\n");
+      await writeLine(output, fail(null, -32700, "Not JSON."));
       continue;
     }
     const reply = await answer(tools, message, server);
-    if (reply) output.write(JSON.stringify(reply) + "\n");
+    if (reply) await writeLine(output, reply);
   }
 }

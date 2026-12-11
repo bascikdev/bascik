@@ -1,9 +1,9 @@
 import { PassThrough } from "node:stream";
 import { expect, test } from "vitest";
-import { invalidToolInput, serveMcp } from "./mcp.ts";
+import { answer, invalidToolInput, serveMcp } from "./mcp.ts";
 import { readPage } from "./project.ts";
 import { testProject } from "./test-project.ts";
-import { studioTools } from "./tools.ts";
+import { STUDIO_INSTRUCTIONS, studioTools, type Tool } from "./tools.ts";
 
 /** Send the lines, end the input, and return what the server wrote. */
 async function talk(lines: (object | string)[], files = {}) {
@@ -17,7 +17,11 @@ async function talk(lines: (object | string)[], files = {}) {
   output.on("data", (chunk: Buffer) => written.push(chunk.toString()));
   const done = serveMcp(
     studioTools(project),
-    { name: "bascik-studio", version: "0.0.0" },
+    {
+      name: "bascik-studio",
+      version: "0.0.0",
+      instructions: STUDIO_INSTRUCTIONS,
+    },
     input,
     output,
   );
@@ -137,4 +141,90 @@ test("a tool's input is checked against its schema before it runs", () => {
   expect(invalidToolInput(schema, { page: "a", width: 1.5 })).toBe(
     '"width" must be a integer',
   );
+});
+
+test("initialize carries the studio's working rules for every connected agent", async () => {
+  const { replies } = await talk([
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18" },
+    },
+  ]);
+  const { instructions, serverInfo } = replies[0].result;
+  expect(instructions).toBe(STUDIO_INSTRUCTIONS);
+  // Not part of who the server is.
+  expect(serverInfo).toEqual({ name: "bascik-studio", version: "0.0.0" });
+  // Short enough to be read: under about 200 words.
+  expect(instructions.split(/\s+/).length).toBeLessThan(210);
+  for (const rule of [
+    "list_components",
+    "list_tokens",
+    "style attribute",
+    "360px",
+    "review_page",
+    "fix every finding",
+    "screenshots",
+    "design guidance or design skills",
+  ]) {
+    expect(instructions).toContain(rule);
+  }
+});
+
+test("a server without instructions sends none", async () => {
+  const reply = (await answer(
+    [],
+    { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+    { name: "x", version: "1" },
+  )) as { result: Record<string, unknown> };
+  expect(reply.result).not.toHaveProperty("instructions");
+});
+
+test("a tool that answers with images gets text and image content", async () => {
+  const tool: Tool = {
+    name: "shot",
+    description: "A screenshot.",
+    inputSchema: { type: "object", properties: {} },
+    run: () => ({
+      text: "{}",
+      images: [{ data: "iVBORw0KGgo=", mimeType: "image/png" }],
+    }),
+  };
+  const reply = (await answer(
+    [tool],
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "shot", arguments: {} },
+    },
+    { name: "x", version: "1" },
+  )) as { result: unknown };
+  expect(reply.result).toEqual({
+    content: [
+      { type: "text", text: "{}" },
+      { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+    ],
+    isError: false,
+  });
+});
+
+test("review_page is offered, and a review without the canvas running says to start it", async () => {
+  const { replies } = await talk([
+    { jsonrpc: "2.0", id: 1, method: "tools/list" },
+    call(2, "review_page", { page: "index.html" }),
+  ]);
+  expect(
+    replies[0].result.tools.map((tool: { name: string }) => tool.name),
+  ).toContain("review_page");
+  expect(replies[1].result).toEqual({
+    content: [
+      {
+        type: "text",
+        text: "The studio's canvas is not running for this project. Start it with bascik-studio, then try again.",
+      },
+    ],
+    isError: true,
+  });
 });

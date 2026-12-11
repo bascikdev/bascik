@@ -18,7 +18,8 @@ function setup(files: Record<string, string> = {}) {
     tools.find((each) => each.name === name)!;
   const run = async (name: string, input: Record<string, unknown> = {}) => {
     expect(invalidToolInput(tool(name).inputSchema, input)).toBeNull();
-    return tool(name).run(input);
+    const answer = await tool(name).run(input);
+    return typeof answer === "string" ? answer : answer.text;
   };
   return { project, tools, tool, run };
 }
