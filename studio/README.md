@@ -33,6 +33,7 @@ node studio/src/cli.ts studio/e2e/fixture
 - **Sizes.** `+ Phone` and `+ Tablet` add another frame of the selected page at 375 or 768 wide, so one page is seen at several widths at once.
 - **Pan and zoom.** Drag the background or scroll to pan; pinch or Ctrl+scroll to zoom. The percentage button shows every frame.
 - **Source.** Opens the selected page's HTML to edit and save. The frame shows the change through the project's live reload.
+- **A narrow window.** The studio is made to sit beside your agent, from 360px wide up. The toolbar stays one row: what does not fit moves, from the right, into its More menu (`…`). Under 720px the panel goes under the canvas and scrolls by itself.
 
 ## Select and edit
 
@@ -117,7 +118,7 @@ The style fields offer the site's tokens first: the custom properties its global
 
 ## Build with your agent
 
-The studio has no chat of its own. Your agent drives it over MCP: `bascik-studio mcp path/to/project` is an MCP server over standard input and output. Until you dismiss it, the panel beside the canvas shows the exact command for the project that is open. For Claude Code:
+The studio has no chat of its own. Your agent drives it over MCP: `bascik-studio mcp path/to/project` is an MCP server over standard input and output. Under "Connect your agent", the panel beside the canvas shows the exact command for the project that is open, with a Copy button; it is open until you select something or hide it, and one line after that. For Claude Code:
 
 ```sh
 claude mcp add bascik-studio -- bascik-studio mcp path/to/project

@@ -1,88 +1,144 @@
 <!-- @bascik
-How to connect the person's own agent (Claude Code, VS Code Copilot, a local model) to the studio: the studio has no chat, and an agent works on the canvas through the studio's MCP server. It shows the command for Claude Code and the plain command for any other agent, both for this project, from `/api/agent`. Dismiss hides it, and the browser keeps that choice (`localStorage`), so it stays hidden after a reload.
+How to connect the person's own agent (Claude Code, VS Code Copilot, a local model) to the studio: the studio has no chat, and an agent works on the canvas through the studio's MCP server. It shows the command for Claude Code and the plain command for any other agent, both for this project, from `/api/agent`, each on one line that scrolls, with a Copy button. It is a disclosure: open while nothing has been selected and it was never hidden; once anything is selected, or after Hide (which the browser keeps, `localStorage`, so it stays one line after a reload), it is the one line "Connect your agent", which opens it again.
 
-Props and slots: none. Around it: any block container; it takes the width it is given. It needs the studio's tokens from `style.css`.
+Props and slots: none. Around it: any block container; it takes the width it is given. It listens for `studio:pick` on `document`. It needs the studio's tokens from `style.css`.
 -->
 <style>
   .connect {
-    display: grid;
-    gap: var(--space-2);
-    padding-block-start: var(--space-4);
     border-block-start: 1px solid var(--border);
+    padding-block-start: var(--space-2);
   }
   .connect[hidden] {
     display: none;
   }
-  .title {
-    margin: 0;
-    font-size: var(--text-md);
+  .summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-block-size: var(--control);
+    border-radius: var(--r-sm);
     font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+  }
+  .summary::-webkit-details-marker {
+    display: none;
+  }
+  /* A chevron that turns when the help is open. */
+  .summary::before {
+    content: "";
+    inline-size: 0.4rem;
+    block-size: 0.4rem;
+    border-block-end: 1.5px solid currentColor;
+    border-inline-end: 1.5px solid currentColor;
+    transform: rotate(-45deg);
+  }
+  .connect[open] > .summary::before {
+    transform: rotate(45deg);
+  }
+  .content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding-block-start: var(--space-1);
   }
   .text {
     margin: 0;
     color: var(--text-muted);
-    font-size: var(--text-sm);
   }
+  .command {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .row {
+    display: flex;
+    gap: var(--space-2);
+  }
+  /* A command: one line that scrolls sideways, as a path broken mid-word
+     is hard to read. A click selects all of it. */
   .code {
+    flex: 1 1 auto;
+    min-inline-size: 0;
     margin: 0;
-    padding: var(--space-2);
-    border: 1px solid var(--border);
+    padding: 0 var(--space-2);
+    border: 1px solid var(--border-strong);
     border-radius: var(--r-sm);
-    background: var(--bg);
-    font: var(--text-xs) / 1.5 var(--mono);
-    /* One line that scrolls: a path broken mid-word is hard to read. A click
-       selects the whole command, to copy. */
+    background: var(--field);
+    font: var(--text-xs) / calc(var(--control) - 2px) var(--mono);
     overflow-x: auto;
+    scrollbar-width: none;
     white-space: pre;
     user-select: all;
   }
-  .dismiss {
-    justify-self: start;
-    min-block-size: 32px;
-    padding: 0 10px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--r-sm);
-    background: transparent;
-    color: var(--text);
-    font: inherit;
-    font-size: var(--text-sm);
+  .row > button {
+    flex: none;
   }
-  .dismiss:hover {
-    background: var(--elevated);
+  .dismiss {
+    align-self: start;
   }
 </style>
-<section
-  class="connect"
-  id="connect"
-  hidden
-  aria-labelledby="connect-title"
-  data-testid="studio-connect"
->
-  <h2 class="title" id="connect-title">Connect your agent</h2>
-  <p class="text">
-    Your own agent builds on this canvas through the studio's MCP server. Keep
-    it beside this window. For Claude Code, run:
-  </p>
-  <pre
-    class="code"
-    id="connect-claude"
-    tabindex="0"
-    data-testid="studio-connect-claude"
-  ></pre>
-  <p class="text">For another agent, add an MCP server that runs:</p>
-  <pre
-    class="code"
-    id="connect-command"
-    tabindex="0"
-    data-testid="studio-connect-command"
-  ></pre>
-  <button
-    class="dismiss"
-    type="button"
-    id="connect-dismiss"
-    data-testid="studio-connect-dismiss"
-  >
-    Dismiss
-  </button>
-</section>
+<details class="connect" id="connect" hidden data-testid="studio-connect">
+  <summary class="summary" data-testid="studio-connect-summary">
+    Connect your agent
+  </summary>
+  <div class="content">
+    <p class="text">
+      Your own agent builds on this canvas through the studio's MCP server. Keep
+      it beside this window.
+    </p>
+    <div class="command">
+      <span class="text" id="connect-claude-label">Claude Code: run</span>
+      <div class="row" data-row>
+        <pre
+          class="code"
+          id="connect-claude"
+          tabindex="0"
+          aria-labelledby="connect-claude-label"
+          data-scrolls
+          data-testid="studio-connect-claude"
+        ></pre>
+        <button
+          type="button"
+          id="copy-claude"
+          aria-label="Copy the Claude Code command"
+          data-testid="studio-connect-copy-claude"
+        >
+          Copy
+        </button>
+      </div>
+    </div>
+    <div class="command">
+      <span class="text" id="connect-command-label"
+        >Another agent: add an MCP server that runs</span
+      >
+      <div class="row" data-row>
+        <pre
+          class="code"
+          id="connect-command"
+          tabindex="0"
+          aria-labelledby="connect-command-label"
+          data-scrolls
+          data-testid="studio-connect-command"
+        ></pre>
+        <button
+          type="button"
+          id="copy-command"
+          aria-label="Copy the MCP server command"
+          data-testid="studio-connect-copy-command"
+        >
+          Copy
+        </button>
+      </div>
+    </div>
+    <button
+      class="dismiss"
+      type="button"
+      id="connect-dismiss"
+      data-testid="studio-connect-dismiss"
+    >
+      Hide
+    </button>
+  </div>
+</details>
 <script src="studio-connect.ts"></script>

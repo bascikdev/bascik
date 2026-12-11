@@ -100,6 +100,7 @@ const newVariantCancel = byId<HTMLButtonElement>(
   document.getElementById("new-variant-cancel"),
 );
 const field = byId<HTMLTemplateElement>(document.getElementById("field"));
+const prop = byId<HTMLTemplateElement>(document.getElementById("prop"));
 const earlier = byId<HTMLButtonElement>(document.getElementById("earlier"));
 const later = byId<HTMLButtonElement>(document.getElementById("later"));
 const duplicate = byId<HTMLButtonElement>(document.getElementById("duplicate"));
@@ -205,7 +206,11 @@ function tokenChoices(select: HTMLSelectElement, property: string): void {
   );
 }
 
-/** One labeled input that saves when its value was changed and committed. */
+/**
+ * One labeled input that saves when its value was changed and committed: a
+ * prop (its label above it) or a style property (a row of the style grid,
+ * with the token choices beside it).
+ */
 function addField(
   list: HTMLElement,
   name: string,
@@ -214,15 +219,19 @@ function addField(
   placeholder = "",
   offerTokens = false,
 ): void {
-  const row = clone(field);
+  const row = clone(offerTokens ? field : prop);
   part(row, "name").textContent = name;
   const input = part<HTMLInputElement>(row, "value");
   input.value = value;
   input.placeholder = placeholder;
   input.dataset.testid = `studio-inspector-${name}`;
   input.addEventListener("change", () => save(input.value));
+  if (!offerTokens) {
+    list.append(row);
+    return;
+  }
   const select = part<HTMLSelectElement>(row, "token");
-  if (offerTokens && (tokens?.tokens.length ?? 0) > 0) {
+  if ((tokens?.tokens.length ?? 0) > 0) {
     tokenChoices(select, name);
     select.hidden = false;
     select.setAttribute("aria-label", `Token for ${name}`);
@@ -311,7 +320,11 @@ function drawVariant(details: Details): void {
 function draw(details: Details, pick: Pick): void {
   shown = details;
   heading.textContent = `<${details.tag}>`;
-  where.textContent = `${details.file}, line ${details.line}`;
+  // "line 12" never breaks, so a long path never leaves its number alone.
+  const line = document.createElement("span");
+  line.className = "line";
+  line.textContent = `line ${details.line}`;
+  where.replaceChildren(`${details.file}, `, line);
   shared.hidden = !details.shared;
 
   path.replaceChildren();
@@ -327,6 +340,8 @@ function draw(details: Details, pick: Pick): void {
     );
     path.append(item);
   }
+  // A long path scrolls: show its end, the selected element.
+  path.scrollLeft = path.scrollWidth;
 
   textGroup.hidden = details.text === null;
   text.value = details.text ?? "";

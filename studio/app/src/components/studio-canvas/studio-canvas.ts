@@ -47,6 +47,52 @@ const sourceTitle = byId<HTMLElement>(document.getElementById("source-title"));
 const code = byId<HTMLTextAreaElement>(document.getElementById("code"));
 const save = byId<HTMLButtonElement>(document.getElementById("save"));
 const cancel = byId<HTMLButtonElement>(document.getElementById("cancel"));
+const more = byId<HTMLButtonElement>(document.getElementById("more"));
+const menu = byId<HTMLElement>(document.getElementById("menu"));
+const actionsRule = byId<HTMLElement>(document.getElementById("actions-rule"));
+
+/* ---- The toolbar: one row, and a More menu for what does not fit ---- */
+
+/** The actions that can go to the More menu, in the toolbar's order. */
+const OVERFLOW = [phone, tablet, copy, edit, remove];
+/** The toolbar's distance from each side of the canvas. */
+const BAR_INSET = 8;
+
+/**
+ * Put every action in the toolbar, then, while it is wider than the canvas
+ * leaves it, move the rightmost into the More menu. Zoom and Select always
+ * stay. Measured, not set by breakpoints, so it is right at every width.
+ * O(actions).
+ */
+function layoutBar(): void {
+  if (menu.matches(":popover-open")) menu.hidePopover();
+  for (const button of OVERFLOW) bar.insertBefore(button, more);
+  more.hidden = true;
+  actionsRule.hidden = false;
+  const room = canvas.clientWidth - 2 * BAR_INSET;
+  if (bar.offsetWidth <= room) return;
+  more.hidden = false;
+  for (const button of [...OVERFLOW].reverse()) {
+    if (bar.offsetWidth <= room) break;
+    menu.prepend(button);
+  }
+  actionsRule.hidden = menu.children.length === OVERFLOW.length;
+}
+new ResizeObserver(layoutBar).observe(canvas);
+
+// The menu opens under its button, right edges lined up. More is the
+// toolbar's last button and the menu is narrower than the toolbar's
+// smallest form (zoom, Select, More), so it stays inside the window.
+menu.addEventListener("beforetoggle", (event) => {
+  if ((event as ToggleEvent).newState !== "open") return;
+  const at = more.getBoundingClientRect();
+  menu.style.top = `${at.bottom + 4}px`;
+  menu.style.right = `${document.documentElement.clientWidth - at.right}px`;
+});
+// Choosing an action closes the menu; the action's own handler runs first.
+menu.addEventListener("click", (event) => {
+  if ((event.target as Element).closest("button")) menu.hidePopover();
+});
 
 /** Each frame on the canvas with its element, by id. */
 const shown = new Map<
@@ -339,6 +385,7 @@ canvas.addEventListener(
   "wheel",
   (event) => {
     if (bar.contains(event.target as Node) || source.open) return;
+    if (menu.matches(":popover-open")) menu.hidePopover();
     event.preventDefault();
     if (event.ctrlKey || event.metaKey) {
       const box = canvas.getBoundingClientRect();

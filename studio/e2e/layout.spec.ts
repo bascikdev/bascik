@@ -1,0 +1,376 @@
+import { expect, test, type Page } from "@playwright/test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+// The studio is used split screen, beside the person's agent, so every width
+// from the minimum, 360px, to 1920px is a normal case. This walks all of them
+// in 20px steps, at two heights, in four states, and checks the layout rules
+// mechanically:
+// - the document never scrolls sideways or down (the inspector scrolls in
+//   itself) and, in the narrow layout, the canvas keeps 45% of the height;
+// - the toolbar is one row inside the canvas, its contents on one center line
+//   with equal space above and below, its buttons one height;
+// - every group of buttons is one row;
+// - no control sticks out of its container or the window;
+// - no text is cut off, except in a deliberately scrollable code field
+//   (marked `data-scrolls`);
+// - a label's text sits directly above its field (8px at most, same left
+//   edge) or beside it (8px from the label column, which is only as wide as
+//   the longest label in its grid).
+
+const PROJECT = process.env.STUDIO_E2E_PROJECT!;
+const INDEX = join(PROJECT, "src", "pages", "index.html");
+const CARD = join(PROJECT, "src", "components", "book-card", "book-card.html");
+const read = (file: string) => readFileSync(file, "utf8");
+// Read when the spec loads, before any spec runs: the fixture as copied.
+const INDEX_HTML = read(INDEX);
+const CARD_HTML = read(CARD);
+
+const WIDTHS = Array.from(
+  { length: (1920 - 360) / 20 + 1 },
+  (_, i) => 360 + i * 20,
+);
+const HEIGHTS = [800, 600];
+
+/** The rules, checked in the page. Returns one line per broken rule. */
+async function audit(): Promise<string[]> {
+  // The toolbar lays itself out in a ResizeObserver callback: let it run.
+  await new Promise((done) =>
+    requestAnimationFrame(() => requestAnimationFrame(done)),
+  );
+  const problems: string[] = [];
+  const width = innerWidth;
+  const box = (element: Element) => element.getBoundingClientRect();
+  const nameOf = (element: Element) =>
+    (element as HTMLElement).dataset?.testid ||
+    element.id ||
+    `${element.tagName.toLowerCase()}${element.getAttribute("aria-label") ? `[${element.getAttribute("aria-label")}]` : ""}`;
+  // The frames on the canvas pan and zoom with it: they are not the
+  // studio's layout.
+  const shown = (element: Element) =>
+    element.checkVisibility({ visibilityProperty: true }) &&
+    box(element).width > 1 &&
+    element.closest('[data-testid="studio-frame"]') === null;
+  const scrolls = (element: Element) =>
+    element.closest("[data-scrolls]") !== null;
+
+  const root = document.documentElement;
+  if (root.scrollWidth > width) {
+    problems.push(`page: scrolls sideways (${root.scrollWidth} > ${width})`);
+  }
+  if (root.scrollHeight > innerHeight) {
+    problems.push(`page: scrolls down (${root.scrollHeight} > ${innerHeight})`);
+  }
+  const canvas = document.querySelector('[data-testid="studio-canvas"]')!;
+  const inspector = document.querySelector("aside")!;
+  // Stacked: the inspector is under the canvas.
+  if (box(inspector).top >= box(canvas).bottom - 1) {
+    if (box(canvas).height < 0.45 * innerHeight - 1) {
+      problems.push(
+        `canvas: ${Math.round(box(canvas).height)}px tall, under 45% of ${innerHeight}`,
+      );
+    }
+  }
+
+  // The toolbar.
+  const bar = document.querySelector('[data-testid="studio-canvas-bar"]')!;
+  const barBox = box(bar);
+  if (
+    barBox.left < box(canvas).left - 0.5 ||
+    barBox.right > box(canvas).right + 0.5
+  ) {
+    problems.push("toolbar: outside the canvas");
+  }
+  if (bar.scrollWidth > bar.clientWidth + 1) {
+    problems.push("toolbar: its contents are cut off");
+  }
+  const inner = {
+    top: barBox.top + bar.clientTop,
+    bottom: barBox.top + bar.clientTop + bar.clientHeight,
+  };
+  const items = [...bar.children].filter(shown);
+  const tops = items.map((item) => box(item).top);
+  const heights = items
+    .filter((item) => item.tagName === "BUTTON")
+    .map((item) => box(item).height);
+  if (Math.max(...heights) - Math.min(...heights) > 0.5) {
+    problems.push(
+      `toolbar: buttons of different heights (${heights.join(", ")})`,
+    );
+  }
+  for (const item of items) {
+    const b = box(item);
+    const above = b.top - inner.top;
+    const below = inner.bottom - b.bottom;
+    if (Math.abs(above - below) > 1) {
+      problems.push(
+        `toolbar: ${nameOf(item)} not centered (${above.toFixed(1)} above, ${below.toFixed(1)} below)`,
+      );
+    }
+    if (b.left < barBox.left - 0.5 || b.right > barBox.right + 0.5) {
+      problems.push(`toolbar: ${nameOf(item)} cut off`);
+    }
+  }
+  if (
+    tops.length > 0 &&
+    Math.max(...tops) - Math.min(...tops) > box(bar).height / 2
+  ) {
+    problems.push("toolbar: more than one row");
+  }
+
+  // Groups of buttons, and rows marked as one row, are one row.
+  for (const group of document.querySelectorAll("body *")) {
+    if (!shown(group)) continue;
+    const children = [...group.children].filter(shown);
+    const isButtons =
+      children.length >= 2 &&
+      children.every((child) => child.tagName === "BUTTON");
+    if (!isButtons && !group.hasAttribute("data-row")) continue;
+    if (group === bar) continue;
+    const centers = children.map((child) => {
+      const b = box(child);
+      return (b.top + b.bottom) / 2;
+    });
+    if (Math.max(...centers) - Math.min(...centers) > 1) {
+      problems.push(
+        `group ${nameOf(group)}: not one row (${children.map(nameOf).join(", ")})`,
+      );
+    }
+  }
+
+  // Controls stay inside their container and the window.
+  for (const control of document.querySelectorAll(
+    "button, input, select, textarea, summary, a[href], [tabindex]",
+  )) {
+    if (!shown(control) || scrolls(control.parentElement!)) continue;
+    const b = box(control);
+    if (b.left < -0.5 || b.right > width + 0.5) {
+      problems.push(`control ${nameOf(control)}: outside the window`);
+      continue;
+    }
+    const parent = box(control.parentElement!);
+    if (b.left < parent.left - 0.5 || b.right > parent.right + 0.5) {
+      problems.push(`control ${nameOf(control)}: sticks out of its container`);
+    }
+  }
+
+  // No text is cut off.
+  for (const element of document.querySelectorAll("body *")) {
+    if (
+      element.matches("input, select, textarea, option, svg *, iframe") ||
+      !shown(element) ||
+      scrolls(element)
+    ) {
+      continue;
+    }
+    const hasText = [...element.childNodes].some(
+      (node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim(),
+    );
+    if (!hasText) continue;
+    if (
+      element.clientWidth > 0 &&
+      element.scrollWidth > element.clientWidth + 1
+    ) {
+      problems.push(
+        `text ${nameOf(element)}: cut off ("${element.textContent!.trim().slice(0, 30)}")`,
+      );
+    }
+  }
+
+  // A label is directly above its field or beside it.
+  const labels = [...document.querySelectorAll("label")].filter(
+    (label) => shown(label) && label.control && shown(label.control),
+  );
+  const textBox = (label: HTMLLabelElement) => {
+    const range = document.createRange();
+    const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+    let found: { rect: DOMRect; parent: Element } | null = null;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent!.trim() || label.control!.contains(node)) continue;
+      const parent = node.parentElement!;
+      if (parent.closest("select, option")) continue;
+      // Read by a screen reader only (visually hidden): no place on screen.
+      if (box(parent).width <= 1) return null;
+      range.selectNodeContents(node);
+      const rect = range.getBoundingClientRect();
+      if (rect.width > 1) found = { rect, parent };
+      break;
+    }
+    return found;
+  };
+  const widest = new Map<Element | null, number>();
+  for (const label of labels) {
+    const text = textBox(label);
+    if (!text) continue;
+    const grid = label.parentElement;
+    widest.set(grid, Math.max(widest.get(grid) ?? 0, text.rect.width));
+  }
+  for (const label of labels) {
+    const text = textBox(label);
+    if (!text) continue;
+    const t = text.rect;
+    const f = box(label.control!);
+    const stacked =
+      f.top >= t.bottom - 1 &&
+      f.top - t.bottom <= 9 &&
+      Math.abs(f.left - t.left) <= 1;
+    const column =
+      text.parent === label || text.parent.contains(label.control!)
+        ? t
+        : box(text.parent);
+    const beside =
+      Math.abs((f.top + f.bottom) / 2 - (t.top + t.bottom) / 2) <= 3 &&
+      f.left >= column.right - 0.5 &&
+      f.left - column.right <= 9 &&
+      column.width <= (widest.get(label.parentElement) ?? 0) + 1;
+    if (!stacked && !beside) {
+      problems.push(
+        `label "${label.textContent!.replace(/\s+/g, " ").trim().slice(0, 24)}": not directly above or beside ${nameOf(label.control!)}`,
+      );
+    }
+  }
+  return problems;
+}
+
+/** Every width at both heights: the broken rules, each with where. */
+async function sweep(page: Page, state: string): Promise<string[]> {
+  const problems: string[] = [];
+  for (const height of HEIGHTS) {
+    for (const width of WIDTHS) {
+      await page.setViewportSize({ width, height });
+      for (const problem of await page.evaluate(audit)) {
+        problems.push(`${state} ${width}×${height}: ${problem}`);
+      }
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  return problems;
+}
+
+const home = (page: Page) =>
+  page
+    .getByTestId("studio-frame")
+    .filter({ hasText: "index.html" })
+    .frameLocator("iframe");
+
+test.beforeAll(() => {
+  writeFileSync(INDEX, INDEX_HTML);
+  writeFileSync(CARD, CARD_HTML);
+});
+test.afterAll(() => {
+  writeFileSync(INDEX, INDEX_HTML);
+  writeFileSync(CARD, CARD_HTML);
+});
+
+test("the layout holds at every width from 360 to 1920, in every state", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto("/");
+  await expect(home(page).getByTestId("book-card")).toHaveCount(2);
+  const problems: string[] = [];
+
+  problems.push(...(await sweep(page, "nothing selected")));
+
+  await home(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
+  await expect(page.getByTestId("studio-inspector-extract")).toBeVisible();
+  problems.push(...(await sweep(page, "page element")));
+
+  await home(page).getByText("Ada Okafor").click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<book-card>",
+  );
+  await page.getByTestId("studio-inspector-variant").selectOption("+new");
+  problems.push(...(await sweep(page, "new variant form")));
+  await page.getByTestId("studio-inspector-new-variant-name").fill("featured");
+  await page.getByTestId("studio-inspector-new-variant-make").click();
+  await expect(page.getByTestId("studio-inspector-style-where")).toHaveText(
+    /^Variant featured of book-card/,
+  );
+  problems.push(...(await sweep(page, "component variant")));
+
+  await home(page).getByText("Grace Lin").dblclick();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<p>");
+  await expect(page.getByTestId("studio-inspector-color")).toBeVisible();
+  problems.push(...(await sweep(page, "inside a component")));
+
+  const byRule = new Map<string, number>();
+  for (const problem of problems) {
+    const rule = problem.replace(/^[^:]*: /, "").replace(/\(.*\)|".*"/g, "");
+    byRule.set(rule, (byRule.get(rule) ?? 0) + 1);
+  }
+  expect(
+    problems,
+    `${problems.length} broken: ${JSON.stringify(Object.fromEntries(byRule), null, 1)}\nFirst ones:\n${problems.slice(0, 20).join("\n")}`,
+  ).toEqual([]);
+});
+
+test("the toolbar's More menu holds what does not fit, and works from the keyboard; the connect help folds on select", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(home(page).getByTestId("book-card")).toHaveCount(2);
+  // The connect help is open until something is selected, then one line,
+  // so it never pushes the inspector's controls down.
+  await expect(page.getByTestId("studio-connect-claude")).toBeVisible();
+  await home(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
+  await expect(page.getByTestId("studio-connect-claude")).toBeHidden();
+  await expect(page.getByTestId("studio-connect-summary")).toBeVisible();
+  const more = page.getByTestId("studio-canvas-more");
+  const menu = page.getByTestId("studio-canvas-menu");
+
+  // Wide: everything is in the toolbar.
+  await expect(more).toBeHidden();
+  await expect(
+    page.getByTestId("studio-canvas-bar").getByTestId("studio-canvas-remove"),
+  ).toBeVisible();
+
+  // Narrow: the actions move to the menu, right first; zoom and Select stay.
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect(more).toBeVisible();
+  await expect(more).toHaveAccessibleName("More actions");
+  const bar = page.getByTestId("studio-canvas-bar");
+  await expect(bar.getByTestId("studio-canvas-mode")).toBeVisible();
+  await expect(bar.getByTestId("studio-canvas-zoom-in")).toBeVisible();
+  await expect(menu.getByTestId("studio-canvas-remove")).toHaveCount(1);
+
+  // The keyboard opens it, Escape closes it.
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  const inside = await menu.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return (
+      box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight
+    );
+  });
+  expect(inside).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+
+  // Choosing an action runs it and closes the menu.
+  await more.click();
+  await menu.getByTestId("studio-canvas-edit").click();
+  await expect(menu).toBeHidden();
+  await expect(page.getByTestId("studio-canvas-source")).toBeVisible();
+  await page.getByTestId("studio-canvas-cancel").click();
+
+  // Wide again: everything is back in the toolbar, in order.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(more).toBeHidden();
+  await expect(bar.getByRole("button")).toHaveText(
+    [
+      "",
+      "100%",
+      "",
+      "Select",
+      "+ Phone",
+      "+ Tablet",
+      "Duplicate",
+      "Source",
+      "Remove frame",
+    ].map((text) => (text === "100%" ? /%$/ : text)),
+  );
+});

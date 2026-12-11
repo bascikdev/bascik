@@ -274,7 +274,7 @@ test("a change sent by another site's page is refused", async ({ page }) => {
   expect(await frames(page)).toEqual(before);
 });
 
-test("the canvas says how to connect an agent, with a command that works, until it is dismissed", async ({
+test("the canvas says how to connect an agent, with a command that works, folded to one line once hidden", async ({
   page,
 }) => {
   const help = page.getByTestId("studio-connect");
@@ -299,9 +299,17 @@ test("the canvas says how to connect an agent, with a command that works, until 
     JSON.parse(written).result.tools.map((tool: { name: string }) => tool.name),
   ).toContain("get_selection");
 
+  // Hide folds it to its one line, "Connect your agent", and it stays folded
+  // after a reload; the line opens it again.
   await page.getByTestId("studio-connect-dismiss").click();
-  await expect(help).toBeHidden();
+  await expect(page.getByTestId("studio-connect-claude")).toBeHidden();
+  await expect(help).toBeVisible();
   await page.reload();
   await expect(page.getByTestId("studio-frame")).not.toHaveCount(0);
-  await expect(help).toBeHidden();
+  await expect(page.getByTestId("studio-connect-summary")).toHaveText(
+    "Connect your agent",
+  );
+  await expect(page.getByTestId("studio-connect-claude")).toBeHidden();
+  await page.getByTestId("studio-connect-summary").click();
+  await expect(page.getByTestId("studio-connect-claude")).toBeVisible();
 });

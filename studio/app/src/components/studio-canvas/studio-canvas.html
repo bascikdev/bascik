@@ -1,5 +1,5 @@
 <!-- @bascik
-The canvas: every frame is one page of the project, shown live from the project's own dev server. Drag a frame's title to move it and its corner to resize it; drag the background or scroll to pan, and pinch or Ctrl+scroll to zoom. It reads `/api/canvas` every second and a half, so what an agent changes appears without a reload. With Select on, a click in a frame selects the element under it (a double click selects inside a component), and a selected element can be dragged among its siblings; the page's own script `/in-frame.js` reports those.
+The canvas: every frame is one page of the project, shown live from the project's own dev server. Drag a frame's title to move it and its corner to resize it; drag the background or scroll to pan, and pinch or Ctrl+scroll to zoom. It reads `/api/canvas` every second and a half, so what an agent changes appears without a reload. With Select on, a click in a frame selects the element under it (a double click selects inside a component), and a selected element can be dragged among its siblings; the page's own script `/in-frame.js` reports those. Its toolbar is always one row: zoom and Select stay, and the frame actions that do not fit move, from the right, into a More menu (a native popover), measured with a ResizeObserver at every width.
 
 Events, on `document`: it sends `studio:pick` with the selected element (`{ frame, at, version?, path }`) or null, and listens for `studio:described` (`{ frame, at, version }`, the inspector's file version), `studio:changed` (`{ from, at, version }`, after the inspector changed the element `from`) and `studio:repick` (`{ at }`, to select another element of the path).
 
@@ -33,16 +33,15 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
   }
   .title {
     justify-self: start;
+    display: block;
     max-inline-size: 100%;
+    min-block-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
     padding: 0.15em 0.5em;
     border: 0;
     border-radius: 0.4em;
-    background: transparent;
     color: var(--text-muted);
-    font-family: var(--mono);
     /* The world's font size, which the script keeps one size on screen
        however far the canvas is zoomed. */
     font-size: 1em;
@@ -60,7 +59,7 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
     background: #fff;
   }
   .frame.selected .view {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--accent-line);
   }
   /* While something is dragged, a frame's page must not take the pointer. */
   .canvas.dragging .view {
@@ -72,7 +71,7 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
     inset: auto -0.6em -0.6em auto;
     inline-size: 1.2em;
     block-size: 1.2em;
-    border: 0.15em solid var(--accent);
+    border: 0.15em solid var(--accent-line);
     border-radius: 50%;
     background: var(--surface);
     cursor: nwse-resize;
@@ -81,69 +80,88 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
   .frame.selected .grip {
     visibility: visible;
   }
+  /* The toolbar: always one row, everything on one center line. What does
+     not fit goes, from the right, into the More menu (the script measures
+     the room it has). */
   .bar {
     position: absolute;
-    inset: var(--space-3) auto auto var(--space-3);
+    inset: var(--space-2) auto auto var(--space-2);
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: var(--space-1);
-    max-inline-size: calc(100% - 2 * var(--space-3));
+    inline-size: max-content;
     padding: var(--space-1);
     border: 1px solid var(--border);
     border-radius: var(--r);
     background: var(--surface);
     cursor: default;
   }
-  .bar button {
-    min-block-size: 32px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: var(--r-sm);
-    background: transparent;
-    color: var(--text);
-    font: inherit;
-    font-size: var(--text-md);
+  .bar > button,
+  .menu > button {
+    border-color: transparent;
   }
-  .bar button:hover:not(:disabled) {
-    background: var(--elevated);
-  }
-  .bar button[aria-pressed="true"] {
-    background: var(--accent);
-    color: var(--on-accent);
-  }
-  .bar button:disabled {
-    color: var(--text-muted);
+  /* An icon button is square. */
+  .icon {
+    inline-size: var(--control);
+    padding: 0;
   }
   /* The zoom shows a number: its digits keep one width as it changes. */
-  .bar .zoom {
-    min-inline-size: 4.5em;
+  .zoom {
+    min-inline-size: 3.75rem;
     font-variant-numeric: tabular-nums;
   }
   .rule {
-    align-self: stretch;
+    flex: none;
     inline-size: 1px;
-    margin: var(--space-1) 2px;
-    background: var(--border);
+    block-size: 1.25rem;
+    background: var(--border-strong);
+    opacity: 0.5;
   }
-  .status {
-    position: absolute;
-    inset: auto auto var(--space-3) var(--space-3);
-    max-inline-size: calc(100% - 2 * var(--space-3));
+  .rule[hidden],
+  .more[hidden] {
+    display: none;
+  }
+  /* The More menu: a list of the actions that did not fit, under its
+     button. */
+  .menu {
+    inset: auto;
     margin: 0;
-    padding: 6px 10px;
+    padding: var(--space-1);
     border: 1px solid var(--border);
     border-radius: var(--r);
     background: var(--surface);
-    font-size: var(--text-md);
+    color: var(--text);
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.16);
+  }
+  .menu:popover-open {
+    display: grid;
+    gap: 2px;
+  }
+  .menu > button {
+    justify-content: start;
+    padding-inline: var(--space-2) var(--space-3);
+  }
+  .status {
+    position: absolute;
+    inset: auto var(--space-2) var(--space-2) var(--space-2);
+    justify-self: start;
+    inline-size: fit-content;
+    max-inline-size: calc(100% - 2 * var(--space-2));
+    margin: 0;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface);
     cursor: default;
   }
   .status:empty {
     display: none;
   }
   .source {
-    inline-size: min(56rem, 90vw);
-    padding: var(--space-4);
+    inline-size: min(56rem, calc(100vw - 2 * var(--space-3)));
+    max-inline-size: none;
+    padding: var(--space-3);
     border: 1px solid var(--border);
     border-radius: var(--r);
     background: var(--surface);
@@ -154,20 +172,16 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
   }
   .source h2 {
     margin: 0 0 var(--space-2);
+    overflow-wrap: anywhere;
     font-family: var(--mono);
-    font-size: var(--text-lg);
+    font-size: var(--text-md);
     font-weight: 600;
   }
   .code {
     display: block;
-    inline-size: 100%;
     block-size: 60vh;
     padding: var(--space-2);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--r-sm);
-    background: var(--bg);
-    color: var(--text);
-    font: var(--text-sm) / 1.5 var(--mono);
+    font: var(--text-xs) / 1.5 var(--mono);
     resize: none;
   }
   .actions {
@@ -176,19 +190,8 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
     gap: var(--space-2);
     margin-block-start: var(--space-3);
   }
-  .actions button {
-    min-block-size: 36px;
-    padding: 0 14px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--r-sm);
-    background: transparent;
-    color: var(--text);
-    font: inherit;
-  }
-  .actions .primary {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--on-accent);
+  .actions > button {
+    padding-inline: var(--space-3);
   }
 </style>
 <section
@@ -222,12 +225,16 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
     data-testid="studio-canvas-bar"
   >
     <button
+      class="icon"
       type="button"
       id="zoom-out"
       aria-label="Zoom out"
+      title="Zoom out"
       data-testid="studio-canvas-zoom-out"
     >
-      −
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M3 8h10" stroke="currentColor" stroke-width="1.5" />
+      </svg>
     </button>
     <button
       class="zoom"
@@ -239,14 +246,18 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
       100%
     </button>
     <button
+      class="icon"
       type="button"
       id="zoom-in"
       aria-label="Zoom in"
+      title="Zoom in"
       data-testid="studio-canvas-zoom-in"
     >
-      +
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M3 8h10M8 3v10" stroke="currentColor" stroke-width="1.5" />
+      </svg>
     </button>
-    <span class="rule"></span>
+    <span class="rule" aria-hidden="true"></span>
     <button
       type="button"
       id="mode"
@@ -256,7 +267,7 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
     >
       Select
     </button>
-    <span class="rule"></span>
+    <span class="rule" id="actions-rule" aria-hidden="true"></span>
     <button type="button" id="phone" disabled data-testid="studio-canvas-phone">
       + Phone
     </button>
@@ -288,7 +299,30 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
     >
       Remove frame
     </button>
+    <button
+      class="icon more"
+      type="button"
+      id="more"
+      popovertarget="menu"
+      aria-label="More actions"
+      title="More actions"
+      hidden
+      data-testid="studio-canvas-more"
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="3.5" cy="8" r="1.25" fill="currentColor" />
+        <circle cx="8" cy="8" r="1.25" fill="currentColor" />
+        <circle cx="12.5" cy="8" r="1.25" fill="currentColor" />
+      </svg>
+    </button>
   </div>
+  <div
+    class="menu"
+    id="menu"
+    popover
+    aria-label="More actions"
+    data-testid="studio-canvas-menu"
+  ></div>
   <p
     class="status"
     id="status"
