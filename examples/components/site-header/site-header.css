@@ -1,0 +1,251 @@
+/* site-header.css: the Site Header's styles. Bascik merges a .css file named like the component, scoped the same way. */
+
+.skip-link {
+  position: absolute;
+  top: -10rem;
+  left: var(--space-3, 1rem);
+  z-index: 100;
+  padding: var(--space-2, 0.5rem) var(--space-3, 1rem);
+  background: var(--color-accent, #2457d6);
+  color: var(--color-accent-contrast, #ffffff);
+}
+
+.skip-link:focus {
+  top: var(--space-3, 1rem);
+}
+
+.header {
+  border-bottom: 1px solid var(--color-border, currentColor);
+}
+
+/* One row, never wrapped: the name keeps its width, the nav takes what is left, and controls keep theirs. */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 0.5rem);
+  /* The content width plus the side padding, so the bar's edges line up with a .container below it. */
+  max-width: calc(var(--content-width, 70rem) + 2 * var(--space-3, 1rem));
+  margin-inline: auto;
+  padding: var(--space-2, 0.5rem) var(--space-3, 1rem);
+}
+
+/* The name shrinks, with an ellipsis, only when it alone does not fit beside the buttons. */
+.brand {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-inline-end: var(--space-3, 1rem);
+  overflow: hidden;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The nav is also the menu's popover. These rules undo the browser's popover styles, so it sits in the bar.
+   Without JavaScript there is no menu button, and links that do not fit scroll sideways inside the nav. */
+.nav {
+  position: static;
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+
+/* The build script in site-header.html prints this list. Build script output is scoped like the template, so these selectors
+   match it. Two classes outrank a site-wide rule such as `.content ul`, so the reset always applies. */
+.header .nav-list {
+  display: flex;
+  gap: var(--space-1, 0.25rem);
+  margin: 0 0 0 auto;
+  padding: 0;
+  list-style: none;
+  white-space: nowrap;
+}
+
+.nav-list li {
+  margin: 0;
+}
+
+.nav-list a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding-inline: var(--space-2, 0.5rem);
+  border-radius: var(--radius, 0.5rem);
+  color: var(--color-muted, inherit);
+  text-decoration: none;
+}
+
+.nav-list a:hover {
+  background: var(--color-surface, transparent);
+  color: var(--color-text, inherit);
+}
+
+.controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1, 0.25rem);
+  margin-inline-start: var(--space-2, 0.5rem);
+}
+
+.controls:empty {
+  display: none;
+}
+
+/* Inside the nav's scroll box an outside ring would be clipped. */
+.nav-list a:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The current page: the accent color, and a bar under the label that the accent token also colors. */
+.nav-list a[aria-current] {
+  color: var(--color-accent, inherit);
+}
+
+.nav-list a[aria-current]::after {
+  position: absolute;
+  inset: auto var(--space-2, 0.5rem) 0.25rem;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  content: "";
+}
+
+.menu-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius, 0.5rem);
+  background: none;
+  color: var(--color-text, inherit);
+  cursor: pointer;
+  transition: scale 150ms ease-out;
+}
+
+.menu-button[hidden] {
+  display: none;
+}
+
+.menu-button:hover {
+  background: var(--color-surface, transparent);
+}
+
+.menu-button:active {
+  scale: 0.97;
+}
+
+/* Three bars that become a cross while the menu is open. */
+.menu-icon,
+.menu-icon::before,
+.menu-icon::after {
+  display: block;
+  width: 1.25rem;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.menu-icon {
+  position: relative;
+}
+
+.menu-icon::before,
+.menu-icon::after {
+  position: absolute;
+  left: 0;
+  content: "";
+}
+
+.menu-icon::before {
+  translate: 0 -6px;
+}
+
+.menu-icon::after {
+  translate: 0 6px;
+}
+
+.menu-button[aria-expanded="true"] .menu-icon {
+  background: transparent;
+}
+
+.menu-button[aria-expanded="true"] .menu-icon::before {
+  translate: 0 0;
+  rotate: 45deg;
+}
+
+.menu-button[aria-expanded="true"] .menu-icon::after {
+  translate: 0 0;
+  rotate: -45deg;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .menu-icon::before,
+  .menu-icon::after {
+    transition:
+      translate 150ms ease-out,
+      rotate 150ms ease-out;
+  }
+}
+
+/* Collapsed: the script showed the menu button because the links did not fit. The nav leaves the bar. */
+.bar:has(> .menu-button:not([hidden])) .nav:not(:popover-open) {
+  display: none;
+}
+
+/* The open menu covers the screen below the header; the script sets its top to the header's bottom edge. */
+.nav:popover-open {
+  position: fixed;
+  inset: auto 0 0;
+  display: block;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3, 1rem);
+  background: var(--color-bg, Canvas);
+  color: var(--color-text, CanvasText);
+}
+
+.header .nav:popover-open .nav-list {
+  flex-direction: column;
+  max-width: var(--content-width, 70rem);
+  margin: 0 auto;
+}
+
+.nav:popover-open .nav-list a {
+  min-height: 3rem;
+  padding-inline: var(--space-3, 1rem);
+  font-size: 1.125rem;
+}
+
+/* In the menu the bar stands at the start of the row. */
+.nav:popover-open .nav-list a[aria-current]::after {
+  inset: 0.75rem auto 0.75rem 0;
+  width: 3px;
+  height: auto;
+}
+
+/* The controls are the menu's last row, below a rule. As a container, they let a theme toggle show its label. */
+.nav:popover-open .controls {
+  container-type: inline-size;
+  display: block;
+  max-width: var(--content-width, 70rem);
+  margin: var(--space-3, 1rem) auto 0;
+  padding-top: var(--space-3, 1rem);
+  border-top: 1px solid var(--color-border, currentColor);
+  font-size: 1.125rem;
+}
