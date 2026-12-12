@@ -6,10 +6,11 @@ import { addReviewPages, removeReviewPages } from "./review-fixture.ts";
 import { collect } from "../src/review/measure.ts";
 import { detect, type Defect } from "../src/review/rules.ts";
 
-// The review's nav-no-collapse and default-control rules, measured in a real
-// browser on pages that have them and pages that must not: the starter's
-// home as it was on 11 Dec 2026, a header that collapses into a menu, a
-// page with a plain button, and the studio's own fixture pages.
+// The review's nav-no-collapse, default-control and select-arrow rules,
+// measured in a real browser on pages that have them and pages that must
+// not: the starter's home as it was on 11 Dec 2026, a header that collapses
+// into a menu, a page with a plain button, a page of selects, and the
+// studio's own fixture pages.
 
 const PROJECT = process.env.STUDIO_E2E_PROJECT!;
 const HERE = join(import.meta.dirname, "review-rules");
@@ -20,7 +21,9 @@ async function found(page: Page, width: number): Promise<Defect[]> {
   await page.setViewportSize({ width, height: 812 });
   const snapshot = await page.evaluate(collect, width);
   return detect(snapshot).defects.filter((defect) =>
-    ["nav-no-collapse", "default-control"].includes(defect.rule),
+    ["nav-no-collapse", "default-control", "select-arrow"].includes(
+      defect.rule,
+    ),
   );
 }
 
@@ -63,6 +66,39 @@ test("a button with the browser's default look is found, a styled one is not, in
   expect((await found(page, 390)).map((each) => each.rule)).toEqual([
     "default-control",
   ]);
+});
+
+test("a styled select with the browser's arrow is found; one that draws its chevron, an untouched one and a list box are not, in either scheme", async ({
+  page,
+}) => {
+  await page.setContent(fixture("styled-select.html"));
+  const names = async (width: number) =>
+    (await found(page, width)).map((each) => [
+      each.rule,
+      each.spot?.tag,
+      each.spot?.text.split(" ")[0],
+    ]);
+  for (const width of [360, 768, 1440]) {
+    expect(await names(width), `light ${width}`).toEqual([
+      ["select-arrow", "select", "Hardcover"],
+    ]);
+  }
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.evaluate(
+    () => (document.documentElement.style.colorScheme = "dark"),
+  );
+  expect(await names(390)).toEqual([["select-arrow", "select", "Hardcover"]]);
+
+  // The same select once it draws its own chevron: nothing.
+  await page
+    .locator('select[name="format"]')
+    .evaluate((select) => select.classList.add("chevron"));
+  expect(await names(390)).toEqual([]);
+  // appearance: none with no chevron at all cannot be judged: not reported.
+  await page
+    .locator('select[name="format"]')
+    .evaluate((select) => (select.style.backgroundImage = "none"));
+  expect(await names(390)).toEqual([]);
 });
 
 // Added before the tests, so the dev server has built them (and its live

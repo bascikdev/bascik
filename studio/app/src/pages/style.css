@@ -159,6 +159,29 @@ body {
   border-radius: var(--r-sm);
   background: var(--field);
 }
+/* A select draws its own arrow: the browser's ignores padding and sits
+   against the border. The arrow is a chevron in the text color, one
+   control-padding in from the edge, with room kept for it so a long option
+   is cut with an ellipsis before it. A data URI cannot read a custom
+   property or light-dark(), so the chevron is declared once per scheme. */
+:root {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2318191b' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23f0f1f2' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  }
+}
+:where(select) {
+  padding-inline-end: calc(var(--space-2) * 2 + 1rem);
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right var(--space-2) center;
+  background-size: 1rem;
+  text-overflow: ellipsis;
+  appearance: none;
+  cursor: pointer;
+}
 :where(textarea) {
   padding-block: var(--space-1);
   resize: vertical;

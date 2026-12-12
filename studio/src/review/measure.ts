@@ -599,63 +599,97 @@ export function collect(width: number): Snapshot {
     });
   }
 
-  // Buttons with the browser's own look: compared with a button in an
-  // empty document of the same color scheme (rules.ts, default-control).
+  // Controls compared with the same control in an empty document of the
+  // same color scheme: buttons with the browser's own look (rules.ts,
+  // default-control), and selects the page styled that still have the
+  // browser's arrow (select-arrow).
   const plainButtons: Snapshot["plainButtons"] = [];
-  const buttons = [...document.body.querySelectorAll("button")].filter(
-    (button) => visible(button) && !visuallyHidden(button),
+  const nativeArrowSelects: Snapshot["nativeArrowSelects"] = [];
+  const shown = (control: Element) =>
+    visible(control) && !visuallyHidden(control);
+  const buttons = [...document.body.querySelectorAll("button")].filter(shown);
+  const selects = [...document.body.querySelectorAll("select")].filter(
+    (select) => !select.multiple && select.size <= 1 && shown(select),
   );
-  if (buttons.length > 0) {
+  if (buttons.length > 0 || selects.length > 0) {
     const blank = document.createElement("iframe");
     blank.setAttribute("aria-hidden", "true");
     blank.style.cssText = "position:absolute;width:0;height:0;border:0;";
     document.body.append(blank);
     const empty = blank.contentDocument!;
-    const looks = new Map<string, string>();
-    const LOOK = [
+    const SIDES = ["Top", "Right", "Bottom", "Left"] as const;
+    const BORDER = SIDES.flatMap(
+      (side) =>
+        [
+          `border${side}Width`,
+          `border${side}Style`,
+          `border${side}Color`,
+        ] as const,
+    );
+    const BUTTON_LOOK = [
       "backgroundColor",
-      "borderTopWidth",
-      "borderTopStyle",
-      "borderTopColor",
-      "borderRightWidth",
-      "borderRightStyle",
-      "borderRightColor",
-      "borderBottomWidth",
-      "borderBottomStyle",
-      "borderBottomColor",
-      "borderLeftWidth",
-      "borderLeftStyle",
-      "borderLeftColor",
+      ...BORDER,
       "borderTopLeftRadius",
       "fontFamily",
       "fontSize",
       "fontWeight",
     ] as const;
-    const lookOf = (style: CSSStyleDeclaration) =>
-      LOOK.map((name) => style[name]).join("|");
-    const defaultLook = (scheme: string) => {
-      if (!looks.has(scheme)) {
+    const SELECT_LOOK = [
+      "backgroundColor",
+      "backgroundImage",
+      ...BORDER,
+      ...SIDES.map((side) => `padding${side}` as const),
+    ] as const;
+    type Look = readonly (keyof CSSStyleDeclaration & string)[];
+    const lookOf = (style: CSSStyleDeclaration, look: Look) =>
+      look.map((name) => style[name]).join("|");
+    const looks = new Map<string, string>();
+    const defaultLook = (
+      tag: "button" | "select",
+      scheme: string,
+      look: Look,
+    ) => {
+      const key = `${tag} ${scheme}`;
+      if (!looks.has(key)) {
         empty.documentElement.style.colorScheme = scheme;
-        const plain = empty.createElement("button");
+        const plain = empty.createElement(tag);
         plain.textContent = "x";
         empty.body.append(plain);
-        looks.set(scheme, lookOf(blank.contentWindow!.getComputedStyle(plain)));
+        looks.set(
+          key,
+          lookOf(blank.contentWindow!.getComputedStyle(plain), look),
+        );
         plain.remove();
       }
-      return looks.get(scheme)!;
+      return looks.get(key)!;
     };
+    // The scheme a control is drawn in: "light dark" picks by the system,
+    // and the review loads pages in light.
+    const schemeOf = (style: CSSStyleDeclaration) =>
+      style.colorScheme.includes("dark") && !style.colorScheme.includes("light")
+        ? "dark"
+        : "light";
     for (const button of buttons) {
       if (plainButtons.length >= 50) break;
       const style = getComputedStyle(button);
-      // The scheme the button is drawn in: "light dark" picks by the
-      // system, and the review loads pages in light.
-      const scheme =
-        style.colorScheme.includes("dark") &&
-        !style.colorScheme.includes("light")
-          ? "dark"
-          : "light";
-      if (lookOf(style) === defaultLook(scheme))
+      if (
+        lookOf(style, BUTTON_LOOK) ===
+        defaultLook("button", schemeOf(style), BUTTON_LOOK)
+      )
         plainButtons.push(spot(button));
+    }
+    for (const select of selects) {
+      if (nativeArrowSelects.length >= 50) break;
+      const style = getComputedStyle(select);
+      // none: the page draws the arrow, or none. base-select: the arrow is
+      // a part the page lays out and styles (::picker-icon).
+      if (style.appearance === "none" || style.appearance === "base-select")
+        continue;
+      if (
+        lookOf(style, SELECT_LOOK) !==
+        defaultLook("select", schemeOf(style), SELECT_LOOK)
+      )
+        nativeArrowSelects.push(spot(select));
     }
     blank.remove();
   }
@@ -675,5 +709,6 @@ export function collect(width: number): Snapshot {
     unnamed,
     headers,
     plainButtons,
+    nativeArrowSelects,
   };
 }

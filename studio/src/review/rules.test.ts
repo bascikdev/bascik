@@ -18,6 +18,7 @@ import {
   uncheckedContrast,
   wrappedRows,
   defaultControls,
+  selectArrows,
   navNoCollapse,
   type Defect,
   type Rect,
@@ -50,6 +51,7 @@ const snapshot = (overrides: Partial<Snapshot> = {}): Snapshot => ({
   unnamed: [],
   headers: [],
   plainButtons: [],
+  nativeArrowSelects: [],
   ...overrides,
 });
 
@@ -404,6 +406,7 @@ test("the rule order is the severity order", () => {
     "wrapped-row",
     "nav-no-collapse",
     "default-control",
+    "select-arrow",
     "contrast",
     "input-name",
     "image-alt",
@@ -522,5 +525,52 @@ test("default-control: each plain button is a finding", () => {
       fact: "background, border and font are the browser's defaults",
       key: expect.any(String),
     },
+  ]);
+});
+
+test("select-arrow: each styled select with the browser's arrow is a finding, and says what to do", () => {
+  const select = spot({ tag: "select", text: "Hardcover" });
+  expect(selectArrows(snapshot({ nativeArrowSelects: [select] }))).toEqual([
+    {
+      rule: "select-arrow",
+      width: 360,
+      spot: select,
+      fact: "padding, border or background is the page's, the arrow is the browser's",
+      key: expect.any(String),
+    },
+  ]);
+  expect(selectArrows(snapshot())).toEqual([]);
+  const [finding] = group(
+    detect(snapshot({ nativeArrowSelects: [select] })).defects,
+    [360],
+  );
+  expect(finding).toMatchObject({ rule: "select-arrow", widths: "360" });
+  // One sentence that names the fix and where to copy it from.
+  for (const part of [
+    "appearance: none",
+    "room on the right",
+    "chevron set in by the control's padding",
+    "select-field example",
+    "bascik-components skill",
+  ])
+    expect(finding!.message).toContain(part);
+  expect(finding!.message.match(/\.(\s|$)/g)).toHaveLength(1);
+});
+
+test("select-arrow sits after default-control: the same select at two widths is one finding", () => {
+  const select = spot({ tag: "select", text: "Hardcover" });
+  const button = spot({ tag: "button", text: "Buy" });
+  const at = (width: number) =>
+    detect(
+      snapshot({ width, nativeArrowSelects: [select], plainButtons: [button] }),
+    ).defects;
+  expect(
+    group([...at(360), ...at(768)], [360, 768]).map((each) => [
+      each.rule,
+      each.widths,
+    ]),
+  ).toEqual([
+    ["default-control", "360–768"],
+    ["select-arrow", "360–768"],
   ]);
 });

@@ -23,6 +23,7 @@ export type RuleId =
   | "wrapped-row"
   | "nav-no-collapse"
   | "default-control"
+  | "select-arrow"
   | "contrast"
   | "input-name"
   | "image-alt"
@@ -78,6 +79,12 @@ export const RULES: Readonly<Record<RuleId, Rule>> = {
     message: "A button has the browser's default look.",
     definition:
       "A visible button element whose computed background color, border (width, style and color on each side), border radius and font (family, size and weight) all equal those of an unstyled button in an empty document with the same color scheme.",
+  },
+  "select-arrow": {
+    message:
+      "A styled select still has the browser's arrow, which ignores padding and sits against the right border: set appearance: none, keep room on the right, and draw a chevron set in by the control's padding (the select-field example; the bascik-components skill's select rule).",
+    definition:
+      "A visible select that is a dropdown (not multiple, size 1 or less) whose padding, border (width, style and color on each side) or background (color or image) differs from those of an unstyled select in an empty document with the same color scheme, while its computed appearance is neither none nor base-select, so the browser still draws its arrow. Not judged: a select with appearance: none (whether a chevron is drawn in its place is not measured), and a select with only its font, color or size changed.",
   },
   contrast: {
     message: "Text contrast is below WCAG AA (4.5:1, or 3:1 for large text).",
@@ -198,6 +205,8 @@ export interface Snapshot {
   })[];
   /** Visible buttons whose look is the browser's default. */
   plainButtons: Spot[];
+  /** Visible dropdown selects the page styled that still have the browser's arrow. */
+  nativeArrowSelects: Spot[];
 }
 
 /** One thing wrong at one width. */
@@ -387,6 +396,16 @@ export function defaultControls(snapshot: Snapshot): Defect[] {
   }));
 }
 
+export function selectArrows(snapshot: Snapshot): Defect[] {
+  return snapshot.nativeArrowSelects.map((spot) => ({
+    rule: "select-arrow" as const,
+    width: snapshot.width,
+    spot,
+    fact: "padding, border or background is the page's, the arrow is the browser's",
+    key: keyOf("select-arrow", spot),
+  }));
+}
+
 export function overlaps(snapshot: Snapshot): Defect[] {
   return snapshot.overlaps
     .filter((pair) => !pair.pulled && pair.width > 1 && pair.height > 1)
@@ -559,6 +578,7 @@ export function detect(snapshot: Snapshot): {
       ...wrappedRows(snapshot),
       ...navNoCollapse(snapshot),
       ...defaultControls(snapshot),
+      ...selectArrows(snapshot),
       ...colors.defects,
       ...fieldsWithoutName(snapshot),
       ...imagesWithoutAlt(snapshot),

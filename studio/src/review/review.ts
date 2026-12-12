@@ -49,6 +49,7 @@ const NEVER_CHECKED = [
   "Wrapping in grid containers, and in rows that hold anything other than controls.",
   "Overlap of inline text, and of elements that are positioned (absolute, fixed, sticky), which overlap by design.",
   "Placeholder text contrast, image aspect ratios, motion.",
+  "Whether a select with appearance: none draws a chevron of its own (a background image, or an element beside or over it), and where that chevron sits.",
   "Palette coherence: whether the shared header, footer, links and buttons match the page's own colors and mood. No measure of it was found free of false positives; judge it from the screenshots, and set the site's tokens (set_tokens) when they do not match.",
 ];
 
