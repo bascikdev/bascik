@@ -1,0 +1,421 @@
+// The studio loads this into each page it draws in a frame. It lets the
+// canvas select what is clicked, shows the selection, and reports a drag
+// that reorders an element among its siblings. It talks only to the studio
+// that served it, and does nothing in a page opened on its own.
+//
+// Plain JavaScript on purpose: the project's pages load it from the studio's
+// address as a file, and the pages folder publishes .js files as they are.
+(() => {
+  const studio = new URL(document.currentScript.src).origin;
+  if (window.parent === window) return;
+
+  const MARK = "data-bascik-at";
+  // Bascik's lime and a deep green, 9:1 apart, drawn side by side: on any
+  // page color one of the two is 3:1 or more, so the outline always shows
+  // (WCAG technique C40, a two-color indicator).
+  const LIME = "#d3ff8d";
+  const GREEN = "#1f4a00";
+  const USE_MARK = "data-bascik-used-at";
+  const DRAG_START = 5;
+
+  let design = true;
+  /** The selected element's mark and which attribute carries it. */
+  let selected = null;
+  let hovered = null;
+  /** Set while a drag is past its start: { element, target, where }. */
+  let drag = null;
+  /** A drag ends with a click the page must not get as a selection. */
+  let ignoreClick = false;
+
+  const send = (message) =>
+    window.parent.postMessage({ studio: true, ...message }, studio);
+
+  const layer = document.createElement("div");
+  layer.setAttribute("aria-hidden", "true");
+  layer.style.cssText =
+    "position:fixed;inset:0;pointer-events:none;z-index:2147483646;";
+  const boxes = [];
+  const boxAt = (index) => {
+    while (boxes.length <= index) {
+      const box = document.createElement("div");
+      box.style.cssText = "position:absolute;box-sizing:border-box;";
+      layer.append(box);
+      boxes.push(box);
+    }
+    return boxes[index];
+  };
+
+  /** The component a root belongs to: its template file's name, as in
+   * `src/components/book-card/book-card.html:3:1`, read from the root's own
+   * mark. */
+  const componentName = (root) =>
+    (root.getAttribute(MARK) ?? "")
+      .replace(/:\d+:\d+$/, "")
+      .split("/")
+      .pop()
+      .replace(/\.html$/, "") || "component";
+
+  /** The marks on an element and its ancestors, innermost first. */
+  function marksFrom(target) {
+    const found = [];
+    for (let el = target; el && el.nodeType === 1; el = el.parentElement) {
+      for (const attribute of [MARK, USE_MARK]) {
+        const at = el.getAttribute(attribute);
+        // A component's root carries two marks: where its tag is written,
+        // named in the path after the component, and its own template's.
+        const isUse = attribute === USE_MARK;
+        if (at) {
+          found.push({
+            element: el,
+            at,
+            attribute,
+            tag: isUse ? componentName(el) : el.localName,
+          });
+        }
+      }
+    }
+    return found;
+  }
+
+  /** One click selects what the page itself wrote: an element of the page's
+   * own file, such as a component's tag, not what is inside the component. */
+  const shallow = (marks) =>
+    marks.find((mark) => mark.at.startsWith("src/pages/"));
+
+  const elementsOf = (mark) =>
+    mark
+      ? [
+          ...document.querySelectorAll(
+            `[${mark.attribute}="${CSS.escape(mark.at)}"]`,
+          ),
+        ]
+      : [];
+
+  function draw() {
+    let used = 0;
+    const outline = (element, style) => {
+      const rect = element.getBoundingClientRect();
+      const box = boxAt(used++);
+      box.style.cssText =
+        `position:absolute;box-sizing:border-box;left:${rect.left}px;top:${rect.top}px;` +
+        `width:${rect.width}px;height:${rect.height}px;${style}`;
+    };
+    if (design) {
+      if (hovered && !drag) {
+        outline(
+          hovered,
+          `outline:1px solid ${GREEN};outline-offset:-1px;box-shadow:inset 0 0 0 2px ${LIME};`,
+        );
+      }
+      for (const element of elementsOf(selected)) {
+        outline(
+          element,
+          `outline:2px solid ${GREEN};outline-offset:-2px;box-shadow:inset 0 0 0 4px ${LIME};`,
+        );
+      }
+      if (drag?.target) {
+        const rect = drag.target.getBoundingClientRect();
+        const box = boxAt(used++);
+        const edge = drag.where === "before" ? "start" : "end";
+        const line = `background:${LIME};box-shadow:0 0 0 1px ${GREEN};`;
+        box.style.cssText = drag.across
+          ? `position:absolute;top:${rect.top}px;height:${rect.height}px;width:3px;${line}` +
+            `left:${(edge === "start" ? rect.left : rect.right) - 1.5}px;`
+          : `position:absolute;left:${rect.left}px;width:${rect.width}px;height:3px;${line}` +
+            `top:${(edge === "start" ? rect.top : rect.bottom) - 1.5}px;`;
+      }
+    }
+    for (let index = used; index < boxes.length; index++) {
+      boxes[index].style.cssText = "display:none;";
+    }
+  }
+
+  // The page scrolls and reflows under the outlines, so they are redrawn
+  // each frame while there is one to draw.
+  function loop() {
+    if (design && (selected || hovered || drag)) draw();
+    requestAnimationFrame(loop);
+  }
+
+  function pick(target, deep) {
+    const marks = marksFrom(target);
+    const mark = deep ? marks[0] : shallow(marks);
+    if (!mark) return;
+    selected = { at: mark.at, attribute: mark.attribute };
+    draw();
+    send({
+      type: "select",
+      at: mark.at,
+      // Outermost first, for the inspector's path.
+      path: marks.map(({ at, tag }) => ({ at, tag })).reverse(),
+    });
+  }
+
+  /** The siblings an element can be dropped beside: marked like it, from
+   * the same file. */
+  const fileOf = (at) =>
+    at.slice(0, at.lastIndexOf(":", at.lastIndexOf(":") - 1));
+
+  function siblingMark(element) {
+    const file = fileOf(selected.at);
+    return [USE_MARK, MARK]
+      .map((attribute) => element.getAttribute(attribute))
+      .find((at) => at && fileOf(at) === file);
+  }
+
+  function siblingsOf(element) {
+    return [...element.parentElement.children].filter(
+      (other) => other !== element && siblingMark(other),
+    );
+  }
+
+  function dragOver(event) {
+    if (!selected) return;
+    const { element } = drag;
+    const siblings = siblingsOf(element);
+    let best = null;
+    let bestDistance = Infinity;
+    for (const sibling of siblings) {
+      const rect = sibling.getBoundingClientRect();
+      const dx = Math.max(
+        rect.left - event.clientX,
+        0,
+        event.clientX - rect.right,
+      );
+      const dy = Math.max(
+        rect.top - event.clientY,
+        0,
+        event.clientY - rect.bottom,
+      );
+      const distance = Math.hypot(dx, dy);
+      if (distance < bestDistance) {
+        best = sibling;
+        bestDistance = distance;
+      }
+    }
+    drag.target = best;
+    if (!best) return;
+    const rect = best.getBoundingClientRect();
+    const own = element.getBoundingClientRect();
+    // Siblings side by side are ordered across; otherwise down the page.
+    drag.across =
+      Math.abs(rect.top - own.top) < Math.min(rect.height, own.height) / 2 &&
+      rect.left !== own.left;
+    const before = drag.across
+      ? event.clientX < rect.left + rect.width / 2
+      : event.clientY < rect.top + rect.height / 2;
+    drag.where = before ? "before" : "after";
+  }
+
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (!design || event.button !== 0 || !selected) return;
+      // Only an element drawn once can be dragged: the template of a
+      // component drawn several times has no one place on the page.
+      const [only, ...others] = elementsOf(selected);
+      if (!only || others.length > 0 || !only.contains(event.target)) return;
+      const start = { x: event.clientX, y: event.clientY };
+      const move = (now) => {
+        if (
+          !drag &&
+          Math.hypot(now.clientX - start.x, now.clientY - start.y) < DRAG_START
+        ) {
+          return;
+        }
+        drag ??= {
+          element: only,
+          target: null,
+          where: "before",
+          across: false,
+        };
+        dragOver(now);
+      };
+      // `drop` is false when the browser took the pointer away (a touch
+      // scroll, for one): the drag is abandoned and nothing is moved.
+      const finish = (drop) => {
+        window.removeEventListener("pointermove", move, true);
+        window.removeEventListener("pointerup", end, true);
+        window.removeEventListener("pointercancel", cancel, true);
+        if (!drag) return;
+        const { target, where } = drag;
+        drag = null;
+        ignoreClick = true;
+        setTimeout(() => (ignoreClick = false), 0);
+        if (drop && target && selected) {
+          send({
+            type: "move",
+            at: selected.at,
+            target: siblingMark(target),
+            where,
+          });
+        }
+        draw();
+      };
+      const end = () => finish(true);
+      const cancel = () => finish(false);
+      window.addEventListener("pointermove", move, true);
+      window.addEventListener("pointerup", end, true);
+      window.addEventListener("pointercancel", cancel, true);
+    },
+    true,
+  );
+
+  // In design mode a click selects, and the page does not get it: a link is
+  // not followed and a form is not sent.
+  for (const type of ["click", "dblclick"]) {
+    window.addEventListener(
+      type,
+      (event) => {
+        if (!design) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (ignoreClick) return;
+        pick(event.target, type === "dblclick");
+      },
+      true,
+    );
+  }
+  // The browser's own drag of an image, a link or selected text would take
+  // the pointer from a reorder.
+  window.addEventListener(
+    "dragstart",
+    (event) => {
+      if (design) event.preventDefault();
+    },
+    true,
+  );
+  window.addEventListener(
+    "submit",
+    (event) => {
+      if (design) event.preventDefault();
+    },
+    true,
+  );
+  window.addEventListener(
+    "mousemove",
+    (event) => {
+      hovered = design
+        ? (shallow(marksFrom(event.target))?.element ?? null)
+        : null;
+    },
+    true,
+  );
+  document.addEventListener("mouseleave", () => {
+    hovered = null;
+    draw();
+  });
+
+  /** What a color preview set: [element, property, value and priority
+   * the element's own style had for it before]. */
+  let previewed = [];
+
+  /**
+   * Show a color being picked, before it is saved. The rules:
+   * - It lives only in this page's DOM, as the property set on the elements
+   *   themselves; the studio writes a color to a file only on commit, and
+   *   then into the component's scoped CSS or the token, never a style
+   *   attribute. A reload (every save ends in one) starts from the file.
+   * - Which elements: those the edited rule styles. For an element inside a
+   *   component, every element with the same source mark (each use of the
+   *   component draws one); for a variant, the roots of that component that
+   *   pick the variant; for a token, the root element, where the page's own
+   *   :root declaration is overridden so every var() follows.
+   * - Each message replaces the preview before it, and one without a color
+   *   only clears: the page never keeps a color that was not saved.
+   * - Only a hex color on a property name is taken, so a preview can set
+   *   nothing but a color.
+   */
+  function preview(message) {
+    for (const [element, property, value, priority] of previewed) {
+      if (value === "") element.style.removeProperty(property);
+      else element.style.setProperty(property, value, priority);
+      if (element.getAttribute("style") === "")
+        element.removeAttribute("style");
+    }
+    previewed = [];
+    const { property, value, at, variant } = message;
+    if (
+      typeof property !== "string" ||
+      !/^(--[\w-]+|[a-z][a-z-]*)$/.test(property) ||
+      typeof value !== "string" ||
+      !/^#[0-9a-f]{6}$/i.test(value)
+    )
+      return;
+    let elements = [];
+    if (property.startsWith("--")) elements = [document.documentElement];
+    else if (typeof at !== "string") return;
+    else if (typeof variant === "string") {
+      // `at` is where the tag is written; its root's own mark is the
+      // component's, shared by every use of it.
+      const own = document
+        .querySelector(`[${USE_MARK}="${CSS.escape(at)}"]`)
+        ?.getAttribute(MARK);
+      if (own) {
+        elements = document.querySelectorAll(
+          `[${MARK}="${CSS.escape(own)}"][data-variant="${CSS.escape(variant)}"]`,
+        );
+      }
+    } else elements = elementsOf({ at, attribute: MARK });
+    for (const element of elements) {
+      previewed.push([
+        element,
+        property,
+        element.style.getPropertyValue(property),
+        element.style.getPropertyPriority(property),
+      ]);
+      element.style.setProperty(property, value);
+    }
+  }
+
+  window.addEventListener("message", (event) => {
+    if (
+      event.source !== window.parent ||
+      event.origin !== studio ||
+      !event.data?.studio
+    )
+      return;
+    const message = event.data;
+    if (message.type === "select") {
+      // The canvas names the mark; which attribute carries it is found here.
+      selected =
+        typeof message.at === "string"
+          ? {
+              at: message.at,
+              attribute: document.querySelector(
+                `[${USE_MARK}="${CSS.escape(message.at)}"]`,
+              )
+                ? USE_MARK
+                : MARK,
+            }
+          : null;
+      // Tell the canvas the element's path as this page draws it now.
+      const [element] = elementsOf(selected);
+      if (element) {
+        send({
+          type: "path",
+          at: selected.at,
+          path: marksFrom(element)
+            .map(({ at, tag }) => ({ at, tag }))
+            .reverse(),
+        });
+      }
+    } else if (message.type === "preview") {
+      preview(message);
+    } else if (message.type === "unhover") {
+      hovered = null;
+    } else if (message.type === "design") {
+      design = message.on === true;
+      hovered = null;
+    }
+    draw();
+  });
+
+  const start = () => {
+    document.body.append(layer);
+    requestAnimationFrame(loop);
+    send({ type: "ready", pathname: location.pathname });
+  };
+  if (document.body) start();
+  else document.addEventListener("DOMContentLoaded", start);
+})();

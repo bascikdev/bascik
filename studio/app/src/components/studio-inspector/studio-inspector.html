@@ -1,0 +1,730 @@
+<!-- @bascik
+The inspector: what is selected inside a frame, and the controls that change it in its source file. It shows the element's text when it holds only text, the props written on a component's tag, and, for an element inside a component, the CSS properties its rule in the component's scoped `<style>` sets, so shared by every use: one row per property set, an "Add a style" select for the others, and a remove button per row. Each value field has the site's design tokens attached (a compact native `<select>` at the field's end: the tokens that fit the property, then the rest under "Other"); choosing one writes `var(--name)`. A row whose value is a color has a swatch of it, the browser's own color input (`color.ts` states which rows and which colors): while a color is picked every frame shows it, unsaved, and the commit saves it as any typed value is saved; a `light-dark()` value has a swatch for each side under the field, and a value that names a site token edits the token (`POST /api/tokens`), which the row says. For a component's tag it has a Variant control: pick one of the variants the component defines (`.root[data-variant="name"]` rules in its style block), none, or make a new one; the choice is `data-variant` on that tag, and while a variant is picked the style fields edit that variant's rule in the component. An element of a page takes no style: the panel says styles live in components and points at "Make a component" (plain markup) or a double click into the component (a component's tag). It has buttons to reorder, duplicate and remove the element, and, for plain markup on a page, a form that makes a component of it. An element in a component folder outside the project is marked as shared. Each change is saved when the field loses the keyboard or Enter is pressed. Above everything, after the canvas's Review action runs, it shows the review: a summary line, the findings as a list (rule, where it comes from (on this page, a shared component and how many pages use it, or outside the project) and whether it is new since the page's previous review, widths, file:line and what was measured; a finding with a source position is a button that selects its element in the frame), and what was and was not checked. After its content, `studio-connect` says how to connect an agent: directly under the intro while nothing is selected, one line after the controls once something is.
+
+Props and slots: none. Around it: a grid or flex parent that gives it a column beside the canvas (or, in a window under 1024px wide, a sheet under it, 40% of the window's height) and a height; it scrolls in itself. The page shows or hides it (the canvas toolbar's Inspector button, `data-panel` on the root element, `style.css`); with nothing selected it says how to select. It needs the studio's `/api/element`, `/api/components` and `/api/tokens` routes and the studio's tokens from `style.css`.
+
+Events, on `document`: it listens for `studio:pick` and `studio:review` from `studio-canvas`, and sends `studio:select` (`{ frame, at }`, a finding was chosen), `studio:described` (`{ frame, at, version }`, the file version it read), `studio:changed` (`{ from, at, version }`: the position the change was made to, the element's new position or null when it is gone, and its new file version), `studio:repick` (`{ at }`, a step of the path was chosen) and `studio:preview` (`{ at, variant, property, value }`, a color being picked, for the canvas to show in every frame before it is saved, or null to clear it).
+-->
+<style>
+  .inspector {
+    /* Holds its visually hidden labels, so they scroll with it and never
+       make the page itself scroll. */
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    inline-size: 22rem;
+    block-size: 100%;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    padding: var(--space-3);
+    border-inline-start: 1px solid var(--border);
+    background: var(--surface);
+  }
+  /* Under 1024px: a sheet under the canvas, as wide as the window and
+     40% of its height (studio-canvas/narrow.ts). */
+  @media (max-width: 1023.98px) {
+    .inspector {
+      inline-size: 100%;
+      block-size: 40dvh;
+      border-inline-start: 0;
+      border-block-start: 1px solid var(--border-strong);
+      /* A white sheet over a white page: the shadow lifts it off the frame. */
+      box-shadow: 0 -6px 16px rgb(0 0 0 / 0.14);
+    }
+  }
+  .body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .body[hidden],
+  .empty[hidden],
+  .shared[hidden],
+  .where[hidden],
+  .token[hidden],
+  .group[hidden] {
+    display: none;
+  }
+  .empty {
+    margin: 0;
+    color: var(--text-muted);
+  }
+  /* The element: its tag is code, so it is in mono. */
+  .heading {
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-family: var(--mono);
+    font-size: var(--text-md);
+    font-weight: 600;
+  }
+  .where {
+    margin: 0;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+  /* A file path and line: code. */
+  .file {
+    margin-block-start: var(--space-1);
+    font-family: var(--mono);
+    font-size: var(--text-xs);
+  }
+  .line {
+    white-space: nowrap;
+  }
+  .shared {
+    margin: var(--space-2) 0 0;
+    padding: var(--space-1) var(--space-2);
+    border-inline-start: 2px solid var(--border-strong);
+  }
+  /* The path: one row of steps that scrolls sideways when it is long,
+     ending on the selected one. */
+  .path {
+    display: flex;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0 0 2px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    list-style: none;
+  }
+  .path:empty {
+    display: none;
+  }
+  .path > li {
+    flex: none;
+  }
+  .step {
+    min-block-size: 1.5rem;
+    padding: 0 var(--space-2);
+    border-radius: 999px;
+    color: var(--text-muted);
+  }
+  .step[aria-current="true"] {
+    border-color: var(--border-strong);
+    background: var(--pressed);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  /* A group's name: a short label, in the interface's sans. */
+  .legend {
+    margin: 0;
+    padding: 0;
+    font-size: inherit;
+    font-weight: 600;
+  }
+  /* A label above its field, close to it. */
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-inline-size: 0;
+  }
+  .label {
+    color: var(--text-muted);
+  }
+  /* A field and its one action on one line, the same height. */
+  .row {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .row > :is(input, select) {
+    flex: 1 1 auto;
+  }
+  .row > button {
+    flex: none;
+  }
+  /* CSS values are code. */
+  .code {
+    font-family: var(--mono);
+    font-size: var(--text-xs);
+  }
+  /* Style rows: only the properties the rule sets. Each row is the
+     property, one field (the raw value with the token choice attached,
+     sharing one border), and a remove button. The property column is only
+     as wide as the longest property. */
+  .styles {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+  }
+  .styles:empty {
+    display: none;
+  }
+  .property {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+  }
+  .combo {
+    position: relative;
+    display: flex;
+    min-inline-size: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: var(--field);
+  }
+  /* The field's focus ring is drawn around the whole field. */
+  .combo:has(.value:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .combo > .value {
+    flex: 1 1 auto;
+    min-block-size: calc(var(--control) - 2px);
+    border: 0;
+    background: transparent;
+  }
+  .combo > .value:focus-visible {
+    outline: none;
+  }
+  /* The token choice: a compact button-sized select at the field's end,
+     showing only its chevron; the value field shows what it wrote. */
+  .token {
+    flex: none;
+    inline-size: var(--control);
+    min-block-size: calc(var(--control) - 2px);
+    padding: 0;
+    border: 0;
+    border-inline-start: 1px solid var(--border-strong);
+    border-radius: 0 var(--r-sm) var(--r-sm) 0;
+    background: transparent;
+    color: transparent;
+    appearance: none;
+    cursor: pointer;
+  }
+  .token:hover {
+    background: var(--elevated);
+  }
+  .token:focus-visible {
+    outline-offset: -3px;
+  }
+  .token :is(option, optgroup) {
+    color: var(--text);
+    background: var(--field);
+  }
+  .chevron {
+    position: absolute;
+    inset-inline-end: calc((var(--control) - 2px - 12px) / 2);
+    inset-block-start: calc(50% - 6px);
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+  .token[hidden] + .chevron {
+    display: none;
+  }
+  /* A color swatch: the browser's own color input, drawn as a square of
+     its color at the field's start, set in from the field's edge by the
+     same 3px above, below and before it. 24px: the smallest target WCAG
+     2.2 allows. Its edge is the field's (3:1), so a white swatch in a
+     white field still reads as a control. */
+  .swatch {
+    flex: none;
+    align-self: center;
+    inline-size: 1.5rem;
+    min-inline-size: 1.5rem;
+    block-size: 1.5rem;
+    min-block-size: 1.5rem;
+    margin-inline-start: 3px;
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    background: transparent;
+    appearance: none;
+    cursor: pointer;
+  }
+  .swatch::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+  .swatch::-webkit-color-swatch {
+    border: 0;
+    border-radius: 3px;
+  }
+  .swatch::-moz-color-swatch {
+    border: 0;
+    border-radius: 3px;
+  }
+  .swatch:hover {
+    border-color: var(--text);
+  }
+  /* No color yet (a row just added): the swatch keeps its solid edge, as
+     the control it is, around a stroke for "none", never a color the
+     value is not. */
+  .swatch[data-unset] {
+    background: linear-gradient(
+      to top right,
+      transparent calc(50% - 0.75px),
+      var(--border-strong) calc(50% - 0.75px) calc(50% + 0.75px),
+      transparent calc(50% + 0.75px)
+    );
+  }
+  .swatch[data-unset]::-webkit-color-swatch {
+    opacity: 0;
+  }
+  .swatch[data-unset]::-moz-color-swatch {
+    opacity: 0;
+  }
+  /* A color no picker can hold: an empty dashed square where the swatch
+     would be, with the reason as its title. Not a control, so it has
+     neither a swatch's solid edge nor a pointer. */
+  .no-swatch {
+    flex: none;
+    align-self: center;
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+    margin-inline-start: 3px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 4px;
+  }
+  /* Under a color row's field: a swatch for each side of a light-dark()
+     value, each word directly before its swatch, and what a pick changes
+     when the value is a token. */
+  .picks {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    grid-column: 2 / -1;
+    min-inline-size: 0;
+    margin-block-end: var(--space-1);
+  }
+  .pair {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .pick {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--text-muted);
+  }
+  .pick > :is(.swatch, .no-swatch) {
+    margin-inline-start: 0;
+  }
+  .picks > .where {
+    font-size: var(--text-xs);
+  }
+  /* A row's remove button keeps a button's edge: without it, its fill is
+     too near the panel's to read as a control (e2e/contrast.spec.ts). */
+  .remove {
+    inline-size: var(--control);
+    padding: 0;
+    color: var(--text-muted);
+  }
+  .remove:hover {
+    color: var(--text);
+  }
+  .text {
+    min-block-size: 4.5rem;
+  }
+  /* Element actions: one row of equal buttons. */
+  .actions {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-1);
+  }
+  .actions > button {
+    padding-inline: var(--space-1);
+  }
+  /* The review: a summary, then one row per finding. */
+  .review {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .review-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .review-head > .legend {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  .review-head > button {
+    flex: none;
+  }
+  .findings {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .findings:empty,
+  .more:empty {
+    display: none;
+  }
+  /* A finding: its rule, then where (widths, file:line), then the fact. */
+  .finding {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    inline-size: 100%;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    text-align: start;
+    white-space: normal;
+  }
+  button.finding {
+    border-color: var(--border-strong);
+  }
+  .finding > span {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
+  .finding-rule {
+    font-weight: 600;
+  }
+  .finding-fact {
+    color: var(--text-muted);
+  }
+  /* Whose job it is (this page, shared, outside the project) and whether
+     it is new since the page's previous review. */
+  .finding-labels {
+    color: var(--text);
+    font-size: var(--text-xs);
+  }
+  /* Widths and file:line: code. */
+  .finding-where {
+    color: var(--text-muted);
+    font-family: var(--mono);
+    font-size: var(--text-xs);
+  }
+  .lists {
+    color: var(--text-muted);
+  }
+  .lists summary {
+    cursor: pointer;
+  }
+  .lists ul {
+    margin: var(--space-1) 0 var(--space-2);
+    padding-inline-start: var(--space-3);
+  }
+  .lists li {
+    overflow-wrap: anywhere;
+  }
+  .note {
+    margin: 0;
+    color: var(--text-muted);
+  }
+  .note:empty {
+    display: none;
+  }
+</style>
+<aside class="inspector" aria-label="Selected element">
+  <section
+    class="review"
+    id="review"
+    hidden
+    aria-labelledby="review-title"
+    data-testid="studio-review"
+  >
+    <div class="review-head">
+      <h2 class="legend" id="review-title" data-testid="studio-review-title">
+        Review
+      </h2>
+      <button type="button" id="review-hide" data-testid="studio-review-hide">
+        Hide
+      </button>
+    </div>
+    <p
+      class="where"
+      id="review-summary"
+      data-testid="studio-review-summary"
+    ></p>
+    <ol
+      class="findings"
+      id="findings"
+      data-testid="studio-review-findings"
+    ></ol>
+    <p class="where more" id="review-more" data-testid="studio-review-more"></p>
+    <details class="lists" id="review-lists" data-testid="studio-review-lists">
+      <summary>What was checked, at which widths</summary>
+      <ul id="review-checked" data-testid="studio-review-checked"></ul>
+      <p class="where">Not checked:</p>
+      <ul id="review-not-checked" data-testid="studio-review-not-checked"></ul>
+      <p class="where">Widths:</p>
+      <ul id="review-widths" data-testid="studio-review-widths"></ul>
+      <p class="where">Screenshots:</p>
+      <ul id="review-shots" class="file" data-testid="studio-review-shots"></ul>
+    </details>
+  </section>
+  <p class="empty" id="empty" data-testid="studio-inspector-empty">
+    Click something in a frame to select it. Double-click to select inside a
+    component. Drag what is selected to reorder it.
+  </p>
+  <div class="body" id="inspector" hidden data-testid="studio-inspector">
+    <header>
+      <h2
+        class="heading"
+        id="heading"
+        data-testid="studio-inspector-heading"
+      ></h2>
+      <p class="where file" id="where" data-testid="studio-inspector-where"></p>
+      <p
+        class="shared"
+        id="shared"
+        hidden
+        data-testid="studio-inspector-shared"
+      >
+        Shared: other sites that use this folder change too.
+      </p>
+    </header>
+    <ol
+      class="path"
+      id="path"
+      aria-label="Path"
+      data-scrolls
+      data-testid="studio-inspector-path"
+    ></ol>
+    <template id="step">
+      <li>
+        <button
+          class="step"
+          type="button"
+          data-part="step"
+          data-testid="studio-inspector-step"
+        ></button>
+      </li>
+    </template>
+    <div class="actions" data-testid="studio-inspector-actions">
+      <button
+        type="button"
+        id="earlier"
+        title="Move before the previous sibling"
+        data-testid="studio-inspector-earlier"
+      >
+        Earlier
+      </button>
+      <button
+        type="button"
+        id="later"
+        title="Move after the next sibling"
+        data-testid="studio-inspector-later"
+      >
+        Later
+      </button>
+      <button
+        type="button"
+        id="duplicate"
+        title="Copy it, after itself"
+        data-testid="studio-inspector-duplicate"
+      >
+        Duplicate
+      </button>
+      <button
+        type="button"
+        id="remove"
+        title="Take it out of the file"
+        data-testid="studio-inspector-remove"
+      >
+        Remove
+      </button>
+    </div>
+    <fieldset class="group" id="text-group" hidden>
+      <legend class="legend">Text</legend>
+      <label>
+        <span class="visually-hidden">Text</span>
+        <textarea
+          class="text"
+          id="text"
+          data-testid="studio-inspector-text"
+        ></textarea>
+      </label>
+    </fieldset>
+    <fieldset class="group" id="props-group" hidden>
+      <legend class="legend">Props</legend>
+      <div class="group" id="props" data-testid="studio-inspector-props"></div>
+    </fieldset>
+    <template id="prop">
+      <label class="field">
+        <span class="label" data-part="name"></span>
+        <input data-part="value" autocomplete="off" />
+      </label>
+    </template>
+    <fieldset
+      class="group"
+      id="variant-group"
+      hidden
+      data-testid="studio-inspector-variant-group"
+    >
+      <legend class="legend">Variant</legend>
+      <label>
+        <span class="visually-hidden">Variant</span>
+        <select id="variant" data-testid="studio-inspector-variant"></select>
+      </label>
+      <form
+        class="field"
+        id="new-variant"
+        hidden
+        data-testid="studio-inspector-new-variant"
+      >
+        <label class="label" for="new-variant-name">New variant's name</label>
+        <div class="row" data-row>
+          <input
+            class="code"
+            id="new-variant-name"
+            required
+            pattern="[a-z0-9]+(-[a-z0-9]+)*"
+            placeholder="featured"
+            autocomplete="off"
+            title="Lowercase letters and digits, words joined by hyphens, such as featured or on-sale."
+            data-testid="studio-inspector-new-variant-name"
+          />
+          <button
+            class="primary"
+            type="submit"
+            data-testid="studio-inspector-new-variant-make"
+          >
+            Make
+          </button>
+          <button
+            type="button"
+            id="new-variant-cancel"
+            data-testid="studio-inspector-new-variant-cancel"
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+      <p
+        class="where"
+        id="variant-where"
+        data-testid="studio-inspector-variant-where"
+      ></p>
+    </fieldset>
+    <fieldset class="group" id="style-group">
+      <legend class="legend" id="style-legend">Style</legend>
+      <p
+        class="where"
+        id="style-where"
+        data-testid="studio-inspector-style-where"
+      ></p>
+      <p
+        class="where"
+        id="tokens-note"
+        hidden
+        data-testid="studio-inspector-tokens-note"
+      ></p>
+      <div
+        class="styles"
+        id="styles"
+        data-testid="studio-inspector-styles"
+      ></div>
+      <select
+        id="add-style"
+        aria-label="Add a style"
+        data-testid="studio-inspector-add-style"
+      ></select>
+    </fieldset>
+    <template id="field">
+      <div class="property" data-row data-testid="studio-inspector-style">
+        <span
+          class="label"
+          data-part="name"
+          data-testid="studio-inspector-style-name"
+        ></span>
+        <span class="combo">
+          <input class="value code" data-part="value" autocomplete="off" />
+          <select class="token" data-part="token" hidden></select>
+          <svg
+            class="chevron"
+            width="12"
+            height="12"
+            viewBox="0 0 12 12"
+            aria-hidden="true"
+          >
+            <path
+              d="M3 4.5 6 7.5 9 4.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+        </span>
+        <button class="remove" type="button" data-part="remove">
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+            <path
+              d="M3 3l6 6M9 3l-6 6"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+        </button>
+      </div>
+    </template>
+  </div>
+  <form class="field" id="insert" hidden data-testid="studio-inspector-insert">
+    <label class="legend" for="insert-name">Add a component after this</label>
+    <div class="row" data-row>
+      <select
+        id="insert-name"
+        required
+        data-testid="studio-inspector-insert-name"
+      ></select>
+      <button type="submit" data-testid="studio-inspector-insert-add">
+        Add
+      </button>
+    </div>
+  </form>
+  <form
+    class="group"
+    id="extract"
+    hidden
+    data-testid="studio-inspector-extract"
+  >
+    <h3 class="legend">Make a component</h3>
+    <p class="where">
+      Moves this markup into its own file, makes each text a prop, and leaves
+      the component's tag here.
+    </p>
+    <div class="field">
+      <label class="label" for="extract-name">Name</label>
+      <div class="row" data-row>
+        <input
+          class="code"
+          id="extract-name"
+          required
+          pattern="[a-z][a-z0-9]*(-[a-z0-9]+)+"
+          placeholder="book-card"
+          autocomplete="off"
+          title="Lowercase words joined by hyphens, such as book-card."
+          data-testid="studio-inspector-extract-name"
+        />
+        <button
+          class="primary"
+          type="submit"
+          data-testid="studio-inspector-extract-make"
+        >
+          Make component
+        </button>
+      </div>
+    </div>
+  </form>
+  <p
+    class="note"
+    id="note"
+    role="status"
+    data-testid="studio-inspector-note"
+  ></p>
+  <studio-connect />
+</aside>
+<script src="studio-inspector.ts"></script>

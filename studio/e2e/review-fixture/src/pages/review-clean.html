@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Clean</title>
+    <meta
+      name="description"
+      content="A page the review must find no fault in."
+    />
+    <style>
+      body {
+        margin: 0;
+        padding: 1rem;
+        font-family: system-ui, sans-serif;
+      }
+      form {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        max-width: 20rem;
+      }
+      input {
+        min-height: 2rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Books this month</h1>
+      <p>
+        Grace Lin's <a href="/">Refactoring the Monolith</a> is back in stock.
+      </p>
+      <form>
+        <label for="search">Search the shelf</label>
+        <input id="search" type="search" />
+      </form>
+      <img
+        src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='120'%3E%3Crect width='80' height='120' fill='%232a6000'/%3E%3C/svg%3E"
+        alt="The cover of Refactoring the Monolith"
+        width="80"
+        height="120"
+      />
+    </main>
+  </body>
+</html>

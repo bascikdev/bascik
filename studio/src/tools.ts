@@ -1,0 +1,793 @@
+/**
+ * What an agent can do in the studio, as tools, served over MCP
+ * (`mcp.ts`). The agent is the person's own (Claude Code, VS Code Copilot, a
+ * local model); its client asks the person before a call through its own
+ * permission prompt, so the tools carry no approval rule of their own.
+ */
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { reviewPage, type Review } from "./review/review.ts";
+import { declaredProps } from "./source.ts";
+import {
+  addFrame,
+  loadCanvas,
+  placeBeside,
+  placeFrame,
+  removeFrame,
+  type Frame,
+} from "./canvas.ts";
+import { changeElement, componentVariants, createVariant } from "./element.ts";
+import { readTokens } from "./tokens.ts";
+import { setTokens } from "./set-tokens.ts";
+import { styleWarnings, withWarnings } from "./style-warnings.ts";
+import { told } from "./changes.ts";
+import {
+  describeSelection,
+  loadSelection,
+  saveSelection,
+} from "./selection.ts";
+import {
+  copyPage,
+  deletePage,
+  listComponents,
+  listFiles,
+  componentFile,
+  pageExists,
+  pageFile,
+  readComponent,
+  readPage,
+  readSourceFile,
+  routeOf,
+  serverFile,
+  writeComponent,
+  writePage,
+  writeSourceFile,
+  type Project,
+} from "./project.ts";
+
+/** One named value in a tool's input, as JSON Schema writes it. */
+export type ToolInputProperty =
+  | { type: "string"; description?: string; enum?: readonly string[] }
+  | { type: "integer"; description?: string };
+
+/** A JSON Schema for a tool's input: an object of named values. */
+export interface ToolInputSchema {
+  type: "object";
+  properties: Record<string, ToolInputProperty>;
+  required?: readonly string[];
+}
+
+/** A tool's answer with images: text, then images, base64. */
+export interface ToolAnswer {
+  text: string;
+  images: { data: string; mimeType: "image/png" | "image/jpeg" }[];
+}
+
+/**
+ * Something an agent can call. `run` returns text for the agent to read,
+ * usually JSON, or text with images; a thrown error is reported to it as a
+ * failed call, with the error's message, so it can try something else.
+ */
+export interface Tool {
+  name: string;
+  description: string;
+  inputSchema: ToolInputSchema;
+  run(
+    input: Record<string, unknown>,
+  ): Promise<string | ToolAnswer> | string | ToolAnswer;
+}
+
+/**
+ * What every connected agent is told when it connects (the MCP
+ * `instructions`): the studio's working rules. 250 words at most.
+ */
+export const STUDIO_INSTRUCTIONS = [
+  "Bascik Studio: you build this Bascik project's pages on the person's canvas.",
+  "- Before designing, read what the project has: list_components and list_tokens.",
+  "- Build with the project's components, their variants and its tokens (var(--name)). Never write a style attribute: styles go in a component's scoped <style>; a look for one use is a variant.",
+  "- A page is a list of component tags: keep the site's own header, footer and head components; a new section is a new component. No pictures from other sites.",
+  "- Design for 360px wide first; it must hold at every width.",
+  "- For a look the person asks for, first set the accent, link, surface, text and font tokens with set_tokens, so the header, footer, links and buttons match.",
+  "- Review a page with review_page before you change it and after, and fix every finding at its source before saying it is done. In a shared component of this project: fix the component (every page using it improves) and say which pages change. After changing one, review_page another page that uses it. Never hide a finding with a one-page variant. Only outside the project (shared with other sites): say what is wrong and ask first. Look at the screenshots; check notChecked yourself or say so.",
+  "- If the person has design guidance or design skills installed, follow them. Add some with: npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y",
+  "- Say what you changed and which file; the canvas shows it live.",
+].join("\n");
+
+const PAGE = {
+  type: "string",
+  description:
+    "The page's path under src/pages, such as index.html or blog/first-post.html.",
+} as const;
+
+const FRAME_ID = {
+  type: "string",
+  description: "A frame's id from list_frames, such as f2.",
+} as const;
+
+const schema = (
+  properties: ToolInputSchema["properties"],
+  required: string[] = Object.keys(properties),
+): ToolInputSchema => ({ type: "object", properties, required });
+
+const json = (value: unknown): string => JSON.stringify(value, null, 2);
+
+const describeFrame = (frame: Frame) => ({
+  ...frame,
+  route: routeOf(frame.page),
+});
+
+/** The integers of an input that are there, by name. */
+const numbers = <Key extends string>(
+  input: Record<string, unknown>,
+  keys: readonly Key[],
+): Partial<Record<Key, number>> => {
+  const found: Partial<Record<Key, number>> = {};
+  for (const key of keys) {
+    if (typeof input[key] === "number") found[key] = input[key];
+  }
+  return found;
+};
+
+export function studioTools(project: Project): Tool[] {
+  return [
+    {
+      name: "list_frames",
+      description:
+        "List the frames on the canvas: each shows one page of the project at one size. Returns id, page, route, x, y, width and height.",
+      inputSchema: schema({}),
+      run: async () => json((await loadCanvas(project)).map(describeFrame)),
+    },
+    {
+      name: "get_selection",
+      description:
+        'What the person has selected on the canvas: nothing, a frame, or one element with its file, line, text, props and source, whether it is in a page or a component (and in a shared component folder outside the project), and, inside a component, its rule in the component\'s scoped style. Call it when they say "this", "here" or "the selected one".',
+      inputSchema: schema({}),
+      run: async () => json(await describeSelection(project)),
+    },
+    {
+      name: "extract_selection",
+      description:
+        "Make a component of the element the person has selected on a page: its markup moves to <name>/<name>.html in the first component folder the config names (usually src/components), each piece of text in it becomes a prop, and the page gets the component's tag in its place. Use it when a section is worth a name or will be used more than once. Afterwards read_component to add scoped styles.",
+      inputSchema: schema({
+        name: {
+          type: "string",
+          description:
+            "The new component's tag name: lowercase words joined by hyphens, such as book-card.",
+        },
+      }),
+      run: async (input) => {
+        const selection = await loadSelection(project);
+        if (!selection?.at) {
+          throw new Error(
+            "No element is selected. Ask the person to click one on the canvas.",
+          );
+        }
+        const name = input.name as string;
+        await changeElement(project, selection.at, selection.version ?? "", {
+          op: "extract",
+          name,
+        });
+        await saveSelection(project, { frame: selection.frame, at: null });
+        return told(
+          project,
+          [markFile(selection.at)],
+          `Made the component <${name}> from the selection.`,
+        );
+      },
+    },
+    {
+      name: "duplicate_page",
+      description:
+        "Copy a page to a new page, to try another direction beside the original: its frame appears next to the others. Name drafts under drafts/, such as drafts/home-bold.html.",
+      inputSchema: schema(
+        {
+          page: PAGE,
+          as: {
+            type: "string",
+            description:
+              "The new page's path. Left out, it is the next free drafts/<name>-<number>.html.",
+          },
+        },
+        ["page"],
+      ),
+      run: async (input) => {
+        const as = await copyPage(
+          project,
+          input.page as string,
+          input.as as string | undefined,
+        );
+        const frame = await placeBeside(project, as, input.page as string);
+        return told(
+          project,
+          [pageFile(project, as)],
+          `Copied ${input.page} to ${as}, served at ${routeOf(as)}, in frame ${frame.id} beside the original.`,
+        );
+      },
+    },
+    {
+      name: "promote_page",
+      description:
+        "Make a draft the real page: replace a page's source with the draft's and delete the draft. Use it when the person has picked the direction they want.",
+      inputSchema: schema({
+        draft: { type: "string", description: "The draft page's path." },
+        page: { type: "string", description: "The page it replaces." },
+      }),
+      run: async (input) => {
+        const draft = input.draft as string;
+        const page = input.page as string;
+        if (draft === page)
+          throw new Error("The draft and the page are the same.");
+        await writePage(project, page, await readPage(project, draft));
+        await deletePage(project, draft);
+        return told(
+          project,
+          [pageFile(project, page)],
+          `${page} now has what ${draft} had, and ${draft} is deleted.`,
+        );
+      },
+    },
+    {
+      name: "list_files",
+      description:
+        "List the text files under the project's src folder (paths from src): pages, components, global stylesheets (often pages/css/), and shared scripts (lib/); then the files in component folders outside src, such as ../components/site-header/links.ts (paths from the project's folder). Read the global stylesheet before designing, for the site's colors, fonts and spacing tokens.",
+      inputSchema: schema({}),
+      run: async () => json(await listFiles(project)),
+    },
+    {
+      name: "read_file",
+      description:
+        "Read a text file: under src by its path from src (pages/css/styles.css, lib/links.ts), or in a component folder outside src by its path as list_files shows it (../components/site-header/links.ts).",
+      inputSchema: schema({
+        path: {
+          type: "string",
+          description:
+            "The path from src, or from the project's folder for a component folder outside src.",
+        },
+      }),
+      run: (input) => readSourceFile(project, input.path as string),
+    },
+    {
+      name: "edit_file",
+      description:
+        "Change part of an existing text file that is not a page or component template, such as a stylesheet or a component's list of navigation links (../components/site-header/links.ts): replace one piece with another. Paths as read_file takes them. `find` must match exactly one place. Use edit_page and edit_component for pages and components.",
+      inputSchema: schema({
+        path: {
+          type: "string",
+          description:
+            "The path from src, or from the project's folder for a component folder outside src.",
+        },
+        find: { type: "string", description: "The text to replace." },
+        replace: { type: "string", description: "What to put there." },
+      }),
+      run: async (input) => {
+        const path = input.path as string;
+        const source = await readSourceFile(project, path);
+        const shown = await writeSourceFile(
+          project,
+          path,
+          replaceOnce(
+            source,
+            input.find as string,
+            input.replace as string,
+            path,
+          ),
+        );
+        return told(project, [shown], `Changed ${shown}.`);
+      },
+    },
+    {
+      name: "render_page",
+      description:
+        "Ask the project's dev server for a page as it is built now, to check that what you wrote compiles and reads as intended: the status, and the built HTML (components expanded), cut short when long. A status other than 200, or an error in the HTML, means the page did not build. Needs the studio's canvas to be running.",
+      inputSchema: schema({ page: PAGE }),
+      run: async (input) => {
+        const page = input.page as string;
+        if (!pageExists(project, page)) {
+          throw new Error(`There is no page ${page}.`);
+        }
+        const url = await projectUrl(project);
+        let response: Response;
+        try {
+          response = await fetch(url + routeOf(page), {
+            signal: AbortSignal.timeout(10_000),
+          });
+        } catch {
+          throw new Error(
+            "The project's dev server did not answer. Start the canvas with bascik-studio, then try again.",
+          );
+        }
+        const html = (await response.text())
+          // Source positions are not part of the page an agent designs.
+          .replace(/ data-bascik-(?:at|used-at)="[^"]*"/g, "");
+        return renderedReply(response.status, html);
+      },
+    },
+    {
+      name: "review_page",
+      description:
+        'Check a page for layout and accessibility defects at every width that matters, in a real browser, and get screenshots. It loads the page from the project\'s dev server at 360px, every breakpoint its CSS declares (B - 1, B, B + 1), the midpoints between them, and 1920, and reports each finding with its rule, the widths, the element\'s file:line (and where its component is used), its scope (where the fix goes: "this page", "shared" with how many pages use the component, or "outside the project") and its status against the page\'s previous review ("new" or "already there"; review a page before you change it so later reviews can tell). Rules: sideways scrolling, elements past the window, clipped or overflowing text, overlapping siblings, wrapped rows of buttons, a phone header showing every link on more than one row, buttons with the browser\'s default look, contrast below AA, fields without a name, images without alt, targets under 24px. Returns JSON (findings, widths and why, checked and notChecked) and screenshots at 390, 768 and 1440 (images: small JPEGs by default, full PNGs, or none; full PNGs are always saved, with their paths). Fix every finding at its source, new or already there: the person sees the page. "shared": fix the component properly, which improves every page using it, and tell the person what you fixed and which pages change. "outside the project" (a file outside the project\'s folder and its component folders, shared with other sites): say what is wrong and ask before changing it. Never silence a finding with a one-page variant. Needs the studio\'s canvas to be running.',
+      inputSchema: schema(
+        {
+          page: PAGE,
+          images: {
+            type: "string",
+            enum: ["none", "small", "full"],
+            description:
+              'Screenshots in the reply: "small" (default: downscaled JPEGs, the whole reply kept under 60,000 characters), "full" (the PNGs, about 150,000 characters), or "none" (paths only).',
+          },
+        },
+        ["page"],
+      ),
+      run: async (input) => {
+        const mode = input.images ?? "small";
+        if (mode !== "none" && mode !== "small" && mode !== "full") {
+          throw new Error(
+            `images must be "none", "small" or "full", not ${JSON.stringify(mode)}.`,
+          );
+        }
+        const review = await reviewPage(
+          project,
+          input.page as string,
+          await projectUrl(project),
+        );
+        return reviewReply(review, mode, async (path) =>
+          (await readFile(join(project.root, path))).toString("base64"),
+        );
+      },
+    },
+    {
+      name: "list_components",
+      description:
+        'List the project\'s components from every component folder its config names, each with its path, the props it takes and their default text, and the variants it defines (or why it cannot take one). A path starting with ../ is a folder shared with other sites: a change there reaches them too. A component named book-card is written in a page as <book-card data-bascik-prop-title="..." />, and one use picks a variant with data-variant="featured".',
+      inputSchema: schema({}),
+      run: async () =>
+        json(
+          await Promise.all(
+            (await listComponents(project)).map(async (component) => ({
+              ...component,
+              // Its props, with the text each shows when not written.
+              props: declaredProps(
+                await readComponent(project, component.name),
+              ),
+              ...(await componentVariants(project, component.name)),
+            })),
+          ),
+        ),
+    },
+    {
+      name: "create_variant",
+      description:
+        'Add a named variant to a component, for "this one should look different": an empty rule <root>[data-variant="<name>"] at the end of its scoped <style>, where <root> is its root element\'s first class (for a root <article class="card">, the rule is .card[data-variant="featured"]). The answer gives the exact rule. A variant styles the root element; style a part inside it with a longer selector such as .card[data-variant="featured"] .title. Then fill the rule with edit_component (prefer the site\'s tokens from list_tokens), and pick it for one tag with set_variant (the person\'s selection) or data-variant="<name>" on that tag with edit_page. Never a style attribute or a class on the tag: an inherited class stays global, so the component\'s own rule would not match it.',
+      inputSchema: schema({
+        component: { type: "string", description: "The tag name." },
+        name: {
+          type: "string",
+          description:
+            "The variant's name: lowercase letters and digits, words joined by hyphens, such as featured.",
+        },
+      }),
+      run: async (input) => {
+        const component = input.component as string;
+        const name = input.name as string;
+        const { variants } = await componentVariants(project, component);
+        if (variants.includes(name)) {
+          throw new Error(
+            `<${component}> already has the variant "${name}". Change its look with edit_component, and pick it for one tag with set_variant or data-variant="${name}" on that tag.`,
+          );
+        }
+        const selector = await createVariant(project, component, name);
+        return told(
+          project,
+          [await componentFile(project, component)],
+          `<${component}> has the variant "${name}": an empty rule for ${selector} is at the end of its <style>. Fill that rule with edit_component (find "${selector} {" and add the declarations after it), then pick it for one tag with set_variant or data-variant="${name}" on that tag.`,
+        );
+      },
+    },
+    {
+      name: "set_variant",
+      description:
+        "Pick one of a component's variants for the component tag the person has selected on the canvas: writes data-variant on that tag only. An empty name takes the variant off. Taking off the last use leaves the variant's rule in the component.",
+      inputSchema: schema({
+        name: {
+          type: "string",
+          description: "A variant from list_components, or empty for none.",
+        },
+      }),
+      run: async (input) => {
+        const selection = await loadSelection(project);
+        if (!selection?.at) {
+          throw new Error(
+            "No element is selected. Ask the person to click one on the canvas.",
+          );
+        }
+        const name = (input.name as string) || null;
+        const done = await changeElement(
+          project,
+          selection.at,
+          selection.version ?? "",
+          { op: "variant", name },
+        );
+        await saveSelection(project, {
+          frame: selection.frame,
+          at: done.at,
+          version: done.version,
+        });
+        return told(
+          project,
+          [markFile(selection.at)],
+          name
+            ? `The selected tag picks the variant "${name}".`
+            : "The selected tag picks no variant.",
+        );
+      },
+    },
+    {
+      name: "list_tokens",
+      description:
+        "List the site's design tokens: the custom properties its global stylesheets (those its pages and components link from src/pages) declare on :root or html, each with its value, file and kind (color, length, font or other). Write var(--name) in a component's styles rather than a raw value when a token fits. For a new look (a brand, a mood), change the tokens first with set_tokens, so the shared header, footer, links and buttons follow.",
+      inputSchema: schema({}),
+      run: async () => json(await readTokens(project)),
+    },
+    {
+      name: "set_tokens",
+      description:
+        "Set the site's design tokens: custom properties on :root in its global stylesheet (list_tokens shows each with its value and file). When the person asks for a look (a brand, a mood, colors, fonts), set the tokens first, the accent, link, surface, text and font ones, then build with var(--name): the shared header, footer, links, buttons and focus rings follow, so the whole site matches. Write CSS declarations, such as --color-accent: light-dark(#b5541c, #f0a070); --font-sans: Georgia, serif;. A token the site writes as light-dark(light, dark) takes both values again. A token the site does not have is added. The answer gives each token's old and new value and the pages the stylesheet styles.",
+      inputSchema: schema(
+        {
+          tokens: {
+            type: "string",
+            description: "Declarations: --name: value; for each token.",
+          },
+          stylesheet: {
+            type: "string",
+            description:
+              "The stylesheet, as list_tokens names it (src/pages/css/styles.css). Leave it out for the one that declares the tokens, else the first.",
+          },
+        },
+        ["tokens"],
+      ),
+      run: async (input) => {
+        const done = await setTokens(
+          project,
+          input.tokens as string,
+          input.stylesheet as string | undefined,
+        );
+        const lines = done.changes.map((each) =>
+          each.before === null
+            ? `${each.name}: added, ${each.after}`
+            : each.before === each.after
+              ? `${each.name}: already ${each.after}`
+              : `${each.name}: ${each.before} -> ${each.after}`,
+        );
+        const pages =
+          done.pages.length === 0
+            ? "No page links it yet."
+            : `It styles ${done.pages.length} page${done.pages.length === 1 ? "" : "s"}: ${done.pages.join(", ")}.`;
+        return told(
+          project,
+          [done.path],
+          `Set in ${done.file}:\n${lines.join("\n")}\n${pages}`,
+        );
+      },
+    },
+    {
+      name: "read_page",
+      description: "Read a page's HTML source.",
+      inputSchema: schema({ page: PAGE }),
+      run: (input) => readPage(project, input.page as string),
+    },
+    {
+      name: "write_page",
+      description:
+        "Create a page, or replace all of an existing page, with the HTML given. A new page gets a frame on the canvas. A page is a whole document that reads as a list of component tags: keep the site's own head, header and footer components (read another page first), and put a new section in its own component. Use no pictures from other sites. Write no style attributes: styles go in a component's scoped <style>. For a look the person asked for (a brand, a mood), set the site's tokens with set_tokens first, so the shared header and footer match the page. Then review_page, and fix every finding at its source, a shared component of this project included (say which pages change).",
+      inputSchema: schema({
+        page: PAGE,
+        html: { type: "string", description: "The whole page." },
+      }),
+      run: async (input) => {
+        const page = input.page as string;
+        const existed = pageExists(project, page);
+        await writePage(project, page, input.html as string);
+        const frame = (await loadCanvas(project)).find(
+          (each) => each.page === page,
+        );
+        return told(
+          project,
+          [pageFile(project, page)],
+          `${existed ? "Replaced" : "Created"} ${page}, served at ${routeOf(page)}, in frame ${frame?.id}. Call render_page to check that it builds.`,
+        );
+      },
+    },
+    {
+      name: "edit_page",
+      description:
+        "Change part of a page: replace one piece of its source with another. `find` must match exactly one place in the page. Write no style attributes: to restyle, edit the component, and to make one use look different, give it a variant (create_variant, set_variant).",
+      inputSchema: schema({
+        page: PAGE,
+        find: { type: "string", description: "The text to replace." },
+        replace: { type: "string", description: "What to put there." },
+      }),
+      run: async (input) => {
+        const page = input.page as string;
+        await writePage(
+          project,
+          page,
+          replaceOnce(
+            await readPage(project, page),
+            input.find as string,
+            input.replace as string,
+            page,
+          ),
+        );
+        return told(project, [pageFile(project, page)], `Changed ${page}.`);
+      },
+    },
+    {
+      name: "delete_page",
+      description: "Delete a page's file. Its frames leave the canvas.",
+      inputSchema: schema({ page: PAGE }),
+      run: async (input) => {
+        await deletePage(project, input.page as string);
+        return `Deleted ${input.page}.`;
+      },
+    },
+    {
+      name: "read_component",
+      description: "Read a component's HTML template.",
+      inputSchema: schema({
+        name: { type: "string", description: "The tag name." },
+      }),
+      run: (input) => readComponent(project, input.name as string),
+    },
+    {
+      name: "write_component",
+      description:
+        "Create a component, or replace an existing one's template, in whichever component folder has it; a new one goes in the first folder the config names. One component is one section or part, not a page. Order: <style>, then the markup with one semantic root element, then an optional <script>. Its CSS is scoped to it; write no style attributes. Tokens first: var(--name) from list_tokens for every color and length the site has a token for; for a new look, change the tokens with set_tokens rather than writing new colors here. A look for only some uses is a variant (create_variant), not a copy of the component. Children passed to the tag go where an element with data-bascik-slot is (the element itself is replaced, so style its parent); a native <slot> is not one. The answer lists warnings (a literal value the site has a token for, its own palette, page-sized markup): fix them.",
+      inputSchema: schema({
+        name: {
+          type: "string",
+          description: "The tag name: lowercase words joined by hyphens.",
+        },
+        html: { type: "string", description: "The whole template." },
+      }),
+      run: async (input) => {
+        const html = input.html as string;
+        const name = input.name as string;
+        await writeComponent(project, name, html);
+        return told(
+          project,
+          [await componentFile(project, name)],
+          withWarnings(
+            `Wrote the component <${name}>.`,
+            styleWarnings(html, (await readTokens(project)).tokens),
+          ),
+        );
+      },
+    },
+    {
+      name: "edit_component",
+      description:
+        "Change part of a component's template: replace one piece of its source with another. `find` must match exactly one place. Tokens first: var(--name) for every color and length the site has a token for. The answer lists warnings about the whole template after the change, as write_component's does.",
+      inputSchema: schema({
+        name: { type: "string", description: "The tag name." },
+        find: { type: "string", description: "The text to replace." },
+        replace: { type: "string", description: "What to put there." },
+      }),
+      run: async (input) => {
+        const name = input.name as string;
+        const html = replaceOnce(
+          await readComponent(project, name),
+          input.find as string,
+          input.replace as string,
+          `<${name}>`,
+        );
+        await writeComponent(project, name, html);
+        return told(
+          project,
+          [await componentFile(project, name)],
+          withWarnings(
+            `Changed the component <${name}>.`,
+            styleWarnings(html, (await readTokens(project)).tokens),
+          ),
+        );
+      },
+    },
+    {
+      name: "add_frame",
+      description:
+        "Add another frame for a page that exists, to see it at another size (375 wide for a phone, 768 for a tablet, 1440 for a desktop).",
+      inputSchema: schema(
+        {
+          page: PAGE,
+          width: { type: "integer", description: "Default 1280." },
+          height: { type: "integer", description: "Default 800." },
+        },
+        ["page"],
+      ),
+      run: async (input) =>
+        json(
+          describeFrame(
+            await addFrame(
+              project,
+              input.page as string,
+              numbers(input, ["width", "height"]),
+            ),
+          ),
+        ),
+    },
+    {
+      name: "place_frame",
+      description:
+        "Move or resize a frame on the canvas. Values left out stay as they are.",
+      inputSchema: schema(
+        {
+          id: FRAME_ID,
+          x: { type: "integer" },
+          y: { type: "integer" },
+          width: { type: "integer" },
+          height: { type: "integer" },
+        },
+        ["id"],
+      ),
+      run: async (input) =>
+        json(
+          describeFrame(
+            await placeFrame(
+              project,
+              input.id as string,
+              numbers(input, ["x", "y", "width", "height"]),
+            ),
+          ),
+        ),
+    },
+    {
+      name: "remove_frame",
+      description:
+        "Take a frame off the canvas. The page stays, and a page's only frame cannot be removed.",
+      inputSchema: schema({ id: FRAME_ID }),
+      run: async (input) => {
+        await removeFrame(project, input.id as string);
+        return `Removed ${input.id}.`;
+      },
+    },
+  ];
+}
+
+/**
+ * The most characters a review_page reply has with images "small": the
+ * JSON text plus every image's base64. Common MCP clients cut a tool's
+ * reply at about 25,000 tokens (one) or about 150,000 characters (another);
+ * a reply with three full PNGs measured about 146,000 characters. 60,000
+ * characters is 15,000 tokens at 4 characters a token, under both.
+ */
+export const REPLY_BUDGET = 60_000;
+
+/**
+ * A review as a tool's answer. The findings' text is never cut to make
+ * room: images go first. "small" sends each screenshot's small JPEG while
+ * the whole reply stays under REPLY_BUDGET, in the order phone, middle,
+ * desktop, and lists the rest as left out with why; "full" sends the PNGs
+ * whatever their size; "none" sends no image. Every screenshot's path is in
+ * the text either way.
+ */
+export async function reviewReply(
+  review: Review,
+  mode: "none" | "small" | "full",
+  read: (path: string) => Promise<string>,
+): Promise<ToolAnswer> {
+  const images: ToolAnswer["images"] = [];
+  const sent: string[] = [];
+  const leftOut: { path: string; why: string }[] = [];
+  // Room kept for the images note added to the text below.
+  const NOTE_ROOM = 1_000;
+  let used = json(review).length + NOTE_ROOM;
+  for (const shot of review.screenshots) {
+    if (mode === "none") {
+      leftOut.push({ path: shot.path, why: 'images "none"' });
+    } else if (mode === "full") {
+      images.push({ data: await read(shot.path), mimeType: "image/png" });
+      sent.push(shot.path);
+    } else if (!shot.small) {
+      leftOut.push({
+        path: shot.path,
+        why: "no small copy fit under its byte cap",
+      });
+    } else {
+      const data = await read(shot.small.path);
+      if (used + data.length > REPLY_BUDGET) {
+        leftOut.push({
+          path: shot.path,
+          why: `the reply would pass ${REPLY_BUDGET} characters`,
+        });
+      } else {
+        used += data.length;
+        images.push({ data, mimeType: "image/jpeg" });
+        sent.push(shot.small.path);
+      }
+    }
+  }
+  return {
+    text: json({
+      ...review,
+      images: {
+        mode,
+        sent,
+        leftOut,
+        ...(mode === "small" ? { budget: REPLY_BUDGET } : {}),
+      },
+    }),
+    images,
+  };
+}
+
+/** The file of a source mark ("src/pages/index.html:12:5"), from the project's folder. */
+const markFile = (at: string): string => at.replace(/:\d+:\d+$/, "");
+
+/**
+ * The longest render_page reply, in characters of its JSON. Copilot CLI
+ * saves a tool reply of more than about 20 KB to a file and tells the model
+ * to read it from there (fix1 trials: "Output too large to read at once
+ * (20.3 KB)" on render_page, whose page was cut at 20,000 characters before
+ * JSON escaping), and an agent confined to the studio's tools cannot read
+ * that file. 16,000 stays under it with room for multi-byte text.
+ */
+export const MAX_RENDERED_REPLY = 16_000;
+
+/**
+ * render_page's answer: the status and the built HTML, the HTML cut so the
+ * whole JSON is at most MAX_RENDERED_REPLY characters (JSON escaping makes
+ * it longer than the HTML), with how long it was.
+ */
+export function renderedReply(status: number, html: string): string {
+  let keep = html.length;
+  for (;;) {
+    const reply = json({
+      status,
+      html:
+        keep < html.length
+          ? `${html.slice(0, keep)}\n… (cut: ${html.length} characters in all)`
+          : html,
+    });
+    if (reply.length <= MAX_RENDERED_REPLY || keep === 0) return reply;
+    keep = Math.max(0, keep - (reply.length - MAX_RENDERED_REPLY) - 64);
+  }
+}
+
+/** Where the project's dev server is, as the running canvas wrote it down. */
+async function projectUrl(project: Project): Promise<string> {
+  try {
+    const { projectUrl: url } = JSON.parse(
+      await readFile(serverFile(project), "utf8"),
+    ) as { projectUrl?: unknown };
+    // The project's dev server listens on 127.0.0.1 behind the studio's
+    // gateway (gateway.ts); a canvas before that wrote localhost.
+    if (
+      typeof url === "string" &&
+      /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(url)
+    ) {
+      return url;
+    }
+  } catch {
+    // No file, or not the studio's: the same answer.
+  }
+  throw new Error(
+    "The studio's canvas is not running for this project. Start it with bascik-studio, then try again.",
+  );
+}
+
+/** `source` with the one place `find` is at replaced. `where` names it in errors. */
+function replaceOnce(
+  source: string,
+  find: string,
+  replace: string,
+  where: string,
+): string {
+  const at = find === "" ? -1 : source.indexOf(find);
+  if (at === -1) throw new Error(`${where} does not contain that text.`);
+  if (source.indexOf(find, at + 1) !== -1) {
+    throw new Error(
+      `That text is in ${where} more than once. Include more of what is around it.`,
+    );
+  }
+  return source.slice(0, at) + replace + source.slice(at + find.length);
+}

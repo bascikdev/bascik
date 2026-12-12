@@ -1,0 +1,544 @@
+/**
+ * A Bascik project on disk, as the studio reads and writes it: its pages
+ * (`src/pages/**.html`) and its components (every root its config names in
+ * `directory.components`, `src/components` when it names none). Every name
+ * that reaches the disk is checked here first, so nothing above this module
+ * can read or write outside the pages folder, the component roots, and the
+ * project's `src`: pages and components are written, and other text files
+ * under `src` (stylesheets, shared scripts) are read and, when already
+ * there, replaced.
+ */
+import { existsSync, realpathSync } from "node:fs";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+import { saved, textBefore } from "./saves.ts";
+
+export interface Project {
+  /** The project's folder, absolute and with links resolved. */
+  root: string;
+  pagesDir: string;
+  /**
+   * The component roots the project's config names, in its order: absolute,
+   * with links resolved when the folder is there. A root may be outside the
+   * project (a folder shared by several sites). A new component goes in the
+   * first.
+   */
+  componentRoots: string[];
+}
+
+/** The largest page or component the studio writes: 1 MiB of text. */
+export const MAX_SOURCE_BYTES = 1024 * 1024;
+
+/**
+ * A page's name is its path under `src/pages` with `/` between folders:
+ * lowercase letters, digits, `-` and `_`, ending in `.html`. That admits no
+ * `..`, no leading `/`, no backslash and no dynamic route (`[slug].html`),
+ * which is one template for many pages and not one frame.
+ */
+const PAGE_NAME = /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*\.html$/;
+
+/** A component's name is its tag: lowercase words joined by hyphens. */
+const COMPONENT_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+
+/** The names Bascik looks for a project's config under, in its order. */
+const CONFIG_FILES = [
+  "bascik.config.js",
+  "bascik.config.mjs",
+  "bascik.config.ts",
+];
+
+/** The project's own config file, when it has one. */
+export const configFile = (root: string): string | undefined =>
+  CONFIG_FILES.map((name) => join(root, name)).find((file) => existsSync(file));
+
+/**
+ * `componentRoots` are as the config writes them, relative to the project's
+ * folder or absolute: `["src/components", "../components"]`.
+ */
+export function openProject(
+  root: string,
+  componentRoots: readonly string[] = ["src/components"],
+): Project {
+  const absolute = resolve(root);
+  if (!existsSync(join(absolute, "src", "pages"))) {
+    throw new Error(
+      `${absolute} is not a Bascik project: it has no src/pages folder.`,
+    );
+  }
+  if (componentRoots.length === 0) {
+    throw new Error("A project has at least one component root.");
+  }
+  const real = realpathSync(absolute);
+  return {
+    root: real,
+    pagesDir: join(real, "src", "pages"),
+    componentRoots: componentRoots.map((entry) => {
+      const path = resolve(real, entry);
+      // A root that is not there yet holds no link.
+      return existsSync(path) ? realpathSync(path) : path;
+    }),
+  };
+}
+
+/**
+ * The component roots the project's config names, read the way Bascik's dev
+ * server reads them: the `dev` export's `directory.components` when it has
+ * one, then the default export's, then `src/components`. A string is one
+ * root. The config is imported, as the dev server imports it.
+ */
+export async function configuredComponentRoots(
+  root: string,
+): Promise<string[]> {
+  const file = configFile(resolve(root));
+  if (!file) return ["src/components"];
+  let config: {
+    default?: { directory?: { components?: unknown } };
+    dev?: { directory?: { components?: unknown } };
+  };
+  try {
+    config = await import(pathToFileURL(file).href);
+  } catch (error) {
+    throw new Error(`${file} could not be read: ${(error as Error).message}`);
+  }
+  const named =
+    config.dev?.directory?.components ??
+    config.default?.directory?.components ??
+    "src/components";
+  const roots = typeof named === "string" ? [named] : named;
+  if (
+    !Array.isArray(roots) ||
+    roots.length === 0 ||
+    !roots.every((each) => typeof each === "string" && each !== "")
+  ) {
+    throw new Error(
+      `directory.components in ${file} is not a folder or a list of folders.`,
+    );
+  }
+  return roots;
+}
+
+/**
+ * Whether the project's config leaves attribute inheritance on
+ * (`scoping.inheritAttributes`, the `dev` export first, as the dev server
+ * reads it). A variant is picked by an attribute the tag forwards to the
+ * component's root, so with it off a variant cannot reach the root.
+ */
+export async function inheritsAttributes(root: string): Promise<boolean> {
+  const file = configFile(resolve(root));
+  if (!file) return true;
+  type Scoping = { scoping?: { inheritAttributes?: unknown } };
+  let config: { default?: Scoping; dev?: Scoping };
+  try {
+    config = await import(pathToFileURL(file).href);
+  } catch (error) {
+    throw new Error(`${file} could not be read: ${(error as Error).message}`);
+  }
+  return (
+    (config.dev?.scoping?.inheritAttributes ??
+      config.default?.scoping?.inheritAttributes) !== false
+  );
+}
+
+/** The pages folder or the component root a real path is in, if any. */
+export function editableRoot(
+  project: Project,
+  real: string,
+): { kind: "page" | "component"; root: string } | null {
+  if (isInside(project.pagesDir, real)) {
+    return { kind: "page", root: project.pagesDir };
+  }
+  const root = project.componentRoots.find((each) => isInside(each, real));
+  return root ? { kind: "component", root } : null;
+}
+
+/** True when `path` is in `dir`, both real paths. */
+const isInside = (dir: string, path: string): boolean =>
+  path.startsWith(dir + sep);
+
+/**
+ * Refuse a path that a link takes outside `dir`. The name rules already
+ * refuse `..`; this covers a folder inside the project that is a link to
+ * somewhere else. Only the part of the path that exists can be a link.
+ */
+function insideOrThrow(dir: string, path: string): string {
+  // A folder that is not there yet holds no link.
+  if (!existsSync(dir)) return path;
+  let existing = path;
+  while (!existsSync(existing)) existing = dirname(existing);
+  const real = realpathSync(existing);
+  const base = realpathSync(dir);
+  if (real !== base && !real.startsWith(base + sep)) {
+    throw new Error(`${path} is outside ${dir}.`);
+  }
+  return path;
+}
+
+export function pageFile(project: Project, page: string): string {
+  if (!PAGE_NAME.test(page)) {
+    throw new Error(
+      `"${page}" is not a page name. Use lowercase letters, digits, - and _, with / between folders, ending in .html (for example blog/first-post.html).`,
+    );
+  }
+  return insideOrThrow(project.pagesDir, join(project.pagesDir, page));
+}
+
+/** The URL a page is served at: `index.html` is its folder. */
+export function routeOf(page: string): string {
+  const path = page.replace(/\.html$/, "");
+  if (path === "index") return "/";
+  return path.endsWith("/index") ? `/${path.slice(0, -5)}` : `/${path}`;
+}
+
+/** Every `.html` file under `dir`, as paths relative to it, sorted. */
+async function htmlFiles(dir: string): Promise<string[]> {
+  if (!existsSync(dir)) return [];
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".html"))
+    .map((entry) =>
+      join(entry.parentPath, entry.name)
+        .slice(dir.length + 1)
+        .split(sep)
+        .join("/"),
+    )
+    .sort();
+}
+
+/** The project's pages. A file whose name is not a page name is left out. */
+export async function listPages(project: Project): Promise<string[]> {
+  const files = await htmlFiles(project.pagesDir);
+  return files.filter((file) => PAGE_NAME.test(file));
+}
+
+function checkSource(source: string): void {
+  if (Buffer.byteLength(source) > MAX_SOURCE_BYTES) {
+    throw new Error("The source is larger than 1 MiB.");
+  }
+}
+
+let temporaries = 0;
+/** A name beside `path` that no other write in flight is using. */
+export const temporaryName = (path: string): string =>
+  `${path}.${process.pid}.${temporaries++}.tmp`;
+
+/**
+ * Write through a temporary file, so a reader never sees half a file. The
+ * save hook, if any, hears of it after (saves.ts).
+ */
+async function writeWhole(path: string, source: string): Promise<void> {
+  checkSource(source);
+  await mkdir(dirname(path), { recursive: true });
+  const before = await textBefore(path);
+  const temporary = temporaryName(path);
+  await writeFile(temporary, source);
+  await rename(temporary, path);
+  await saved(path, before, source);
+}
+
+/**
+ * Put `after` in the file at `path` in place of `before`, which is what was
+ * read, through a temporary file, and only when the file still holds
+ * `before`: an editor or another agent may have saved it while the change
+ * was worked out. Otherwise nothing is written and the error is `stale`,
+ * which says what to do.
+ */
+export async function writeIfUnchanged(
+  path: string,
+  before: string,
+  after: string,
+  stale: string,
+): Promise<void> {
+  checkSource(after);
+  if (after === before) return;
+  const temporary = temporaryName(path);
+  await writeFile(temporary, after);
+  if ((await readFile(path, "utf8")) !== before) {
+    await rm(temporary, { force: true });
+    throw new Error(stale);
+  }
+  await rename(temporary, path);
+  await saved(path, before, after);
+}
+
+export function pageExists(project: Project, page: string): boolean {
+  return existsSync(pageFile(project, page));
+}
+
+export async function readPage(
+  project: Project,
+  page: string,
+): Promise<string> {
+  const file = pageFile(project, page);
+  if (!existsSync(file)) throw new Error(`There is no page ${page}.`);
+  return readFile(file, "utf8");
+}
+
+export async function writePage(
+  project: Project,
+  page: string,
+  source: string,
+): Promise<void> {
+  await writeWhole(pageFile(project, page), source);
+}
+
+export async function deletePage(
+  project: Project,
+  page: string,
+): Promise<void> {
+  const file = pageFile(project, page);
+  if (!existsSync(file)) throw new Error(`There is no page ${page}.`);
+  const before = await textBefore(file);
+  await rm(file);
+  await saved(file, before, null);
+}
+
+export interface ComponentFile {
+  name: string;
+  /**
+   * Relative to the project, with `/` between folders. A component in a
+   * root outside the project starts with `../`.
+   */
+  path: string;
+}
+
+/**
+ * The project's components: each `.html` file under each component root,
+ * in the roots' order. O(files in the roots).
+ */
+export async function listComponents(
+  project: Project,
+): Promise<ComponentFile[]> {
+  const found: ComponentFile[] = [];
+  for (const root of project.componentRoots) {
+    for (const file of await htmlFiles(root)) {
+      const name = file.slice(file.lastIndexOf("/") + 1, -".html".length);
+      if (!COMPONENT_NAME.test(name)) continue;
+      found.push({
+        name,
+        path: relative(project.root, join(root, file)).split(sep).join("/"),
+      });
+    }
+  }
+  return found;
+}
+
+/**
+ * Where a component's template is: the file that already has that name, in
+ * whichever root holds it, or `<name>/<name>.html` in the first root for a
+ * new one. Two files with the same name are refused, as Bascik refuses them:
+ * either could be meant.
+ */
+export async function componentFile(
+  project: Project,
+  name: string,
+): Promise<string> {
+  if (!COMPONENT_NAME.test(name)) {
+    throw new Error(
+      `"${name}" is not a component name. Use lowercase words joined by hyphens (for example book-card).`,
+    );
+  }
+  const existing = (await listComponents(project)).filter(
+    (component) => component.name === name,
+  );
+  if (existing.length > 1) {
+    throw new Error(
+      `Two component files define <${name}>: ${existing.map((each) => each.path).join(" and ")}. Rename one.`,
+    );
+  }
+  const first = project.componentRoots[0]!;
+  const path = existing[0]
+    ? join(project.root, existing[0].path)
+    : join(first, name, `${name}.html`);
+  const root = existing[0]
+    ? project.componentRoots.find((each) => path.startsWith(each + sep))!
+    : first;
+  return insideOrThrow(root, path);
+}
+
+export async function readComponent(
+  project: Project,
+  name: string,
+): Promise<string> {
+  const file = await componentFile(project, name);
+  if (!existsSync(file)) throw new Error(`There is no component ${name}.`);
+  return readFile(file, "utf8");
+}
+
+export async function writeComponent(
+  project: Project,
+  name: string,
+  source: string,
+): Promise<void> {
+  await writeWhole(await componentFile(project, name), source);
+}
+
+/**
+ * The name a copy of a page gets when none is given: under `drafts/`, the
+ * page's name and the first free number. `index.html` gives
+ * `drafts/index-1.html`; a copy of that draft gives `drafts/index-2.html`.
+ * Looks at up to 1000 names, far more drafts than a canvas holds.
+ */
+export function draftName(project: Project, page: string): string {
+  const base = page
+    .slice(page.lastIndexOf("/") + 1, -".html".length)
+    .replace(/-\d+$/, "");
+  for (let number = 1; number <= 1000; number++) {
+    const name = `drafts/${base}-${number}.html`;
+    if (!pageExists(project, name)) return name;
+  }
+  throw new Error(`There are too many drafts of ${page}. Delete some.`);
+}
+
+/** Copy a page to a new page. Refuses a name that is taken. */
+export async function copyPage(
+  project: Project,
+  page: string,
+  as?: string,
+): Promise<string> {
+  // Read first: a page that is not there is the error to report.
+  const source = await readPage(project, page);
+  const name = as ?? draftName(project, page);
+  if (pageExists(project, name)) {
+    throw new Error(`There is already a page ${name}.`);
+  }
+  await writePage(project, name, source);
+  return name;
+}
+
+/** Files of the project's `src` a person or an agent may read as text. */
+const TEXT_FILE = /\.(html|css|ts|js|mjs|json|md|txt|svg)$/;
+/** The most files listed: more than a site's `src` holds. */
+const MAX_FILES = 2000;
+
+/** A component root as list_components writes paths: from the project's folder. */
+const shownRoot = (project: Project, root: string): string =>
+  relative(project.root, root).split(sep).join("/");
+
+/**
+ * The folders read_file and edit_file reach, as said in their errors: `src`
+ * (paths from it) and every component root outside `src` (paths from the
+ * project's folder, as list_components shows them).
+ */
+function allowedFolders(project: Project): string {
+  const outside = project.componentRoots
+    .map((root) => shownRoot(project, root))
+    .filter((root) => root !== "src" && !root.startsWith("src/"));
+  return [
+    "src (give the path from src, such as pages/css/styles.css)",
+    ...outside.map(
+      (root) =>
+        `${root}/ (give the path as list_components shows it, such as ${root}/site-header/links.ts)`,
+    ),
+  ].join(" and ");
+}
+
+/**
+ * A text file an agent may read or replace: a path from `src`, or a path
+ * from the project's folder that starts with a component root outside
+ * `src` (`../components/site-header/links.ts`, the companion files beside a
+ * shared component). No `..` beyond the root's own prefix, no absolute
+ * path, a text file only, and its real path (links followed) inside `src`
+ * or inside that root. Returns the file and the name it is shown by.
+ */
+function sourceFile(
+  project: Project,
+  path: string,
+): { file: string; shown: string } {
+  const refuse = (): never => {
+    throw new Error(
+      `"${path}" is not a text file the studio can reach. It reaches text files in ${allowedFolders(project)}.`,
+    );
+  };
+  if (path.startsWith("/") || path.includes("\\") || !TEXT_FILE.test(path)) {
+    return refuse();
+  }
+  for (const root of project.componentRoots) {
+    const prefix = shownRoot(project, root) + "/";
+    if (prefix.startsWith("src/") || !path.startsWith(prefix)) continue;
+    const rest = path.slice(prefix.length);
+    if (rest.split("/").includes("..")) return refuse();
+    return { file: linkInside(root, join(root, rest)), shown: path };
+  }
+  if (path.split("/").includes("..")) return refuse();
+  const src = join(project.root, "src");
+  return { file: linkInside(src, join(src, path)), shown: `src/${path}` };
+
+  /** insideOrThrow, with a message that names the path as it was given. */
+  function linkInside(dir: string, file: string): string {
+    try {
+      return insideOrThrow(dir, file);
+    } catch {
+      throw new Error(
+        `"${path}" leads outside its folder through a link. The studio reaches text files in ${allowedFolders(project)}.`,
+      );
+    }
+  }
+}
+
+/**
+ * Every text file under `src`, as paths from it, then every text file in
+ * each component root outside `src`, as paths from the project's folder
+ * (`../components/site-header/links.ts`), sorted. O(files).
+ */
+export async function listFiles(project: Project): Promise<string[]> {
+  const textFiles = async (dir: string): Promise<string[]> => {
+    if (!existsSync(dir)) return [];
+    const entries = await readdir(dir, {
+      recursive: true,
+      withFileTypes: true,
+    });
+    return entries
+      .filter((entry) => entry.isFile() && TEXT_FILE.test(entry.name))
+      .map((entry) =>
+        relative(dir, join(entry.parentPath, entry.name)).split(sep).join("/"),
+      );
+  };
+  const src = join(project.root, "src");
+  const found = (await textFiles(src)).sort();
+  for (const root of project.componentRoots) {
+    const shown = shownRoot(project, root);
+    if (shown === "src" || shown.startsWith("src/")) continue;
+    found.push(
+      ...(await textFiles(root)).map((file) => `${shown}/${file}`).sort(),
+    );
+  }
+  return found.slice(0, MAX_FILES);
+}
+
+/** Read a text file under `src` or beside a component: a stylesheet, a shared script, a page. */
+export async function readSourceFile(
+  project: Project,
+  path: string,
+): Promise<string> {
+  const { file, shown } = sourceFile(project, path);
+  if (!existsSync(file)) throw new Error(`There is no file ${shown}.`);
+  if ((await stat(file)).size > MAX_SOURCE_BYTES) {
+    throw new Error(`${shown} is larger than 1 MiB.`);
+  }
+  return readFile(file, "utf8");
+}
+
+/** Replace a text file under `src` or beside a component that is already there. */
+export async function writeSourceFile(
+  project: Project,
+  path: string,
+  source: string,
+): Promise<string> {
+  const { file, shown } = sourceFile(project, path);
+  if (!existsSync(file)) throw new Error(`There is no file ${shown}.`);
+  await writeWhole(file, source);
+  return shown;
+}
+
+/** Where a running canvas writes down the address of the project's dev server. */
+export const serverFile = (project: Project): string =>
+  join(project.root, ".bascik", "studio", "server.json");

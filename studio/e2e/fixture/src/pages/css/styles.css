@@ -1,0 +1,14 @@
+/* The fixture's global stylesheet: the design tokens the studio offers first
+   in its style fields. */
+:root {
+  --color-accent: #2a6000;
+  --color-surface: #f4f1ea;
+  --space-2: 0.5rem;
+  --space-3: 1rem;
+  --radius: 8px;
+  --font-serif: Georgia, serif;
+}
+
+body {
+  font-family: system-ui, sans-serif;
+}

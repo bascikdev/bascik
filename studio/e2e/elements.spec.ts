@@ -1,0 +1,539 @@
+import { expect, test, type Page } from "@playwright/test";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseSource, walk } from "../src/source.ts";
+
+const PROJECT = process.env.STUDIO_E2E_PROJECT!;
+const SHELF = join(PROJECT, "src", "pages", "shelf.html");
+
+const card = (title: string, author: string) =>
+  `      <book-card data-bascik-prop-title="${title}" data-bascik-prop-author="${author}" />`;
+
+const SHELF_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Staff picks</title>
+  </head>
+  <body>
+    <main>
+      <h1>Staff picks</h1>
+      <p><a href="/about">About the shop</a></p>
+${card("Refactoring the Monolith", "Grace Lin")}
+${card("Practical Type Systems", "Ada Okafor")}
+${card("Shipping Small Changes", "Sam Rivera")}
+    </main>
+  </body>
+</html>
+`;
+
+const source = () => readFileSync(SHELF, "utf8");
+const titles = () =>
+  [...source().matchAll(/data-bascik-prop-title="([^"]+)"/g)].map((m) => m[1]);
+
+const shelf = (page: Page) =>
+  page
+    .getByTestId("studio-frame")
+    .filter({ hasText: "shelf.html" })
+    .frameLocator("iframe");
+
+/** Wait until the frame shows the file as it is now, not as it was. */
+const drawn = async (page: Page) => {
+  await expect(shelf(page).locator("main")).toHaveAttribute(
+    "data-bascik-at",
+    "src/pages/shelf.html:8:5",
+  );
+  await expect(shelf(page).getByTestId("book-card").locator("h2")).toHaveText(
+    [...walk(parseSource(source()))]
+      .filter((element) => element.tag === "book-card")
+      .map(
+        (element) =>
+          element.attributes.find(
+            (attribute) => attribute.name === "data-bascik-prop-title",
+          )?.value ?? "Untitled",
+      ),
+  );
+};
+
+// Each test starts from the same page, with nothing selected.
+test.beforeEach(async ({ page }) => {
+  if (!existsSync(SHELF) || source() !== SHELF_HTML)
+    writeFileSync(SHELF, SHELF_HTML);
+  await page.goto("/");
+  await drawn(page);
+});
+test.afterAll(() => rmSync(SHELF, { force: true }));
+
+test("clicking text selects it, and editing it changes the page's file", async ({
+  page,
+}) => {
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
+  await expect(page.getByTestId("studio-inspector-where")).toHaveText(
+    "src/pages/shelf.html, line 9",
+  );
+  const text = page.getByTestId("studio-inspector-text");
+  await expect(text).toHaveValue("Staff picks");
+  await text.fill("Staff picks & <rereads>");
+  await text.blur();
+  await expect(shelf(page).getByRole("heading", { level: 1 })).toHaveText(
+    "Staff picks & <rereads>",
+  );
+  expect(source()).toContain("<h1>Staff picks &amp; &lt;rereads&gt;</h1>");
+  // Nothing else in the file changed.
+  expect(
+    source().replace("Staff picks &amp; &lt;rereads&gt;", "Staff picks"),
+  ).toBe(SHELF_HTML);
+  // The selection followed the element through the redraw.
+  await expect(text).toHaveValue("Staff picks & <rereads>");
+});
+
+test("a component's tag is selected with one click and its props are edited", async ({
+  page,
+}) => {
+  await shelf(page).getByText("Ada Okafor").click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<book-card>",
+  );
+  const title = page.getByTestId("studio-inspector-title");
+  await expect(title).toHaveValue("Practical Type Systems");
+  await title.fill("Types in Practice");
+  await title.press("Enter");
+  await expect(shelf(page).getByText("Types in Practice")).toBeVisible();
+  expect(titles()).toEqual([
+    "Refactoring the Monolith",
+    "Types in Practice",
+    "Shipping Small Changes",
+  ]);
+});
+
+test("a double click selects inside the component, in the component's file", async ({
+  page,
+}) => {
+  await shelf(page).getByText("Grace Lin").dblclick();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<p>");
+  await expect(page.getByTestId("studio-inspector-where")).toContainText(
+    "src/components/book-card/book-card.html",
+  );
+  // The path leads back out to the tag written in the page, named after
+  // its component.
+  const steps = page.getByTestId("studio-inspector-step");
+  await expect(steps).toContainText(["book-card", "article", "p"]);
+  await expect(steps.filter({ hasText: "component" })).toHaveCount(0);
+  await steps.filter({ hasText: /^book-card$/ }).click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<book-card>",
+  );
+  await expect(page.getByTestId("studio-inspector-where")).toContainText(
+    "src/pages/shelf.html",
+  );
+});
+
+test("component roots distinguish template and usage, and a shared component folder is edited like any other", async ({
+  page,
+}) => {
+  const first = shelf(page)
+    .getByTestId("book-card")
+    .filter({ hasText: "Grace Lin" });
+  await expect(first).toHaveAttribute(
+    "data-bascik-at",
+    /^src\/components\/book-card\/book-card\.html:\d+:\d+$/,
+  );
+  await expect(first).toHaveAttribute(
+    "data-bascik-used-at",
+    "src/pages/shelf.html:11:7",
+  );
+  // The fixture's config names ../shared-components, outside the project.
+  const file = join(PROJECT, "..", "shared-components", "shared-card.html");
+  const before = readFileSync(file, "utf8");
+  const html = SHELF_HTML.replace(
+    "</main>",
+    '<shared-card data-bascik-prop-title="Shared books" /></main>',
+  );
+  try {
+    writeFileSync(SHELF, html);
+    const shared = shelf(page).getByTestId("shared-card");
+    await expect(shared.locator("h2")).toHaveText("Shared books");
+    await expect(shared).toHaveAttribute(
+      "data-bascik-at",
+      /^\.\.\/shared-components\/shared-card\.html:\d+:\d+$/,
+    );
+    await shared.click();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<shared-card>",
+    );
+    await expect(page.getByTestId("studio-inspector-shared")).toBeHidden();
+    await shared.getByText("From the shared folder").dblclick();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<p>",
+    );
+    await expect(page.getByTestId("studio-inspector-where")).toContainText(
+      "../shared-components/shared-card.html",
+    );
+    await expect(page.getByTestId("studio-inspector-shared")).toHaveText(
+      "Shared: other sites that use this folder change too.",
+    );
+    const text = page.getByTestId("studio-inspector-text");
+    await text.fill("From every site's shelf");
+    await text.blur();
+    await expect(shared.locator("p")).toHaveText("From every site's shelf");
+    expect(readFileSync(file, "utf8")).toBe(
+      before.replace("From the shared folder", "From every site's shelf"),
+    );
+    // The page that uses it did not change.
+    expect(source()).toBe(html);
+  } finally {
+    writeFileSync(file, before);
+  }
+});
+
+test("a page's element takes no style: the panel points to components", async ({
+  page,
+}) => {
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-style-where")).toHaveText(
+    "Styles live in components. Make a component of this markup below, then double-click into it to style it.",
+  );
+  await expect(page.getByTestId("studio-inspector-extract")).toBeVisible();
+  await expect(page.getByTestId("studio-inspector-color")).toHaveCount(0);
+
+  await shelf(page).getByText("Ada Okafor").click();
+  await expect(page.getByTestId("studio-inspector-style-where")).toHaveText(
+    "Styles live in the component. Double-click to edit the component's styles, or pick a variant for this one.",
+  );
+  await expect(page.getByTestId("studio-inspector-color")).toHaveCount(0);
+
+  // Asked directly, the server refuses too, and the file is not touched.
+  const selected = () =>
+    JSON.parse(
+      readFileSync(
+        join(PROJECT, ".bascik", "studio", "selection.json"),
+        "utf8",
+      ),
+    ) as { at: string; version: string };
+  await expect.poll(() => selected().at).toBe("src/pages/shelf.html:12:7");
+  const selection = selected();
+  const response = await page.request.post("/api/element", {
+    data: {
+      at: selection.at,
+      version: selection.version,
+      op: "style",
+      property: "color",
+      value: "red",
+    },
+  });
+  expect(response.status()).toBe(400);
+  expect((await response.json()).error).toMatch(/^Styles live in components/);
+  expect(source()).toBe(SHELF_HTML);
+});
+
+test("a style inside a component is written once, in the component, for every use", async ({
+  page,
+}) => {
+  const file = join(
+    PROJECT,
+    "src",
+    "components",
+    "book-card",
+    "book-card.html",
+  );
+  const before = readFileSync(file, "utf8");
+  try {
+    await shelf(page).getByText("Grace Lin").dblclick();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<p>",
+    );
+    await expect(
+      page.getByTestId("studio-inspector-style-where"),
+    ).toContainText("every place it is used");
+    // What the component's rule already says is shown.
+    const color = page.getByTestId("studio-inspector-color");
+    await expect(color).toHaveValue("#6b6862");
+    await color.fill("rgb(180, 81, 44)");
+    await color.press("Enter");
+    for (const author of ["Grace Lin", "Ada Okafor", "Sam Rivera"]) {
+      await expect(shelf(page).getByText(author)).toHaveCSS(
+        "color",
+        "rgb(180, 81, 44)",
+      );
+    }
+    expect(readFileSync(file, "utf8")).toBe(
+      before.replace("color: #6b6862;", "color: rgb(180, 81, 44);"),
+    );
+    expect(readFileSync(file, "utf8")).not.toContain("style=");
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<p>",
+    );
+    await expect(color).toHaveValue("rgb(180, 81, 44)");
+  } finally {
+    writeFileSync(file, before);
+  }
+});
+
+test("plain markup on a page becomes a component with its text as a prop", async ({
+  page,
+}) => {
+  const folder = join(PROJECT, "src", "components", "shelf-title");
+  try {
+    await shelf(page).getByRole("heading", { level: 1 }).click();
+    await page.getByTestId("studio-inspector-extract-name").fill("shelf-title");
+    await page.getByTestId("studio-inspector-extract-make").click();
+    // The selection is now the component's tag, with the text as a prop.
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<shelf-title>",
+    );
+    await expect(page.getByTestId("studio-inspector-extract")).toBeHidden();
+    expect(source()).toContain(
+      '<shelf-title data-bascik-prop-title="Staff picks" />',
+    );
+    expect(readFileSync(join(folder, "shelf-title.html"), "utf8")).toBe(
+      '<h1 data-testid="shelf-title" data-bascik-prop-title>Staff picks</h1>\n',
+    );
+    // The page draws the same, now through the component, and the prop edits it.
+    await expect(shelf(page).getByTestId("shelf-title")).toHaveText(
+      "Staff picks",
+    );
+    const prop = page.getByTestId("studio-inspector-title");
+    await prop.fill("This week");
+    await prop.press("Enter");
+    await expect(shelf(page).getByTestId("shelf-title")).toHaveText(
+      "This week",
+    );
+  } finally {
+    writeFileSync(SHELF, SHELF_HTML);
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("a component is added after the selection, and its props are offered with their defaults", async ({
+  page,
+}) => {
+  await shelf(page).getByText("Sam Rivera").click();
+  await page
+    .getByTestId("studio-inspector-insert-name")
+    .selectOption("book-card");
+  await page.getByTestId("studio-inspector-insert-add").click();
+  await expect(shelf(page).getByTestId("book-card")).toHaveCount(4);
+  expect(source()).toContain(
+    `${card("Shipping Small Changes", "Sam Rivera")}\n      <book-card />\n`,
+  );
+  await drawn(page);
+  // The new one shows the component's defaults, and offers its props.
+  const added = shelf(page).getByTestId("book-card").nth(3);
+  await expect(added).toContainText("Untitled");
+  await added.click();
+  const title = page.getByTestId("studio-inspector-title");
+  await expect(title).toHaveValue("");
+  await expect(title).toHaveAttribute("placeholder", "Untitled");
+  await title.fill("A Fourth Book");
+  await title.press("Enter");
+  await expect(added).toContainText("A Fourth Book");
+  expect(source()).toContain(
+    '<book-card data-bascik-prop-title="A Fourth Book" />',
+  );
+  // An emptied prop is taken off the tag: the default shows again.
+  await expect(title).toHaveValue("A Fourth Book");
+  await title.fill("");
+  await title.press("Enter");
+  await expect(added).toContainText("Untitled");
+  expect(source()).toContain("      <book-card />\n");
+});
+
+test("Later, Earlier, Duplicate and Remove change the order in the file", async ({
+  page,
+}) => {
+  await shelf(page).getByText("Grace Lin").click();
+  await page.getByTestId("studio-inspector-later").click();
+  await expect
+    .poll(titles)
+    .toEqual([
+      "Practical Type Systems",
+      "Refactoring the Monolith",
+      "Shipping Small Changes",
+    ]);
+  // The same element is still selected, so Earlier undoes it.
+  await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+    "Refactoring the Monolith",
+  );
+  await page.getByTestId("studio-inspector-earlier").click();
+  await expect.poll(source).toBe(SHELF_HTML);
+
+  // The heading is the first element in <main>: there is nowhere earlier.
+  await drawn(page);
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
+  await page.getByTestId("studio-inspector-earlier").click();
+  await expect(page.getByTestId("studio-inspector-note")).toHaveText(
+    "It is already the first.",
+  );
+  expect(source()).toBe(SHELF_HTML);
+
+  await shelf(page).getByText("Sam Rivera").click();
+  await page.getByTestId("studio-inspector-duplicate").click();
+  await expect(shelf(page).getByTestId("book-card")).toHaveCount(4);
+  await drawn(page);
+  await shelf(page).getByText("Sam Rivera").first().click();
+  await page.getByTestId("studio-inspector-remove").click();
+  await expect(shelf(page).getByTestId("book-card")).toHaveCount(3);
+  await expect(page.getByTestId("studio-inspector")).toBeHidden();
+  await expect.poll(source).toBe(SHELF_HTML);
+});
+
+test("dragging a selected element drops it among its siblings", async ({
+  page,
+}) => {
+  const last = shelf(page)
+    .getByTestId("book-card")
+    .filter({ hasText: "Sam Rivera" });
+  await last.click();
+  await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+    "Shipping Small Changes",
+  );
+  const from = (await last.boundingBox())!;
+  const first = (await shelf(page)
+    .getByTestId("book-card")
+    .first()
+    .boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    first.x + first.width / 2,
+    first.y + first.height * 0.2,
+    {
+      steps: 8,
+    },
+  );
+  await page.mouse.up();
+  await expect
+    .poll(titles)
+    .toEqual([
+      "Shipping Small Changes",
+      "Refactoring the Monolith",
+      "Practical Type Systems",
+    ]);
+  await expect(shelf(page).getByTestId("book-card").first()).toContainText(
+    "Shipping Small Changes",
+  );
+  // A usage position can also move beside a native element's own position.
+  await last.dragTo(shelf(page).getByRole("heading", { level: 1 }), {
+    targetPosition: { x: 5, y: 1 },
+  });
+  await expect
+    .poll(() => {
+      const html = source();
+      return (
+        html.indexOf('data-bascik-prop-title="Shipping Small Changes"') <
+        html.indexOf("<h1>")
+      );
+    })
+    .toBe(true);
+});
+
+test("with Select on a link is selected, and with it off the link is followed", async ({
+  page,
+}) => {
+  const link = shelf(page).getByRole("link", { name: "About the shop" });
+  await link.click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<a>");
+  await expect(shelf(page).getByRole("heading", { level: 1 })).toHaveText(
+    "Staff picks",
+  );
+  await page.getByTestId("studio-canvas-mode").click();
+  await expect(page.getByTestId("studio-inspector")).toBeHidden();
+  await link.click();
+  await expect(shelf(page).getByRole("heading", { level: 1 })).toHaveText(
+    /^About/,
+  );
+  await expect(page.getByTestId("studio-canvas-status")).toContainText(
+    "This frame is showing another page",
+  );
+  await page.getByTestId("studio-canvas-mode").click();
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector")).toBeHidden();
+  const before = source();
+  await shelf(page)
+    .getByRole("heading", { level: 1 })
+    .evaluate((heading) => {
+      window.parent.postMessage(
+        {
+          studio: true,
+          type: "move",
+          at: heading.getAttribute("data-bascik-at"),
+          target: "src/pages/shelf.html:9:7",
+          where: "before",
+        },
+        "*",
+      );
+    });
+  await expect(page.getByTestId("studio-canvas-status")).toContainText(
+    "This frame is showing another page",
+  );
+  expect(source()).toBe(before);
+  await page.reload();
+  await drawn(page);
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Staff picks",
+  );
+});
+
+test("an agent reads the selection over MCP", async ({ page }) => {
+  const ask = () => {
+    const done = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, "..", "src", "cli.ts"), "mcp", PROJECT],
+      {
+        input:
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "get_selection", arguments: {} },
+          }) + "\n",
+        encoding: "utf8",
+      },
+    );
+    return JSON.parse(JSON.parse(done.stdout).result.content[0].text);
+  };
+  await shelf(page).getByText("Ada Okafor").click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<book-card>",
+  );
+  await expect.poll(ask).toMatchObject({
+    selected: "element",
+    element: {
+      tag: "book-card",
+      file: "src/pages/shelf.html",
+      line: 12,
+      props: { title: "Practical Type Systems", author: "Ada Okafor" },
+    },
+  });
+});
+
+test("a change to a file that changed since it was drawn is refused", async ({
+  page,
+}) => {
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Staff picks",
+  );
+  const selection = JSON.parse(
+    readFileSync(join(PROJECT, ".bascik", "studio", "selection.json"), "utf8"),
+  ) as { at: string; version: string };
+  writeFileSync(
+    SHELF,
+    SHELF_HTML.replace("Staff picks</h1>", "Our picks</h1>"),
+  );
+  const response = await page.request.post("/api/element", {
+    data: {
+      at: selection.at,
+      version: selection.version,
+      op: "text",
+      text: "Mine",
+    },
+  });
+  expect(response.status()).toBe(400);
+  expect((await response.json()).error).toMatch(/changed since this was drawn/);
+  expect(source()).toContain("<h1>Our picks</h1>");
+});

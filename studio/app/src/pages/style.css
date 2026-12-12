@@ -1,0 +1,231 @@
+/* The studio's tokens and its base controls. Components read these tokens
+   and set no color, font, size, space or radius of their own.
+
+   Colors follow the system, light and dark. Surfaces are told apart by
+   their fill, not by hairlines between near-equal grays (e2e/contrast.spec.ts
+   measures each rule):
+   - --bg is the canvas the frames sit on, a design tool's pasteboard: on
+     light a tinted neutral 1.31:1 darker than the panel (the rule: 1.25:1
+     or more), so white pages and the white panel both stand off it; on dark
+     the docs' page color, kept (the owner's choice), the panel 1.07:1 above
+     it;
+   - --surface is the inspector panel and the toolbar: near-white on light;
+   - --elevated is a hovered control or a chip; --pressed a pressed one;
+   - --button is an enabled neutral button: white on light, a step above
+     the panel on dark, always with a --border-strong edge (3:1 or more),
+     so it never reads as grayed out; only a disabled button is gray and
+     faint (--disabled-*);
+   - --field is a text field or select: white on light, the page color on
+     dark, marked by its --border-strong edge;
+   - --accent is Bascik's lime, with dark text on it (the docs' primary
+     button), for the selection, the active mode and the primary action
+     only; --accent-line is the same accent as a line that shows on its
+     surface (3:1 or more): the selection outline and the focus ring. On
+     light, lime on paper is under 1.2:1, so the line is a deep green from
+     the same hue, 5.6:1 on --bg. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#dcddd9, #18191b);
+  --surface: light-dark(#fbfbfa, #1e2022);
+  --elevated: light-dark(#eeefeb, #2a2d30);
+  --pressed: light-dark(#e2e3df, #33363a);
+  --button: light-dark(#ffffff, #26292c);
+  --field: light-dark(#ffffff, #18191b);
+  /* A disabled button, and only a disabled one: gray, faint edge, faint text. */
+  --disabled-fill: light-dark(#ededeb, #1e2022);
+  --disabled-border: light-dark(#d3d4d1, #33363a);
+  --disabled-text: light-dark(#8a8f98, #6b707a);
+  /* Lines that part areas; too faint to mark a control on their own. */
+  --border: light-dark(rgba(0, 0, 0, 0.09), rgba(255, 255, 255, 0.07));
+  /* A control's edge: 3:1 or more on --surface, --bg and --field. */
+  --border-strong: light-dark(#767b84, #6b717c);
+  --text: light-dark(#18191b, #f0f1f2);
+  /* Secondary text: 4.5:1 or more on --bg, --surface and --elevated
+     (light: 5.6:1 on --bg, 7.2:1 on --surface). */
+  --text-muted: light-dark(#475569, #8d929e);
+  --accent: #d3ff8d;
+  --on-accent: #18191b;
+  --accent-line: light-dark(#3d6b00, #d3ff8d);
+  --focus: var(--accent-line);
+
+  /* Type: the docs' sans for every word of the interface, the docs' mono
+     for code only (file paths, tag names, CSS values, commands). Three
+     sizes: code and notes, interface text, the heading. */
+  --sans:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
+    sans-serif;
+  --mono:
+    "SF Mono", "Fira Code", Menlo, Monaco, Consolas, "Liberation Mono",
+    monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.9375rem;
+
+  /* Space: the docs' scale. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 1rem;
+  --space-4: 1.5rem;
+
+  /* One height for every control, one radius for controls, one for panels. */
+  --control: 2rem;
+  --r-sm: 6px;
+  --r: 10px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Hidden means hidden, whatever display a component's rule gives. */
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: var(--text-sm) / 1.45 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* One focus ring for every control, in every component. */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Base controls. `:where` keeps these at no specificity, so a component's
+   own rule for a control always wins. */
+:where(button, input, select, textarea) {
+  margin: 0;
+  color: inherit;
+  font: inherit;
+}
+/* A button: one height, a white (light) or raised (dark) fill and an edge
+   that shows (3:1); hover and pressed are steps darker (light) or lighter
+   (dark). */
+:where(button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-block-size: var(--control);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--button);
+  white-space: nowrap;
+  cursor: pointer;
+}
+:where(button:hover:not(:disabled)) {
+  background: var(--elevated);
+}
+:where(button:active:not(:disabled)) {
+  background: var(--pressed);
+}
+:where(button:disabled) {
+  border-color: var(--disabled-border);
+  background: var(--disabled-fill);
+  color: var(--disabled-text);
+  cursor: default;
+}
+/* The primary action: Bascik's lime with dark text, one per view. */
+:where(button.primary) {
+  border-color: var(--accent-line);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+:where(button.primary:hover) {
+  background: var(--accent);
+  filter: brightness(0.94);
+}
+/* The active mode (a pressed toggle): a pale (light) or deep (dark) tint of
+   the accent and an accent edge two lines thick, so it reads as "on"
+   and is never mistaken for the view's primary action. */
+:where(button[aria-pressed="true"]) {
+  border-color: var(--accent-line);
+  background: light-dark(#f2ffdd, #5a6949);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+/* A field: white (on light) with an edge that shows, so it reads as one. */
+:where(input, select, textarea) {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--control);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--field);
+}
+/* A select draws its own arrow: the browser's ignores padding and sits
+   against the border. The arrow is a chevron in the text color, one
+   control-padding in from the edge, with room kept for it so a long option
+   is cut with an ellipsis before it. A data URI cannot read a custom
+   property or light-dark(), so the chevron is declared once per scheme. */
+:root {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2318191b' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23f0f1f2' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  }
+}
+:where(select) {
+  padding-inline-end: calc(var(--space-2) * 2 + 1rem);
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right var(--space-2) center;
+  background-size: 1rem;
+  text-overflow: ellipsis;
+  appearance: none;
+  cursor: pointer;
+}
+:where(textarea) {
+  padding-block: var(--space-1);
+  resize: vertical;
+}
+:where(input, textarea)::placeholder {
+  color: var(--text-muted);
+}
+/* A touch screen zooms into a field set under 16px. */
+@media (pointer: coarse) {
+  :where(input, select, textarea) {
+    font-size: 1rem;
+  }
+}
+svg {
+  flex: none;
+}
+
+/* The canvas gets the room (studio-canvas/narrow.ts states the numbers).
+   From 1024px up the inspector is a 22rem column beside the canvas (at most
+   34.4% of the width); under 1024px it is a sheet under the canvas (its
+   own height, at most 40% of the window's), so a desktop frame keeps the
+   window's whole width. The toolbar's Inspector button shows and hides it:
+   the canvas script sets data-panel on the page. */
+.studio {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  block-size: 100dvh;
+}
+@media (max-width: 1023.98px) {
+  .studio {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+}
+:root[data-panel="closed"] .studio > aside {
+  display: none;
+}
+
+/* Read by a screen reader, not drawn. */
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

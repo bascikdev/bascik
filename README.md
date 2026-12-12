@@ -129,4 +129,4 @@ Measured on November 1, 2026. Unit numbers come from each workspace's Vitest uni
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), except Bascik Studio in `studio/`, which is under the [Elastic License 2.0](studio/LICENSE) and is not open source. [LICENSING.md](LICENSING.md) says which license covers which folder.

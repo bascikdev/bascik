@@ -1,0 +1,609 @@
+import { expect, test } from "vitest";
+import { invalidToolInput } from "./mcp.ts";
+import { readPage } from "./project.ts";
+import { testProject } from "./test-project.ts";
+import {
+  MAX_RENDERED_REPLY,
+  renderedReply,
+  REPLY_BUDGET,
+  reviewReply,
+  studioTools,
+  type Tool,
+} from "./tools.ts";
+import type { Review, ReviewFinding } from "./review/review.ts";
+import { describeElement } from "./element.ts";
+import { saveSelection } from "./selection.ts";
+import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+function setup(files: Record<string, string> = {}) {
+  const project = testProject({
+    "src/pages/index.html": "<h1>Home</h1>",
+    ...files,
+  });
+  const tools = studioTools(project);
+  const tool = (name: string): Tool =>
+    tools.find((each) => each.name === name)!;
+  const run = async (name: string, input: Record<string, unknown> = {}) => {
+    expect(invalidToolInput(tool(name).inputSchema, input)).toBeNull();
+    const answer = await tool(name).run(input);
+    return typeof answer === "string" ? answer : answer.text;
+  };
+  return { project, tools, tool, run };
+}
+
+test("the rules a Copilot user's agent needs are in the tool descriptions, which every client sends", () => {
+  // Copilot CLI passes the server's instructions only for allow-listed
+  // servers (trials, 11 Dec 2026), so these must not live only there.
+  const { tool } = setup();
+  expect(tool("write_page").description).toContain(
+    "keep the site's own head, header and footer components",
+  );
+  expect(tool("write_page").description).toContain(
+    "no pictures from other sites",
+  );
+  expect(tool("write_component").description).toContain("data-bascik-slot");
+  expect(tool("write_component").description).toContain(
+    "a native <slot> is not one",
+  );
+  expect(tool("create_variant").description).toContain(
+    '.card[data-variant="featured"]',
+  );
+  // Trials (featured-variant, rebuild-home): Copilot "fixed" a shared
+  // header's baseline finding per page; home-section: its own palette.
+  // Owner, Dec 11: a defect the review proves on a page the person sees is
+  // never "already there, leave it": fix it at its source.
+  expect(tool("review_page").description).toContain(
+    "Fix every finding at its source, new or already there",
+  );
+  expect(tool("review_page").description).toContain(
+    '"shared": fix the component properly, which improves every page using it, and tell the person what you fixed and which pages change',
+  );
+  expect(tool("review_page").description).toContain(
+    '"outside the project" (a file outside the project\'s folder and its component folders, shared with other sites): say what is wrong and ask before changing it',
+  );
+  expect(tool("review_page").description).toContain(
+    "Never silence a finding with a one-page variant",
+  );
+  // Owner, Dec 11: a bakery page under the starter's blue links. A look
+  // starts with the site's tokens, so the shared chrome follows.
+  for (const name of ["write_page", "write_component", "list_tokens"]) {
+    expect(tool(name).description).toContain("set_tokens");
+  }
+  expect(tool("write_component").description).toContain("Tokens first");
+  expect(tool("write_component").description).toContain(
+    "One component is one section or part, not a page",
+  );
+});
+
+test("an agent builds a page from a new component and sees its frame", async () => {
+  const { run } = setup();
+  await run("write_component", {
+    name: "book-card",
+    html: "<article><h2 data-bascik-prop-title>Untitled</h2></article>",
+  });
+  expect(JSON.parse(await run("list_components"))).toEqual([
+    {
+      name: "book-card",
+      path: "src/components/book-card/book-card.html",
+      props: { title: "Untitled" },
+      variants: [],
+      variantProblem: null,
+    },
+  ]);
+  expect(
+    await run("write_page", {
+      page: "books.html",
+      html: '<book-card data-bascik-prop-title="Shipping Small Changes" />',
+    }),
+  ).toMatch(/^Created books\.html, served at \/books, in frame f\d+\./);
+  expect(JSON.parse(await run("list_frames"))).toEqual([
+    expect.objectContaining({ id: "f1", page: "books.html", route: "/books" }),
+    expect.objectContaining({ id: "f2", page: "index.html", route: "/" }),
+  ]);
+  const phone = JSON.parse(
+    await run("add_frame", { page: "books.html", width: 375 }),
+  );
+  expect(phone).toMatchObject({ id: "f3", width: 375, height: 800 });
+  expect(
+    JSON.parse(await run("place_frame", { id: "f3", y: 900 })),
+  ).toMatchObject({ y: 900, width: 375 });
+  expect(await run("remove_frame", { id: "f3" })).toBe("Removed f3.");
+});
+
+test("edit_page replaces one place, and refuses none or several", async () => {
+  const { project, run } = setup({
+    "src/pages/twice.html": "<p>a</p><p>a</p>",
+  });
+  expect(
+    await run("edit_page", {
+      page: "index.html",
+      find: "Home",
+      replace: "$& Shop",
+    }),
+  ).toBe("Changed index.html.");
+  // A `$&` in the replacement is text, not a pattern.
+  expect(await readPage(project, "index.html")).toBe("<h1>$& Shop</h1>");
+  await expect(
+    run("edit_page", { page: "index.html", find: "missing", replace: "x" }),
+  ).rejects.toThrow(/does not contain/);
+  await expect(
+    run("edit_page", { page: "index.html", find: "", replace: "x" }),
+  ).rejects.toThrow(/does not contain/);
+  await expect(
+    run("edit_page", { page: "twice.html", find: "<p>a</p>", replace: "x" }),
+  ).rejects.toThrow(/more than once/);
+});
+
+test("delete_page removes the file and its frames", async () => {
+  const { run } = setup({ "src/pages/about.html": "" });
+  expect(await run("delete_page", { page: "about.html" })).toBe(
+    "Deleted about.html.",
+  );
+  expect(
+    JSON.parse(await run("list_frames")).map((f: { page: string }) => f.page),
+  ).toEqual(["index.html"]);
+});
+
+test("a page is copied to drafts, changed, and promoted over the original", async () => {
+  const { project, run } = setup();
+  expect(await run("duplicate_page", { page: "index.html" })).toContain(
+    "drafts/index-1.html, served at /drafts/index-1",
+  );
+  // A copy of a draft takes the next number, not index-1-1.
+  await run("duplicate_page", { page: "drafts/index-1.html" });
+  await run("duplicate_page", { page: "index.html", as: "drafts/bold.html" });
+  const pages = JSON.parse(await run("list_frames")).map(
+    (frame: { page: string }) => frame.page,
+  );
+  expect(pages.sort()).toEqual([
+    "drafts/bold.html",
+    "drafts/index-1.html",
+    "drafts/index-2.html",
+    "index.html",
+  ]);
+  await expect(
+    run("duplicate_page", { page: "index.html", as: "drafts/bold.html" }),
+  ).rejects.toThrow("There is already a page drafts/bold.html.");
+
+  await run("edit_page", {
+    page: "drafts/bold.html",
+    find: "Home",
+    replace: "HOME",
+  });
+  await run("promote_page", { draft: "drafts/bold.html", page: "index.html" });
+  expect(await readPage(project, "index.html")).toBe("<h1>HOME</h1>");
+  await expect(readPage(project, "drafts/bold.html")).rejects.toThrow();
+  await expect(
+    run("promote_page", { draft: "index.html", page: "index.html" }),
+  ).rejects.toThrow("the same");
+  expect(await readPage(project, "index.html")).toBe("<h1>HOME</h1>");
+});
+
+test("edit_component replaces one place in a component", async () => {
+  const { run } = setup({
+    "src/components/book-card/book-card.html": "<article><h2>T</h2></article>",
+  });
+  await run("edit_component", {
+    name: "book-card",
+    find: "<h2>T</h2>",
+    replace: "<h3>T</h3>",
+  });
+  expect(await run("read_component", { name: "book-card" })).toBe(
+    "<article><h3>T</h3></article>",
+  );
+  await expect(
+    run("edit_component", { name: "book-card", find: "nope", replace: "x" }),
+  ).rejects.toThrow("does not contain that text");
+});
+
+test("an agent reads the site's stylesheet and shared files, and changes one", async () => {
+  const { project, run } = setup({
+    "src/pages/css/styles.css": ":root { --accent: #b4512c; }",
+    "src/lib/links.ts": 'export const links = ["/", "/about"];',
+    "src/pages/logo.png": "not text",
+  });
+  expect(JSON.parse(await run("list_files"))).toEqual([
+    "lib/links.ts",
+    "pages/css/styles.css",
+    "pages/index.html",
+  ]);
+  expect(await run("read_file", { path: "pages/css/styles.css" })).toContain(
+    "--accent",
+  );
+  await run("edit_file", {
+    path: "lib/links.ts",
+    find: '"/about"',
+    replace: '"/about", "/events"',
+  });
+  expect(await run("read_file", { path: "lib/links.ts" })).toContain("/events");
+  for (const path of [
+    "../package.json",
+    "/etc/hosts",
+    "pages/logo.png",
+    "lib/none.ts",
+  ]) {
+    await expect(run("read_file", { path })).rejects.toThrow();
+  }
+  await expect(
+    run("edit_file", { path: "../x.ts", find: "a", replace: "b" }),
+  ).rejects.toThrow(
+    '"../x.ts" is not a text file the studio can reach. It reaches text files in src (give the path from src, such as pages/css/styles.css).',
+  );
+  expect(project.root).toBeTruthy();
+});
+
+test("an agent reaches the files beside a shared component outside src, and nothing past them", async () => {
+  // pricing-page (trials, 11 Dec 2026): the nav links live in
+  // ../components/site-header/links.ts, which read_file could not reach.
+  const project = testProject(
+    {
+      "src/pages/index.html": "<site-header></site-header>",
+      "../components/site-header/site-header.html": "<header>Shop</header>",
+      "../components/site-header/links.ts":
+        'export const links = ["/", "/about"];',
+      "../secret.ts": "export const key = 1;",
+    },
+    ["src/components", "../components"],
+  );
+  const tools = studioTools(project);
+  const run = async (name: string, input: Record<string, unknown> = {}) => {
+    const answer = await tools.find((each) => each.name === name)!.run(input);
+    return typeof answer === "string" ? answer : answer.text;
+  };
+  expect(JSON.parse(await run("list_files"))).toEqual([
+    "pages/index.html",
+    "../components/site-header/links.ts",
+    "../components/site-header/site-header.html",
+  ]);
+  expect(
+    await run("read_file", { path: "../components/site-header/links.ts" }),
+  ).toContain("/about");
+  expect(
+    await run("edit_file", {
+      path: "../components/site-header/links.ts",
+      find: '"/about"',
+      replace: '"/about", "/pricing"',
+    }),
+  ).toBe("Changed ../components/site-header/links.ts.");
+  expect(
+    await run("read_file", { path: "../components/site-header/links.ts" }),
+  ).toContain("/pricing");
+  const allowed =
+    "It reaches text files in src (give the path from src, such as pages/css/styles.css) and ../components/ (give the path as list_components shows it, such as ../components/site-header/links.ts).";
+  // Past the root with .., beside the root, and an absolute path.
+  for (const path of [
+    "../components/../secret.ts",
+    "../secret.ts",
+    "/etc/hosts",
+  ]) {
+    await expect(run("read_file", { path })).rejects.toThrow(
+      `"${path}" is not a text file the studio can reach. ${allowed}`,
+    );
+  }
+  // A link inside the component folder that leads out of it.
+  symlinkSync(
+    join(project.root, "..", "secret.ts"),
+    join(project.root, "..", "components", "site-header", "escape.ts"),
+  );
+  await expect(
+    run("read_file", { path: "../components/site-header/escape.ts" }),
+  ).rejects.toThrow(
+    '"../components/site-header/escape.ts" leads outside its folder through a link.',
+  );
+  await expect(
+    run("edit_file", {
+      path: "../components/site-header/escape.ts",
+      find: "1",
+      replace: "2",
+    }),
+  ).rejects.toThrow("leads outside its folder through a link");
+  // A folder that is a link out of the root.
+  symlinkSync(
+    join(project.root, ".."),
+    join(project.root, "..", "components", "out"),
+  );
+  await expect(
+    run("read_file", { path: "../components/out/secret.ts" }),
+  ).rejects.toThrow("leads outside its folder through a link");
+  expect(readFileSync(join(project.root, "..", "secret.ts"), "utf8")).toBe(
+    "export const key = 1;",
+  );
+});
+
+test("render_page says plainly when the canvas is not running", async () => {
+  const { run } = setup();
+  await expect(run("render_page", { page: "index.html" })).rejects.toThrow(
+    "The studio's canvas is not running for this project.",
+  );
+  await expect(run("render_page", { page: "none.html" })).rejects.toThrow(
+    "There is no page none.html.",
+  );
+});
+
+test("extract_selection uses the saved version, not the file's latest version", async () => {
+  const { project, run } = setup();
+  const { at, version } = await describeElement(
+    project,
+    "src/pages/index.html:1:1",
+  );
+  await saveSelection(project, { frame: "f1", at, version });
+  writeFileSync(join(project.root, "src/pages/index.html"), "<h1>Changed</h1>");
+  await expect(
+    run("extract_selection", { name: "page-title" }),
+  ).rejects.toThrow("changed since this was drawn");
+  const latest = await describeElement(project, at);
+  await saveSelection(project, { frame: "f1", at, version: latest.version });
+  await expect(
+    run("extract_selection", { name: "page-title" }),
+  ).resolves.toContain("Made the component <page-title>");
+  expect(await readPage(project, "index.html")).toContain(
+    '<page-title data-bascik-prop-title="Changed" />',
+  );
+});
+
+test("every tool has a unique name, a description and a run", () => {
+  const { tools } = setup();
+  expect(new Set(tools.map((each) => each.name)).size).toBe(tools.length);
+  for (const each of tools) {
+    expect(each.description.length).toBeGreaterThan(20);
+    expect(each.run).toBeTypeOf("function");
+  }
+});
+
+test("an agent makes a variant, picks it for the selected tag, and reads the tokens", async () => {
+  const page = "<main>\n  <book-card />\n  <book-card />\n</main>\n";
+  const { project, run } = setup({
+    "src/pages/index.html": `<link rel="stylesheet" href="/css/site.css" />\n${page}`,
+    "src/pages/css/site.css": ":root { --color-accent: #2a6000; }",
+    "src/components/book-card/book-card.html":
+      '<article class="card"><h2>Untitled</h2></article>\n',
+  });
+  expect(
+    await run("create_variant", { component: "book-card", name: "featured" }),
+  ).toBe(
+    '<book-card> has the variant "featured": an empty rule for .card[data-variant="featured"] is at the end of its <style>. Fill that rule with edit_component (find ".card[data-variant="featured"] {" and add the declarations after it), then pick it for one tag with set_variant or data-variant="featured" on that tag.',
+  );
+  expect(JSON.parse(await run("list_components"))).toMatchObject([
+    { name: "book-card", variants: ["featured"], variantProblem: null },
+  ]);
+  // The text the answer says to find is in the file, so an edit can start there.
+  expect(
+    await run("edit_component", {
+      name: "book-card",
+      find: '.card[data-variant="featured"] {',
+      replace:
+        '.card[data-variant="featured"] {\n    color: var(--color-accent);',
+    }),
+  ).toContain("book-card");
+  await expect(
+    run("create_variant", { component: "book-card", name: "featured" }),
+  ).rejects.toThrow(
+    '<book-card> already has the variant "featured". Change its look with edit_component, and pick it for one tag with set_variant or data-variant="featured" on that tag.',
+  );
+
+  await expect(run("set_variant", { name: "featured" })).rejects.toThrow(
+    "No element is selected.",
+  );
+  const html = await readPage(project, "index.html");
+  const second = html.lastIndexOf("<book-card");
+  const at = `src/pages/index.html:${html.slice(0, second).split("\n").length}:3`;
+  const element = await describeElement(project, at);
+  await saveSelection(project, { frame: "f1", at, version: element.version });
+  expect(await run("set_variant", { name: "featured" })).toBe(
+    'The selected tag picks the variant "featured".',
+  );
+  expect(await readPage(project, "index.html")).toBe(
+    html.replace(
+      "  <book-card />\n</main>",
+      '  <book-card data-variant="featured" />\n</main>',
+    ),
+  );
+  // The selection follows the change, so the next call works too.
+  expect(await run("set_variant", { name: "" })).toBe(
+    "The selected tag picks no variant.",
+  );
+  expect(await readPage(project, "index.html")).toBe(html);
+
+  expect(JSON.parse(await run("list_tokens"))).toEqual({
+    tokens: [
+      {
+        name: "--color-accent",
+        value: "#2a6000",
+        file: "src/pages/css/site.css",
+        kind: "color",
+      },
+    ],
+    stylesheets: ["src/pages/css/site.css"],
+    skipped: [],
+  });
+});
+
+/** A review with three screenshots whose small copies are `smallChars` of base64 each. */
+function fakeReview(findings: number, small: (number | null)[]): Review {
+  const finding: ReviewFinding = {
+    rule: "contrast",
+    message: "Text contrast is below WCAG AA.",
+    fact: "<p> is #aaa on #fff: 2.3:1, needs 4.5:1 at 360px",
+    widths: "360–1920",
+    widthList: [360, 1920],
+    at: "src/pages/index.html:9:5",
+    file: "src/pages/index.html",
+    line: 9,
+    own: true,
+    usedAt: null,
+    element: "<p>",
+    descriptor: "<p>",
+    scope: "this page",
+    usedByPages: null,
+    status: null,
+  };
+  return {
+    page: "index.html",
+    url: "http://localhost:4801/",
+    summary: "",
+    findings: Array.from({ length: findings }, () => finding),
+    more: { count: 0, byRule: {} },
+    baseline: null,
+    reviewedAt: "2026-12-11T10:00:00.000Z",
+    widths: [],
+    checked: [],
+    notChecked: [],
+    screenshots: ([390, 768, 1440] as const).map((width, i) => ({
+      label: (["phone", "middle", "desktop"] as const)[i]!,
+      width,
+      path: `.bascik/studio/review/index/${width}.png`,
+      cut: null,
+      small:
+        small[i] === null
+          ? null
+          : {
+              path: `.bascik/studio/review/index/${width}.small.jpg`,
+              width: 400,
+              height: 800,
+              bytes: Math.round((small[i]! * 3) / 4),
+              quality: 60,
+            },
+    })),
+  };
+}
+
+/** Base64 of a given length per file: a PNG is 50,000 characters, a small copy its stated size. */
+const reader = (sizes: Record<string, number>) => async (path: string) =>
+  "A".repeat(sizes[path] ?? 50_000);
+
+const replyLength = (answer: { text: string; images: { data: string }[] }) =>
+  answer.text.length +
+  answer.images.reduce((sum, image) => sum + image.data.length, 0);
+
+test("a review reply with small images stays under the budget, images first to go", async () => {
+  const review = fakeReview(3, [16_000, 16_000, 16_000]);
+  const sizes = Object.fromEntries(
+    review.screenshots.map((shot) => [shot.small!.path, 16_000]),
+  );
+  const answer = await reviewReply(review, "small", reader(sizes));
+  expect(answer.images).toHaveLength(3);
+  expect(answer.images.every((each) => each.mimeType === "image/jpeg")).toBe(
+    true,
+  );
+  expect(replyLength(answer)).toBeLessThanOrEqual(REPLY_BUDGET);
+
+  // Bigger copies: the desktop one would pass the budget and is left out.
+  const big = Object.fromEntries(
+    review.screenshots.map((shot) => [shot.small!.path, 24_000]),
+  );
+  const fewer = await reviewReply(review, "small", reader(big));
+  expect(fewer.images).toHaveLength(2);
+  expect(replyLength(fewer)).toBeLessThanOrEqual(REPLY_BUDGET);
+  expect(JSON.parse(fewer.text).images.leftOut).toEqual([
+    {
+      path: ".bascik/studio/review/index/1440.png",
+      why: `the reply would pass ${REPLY_BUDGET} characters`,
+    },
+  ]);
+});
+
+test("findings are never dropped to make room: a long review sends its text whole and no image", async () => {
+  const review = fakeReview(200, [16_000, 16_000, 16_000]);
+  const answer = await reviewReply(review, "small", reader({}));
+  expect(JSON.parse(answer.text).findings).toHaveLength(200);
+  expect(answer.images).toHaveLength(0);
+  expect(JSON.parse(answer.text).images.leftOut).toHaveLength(3);
+});
+
+test('images "full" sends the PNGs, "none" sends none, and both name every path', async () => {
+  const review = fakeReview(1, [16_000, null, 16_000]);
+  const full = await reviewReply(review, "full", reader({}));
+  expect(full.images.map((each) => each.mimeType)).toEqual([
+    "image/png",
+    "image/png",
+    "image/png",
+  ]);
+  const none = await reviewReply(review, "none", reader({}));
+  expect(none.images).toEqual([]);
+  expect(
+    JSON.parse(none.text).images.leftOut.map(
+      (each: { path: string }) => each.path,
+    ),
+  ).toEqual(review.screenshots.map((shot) => shot.path));
+  // A screenshot with no small copy is said, not silently missing.
+  const small = await reviewReply(
+    review,
+    "small",
+    reader({
+      ".bascik/studio/review/index/390.small.jpg": 16_000,
+      ".bascik/studio/review/index/1440.small.jpg": 16_000,
+    }),
+  );
+  expect(JSON.parse(small.text).images.leftOut).toEqual([
+    {
+      path: ".bascik/studio/review/index/768.png",
+      why: "no small copy fit under its byte cap",
+    },
+  ]);
+});
+
+test("review_page takes only the stated image choices", () => {
+  const { tool } = setup();
+  expect(
+    invalidToolInput(tool("review_page").inputSchema, {
+      page: "index.html",
+      images: "huge",
+    }),
+  ).toBe('"images" must be one of "none", "small", "full"');
+});
+
+test("write_component and edit_component answer with tokens-first warnings, and still write", async () => {
+  // home-section (trials): Copilot wrote 24 to 32 literal colors in one
+  // page-sized component on a site with color tokens.
+  const { run, project } = setup({
+    "src/pages/index.html":
+      '<head><link rel="stylesheet" href="/css/styles.css"></head><h1>Home</h1>',
+    "src/pages/css/styles.css":
+      ":root { --color-accent: #b4512c; --space-3: 1rem; }",
+  });
+  const answer = await run("write_component", {
+    name: "promo-band",
+    html: '<style>.band { color: #b4512c; padding: 1rem; }</style><section class="band">Sale</section>',
+  });
+  expect(answer).toBe(
+    [
+      "Wrote the component <promo-band>.",
+      "Warnings (written anyway; fix these):",
+      "- token-value: line 1: #b4512c is the site's token --color-accent. Write var(--color-accent).",
+      "- token-value: line 1: 1rem is the site's token --space-3. Write var(--space-3).",
+    ].join("\n"),
+  );
+  expect(
+    readFileSync(
+      join(project.root, "src/components/promo-band/promo-band.html"),
+      "utf8",
+    ),
+  ).toContain("#b4512c");
+  expect(
+    await run("edit_component", {
+      name: "promo-band",
+      find: "color: #b4512c; padding: 1rem;",
+      replace: "color: var(--color-accent); padding: var(--space-3);",
+    }),
+  ).toBe("Changed the component <promo-band>.");
+});
+
+test("render_page's reply stays under Copilot CLI's 20 KB tool output, quotes and all", () => {
+  // fix1 trials: a page cut at 20,000 characters made a 20.3 KB reply,
+  // which Copilot CLI saved to a file the agent could not read.
+  const html = '<a href="/x" class="y">"quoted"</a>\n'.repeat(2000);
+  const reply = renderedReply(200, html);
+  expect(reply.length).toBeLessThanOrEqual(MAX_RENDERED_REPLY);
+  expect(Buffer.byteLength(reply)).toBeLessThan(20_000);
+  const parsed = JSON.parse(reply);
+  expect(parsed.status).toBe(200);
+  expect(
+    parsed.html.endsWith(`… (cut: ${html.length} characters in all)`),
+  ).toBe(true);
+  // A short page is whole.
+  expect(JSON.parse(renderedReply(404, "<p>Gone</p>"))).toEqual({
+    status: 404,
+    html: "<p>Gone</p>",
+  });
+});

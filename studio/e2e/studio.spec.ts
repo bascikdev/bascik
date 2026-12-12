@@ -1,0 +1,322 @@
+import { expect, test, type Page } from "@playwright/test";
+import { spawn } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { PORT, PROJECT_PORT } from "../playwright.config.ts";
+
+const PROJECT = process.env.STUDIO_E2E_PROJECT!;
+
+interface Frame {
+  id: string;
+  page: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+const frames = async (page: Page): Promise<Frame[]> =>
+  (await (await page.request.get("/api/canvas")).json()).frames;
+
+const frameOf = (page: Page, name: string) =>
+  page.getByTestId("studio-frame").filter({
+    has: page.getByTestId("studio-frame-title").filter({ hasText: name }),
+  });
+
+/** One tool call from an agent, through the MCP server as an editor runs it. */
+async function mcpCall(name: string, args: object): Promise<string> {
+  const server = spawn(
+    process.execPath,
+    [join(import.meta.dirname, "..", "src", "cli.ts"), "mcp", PROJECT],
+    { stdio: ["pipe", "pipe", "inherit"] },
+  );
+  let written = "";
+  server.stdout.on("data", (chunk: Buffer) => (written += chunk.toString()));
+  server.stdin.end(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }) + "\n",
+  );
+  await new Promise((resolve) => server.once("exit", resolve));
+  const reply = JSON.parse(written);
+  expect(reply.result.isError).toBe(false);
+  return reply.result.content[0].text;
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("studio-frame")).not.toHaveCount(0);
+});
+
+test("every page is a frame that shows the page itself", async ({ page }) => {
+  await expect(page.getByTestId("studio-frame")).toHaveCount(2);
+  await expect(
+    frameOf(page, "index.html").frameLocator("iframe").getByRole("heading", {
+      level: 1,
+    }),
+  ).toHaveText("Corner Bookshop");
+  await expect(
+    frameOf(page, "index.html").frameLocator("iframe").getByTestId("book-card"),
+  ).toHaveCount(2);
+  await expect(page.getByTestId("studio-canvas-status")).toBeEmpty();
+});
+
+test("the real sources stay unmarked and dev output alone loads Studio", async ({
+  page,
+}) => {
+  const response = await page.request.get(`http://localhost:${PROJECT_PORT}/`);
+  expect(response.headers()["x-frame-options"]).toBeUndefined();
+  expect(response.headers()["x-content-type-options"]).toBe("nosniff");
+  const frame = frameOf(page, "index.html").frameLocator("iframe");
+  const script = frame.locator("script[data-bascik-dev-script]");
+  await expect(script).toHaveAttribute(
+    "src",
+    `http://localhost:${PORT}/in-frame.js`,
+  );
+  expect(await script.getAttribute("data-page")).toBeNull();
+  expect(existsSync(join(PROJECT, ".bascik/studio/src"))).toBe(false);
+  expect(existsSync(join(PROJECT, ".bascik/studio.config.mjs"))).toBe(false);
+  // changed.json is there once an agent has changed a page (changes.spec.ts).
+  expect(
+    readdirSync(join(PROJECT, ".bascik/studio"))
+      .filter((name) => name !== "changed.json")
+      .sort(),
+  ).toEqual(["config.mjs", "selection.json", "server.json"]);
+  const authored = readFileSync(join(PROJECT, "src/pages/index.html"), "utf8");
+  expect(authored).not.toMatch(/data-bascik-(?:at|used-at)|in-frame\.js/);
+  expect(
+    readFileSync(join(PROJECT, ".bascik/studio/config.mjs"), "utf8"),
+  ).not.toMatch(/directory:|importRoot:/);
+});
+
+test("dragging a title moves the frame, and the place is kept", async ({
+  page,
+}) => {
+  const before = (await frames(page)).find((f) => f.page === "about.html")!;
+  const title = frameOf(page, "about.html").getByTestId("studio-frame-title");
+  const box = (await title.boundingBox())!;
+  const scale =
+    Number(
+      (await page.getByTestId("studio-canvas-fit").innerText()).replace(
+        "%",
+        "",
+      ),
+    ) / 100;
+  await page.mouse.move(box.x + 10, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 70, box.y + box.height / 2 + 120, { steps: 5 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await frames(page)).find((f) => f.id === before.id))
+    .not.toEqual(before);
+  const after = (await frames(page)).find((f) => f.id === before.id)!;
+  // 60 by 120 pixels on screen is that many divided by the zoom in the world.
+  expect(Math.abs(after.x - before.x - 60 / scale)).toBeLessThan(2 / scale);
+  expect(Math.abs(after.y - before.y - 120 / scale)).toBeLessThan(2 / scale);
+  await page.reload();
+  await expect(frameOf(page, "about.html")).toHaveCSS("left", `${after.x}px`);
+});
+
+test("the arrow keys move the frame that has the keyboard", async ({
+  page,
+}) => {
+  const before = (await frames(page)).find((f) => f.page === "index.html")!;
+  await frameOf(page, "index.html").getByTestId("studio-frame-title").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect
+    .poll(async () => (await frames(page)).find((f) => f.id === before.id)!.y)
+    .toBe(before.y + 10);
+});
+
+test("Duplicate copies the selected page to a draft with its own frame", async ({
+  page,
+}) => {
+  await frameOf(page, "about.html").getByTestId("studio-frame-title").click();
+  await page.getByTestId("studio-canvas-copy").click();
+  const draft = frameOf(page, "drafts/about-1.html");
+  await expect(draft).toHaveCount(1);
+  await expect(
+    draft.frameLocator("iframe").getByRole("heading", { level: 1 }),
+  ).toHaveText(
+    await frameOf(page, "about.html")
+      .first()
+      .frameLocator("iframe")
+      .getByRole("heading", { level: 1 })
+      .innerText(),
+  );
+  await mcpCall("delete_page", { page: "drafts/about-1.html" });
+  await expect(draft).toHaveCount(0);
+});
+
+test("a phone frame is added for the selected page, resized and removed", async ({
+  page,
+}) => {
+  await expect(page.getByTestId("studio-canvas-phone")).toBeDisabled();
+  await frameOf(page, "index.html").getByTestId("studio-frame-title").click();
+  await page.getByTestId("studio-canvas-phone").click();
+  // The full title is the title's accessible name; its text drops the size
+  // when the frame is drawn too narrow for it.
+  const phone = page.getByTestId("studio-frame").filter({
+    has: page.getByRole("button", { name: "index.html · 375 × 812" }),
+  });
+  await expect(phone).toHaveCount(1);
+  await expect(
+    phone.frameLocator("iframe").getByRole("heading", { level: 1 }),
+  ).toHaveText("Corner Bookshop");
+
+  await phone.getByTestId("studio-frame-title").click();
+  const grip = (await phone.getByTestId("studio-frame-grip").boundingBox())!;
+  await page.mouse.move(grip.x + 4, grip.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 44, grip.y + 4, { steps: 4 });
+  await page.mouse.up();
+  await expect
+    .poll(async () =>
+      (await frames(page)).filter((f) => f.width > 375 && f.width < 1280),
+    )
+    .toHaveLength(1);
+
+  await page.getByTestId("studio-canvas-remove").click();
+  await expect(page.getByTestId("studio-frame")).toHaveCount(2);
+});
+
+test("a page's only frame cannot be removed, and the canvas says why", async ({
+  page,
+}) => {
+  await frameOf(page, "about.html").getByTestId("studio-frame-title").click();
+  await page.getByTestId("studio-canvas-remove").click();
+  await expect(page.getByTestId("studio-canvas-status")).toContainText(
+    "only frame of about.html",
+  );
+  await expect(page.getByTestId("studio-frame")).toHaveCount(2);
+});
+
+test("a source edit is saved to the file and the frame shows it", async ({
+  page,
+}) => {
+  await frameOf(page, "about.html").getByTestId("studio-frame-title").click();
+  await page.getByTestId("studio-canvas-edit").click();
+  const code = page.getByTestId("studio-canvas-code");
+  await expect(code).toHaveValue(/<h1>About<\/h1>/);
+  await code.fill(
+    (await code.inputValue()).replace("<h1>About</h1>", "<h1>About us</h1>"),
+  );
+  await page.getByTestId("studio-canvas-save").click();
+  await expect(page.getByTestId("studio-canvas-source")).toBeHidden();
+  await expect(
+    frameOf(page, "about.html").frameLocator("iframe").getByRole("heading", {
+      level: 1,
+    }),
+  ).toHaveText("About us");
+});
+
+test("a page an agent writes over MCP appears as a frame, with no reload", async ({
+  page,
+}) => {
+  expect(
+    await mcpCall("write_page", {
+      page: "events.html",
+      html: '<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>Events</title></head><body><main><h1>Readings this month</h1><book-card data-bascik-prop-title="Shipping Small Changes" data-bascik-prop-author="Sam Rivera" /></main></body></html>',
+    }),
+  ).toMatch(/^Created events\.html, served at \/events, in frame f\d+\./);
+  const frame = frameOf(page, "events.html");
+  await expect(frame).toHaveCount(1);
+  // The agent can ask for the page as built: the component is expanded,
+  // and the studio's own marks are not in it.
+  await expect
+    .poll(async () =>
+      JSON.parse(await mcpCall("render_page", { page: "events.html" })),
+    )
+    .toMatchObject({
+      status: 200,
+      html: expect.stringMatching(
+        /<h1>Readings this month<\/h1>[\s\S]*data-testid="book-card"[\s\S]*Shipping Small Changes/,
+      ),
+    });
+  expect(await mcpCall("render_page", { page: "events.html" })).not.toContain(
+    "data-bascik-at",
+  );
+  expect(await mcpCall("render_page", { page: "events.html" })).not.toContain(
+    "data-bascik-used-at",
+  );
+  await expect(
+    frame.frameLocator("iframe").getByRole("heading", { level: 1 }),
+  ).toHaveText("Readings this month");
+  await expect(
+    frame.frameLocator("iframe").getByTestId("book-card"),
+  ).toHaveCount(1);
+
+  await mcpCall("edit_page", {
+    page: "events.html",
+    find: "Readings this month",
+    replace: "Readings in January",
+  });
+  await expect(
+    frame.frameLocator("iframe").getByRole("heading", { level: 1 }),
+  ).toHaveText("Readings in January");
+
+  await mcpCall("delete_page", { page: "events.html" });
+  await expect(frame).toHaveCount(0);
+});
+
+test("a change sent by another site's page is refused", async ({ page }) => {
+  const before = await frames(page);
+  const response = await page.request.post("/api/frame", {
+    headers: { "sec-fetch-site": "cross-site", origin: "https://example.com" },
+    data: { id: before[0]!.id, x: 9999 },
+  });
+  expect(response.status()).toBe(403);
+  const written = await page.request.post("/api/page", {
+    headers: { origin: `http://localhost:${PROJECT_PORT}` },
+    data: { page: "index.html", html: "gone" },
+  });
+  expect(written.status()).toBe(403);
+  expect(await frames(page)).toEqual(before);
+});
+
+test("the canvas says how to connect an agent, with a command that works, folded to one line once hidden", async ({
+  page,
+}) => {
+  const help = page.getByTestId("studio-connect");
+  await expect(help).toBeVisible();
+  const command = await page.getByTestId("studio-connect-command").innerText();
+  expect(command).toContain(" mcp ");
+  expect(command).toContain(realpathSync(PROJECT));
+  await expect(page.getByTestId("studio-connect-claude")).toHaveText(
+    `claude mcp add bascik-studio -- ${command}`,
+  );
+  // The design guidance hint is the design-intel README's command, verbatim.
+  await expect(page.getByTestId("studio-connect-design")).toHaveText(
+    "npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y",
+  );
+  // The command, run as an agent's client runs it, is the studio's MCP server.
+  const server = spawn("sh", ["-c", command], {
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  let written = "";
+  server.stdout.on("data", (chunk: Buffer) => (written += chunk.toString()));
+  server.stdin.end(
+    JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) + "\n",
+  );
+  await new Promise((resolve) => server.once("exit", resolve));
+  expect(
+    JSON.parse(written).result.tools.map((tool: { name: string }) => tool.name),
+  ).toContain("get_selection");
+
+  // Hide folds it to its one line, "Connect your agent", and it stays folded
+  // after a reload; the line opens it again.
+  await page.getByTestId("studio-connect-dismiss").click();
+  await expect(page.getByTestId("studio-connect-claude")).toBeHidden();
+  await expect(help).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("studio-frame")).not.toHaveCount(0);
+  await expect(page.getByTestId("studio-connect-summary")).toHaveText(
+    "Connect your agent",
+  );
+  await expect(page.getByTestId("studio-connect-claude")).toBeHidden();
+  await page.getByTestId("studio-connect-summary").click();
+  await expect(page.getByTestId("studio-connect-claude")).toBeVisible();
+});
