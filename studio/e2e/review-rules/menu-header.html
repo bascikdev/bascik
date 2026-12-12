@@ -1,7 +1,8 @@
 <!doctype html>
 <!-- A header that collapses on a phone: under 480px its links are behind a
      Menu button (closed here), so nav-no-collapse finds nothing. Its buttons
-     are styled, so default-control finds nothing. -->
+     are styled, so default-control finds nothing. Its theme switch is an icon
+     alone and leaves the bar under 480px, so theme-switch finds nothing. -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -50,7 +51,8 @@
         .menu {
           display: inline-block;
         }
-        .links {
+        .links,
+        .theme {
           display: none;
         }
       }
@@ -79,7 +81,11 @@
             <li><a href="/contact">Contact</a></li>
           </ul>
         </nav>
-        <button class="theme" type="button">Dark theme</button>
+        <button class="theme" type="button" aria-label="Switch to dark theme">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z" />
+          </svg>
+        </button>
       </div>
     </header>
     <main id="main"><h1>Fresh bread</h1></main>

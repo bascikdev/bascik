@@ -1,0 +1,99 @@
+<!doctype html>
+<!-- A header whose theme switch reads "Dark theme" and stays in the bar beside
+     the Menu button on a phone: theme-switch finds it. With the class "icon"
+     on the button its text is visually hidden, leaving the icon. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Theme switch</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+      }
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 1rem;
+        padding: 1rem;
+      }
+      .brand {
+        margin-right: auto;
+        font-weight: 700;
+        color: inherit;
+        text-decoration: none;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1rem;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .menu,
+      .theme {
+        min-height: 44px;
+        padding: 0 1rem;
+        border: 1px solid #5b616e;
+        border-radius: 0.5rem;
+        background: #fff;
+        color: #1b1d21;
+        font: inherit;
+      }
+      .theme.icon span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+      .menu {
+        display: none;
+      }
+      @media (max-width: 479px) {
+        .menu {
+          display: inline-block;
+        }
+        .links {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a class="skip" href="#main" style="position: absolute; top: -10rem"
+        >Skip to content</a
+      >
+      <div class="bar">
+        <a class="brand" href="/">Bakery</a>
+        <button
+          class="menu"
+          type="button"
+          aria-expanded="false"
+          aria-controls="links"
+        >
+          Menu
+        </button>
+        <nav aria-label="Site">
+          <ul class="links" id="links">
+            <li><a href="/">Home</a></li>
+            <li><a href="/about">About</a></li>
+            <li><a href="/blog">Blog</a></li>
+            <li><a href="/contact">Contact</a></li>
+          </ul>
+        </nav>
+        <button class="theme" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z" />
+          </svg>
+          <span>Dark theme</span>
+        </button>
+      </div>
+    </header>
+    <main id="main"><h1>Fresh bread</h1></main>
+  </body>
+</html>

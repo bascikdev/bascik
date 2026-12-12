@@ -32,7 +32,7 @@ const imageAt = (line: number, width = 360): Defect => ({
 
 test("the summary says what was found, at how many widths, and what contrast was not checked", () => {
   expect(summarize(0, 6, 0)).toBe(
-    "No findings at 6 widths for the 13 rules checked.",
+    "No findings at 6 widths for the 14 rules checked.",
   );
   expect(summarize(1, 6, 1)).toBe(
     "1 finding at 6 widths; contrast not checked on 1 element.",
@@ -54,9 +54,9 @@ test("a clean review lists every rule as checked and still says what was not che
   });
   expect(review.findings).toEqual([]);
   expect(review.summary).toBe(
-    "No findings at 3 widths for the 13 rules checked.",
+    "No findings at 3 widths for the 14 rules checked.",
   );
-  expect(review.checked.map((each) => each.rule)).toHaveLength(13);
+  expect(review.checked.map((each) => each.rule)).toHaveLength(14);
   expect(review.checked.every((each) => each.definition.length > 20)).toBe(
     true,
   );
@@ -105,7 +105,7 @@ test("contrast that could not be computed leads the not-checked list, with its r
     screenshots: [],
   });
   expect(review.summary).toBe(
-    "No findings at 3 widths for the 13 rules checked; contrast not checked on 1 element.",
+    "No findings at 3 widths for the 14 rules checked; contrast not checked on 1 element.",
   );
   expect(review.notChecked[0]).toBe(
     "Contrast of 1 element (1: a background image or gradient under it).",

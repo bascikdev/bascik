@@ -694,6 +694,50 @@ export function collect(width: number): Snapshot {
     blank.remove();
   }
 
+  // Theme switches in a header's bar (rules.ts, theme-switch). O(header
+  // controls × their text nodes), both a handful.
+  const THEME_NAME =
+    /\b(dark|light)\s+(theme|mode)\b|\btheme\b|\bcolor scheme\b/i;
+  const MENU = "[popover], dialog, details, [role='menu']";
+  const MENU_CONTROL =
+    "button[popovertarget], button[aria-expanded], button[aria-haspopup], button[aria-controls], summary";
+  const showsOwnText = (control: Element) => {
+    const walker = document.createTreeWalker(control, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent?.trim()) continue;
+      let shownText = true;
+      for (
+        let element = node.parentElement;
+        element && shownText;
+        element = element === control ? null : element.parentElement
+      )
+        shownText = visible(element) && !visuallyHidden(element);
+      if (shownText) return true;
+    }
+    return false;
+  };
+  const themeSwitches: Snapshot["themeSwitches"] = [];
+  for (const control of document.body.querySelectorAll(
+    "header button, header [role='button'], header [role='switch']",
+  )) {
+    if (themeSwitches.length >= 20) break;
+    if (!shown(control) || control.closest(MENU)) continue;
+    const name =
+      control.getAttribute("aria-label") ??
+      control.getAttribute("title") ??
+      control.textContent ??
+      "";
+    if (!THEME_NAME.test(name)) continue;
+    const header = control.closest("header")!;
+    themeSwitches.push({
+      ...spot(control),
+      showsText: showsOwnText(control),
+      besideMenu: [...header.querySelectorAll(MENU_CONTROL)].some(
+        (each) => each !== control && shown(each) && !each.closest(MENU),
+      ),
+    });
+  }
+
   return {
     width,
     clientWidth,
@@ -710,5 +754,6 @@ export function collect(width: number): Snapshot {
     headers,
     plainButtons,
     nativeArrowSelects,
+    themeSwitches,
   };
 }

@@ -6,7 +6,7 @@ import { addReviewPages, removeReviewPages } from "./review-fixture.ts";
 import { collect } from "../src/review/measure.ts";
 import { detect, type Defect } from "../src/review/rules.ts";
 
-// The review's nav-no-collapse, default-control and select-arrow rules,
+// The review's nav-no-collapse, default-control, select-arrow and theme-switch rules,
 // measured in a real browser on pages that have them and pages that must
 // not: the starter's home as it was on 11 Dec 2026, a header that collapses
 // into a menu, a page with a plain button, a page of selects, and the
@@ -21,9 +21,12 @@ async function found(page: Page, width: number): Promise<Defect[]> {
   await page.setViewportSize({ width, height: 812 });
   const snapshot = await page.evaluate(collect, width);
   return detect(snapshot).defects.filter((defect) =>
-    ["nav-no-collapse", "default-control", "select-arrow"].includes(
-      defect.rule,
-    ),
+    [
+      "nav-no-collapse",
+      "default-control",
+      "select-arrow",
+      "theme-switch",
+    ].includes(defect.rule),
   );
 }
 
@@ -34,13 +37,17 @@ test("the starter's old header at 390: every link shown, the theme button on a s
   const phone = await found(page, 390);
   expect(phone.map((each) => [each.rule, each.spot?.tag])).toEqual([
     ["nav-no-collapse", "header"],
+    ["theme-switch", "button"],
   ]);
+  expect(phone[1]!.fact).toBe("it shows text, not an icon alone");
   expect(phone[0]!.fact).toMatch(
     /^5 links all shown; its 6 controls sit on 2 lines/,
   );
-  expect(await found(page, 360)).toHaveLength(1);
-  // From 480 wide a header may show its links.
-  expect(await found(page, 768)).toEqual([]);
+  expect(await found(page, 360)).toHaveLength(2);
+  // From 480 wide a header may show its links; its text theme button is still a finding.
+  expect((await found(page, 768)).map((each) => each.rule)).toEqual([
+    "theme-switch",
+  ]);
 });
 
 test("a header whose links are behind a menu button on a phone: nothing", async ({
@@ -99,6 +106,30 @@ test("a styled select with the browser's arrow is found; one that draws its chev
     .locator('select[name="format"]')
     .evaluate((select) => (select.style.backgroundImage = "none"));
   expect(await names(390)).toEqual([]);
+});
+
+test("a theme switch that reads as text is found at every width; as an icon it is found only beside a menu button on a phone", async ({
+  page,
+}) => {
+  await page.setContent(fixture("theme-switch.html"));
+  const facts = async (width: number) =>
+    (await found(page, width)).map((each) => [each.rule, each.fact]);
+  expect(await facts(390)).toEqual([
+    [
+      "theme-switch",
+      "it shows text, not an icon alone; it sits in the bar beside a menu button",
+    ],
+  ]);
+  expect(await facts(1440)).toEqual([
+    ["theme-switch", "it shows text, not an icon alone"],
+  ]);
+  await page
+    .locator("button.theme")
+    .evaluate((button) => button.classList.add("icon"));
+  expect(await facts(1440)).toEqual([]);
+  expect(await facts(390)).toEqual([
+    ["theme-switch", "it sits in the bar beside a menu button"],
+  ]);
 });
 
 // Added before the tests, so the dev server has built them (and its live

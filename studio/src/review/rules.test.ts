@@ -19,6 +19,7 @@ import {
   wrappedRows,
   defaultControls,
   selectArrows,
+  themeSwitches,
   navNoCollapse,
   type Defect,
   type Rect,
@@ -52,6 +53,7 @@ const snapshot = (overrides: Partial<Snapshot> = {}): Snapshot => ({
   headers: [],
   plainButtons: [],
   nativeArrowSelects: [],
+  themeSwitches: [],
   ...overrides,
 });
 
@@ -407,6 +409,7 @@ test("the rule order is the severity order", () => {
     "nav-no-collapse",
     "default-control",
     "select-arrow",
+    "theme-switch",
     "contrast",
     "input-name",
     "image-alt",
@@ -573,4 +576,39 @@ test("select-arrow sits after default-control: the same select at two widths is 
     ["default-control", "360–768"],
     ["select-arrow", "360–768"],
   ]);
+});
+
+test("theme-switch: text in the bar at any width, and an icon beside a menu button only on a phone", () => {
+  const button = spot({ tag: "button", text: "Dark theme" });
+  const text = { ...button, showsText: true, besideMenu: true };
+  const icon = { ...button, showsText: false, besideMenu: true };
+  const alone = { ...button, showsText: false, besideMenu: false };
+  const at = (width: number, each: typeof text) =>
+    themeSwitches(snapshot({ width, themeSwitches: [each] }));
+  expect(at(390, text)).toEqual([
+    {
+      rule: "theme-switch",
+      width: 390,
+      spot: button,
+      fact: "it shows text, not an icon alone; it sits in the bar beside a menu button",
+      key: expect.any(String),
+    },
+  ]);
+  expect(at(1440, text).map((each) => each.fact)).toEqual([
+    "it shows text, not an icon alone",
+  ]);
+  expect(at(479, icon).map((each) => each.fact)).toEqual([
+    "it sits in the bar beside a menu button",
+  ]);
+  // From 480 an icon in the bar is right; with no menu in the header it is right at any width.
+  expect(at(480, icon)).toEqual([]);
+  expect(at(360, alone)).toEqual([]);
+  expect(themeSwitches(snapshot())).toEqual([]);
+  const [finding] = group(
+    detect(snapshot({ themeSwitches: [text] })).defects,
+    [360],
+  );
+  expect(finding).toMatchObject({ rule: "theme-switch", widths: "360" });
+  for (const part of ["icon button, never text", "a row inside the menu"])
+    expect(finding!.message).toContain(part);
 });

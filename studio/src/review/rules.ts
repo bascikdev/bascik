@@ -24,6 +24,7 @@ export type RuleId =
   | "nav-no-collapse"
   | "default-control"
   | "select-arrow"
+  | "theme-switch"
   | "contrast"
   | "input-name"
   | "image-alt"
@@ -85,6 +86,12 @@ export const RULES: Readonly<Record<RuleId, Rule>> = {
       "A styled select still has the browser's arrow, which ignores padding and sits against the right border: set appearance: none, keep room on the right, and draw a chevron set in by the control's padding (the select-field example; the bascik-components skill's select rule).",
     definition:
       "A visible select that is a dropdown (not multiple, size 1 or less) whose padding, border (width, style and color on each side) or background (color or image) differs from those of an unstyled select in an empty document with the same color scheme, while its computed appearance is neither none nor base-select, so the browser still draws its arrow. Not judged: a select with appearance: none (whether a chevron is drawn in its place is not measured), and a select with only its font, color or size changed.",
+  },
+  "theme-switch": {
+    message:
+      "A header's theme switch is an icon button, never text, and where the header has a menu button at a phone width it is a row inside the menu, not a button in the bar (the site-header and theme-toggle examples).",
+    definition:
+      'A visible button, or element with role button or switch, inside a header element and not inside a menu (an ancestor with the popover attribute, a dialog, a details element or role menu), whose name (aria-label, else title, else its text) contains "dark theme", "light theme", "dark mode", "light mode", "theme" or "color scheme", when either it shows text of its own (a text node that is visible and not visually hidden), at any width; or, at a width under 480px, the same header also shows a menu control (another visible button with popovertarget, aria-expanded, aria-haspopup or aria-controls, or a summary). Not judged: a theme switch outside a header, one named some other way, and whether a menu, once opened, holds a theme row.',
   },
   contrast: {
     message: "Text contrast is below WCAG AA (4.5:1, or 3:1 for large text).",
@@ -207,6 +214,13 @@ export interface Snapshot {
   plainButtons: Spot[];
   /** Visible dropdown selects the page styled that still have the browser's arrow. */
   nativeArrowSelects: Spot[];
+  /** Theme switches shown in a header's bar (not inside a menu). */
+  themeSwitches: (Spot & {
+    /** It shows text of its own. */
+    showsText: boolean;
+    /** The same header shows a menu control. */
+    besideMenu: boolean;
+  })[];
 }
 
 /** One thing wrong at one width. */
@@ -406,6 +420,30 @@ export function selectArrows(snapshot: Snapshot): Defect[] {
   }));
 }
 
+/** Under this width a header that has a menu keeps its theme switch in it. The same line as nav-no-collapse. */
+const THEME_IN_MENU_BELOW = 480;
+
+export function themeSwitches(snapshot: Snapshot): Defect[] {
+  const defects: Defect[] = [];
+  for (const { showsText, besideMenu, ...spot } of snapshot.themeSwitches) {
+    const inBarOnPhone = besideMenu && snapshot.width < THEME_IN_MENU_BELOW;
+    if (!showsText && !inBarOnPhone) continue;
+    defects.push({
+      rule: "theme-switch" as const,
+      width: snapshot.width,
+      spot,
+      fact: [
+        showsText ? "it shows text, not an icon alone" : "",
+        inBarOnPhone ? "it sits in the bar beside a menu button" : "",
+      ]
+        .filter(Boolean)
+        .join("; "),
+      key: keyOf("theme-switch", spot),
+    });
+  }
+  return defects;
+}
+
 export function overlaps(snapshot: Snapshot): Defect[] {
   return snapshot.overlaps
     .filter((pair) => !pair.pulled && pair.width > 1 && pair.height > 1)
@@ -579,6 +617,7 @@ export function detect(snapshot: Snapshot): {
       ...navNoCollapse(snapshot),
       ...defaultControls(snapshot),
       ...selectArrows(snapshot),
+      ...themeSwitches(snapshot),
       ...colors.defects,
       ...fieldsWithoutName(snapshot),
       ...imagesWithoutAlt(snapshot),
