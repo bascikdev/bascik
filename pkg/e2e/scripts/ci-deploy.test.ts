@@ -1118,6 +1118,48 @@ describe("CI stages and the deploy stage", () => {
     });
   });
 
+  it("deploys the newsletter service only from a merged pull request on main, behind its switch", () => {
+    const newsletter = readFileSync(
+      join(repoDir, ".github/workflows/newsletter.yml"),
+      "utf8",
+    );
+    const deploy = newsletter.slice(newsletter.indexOf("\n  deploy:"));
+    expect(deploy).toContain("github.ref == 'refs/heads/main'");
+    expect(deploy).toContain("vars.NEWSLETTER_DEPLOY == 'true'");
+    expect(deploy).toContain("environment: newsletter-production");
+    const check = deploy.indexOf("merged-pull-request.mjs");
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(deploy.indexOf("scripts/deploy.ts"));
+    // The test address is a secret, so it is masked in the public run log; it is never a typed input.
+    const send = readFileSync(
+      join(repoDir, ".github/workflows/newsletter-send.yml"),
+      "utf8",
+    );
+    expect(send).toContain("secrets.NEWSLETTER_TEST_TO");
+    expect(send).not.toContain("inputs.test_to");
+  });
+
+  it("reruns only the docs suites for a newsletter service change, and nothing for its workflows", () => {
+    const changed = changedWorkspaces([
+      "newsletter/src/index.ts",
+      "newsletter/README.md",
+      ".github/workflows/newsletter.yml",
+      ".github/workflows/newsletter-send.yml",
+    ]);
+    expect(changed).toMatchObject({
+      "run-docs": "true",
+      "run-pkg": "false",
+      "run-create": "false",
+      "run-shop-unit": "false",
+    });
+    expect(
+      changedWorkspaces([
+        "newsletter/README.md",
+        ".github/workflows/newsletter.yml",
+      ]),
+    ).toMatchObject({ "run-docs": "false", "run-any": "false" });
+  });
+
   it("runs only shop suites touched by a shop-only PR and leaves root suites to root changes", () => {
     const changed = changedWorkspaces([
       "shop/scripts/check-live-providers.ts",

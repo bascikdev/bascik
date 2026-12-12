@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <docs-head />
+    <script data-bascik-build>
+      import { canonical } from "@/lib/canonical.ts";
+      export default async () => await canonical();
+    </script>
+    <script data-bascik-build>
+      import { openGraph } from "@/lib/open-graph.ts";
+      export default async () => await openGraph();
+    </script>
+    <!-- Reached from a form or an email link, never from search. -->
+    <meta name="robots" content="noindex" />
+    <meta name="bascik-sitemap" content="exclude" />
+    <meta
+      name="description"
+      content="The Bascik newsletter sent a confirmation email. Press the button in it to finish signing up."
+    />
+    <title>Check Your Inbox - Bascik Docs</title>
+  </head>
+
+  <body>
+    <docs-nav />
+
+    <div class="container">
+      <div class="docs-layout">
+        <docs-sidebar />
+
+        <main class="docs-content" id="main-content">
+          <h1>Check your inbox</h1>
+          <p>
+            If that address is not on the list yet, a confirmation email is on
+            its way. Press the button in it to finish signing up. No other email
+            is sent to an address until its owner confirms.
+          </p>
+          <p>
+            No email after a few minutes? Look in the spam folder, then
+            <a href="/newsletter">sign up again</a>.
+          </p>
+        </main>
+      </div>
+    </div>
+
+    <docs-footer />
+  </body>
+</html>

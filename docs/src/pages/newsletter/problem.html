@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <docs-head />
+    <script data-bascik-build>
+      import { canonical } from "@/lib/canonical.ts";
+      export default async () => await canonical();
+    </script>
+    <script data-bascik-build>
+      import { openGraph } from "@/lib/open-graph.ts";
+      export default async () => await openGraph();
+    </script>
+    <!-- Reached from a form or an email link, never from search. -->
+    <meta name="robots" content="noindex" />
+    <meta name="bascik-sitemap" content="exclude" />
+    <meta
+      name="description"
+      content="The Bascik newsletter sign-up could not be completed. Check the address and try again."
+    />
+    <title>Sign-Up Did Not Go Through - Bascik Docs</title>
+  </head>
+
+  <body>
+    <docs-nav />
+
+    <div class="container">
+      <div class="docs-layout">
+        <docs-sidebar />
+
+        <main class="docs-content" id="main-content">
+          <h1>That did not go through</h1>
+          <p>
+            The newsletter could not complete that sign-up, so you are not
+            subscribed.
+          </p>
+          <ul>
+            <li>Check the email address for a typo.</li>
+            <li>
+              After several tries in a row, the form holds back for a minute.
+              Wait, then try once more.
+            </li>
+            <li>
+              If the address is right, sign-ups may be paused for the day or the
+              service may be down for a moment. Try again later.
+            </li>
+          </ul>
+          <p><a href="/newsletter">Back to the sign-up form</a></p>
+        </main>
+      </div>
+    </div>
+
+    <docs-footer />
+  </body>
+</html>

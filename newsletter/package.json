@@ -1,0 +1,25 @@
+{
+  "name": "bascik-newsletter",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "dev": "node scripts/serve-local.ts",
+    "typecheck": "tsc --noEmit",
+    "unit": "vitest run --project unit",
+    "integration": "node scripts/build.ts && vitest run --project integration",
+    "gmail:auth": "node scripts/gmail-auth.ts",
+    "issue": "node scripts/issue.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261125.1",
+    "@types/node": "^24.19.1",
+    "esbuild": "^0.28.2",
+    "marked": "^18.3.0",
+    "miniflare": "4.20260730.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1",
+    "wrangler": "^4.168.0"
+  }
+}

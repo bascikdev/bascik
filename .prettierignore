@@ -41,6 +41,7 @@ skills-tests/tests/fixtures/refactor-parity/text-keys/prod/
 
 # Shop generated artifacts, private provider audits, and the supplied vendor API schema.
 shop/.output/
+newsletter/.output/
 shop/.local/
 shop/catalog/source.json
 shop/printful-openapi.json
