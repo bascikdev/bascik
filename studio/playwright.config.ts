@@ -38,6 +38,8 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${PORT}`,
     viewport: { width: 1440, height: 900 },
+    // In CI a failed test keeps its trace (uploaded with test-results), so a timeout shows the step it stopped at.
+    trace: process.env.CI ? "retain-on-failure" : "off",
     launchOptions: process.env.CHROMIUM_PATH
       ? { executablePath: process.env.CHROMIUM_PATH }
       : {},

@@ -119,7 +119,22 @@ test("a name that is taken is refused with a message, and nothing is written", a
   );
   await expect(home(page).getByTestId("book-card")).toHaveCount(2);
   const card = read(CARD);
-  // The frame has drawn the component as it is now.
+  // The frame has drawn the component as it is now: it holds the new rule. Until then a click selects in a
+  // page that is about to be replaced, and the selection goes with it.
+  await expect
+    .poll(() =>
+      home(page)
+        .locator("html")
+        .evaluate(() =>
+          [...document.styleSheets].some((sheet) =>
+            [...sheet.cssRules].some((rule) =>
+              rule.cssText.includes('data-variant="quiet"'),
+            ),
+          ),
+        )
+        .catch(() => false),
+    )
+    .toBe(true);
   await expect(title(page, "Grace Lin")).toHaveCSS("color", "rgb(0, 0, 0)");
   await home(page).getByText("Ada Okafor").click();
   await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
