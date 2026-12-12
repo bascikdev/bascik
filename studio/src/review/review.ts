@@ -1,6 +1,7 @@
 /**
  * Review a page: load it from the project's running dev server in a
- * headless Chromium, measure it at every width of the matrix (`widths.ts`),
+ * headless Chromium, measure it at every width of the matrix (`widths.ts`:
+ * 360 up to the very wide screens, 5120),
  * apply the rules (`rules.ts`), and save screenshots at a phone, a middle and
  * a desktop width under `.bascik/studio/review/<page>/`.
  *
@@ -28,6 +29,8 @@ import {
 import {
   breakpointsOf,
   heightFor,
+  MAX_WIDTH,
+  MIN_WIDTH,
   SHOT_WIDTHS,
   widthMatrix,
   type MatrixWidth,
@@ -42,12 +45,13 @@ const LOAD_TIMEOUT_MS = 15_000;
 
 /** What is never looked at, whatever the page. */
 const NEVER_CHECKED = [
-  "Heights other than the one paired with each width (812px under 768 wide, 1024px under 1024, 900px from 1024).",
+  "Heights other than the one paired with each width (812px under 768 wide, 1024px under 1024, 900px under 2560, 1440px from 2560).",
   "States after an interaction: open menus and dialogs, hover and focus styles, form errors.",
   "Keyboard order, focus visibility, headings and reading order.",
   "The dark color scheme (pages are loaded with prefers-color-scheme: light).",
   "Wrapping in grid containers, and in rows that hold anything other than controls.",
   "Overlap of inline text, and of elements that are positioned (absolute, fixed, sticky), which overlap by design.",
+  "On very wide screens (2560px and up), beyond long lines and content against the window's edge: whether a picture or drawing grows out of scale with the text, how far apart the columns of a band sit, whether a decoration hangs from the content or from the window's edge, whether a repeating ribbon or pattern reaches the far edge, and anything inside a header, nav, footer or aside. No screenshot is taken there.",
   "Placeholder text contrast, image aspect ratios, motion.",
   "Whether a select with appearance: none draws a chevron of its own (a background image, or an element beside or over it), and where that chevron sits.",
   "Palette coherence: whether the shared header, footer, links and buttons match the page's own colors and mood. No measure of it was found free of false positives; judge it from the screenshots, and set the site's tokens (set_tokens) when they do not match.",
@@ -401,7 +405,7 @@ async function reviewNow(
     }
     for (const each of matrix.outside) {
       notes.push(
-        `The breakpoint ${each.px}px (@media ${each.queries[0]}): outside 360–1920.`,
+        `The breakpoint ${each.px}px (@media ${each.queries[0]}): outside ${MIN_WIDTH}–${MAX_WIDTH}.`,
       );
     }
     if (matrix.dropped.length > 0) {

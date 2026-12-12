@@ -21,6 +21,10 @@ import {
   selectArrows,
   themeSwitches,
   navNoCollapse,
+  longLines,
+  edgeContent,
+  MAX_LINE_CHARACTERS,
+  EDGE_SHARE,
   type Defect,
   type Rect,
   type Snapshot,
@@ -54,6 +58,8 @@ const snapshot = (overrides: Partial<Snapshot> = {}): Snapshot => ({
   plainButtons: [],
   nativeArrowSelects: [],
   themeSwitches: [],
+  longLines: [],
+  edgeContent: [],
   ...overrides,
 });
 
@@ -407,6 +413,8 @@ test("the rule order is the severity order", () => {
     "overlap",
     "wrapped-row",
     "nav-no-collapse",
+    "long-line",
+    "edge-content",
     "default-control",
     "select-arrow",
     "theme-switch",
@@ -611,4 +619,131 @@ test("theme-switch: text in the bar at any width, and an icon beside a menu butt
   expect(finding).toMatchObject({ rule: "theme-switch", widths: "360" });
   for (const part of ["icon button, never text", "a row inside the menu"])
     expect(finding!.message).toContain(part);
+});
+
+test("long-line: a line of more than 150 characters, at 2560 wide or more only", () => {
+  expect(MAX_LINE_CHARACTERS).toBe(150);
+  const paragraph = spot({ tag: "p", text: "Grace Lin spent two years" });
+  const line = (characters: number, lineWidth: number) => ({
+    ...paragraph,
+    characters,
+    lineWidth,
+  });
+  const at = (width: number, each: ReturnType<typeof line>) =>
+    longLines(snapshot({ width, clientWidth: width, longLines: [each] }));
+  expect(at(2560, line(312, 2528.4))).toEqual([
+    {
+      rule: "long-line",
+      width: 2560,
+      spot: paragraph,
+      fact: "<p> “Grace Lin spent two years” has a line of about 312 characters (2528px of text)",
+      key: expect.any(String),
+    },
+  ]);
+  // 150 characters is the bound itself: a finding starts past it. A column
+  // capped for reading (the starter's holds 103) is under it.
+  expect(at(2560, line(103, 702))).toEqual([]);
+  expect(at(2560, line(150, 1100))).toEqual([]);
+  expect(at(5120, line(151, 1108))).toHaveLength(1);
+  // Under 2560 the rule does not judge, whatever was measured.
+  expect(at(2559, line(312, 2528))).toEqual([]);
+  expect(at(1440, line(190, 1408))).toEqual([]);
+  // One finding per element across the wide widths, with what to do.
+  const defects = [2560, 3840, 5120].flatMap(
+    (width) =>
+      detect(
+        snapshot({
+          width,
+          clientWidth: width,
+          longLines: [line(width / 8, width - 32)],
+        }),
+      ).defects,
+  );
+  const [finding, ...rest] = group(defects, [1920, 2560, 3840, 5120]);
+  expect(rest).toEqual([]);
+  expect(finding).toMatchObject({
+    rule: "long-line",
+    widths: "2560–5120",
+    file: "src/pages/index.html",
+    line: 10,
+  });
+  for (const part of ["cap the width", "backgrounds run the full width"])
+    expect(finding!.message).toContain(part);
+});
+
+test("edge-content: text or a control within 5% of the window's edge at 2560 or more, one finding for the page", () => {
+  expect(EDGE_SHARE).toBe(0.05);
+  const heading = spot({ tag: "h1", text: "Books this month", path: "1.0.0" });
+  const button = spot({ tag: "button", text: "Order", path: "1.0.3" });
+  const near = (each: Spot, left: number, right: number) => ({
+    ...each,
+    left,
+    right,
+  });
+  const at = (width: number, list: ReturnType<typeof near>[]): Defect[] =>
+    edgeContent(snapshot({ width, clientWidth: width, edgeContent: list }));
+  // An uncapped page: the heading 16px from the left, the button 24px from the right.
+  expect(at(2560, [near(heading, 16, 2200), near(button, 2400, 24)])).toEqual([
+    {
+      rule: "edge-content",
+      width: 2560,
+      spot: heading,
+      fact: "<h1> “Books this month” starts 16px from the left edge of a 2560px window; 1 more text element or control sits within 128px of an edge",
+      key: "edge-content",
+    },
+  ]);
+  expect(at(2560, [near(button, 2400, 24)]).map((each) => each.fact)).toEqual([
+    "<button> “Order” ends 24px from the right edge of a 2560px window",
+  ]);
+  expect(
+    at(3840, [
+      near(heading, 16, 3000),
+      near(button, 100, 3600),
+      near(button, 191, 3500),
+    ])[0]!.fact,
+  ).toBe(
+    "<h1> “Books this month” starts 16px from the left edge of a 3840px window; 2 more text elements and controls sit within 192px of an edge",
+  );
+  // A centered column: 680px each side of 1200px is 27% of the window.
+  expect(at(2560, [])).toEqual([]);
+  // The bound is 5% of the window: 128px of 2560 is not within it, 127 is.
+  expect(at(2560, [near(heading, 128, 128)])).toEqual([]);
+  expect(at(2560, [near(heading, 127.5, 2000)])).toHaveLength(1);
+  // The window without its scrollbar is what is measured.
+  expect(
+    edgeContent(
+      snapshot({
+        width: 2560,
+        clientWidth: 2545,
+        edgeContent: [near(heading, 127.5, 2000)],
+      }),
+    ),
+  ).toEqual([]);
+  // Under 2560 the rule does not judge.
+  expect(at(2559, [near(heading, 16, 2200)])).toEqual([]);
+  expect(at(1440, [near(heading, 16, 1000)])).toEqual([]);
+  // Across the wide widths it is one finding, whichever element comes first at each.
+  const defects = [
+    ...at(2560, [near(heading, 16, 2200)]),
+    ...at(3840, [near(button, 16, 3700)]),
+  ];
+  const [finding, ...rest] = group(defects, [1920, 2560, 3840, 5120]);
+  expect(rest).toEqual([]);
+  expect(finding).toMatchObject({
+    rule: "edge-content",
+    widths: "2560–3840",
+    element: "<h1> “Books this month”",
+    line: 10,
+  });
+  for (const part of ["centered column", "max-width", "backgrounds"])
+    expect(finding!.message).toContain(part);
+});
+
+test("the wide-screen rules come after the phone header's and before the controls' looks", () => {
+  expect(RULE_ORDER.slice(6, 10)).toEqual([
+    "nav-no-collapse",
+    "long-line",
+    "edge-content",
+    "default-control",
+  ]);
 });

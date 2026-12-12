@@ -12,3 +12,9 @@
 body {
   font-family: system-ui, sans-serif;
 }
+
+/* One centered column, so the page holds on a very wide screen. */
+main {
+  max-width: 60rem;
+  margin-inline: auto;
+}

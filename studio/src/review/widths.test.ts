@@ -2,8 +2,11 @@ import { expect, test } from "vitest";
 import {
   breakpointsOf,
   heightFor,
+  MAX_WIDTH,
   mediaQueries,
   mediaWidths,
+  WIDE_FROM,
+  WIDE_WIDTHS,
   widthMatrix,
   widthRanges,
 } from "./widths.ts";
@@ -70,10 +73,10 @@ test("one breakpoint declared by several queries is one breakpoint, with each qu
   ]);
 });
 
-test("the matrix: 360, the screenshots, B - 1, B, B + 1, the midpoints and 1920, each with why", () => {
+test("the matrix: 360, the screenshots, B - 1, B, B + 1, the midpoints, 1920 and the very wide screens, each with why", () => {
   const matrix = widthMatrix(breakpointsOf(["(min-width: 600px)"]));
   expect(matrix.widths.map((each) => each.width)).toEqual([
-    360, 390, 480, 599, 600, 601, 768, 1260, 1440, 1920,
+    360, 390, 480, 599, 600, 601, 768, 1260, 1440, 1920, 2560, 3840, 5120,
   ]);
   const why = Object.fromEntries(
     matrix.widths.map((each) => [each.width, each.why]),
@@ -85,14 +88,45 @@ test("the matrix: 360, the screenshots, B - 1, B, B + 1, the midpoints and 1920,
   expect(why[480]).toEqual(["the midpoint between 360 and 600"]);
   expect(why[1260]).toEqual(["the midpoint between 600 and 1920"]);
   expect(why[768]).toEqual(["the middle screenshot"]);
-  expect(why[1920]).toEqual(["the widest width checked"]);
+  expect(why[1920]).toEqual(["a full HD screen"]);
+  expect(why[2560]).toEqual(["a very wide screen (1440p)"]);
+  expect(why[3840]).toEqual(["a very wide screen (4K)"]);
+  expect(why[5120]).toEqual([
+    "the widest width checked (5K, an ultrawide, or a page zoomed far out)",
+  ]);
   expect(matrix.dropped).toEqual([]);
   expect(matrix.outside).toEqual([]);
 });
 
-test("a page with no breakpoints is checked at the bounds, the screenshots and the middle", () => {
+test("a page with no breakpoints is checked at the bounds, the screenshots, the middle and the very wide screens", () => {
   expect(widthMatrix([]).widths.map((each) => each.width)).toEqual([
-    360, 390, 768, 1140, 1440, 1920,
+    360, 390, 768, 1140, 1440, 1920, 2560, 3840, 5120,
+  ]);
+});
+
+test("the very wide widths start where the wide-screen rules do, and end the matrix", () => {
+  expect(WIDE_WIDTHS).toEqual([2560, 3840, 5120]);
+  expect(WIDE_FROM).toBe(WIDE_WIDTHS[0]);
+  expect(MAX_WIDTH).toBe(WIDE_WIDTHS.at(-1));
+});
+
+test("a breakpoint past 1920 is checked at B - 1, B and B + 1; midpoints stop at 1920, where the fixed wide widths take over", () => {
+  const matrix = widthMatrix(
+    breakpointsOf(["(min-width: 600px)", "(min-width: 3000px)"]),
+  );
+  expect(matrix.widths.map((each) => each.width)).toEqual([
+    360, 390, 480, 599, 600, 601, 768, 1260, 1440, 1920, 2560, 2999, 3000, 3001,
+    3840, 5120,
+  ]);
+  expect(matrix.outside).toEqual([]);
+  // A breakpoint on a fixed wide width says both.
+  const on = widthMatrix(breakpointsOf(["(min-width: 2560px)"]));
+  expect(on.widths.find((each) => each.width === 2560)?.why).toEqual([
+    "a very wide screen (1440p)",
+    "B of @media (min-width: 2560px)",
+  ]);
+  expect(on.widths.map((each) => each.width)).toEqual([
+    360, 390, 768, 1140, 1440, 1920, 2559, 2560, 2561, 3840, 5120,
   ]);
 });
 
@@ -104,21 +138,25 @@ test("a width that is two things says both", () => {
   ]);
 });
 
-test("breakpoints outside 360 to 1920 are listed as not checked; their neighbors inside still count", () => {
+test("breakpoints outside 360 to 5120 are listed as not checked; their neighbors inside still count", () => {
   const matrix = widthMatrix(
     breakpointsOf([
       "(min-width: 320px)",
-      "(min-width: 2560px)",
+      "(min-width: 7680px)",
       "(max-width: 360px)",
+      "(max-width: 5120px)",
     ]),
   );
-  expect(matrix.outside.map((each) => each.px)).toEqual([320, 2560]);
+  expect(matrix.outside.map((each) => each.px)).toEqual([320, 7680]);
+  // 5120 is B; 5119 is B - 1; 5121 is outside.
+  expect(matrix.widths.map((each) => each.width)).toContain(5119);
+  expect(matrix.widths.map((each) => each.width)).not.toContain(5121);
   // 360 is B; 359 is outside; 361 is B + 1.
   expect(matrix.widths.map((each) => each.width)).toContain(361);
   expect(matrix.widths.map((each) => each.width)).not.toContain(359);
 });
 
-test("the cap keeps the bounds and screenshots, then every B, then B - 1 and B + 1, then midpoints, and names what it left out", () => {
+test("the cap keeps the bounds, the screenshots and the very wide widths, then every B, then B - 1 and B + 1, then midpoints, and names what it left out", () => {
   const queries = Array.from(
     { length: 20 },
     (_, index) => `(min-width: ${400 + index * 70}px)`,
@@ -128,7 +166,7 @@ test("the cap keeps the bounds and screenshots, then every B, then B - 1 and B +
   expect(first).toEqual(again);
   expect(first.widths).toHaveLength(40);
   const widths = first.widths.map((each) => each.width);
-  for (const kept of [360, 390, 768, 1440, 1920]) {
+  for (const kept of [360, 390, 768, 1440, 1920, 2560, 3840, 5120]) {
     expect(widths).toContain(kept);
   }
   for (let index = 0; index < 20; index++) {
@@ -142,10 +180,10 @@ test("the cap keeps the bounds and screenshots, then every B, then B - 1 and B +
   expect(widths).toEqual([...widths].sort((a, b) => a - b));
 });
 
-test("each width has a height: a phone, a portrait tablet, a laptop", () => {
-  expect([360, 767, 768, 1023, 1024, 1920].map(heightFor)).toEqual([
-    812, 812, 1024, 1024, 900, 900,
-  ]);
+test("each width has a height: a phone, a portrait tablet, a laptop, a very wide screen", () => {
+  expect(
+    [360, 767, 768, 1023, 1024, 1920, 2559, 2560, 3840, 5120].map(heightFor),
+  ).toEqual([812, 812, 1024, 1024, 900, 900, 900, 1440, 1440, 1440]);
 });
 
 test("widths as ranges over the matrix", () => {

@@ -1,0 +1,160 @@
+<!doctype html>
+<!-- A page that holds on a very wide screen: every band's background runs
+     the full width, and its words and controls sit in one centered column
+     with a readable line. The review finds nothing at any width. Its header,
+     footer and ticker run edge to edge on purpose, a heading is centered in
+     a full-width block, and a button is pinned to the window's corner. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Capped and centered</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        color: #1b1d21;
+        background: #ffffff;
+      }
+      a {
+        color: #1d4f00;
+      }
+      .bar {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 1rem;
+        background: #f4f1ea;
+      }
+      .bar a {
+        display: inline-block;
+        min-height: 1.5rem;
+      }
+      .band {
+        padding: 2rem 1rem;
+      }
+      .band.tinted {
+        background: #f4f1ea;
+      }
+      .band.dark {
+        background: #1d4f00;
+        color: #ffffff;
+      }
+      .column {
+        max-width: 70rem;
+        margin-inline: auto;
+      }
+      .column p {
+        max-width: 65ch;
+      }
+      .centered {
+        margin: 0;
+        text-align: center;
+      }
+      .pair {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+        gap: 2rem;
+      }
+      .ticker {
+        padding: 0.5rem 0;
+        overflow: hidden;
+        background: #e6efe0;
+      }
+      .ticker p {
+        width: max-content;
+        margin: 0;
+        white-space: nowrap;
+      }
+      form {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        max-width: 24rem;
+      }
+      input,
+      .top {
+        min-height: 2.75rem;
+        padding: 0 0.75rem;
+        border: 1px solid #5b616e;
+        border-radius: 0.5rem;
+        background: #ffffff;
+        color: #1b1d21;
+        font: inherit;
+      }
+      .top {
+        position: fixed;
+        right: 1rem;
+        bottom: 1rem;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="bar" data-testid="site-header">
+      <a href="/" data-testid="site-header-brand">Corner Bookshop</a>
+      <a href="/about" data-testid="site-header-about">About</a>
+    </header>
+    <main data-testid="capped-main">
+      <section class="band tinted">
+        <div class="column">
+          <h1>Books this month</h1>
+          <p>
+            Grace Lin spent two years taking one large program apart, and
+            Refactoring the Monolith is her account of it: which seams she cut
+            first, which she left alone, what she measured before and after each
+            cut, and the three times she put a piece back. Ada Okafor's
+            Practical Type Systems is the other book on the front table this
+            month, a short and patient walk from the types every programmer
+            already uses to the ones that catch a whole class of mistakes before
+            the program runs.
+          </p>
+        </div>
+      </section>
+      <section class="band dark">
+        <h2 class="centered">Open every day from nine</h2>
+      </section>
+      <div class="ticker">
+        <p>
+          New this week: Refactoring the Monolith. New this week: Practical Type
+          Systems. New this week: Refactoring the Monolith. New this week:
+          Practical Type Systems. New this week: Refactoring the Monolith. New
+          this week: Practical Type Systems. New this week: Refactoring the
+          Monolith. New this week: Practical Type Systems. New this week:
+          Refactoring the Monolith. New this week: Practical Type Systems. New
+          this week: Refactoring the Monolith. New this week: Practical Type
+          Systems. New this week: Refactoring the Monolith. New this week:
+          Practical Type Systems. New this week: Refactoring the Monolith. New
+          this week: Practical Type Systems. New this week: Refactoring the
+          Monolith. New this week: Practical Type Systems. New this week:
+          Refactoring the Monolith. New this week: Practical Type Systems. New
+          this week: Refactoring the Monolith. New this week: Practical Type
+          Systems. New this week: Refactoring the Monolith. New this week:
+          Practical Type Systems.
+        </p>
+      </div>
+      <section class="band">
+        <div class="column pair">
+          <p>Open every day from nine.</p>
+          <p>Twelve Mill Lane.</p>
+        </div>
+        <div class="column">
+          <form data-testid="capped-search">
+            <label for="search">Search the shelf</label>
+            <input
+              id="search"
+              type="search"
+              data-testid="capped-search-field"
+            />
+          </form>
+        </div>
+      </section>
+    </main>
+    <footer class="bar" data-testid="site-footer">
+      <span>Corner Bookshop, Twelve Mill Lane</span>
+      <a href="/contact" data-testid="site-footer-contact">Contact</a>
+    </footer>
+    <button class="top" type="button" data-testid="back-to-top">
+      Back to top
+    </button>
+  </body>
+</html>

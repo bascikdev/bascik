@@ -56,6 +56,13 @@ test("the rules a Copilot user's agent needs are in the tool descriptions, which
   expect(tool("review_page").description).toContain(
     "Fix every finding at its source, new or already there",
   );
+  // Owner, Dec 12: very wide screens are checked like small ones.
+  for (const part of [
+    "the very wide screens 2560, 3840 and 5120",
+    "lines of text over 150 characters",
+    "cap the content in a centered column; backgrounds stay full width",
+  ])
+    expect(tool("review_page").description).toContain(part);
   expect(tool("review_page").description).toContain(
     '"shared": fix the component properly, which improves every page using it, and tell the person what you fixed and which pages change',
   );

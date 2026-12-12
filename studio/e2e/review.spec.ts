@@ -11,6 +11,7 @@ import { addReviewPages, lineOf, removeReviewPages } from "./review-fixture.ts";
 const PROJECT = process.env.STUDIO_E2E_PROJECT!;
 const BROKEN = "src/pages/review-broken.html";
 const ACTIONS = "src/components/review-actions/review-actions.html";
+const WIDE = "src/pages/review-wide.html";
 
 test.beforeAll(() => addReviewPages(PROJECT));
 test.afterAll(() => removeReviewPages(PROJECT));
@@ -52,7 +53,7 @@ test("Review finds exactly what is broken, at the widths it is broken, at its fi
   const result = await review(page, "review-broken.html");
   // The one breakpoint is the component's @media (min-width: 600px).
   expect(result.widths.map((each: { width: number }) => each.width)).toEqual([
-    360, 390, 480, 599, 600, 601, 768, 1260, 1440, 1920,
+    360, 390, 480, 599, 600, 601, 768, 1260, 1440, 1920, 2560, 3840, 5120,
   ]);
   expect(
     result.widths.find((each: { width: number }) => each.width === 599).why,
@@ -89,13 +90,13 @@ test("Review finds exactly what is broken, at the widths it is broken, at its fi
     },
     {
       rule: "contrast",
-      widths: "360–1920",
+      widths: "360–5120",
       at: at(BROKEN, 'class="faint"'),
       usedAt: null,
     },
     {
       rule: "image-alt",
-      widths: "360–1920",
+      widths: "360–5120",
       at: at(BROKEN, "<img"),
       usedAt: null,
     },
@@ -108,7 +109,7 @@ test("Review finds exactly what is broken, at the widths it is broken, at its fi
     "<img> has no alt attribute at 360px",
   ]);
   expect(result.summary).toBe(
-    "5 findings at 10 widths. 5 on this page; no earlier review of this page to compare with.",
+    "5 findings at 13 widths. 5 on this page; no earlier review of this page to compare with.",
   );
   // Every element is in the page or in a component only it uses; the first
   // review of a page has nothing to compare with.
@@ -125,7 +126,7 @@ test("Review finds exactly what is broken, at the widths it is broken, at its fi
     "Review of review-broken.html",
   );
   await expect(page.getByTestId("studio-review-summary")).toHaveText(
-    "5 findings at 10 widths. 5 on this page; no earlier review of this page to compare with.",
+    "5 findings at 13 widths. 5 on this page; no earlier review of this page to compare with.",
   );
   const findings = page.getByTestId("studio-review-finding");
   await expect(findings).toHaveCount(5);
@@ -197,7 +198,7 @@ test("a clean page has no findings, and says what was checked and what was not",
   const result = await review(page, "review-clean.html");
   expect(result.findings).toEqual([]);
   expect(result.summary).toBe(
-    "No findings at 6 widths for the 14 rules checked. No earlier review of this page to compare with.",
+    "No findings at 9 widths for the 16 rules checked. No earlier review of this page to compare with.",
   );
   expect(result.checked.map((each: { rule: string }) => each.rule)).toEqual([
     "page-overflow",
@@ -207,6 +208,8 @@ test("a clean page has no findings, and says what was checked and what was not",
     "overlap",
     "wrapped-row",
     "nav-no-collapse",
+    "long-line",
+    "edge-content",
     "default-control",
     "select-arrow",
     "theme-switch",
@@ -217,16 +220,70 @@ test("a clean page has no findings, and says what was checked and what was not",
   ]);
   expect(result.notChecked.length).toBeGreaterThan(0);
   await expect(page.getByTestId("studio-review-summary")).toHaveText(
-    "No findings at 6 widths for the 14 rules checked. No earlier review of this page to compare with.",
+    "No findings at 9 widths for the 16 rules checked. No earlier review of this page to compare with.",
   );
   await expect(page.getByTestId("studio-review-finding")).toHaveCount(0);
   await page.getByTestId("studio-review-lists").locator("summary").click();
   await expect(
     page.getByTestId("studio-review-checked").locator("li"),
-  ).toHaveCount(14);
+  ).toHaveCount(16);
   await expect(page.getByTestId("studio-review-hide")).toBeVisible();
   await page.getByTestId("studio-review-hide").click();
   await expect(page.getByTestId("studio-review")).toBeHidden();
+});
+
+test("a page with no content cap: found on the very wide screens only, at its file and line", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const result = await review(page, "review-wide.html");
+  expect(result.widths.map((each: { width: number }) => each.width)).toEqual([
+    360, 390, 768, 1140, 1440, 1920, 2560, 3840, 5120,
+  ]);
+  const at = (text: string) =>
+    expect.stringMatching(new RegExp(`^${WIDE}:${lineOf(WIDE, text)}:\\d+$`));
+  expect(
+    result.findings.map(
+      (each: {
+        rule: string;
+        widths: string;
+        at: string | null;
+        scope: string;
+      }) => ({
+        rule: each.rule,
+        widths: each.widths,
+        at: each.at,
+        scope: each.scope,
+      }),
+    ),
+  ).toEqual([
+    {
+      rule: "long-line",
+      widths: "2560–5120",
+      at: at('class="long"'),
+      scope: "this page",
+    },
+    {
+      rule: "edge-content",
+      widths: "2560–5120",
+      at: at("<h1>"),
+      scope: "this page",
+    },
+  ]);
+  expect(result.findings[0].fact).toMatch(
+    /^<p> “Grace Lin spent two years taking one la…” has a line of about \d{3} characters \(25\d\dpx of text\) at 2560px$/,
+  );
+  expect(result.findings[1].fact).toBe(
+    "<h1> “Books this month” starts 16px from the left edge of a 2560px window; 1 more text element or control sits within 128px of an edge at 2560px",
+  );
+  expect(result.findings[1].message).toContain("centered column");
+  expect(result.summary).toBe(
+    "2 findings at 9 widths. 2 on this page; no earlier review of this page to compare with.",
+  );
+  // The screenshots stay the three: none is taken on the very wide screens.
+  expect(
+    result.screenshots.map((each: { width: number }) => each.width),
+  ).toEqual([390, 768, 1440]);
 });
 
 test("review_page over MCP answers with the findings, compared with the last review, and three small screenshots under the budget", async () => {
@@ -256,7 +313,7 @@ test("review_page over MCP answers with the findings, compared with the last rev
   const result = JSON.parse(text.text);
   // The second review of the page: every finding was there at the first.
   expect(result.summary).toMatch(
-    /^5 findings at 10 widths\. 5 on this page; against the review of \S+: 0 new, 5 already there, 0 gone\.$/,
+    /^5 findings at 13 widths\. 5 on this page; against the review of \S+: 0 new, 5 already there, 0 gone\.$/,
   );
   expect(
     result.findings.map((each: { status: string }) => each.status),

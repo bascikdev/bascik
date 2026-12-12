@@ -12,7 +12,7 @@
  * clamp, visually hidden text, horizontal scroll; overlap-diff.mjs: the 1px
  * overlap floor). The studio does not import from skills/.
  */
-import { widthRanges } from "./widths.ts";
+import { WIDE_FROM, widthRanges } from "./widths.ts";
 
 export type RuleId =
   | "page-overflow"
@@ -22,6 +22,8 @@ export type RuleId =
   | "overlap"
   | "wrapped-row"
   | "nav-no-collapse"
+  | "long-line"
+  | "edge-content"
   | "default-control"
   | "select-arrow"
   | "theme-switch"
@@ -75,6 +77,18 @@ export const RULES: Readonly<Record<RuleId, Rule>> = {
       "On a phone, the header shows every link at once and takes more than one row: put the links behind a menu button.",
     definition:
       "At a width under 480px, a header element, or a nav element not inside one, holding more than 3 links (a[href]; not counted: one visually hidden, or positioned entirely above or beside the page, as a skip link is until it has focus) that are all shown (none hidden behind a menu: every one visible, with a box), while its shown controls (those links, buttons and summary elements) sit on more than one line (a control starts a line when it does not overlap the line's height).",
+  },
+  "long-line": {
+    message:
+      "On a very wide screen a line of text is far longer than a readable line: cap the width of the content (a centered column with a max-width, or a max-width in ch on the text), and let only backgrounds run the full width.",
+    definition:
+      "At a width of 2560px or more, a block of text (the text nodes whose nearest ancestor that is not display: inline is the same element; visible, not visually hidden, not inside an svg) whose widest line holds more than 150 characters. A line's characters are its width over the block's average character width (the summed width of the block's text boxes over its characters, white space collapsed), so letter spacing, capitals and mixed fonts are counted as drawn; a line is the text boxes that share a row. 150 is twice the 75 characters of a book's longest line: a cap chosen for reading (65ch to 80ch draws 85 to 115 characters) stays under it, and text with no cap in a 2560px window is past 300 at 16px. Not judged: text that does not wrap (white-space nowrap or pre, as code is: its length is its own, not its container's), three or more uncapped columns side by side (each can stay under 150), whether a capped line is short enough to read well (WCAG 2.2, 1.4.8, asks for 80 characters), and any width under 2560px.",
+  },
+  "edge-content": {
+    message:
+      "On a very wide screen, text or controls sit against the window's edge: put the page's content in a centered column with a max-width, and let only band backgrounds run edge to edge.",
+    definition:
+      "At a width of 2560px or more, a visible control (link, button, input, select, textarea, summary, or an element with a control's role) or an element's own text (the boxes of its words, not its block's box, so a full-width band with centered or capped words passes) that starts or ends within 5% of the window's width from the window's left or right edge (128px at 2560): a column capped for reading and centered leaves far more. One finding for the page: it names the first such element in the document and counts the others (of the first 200 within 10% of an edge). Not judged, as they may run along the window on purpose: anything inside a header, nav, footer or aside element (or role banner, navigation, contentinfo or complementary), inside an element positioned fixed or sticky, or inside a box other than html and body that clips or scrolls sideways and holds more than fits (a carousel, a ticker; the element's own box too, unless it is a control); text inside a control (the control's box is judged); anything reaching past the window (past-viewport reports it); images and decorations; and any width under 2560px.",
   },
   "default-control": {
     message: "A button has the browser's default look.",
@@ -220,6 +234,28 @@ export interface Snapshot {
     showsText: boolean;
     /** The same header shows a menu control. */
     besideMenu: boolean;
+  })[];
+  /**
+   * At a width of 2560px or more (empty under it): blocks of wrapping text
+   * whose widest line holds more than 100 characters, the first 50.
+   */
+  longLines: (Spot & {
+    /** The widest line's characters: its width over the block's average character width. */
+    characters: number;
+    /** The summed width of that line's text boxes, in px. */
+    lineWidth: number;
+  })[];
+  /**
+   * At a width of 2560px or more (empty under it): controls, and elements
+   * with text of their own, outside bars and sideways scrollers, that come
+   * within a tenth of the window's width of its left or right edge; the
+   * first 200, in document order.
+   */
+  edgeContent: (Spot & {
+    /** From the window's left edge to where it starts, in px. */
+    left: number;
+    /** From where it ends to the window's right edge, in px. */
+    right: number;
   })[];
 }
 
@@ -444,6 +480,73 @@ export function themeSwitches(snapshot: Snapshot): Defect[] {
   return defects;
 }
 
+/**
+ * The most characters a line of text may hold on a very wide screen before
+ * it is a finding. The rule finds a line that the window sized, not one a
+ * designer chose: WCAG 2.2 (1.4.8) asks for 80 characters at most and books
+ * are set at 45 to 75, but a cap written for reading, such as max-width:
+ * 65ch to 80ch, draws 85 to 115 characters (a ch is the width of "0": 1.3
+ * average characters of Arial, 1.44 of system-ui and Georgia, measured in
+ * Chromium on macOS; the starter site's column holds 103). 150 is twice the
+ * 75 of a book's longest line: no measure chosen for reading reaches it, and
+ * text with no cap in a 2560px window is past 300 at 16px, or about 170 in
+ * each of two columns.
+ */
+export const MAX_LINE_CHARACTERS = 150;
+
+export function longLines(snapshot: Snapshot): Defect[] {
+  if (snapshot.width < WIDE_FROM) return [];
+  return snapshot.longLines
+    .filter((each) => each.characters > MAX_LINE_CHARACTERS)
+    .map(({ characters, lineWidth, ...spot }) => ({
+      rule: "long-line" as const,
+      width: snapshot.width,
+      spot,
+      fact: `${nameOf(spot)} has a line of about ${round(characters)} characters (${round(lineWidth)}px of text)`,
+      key: keyOf("long-line", spot),
+    }));
+}
+
+/**
+ * How close to the window's edge, as a share of its width, text or a
+ * control is against it. A column capped for reading (1600px at the very
+ * most) and centered in a 2560px window leaves 480px, 19%, on each side, and
+ * more in a wider one; within 5% (128px at 2560) the window placed the
+ * content, not a column.
+ */
+export const EDGE_SHARE = 0.05;
+
+export function edgeContent(snapshot: Snapshot): Defect[] {
+  if (snapshot.width < WIDE_FROM) return [];
+  const within = snapshot.clientWidth * EDGE_SHARE;
+  // In document order: the page sends at most 200.
+  const near = snapshot.edgeContent.filter(
+    (each) => Math.min(each.left, each.right) < within,
+  );
+  const first = near[0];
+  if (!first) return [];
+  const { left, right, ...spot } = first;
+  const where =
+    left <= right
+      ? `starts ${round(left)}px from the left edge`
+      : `ends ${round(right)}px from the right edge`;
+  const more = near.length - 1;
+  const others =
+    more === 0
+      ? ""
+      : `; ${more} more text ${more === 1 ? "element or control sits" : "elements and controls sit"} within ${round(within)}px of an edge`;
+  return [
+    {
+      rule: "edge-content",
+      width: snapshot.width,
+      spot,
+      fact: `${nameOf(spot)} ${where} of a ${snapshot.clientWidth}px window${others}`,
+      // One finding for the page, whichever element is first at each width.
+      key: "edge-content",
+    },
+  ];
+}
+
 export function overlaps(snapshot: Snapshot): Defect[] {
   return snapshot.overlaps
     .filter((pair) => !pair.pulled && pair.width > 1 && pair.height > 1)
@@ -615,6 +718,8 @@ export function detect(snapshot: Snapshot): {
       ...overlaps(snapshot),
       ...wrappedRows(snapshot),
       ...navNoCollapse(snapshot),
+      ...longLines(snapshot),
+      ...edgeContent(snapshot),
       ...defaultControls(snapshot),
       ...selectArrows(snapshot),
       ...themeSwitches(snapshot),

@@ -5,6 +5,7 @@ import { PROJECT_PORT } from "../playwright.config.ts";
 import { addReviewPages, removeReviewPages } from "./review-fixture.ts";
 import { collect } from "../src/review/measure.ts";
 import { detect, type Defect } from "../src/review/rules.ts";
+import { heightFor } from "../src/review/widths.ts";
 
 // The review's nav-no-collapse, default-control, select-arrow and theme-switch rules,
 // measured in a real browser on pages that have them and pages that must
@@ -144,6 +145,88 @@ test("a theme switch that reads as text is found at every width; as an icon it i
   ]);
 });
 
+/** Every defect at one width, at the height the review pairs with it. */
+async function everything(page: Page, width: number): Promise<Defect[]> {
+  await page.setViewportSize({ width, height: heightFor(width) });
+  return detect(await page.evaluate(collect, width)).defects;
+}
+const WIDE_RULES = ["long-line", "edge-content"];
+const EVERY_WIDTH = [360, 390, 768, 1440, 1920, 2560, 3840, 5120];
+
+test("a page with no cap on its content is found on very wide screens, and not at 1920 or under", async ({
+  page,
+}) => {
+  await page.setContent(fixture("wide-uncapped.html"));
+  const wide = async (width: number) =>
+    (await everything(page, width))
+      .filter((each) => WIDE_RULES.includes(each.rule))
+      .map((each) => [each.rule, each.spot?.tag, each.fact]);
+  for (const width of [360, 390, 768, 1440, 1920]) {
+    expect(await wide(width), `${width}`).toEqual([]);
+  }
+  for (const width of [2560, 3840, 5120]) {
+    const found = await wide(width);
+    expect(
+      found.map(([rule, tag]) => [rule, tag]),
+      `${width}`,
+    ).toEqual([
+      ["long-line", "p"],
+      ["edge-content", "h1"],
+    ]);
+    // The paragraph's line: far past 150 characters (how many depends on the machine's fonts).
+    const characters = Number(
+      /has a line of about (\d+) characters/.exec(found[0]![2]!)?.[1],
+    );
+    expect(characters, `${width}`).toBeGreaterThan(200);
+    // The heading, 16px in; with it the paragraph, both ends of the
+    // two-column band, the label and the field: not the header's links,
+    // and not the ticker, which clips on purpose.
+    expect(found[1]![2], `${width}`).toBe(
+      `<h1> “Books this month” starts 16px from the left edge of a ${width}px window; 5 more text elements and controls sit within ${Math.round(width * 0.05)}px of an edge`,
+    );
+  }
+  // 5120 holds the whole paragraph on one line: every character of it.
+  const [line] = await wide(5120);
+  const written = await page
+    .locator("p.long")
+    .evaluate((p) => (p as HTMLElement).innerText.length);
+  expect(
+    Math.abs(Number(/about (\d+) characters/.exec(line![2]!)![1]) - written),
+  ).toBeLessThanOrEqual(2);
+
+  // Capped and centered, the same page is clean.
+  await page.addStyleTag({
+    content:
+      "main { max-width: 70rem; margin-inline: auto; } main p { max-width: 65ch; }",
+  });
+  for (const width of [2560, 3840, 5120]) {
+    expect(await wide(width), `capped ${width}`).toEqual([]);
+  }
+});
+
+test("a capped, centered page with full-width bands, an edge-to-edge header, footer and ticker, and a pinned button is clean at every width", async ({
+  page,
+}) => {
+  await page.setContent(fixture("wide-capped.html"));
+  for (const width of EVERY_WIDTH) {
+    expect(await everything(page, width), `${width}`).toEqual([]);
+  }
+  // The bands' backgrounds do run the full width.
+  for (const band of await page.locator(".band, .ticker").all()) {
+    expect((await band.boundingBox())!.width).toBe(5120);
+  }
+  // The same header's links outside a header element are content at the edge.
+  await page
+    .locator("header")
+    .evaluate(
+      (header) =>
+        (header.outerHTML = header.outerHTML.replace(/header/g, "div")),
+    );
+  expect(
+    (await everything(page, 2560)).map((each) => [each.rule, each.spot?.text]),
+  ).toEqual([["edge-content", "Corner Bookshop"]]);
+});
+
 // Added before the tests, so the dev server has built them (and its live
 // reload is quiet) by the time the last test loads them.
 test.beforeAll(() => addReviewPages(PROJECT));
@@ -160,6 +243,14 @@ test("no false findings on the studio's fixture pages", async ({ page }) => {
       await expect(page.locator("h1").first()).toBeVisible({ timeout: 15_000 });
       for (const width of [360, 390, 768, 1440]) {
         expect(await found(page, width), `${route} at ${width}`).toEqual([]);
+      }
+      for (const width of EVERY_WIDTH) {
+        expect(
+          (await everything(page, width)).filter((each) =>
+            WIDE_RULES.includes(each.rule),
+          ),
+          `${route} at ${width}`,
+        ).toEqual([]);
       }
     }
   }
