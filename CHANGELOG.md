@@ -19,6 +19,7 @@ it is not `@bascik/bascik`.
 ### Fixed
 
 - Example components: the [Site Header](https://bascik.dev/example-components/site-header) that the starter site uses is one row at every width. On a phone its links and the theme toggle wrapped onto a second and third row; now, when the links do not fit beside the site name, they move behind a menu button that opens a full-screen menu with the theme switch as its last row. The script measures the links, so adding links to `links.ts` needs no breakpoint change. The [Theme Toggle](https://bascik.dev/example-components/theme-toggle) is now a 44px sun or moon icon button named for its action ("Switch to dark theme") instead of a gray "Dark theme" button, and the Site Footer's edges line up with the page content. A site made from the starter gets the fix with `add-example.mjs site-header theme-toggle site-footer`; a test that found the toggle by the name "Dark theme" or read its `aria-pressed` now finds it by `data-testid="theme-toggle"` and reads its accessible name.
+- Dev server live reload: a page no longer reloads when its live-reload connection drops and reconnects with nothing changed. Behind a proxy that closes idle or long-lived connections, every open page reloaded each time, so a page kept refreshing on its own. A reconnect now reloads only when the page changed meanwhile, the dev server started again, or either side cannot tell which version the page is.
 
 ## [1.2.0] - 2026-11-30
 
