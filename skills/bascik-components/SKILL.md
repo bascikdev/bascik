@@ -235,7 +235,7 @@ Production builds shorten these to hashes. Never hard-code a scoped name. Tests 
 6. **`html`, `body`, and `head` are never renamed:** `html[data-theme="dark"] .card {}` works.
 7. **Declare design tokens once in a global stylesheet; only read them in components** with `var(--token, fallback)`. A `:root {}` block in a component makes a private copy.
 8. **`@font-face` belongs in the global stylesheet**, never in a component.
-9. **A styled `<select>` draws its own arrow.** The browser's arrow ignores padding, so a select given only padding and a border shows it flush against the right border. Keep the native `<select>` and replace only the arrow:
+9. **A styled `<select>` draws its own arrow.** The browser's arrow ignores padding, so a select given only padding and a border shows it flush against the right border. Keep the native `<select>` and replace only the arrow. Copy the tested component and its tokens with `add-example.mjs select-field` and `add-example.mjs starter-site/src/pages/css/styles.css`, or write the rule:
 
    ```css
    select {
@@ -279,6 +279,7 @@ Use the `bascik-images` skill for responsive assets, its WebP generator, image l
 | `copy-button`                | Prop bound to an attribute with `data-bascik-attr-*`, clipboard, `role="status"`     |
 | `filter-list`                | Slotted `<li>` items via a container, `pageshow` re-sync, `<search>` hidden until JS |
 | `contact-form`               | Literal field names, validation, JSON `fetch`, the API route behind it               |
+| `select-field`               | Native `<select>` with a padded chevron from `--select-chevron`, long options cut    |
 | `theme-toggle`, `theme-init` | Theme with no flash, `aria-pressed`, a `theme-change` event                          |
 
 `node <skills-dir>/bascik/scripts/add-example.mjs <name>`. Each page at `https://bascik.dev/example-components/<name>` explains how it works and how to adapt it.

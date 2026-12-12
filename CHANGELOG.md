@@ -9,6 +9,12 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Added
+
+- Agent skills and examples: a `select-field` example component, a labeled native `<select>` that draws its own chevron set in by the control's padding, cuts a long option with an ellipsis, and has light and dark themes. The starter site's stylesheet declares the `--select-chevron` token it reads, once per theme. Copy both with `add-example.mjs select-field` and `add-example.mjs starter-site/src/pages/css/styles.css`; the `bascik-components` skill's select rule points to them. See [Select Field](https://bascik.dev/example-components/select-field).
+
 ## [1.2.0] - 2026-11-30
 
 ### Security
