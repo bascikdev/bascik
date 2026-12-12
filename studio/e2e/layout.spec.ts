@@ -34,6 +34,10 @@ import { addReviewPages, removeReviewPages } from "./review-fixture.ts";
 //   after its component);
 // - a style row is shown only for a property the rule sets (its value is not
 //   empty, unless it was just added and has the keyboard);
+// - a color row's swatch (and the mark where a color has no picker) is 24px
+//   or more each way, on the center line of the field or label that holds
+//   it, and inside it; the line of swatches and words under a field starts
+//   at the field's left edge and stays inside the panel;
 // - the connect help follows the content directly (16px), never pinned to
 //   the bottom of the panel;
 // - all of this with a review's findings listed in the panel too.
@@ -45,6 +49,8 @@ const read = (file: string) => readFileSync(file, "utf8");
 // Read when the spec loads, before any spec runs: the fixture as copied.
 const INDEX_HTML = read(INDEX);
 const CARD_HTML = read(CARD);
+const STYLES = join(PROJECT, "src", "pages", "css", "styles.css");
+const STYLES_CSS = read(STYLES);
 
 const WIDTHS = Array.from(
   { length: (1920 - 360) / 20 + 1 },
@@ -405,6 +411,44 @@ async function audit(): Promise<string[]> {
     }
   }
 
+  // A color row: its swatches, and the line under its field.
+  for (const swatch of document.querySelectorAll(
+    '[data-testid^="studio-inspector-"][data-testid*="-pick"]',
+  )) {
+    if (!shown(swatch)) continue;
+    const b = box(swatch);
+    const holder = box(swatch.parentElement!);
+    if (b.width < 24 - 0.01 || b.height < 24 - 0.01) {
+      problems.push(
+        `swatch ${nameOf(swatch)}: ${b.width.toFixed(1)} × ${b.height.toFixed(1)}, under 24px`,
+      );
+    }
+    if (
+      Math.abs((b.top + b.bottom) / 2 - (holder.top + holder.bottom) / 2) > 1
+    ) {
+      problems.push(`swatch ${nameOf(swatch)}: off its field's center line`);
+    }
+    if (b.left < holder.left - 0.5 || b.right > holder.right + 0.5) {
+      problems.push(`swatch ${nameOf(swatch)}: sticks out of its container`);
+    }
+  }
+  const styleRows = document.querySelector(
+    '[data-testid="studio-inspector-styles"]',
+  );
+  for (const under of styleRows?.children ?? []) {
+    // The rows are marked data-row; what sits between them is a color
+    // row's line of swatches and words, under the field of the row before.
+    if (under.hasAttribute("data-row") || !shown(under)) continue;
+    const b = box(under);
+    const field = box(under.previousElementSibling!.children[1]!);
+    if (Math.abs(b.left - field.left) > 1 || b.top < field.bottom - 0.5) {
+      problems.push("color row: its swatch line is not under its field");
+    }
+    if (b.right > box(styleRows!).right + 0.5) {
+      problems.push("color row: its swatch line sticks out of the panel");
+    }
+  }
+
   // The connect help follows the content.
   const connect = document.querySelector('[data-testid="studio-connect"]');
   if (connect && shown(connect)) {
@@ -570,6 +614,52 @@ test.describe.serial("the layout holds at every width from 360 to 1920", () => {
     );
     await expect(page.getByTestId("studio-inspector-color")).toBeVisible();
     expectNone(await sweep(page, "inside a component"));
+  });
+
+  test("color rows: a token with a light and a dark swatch, and a token with one", async () => {
+    // Still the author's <p>, whose rule sets a color. A site token written
+    // as light-dark() gives its row a swatch for each side under the field.
+    const before = read(CARD);
+    try {
+      writeFileSync(
+        STYLES,
+        STYLES_CSS.replace(
+          "  --color-surface:",
+          "  --color-ink: light-dark(#1a1a1a, #f0f0f0);\n  --color-surface:",
+        ),
+      );
+      const color = page.getByTestId("studio-inspector-color");
+      await expect(
+        page.getByTestId("studio-inspector-color-pick"),
+      ).toBeVisible();
+      await color.fill("var(--color-ink)");
+      await color.press("Enter");
+      await expect(
+        page.getByTestId("studio-inspector-color-pick-light"),
+      ).toBeVisible();
+      await expect(
+        page.getByTestId("studio-inspector-color-pick-dark"),
+      ).toBeVisible();
+      await page
+        .getByTestId("studio-inspector-add-style")
+        .selectOption("background");
+      await page
+        .getByTestId("studio-inspector-background-token")
+        .selectOption("--color-accent");
+      await expect(
+        page.getByTestId("studio-inspector-background-pick"),
+      ).toHaveValue("#2a6000");
+      await expect(
+        page.getByTestId("studio-inspector-background-token-note"),
+      ).toBeVisible();
+      await expect(
+        page.getByTestId("studio-inspector-color-token-note"),
+      ).toBeVisible();
+      expectNone(await sweep(page, "color rows"));
+    } finally {
+      writeFileSync(CARD, before);
+      writeFileSync(STYLES, STYLES_CSS);
+    }
   });
 
   test("a review's findings in the panel, one of them selected", async () => {

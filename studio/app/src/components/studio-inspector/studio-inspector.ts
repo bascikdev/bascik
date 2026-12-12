@@ -1,3 +1,5 @@
+import { pickedValue, pickerFor, tokenOf, type Swatch } from "./color.ts";
+
 interface Details {
   at: string;
   version: string;
@@ -145,11 +147,12 @@ const part = <T extends HTMLElement>(element: HTMLElement, name: string): T =>
  */
 let saveWarning = "";
 
-async function change(body: object): Promise<void> {
+/** True when the change was saved. */
+async function change(body: object): Promise<boolean> {
   if (!shown) {
     note.textContent =
       "The selection is still being read. Try again in a moment.";
-    return;
+    return false;
   }
   const from = shown.at;
   note.textContent = "";
@@ -168,7 +171,7 @@ async function change(body: object): Promise<void> {
     if (!response.ok) {
       note.textContent =
         data.error ?? `The studio answered ${response.status}.`;
-      return;
+      return false;
     }
     saveWarning = data.warnings?.join(" ") ?? "";
     note.textContent = saveWarning;
@@ -177,15 +180,194 @@ async function change(body: object): Promise<void> {
         detail: { from, at: data.at ?? null, version: data.version },
       }),
     );
+    return true;
   } catch {
     note.textContent =
       "The studio's server is not answering. The change was not saved.";
+    return false;
   }
 }
 
-/** The token a value names, when it is exactly `var(--name)`. */
-const tokenOf = (value: string): string | null =>
-  /^var\((--[\w-]+)\)$/.exec(value.trim())?.[1] ?? null;
+/**
+ * Set a site token from its swatch, through set_tokens' own path
+ * (`POST /api/tokens`). `was` is the value the swatch was drawn from: the
+ * server refuses the change when the stylesheet now has another. Saved, the
+ * frames reload from the stylesheet and the element is read again, so the
+ * rows show the token as it is now.
+ */
+async function changeToken(token: Token, value: string): Promise<boolean> {
+  note.textContent = "";
+  try {
+    const response = await fetch("/api/tokens", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: token.name, value, was: token.value }),
+    });
+    const data = (await response.json()) as {
+      error?: string;
+      warnings?: string[];
+    };
+    if (!response.ok) {
+      note.textContent =
+        data.error ?? `The studio answered ${response.status}.`;
+      return false;
+    }
+    saveWarning = data.warnings?.join(" ") ?? "";
+    void show(lastPick);
+    return true;
+  } catch {
+    note.textContent =
+      "The studio's server is not answering. The change was not saved.";
+    return false;
+  }
+}
+
+/* ---- The color picker: a swatch per color, previewed live ---- */
+
+/** True while the frames show a picked color that is not saved. */
+let previewing = false;
+
+/** Show a color in every frame before it is saved, or (null) clear it. */
+function preview(
+  detail: { property: string; value: string; variant: string | null } | null,
+): void {
+  previewing = detail !== null;
+  document.dispatchEvent(
+    new CustomEvent("studio:preview", {
+      detail: detail && { at: shown?.at, ...detail },
+    }),
+  );
+}
+
+/** Clear a preview that was never saved; a saved one is left to the reload. */
+const clearPreview = (): void => {
+  if (previewing) preview(null);
+};
+
+const SIDE_LABEL = { light: "Light", dark: "Dark" };
+
+/**
+ * One swatch: the browser's own color input, drawn as a square of the
+ * color, named `Pick a color for <property>`. The rules:
+ * - `input` (the person drags in the picker): every frame shows the color
+ *   at once; nothing is written.
+ * - `change` (the picker commits): the value is saved through `save`. A
+ *   color equal to the one drawn saves nothing. A refused save (the file
+ *   changed since it was drawn, an invalid value) says why in the note and
+ *   clears the preview, so the canvas never shows a color that is not in
+ *   the file.
+ * - The swatch loses the keyboard with no commit (the picker was
+ *   dismissed): the preview is cleared and the swatch shows its color
+ *   again.
+ * A part with no plain color gets a mark with the reason in place of the
+ * input (color.ts states which colors a picker can hold).
+ */
+function swatchFor(
+  property: string,
+  swatch: Swatch,
+  previewAs: { property: string; variant: string | null },
+  save: (hex: string) => Promise<boolean>,
+): HTMLElement {
+  const suffix = swatch.side ? `-${swatch.side}` : "";
+  const side = swatch.side ? ` (${swatch.side})` : "";
+  if (swatch.why !== "") {
+    const none = document.createElement("span");
+    none.className = "no-swatch";
+    none.setAttribute("role", "img");
+    none.title = `No color picker for ${property}${side}: ${swatch.why}. Type the value.`;
+    none.setAttribute("aria-label", none.title);
+    none.dataset.testid = `studio-inspector-${property}-no-pick${suffix}`;
+    return none;
+  }
+  const input = document.createElement("input");
+  input.type = "color";
+  // A row just added has no color yet: the swatch is drawn empty, and the
+  // picker opens on black.
+  input.className = "swatch";
+  if (swatch.hex === null) input.dataset.unset = "";
+  const drawn = swatch.hex ?? "#000000";
+  input.value = drawn;
+  input.setAttribute("aria-label", `Pick a color for ${property}${side}`);
+  input.title = `Pick a color for ${property}${side}`;
+  input.dataset.testid = `studio-inspector-${property}-pick${suffix}`;
+  input.addEventListener("input", () =>
+    preview({ ...previewAs, value: input.value }),
+  );
+  input.addEventListener("change", async () => {
+    if (input.value === swatch.hex) return clearPreview();
+    // Saved, the frames reload from the file: the preview is theirs to
+    // drop, with no flash of the old color in between.
+    previewing = false;
+    if (!(await save(input.value))) {
+      preview(null);
+      input.value = drawn;
+    }
+  });
+  input.addEventListener("blur", () => {
+    if (!previewing) return;
+    clearPreview();
+    input.value = drawn;
+  });
+  return input;
+}
+
+/**
+ * The color controls of a style row (color.ts `pickerFor` decides which
+ * rows have them): one swatch inside the field, at its start, for a value
+ * that is one color; for `light-dark()`, a line under the field with a
+ * swatch for each side, labeled Light and Dark. A value that names a site
+ * token edits the token, and the line says so before a pick is made:
+ * every use of the token changes, not only this rule.
+ */
+function addSwatches(row: HTMLElement, property: string, value: string): void {
+  const picker = pickerFor(property, value, tokens?.tokens ?? []);
+  if (!picker) return;
+  const { token } = picker;
+  const variant = shown?.variant?.current ?? null;
+  const swatches = picker.swatches.map((swatch) =>
+    swatchFor(
+      property,
+      swatch,
+      // A light-dark() pick is previewed as the picked color alone, so it
+      // shows in whichever scheme the frame is in.
+      { property: token ? token.name : property, variant },
+      (hex) => {
+        const next = pickedValue(picker, swatch, hex);
+        return token ? changeToken(token, next) : saveStyle(property, next);
+      },
+    ),
+  );
+  const [first] = picker.swatches;
+  if (first!.side === null) {
+    part(row, "value").before(swatches[0]!);
+    if (!token) return;
+  }
+  const under = document.createElement("div");
+  under.className = "picks";
+  if (first!.side !== null) {
+    const pair = document.createElement("div");
+    pair.className = "pair";
+    pair.dataset.row = "";
+    for (const [index, swatch] of swatches.entries()) {
+      // A label with its swatch: the word names the input it holds.
+      const label = document.createElement(
+        swatch instanceof HTMLInputElement ? "label" : "span",
+      );
+      label.className = "pick";
+      label.append(SIDE_LABEL[picker.swatches[index]!.side!], swatch);
+      pair.append(label);
+    }
+    under.append(pair);
+  }
+  if (token) {
+    const says = document.createElement("p");
+    says.className = "where";
+    says.dataset.testid = `studio-inspector-${property}-token-note`;
+    says.textContent = `A pick changes the token ${token.name} in ${token.file}: every use of it changes.`;
+    under.append(says);
+  }
+  row.after(under);
+}
 
 /**
  * The site's tokens as choices for a style property: those whose kind fits
@@ -234,7 +416,8 @@ function addProp(
 }
 
 /** What saves a style property of the rule shown; set by addStyleFields. */
-let saveStyle: (property: string, value: string) => void = () => {};
+let saveStyle: (property: string, value: string) => Promise<boolean> = () =>
+  Promise.resolve(false);
 
 /**
  * One style row: the property, its value field with the token choice
@@ -249,7 +432,7 @@ function addStyleRow(property: string, value: string, focus = false): void {
   input.setAttribute("aria-label", property);
   input.value = value;
   input.dataset.testid = `studio-inspector-${property}`;
-  input.addEventListener("change", () => saveStyle(property, input.value));
+  input.addEventListener("change", () => void saveStyle(property, input.value));
   const remove = part<HTMLButtonElement>(row, "remove");
   remove.setAttribute("aria-label", `Remove ${property}`);
   remove.title = `Remove ${property}`;
@@ -257,8 +440,9 @@ function addStyleRow(property: string, value: string, focus = false): void {
   remove.addEventListener("click", () => {
     // Set in the file: an empty value takes the declaration off. Only
     // added here: the row goes, and nothing is written.
-    if (value !== "") saveStyle(property, "");
+    if (value !== "") void saveStyle(property, "");
     else {
+      clearPreview();
       row.remove();
       offerStyles();
     }
@@ -282,18 +466,20 @@ function addStyleRow(property: string, value: string, focus = false): void {
     select.addEventListener("change", () => {
       if (select.value === "") return;
       input.value = `var(${select.value})`;
-      saveStyle(property, input.value);
+      void saveStyle(property, input.value);
     });
   }
   styles.append(row);
+  addSwatches(row, property, value);
   if (focus) input.focus();
 }
 
 /** The properties shown as rows, in order. */
 const shownStyles = (): string[] =>
-  [...styles.children].map(
-    (row) => part(row as HTMLElement, "name").textContent ?? "",
-  );
+  [...styles.children]
+    // A color row's line of swatches sits between the rows: not a row.
+    .filter((row) => (row as HTMLElement).dataset.row !== undefined)
+    .map((row) => part(row as HTMLElement, "name").textContent ?? "");
 
 /** "Add a style" offers the usual properties that have no row yet. */
 function offerStyles(): void {
@@ -315,7 +501,7 @@ addStyle.addEventListener("change", () => {
 /** The style rows for one rule (only what it sets), each saved through `save`. */
 function addStyleFields(
   rule: Record<string, string>,
-  save: (property: string, value: string) => void,
+  save: (property: string, value: string) => Promise<boolean>,
 ): void {
   saveStyle = save;
   for (const [property, value] of Object.entries(rule)) {
@@ -423,6 +609,15 @@ function draw(details: Details, pick: Pick): void {
   extract.hidden = details.kind !== "page" || isTag;
 
   drawVariant(details);
+  // The rows are drawn again after every save: a swatch that had the
+  // keyboard gets it back, so a pick made from the keyboard does not lose
+  // its place.
+  const focused = styles.contains(document.activeElement)
+    ? (document.activeElement as HTMLElement).dataset.testid
+    : undefined;
+  // A swatch that is taken away mid-pick can no longer commit or lose the
+  // keyboard, so a preview it left unsaved is cleared with it.
+  clearPreview();
   styles.replaceChildren();
   addStyle.hidden = true;
   tokensNote.hidden = true;
@@ -437,15 +632,13 @@ function draw(details: Details, pick: Pick): void {
       styleWhere.textContent = `Variant ${picked.current} of ${picked.component}: every instance that picks it changes.${
         picked.shared ? " Other sites that use this folder change too." : ""
       }`;
-      addStyleFields(
-        picked.style,
-        (property, value) =>
-          void change({
-            op: "variant-style",
-            property,
-            value,
-            componentVersion: picked.version,
-          }),
+      addStyleFields(picked.style, (property, value) =>
+        change({
+          op: "variant-style",
+          property,
+          value,
+          componentVersion: picked.version,
+        }),
       );
     }
   } else if (details.style === null) {
@@ -457,10 +650,14 @@ function draw(details: Details, pick: Pick): void {
   } else {
     styleWhere.textContent =
       "In the component's own styles: every place it is used changes.";
-    addStyleFields(
-      details.style,
-      (property, value) => void change({ op: "style", property, value }),
+    addStyleFields(details.style, (property, value) =>
+      change({ op: "style", property, value }),
     );
+  }
+  if (focused?.includes("-pick")) {
+    styles
+      .querySelector<HTMLElement>(`[data-testid="${CSS.escape(focused)}"]`)
+      ?.focus();
   }
   inspector.hidden = false;
   empty.hidden = true;
@@ -475,8 +672,15 @@ function hide(): void {
   empty.hidden = false;
 }
 
+/** The selection as the canvas last gave it, to read it again. */
+let lastPick: Pick | null = null;
+
 async function show(pick: Pick | null): Promise<void> {
   const mine = ++turn;
+  // Another element, or none: a color being picked for the one before is
+  // not saved, so the frames stop showing it.
+  if (lastPick?.at !== pick?.at) clearPreview();
+  lastPick = pick;
   // The same element read again (its frame redrew) stays the one a change
   // is made to until the new reading arrives; a change made with the old
   // file version is refused by the server, never lost here.

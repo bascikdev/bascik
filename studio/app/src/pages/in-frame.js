@@ -306,6 +306,68 @@
     draw();
   });
 
+  /** What a color preview set: [element, property, value and priority
+   * the element's own style had for it before]. */
+  let previewed = [];
+
+  /**
+   * Show a color being picked, before it is saved. The rules:
+   * - It lives only in this page's DOM, as the property set on the elements
+   *   themselves; the studio writes a color to a file only on commit, and
+   *   then into the component's scoped CSS or the token, never a style
+   *   attribute. A reload (every save ends in one) starts from the file.
+   * - Which elements: those the edited rule styles. For an element inside a
+   *   component, every element with the same source mark (each use of the
+   *   component draws one); for a variant, the roots of that component that
+   *   pick the variant; for a token, the root element, where the page's own
+   *   :root declaration is overridden so every var() follows.
+   * - Each message replaces the preview before it, and one without a color
+   *   only clears: the page never keeps a color that was not saved.
+   * - Only a hex color on a property name is taken, so a preview can set
+   *   nothing but a color.
+   */
+  function preview(message) {
+    for (const [element, property, value, priority] of previewed) {
+      if (value === "") element.style.removeProperty(property);
+      else element.style.setProperty(property, value, priority);
+      if (element.getAttribute("style") === "")
+        element.removeAttribute("style");
+    }
+    previewed = [];
+    const { property, value, at, variant } = message;
+    if (
+      typeof property !== "string" ||
+      !/^(--[\w-]+|[a-z][a-z-]*)$/.test(property) ||
+      typeof value !== "string" ||
+      !/^#[0-9a-f]{6}$/i.test(value)
+    )
+      return;
+    let elements = [];
+    if (property.startsWith("--")) elements = [document.documentElement];
+    else if (typeof at !== "string") return;
+    else if (typeof variant === "string") {
+      // `at` is where the tag is written; its root's own mark is the
+      // component's, shared by every use of it.
+      const own = document
+        .querySelector(`[${USE_MARK}="${CSS.escape(at)}"]`)
+        ?.getAttribute(MARK);
+      if (own) {
+        elements = document.querySelectorAll(
+          `[${MARK}="${CSS.escape(own)}"][data-variant="${CSS.escape(variant)}"]`,
+        );
+      }
+    } else elements = elementsOf({ at, attribute: MARK });
+    for (const element of elements) {
+      previewed.push([
+        element,
+        property,
+        element.style.getPropertyValue(property),
+        element.style.getPropertyPriority(property),
+      ]);
+      element.style.setProperty(property, value);
+    }
+  }
+
   window.addEventListener("message", (event) => {
     if (
       event.source !== window.parent ||
@@ -338,6 +400,8 @@
             .reverse(),
         });
       }
+    } else if (message.type === "preview") {
+      preview(message);
     } else if (message.type === "unhover") {
       hovered = null;
     } else if (message.type === "design") {

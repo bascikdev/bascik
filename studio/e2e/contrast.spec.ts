@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { join } from "node:path";
+import { PROJECT_PORT } from "../playwright.config.ts";
 
 // The studio's own surfaces and buttons, measured in the browser, in both
 // color schemes and in the states a person sees most. The rules:
@@ -20,6 +22,12 @@ import { createRequire } from "node:module";
 //    in light, the canvas is darker than the panel by PANEL_STEP or more.
 //    Dark keeps its steps (the owner's choice): checked at DARK_PANEL_STEP.
 // 4. Text contrast is AA: axe's color-contrast, no violations.
+// 5. A color swatch in a style row (the inspector's color picker) reads as a
+//    control whatever color it holds: its edge is 3:1 or more against the
+//    field or panel behind it, so a white swatch in a white field, or a
+//    black one in a dark field, still shows. Checked at 1440 and at 360
+//    wide, with a swatch in the field and with a light and a dark one
+//    under it.
 //
 // axe-core comes from the workspace's root node_modules (the docs depend on
 // it); the studio does not list it, so its version is the docs'.
@@ -47,6 +55,7 @@ interface Measured {
   }[];
   primaries: string[];
   panelStep: number;
+  swatches: { name: string; border: number }[];
 }
 
 /** Measure every visible button, the primaries and the panel's step. */
@@ -158,7 +167,22 @@ function measure(): Measured {
           parse(getComputedStyle(canvas).backgroundColor),
         )
       : Infinity;
-  return { buttons, primaries, panelStep };
+  const swatches = [
+    ...document.querySelectorAll<HTMLInputElement>('input[type="color"]'),
+  ]
+    .filter(visible)
+    .map((input) => {
+      const style = getComputedStyle(input);
+      const under = behind(input);
+      return {
+        name: input.getAttribute("aria-label") ?? "",
+        border:
+          parseFloat(style.borderTopWidth) > 0
+            ? ratio(over(parse(style.borderTopColor), under), under)
+            : 1,
+      };
+    });
+  return { buttons, primaries, panelStep, swatches };
 }
 
 /** The broken rules in the window as it is now, one line each. */
@@ -186,6 +210,13 @@ async function problems(page: Page, where: string): Promise<string[]> {
     }
     if (button.disabledLook) {
       found.push(`${where}: "${button.name}" looks like a disabled button`);
+    }
+  }
+  for (const swatch of measured.swatches) {
+    if (swatch.name === "" || swatch.border < BORDER_STEP) {
+      found.push(
+        `${where}: swatch "${swatch.name}" edge ${swatch.border.toFixed(2)}:1 against its surface`,
+      );
     }
   }
   if (measured.primaries.length > 1) {
@@ -220,12 +251,36 @@ async function problems(page: Page, where: string): Promise<string[]> {
   return found;
 }
 
+const PROJECT = process.env.STUDIO_E2E_PROJECT!;
+const CARD = join(PROJECT, "src", "components", "book-card", "book-card.html");
+const STYLES = join(PROJECT, "src", "pages", "css", "styles.css");
+const CARD_HTML = readFileSync(CARD, "utf8");
+const STYLES_CSS = readFileSync(STYLES, "utf8");
+/** A token with a light and a dark color, for a row with a swatch for each. */
+const WITH_INK = STYLES_CSS.replace(
+  "  --color-surface:",
+  "  --color-ink: light-dark(#1a1a1a, #f0f0f0);\n  --color-surface:",
+);
+test.afterAll(() => {
+  writeFileSync(CARD, CARD_HTML);
+  writeFileSync(STYLES, STYLES_CSS);
+});
+
 for (const colorScheme of ["light", "dark"] as const) {
   test(`${colorScheme}: buttons look enabled, one primary, the panel stands off the canvas, text is AA`, async ({
     page,
   }) => {
     await page.emulateMedia({ colorScheme });
     await page.setViewportSize({ width: 1440, height: 900 });
+    writeFileSync(CARD, CARD_HTML);
+    writeFileSync(STYLES, WITH_INK);
+    // Served as written before the frames load it (they get no reload for
+    // a stylesheet that changed while they were loading).
+    await expect
+      .poll(async () =>
+        (await fetch(`http://localhost:${PROJECT_PORT}/css/styles.css`)).text(),
+      )
+      .toBe(WITH_INK);
     await page.goto("/");
     await page.evaluate(() =>
       localStorage.removeItem("bascik-studio-connect-dismissed"),
@@ -245,6 +300,34 @@ for (const colorScheme of ["light", "dark"] as const) {
       "<h1>",
     );
     found.push(...(await problems(page, "element selected")));
+
+    // Color rows: a swatch in the field, then a token's light and dark
+    // swatches under it with what a pick changes, wide and at 360.
+    await home.getByText("Grace Lin").dblclick();
+    const swatch = page.getByTestId("studio-inspector-color-pick");
+    await expect(swatch).toBeVisible();
+    found.push(...(await problems(page, "a color row")));
+    const color = page.getByTestId("studio-inspector-color");
+    await color.fill("var(--color-ink)");
+    await color.press("Enter");
+    await expect(
+      page.getByTestId("studio-inspector-color-pick-dark"),
+    ).toBeVisible();
+    await expect(
+      page.getByTestId("studio-inspector-color-token-note"),
+    ).toBeVisible();
+    found.push(...(await problems(page, "a token's color row")));
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page
+      .getByTestId("studio-inspector-color-token-note")
+      .scrollIntoViewIfNeeded();
+    found.push(...(await problems(page, "360, a token's color row")));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByTestId("studio-canvas-fit").click();
+    await home.locator("h1").click();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<h1>",
+    );
 
     // The More menu, in a narrow window where it holds the frame actions.
     await page.setViewportSize({ width: 520, height: 800 });

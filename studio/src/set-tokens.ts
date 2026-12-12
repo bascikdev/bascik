@@ -13,6 +13,10 @@
  * - A token written `light-dark(light, dark)` takes both values again
  *   (css.ts, `setRootCustomProperties`).
  * - The stylesheet is written only when it still holds what was read.
+ * - A change made from a drawing of a token (the inspector's color picker,
+ *   `setToken`) names the value that was drawn, and is refused when the
+ *   stylesheet now has another: a pick made against an old value would
+ *   undo someone else's change, such as the other side of a light-dark().
  * - The answer says each token's old and new value and the pages the
  *   stylesheet styles, and the canvas marks those pages changed.
  */
@@ -38,6 +42,7 @@ export async function setTokens(
   project: Project,
   declarations: string,
   stylesheet?: string,
+  drawn?: Readonly<Record<string, string>>,
 ): Promise<TokensSet> {
   const wanted = tokenDeclarations(declarations);
   const site = await readTokens(project);
@@ -71,6 +76,14 @@ export async function setTokens(
   const path = join(project.root, file);
   const before = await readFile(path, "utf8");
   const { css, changes } = setRootCustomProperties(before, wanted);
+  for (const each of changes) {
+    const was = drawn?.[each.name];
+    if (was !== undefined && was !== each.before) {
+      throw new Error(
+        `${each.name} changed since it was drawn: it is ${each.before ?? "no longer declared"} in ${file}. Select the element again.`,
+      );
+    }
+  }
   await writeIfUnchanged(
     path,
     before,
@@ -78,4 +91,23 @@ export async function setTokens(
     `${file} changed since it was read. Call set_tokens again.`,
   );
   return { file, path, changes, pages: await pagesLinking(project, path) };
+}
+
+/**
+ * Set one token that was drawn with the value `was`: the inspector's color
+ * picker. The same path as set_tokens, with the drawn value checked.
+ */
+export async function setToken(
+  project: Project,
+  name: string,
+  value: string,
+  was: string,
+): Promise<TokensSet> {
+  const text = `${name}: ${value};`;
+  // One declaration of that name: a value cannot carry a second token in.
+  const [only, ...more] = tokenDeclarations(text);
+  if (more.length > 0 || only!.name !== name) {
+    throw new Error("Give one token's name and its value.");
+  }
+  return setTokens(project, text, undefined, { [name]: was });
 }

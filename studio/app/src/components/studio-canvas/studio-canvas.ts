@@ -868,7 +868,14 @@ save.addEventListener("click", async () => {
 
 /** Say something to the page in every frame, or in one. */
 function tell(
-  message: { type: string; at?: string | null; on?: boolean },
+  message: {
+    type: string;
+    at?: string | null;
+    on?: boolean;
+    variant?: string | null;
+    property?: string;
+    value?: string;
+  },
   only?: Window,
 ): void {
   if (frameOrigin === "") return;
@@ -1064,6 +1071,20 @@ document.addEventListener("studio:repick", (event) => {
       at.replace(/:\d+:\d+$/, "") === picked.at.replace(/:\d+:\d+$/, "");
     pick({ ...picked, at, version: sameFile ? picked.version : undefined });
   }
+});
+
+// A color being picked in the inspector is shown in every frame before it
+// is saved (in-frame.js `preview` states the rules); null clears it.
+document.addEventListener("studio:preview", (event) => {
+  const detail = (
+    event as CustomEvent<{
+      at: string;
+      variant: string | null;
+      property: string;
+      value: string;
+    } | null>
+  ).detail;
+  tell({ type: "preview", ...detail });
 });
 
 // A review finding selects its element by its source position. The frame

@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { lastChange } from "./changes.ts";
 import { setRootCustomProperties, tokenDeclarations } from "./css.ts";
-import { setTokens } from "./set-tokens.ts";
+import { withSide } from "../app/src/components/studio-inspector/color.ts";
+import { setToken, setTokens } from "./set-tokens.ts";
 import { testProject } from "./test-project.ts";
 import { studioTools } from "./tools.ts";
 
@@ -166,4 +167,37 @@ test("set_tokens does not write over a change made while it worked", async () =>
     "styles.css changed since it was read. Call set_tokens again.",
   );
   expect(readFileSync(path, "utf8")).toBe(SHEET + "/* edited */\n");
+});
+
+test("a token set from a drawing of it is refused when the stylesheet now has another value", async () => {
+  const project = site();
+  const sheet = join(project.pagesDir, "css/styles.css");
+  const was = "light-dark(#2457d6, #8ab0ff)";
+  // A pick on the dark side keeps the light side as written.
+  const next = withSide(was, "dark", "#f0a070");
+  const done = await setToken(project, "--color-accent", next, was);
+  expect(done.changes).toEqual([
+    { name: "--color-accent", before: was, after: next },
+  ]);
+  expect(done.pages).toEqual(["about.html", "index.html"]);
+  const now = SHEET.replace(was, "light-dark(#2457d6, #f0a070)");
+  expect(readFileSync(sheet, "utf8")).toBe(now);
+  // Drawn from the old value: the stylesheet changed since.
+  await expect(
+    setToken(project, "--color-accent", withSide(was, "light", "#b5541c"), was),
+  ).rejects.toThrow(
+    "--color-accent changed since it was drawn: it is light-dark(#2457d6, #f0a070) in src/pages/css/styles.css. Select the element again.",
+  );
+  // One token only: a value cannot carry a second declaration in.
+  await expect(
+    setToken(project, "--color-accent", "red; --font-sans: serif", next),
+  ).rejects.toThrow("Give one token's name and its value.");
+  await expect(
+    setToken(project, "--color-accent", "red; } body {", next),
+  ).rejects.toThrow("Write only declarations");
+  // One value for a light-dark() token is refused, as set_tokens refuses it.
+  await expect(
+    setToken(project, "--color-accent", "#b5541c", next),
+  ).rejects.toThrow("a light and a dark value");
+  expect(readFileSync(sheet, "utf8")).toBe(now);
 });

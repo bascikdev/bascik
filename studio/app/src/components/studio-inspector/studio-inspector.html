@@ -1,9 +1,9 @@
 <!-- @bascik
-The inspector: what is selected inside a frame, and the controls that change it in its source file. It shows the element's text when it holds only text, the props written on a component's tag, and, for an element inside a component, the CSS properties its rule in the component's scoped `<style>` sets, so shared by every use: one row per property set, an "Add a style" select for the others, and a remove button per row. Each value field has the site's design tokens attached (a compact native `<select>` at the field's end: the tokens that fit the property, then the rest under "Other"); choosing one writes `var(--name)`. For a component's tag it has a Variant control: pick one of the variants the component defines (`.root[data-variant="name"]` rules in its style block), none, or make a new one; the choice is `data-variant` on that tag, and while a variant is picked the style fields edit that variant's rule in the component. An element of a page takes no style: the panel says styles live in components and points at "Make a component" (plain markup) or a double click into the component (a component's tag). It has buttons to reorder, duplicate and remove the element, and, for plain markup on a page, a form that makes a component of it. An element in a component folder outside the project is marked as shared. Each change is saved when the field loses the keyboard or Enter is pressed. Above everything, after the canvas's Review action runs, it shows the review: a summary line, the findings as a list (rule, where it comes from (on this page, a shared component and how many pages use it, or outside the project) and whether it is new since the page's previous review, widths, file:line and what was measured; a finding with a source position is a button that selects its element in the frame), and what was and was not checked. After its content, `studio-connect` says how to connect an agent: directly under the intro while nothing is selected, one line after the controls once something is.
+The inspector: what is selected inside a frame, and the controls that change it in its source file. It shows the element's text when it holds only text, the props written on a component's tag, and, for an element inside a component, the CSS properties its rule in the component's scoped `<style>` sets, so shared by every use: one row per property set, an "Add a style" select for the others, and a remove button per row. Each value field has the site's design tokens attached (a compact native `<select>` at the field's end: the tokens that fit the property, then the rest under "Other"); choosing one writes `var(--name)`. A row whose value is a color has a swatch of it, the browser's own color input (`color.ts` states which rows and which colors): while a color is picked every frame shows it, unsaved, and the commit saves it as any typed value is saved; a `light-dark()` value has a swatch for each side under the field, and a value that names a site token edits the token (`POST /api/tokens`), which the row says. For a component's tag it has a Variant control: pick one of the variants the component defines (`.root[data-variant="name"]` rules in its style block), none, or make a new one; the choice is `data-variant` on that tag, and while a variant is picked the style fields edit that variant's rule in the component. An element of a page takes no style: the panel says styles live in components and points at "Make a component" (plain markup) or a double click into the component (a component's tag). It has buttons to reorder, duplicate and remove the element, and, for plain markup on a page, a form that makes a component of it. An element in a component folder outside the project is marked as shared. Each change is saved when the field loses the keyboard or Enter is pressed. Above everything, after the canvas's Review action runs, it shows the review: a summary line, the findings as a list (rule, where it comes from (on this page, a shared component and how many pages use it, or outside the project) and whether it is new since the page's previous review, widths, file:line and what was measured; a finding with a source position is a button that selects its element in the frame), and what was and was not checked. After its content, `studio-connect` says how to connect an agent: directly under the intro while nothing is selected, one line after the controls once something is.
 
 Props and slots: none. Around it: a grid or flex parent that gives it a column beside the canvas (or, in a window under 1024px wide, a sheet under it, 40% of the window's height) and a height; it scrolls in itself. The page shows or hides it (the canvas toolbar's Inspector button, `data-panel` on the root element, `style.css`); with nothing selected it says how to select. It needs the studio's `/api/element`, `/api/components` and `/api/tokens` routes and the studio's tokens from `style.css`.
 
-Events, on `document`: it listens for `studio:pick` and `studio:review` from `studio-canvas`, and sends `studio:select` (`{ frame, at }`, a finding was chosen), `studio:described` (`{ frame, at, version }`, the file version it read), `studio:changed` (`{ from, at, version }`: the position the change was made to, the element's new position or null when it is gone, and its new file version) and `studio:repick` (`{ at }`, a step of the path was chosen).
+Events, on `document`: it listens for `studio:pick` and `studio:review` from `studio-canvas`, and sends `studio:select` (`{ frame, at }`, a finding was chosen), `studio:described` (`{ frame, at, version }`, the file version it read), `studio:changed` (`{ from, at, version }`: the position the change was made to, the element's new position or null when it is gone, and its new file version), `studio:repick` (`{ at }`, a step of the path was chosen) and `studio:preview` (`{ at, variant, property, value }`, a color being picked, for the canvas to show in every frame before it is saved, or null to clear it).
 -->
 <style>
   .inspector {
@@ -225,10 +225,103 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
   .token[hidden] + .chevron {
     display: none;
   }
+  /* A color swatch: the browser's own color input, drawn as a square of
+     its color at the field's start, set in from the field's edge by the
+     same 3px above, below and before it. 24px: the smallest target WCAG
+     2.2 allows. Its edge is the field's (3:1), so a white swatch in a
+     white field still reads as a control. */
+  .swatch {
+    flex: none;
+    align-self: center;
+    inline-size: 1.5rem;
+    min-inline-size: 1.5rem;
+    block-size: 1.5rem;
+    min-block-size: 1.5rem;
+    margin-inline-start: 3px;
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    background: transparent;
+    appearance: none;
+    cursor: pointer;
+  }
+  .swatch::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+  .swatch::-webkit-color-swatch {
+    border: 0;
+    border-radius: 3px;
+  }
+  .swatch::-moz-color-swatch {
+    border: 0;
+    border-radius: 3px;
+  }
+  .swatch:hover {
+    border-color: var(--text);
+  }
+  /* No color yet (a row just added): the swatch keeps its solid edge, as
+     the control it is, around a stroke for "none", never a color the
+     value is not. */
+  .swatch[data-unset] {
+    background: linear-gradient(
+      to top right,
+      transparent calc(50% - 0.75px),
+      var(--border-strong) calc(50% - 0.75px) calc(50% + 0.75px),
+      transparent calc(50% + 0.75px)
+    );
+  }
+  .swatch[data-unset]::-webkit-color-swatch {
+    opacity: 0;
+  }
+  .swatch[data-unset]::-moz-color-swatch {
+    opacity: 0;
+  }
+  /* A color no picker can hold: an empty dashed square where the swatch
+     would be, with the reason as its title. Not a control, so it has
+     neither a swatch's solid edge nor a pointer. */
+  .no-swatch {
+    flex: none;
+    align-self: center;
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+    margin-inline-start: 3px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 4px;
+  }
+  /* Under a color row's field: a swatch for each side of a light-dark()
+     value, each word directly before its swatch, and what a pick changes
+     when the value is a token. */
+  .picks {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    grid-column: 2 / -1;
+    min-inline-size: 0;
+    margin-block-end: var(--space-1);
+  }
+  .pair {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .pick {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--text-muted);
+  }
+  .pick > :is(.swatch, .no-swatch) {
+    margin-inline-start: 0;
+  }
+  .picks > .where {
+    font-size: var(--text-xs);
+  }
+  /* A row's remove button keeps a button's edge: without it, its fill is
+     too near the panel's to read as a control (e2e/contrast.spec.ts). */
   .remove {
     inline-size: var(--control);
     padding: 0;
-    border-color: transparent;
     color: var(--text-muted);
   }
   .remove:hover {
