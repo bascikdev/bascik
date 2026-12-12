@@ -123,6 +123,17 @@ test("a theme switch that reads as text is found at every width; as an icon it i
   expect(await facts(1440)).toEqual([
     ["theme-switch", "it shows text, not an icon alone"],
   ]);
+  // Inside a nav that is a popover the page lays out in its bar while closed (the starter's header): still the bar.
+  await page.locator("button.theme").evaluate((button) => {
+    const nav = document.querySelector("nav")!;
+    nav.setAttribute("popover", "");
+    nav.style.cssText =
+      "display: flex; position: static; border: 0; padding: 0";
+    nav.append(button);
+  });
+  expect(await facts(1440)).toEqual([
+    ["theme-switch", "it shows text, not an icon alone"],
+  ]);
   await page
     .locator("button.theme")
     .evaluate((button) => button.classList.add("icon"));

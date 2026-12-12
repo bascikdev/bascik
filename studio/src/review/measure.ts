@@ -698,7 +698,17 @@ export function collect(width: number): Snapshot {
   // controls × their text nodes), both a handful.
   const THEME_NAME =
     /\b(dark|light)\s+(theme|mode)\b|\btheme\b|\bcolor scheme\b/i;
-  const MENU = "[popover], dialog, details, [role='menu']";
+  // A popover counts as a menu only while it is open: a nav with the popover attribute that a page lays out in
+  // its bar (the starter's header does, until its links stop fitting) is the bar.
+  const inMenu = (element: Element) => {
+    for (let each = element.parentElement; each; each = each.parentElement)
+      if (
+        each.matches("dialog, details, [role='menu']") ||
+        (each.hasAttribute("popover") && each.matches(":popover-open"))
+      )
+        return true;
+    return false;
+  };
   const MENU_CONTROL =
     "button[popovertarget], button[aria-expanded], button[aria-haspopup], button[aria-controls], summary";
   const showsOwnText = (control: Element) => {
@@ -721,7 +731,7 @@ export function collect(width: number): Snapshot {
     "header button, header [role='button'], header [role='switch']",
   )) {
     if (themeSwitches.length >= 20) break;
-    if (!shown(control) || control.closest(MENU)) continue;
+    if (!shown(control) || inMenu(control)) continue;
     const name =
       control.getAttribute("aria-label") ??
       control.getAttribute("title") ??
@@ -733,7 +743,7 @@ export function collect(width: number): Snapshot {
       ...spot(control),
       showsText: showsOwnText(control),
       besideMenu: [...header.querySelectorAll(MENU_CONTROL)].some(
-        (each) => each !== control && shown(each) && !each.closest(MENU),
+        (each) => each !== control && shown(each) && !inMenu(each),
       ),
     });
   }
