@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { threadId } from "node:worker_threads";
 import { getTag, listComponents, maskRawTextContent } from "./components.ts";
+import { withElementSources } from "./dev-element-sources.ts";
 import { stampDirectiveSources } from "./directive-source.ts";
 import { createExternalTagMatcher } from "./external-components.ts";
 import {
@@ -17,6 +18,7 @@ import {
 import { scriptDirectiveFinder } from "./html-patterns.ts";
 import { getLiveReloadScript, nextLiveReloadVersion } from "./live-reload.ts";
 import { getHttpPath } from "./paths.ts";
+import { escapeHtml } from "./url-safety.ts";
 
 import {
   rewriteCssBasePaths,
@@ -240,7 +242,12 @@ const transpileCountedPage = async (
       const fileBuf = await pendingRead;
       resume();
       // Directive scripts record where they are before the routes script is removed.
-      rawHtml = stampDirectiveSources(decodeSource(fileBuf), pagePath);
+      const source = decodeSource(fileBuf);
+      rawHtml = withElementSources(
+        stampDirectiveSources(source, pagePath),
+        source,
+        pagePath,
+      );
       if (isDynamicPagePath(pagePath)) {
         const pendingRoutes = executeRoutesScript(rawHtml, pagePath);
         pause();
@@ -523,6 +530,13 @@ const transpileCountedPage = async (
 
   if (!BascikConfig.isBuild) {
     transpiledHtmlBody = `${transpiledHtmlBody}${getLiveReloadScript(withBasePath("/bascik-live-reload", BascikConfig.base), nextLiveReloadVersion(threadId))}`;
+    // Dev tools run on every author-compiled dev page, including custom 404
+    // and 500 pages, but never on the boot placeholder.
+    if (!BascikConfig.isProdServer) {
+      for (const url of BascikConfig.devScripts ?? []) {
+        transpiledHtmlBody += `<script src="${escapeHtml(url)}" data-bascik-dev-script></script>`;
+      }
+    }
   }
 
   // Minify the body AFTER component resolution so that <pre> blocks from resolved

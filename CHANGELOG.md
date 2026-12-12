@@ -11,6 +11,15 @@ it is not `@bascik/bascik`.
 
 ## [Unreleased]
 
+### Added
+
+- `sourcePositions`: set it to `true` and the dev server records on every element where it was written (`data-bascik-at="src/pages/index.html:12:5"`), and on a component's root where the component was used (`data-bascik-used-at`). It is for tools that edit your source from the rendered page, such as a visual editor or an agent you point at an element. `bascik --build` never records positions. Released in `@bascik/bascik` 1.3.0. See [Configuration](https://bascik.dev/configuration#sourcepositions).
+- `devScripts`: load a tool's scripts on every compiled dev page, including custom 404 and 500 pages, without editing page files. URLs run in the configured order, and their origins are allowed in the dev CSP header. The "Building site" placeholder, builds, and the production server never add them. Released in `@bascik/bascik` 1.3.0. See [Configuration](https://bascik.dev/configuration#devscripts).
+
+### Changed
+
+- Agent skills: `bascik-components` has a CSS rule for very wide screens (cap the content, keep backgrounds edge to edge), and `bascik-testing` tests pages at 1920, 2560, 3840 and past 5000 wide as well as at phone widths.
+
 ### Fixed
 
 - Example components: the [Site Header](https://bascik.dev/example-components/site-header) that the starter site uses is one row at every width. On a phone its links and the theme toggle wrapped onto a second and third row; now, when the links do not fit beside the site name, they move behind a menu button that opens a full-screen menu with the theme switch as its last row. The script measures the links, so adding links to `links.ts` needs no breakpoint change. The [Theme Toggle](https://bascik.dev/example-components/theme-toggle) is now a 44px sun or moon icon button named for its action ("Switch to dark theme") instead of a gray "Dark theme" button, and the Site Footer's edges line up with the page content. A site made from the starter gets the fix with `add-example.mjs site-header theme-toggle site-footer`; a test that found the toggle by the name "Dark theme" or read its `aria-pressed` now finds it by `data-testid="theme-toggle"` and reads its accessible name.

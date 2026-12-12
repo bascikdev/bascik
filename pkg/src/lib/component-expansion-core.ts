@@ -62,6 +62,7 @@ import {
 } from "./component-tags.ts";
 import type { ComponentSearchState } from "./component-attribute-scan.ts";
 import { stampDirectiveSources } from "./directive-source.ts";
+import { USAGE_SOURCE_ATTRIBUTE, usageSource } from "./element-source.ts";
 import { scriptOpenerPrefixStart } from "./element-content-scan.ts";
 import { SEAM_SEPARATOR } from "./html-scanner.ts";
 import {
@@ -1108,6 +1109,14 @@ export const expandComponents = (
           component.name,
           opts.bindings,
         );
+      }
+
+      // Where this instance was written (dev `sourcePositions`), on its root.
+      const usedAt = usageSource(component.content);
+      if (usedAt !== undefined) {
+        transpiledTag = mergeAttributesOntoRoot(transpiledTag, {
+          [USAGE_SOURCE_ATTRIBUTE]: usedAt,
+        });
       }
 
       currentStage = "substitution";
