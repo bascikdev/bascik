@@ -2589,10 +2589,11 @@ export default function retentionShared129(request, context) { ${requestObservat
       try {
         if (reader) {
           assert.equal(sse!.status, 200, "external helper SSE admission");
-          // The server adds the stored page's version: `connected 12`.
+          // The server adds the stored page's version and its boot id:
+          // `connected 12 boot=<32 hex>`.
           assert.match(
             await nextFrame(),
-            /^data: connected( \d+)?$/,
+            /^data: connected( \d+)? boot=[0-9a-f]{32}$/,
             "SSE armed before helper mutation",
           );
         }

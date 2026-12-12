@@ -199,8 +199,9 @@ const subscribeToServerReload = async (
   // write we issue after observing `connected` therefore cannot be processed
   // before that listener exists, so the resulting reload is guaranteed to
   // reach this subscription.
-  // The server adds the stored page's version: `connected 12`.
-  await readUntil(/^data: connected( \d+)?$/m, "connected");
+  // The server adds the stored page's version and its boot id:
+  // `connected 12 boot=<32 hex>`.
+  await readUntil(/^data: connected( \d+)? boot=[0-9a-f]{32}$/m, "connected");
   const reload = readUntil(/^data: reload\b/m, "reload").finally(() => {
     clearTimeout(timer);
     controller.abort();
