@@ -340,4 +340,8 @@ Moving an element into another parent, undo in the studio (your editor's and git
 
 ## License
 
-MIT
+Bascik Studio is licensed under the [Elastic License 2.0](LICENSE). You may use it, change it and host it for yourself freely. You may not provide it to others as a hosted or managed service. That makes it source-available, not open source.
+
+Bascik itself (`@bascik/bascik` and the other packages in this repository) stays under the MIT license.
+
+Copyright (c) 2026 Collin Thomas
