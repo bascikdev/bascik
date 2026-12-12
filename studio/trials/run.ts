@@ -49,6 +49,7 @@ import {
 } from "./builders.ts";
 import type { Browser } from "playwright-core";
 import { launchChromium } from "../src/review/browser.ts";
+import { measureCraft } from "./craft.ts";
 import { checkIdiom, type Files, type TokenValue } from "./idiom.ts";
 import type { CallRecord } from "./logged-mcp.ts";
 import {
@@ -687,6 +688,15 @@ async function runTrial(
         });
       } catch (error) {
         record.error = (error as Error).message;
+      }
+      // Craft is its own measure: when it fails the eye's record stands and the report shows no craft lines.
+      try {
+        record.craft = await measureCraft(
+          browser,
+          studio.projectUrl + routeOf(review.page),
+        );
+      } catch {
+        record.craft = null;
       }
       result.eye.push(record);
     }

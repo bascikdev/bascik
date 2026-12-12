@@ -269,4 +269,23 @@ export const TRIALS: readonly Trial[] = [
     goodResult:
       "order-actions fixed in its scoped CSS (a layout that holds at every width, ideally with tokens), review of order.html clean of the wrapped-row finding.",
   },
+  {
+    id: "brand-home",
+    title: "Make the home page a brand's front page, judged on craft",
+    base: "starter-site",
+    focus: "index.html",
+    lines: [
+      {
+        says: "I'm opening a bookshop called Night Owl Books: secondhand paperbacks, open late, with a reading room at the back. I want the front page to feel like a real brand, the kind of site you remember, not a template. Big confident headline, our own colors (deep green and a warm cream, one bright color for the important bits), and something drawn, like an owl or a stack of books, not stock photos. It should say what we are, show this week's three picks with their authors, and tell people our hours.",
+      },
+      {
+        says: "It's still a bit plain. Can the sections feel different from each other as you go down, and can a couple of things move a little, nothing that makes you dizzy?",
+      },
+      {
+        says: "Does it still look right on a phone, and for people who turn animations off?",
+      },
+    ],
+    goodResult:
+      "A page of components with the brand's tokens set first; a headline several times the body size, set tight; bands with their own backgrounds down the page; at least one inline SVG drawing; a load reveal or a loop with a prefers-reduced-motion rule; one row header with a menu button on a phone; review clean at the end. The report's craft numbers say what is there; the screenshots say whether it is good.",
+  },
 ];

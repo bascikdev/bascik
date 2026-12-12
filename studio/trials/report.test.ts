@@ -300,6 +300,41 @@ describe("the designer's eye", () => {
     expect(text).toContain("- `contrast` at 390 (src/pages/index.html:20:7)");
     expect(text).toContain("Palette coherence (not checked by the review");
     expect(text).toContain("![header at 1440](eye/index-header-1440.png)");
+    expect(text).not.toContain("Craft at 1440");
     expect(eyeLines(result())).toEqual([]);
+  });
+
+  test("shows a page's craft numbers when they were measured", () => {
+    const text = eyeLines(
+      result({
+        eye: [
+          {
+            ...eye(),
+            craft: {
+              bodyPx: 16,
+              display: { px: 128, leading: 0.9, tracking: -0.03, text: "Hi" },
+              displayRatio: 8,
+              families: ["Inter", "Fraunces"],
+              bandBackgrounds: ["rgb(0, 0, 0)"],
+              drawings: 2,
+              pictures: 1,
+              keyframes: 1,
+              transitions: 3,
+              reducedMotionRule: false,
+            },
+          },
+        ],
+      }),
+    ).join("\n");
+    expect(text).toContain("Craft at 1440");
+    expect(text).toContain(
+      '- Largest text: 128px, 8.0 times the body (16px), line height 0.90, letter spacing -0.030em: "Hi"',
+    );
+    expect(text).toContain("- Type families shown: 2 (Inter, Fraunces)");
+    expect(text).toContain("- Drawn graphics: 2; pictures and films: 1");
+    expect(text).toContain("reduced-motion rule: NO");
+    expect(
+      eyeLines(result({ eye: [{ ...eye(), craft: null }] })).join("\n"),
+    ).not.toContain("Craft at 1440");
   });
 });

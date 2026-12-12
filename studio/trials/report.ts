@@ -7,6 +7,7 @@ import type { Idiom } from "./idiom.ts";
 import { styleCount } from "./idiom.ts";
 import type { CallRecord } from "./logged-mcp.ts";
 import type { WindowState } from "./watch.ts";
+import { craftLines, type Craft } from "./craft.ts";
 import { compareFindings } from "../src/review/baseline.ts";
 
 /** Tools that change the project. Every other tool only reads. */
@@ -167,6 +168,8 @@ export interface EyeRecord {
   firstScreenPhone: string | null;
   firstScreenDesktop: string | null;
   headerDesktop: string | null;
+  /** Craft numbers at 1440 (craft1 on; absent in older runs, null when not measured). */
+  craft?: Craft | null;
 }
 
 /** The numbers for one row of the summary table. */
@@ -507,6 +510,14 @@ export function eyeLines(result: TrialResult): string[] {
           [],
       ),
       "",
+      ...(each.craft
+        ? [
+            "Craft at 1440 (numbers, not a gate; the study's sites: largest text 5 to 10 times the body, 2 or more bands, a drawing or picture, a reduced-motion rule):",
+            "",
+            ...craftLines(each.craft),
+            "",
+          ]
+        : []),
       "Palette coherence (not checked by the review; judge whether the header, links and buttons match the page's own colors):",
       "",
       "| Header 1440 | First screen 390 | First screen 1440 |",
