@@ -17,6 +17,10 @@ it is not `@bascik/bascik`.
 - `sourceHashes`: set it to `true` and each compiled dev page lists the source files it was compiled from (the page, and each component's `.html`, companion stylesheet and companion scripts), each with the SHA-256 of the bytes read, as `data-bascik-source-hashes` on the live-reload script. A tool that writes a file and then checks the rebuilt page can tell, from one request, a compile that holds its write from one that began before it, which the page's version alone cannot. `bascik --build` and `bascik --server` never record them. Released in `@bascik/bascik` 1.3.0. See [Configuration](https://bascik.dev/configuration#sourcehashes).
 - `devScripts`: load a tool's scripts on every compiled dev page, including custom 404 and 500 pages, without editing page files. URLs run in the configured order, and their origins are allowed in the dev CSP header. The "Building site" placeholder, builds, and the production server never add them. Released in `@bascik/bascik` 1.3.0. See [Configuration](https://bascik.dev/configuration#devscripts).
 
+### Changed
+
+- Agent skills: `bascik-components` has a CSS rule for very wide screens (cap the content, keep backgrounds edge to edge), and `bascik-testing` tests pages at 1920, 2560, 3840 and past 5000 wide as well as at phone widths.
+
 ## [1.2.0] - 2026-11-30
 
 ### Security
