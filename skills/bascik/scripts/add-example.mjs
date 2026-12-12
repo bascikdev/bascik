@@ -80,13 +80,61 @@ export async function loadBundle(
   } else {
     text = readFileSync(resolve(source), "utf8");
   }
-  const bundle = JSON.parse(text);
-  if (bundle?.version !== 1 || !Array.isArray(bundle.examples)) {
-    throw new Error(
-      `${source} is not a supported examples bundle (version ${bundle?.version}). Update the skills.`,
+  // A 200 answer is not always the bundle: a sign-in page, a proxy's error page, or the wrong file parses as
+  // nothing, or as JSON of another shape. Name the source and say what it held, never the parser's message.
+  const wrong = (what) =>
+    new Error(
+      `${source} does not hold the examples bundle: ${what}. Check the address or path, or pass --source <examples.json>.`,
+    );
+  let bundle;
+  try {
+    bundle = JSON.parse(text);
+  } catch {
+    const start = text.trimStart();
+    if (start === "") throw wrong("it is empty");
+    throw wrong(
+      start.startsWith("<")
+        ? "it is an HTML page, such as a sign-in or error page, not JSON"
+        : "it is not JSON",
     );
   }
+  if (
+    bundle === null ||
+    typeof bundle !== "object" ||
+    typeof bundle.version !== "number"
+  )
+    throw wrong("it is JSON, but not a bundle with a version");
+  if (bundle.version !== 1) {
+    throw new Error(
+      `${source} is not a supported examples bundle (version ${bundle.version}). Update the skills.`,
+    );
+  }
+  if (!Array.isArray(bundle.examples) || !bundle.examples.every(isExample))
+    throw wrong("its examples are not in the form this script reads");
   return bundle;
+}
+
+/** True for one entry of the bundle's `examples`: every field the script reads, with the type it reads it as. */
+function isExample(example) {
+  const text = (value) => typeof value === "string";
+  return (
+    example !== null &&
+    typeof example === "object" &&
+    text(example.name) &&
+    (example.kind === "component" || example.kind === "site") &&
+    text(example.description) &&
+    text(example.docs) &&
+    Array.isArray(example.files) &&
+    example.files.every(
+      (file) =>
+        file !== null &&
+        typeof file === "object" &&
+        text(file.path) &&
+        text(file.content) &&
+        Array.isArray(file.uses) &&
+        file.uses.every(text),
+    )
+  );
 }
 
 /**
