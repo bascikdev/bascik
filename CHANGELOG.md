@@ -16,6 +16,10 @@ it is not `@bascik/bascik`.
 - `sourcePositions`: set it to `true` and the dev server records on every element where it was written (`data-bascik-at="src/pages/index.html:12:5"`), and on a component's root where the component was used (`data-bascik-used-at`). It is for tools that edit your source from the rendered page, such as a visual editor or an agent you point at an element. `bascik --build` never records positions. Released in `@bascik/bascik` 1.3.0. See [Configuration](https://bascik.dev/configuration#sourcepositions).
 - `devScripts`: load a tool's scripts on every compiled dev page, including custom 404 and 500 pages, without editing page files. URLs run in the configured order, and their origins are allowed in the dev CSP header. The "Building site" placeholder, builds, and the production server never add them. Released in `@bascik/bascik` 1.3.0. See [Configuration](https://bascik.dev/configuration#devscripts).
 
+### Changed
+
+- Agent skills: `bascik-components` has a CSS rule for very wide screens (cap the content, keep backgrounds edge to edge), and `bascik-testing` tests pages at 1920, 2560, 3840 and past 5000 wide as well as at phone widths.
+
 ## [1.2.0] - 2026-11-30
 
 ### Security
