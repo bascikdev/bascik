@@ -102,6 +102,16 @@
   display: none;
 }
 
+/* A browser does not scroll a focused link into view while part of it shows, so in the scrolling nav (no
+   JavaScript, narrow screen) the focused link's item sticks inside the nav's box, over its neighbors. */
+.nav:not(:popover-open) .nav-list li:focus-within {
+  position: sticky;
+  inset-inline: 0;
+  z-index: 1;
+  border-radius: var(--radius, 0.5rem);
+  background: var(--color-bg, Canvas);
+}
+
 /* Inside the nav's scroll box an outside ring would be clipped. */
 .nav-list a:focus-visible {
   outline-offset: -2px;

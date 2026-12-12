@@ -418,23 +418,25 @@ test.describe("starter site header", () => {
         expect(layout.menuButtonShown, `menu button ${at}`).toBe(false);
         expect(layout.themeToggleShown, `theme toggle ${at}`).toBe(false);
       }
-      // At the narrowest width the links that do not fit scroll inside the nav; Tab reaches each, and the browser
-      // scrolls a link it focuses into view when most of it is hidden (Chromium leaves a mostly visible one as is).
-      await page.setViewportSize({ width: 320, height: 800 });
-      await page.goto(`${origin}/about`);
-      expect((await measureHeader(page)).linksScroll).toBe(true);
-      const nav = page.getByRole("navigation", { name: "Site" });
-      await page.keyboard.press("Tab");
-      await page.keyboard.press("Tab");
-      for (const name of DEFAULT_LINKS) {
+      // Where the links do not fit they scroll inside the nav; Tab reaches each, and the focused one shows whole.
+      // A browser leaves a partly visible link where it is, so the header keeps the focused link's item inside the
+      // nav's box. 260px stands in for wider fonts (Linux), where less of each link fits.
+      for (const width of [320, 260]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto(`${origin}/about`);
+        expect((await measureHeader(page)).linksScroll).toBe(true);
+        const nav = page.getByRole("navigation", { name: "Site" });
         await page.keyboard.press("Tab");
-        const link = nav.getByRole("link", { name });
-        await expect(link).toBeFocused();
-        await expect(link).toBeInViewport({ ratio: 0.5 });
+        await page.keyboard.press("Tab");
+        for (const name of DEFAULT_LINKS) {
+          await page.keyboard.press("Tab");
+          const link = nav.getByRole("link", { name });
+          await expect(link).toBeFocused();
+          await expect(link, `${name} at ${width}px`).toBeInViewport({
+            ratio: 1,
+          });
+        }
       }
-      await expect(nav.getByRole("link", { name: "Contact" })).toBeInViewport({
-        ratio: 1,
-      });
     } finally {
       await context.close();
     }
