@@ -5,21 +5,14 @@
 //    then the starter site's own behavior
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import type axe from "axe-core";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  SITE_URL,
-  buildStarterSite,
-  copyExamples,
-  examplesDir,
-  skillsDir,
-  type Workspace,
-} from "../scripts/example-fixtures.ts";
+import { examplesDir, skillsDir } from "../scripts/example-fixtures.ts";
+import { serveStarterSite, type StarterServer } from "./starter-server.ts";
 
 const fixturePage = fileURLToPath(
   new URL("./fixtures/example-components.html", import.meta.url),
@@ -72,15 +65,18 @@ test.describe("example component pages", () => {
     await page.goto("/example-components/theme-toggle");
     const preview = page
       .locator("[data-demo-theme]")
-      .filter({ has: page.getByRole("button", { name: "Dark theme" }) });
-    const toggle = preview.getByRole("button", { name: "Dark theme" });
+      .filter({ has: page.getByTestId("theme-toggle") });
+    const toggle = preview.getByTestId("theme-toggle");
     const documentTheme = await page.locator("html").getAttribute("data-theme");
     const savedTheme = await page.evaluate(() => localStorage.getItem("theme"));
 
     await expect(preview).toHaveAttribute("data-demo-theme", "dark");
+    // The button names the action, so its name follows the preview's theme.
+    await expect(toggle).toHaveAccessibleName("Switch to light theme");
     await toggle.click();
 
     await expect(preview).toHaveAttribute("data-demo-theme", "light");
+    await expect(toggle).toHaveAccessibleName("Switch to dark theme");
     expect(await page.locator("html").getAttribute("data-theme")).toBe(
       documentTheme,
     );
@@ -95,7 +91,7 @@ test.describe("example component pages", () => {
     await expect(
       page
         .locator("[data-demo-theme]")
-        .filter({ has: page.getByRole("button", { name: "Dark theme" }) }),
+        .filter({ has: page.getByTestId("theme-toggle") }),
     ).toHaveAttribute("data-demo-theme", "light");
   });
 
@@ -149,79 +145,22 @@ test.describe("example component pages", () => {
 test.describe("built examples", () => {
   test.describe.configure({ mode: "serial" });
 
-  let ws: Workspace;
-  let server: ChildProcess;
+  let starter: StarterServer;
   let origin: string;
-  let serverLog = "";
-
-  async function freePort(): Promise<number> {
-    const probe = createServer();
-    await new Promise<void>((resolve, reject) => {
-      probe.once("error", reject);
-      probe.listen(0, "127.0.0.1", resolve);
-    });
-    const port = (probe.address() as AddressInfo).port;
-    await new Promise<void>((resolve, reject) =>
-      probe.close((error) => (error ? reject(error) : resolve())),
-    );
-    return port;
-  }
 
   test.beforeAll(async () => {
     test.setTimeout(180_000);
-    ws = copyExamples();
-    ws.write(
-      "starter-site/src/pages/example-components.html",
-      readFileSync(fixturePage, "utf8"),
+    starter = await serveStarterSite((ws) =>
+      ws.write(
+        "starter-site/src/pages/example-components.html",
+        readFileSync(fixturePage, "utf8"),
+      ),
     );
-    buildStarterSite(ws);
-    const port = await freePort();
-    origin = `http://localhost:${port}`;
-    server = spawn(
-      process.execPath,
-      [
-        join(ws.dir, "node_modules/@bascik/bascik/bin/bascik.js"),
-        "--server",
-        "--port",
-        String(port),
-      ],
-      {
-        cwd: join(ws.dir, "starter-site"),
-        env: { ...process.env, BASCIK_SITE_URL: SITE_URL, NO_COLOR: "1" },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    server.stdout?.on("data", (chunk) => {
-      serverLog += chunk;
-    });
-    server.stderr?.on("data", (chunk) => {
-      serverLog += chunk;
-    });
-    const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline) {
-      if (server.exitCode !== null)
-        throw new Error(`bascik --server exited early:\n${serverLog}`);
-      try {
-        if ((await fetch(`${origin}/`)).ok) return;
-      } catch {
-        /* not listening yet */
-      }
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-    throw new Error(`bascik --server did not answer:\n${serverLog}`);
+    origin = starter.origin;
   });
 
   test.afterAll(async () => {
-    if (server && server.exitCode === null) {
-      const exited = new Promise<void>((resolve) =>
-        server.once("exit", () => resolve()),
-      );
-      server.kill("SIGTERM");
-      const timer = setTimeout(() => server.kill("SIGKILL"), 5_000);
-      await exited;
-      clearTimeout(timer);
-    }
-    ws?.remove();
+    await starter?.stop();
   });
 
   test.describe("two of every component on one page", () => {
@@ -285,6 +224,8 @@ test.describe("built examples", () => {
         "site-header",
         "site-header-skip-link",
         "site-header-nav",
+        "site-header-brand",
+        "site-header-menu-button",
         "site-footer",
         "site-footer-nav",
       ])
@@ -312,6 +253,7 @@ test.describe("built examples", () => {
           "filter-list-search",
           "tab-group-tablist",
           "theme-toggle",
+          "site-header-menu-button",
         ]) {
           const controls = page.getByTestId(id);
           await expect(controls, id).toHaveCount(2);
@@ -362,7 +304,7 @@ test.describe("built examples", () => {
       await tabs(page.getByTestId("tabs-a")).nth(1).click();
       await page
         .getByTestId("theme-a")
-        .getByRole("button", { name: "Dark theme" })
+        .getByRole("button", { name: "Switch to dark theme" })
         .click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
       expect(await axeViolations(page, pageOfPairs)).toEqual([]);
@@ -538,17 +480,18 @@ test.describe("built examples", () => {
     test("theme toggles switch the page theme and stay in sync with each other", async ({
       page,
     }) => {
-      const a = page
-        .getByTestId("theme-a")
-        .getByRole("button", { name: "Dark theme" });
-      const b = page
-        .getByTestId("theme-b")
-        .getByRole("button", { name: "Dark theme" });
-      await expect(a).toHaveAttribute("aria-pressed", "false");
+      const a = page.getByTestId("theme-a").getByTestId("theme-toggle");
+      const b = page.getByTestId("theme-b").getByTestId("theme-toggle");
+      // Each button names the theme it switches to, and shows only its icon outside a wide container.
+      await expect(a).toHaveAccessibleName("Switch to dark theme");
+      await expect(a.getByText("Dark")).toBeHidden();
       await a.click();
-      await expect(a).toHaveAttribute("aria-pressed", "true");
-      await expect(b).toHaveAttribute("aria-pressed", "true");
+      await expect(a).toHaveAccessibleName("Switch to light theme");
+      await expect(b).toHaveAccessibleName("Switch to light theme");
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+      const box = await a.boundingBox();
+      expect(box?.width).toBe(44);
+      expect(box?.height).toBe(44);
     });
   });
 
@@ -598,16 +541,16 @@ test.describe("built examples", () => {
     }) => {
       await page.emulateMedia({ colorScheme: "light" });
       await page.goto(`${origin}/`);
-      const toggle = page.getByRole("button", { name: "Dark theme" });
-      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      const toggle = page.getByTestId("theme-toggle");
+      await expect(toggle).toHaveAccessibleName("Switch to dark theme");
       await toggle.click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
       await page.reload();
       // theme-init runs in <head>, so the attribute is set before the toggle's script runs at the end of the body.
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-      await expect(
-        page.getByRole("button", { name: "Dark theme" }),
-      ).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("theme-toggle")).toHaveAccessibleName(
+        "Switch to light theme",
+      );
       expect(
         await page.evaluate(
           () => getComputedStyle(document.body).backgroundColor,
