@@ -151,7 +151,7 @@ High unit test coverage numbers can create false confidence if tests only exerci
 
 ## License Source of Truth
 
-All published first-party Bascik packages are licensed under MIT. Bascik Studio (`studio/`, unreleased) is the exception: it is under the Elastic License 2.0, in `studio/LICENSE`, which is not derived from the root `LICENSE`; never call the studio open source or MIT. The root `LICENSE` is the source of truth for `@bascik/bascik`, `@bascik/adapter-cloudflare`, and `@bascik/adapter-netlify`; their committed package `LICENSE` files are copies for npm tarballs. `create-bascik`, `@bascik/language-server`, and the VS Code extension keep their own committed MIT `LICENSE` files.
+All published first-party Bascik packages are licensed under MIT. Bascik Studio (`studio/`, unreleased) is the exception: it is under the Elastic License 2.0, in `studio/LICENSE`, which is not derived from the root `LICENSE`; never call the studio open source or MIT. `LICENSING.md` at the root says which license covers which folder (the root `LICENSE` stays the exact MIT text, so GitHub detects it and the package copies stay clean); a folder that takes another license gets an entry there. The root `LICENSE` is the source of truth for `@bascik/bascik`, `@bascik/adapter-cloudflare`, and `@bascik/adapter-netlify`; their committed package `LICENSE` files are copies for npm tarballs. `create-bascik`, `@bascik/language-server`, and the VS Code extension keep their own committed MIT `LICENSE` files.
 
 - `docs/content/license.md`: the web-formatted MIT license rendered at `https://bascik.dev/license`
 - `LICENSE` (repo root): plain-text MIT license; **required** for GitHub license detection and as the `prepack` source
