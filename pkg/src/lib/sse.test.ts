@@ -54,7 +54,7 @@ describe("SseManager", () => {
 
     const client = sseManager.addClient(mockRes);
     expect(client).toBeDefined();
-    expect(writes).toContain("data: connected\n\n");
+    expect(writes).toContain(`data: connected boot=${sseManager.boot}\n\n`);
   });
 
   it("fires comment heartbeat periodically on interval", () => {
