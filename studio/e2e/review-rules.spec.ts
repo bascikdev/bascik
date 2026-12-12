@@ -41,7 +41,8 @@ test("the starter's old header at 390: every link shown, the theme button on a s
   ]);
   expect(phone[1]!.fact).toBe("it shows text, not an icon alone");
   expect(phone[0]!.fact).toMatch(
-    /^5 links all shown; its 6 controls sit on 2 lines/,
+    // How many lines depends on the machine's fonts (2 here, 3 on CI's); that it wraps is the finding.
+    /^5 links all shown; its 6 controls sit on [2-6] lines/,
   );
   expect(await found(page, 360)).toHaveLength(2);
   // From 480 wide a header may show its links; its text theme button is still a finding.

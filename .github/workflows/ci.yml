@@ -1333,7 +1333,18 @@ jobs:
         run: npx playwright install chromium
 
       - name: Run studio E2E tests
+        id: studio-e2e
         run: yarn studio:e2e
+
+      # What each failed test's page held when it failed; the log alone does not say where a timeout stopped.
+      - name: Upload failed studio E2E results
+        if: ${{ !cancelled() && steps.studio-e2e.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: studio-e2e-results
+          path: studio/test-results
+          if-no-files-found: ignore
+          retention-days: 7
 
   e2e-create:
     name: Create-Bascik Scaffold E2E
