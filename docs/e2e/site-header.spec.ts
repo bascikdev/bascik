@@ -61,13 +61,14 @@ function measureHeader(page: Page): Promise<Layout> {
     ];
     if (shown(menuButton)) parts.push(["menu", menuButton]);
     if (!inMenu && shown(themeToggle)) parts.push(["theme", themeToggle]);
-    // A link the nav scrolls (only without JavaScript) is seen only inside the nav's box, so clip it there.
+    // A link the nav scrolls (only without JavaScript) is seen only inside the nav's box, so clip it there. One
+    // scrolled wholly out of the nav (Linux fonts are wider) is an empty box on the nav's edge, not a part outside.
     const navBox = nav.getBoundingClientRect();
     const boxes = parts.map(([name, element]) => {
       const box = element.getBoundingClientRect();
       if (!nav.contains(element)) return { name, box };
-      const left = Math.max(box.left, navBox.left);
-      const right = Math.min(box.right, navBox.right);
+      const left = Math.min(Math.max(box.left, navBox.left), navBox.right);
+      const right = Math.max(left, Math.min(box.right, navBox.right));
       return {
         name,
         box: new DOMRect(left, box.top, Math.max(0, right - left), box.height),
