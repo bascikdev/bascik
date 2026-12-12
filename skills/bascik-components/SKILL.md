@@ -252,6 +252,26 @@ Production builds shorten these to hashes. Never hard-code a scoped name. Tests 
 
    `--select-chevron` is a global token holding an inline SVG chevron as a `url("data:image/svg+xml,...")`, stroked in the text color. A data URI cannot read `currentColor`, a custom property, or `light-dark()`, so declare the token once per theme: on `:root`, again inside `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {} }`, and again on `:root[data-theme="dark"]`. Write `background-image` after any `background` shorthand, which would reset it. Inside a flex or grid parent, add `min-width: 0; max-width: 100%` so a long option truncates instead of widening the select.
 
+10. **Cap content on wide screens; let backgrounds run edge to edge.** A page is used on 4K and ultrawide monitors and zoomed far out, so it must hold from 360px up to several thousand. A section with a full-width background keeps that background on its root and caps what is inside it, with one global token so every section lines up:
+
+    ```css
+    /* Global stylesheet: the side margin grows once the content reaches its cap. */
+    :root {
+      --content: 75rem;
+      --gutter: max(1.25rem, calc((100vw - var(--content)) / 2));
+    }
+    ```
+
+    ```css
+    /* Component: the color fills the screen, the words stay in the middle column. */
+    .band {
+      padding: 4rem var(--gutter);
+      background: var(--surface-alt);
+    }
+    ```
+
+    A plain `max-width` with `margin-inline: auto` on an inner element does the same job. Hang decorations from the content column, not the screen edge, never size text or a drawing with an uncapped `vw` (use `clamp()`), and repeat a pattern or ribbon enough to pass the widest screen. In a row of two colored halves, each half's content stays inside the middle column.
+
 ## Theming
 
 Global tokens use `light-dark()` with `color-scheme: light dark`, and `:root[data-theme="light|dark"]` pins the scheme. A head script applies the saved choice before first paint; a toggle button saves it. Copy both: `add-example.mjs theme-toggle theme-init`, and the token stylesheet with `add-example.mjs starter-site/src/pages/css/styles.css`.

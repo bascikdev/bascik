@@ -851,6 +851,22 @@ describe.each([true, false])(
       expect(plain.transpiledHtmlBody).not.toContain("aria-label");
     });
 
+    it("records on the root where the instance was written, with or without inheritance", () => {
+      const html = `<inner-box data-bascik-at="src/pages/a.html:3:5" class="user">x</inner-box><inner-box>y</inner-box>`;
+      for (const inheritAttributes of [true, false]) {
+        const result = viaCore(html, componentList(), PAGE_PATH, freshState(), {
+          inheritAttributes,
+        }).transpiledHtmlBody;
+        // Once: the usage without a position gets none.
+        expect(result.split("data-bascik-used-at").length).toBe(2);
+        expect(result).toMatch(
+          /^<article [^>]*data-bascik-used-at="src\/pages\/a\.html:3:5"/,
+        );
+        // The usage tag's own position is not carried over as the root's.
+        expect(result).not.toContain('data-bascik-at="src/pages/a.html:3:5"');
+      }
+    });
+
     it("leaves the tag unexpanded when scope returns null", () => {
       const html = `<inner-box>kept</inner-box><glow-card></glow-card>`;
       const result = viaCore(html, componentList(), PAGE_PATH, freshState(), {
