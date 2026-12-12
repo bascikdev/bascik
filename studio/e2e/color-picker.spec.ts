@@ -104,13 +104,20 @@ const put = (file: string, text: string) => {
   if (!existsSync(file) || read(file) !== text) writeFileSync(file, text);
 };
 
-/** The token as each frame's root element carries it (a preview), or "". */
+/**
+ * The token as each frame's root element carries it (a preview), or "".
+ * A frame that is reloading at that moment has no document to ask: the
+ * answer is then "reloading", which no test expects, so a poll asks again.
+ */
 const rootInk = (page: Page, name: string) =>
   frame(page, name)
     .locator("html")
-    .evaluate((root: HTMLElement) =>
-      root.style.getPropertyValue("--color-ink"),
-    );
+    .evaluate((root: HTMLElement) => root.style.getPropertyValue("--color-ink"))
+    .catch((error: unknown) => {
+      if (/Execution context was destroyed|Frame was detached/.test(`${error}`))
+        return "reloading";
+      throw error;
+    });
 
 test.beforeEach(async ({ page }) => {
   put(STYLES, STYLES_CSS);
