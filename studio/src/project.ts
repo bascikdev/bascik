@@ -8,6 +8,7 @@
  * under `src` (stylesheets, shared scripts) are read and, when already
  * there, replaced.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, realpathSync } from "node:fs";
 import {
   mkdir,
@@ -15,6 +16,7 @@ import {
   readFile,
   rename,
   rm,
+  rmdir,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -225,6 +227,19 @@ function checkSource(source: string): void {
   }
 }
 
+/**
+ * What hears of each project file just before the studio writes it, for the
+ * tool call in progress (after-change.ts reads the page's build before the
+ * change, to know when the dev server has built the change).
+ */
+const writeWatch = new AsyncLocalStorage<(path: string) => Promise<void>>();
+
+/** Run `run`; `before` is called with each file just before it is written. */
+export const watchingWrites = <T>(
+  before: (path: string) => Promise<void>,
+  run: () => Promise<T>,
+): Promise<T> => writeWatch.run(before, run);
+
 let temporaries = 0;
 /** A name beside `path` that no other write in flight is using. */
 export const temporaryName = (path: string): string =>
@@ -238,6 +253,7 @@ async function writeWhole(path: string, source: string): Promise<void> {
   checkSource(source);
   await mkdir(dirname(path), { recursive: true });
   const before = await textBefore(path);
+  await writeWatch.getStore()?.(path);
   const temporary = temporaryName(path);
   await writeFile(temporary, source);
   await rename(temporary, path);
@@ -259,6 +275,7 @@ export async function writeIfUnchanged(
 ): Promise<void> {
   checkSource(after);
   if (after === before) return;
+  await writeWatch.getStore()?.(path);
   const temporary = temporaryName(path);
   await writeFile(temporary, after);
   if ((await readFile(path, "utf8")) !== before) {
@@ -379,6 +396,71 @@ export async function writeComponent(
   source: string,
 ): Promise<void> {
   await writeWhole(await componentFile(project, name), source);
+}
+
+/**
+ * Where a file of a component the project does not have yet goes:
+ * `<first component root>/<component>/<path>`. Refuses a name that is not a
+ * component's, a path that is not plain names joined by `/`, a path that
+ * leaves the folder through a link, and a file that is already there.
+ */
+export function newComponentFile(
+  project: Project,
+  component: string,
+  path: string,
+): string {
+  const parts = path.split("/");
+  if (
+    !COMPONENT_NAME.test(component) ||
+    parts.some((part) => !/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(part))
+  ) {
+    throw new Error(
+      `"${component}/${path}" is not a component's file the studio can write.`,
+    );
+  }
+  const first = project.componentRoots[0]!;
+  const file = insideOrThrow(first, join(first, component, ...parts));
+  if (existsSync(file)) {
+    throw new Error(
+      `${relative(project.root, file).split(sep).join("/")} is already there, and the studio does not write over it. Nothing was written.`,
+    );
+  }
+  return file;
+}
+
+/** Write one file of a new component (see newComponentFile). Returns the file. */
+export async function addComponentFile(
+  project: Project,
+  component: string,
+  path: string,
+  source: string,
+): Promise<string> {
+  const file = newComponentFile(project, component, path);
+  await writeWhole(file, source);
+  return file;
+}
+
+/**
+ * Take back files addComponentFile wrote in a call that then failed, and
+ * the folders that leaves empty. A file that cannot be removed is left and
+ * returned, for the error to name.
+ */
+export async function removeAddedFiles(
+  files: readonly string[],
+): Promise<string[]> {
+  const left: string[] = [];
+  for (const file of files) {
+    try {
+      const before = await textBefore(file);
+      await rm(file);
+      await saved(file, before, null);
+      // Only an empty folder goes; one that holds anything stays.
+      await rmdir(dirname(file)).catch(() => {});
+    } catch {
+      left.push(file);
+    }
+  }
+  return left;
 }
 
 /**

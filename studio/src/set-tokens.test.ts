@@ -5,7 +5,7 @@ import { lastChange } from "./changes.ts";
 import { setRootCustomProperties, tokenDeclarations } from "./css.ts";
 import { withSide } from "../app/src/components/studio-inspector/color.ts";
 import { setToken, setTokens } from "./set-tokens.ts";
-import { testProject } from "./test-project.ts";
+import { notChecked, testProject } from "./test-project.ts";
 import { studioTools } from "./tools.ts";
 
 const SHEET = `/* tokens */
@@ -119,7 +119,7 @@ test("set_tokens writes the global stylesheet, says old and new values and the p
       "--color-accent: light-dark(#2457d6, #8ab0ff) -> light-dark(#b5541c, #f0a070)",
       "--color-surface: added, #fbf4ea",
       "It styles 2 pages: about.html, index.html.",
-    ].join("\n"),
+    ].join("\n") + notChecked("about.html, index.html"),
   );
   const written = readFileSync(
     join(project.root, "src/pages/css/styles.css"),

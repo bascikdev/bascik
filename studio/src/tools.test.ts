@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { invalidToolInput } from "./mcp.ts";
 import { readPage } from "./project.ts";
-import { testProject } from "./test-project.ts";
+import { notChecked, testProject } from "./test-project.ts";
 import {
   MAX_RENDERED_REPLY,
   renderedReply,
@@ -121,7 +121,7 @@ test("edit_page replaces one place, and refuses none or several", async () => {
       find: "Home",
       replace: "$& Shop",
     }),
-  ).toBe("Changed index.html.");
+  ).toBe("Changed index.html." + notChecked("index.html"));
   // A `$&` in the replacement is text, not a pattern.
   expect(await readPage(project, "index.html")).toBe("<h1>$& Shop</h1>");
   await expect(
@@ -265,7 +265,9 @@ test("an agent reaches the files beside a shared component outside src, and noth
       find: '"/about"',
       replace: '"/about", "/pricing"',
     }),
-  ).toBe("Changed ../components/site-header/links.ts.");
+  ).toBe(
+    "Changed ../components/site-header/links.ts." + notChecked("index.html"),
+  );
   expect(
     await run("read_file", { path: "../components/site-header/links.ts" }),
   ).toContain("/pricing");
@@ -362,7 +364,8 @@ test("an agent makes a variant, picks it for the selected tag, and reads the tok
   expect(
     await run("create_variant", { component: "book-card", name: "featured" }),
   ).toBe(
-    '<book-card> has the variant "featured": an empty rule for .card[data-variant="featured"] is at the end of its <style>. Fill that rule with edit_component (find ".card[data-variant="featured"] {" and add the declarations after it), then pick it for one tag with set_variant or data-variant="featured" on that tag.',
+    '<book-card> has the variant "featured": an empty rule for .card[data-variant="featured"] is at the end of its <style>. Fill that rule with edit_component (find ".card[data-variant="featured"] {" and add the declarations after it), then pick it for one tag with set_variant or data-variant="featured" on that tag.' +
+      notChecked("index.html"),
   );
   expect(JSON.parse(await run("list_components"))).toMatchObject([
     { name: "book-card", variants: ["featured"], variantProblem: null },
@@ -391,7 +394,7 @@ test("an agent makes a variant, picks it for the selected tag, and reads the tok
   const element = await describeElement(project, at);
   await saveSelection(project, { frame: "f1", at, version: element.version });
   expect(await run("set_variant", { name: "featured" })).toBe(
-    'The selected tag picks the variant "featured".',
+    'The selected tag picks the variant "featured".' + notChecked("index.html"),
   );
   expect(await readPage(project, "index.html")).toBe(
     html.replace(
@@ -401,7 +404,7 @@ test("an agent makes a variant, picks it for the selected tag, and reads the tok
   );
   // The selection follows the change, so the next call works too.
   expect(await run("set_variant", { name: "" })).toBe(
-    "The selected tag picks no variant.",
+    "The selected tag picks no variant." + notChecked("index.html"),
   );
   expect(await readPage(project, "index.html")).toBe(html);
 

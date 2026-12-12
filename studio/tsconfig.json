@@ -6,6 +6,7 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["node"],
     "noEmit": true,
+    "allowJs": true,
     "strict": true,
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,

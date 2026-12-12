@@ -7,6 +7,13 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { reviewPage, type Review } from "./review/review.ts";
+import { checked, CHECKER, runningUrl, type Checker } from "./after-change.ts";
+import {
+  addExample,
+  defaultExamplesSource,
+  listExamples,
+  loadCatalog,
+} from "./examples.ts";
 import { declaredProps } from "./source.ts";
 import {
   addFrame,
@@ -38,7 +45,6 @@ import {
   readPage,
   readSourceFile,
   routeOf,
-  serverFile,
   writeComponent,
   writePage,
   writeSourceFile,
@@ -83,14 +89,15 @@ export interface Tool {
  */
 export const STUDIO_INSTRUCTIONS = [
   "Bascik Studio: you build this Bascik project's pages on the person's canvas.",
-  "- Before designing, read what the project has: list_components and list_tokens.",
+  "- First read list_components and list_tokens.",
+  "- A common part (form, header, navigation, footer, dialog, menu, tabs): list_examples, then add_example and adapt it. They are tested; never start one from scratch.",
   "- Build with the project's components, their variants and its tokens (var(--name)). Never write a style attribute: styles go in a component's scoped <style>; a look for one use is a variant.",
   "- A page is a list of component tags: keep the site's own header, footer and head components; a new section is a new component. No pictures from other sites.",
-  "- Design for 360px wide first; it must hold at every width.",
-  "- For a look the person asks for, first set the accent, link, surface, text and font tokens with set_tokens, so the header, footer, links and buttons match.",
-  "- Review a page with review_page before you change it and after, and fix every finding at its source before saying it is done. In a shared component of this project: fix the component (every page using it improves) and say which pages change. After changing one, review_page another page that uses it. Never hide a finding with a one-page variant. Only outside the project (shared with other sites): say what is wrong and ask first. Look at the screenshots; check notChecked yourself or say so.",
+  "- Design for 360px first; it must hold at every width.",
+  "- For a look the person asks for, first set_tokens (accent, link, surface, text, font), so header, footer, links and buttons match.",
+  "- Every change answers with a page's review findings: fix every finding at its source before saying it is done, and review_page the other pages it names. In a shared component: fix the component (every page using it improves) and say which pages change. Never hide a finding with a one-page variant. Only outside the project (shared with other sites): say what is wrong and ask first. Look at the screenshots; check notChecked yourself or say so.",
   "- If the person has design guidance or design skills installed, follow them. Add some with: npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y",
-  "- Say what you changed and which file; the canvas shows it live.",
+  "- Say what you changed and in which file.",
 ].join("\n");
 
 const PAGE = {
@@ -128,8 +135,83 @@ const numbers = <Key extends string>(
   return found;
 };
 
-export function studioTools(project: Project): Tool[] {
+/** What the tools read from outside the project; tests give their own. */
+export interface StudioToolOptions {
+  /** Where the catalog is read from (examples.ts, loadCatalog). */
+  examples?: string;
+  /** How a change is checked (after-change.ts). */
+  checker?: Checker;
+}
+
+/**
+ * The studio's tools. Every tool's answer ends with what the review finds
+ * on a page the call changed, or why none was checked (after-change.ts); a
+ * call that changes no page answers as written here.
+ */
+export function studioTools(
+  project: Project,
+  options: StudioToolOptions = {},
+): Tool[] {
+  const examples = options.examples ?? defaultExamplesSource();
+  return toolsOf(project, examples).map((tool) => ({
+    ...tool,
+    run: async (input) => {
+      const { value, note } = await checked(
+        project,
+        async () => tool.run(input),
+        options.checker ?? CHECKER,
+      );
+      if (note === null) return value;
+      return typeof value === "string"
+        ? `${value}\n\n${note}`
+        : { ...value, text: `${value.text}\n\n${note}` };
+    },
+  }));
+}
+
+function toolsOf(project: Project, examples: string | undefined): Tool[] {
   return [
+    {
+      name: "list_examples",
+      description:
+        "List Bascik's example components: parts already written and tested in a browser, to copy instead of writing one from scratch. Call it before you write a common part: a form, a site header with navigation, a footer, a dialog, a menu, tabs, a filtered list, a copy button, a theme switch. Returns each one's name and what it is. Copy one into the project with add_example.",
+      inputSchema: schema(
+        {
+          filter: {
+            type: "string",
+            description:
+              'Words the name or description must hold, such as "form" or "dialog". Left out, every example.',
+          },
+        },
+        [],
+      ),
+      run: async (input) =>
+        json(
+          listExamples(
+            await loadCatalog(examples),
+            input.filter as string | undefined,
+          ),
+        ),
+    },
+    {
+      name: "add_example",
+      description:
+        "Copy an example component from list_examples into the project's first component folder (usually src/components), with any example components it uses. Writes nothing and says why when the project already has a component of that name, or when the examples cannot be read. The answer gives the files written, the tag to put in a page with its props, and the example's own setup notes. Then adapt it to the site with edit_component (tokens first); do not rewrite it.",
+      inputSchema: schema({
+        name: {
+          type: "string",
+          description: "An example's name from list_examples.",
+        },
+      }),
+      run: async (input) => {
+        const added = await addExample(
+          project,
+          await loadCatalog(examples),
+          input.name as string,
+        );
+        return told(project, added.files, added.text);
+      },
+    },
     {
       name: "list_frames",
       description:
@@ -755,21 +837,8 @@ export function renderedReply(status: number, html: string): string {
 
 /** Where the project's dev server is, as the running canvas wrote it down. */
 async function projectUrl(project: Project): Promise<string> {
-  try {
-    const { projectUrl: url } = JSON.parse(
-      await readFile(serverFile(project), "utf8"),
-    ) as { projectUrl?: unknown };
-    // The project's dev server listens on 127.0.0.1 behind the studio's
-    // gateway (gateway.ts); a canvas before that wrote localhost.
-    if (
-      typeof url === "string" &&
-      /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(url)
-    ) {
-      return url;
-    }
-  } catch {
-    // No file, or not the studio's: the same answer.
-  }
+  const url = await runningUrl(project);
+  if (url) return url;
   throw new Error(
     "The studio's canvas is not running for this project. Start it with bascik-studio, then try again.",
   );

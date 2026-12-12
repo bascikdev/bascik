@@ -23,3 +23,10 @@ export function testProject(
   }
   return openProject(root, componentRoots);
 }
+
+/**
+ * What a change's answer ends with when no canvas runs for the project, as
+ * in unit tests (after-change.ts): `pages` as the answer lists them.
+ */
+export const notChecked = (pages: string): string =>
+  `\n\nNot checked: the studio's canvas is not running, so no page was looked at. Start it with bascik-studio. Run review_page on ${pages} before saying it is done.`;

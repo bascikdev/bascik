@@ -308,11 +308,35 @@ export const reviewFolder = (page: string): string =>
 /**
  * Review `page` as the dev server at `projectUrl` builds it now. Throws an
  * Error whose message says what to do when the page cannot be reviewed.
+ * With `screenshots` false none is taken (the check after a change sends no
+ * image, and taking them is a quarter to a half of a review's time: README,
+ * "Checked after every change"); the page's earlier screenshots are removed
+ * either way, since they show the page before the change.
  */
-export async function reviewPage(
+export function reviewPage(
   project: Project,
   page: string,
   projectUrl: string,
+  options: { screenshots?: boolean } = {},
+): Promise<Review> {
+  // One review of a page at a time in this process: each removes the
+  // page's review folder and writes its record, and every change starts
+  // one (after-change.ts). At most one entry per page.
+  const key = `${project.root}\n${page}`;
+  const turn = (reviewing.get(key) ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => reviewNow(project, page, projectUrl, options));
+  reviewing.set(key, turn);
+  return turn;
+}
+
+const reviewing = new Map<string, Promise<unknown>>();
+
+async function reviewNow(
+  project: Project,
+  page: string,
+  projectUrl: string,
+  { screenshots: takeScreenshots = true }: { screenshots?: boolean },
 ): Promise<Review> {
   if (!pageExists(project, page)) throw new Error(`There is no page ${page}.`);
   const url = projectUrl + routeOf(page);
@@ -410,7 +434,7 @@ export async function reviewPage(
       const found = detect(snapshot);
       defects.push(...found.defects);
       unchecked.push(...found.unchecked);
-      const label = shots.get(width);
+      const label = takeScreenshots ? shots.get(width) : undefined;
       if (label) {
         const path = join(folder, `${width}.png`);
         const height = await tab.evaluate(
