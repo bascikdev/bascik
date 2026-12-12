@@ -171,6 +171,7 @@ export const NAV: NavSection[] = [
       { href: "/example-components/copy-button", label: "Copy Button" },
       { href: "/example-components/filter-list", label: "Filter List" },
       { href: "/example-components/contact-form", label: "Contact Form" },
+      { href: "/example-components/select-field", label: "Select Field" },
       { href: "/example-components/theme-toggle", label: "Theme Toggle" },
     ],
   },
