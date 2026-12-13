@@ -29,6 +29,14 @@
   let drag = null;
   /** A drag ends with a click the page must not get as a selection. */
   let ignoreClick = false;
+  /** The mark of the selected element when its text can be typed over in
+   * place (the canvas says so, from the server's rule: an element that
+   * holds only text the studio can write back), else null. */
+  let editableAt = null;
+  /** Set while text is typed in place: { element, at, before }. */
+  let editing = null;
+  /** Words typed in one go, at most: a paragraph, never a page. */
+  const MAX_TEXT = 10000;
 
   const send = (message) =>
     window.parent.postMessage({ studio: true, ...message }, studio);
@@ -155,6 +163,72 @@
     });
   }
 
+  /* ---- Typing on the page ----
+   * The rules:
+   * - Only the selected element, only when the canvas said its text is
+   *   editable, and only when it is drawn once on this page (the text of a
+   *   component's template, drawn at each use, is changed in the inspector,
+   *   where the panel says every use changes).
+   * - A click on it once it is selected (or "Edit text" in its menu) puts
+   *   the caret where the click was. The browser types plain text only
+   *   (contenteditable="plaintext-only"): no markup, no pasted styles.
+   * - Enter or a click elsewhere keeps the words: the page sends them and
+   *   the canvas saves them to the file as a "text" change, which writes
+   *   only the words, escaped. Escape puts back the words from before.
+   * - Nothing typed is sent when the words did not change.
+   */
+  function editableElement() {
+    if (!selected || editableAt !== selected.at) return null;
+    const found = elementsOf(selected);
+    return found.length === 1 ? found[0] : null;
+  }
+
+  function startEditing(element, x, y) {
+    if (editing) return;
+    editing = { element, at: selected.at, before: element.textContent };
+    element.setAttribute("contenteditable", "plaintext-only");
+    element.focus({ preventScroll: true });
+    const range = x === undefined ? null : document.caretRangeFromPoint?.(x, y);
+    const selection = getSelection();
+    selection.removeAllRanges();
+    if (range && element.contains(range.startContainer)) {
+      selection.addRange(range);
+    } else {
+      const end = document.createRange();
+      end.selectNodeContents(element);
+      end.collapse(false);
+      selection.addRange(end);
+    }
+    element.addEventListener("keydown", editKey);
+    element.addEventListener("blur", keepEdit);
+    send({ type: "editing", at: editing.at, on: true });
+  }
+
+  function stopEditing(keep) {
+    if (!editing) return;
+    const { element, at, before } = editing;
+    editing = null;
+    element.removeEventListener("keydown", editKey);
+    element.removeEventListener("blur", keepEdit);
+    element.removeAttribute("contenteditable");
+    const words = element.textContent ?? "";
+    if (!keep || words.length > MAX_TEXT) element.textContent = before;
+    else if (words !== before) send({ type: "text", at, text: words });
+    send({ type: "editing", at, on: false });
+    draw();
+  }
+  const keepEdit = () => stopEditing(true);
+
+  function editKey(event) {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      stopEditing(true);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      stopEditing(false);
+    }
+  }
+
   /** The siblings an element can be dropped beside: marked like it, from
    * the same file. */
   const fileOf = (at) =>
@@ -257,6 +331,8 @@
     "pointerdown",
     (event) => {
       if (!design || event.button !== 0 || !selected) return;
+      // In the words being typed, the pointer moves the caret.
+      if (editing?.element.contains(event.target)) return;
       // Only an element drawn once can be dragged: the template of a
       // component drawn several times has no one place on the page.
       const [only, ...others] = elementsOf(selected);
@@ -314,9 +390,21 @@
       type,
       (event) => {
         if (!design) return;
+        // A click in the words being typed places the caret or selects a
+        // word; the page's own handlers still do not get it.
+        if (editing?.element.contains(event.target)) {
+          event.stopPropagation();
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
         if (ignoreClick) return;
+        // A second click on selected text that can be typed over types.
+        const typable = type === "click" ? editableElement() : null;
+        if (typable && typable.contains(event.target)) {
+          startEditing(typable, event.clientX, event.clientY);
+          return;
+        }
         pick(event.target, type === "dblclick");
       },
       true,
@@ -394,6 +482,8 @@
     "keydown",
     (event) => {
       if (!event.ctrlKey && !event.metaKey) return;
+      // Words being typed are kept first, as a click elsewhere would.
+      if (event.key.toLowerCase() === "s") stopEditing(true);
       // Ctrl or Cmd with S saves the studio's open file, as it does
       // outside a frame; the browser's "save page" never opens over a page.
       if (event.key.toLowerCase() === "s" && !event.shiftKey && !event.altKey) {
@@ -494,6 +584,9 @@
       return;
     const message = event.data;
     if (message.type === "select") {
+      if (editing && editing.at !== message.at) stopEditing(true);
+      // Another element: whether its text is typable is told anew.
+      if (message.at !== editableAt) editableAt = null;
       // The canvas names the mark; which attribute carries it is found here.
       selected =
         typeof message.at === "string"
@@ -518,6 +611,14 @@
           ...about(),
         });
       }
+    } else if (message.type === "editable") {
+      editableAt =
+        message.on === true && typeof message.at === "string"
+          ? message.at
+          : null;
+    } else if (message.type === "edit-text") {
+      const typable = editableElement();
+      if (typable && message.at === selected?.at) startEditing(typable);
     } else if (message.type === "enter" && typeof message.at === "string") {
       // Into a component: select its own root, as a double click would.
       const tag = document.querySelector(
@@ -530,6 +631,7 @@
       hovered = null;
     } else if (message.type === "design") {
       design = message.on === true;
+      if (!design) stopEditing(true);
       hovered = null;
     } else if (message.type === "colors") {
       if (HEX.test(message.fill) && HEX.test(message.edge)) {

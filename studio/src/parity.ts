@@ -56,6 +56,7 @@ export const PARITY: Record<string, Parity> = {
   // The context menu of an element.
   "studio-context-edit": { view: VIEW.panel },
   "studio-context-inside": { view: VIEW.select },
+  "studio-context-edit-text": { tool: "change_element", op: "text" },
   "studio-context-component-source": { tool: "read_file" },
   "studio-context-source": { tool: "read_file" },
   "studio-context-move-back": { tool: "change_element", op: "step" },

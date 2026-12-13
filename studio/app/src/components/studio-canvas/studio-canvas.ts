@@ -1112,6 +1112,14 @@ window.addEventListener("message", (event) => {
       typeof message.pathname === "string" ? message.pathname : undefined;
     tell({ type: "design", on: design }, event.source as Window);
     tell({ type: "colors", ...pickColors() }, event.source as Window);
+    // A page loaded again (every save ends in a reload) is told again
+    // which selected text can be typed over.
+    if (editableAt !== null) {
+      tell(
+        { type: "editable", at: editableAt, on: true },
+        event.source as Window,
+      );
+    }
     if (!onPage(entry)) {
       if (picked?.frame === frame) pick(null);
       say("change", navigatedNote);
@@ -1167,6 +1175,18 @@ window.addEventListener("message", (event) => {
     };
     document.dispatchEvent(new CustomEvent("studio:pick", { detail: picked }));
   } else if (
+    message.type === "text" &&
+    // Only the selected element's words, with Select on, and only when it
+    // was offered for typing: a page's script cannot write other text.
+    design &&
+    frame === picked?.frame &&
+    message.at === picked?.at &&
+    message.at === editableAt &&
+    typeof message.text === "string" &&
+    message.text.length <= 10000
+  ) {
+    void change(message.at, { op: "text", text: message.text });
+  } else if (
     message.type === "move" &&
     // Only the selected element moves, and only with Select on: a page's
     // own script cannot move anything else by saying so.
@@ -1212,6 +1232,17 @@ function icon(path: string): SVGSVGElement {
   svg.append(line);
   return svg;
 }
+
+/* ---- Typing on the page (in-frame.js states the rules) ---- */
+
+/** The selected element's mark when its text can be typed over, else null:
+    the inspector says so once it has read the element from its file. */
+let editableAt: string | null = null;
+document.addEventListener("studio:editable", (event) => {
+  const { at, on } = (event as CustomEvent<{ at: string; on: boolean }>).detail;
+  editableAt = on ? at : null;
+  tell({ type: "editable", at, on });
+});
 
 /** Tell the inspector to do something to the selected element. */
 const act = (detail: object) =>
@@ -1293,6 +1324,14 @@ function openContext(x: number, y: number): void {
     },
     "edit",
   );
+  if (editableAt === at) {
+    item(
+      words("Type on the page", "Edit text in place"),
+      ICONS.edit,
+      () => tell({ type: "edit-text", at }),
+      "edit-text",
+    );
+  }
   if (inner) {
     item(
       words(`Edit the parts of ${humanize(name)}`, `Edit inside <${name}>`),

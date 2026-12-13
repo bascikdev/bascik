@@ -628,6 +628,12 @@ function draw(details: Details, pick: Pick): void {
   path.scrollLeft = path.scrollWidth;
 
   textGroup.hidden = details.text === null;
+  // Whether its words can be typed on the page (studio-canvas.ts).
+  document.dispatchEvent(
+    new CustomEvent("studio:editable", {
+      detail: { at: details.at, on: details.text !== null },
+    }),
+  );
   text.value = details.text ?? "";
 
   props.replaceChildren();

@@ -54,6 +54,11 @@ const drawn = async (page: Page) => {
           )?.value ?? "Untitled",
       ),
   );
+  // And its heading's words, which a test may have typed over.
+  const words = /<h1>([^<]*)<\/h1>/.exec(source())?.[1] ?? "";
+  await expect(shelf(page).getByRole("heading", { level: 1 })).toHaveText(
+    words.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"),
+  );
 };
 
 // Each test starts from the same page, with nothing selected.
@@ -87,6 +92,61 @@ test("clicking text selects it, and editing it changes the page's file", async (
   ).toBe(SHELF_HTML);
   // The selection followed the element through the redraw.
   await expect(text).toHaveValue("Staff picks & <rereads>");
+});
+
+test("selected text is typed over on the page: Enter keeps it in the file, Escape puts it back", async ({
+  page,
+}) => {
+  const heading = shelf(page).getByRole("heading", { level: 1 });
+  await expect(heading).toHaveText("Staff picks");
+  await heading.click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Staff picks",
+  );
+  // A second click types where it lands; the page's words, nothing else.
+  await heading.click();
+  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await heading.press("ControlOrMeta+a");
+  await heading.pressSequentially("Our <favorite> picks");
+  await heading.press("Enter");
+  await expect.poll(source).toContain("<h1>Our &lt;favorite&gt; picks</h1>");
+  expect(source().replace("Our &lt;favorite&gt; picks", "Staff picks")).toBe(
+    SHELF_HTML,
+  );
+  await drawn(page);
+
+  // Escape puts the words back and writes nothing.
+  const typed = shelf(page).getByRole("heading", { level: 1 });
+  await typed.click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Our <favorite> picks",
+  );
+  await typed.click();
+  await typed.pressSequentially(" again");
+  await typed.press("Escape");
+  await expect(typed).toHaveText("Our <favorite> picks");
+  await expect(typed).not.toHaveAttribute("contenteditable");
+  expect(source()).toContain("<h1>Our &lt;favorite&gt; picks</h1>");
+
+  // The right-click menu offers it too.
+  await typed.click({ button: "right" });
+  await page.getByTestId("studio-context-edit-text").click();
+  await expect(typed).toHaveAttribute("contenteditable", "plaintext-only");
+  await typed.press("Escape");
+});
+
+test("text drawn at each use of a component is not typed on the page", async ({
+  page,
+}) => {
+  // A book card's author line, inside its template, is drawn three times:
+  // it is changed in the inspector, where every use changes.
+  const title = shelf(page).getByText("Ada Okafor");
+  await title.dblclick();
+  await expect(page.getByTestId("studio-inspector-heading")).not.toHaveText(
+    "<book-card>",
+  );
+  await title.click();
+  await expect(title).not.toHaveAttribute("contenteditable");
 });
 
 test("a component's tag is selected with one click and its props are edited", async ({
