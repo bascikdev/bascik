@@ -192,8 +192,12 @@ export const createModuleGraph = (): ModuleGraph => {
     for (const listener of listeners) {
       try {
         listener(key);
-      } catch {
-        // A listener's failure is its own; the import that resolved goes on.
+      } catch (error) {
+        // A listener's failure is its own: the import that resolved goes on,
+        // and the developer is told the file may not reload on its own.
+        console.warn(
+          `[bascik] ${key} may not reload when it changes: ${String(error)}`,
+        );
       }
     }
   };
