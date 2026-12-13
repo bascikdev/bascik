@@ -402,6 +402,9 @@ describe("watchFiles – watcher setup", () => {
 describe("watchFiles – request-time helpers outside every source folder", () => {
   // The helper watcher is the one chokidar.watch starts with no paths; it
   // is given each helper the dev module graph records, one file at a time.
+  // Absolute on this machine, as the dev server makes them: on Windows,
+  // resolve("/project/x") is "D:\\project\\x".
+  const abs = (path: string): string => resolve(path);
   const helperWatcherIndex = (): number =>
     mockWatch.mock.calls.findIndex(
       (c) => Array.isArray(c[0]) && c[0].length === 0,
@@ -415,7 +418,7 @@ describe("watchFiles – request-time helpers outside every source folder", () =
   it("watches a helper the graph records outside the source folders, and not one inside them or in the output", async () => {
     const { moduleGraph } = await import("./module-graph.ts");
     const { pathToFileURL } = await import("node:url");
-    const before = pathToFileURL("/project/lib/before.ts").href;
+    const before = pathToFileURL(abs("/project/lib/before.ts")).href;
     moduleGraph.track(before);
     await watchFiles();
     const index = helperWatcherIndex();
@@ -424,20 +427,20 @@ describe("watchFiles – request-time helpers outside every source folder", () =
       typeof vi.fn
     >;
     // A helper already imported before the watchers started is watched too.
-    expect(add).toHaveBeenCalledWith("/project/lib/before.ts");
+    expect(add).toHaveBeenCalledWith(abs("/project/lib/before.ts"));
 
     moduleGraph.recordEdge(
-      pathToFileURL("/shared/helper.ts").href,
-      pathToFileURL("/project/src/api/route.ts").href,
+      pathToFileURL(abs("/shared/helper.ts")).href,
+      pathToFileURL(abs("/project/src/api/route.ts")).href,
     );
-    moduleGraph.track(pathToFileURL("/project/src/lib/inside.ts").href);
-    moduleGraph.track(pathToFileURL("/project/src/pages/page.ts").href);
+    moduleGraph.track(pathToFileURL(abs("/project/src/lib/inside.ts")).href);
+    moduleGraph.track(pathToFileURL(abs("/project/src/pages/page.ts")).href);
     moduleGraph.track(
       pathToFileURL(resolve(process.cwd(), "dist/out.js")).href,
     );
     expect(add.mock.calls.map((c) => c[0])).toEqual([
-      "/project/lib/before.ts",
-      "/shared/helper.ts",
+      abs("/project/lib/before.ts"),
+      abs("/shared/helper.ts"),
     ]);
   });
 
@@ -450,17 +453,17 @@ describe("watchFiles – request-time helpers outside every source folder", () =
     // Seen by the graph at modified time 1, then edited (2) before the
     // watcher reports that it watches the file.
     mockStatSync.mockReturnValue({ mtimeMs: 1 });
-    moduleGraph.track(pathToFileURL("/shared/edited.ts").href);
+    moduleGraph.track(pathToFileURL(abs("/shared/edited.ts")).href);
     mockStatSync.mockReturnValue({ mtimeMs: 2 });
-    getHandler(index, "add")?.("/shared/edited.ts");
+    getHandler(index, "add")?.(abs("/shared/edited.ts"));
     // Seen and watched with no edit between.
     mockStatSync.mockReturnValue({ mtimeMs: 5 });
-    moduleGraph.track(pathToFileURL("/shared/kept.ts").href);
-    getHandler(index, "add")?.("/shared/kept.ts");
+    moduleGraph.track(pathToFileURL(abs("/shared/kept.ts")).href);
+    getHandler(index, "add")?.(abs("/shared/kept.ts"));
     // An add the graph never asked for (a file that appears) reloads nothing.
-    getHandler(index, "add")?.("/shared/other.ts");
+    getHandler(index, "add")?.(abs("/shared/other.ts"));
     expect(mockScriptRegistryInvalidate.mock.calls).toEqual([
-      ["/shared/edited.ts"],
+      [abs("/shared/edited.ts")],
     ]);
     mockStatSync.mockReset();
   });
@@ -469,11 +472,11 @@ describe("watchFiles – request-time helpers outside every source folder", () =
     await watchFiles();
     const index = helperWatcherIndex();
     mockScriptRegistryInvalidate.mockReturnValue(false);
-    getHandler(index, "change")?.("/shared/helper.ts");
-    getHandler(index, "unlink")?.("/shared/helper.ts");
+    getHandler(index, "change")?.(abs("/shared/helper.ts"));
+    getHandler(index, "unlink")?.(abs("/shared/helper.ts"));
     expect(mockScriptRegistryInvalidate.mock.calls).toEqual([
-      ["/shared/helper.ts"],
-      ["/shared/helper.ts"],
+      [abs("/shared/helper.ts")],
+      [abs("/shared/helper.ts")],
     ]);
   });
 });
