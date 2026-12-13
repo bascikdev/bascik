@@ -136,18 +136,28 @@ ${body}`;
   });
 });
 
-test.each(["Ink: A Novel", "true", "#Books", "  Ink  ", "123", "Last\nShelf"])(
-  "quotes %j without changing its value",
-  async (title) => {
-    await writeFile(file("ink"), book);
-    const post = await readPost(project, "ink");
-    await savePost(project, "ink", { ...post, title }, post.version);
-    expect(await readFile(file("ink"), "utf8")).toContain(
-      `title: ${JSON.stringify(title)}\n`,
-    );
-    expect((await readPost(project, "ink")).title).toBe(title);
-  },
-);
+test.each([
+  "Ink: A Novel",
+  "true",
+  "#Books",
+  "  Ink  ",
+  "123",
+  "Last\nShelf",
+  "~",
+  ".inf",
+  "? Ink",
+  "- Ink",
+  "No",
+  "Ink: it's here",
+])("quotes %j without changing its value", async (title) => {
+  await writeFile(file("ink"), book);
+  const post = await readPost(project, "ink");
+  await savePost(project, "ink", { ...post, title }, post.version);
+  expect(await readFile(file("ink"), "utf8")).toContain(
+    `title: ${JSON.stringify(title)}\n`,
+  );
+  expect((await readPost(project, "ink")).title).toBe(title);
+});
 
 test.each(["../x", "a/b", "Ink", "a--b", "ink.md", "", "a".repeat(81)])(
   "refuses slug %j",
@@ -307,4 +317,23 @@ test("an article's page is the one [slug] page, or none", async () => {
   // Two pages that could show articles: the studio does not guess.
   await writeFile(join(pages, "[slug].html"), "<!doctype html>");
   expect(await articleRoute(at, "ink")).toBeNull();
+});
+
+test.each(["Ink", "Ink's shelf", "Six books, for now.", "Ada & Grace"])(
+  "writes %j bare, and reads it back the same",
+  async (title) => {
+    await writeFile(file("ink"), book);
+    const post = await readPost(project, "ink");
+    await savePost(project, "ink", { ...post, title }, post.version);
+    expect(await readFile(file("ink"), "utf8")).toContain(`title: ${title}\n`);
+    expect((await readPost(project, "ink")).title).toBe(title);
+  },
+);
+
+test("a file written with \\r\\n keeps \\r\\n on every line it saves", async () => {
+  await writeFile(file("ink"), book.replace(/\n/g, "\r\n"));
+  const post = await readPost(project, "ink");
+  await savePost(project, "ink", { ...post, title: "Ink" }, post.version);
+  const saved = await readFile(file("ink"), "utf8");
+  expect(saved.replace(/\r\n/g, "")).not.toContain("\n");
 });

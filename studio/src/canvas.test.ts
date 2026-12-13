@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import {
   MAX_FRAMES,
+  PREVIEW_FRAME,
   addFrame,
   loadCanvas,
   placeBeside,
@@ -176,5 +177,45 @@ test("the canvas holds at most MAX_FRAMES frames, and says so", async () => {
   writeFileSync(join(project.root, "studio.json"), JSON.stringify({ frames }));
   await expect(addFrame(project, "index.html")).rejects.toThrow(
     `The canvas holds at most ${MAX_FRAMES} frames, and it has ${MAX_FRAMES}. Remove a frame first.`,
+  );
+});
+
+test("a new frame takes the smallest free number, so frames never reach the article preview's", async () => {
+  const project = testProject({ "src/pages/index.html": "" });
+  const at = (id: string, y: number) => ({
+    id,
+    page: "index.html",
+    x: 0,
+    y,
+    width: 375,
+    height: 800,
+  });
+  writeFileSync(
+    join(project.root, "studio.json"),
+    JSON.stringify({ frames: [at("f1", 0), at("f3", 900)] }),
+  );
+  const added = await addFrame(project, "index.html");
+  expect(added.id).toBe("f2");
+});
+
+test(`studio.json may not name a frame at or past the preview's number (${PREVIEW_FRAME})`, async () => {
+  const project = testProject({ "src/pages/index.html": "" });
+  writeFileSync(
+    join(project.root, "studio.json"),
+    JSON.stringify({
+      frames: [
+        {
+          id: `f${PREVIEW_FRAME}`,
+          page: "index.html",
+          x: 0,
+          y: 0,
+          width: 375,
+          height: 800,
+        },
+      ],
+    }),
+  );
+  await expect(loadCanvas(project)).rejects.toThrow(
+    "studio.json holds a frame the studio cannot read",
   );
 });

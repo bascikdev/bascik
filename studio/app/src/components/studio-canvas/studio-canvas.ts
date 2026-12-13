@@ -1207,18 +1207,53 @@ window.addEventListener("message", (event) => {
       inner: typeof message.inner === "string" ? message.inner : null,
     };
     document.dispatchEvent(new CustomEvent("studio:pick", { detail: picked }));
+  } else if (message.type === "editing" && typeof message.at === "string") {
+    // Typing starts only on the selected element, with Select on, when it
+    // was offered for typing: a page's script cannot write other text. What
+    // is typed is kept with the version it was read at, so the words are
+    // saved even when the selection moves or Select goes off before they
+    // arrive. The frame sends the words before it says typing stopped.
+    typing =
+      message.on === true &&
+      design &&
+      frame === picked?.frame &&
+      message.at === picked.at &&
+      message.at === editableAt &&
+      picked.version
+        ? { frame, at: message.at, version: picked.version }
+        : null;
   } else if (
     message.type === "text" &&
-    // Only the selected element's words, with Select on, and only when it
-    // was offered for typing: a page's script cannot write other text.
-    design &&
-    frame === picked?.frame &&
-    message.at === picked?.at &&
-    message.at === editableAt &&
-    typeof message.text === "string" &&
-    message.text.length <= 10000
+    typing !== null &&
+    frame === typing.frame &&
+    message.at === typing.at &&
+    typeof message.text === "string"
   ) {
-    void change(message.at, { op: "text", text: message.text });
+    const { at, version } = typing;
+    typing = null;
+    if (message.text.length > 10000) {
+      say("change", TOO_LONG);
+    } else {
+      // Refused (the file changed, the server is down): the frame loads
+      // its page again, so it shows the words the file holds, not words
+      // that were never saved. The note says why.
+      void change(at, { op: "text", text: message.text }, version).then(
+        (saved) => {
+          const entry = shown.get(frame);
+          if (saved || !entry) return;
+          const view = part<HTMLIFrameElement>(entry.element, "view");
+          view.src = view.src;
+        },
+      );
+    }
+  } else if (
+    message.type === "text-too-long" &&
+    typing !== null &&
+    frame === typing.frame &&
+    message.at === typing.at
+  ) {
+    typing = null;
+    say("change", TOO_LONG);
   } else if (
     message.type === "move" &&
     // Only the selected element moves, and only with Select on: a page's
@@ -1271,6 +1306,11 @@ function icon(path: string): SVGSVGElement {
 /** The selected element's mark when its text can be typed over, else null:
     the inspector says so once it has read the element from its file. */
 let editableAt: string | null = null;
+/** The element being typed into on the page, and the version it was read
+    at: set when its frame says typing started, used once by its words. */
+let typing: { frame: string; at: string; version: string } | null = null;
+const TOO_LONG =
+  "Those words are over 10,000 characters, so they were not saved. Put long text in the source.";
 document.addEventListener("studio:editable", (event) => {
   const { at, on } = (event as CustomEvent<{ at: string; on: boolean }>).detail;
   editableAt = on ? at : null;
@@ -1439,12 +1479,17 @@ const pickColors = (): { fill: string; edge: string } => {
   };
 };
 
-/** Change an element in its source. The selection follows it. */
-async function change(at: string, body: object): Promise<void> {
-  const version = picked?.at === at ? picked.version : undefined;
+/** Change an element in its source. The selection follows it. True when
+    the file took the change. */
+async function change(
+  at: string,
+  body: object,
+  known?: string,
+): Promise<boolean> {
+  const version = known ?? (picked?.at === at ? picked.version : undefined);
   if (!version) {
-    say("change", "Select the element again before moving it.");
-    return;
+    say("change", "Select the element again, then try once more.");
+    return false;
   }
   let problem = "";
   try {
@@ -1471,6 +1516,7 @@ async function change(at: string, body: object): Promise<void> {
     problem = "The studio's server is not answering. The change was not saved.";
   }
   say("change", problem);
+  return problem === "";
 }
 
 document.addEventListener("studio:changed", (event) => {

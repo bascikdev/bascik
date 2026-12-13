@@ -166,17 +166,23 @@ function parse(text: string) {
   return { post, kept: kept.join("") };
 }
 
-// Quote ambiguous scalars so YAML and the starter both see the original string.
+// Written bare: a sentence that starts with a letter and holds only
+// letters, digits, spaces and . , ' ! ? ( ) & / - (none of which YAML reads
+// as anything but text there), and is not a word YAML reads as something
+// else (true, null, yes). Anything else (~, .inf, 123, "? x", a colon, a
+// #) in double quotes, which YAML and the starter both read back as the
+// same string.
 function stringValue(value: string) {
-  return value !== value.trim() ||
-    "[]{}#&*!|>'\"%@`".includes(value[0]) ||
-    /^- |: | #|[\r\n]|^(true|false|null)$/i.test(value) ||
-    !Number.isNaN(Number(value))
-    ? JSON.stringify(value)
-    : value;
+  return /^[A-Za-z]([A-Za-z0-9 .,'!?()&/-]*[A-Za-z0-9.,'!?()&/-])?$/.test(
+    value,
+  ) && !/^(true|false|null|yes|no|on|off|y|n)$/i.test(value)
+    ? value
+    : JSON.stringify(value);
 }
 
-function serialize(post: Post, kept: string) {
+/** The front matter in the file's own line ending (`eol`): a file written
+    with \r\n keeps \r\n on every line. */
+function serialize(post: Post, kept: string, eol = "\n") {
   const lines = [
     "---",
     `title: ${stringValue(post.title)}`,
@@ -186,7 +192,7 @@ function serialize(post: Post, kept: string) {
   if (post.updated) lines.push(`updated: ${post.updated}`);
   if (post.tags.length) lines.push(`tags: [${post.tags.join(", ")}]`);
   if (post.draft) lines.push("draft: true");
-  return `${lines.join("\n")}\n${kept}---\n${post.body}`;
+  return `${lines.join(eol)}${eol}${kept}---${eol}${post.body}`;
 }
 
 type Listing =
@@ -242,7 +248,8 @@ export async function savePost(
   // Check before recovering unknown fields, then again at replacement to catch intervening edits.
   if (textHash(text) !== version) throw new Error(stale);
   validate({ ...post });
-  const after = serialize(post, parse(text).kept);
+  const eol = /^---\r\n/.test(text) ? "\r\n" : "\n";
+  const after = serialize(post, parse(text).kept, eol);
   await writeIfUnchanged(path, text, after, stale);
   return { slug, version: textHash(after) };
 }

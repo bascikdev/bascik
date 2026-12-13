@@ -69,15 +69,33 @@ const note = byId<HTMLElement>(document.getElementById("note"));
 const keys = byId<HTMLElement>(document.getElementById("keys"));
 const save = byId<HTMLButtonElement>(document.getElementById("save"));
 
-const panel = () =>
-  document.querySelector<HTMLElement>('[data-testid="studio-panel"]');
+/** The side panel this view sits in (studio-inspector's aside). */
+const panel = (): HTMLElement | null => root.parentElement;
 
 keys.textContent = /Mac|iPhone|iPad/.test(navigator.platform)
   ? "⌘S saves"
   : "Ctrl+S saves";
 
-/** The open article as last read or saved, or null on the list. */
+/** The open article as last read or saved, or null on the list. Its body
+    is held as the text box shows it: line breaks as \n, without the blank
+    lines that start it. */
 let open: Article | null = null;
+/** How the open article's file writes what the text box does not show:
+    its line ending (a text box reads every one as \n) and the blank lines
+    before its words. A save puts both back, so only edited words change. */
+let shape = { crlf: false, lead: "" };
+/** A save on its way: a second one waits for it, rather than offering the
+    version the first one replaces. */
+let saving = false;
+/** What a failed request says: the server's own words when it refused,
+    else (no answer, or one that is not the studio's) that it is not
+    answering. */
+const problemOf = (error: unknown): string =>
+  error instanceof Error && error.name === "Error" && error.message
+    ? error.message
+    : NO_ANSWER;
+const NO_ANSWER =
+  "The studio's server is not answering. Reload the studio, then try again.";
 /** Asked once before unsaved words are left behind. */
 let leaveAsked = false;
 
@@ -118,7 +136,12 @@ function drawDirty(): void {
 }
 
 function fill(article: Article): void {
-  open = article;
+  const crlf = article.body.includes("\r\n");
+  const unix = article.body.replace(/\r\n/g, "\n");
+  const lead = /^\n*/.exec(unix)![0];
+  shape = { crlf, lead };
+  open = { ...article, body: unix.slice(lead.length) };
+  article = open;
   title.value = article.title;
   description.value = article.description;
   date.value = article.date;
@@ -195,6 +218,16 @@ back.addEventListener("click", () => {
 
 /* ---- The list ---- */
 
+/** 2026-02-03 as the person's language writes it ("Feb 3, 2026"): the day
+    as written, never moved by the time zone. */
+const readableDate = (day: string): string =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+
 async function drawList(): Promise<void> {
   show("list");
   listNote.textContent = "";
@@ -217,8 +250,7 @@ async function drawList(): Promise<void> {
         "No articles yet. Give the first one a title above.";
     }
   } catch {
-    listNote.textContent =
-      "The studio's server is not answering. Reload the studio, then try again.";
+    listNote.textContent = NO_ANSWER;
   }
 }
 
@@ -240,7 +272,7 @@ function row(post: Listing): HTMLLIElement {
     );
     button.disabled = true;
   } else {
-    meta.textContent = post.date ?? "";
+    meta.textContent = post.date ? readableDate(post.date) : "";
     if (post.draft) {
       const badge = document.createElement("span");
       badge.className = "badge";
@@ -264,9 +296,7 @@ async function openArticle(slug: string): Promise<void> {
     show("edit");
     title.focus();
   } catch (error) {
-    listNote.textContent =
-      (error as Error).message ||
-      "The studio's server is not answering. Reload the studio, then try again.";
+    listNote.textContent = problemOf(error);
   }
 }
 
@@ -292,9 +322,7 @@ newForm.addEventListener("submit", (event) => {
       await openArticle(data.slug);
       body.focus();
     } catch (error) {
-      listNote.textContent =
-        (error as Error).message ||
-        "The studio's server is not answering. Reload the studio, then try again.";
+      listNote.textContent = problemOf(error);
     }
   })();
 });
@@ -302,14 +330,22 @@ newForm.addEventListener("submit", (event) => {
 /* ---- Saving ---- */
 
 async function saveArticle(): Promise<void> {
-  if (!open || !dirty()) return;
+  if (!open || !dirty() || saving) return;
+  saving = true;
   const post = fields();
+  // Written back in the file's own shape (see `shape`).
+  const written = shape.lead + post.body;
+  const body = shape.crlf ? written.replace(/\n/g, "\r\n") : written;
   note.textContent = "Saving…";
   try {
     const response = await fetch("/api/posts", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ slug: open.slug, post, version: open.version }),
+      body: JSON.stringify({
+        slug: open.slug,
+        post: { ...post, body },
+        version: open.version,
+      }),
     });
     const data = (await response.json()) as {
       version?: string;
@@ -327,8 +363,14 @@ async function saveArticle(): Promise<void> {
   } catch {
     note.textContent =
       "The studio's server is not answering. The article was not saved.";
+  } finally {
+    saving = false;
   }
 }
+// Reloading or closing the studio with words not saved asks first.
+addEventListener("beforeunload", (event) => {
+  if (!root.hidden && dirty()) event.preventDefault();
+});
 
 for (const field of [title, description, date, updated, tags, draft, body]) {
   field.addEventListener("input", drawDirty);

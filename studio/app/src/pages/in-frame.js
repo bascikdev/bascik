@@ -102,7 +102,20 @@
         ]
       : [];
 
+  /** The element whose text can be typed over shows a text cursor, the
+      cue that a second click types into it. Only in this frame's live
+      page: nothing is written to the file. */
+  let textCursor = null;
+  function showTextCursor() {
+    const typable = design ? editableElement() : null;
+    if (typable === textCursor) return;
+    textCursor?.style.removeProperty("cursor");
+    typable?.style.setProperty("cursor", "text");
+    textCursor = typable;
+  }
+
   function draw() {
+    showTextCursor();
     let used = 0;
     const outline = (element, style) => {
       const rect = element.getBoundingClientRect();
@@ -119,9 +132,13 @@
         );
       }
       for (const element of elementsOf(selected)) {
+        // Being typed into: a dashed edge with no fill, so the words read
+        // clearly and the state shows.
         outline(
           element,
-          `outline:2px solid ${GREEN};outline-offset:-2px;box-shadow:inset 0 0 0 4px ${LIME};`,
+          editing?.element === element
+            ? `outline:2px dashed ${GREEN};outline-offset:2px;`
+            : `outline:2px solid ${GREEN};outline-offset:-2px;box-shadow:inset 0 0 0 4px ${LIME};`,
         );
       }
       if (drag?.target) {
@@ -200,6 +217,8 @@
       selection.addRange(end);
     }
     element.addEventListener("keydown", editKey);
+    element.addEventListener("keyup", ownKey);
+    element.addEventListener("input", ownKey);
     element.addEventListener("blur", keepEdit);
     send({ type: "editing", at: editing.at, on: true });
   }
@@ -209,17 +228,34 @@
     const { element, at, before } = editing;
     editing = null;
     element.removeEventListener("keydown", editKey);
+    element.removeEventListener("keyup", ownKey);
+    element.removeEventListener("input", ownKey);
     element.removeEventListener("blur", keepEdit);
     element.removeAttribute("contenteditable");
     const words = element.textContent ?? "";
-    if (!keep || words.length > MAX_TEXT) element.textContent = before;
-    else if (words !== before) send({ type: "text", at, text: words });
+    if (!keep) {
+      element.textContent = before;
+    } else if (words.length > MAX_TEXT) {
+      // Too long to save here: the old words come back, and the canvas
+      // says why.
+      element.textContent = before;
+      send({ type: "text-too-long", at });
+    } else if (words !== before) {
+      send({ type: "text", at, text: words });
+    }
     send({ type: "editing", at, on: false });
     draw();
   }
   const keepEdit = () => stopEditing(true);
 
+  /** Keys typed into the words are the person's, not the page's: the
+      page's own shortcuts (/, j, arrows) never see them. */
+  function ownKey(event) {
+    event.stopPropagation();
+  }
+
   function editKey(event) {
+    event.stopPropagation();
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       stopEditing(true);
@@ -574,6 +610,10 @@
       element.style.setProperty(property, value);
     }
   }
+
+  // The page is going away (a reload after a save, a link): typed words
+  // are sent first, not dropped.
+  addEventListener("pagehide", () => stopEditing(true));
 
   window.addEventListener("message", (event) => {
     if (

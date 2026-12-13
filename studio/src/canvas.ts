@@ -79,6 +79,7 @@ function checkFrame(value: unknown): Frame {
     value === null ||
     typeof frame.id !== "string" ||
     !/^f[1-9][0-9]*$/.test(frame.id) ||
+    Number(frame.id.slice(1)) >= PREVIEW_FRAME ||
     typeof frame.page !== "string" ||
     [frame.x, frame.y, frame.width, frame.height].some(
       (n) => n === undefined,
@@ -110,8 +111,18 @@ async function readFrames(project: Project): Promise<Frame[]> {
   return frames.map(checkFrame);
 }
 
-const nextId = (frames: Frame[]): string =>
-  `f${Math.max(0, ...frames.map((frame) => Number(frame.id.slice(1)))) + 1}`;
+/** The article preview's frame number (studio-articles). Canvas frames are
+    numbered below it, so the preview never shares a frame's origin. */
+export const PREVIEW_FRAME = 900;
+
+/** The smallest frame number not in use: at most MAX_FRAMES + 1, far below
+    PREVIEW_FRAME, however often frames are added and removed. O(frames). */
+function nextId(frames: Frame[]): string {
+  const used = new Set(frames.map((frame) => frame.id));
+  let n = 1;
+  while (used.has(`f${n}`)) n += 1;
+  return `f${n}`;
+}
 
 /** How wide a row of frames grows before the next frame starts a new row:
  * three frames of the default width. A single long row of every page would

@@ -72,6 +72,36 @@ test("an article's fields and words are edited, and saved over the version it op
   expect(readFileSync(LIST, "utf8")).toBe(theirs);
 });
 
+test("an article with Windows line endings opens unchanged and keeps them; a quick second save waits for the first", async ({
+  page,
+}) => {
+  const crlf = original.replace(/\r?\n/g, "\r\n");
+  writeFileSync(LIST, crlf);
+  await page.getByTestId("studio-articles-item-staff-reading-list").click();
+  await expect(page.getByTestId("studio-articles-title")).toHaveValue(
+    "The staff reading list",
+  );
+  // Nothing typed yet: nothing to save, whatever the file's line endings.
+  await expect(page.getByTestId("studio-articles-unsaved")).toBeHidden();
+  await expect(page.getByTestId("studio-articles-save")).toBeDisabled();
+  // The text box starts at the words, not at the file's blank line.
+  expect(await page.getByTestId("studio-articles-body").inputValue()).toMatch(
+    /^Our booksellers/,
+  );
+
+  await page.getByTestId("studio-articles-description").fill("Six books.");
+  const body = page.getByTestId("studio-articles-body");
+  await body.press("ControlOrMeta+s");
+  await body.press("ControlOrMeta+s");
+  await expect(page.getByTestId("studio-articles-note")).toHaveText("Saved.");
+  const saved = readFileSync(LIST, "utf8");
+  // The words and their line endings are as they were.
+  expect(saved.slice(saved.indexOf("\r\n---\r\n"))).toBe(
+    crlf.slice(crlf.indexOf("\r\n---\r\n")),
+  );
+  expect(saved).toContain("description: Six books.");
+});
+
 test("a new article starts as a draft with today's date, and shows in the list", async ({
   page,
 }) => {

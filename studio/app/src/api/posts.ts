@@ -10,12 +10,9 @@ import {
   savePost,
   type Post,
 } from "../../../src/posts.ts";
+import { PREVIEW_FRAME } from "../../../src/canvas.ts";
 import { answer } from "../lib/guard.ts";
 import { frameOrigin, project } from "../lib/studio.ts";
-
-/** The preview's frame number: past every canvas frame (MAX_FRAMES, 100),
-    so the preview never shares a frame's origin. */
-const PREVIEW_FRAME = "900";
 
 export const GET = async (request: Request): Promise<Response> => {
   const slug = new URL(request.url).searchParams.get("slug");
@@ -31,12 +28,19 @@ export const GET = async (request: Request): Promise<Response> => {
         preview:
           route === null
             ? null
-            : new URL(route, frameOrigin.replace("{n}", PREVIEW_FRAME)).href,
+            : new URL(route, frameOrigin.replace("{n}", String(PREVIEW_FRAME)))
+                .href,
       },
       { headers },
     );
   } catch (error) {
-    return Response.json({ error: (error as Error).message }, { status: 404 });
+    // A missing article is not found; one that cannot be read is a bad one.
+    const message = (error as Error).message;
+    const missing = message.startsWith("There is no article");
+    return Response.json(
+      { error: message },
+      { status: missing ? 404 : 400, headers },
+    );
   }
 };
 

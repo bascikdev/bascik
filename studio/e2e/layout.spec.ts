@@ -131,22 +131,28 @@ async function audit(): Promise<string[]> {
       problems.push("canvas: not the whole window while the panel is closed");
     }
   } else if (width < 1024) {
-    // A sheet under the canvas, at most 40% of the height.
+    // A sheet under the canvas, at most 40% of the height; 60% while it
+    // holds something written in (the source editor, an article), which
+    // needs the lines (studio-inspector.html, data-editing).
     if (box(inspector).top < box(canvas).bottom - 1) {
       problems.push("panel: not under the canvas under 1024 wide");
     }
-    if (box(inspector).height > 0.4 * innerHeight + 1) {
+    const share = (inspector as HTMLElement).dataset.editing ? 0.6 : 0.4;
+    if (box(inspector).height > share * innerHeight + 1) {
       problems.push(
-        `panel: ${Math.round(box(inspector).height)}px tall, over 40% of ${innerHeight}`,
+        `panel: ${Math.round(box(inspector).height)}px tall, over ${share * 100}% of ${innerHeight}`,
       );
     }
   } else {
     if (box(inspector).left < box(canvas).right - 1) {
       problems.push("panel: not beside the canvas from 1024 wide");
     }
-    if (box(inspector).width > 0.35 * width + 1) {
+    // At most 35% of the width; half while it holds something written in
+    // (studio-inspector.html, data-editing: min(44rem, 50vw)).
+    const part = (inspector as HTMLElement).dataset.editing ? 0.5 : 0.35;
+    if (box(inspector).width > part * width + 1) {
       problems.push(
-        `panel: ${Math.round(box(inspector).width)}px wide, over 35% of ${width}`,
+        `panel: ${Math.round(box(inspector).width)}px wide, over ${part * 100}% of ${width}`,
       );
     }
   }
@@ -305,7 +311,15 @@ async function audit(): Promise<string[]> {
       f.left >= column.right - 0.5 &&
       f.left - column.right <= 9 &&
       column.width <= (widest.get(label.parentElement) ?? 0) + 1;
-    if (!stacked && !beside) {
+    // A checkbox or radio button comes first, its words right after it, as
+    // every platform draws one.
+    const tick =
+      label.control instanceof HTMLInputElement &&
+      (label.control.type === "checkbox" || label.control.type === "radio") &&
+      Math.abs((f.top + f.bottom) / 2 - (t.top + t.bottom) / 2) <= 3 &&
+      t.left >= f.right - 0.5 &&
+      t.left - f.right <= 9;
+    if (!stacked && !beside && !tick) {
       problems.push(
         `label "${label.textContent!.replace(/\s+/g, " ").trim().slice(0, 24)}": not directly above or beside ${nameOf(label.control!)}`,
       );
@@ -691,6 +705,21 @@ test.describe.serial("the layout holds at every width from 360 to 1920", () => {
       "<p>",
     );
     expectNone(await sweep(page, "review findings"));
+  });
+
+  test("the articles list, then an article open with its formatting bar", async () => {
+    const articles = page.getByTestId("studio-canvas-articles");
+    if (await articles.isHidden()) {
+      await page.getByTestId("studio-canvas-more").click();
+    }
+    await articles.click();
+    await expect(page.getByTestId("studio-articles")).toBeVisible();
+    expectNone(await sweep(page, "articles list"));
+    await page.getByTestId("studio-articles-item-staff-reading-list").click();
+    await expect(page.getByTestId("studio-articles-title")).toBeVisible();
+    expectNone(await sweep(page, "an article open"));
+    await page.getByTestId("studio-articles-back").click();
+    await page.getByTestId("studio-articles-close").click();
   });
 });
 

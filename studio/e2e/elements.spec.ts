@@ -135,6 +135,87 @@ test("selected text is typed over on the page: Enter keeps it in the file, Escap
   await typed.press("Escape");
 });
 
+test("typed words are saved when Select goes off mid-typing, and the page's own keys never see them", async ({
+  page,
+}) => {
+  const heading = shelf(page).getByRole("heading", { level: 1 });
+  await heading.click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Staff picks",
+  );
+  // The page's own shortcuts: none fire while the person types.
+  await heading.evaluate(() => {
+    (window as unknown as { keys: number }).keys = 0;
+    document.addEventListener("keydown", () => {
+      (window as unknown as { keys: number }).keys += 1;
+    });
+  });
+  await heading.click();
+  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await heading.press("End");
+  await heading.pressSequentially(" today");
+  expect(
+    await heading.evaluate(() => (window as unknown as { keys: number }).keys),
+  ).toBe(0);
+  // Select goes off before the words arrive: they are still saved, at the
+  // version the element was read at.
+  await page.getByTestId("studio-canvas-mode").click();
+  await expect.poll(source).toContain("<h1>Staff picks today</h1>");
+  await page.getByTestId("studio-canvas-mode").click();
+  await drawn(page);
+});
+
+test("a typed save the file refuses shows the file's words again, with why", async ({
+  page,
+}) => {
+  await page.route("**/api/element", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({
+          status: 409,
+          json: { error: "shelf.html changed since it was read." },
+        })
+      : route.fallback(),
+  );
+  const heading = shelf(page).getByRole("heading", { level: 1 });
+  await heading.click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Staff picks",
+  );
+  await heading.click();
+  await heading.press("ControlOrMeta+a");
+  await heading.pressSequentially("Never saved");
+  await heading.press("Enter");
+  await expect(page.getByTestId("studio-canvas-status")).toContainText(
+    "changed since it was read",
+  );
+  // The frame loaded its page again: the file's words, not the typed ones.
+  await expect(shelf(page).getByRole("heading", { level: 1 })).toHaveText(
+    "Staff picks",
+  );
+  expect(source()).toBe(SHELF_HTML);
+});
+
+test("words over 10,000 characters are not saved, and the note says so", async ({
+  page,
+}) => {
+  const heading = shelf(page).getByRole("heading", { level: 1 });
+  await heading.click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Staff picks",
+  );
+  await heading.click();
+  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await heading.evaluate((element) => {
+    element.textContent = "a".repeat(10_001);
+  });
+  await heading.press("Enter");
+  await expect(page.getByTestId("studio-canvas-status")).toContainText(
+    "over 10,000 characters",
+  );
+  await expect(heading).toHaveText("Staff picks");
+  expect(source()).toBe(SHELF_HTML);
+});
+
 test("text drawn at each use of a component is not typed on the page", async ({
   page,
 }) => {
