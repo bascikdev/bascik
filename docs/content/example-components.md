@@ -2,7 +2,7 @@
 
 Working components that show how Bascik features fit together in real code. They are examples to read and learn from, not a component library: there is nothing to install or upgrade.
 
-Every component works with several instances on one page, uses [semantic HTML](/component-best-practices#use-htmls-elements) (a `<header>` that starts with a skip link and holds a `<nav>` in the site header, a `<form>` for the contact form, a `<dialog>` for the modal, a `<search>` around the filter box), has a `data-testid` on its root and each interactive part for [end-to-end tests](/testing/e2e-testing), passes `bascik --check` and the [linter](/tools/linter), and is tested in a browser on every change. The files live in the [`examples/` folder](https://github.com/bascikdev/bascik/tree/main/examples) of the Bascik repository, and these pages read them directly, so what you see here is the real source.
+Every component works with several instances on one page, uses [semantic HTML](/component-best-practices#use-htmls-elements) (a `<header>` that starts with a skip link and holds a `<nav>` in the site header, a `<form>` for the contact form, a `<dialog>` for the modal, a `<search>` around the filter box, a native `<select>` in the select field), has a `data-testid` on its root and each interactive part for [end-to-end tests](/testing/e2e-testing), passes `bascik --check` and the [linter](/tools/linter), and is tested in a browser on every change. The files live in the [`examples/` folder](https://github.com/bascikdev/bascik/tree/main/examples) of the Bascik repository, and these pages read them directly, so what you see here is the real source.
 
 ## Components
 
@@ -16,6 +16,7 @@ Every component works with several instances on one page, uses [semantic HTML](/
 | [Copy Button](/example-components/copy-button)   | The Clipboard API with an announced result, and a prop bound to an attribute           |
 | [Filter List](/example-components/filter-list)   | Live filtering of slotted list items                                                   |
 | [Contact Form](/example-components/contact-form) | Validation, a JSON `fetch`, field names as written, and the API route behind it        |
+| [Select Field](/example-components/select-field) | A native `<select>` with its own chevron, set in by the padding, in light and dark     |
 | [Theme Toggle](/example-components/theme-toggle) | Light and dark themes with no flash on load                                            |
 
 ## See a Technique in Use

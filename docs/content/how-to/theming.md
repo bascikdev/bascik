@@ -108,6 +108,8 @@ To offer system, light, and dark, use a `<select>` and remove the saved value fo
 </script>
 ```
 
+To style the select, copy the [Select Field](/example-components/select-field) example: it replaces the browser's arrow with a chevron from a `--select-chevron` token declared once per theme.
+
 ## Images in Dark Mode
 
 ```html
