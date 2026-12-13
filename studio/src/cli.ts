@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { gatewayToken, startGateway, type AuthHook } from "./gateway.ts";
@@ -39,6 +39,7 @@ import {
   type Project,
 } from "./project.ts";
 import { STUDIO_INSTRUCTIONS, studioTools } from "./tools.ts";
+import { readTheme, type Theme } from "./theme.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const APP_DIR = join(HERE, "..", "app");
@@ -62,7 +63,9 @@ Hosting options (each also an environment variable; see the README,
                          (BASCIK_STUDIO_ALLOW_ORIGINS, comma-separated)
   --auth <module>        a function that lets each request in or not (BASCIK_STUDIO_AUTH)
   --save-hook <module>   a function called after every write (BASCIK_STUDIO_SAVE_HOOK)
-  --mcp-http             serve MCP over HTTP at /mcp (BASCIK_STUDIO_MCP_HTTP=1)`;
+  --mcp-http             serve MCP over HTTP at /mcp (BASCIK_STUDIO_MCP_HTTP=1)
+  --theme <folder>       the studio's own look: theme.json, theme.css, logo.svg
+                         (BASCIK_STUDIO_THEME; see the README, "Themes")`;
 
 /** The Bascik CLI this package depends on: `bin/bascik.js` in its folder. */
 function bascikBin(): string {
@@ -147,7 +150,11 @@ function studioConfig(project: Project, studioUrl: string): string {
   return file;
 }
 
-async function runCanvas(project: Project, hosting: Hosting): Promise<number> {
+async function runCanvas(
+  project: Project,
+  hosting: Hosting,
+  theme: Theme | null,
+): Promise<number> {
   const auth = hosting.auth
     ? await loadHookFunction<AuthHook>(hosting.auth, "--auth")
     : null;
@@ -215,6 +222,7 @@ async function runCanvas(project: Project, hosting: Hosting): Promise<number> {
         STUDIO_FRAME_ORIGIN: hosting.frameOrigin,
         STUDIO_GATEWAY_TOKEN: token,
         STUDIO_SAVE_HOOK: hosting.saveHook ?? "",
+        STUDIO_THEME: theme?.folder ?? "",
         // What an agent runs to reach this project over MCP, for the canvas's
         // "Connect your agent" help: this Node and this command, so it works
         // whether or not bascik-studio is on the agent's PATH.
@@ -267,6 +275,7 @@ async function main(argv: string[]): Promise<number> {
       auth: { type: "string" },
       "save-hook": { type: "string" },
       "mcp-http": { type: "boolean" },
+      theme: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -310,7 +319,10 @@ async function main(argv: string[]): Promise<number> {
   if (input.port === input.projectPort) {
     throw new Error("--port and --project-port must be two ports.");
   }
-  return runCanvas(project, readHosting(input, process.cwd()));
+  // A theme that breaks a rule stops the studio here, with the reason.
+  const themeFolder = values.theme ?? process.env.BASCIK_STUDIO_THEME;
+  const theme = themeFolder ? readTheme(resolve(themeFolder)) : null;
+  return runCanvas(project, readHosting(input, process.cwd()), theme);
 }
 
 main(process.argv.slice(2)).then(

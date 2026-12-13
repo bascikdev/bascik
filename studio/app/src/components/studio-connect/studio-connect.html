@@ -1,5 +1,5 @@
 <!-- @bascik
-How to connect the person's own agent (Claude Code, VS Code Copilot, a local model) to the studio: the studio has no chat, and an agent works on the canvas through the studio's MCP server. It shows the command for Claude Code and the plain command for any other agent, both for this project, from `/api/agent`, and the optional command that adds design guidance skills to the agent, each on one line that scrolls, with a Copy button. It is a disclosure: open while nothing has been selected and it was never hidden; once anything is selected, or after Hide (which the browser keeps, `localStorage`, so it stays one line after a reload), it is the one line "Connect your agent", which opens it again.
+How to connect the person's own agent (Claude Code, VS Code Copilot, a local model) to the studio: the studio has no chat, and an agent works on the canvas through the studio's MCP server. It shows the command for Claude Code and the plain command for any other agent, both for this project, from `/api/agent`, and the optional command that adds design guidance skills to the agent, each on one line that scrolls, with a Copy button. It is a disclosure: open while nothing has been selected and it was never hidden; once anything is selected, or after the person folds it by its line (which the browser keeps, `localStorage`, so it stays one line after a reload; folding it is the only way to hide it, so no separate Hide button stands alone under it), it is the one line "Connect your agent", which opens it again.
 
 Props and slots: none. Around it: any block container; it takes the width it is given. It listens for `studio:pick` on `document`. It needs the studio's tokens from `style.css`.
 -->
@@ -73,9 +73,6 @@ Props and slots: none. Around it: any block container; it takes the width it is 
   }
   .row > button {
     flex: none;
-  }
-  .dismiss {
-    align-self: start;
   }
 </style>
 <details class="connect" id="connect" hidden data-testid="studio-connect">
@@ -156,14 +153,6 @@ npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y<
         </button>
       </div>
     </div>
-    <button
-      class="dismiss"
-      type="button"
-      id="connect-dismiss"
-      data-testid="studio-connect-dismiss"
-    >
-      Hide
-    </button>
   </div>
 </details>
 <script src="studio-connect.ts"></script>

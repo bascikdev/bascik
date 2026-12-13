@@ -23,7 +23,14 @@ import {
   removeFrame,
   type Frame,
 } from "./canvas.ts";
-import { changeElement, componentVariants, createVariant } from "./element.ts";
+import {
+  changeElement,
+  componentVariants,
+  createVariant,
+  describeElement,
+  readChange,
+  type ElementChange,
+} from "./element.ts";
 import { readTokens } from "./tokens.ts";
 import { setTokens } from "./set-tokens.ts";
 import { styleWarnings, withWarnings } from "./style-warnings.ts";
@@ -105,6 +112,43 @@ const PAGE = {
   description:
     "The page's path under src/pages, such as index.html or blog/first-post.html.",
 } as const;
+
+const ELEMENT_AT = {
+  type: "string",
+  description:
+    "An element's source position, file:line:column, such as src/pages/index.html:12:5, from get_selection or a review finding.",
+} as const;
+
+/** The inspector's changes change_element makes: all but extract (extract_selection). */
+const CHANGE_OPS = [
+  "text",
+  "prop",
+  "style",
+  "remove",
+  "duplicate",
+  "insert",
+  "move",
+  "step",
+  "variant",
+  "new-variant",
+  "variant-style",
+] as const;
+
+/** What change_element says it did, by op. */
+const CHANGE_DONE: Record<ElementChange["op"], string> = {
+  text: "Set its text.",
+  prop: "Set the prop.",
+  style: "Set the style in the component's scoped style.",
+  remove: "Removed it.",
+  duplicate: "Put a copy after it.",
+  insert: "Put the component's tag after it.",
+  extract: "Made a component of it.",
+  move: "Moved it.",
+  step: "Moved it one place.",
+  variant: "Set the variant it picks.",
+  "new-variant": "Made the variant and picked it.",
+  "variant-style": "Set the style of the variant it picks.",
+};
 
 const FRAME_ID = {
   type: "string",
@@ -500,6 +544,117 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
           name
             ? `The selected tag picks the variant "${name}".`
             : "The selected tag picks no variant.",
+        );
+      },
+    },
+    {
+      name: "describe_element",
+      description:
+        "Read one element as the studio's inspector shows it: its tag, file, line, text, props (and the defaults its component declares), whether it is in a page or a component, its rule in the component's scoped style, its variants, and its source. `version` is the version of its file: change_element must name it, so a change is never made to a file that changed since it was read.",
+      inputSchema: schema({ at: ELEMENT_AT }),
+      run: async (input) =>
+        json(await describeElement(project, input.at as string)),
+    },
+    {
+      name: "change_element",
+      description:
+        'Change one element the way the studio\'s inspector does, by its source position and its file\'s version from describe_element or get_selection. Ops: "text" sets the element\'s text (an element that holds only text). "prop" sets a component prop on a component\'s tag (name, value; an empty value means the prop is not written, so the component shows its default). "style" sets a CSS property in the component\'s scoped style, shared by every use of the component (property, value; an empty value removes the declaration); elements of a page take no style. "step" moves it one place among its siblings: by -1 before the previous one, by 1 after the next one (the person sees Move up/down or left/right). "move" puts it before or after another element of the same file (target, where). "duplicate" puts a copy after it. "remove" takes it out. "insert" adds a component\'s tag after it (name). "variant" picks one of its component\'s variants for this tag (name; empty for none). "new-variant" adds an empty variant to its component and picks it (name, componentVersion). "variant-style" sets a CSS property of the variant this tag picks, in the component (property, value, componentVersion; an empty value removes it). componentVersion is variant.version from describe_element. The answer gives the element\'s new at and version, for the next change.',
+      inputSchema: schema(
+        {
+          at: ELEMENT_AT,
+          version: {
+            type: "string",
+            description:
+              "The version of the element's file, from describe_element or get_selection.",
+          },
+          op: {
+            type: "string",
+            enum: CHANGE_OPS,
+            description: "Which change to make.",
+          },
+          text: { type: "string", description: 'For "text": the new text.' },
+          name: {
+            type: "string",
+            description:
+              'For "prop": the prop\'s name, such as title. For "insert": the component\'s tag name. For "variant" and "new-variant": the variant\'s name ("variant": empty for none).',
+          },
+          value: {
+            type: "string",
+            description:
+              'For "prop", "style" and "variant-style": the new value. Empty means none: the prop is not written, the declaration is removed.',
+          },
+          property: {
+            type: "string",
+            description:
+              'For "style" and "variant-style": a CSS property, such as padding.',
+          },
+          target: {
+            type: "string",
+            description:
+              'For "move": the source position of the element to put it beside, in the same file.',
+          },
+          where: {
+            type: "string",
+            enum: ["before", "after"],
+            description: 'For "move": before or after the target.',
+          },
+          by: {
+            type: "integer",
+            description:
+              'For "step": -1 for before the previous sibling, 1 for after the next one.',
+          },
+          componentVersion: {
+            type: "string",
+            description:
+              'For "new-variant" and "variant-style": variant.version from describe_element.',
+          },
+        },
+        ["at", "version", "op"],
+      ),
+      run: async (input) => {
+        const at = input.at as string;
+        // "extract" is extract_selection's: it is not offered here.
+        if (input.op === "extract") {
+          throw new Error("That is not a change the studio makes.");
+        }
+        // The same checks as the inspector's changes (readChange). An empty
+        // value is how a tool says null: no prop, no declaration, no variant.
+        const body: Record<string, unknown> = { ...input };
+        if (
+          ["prop", "style", "variant-style"].includes(input.op as string) &&
+          body.value === ""
+        ) {
+          body.value = null;
+        }
+        if (input.op === "variant" && body.name === "") body.name = null;
+        const change = readChange(body);
+        // A variant change writes the component's file too.
+        const files = [markFile(at)];
+        if (change.op === "new-variant" || change.op === "variant-style") {
+          const component = (
+            await describeElement(project, at, input.version as string)
+          ).variant;
+          if (component?.file) files.push(component.file);
+        }
+        const done = await changeElement(
+          project,
+          at,
+          input.version as string,
+          change,
+        );
+        // The person's inspector follows the element it shows.
+        const selection = await loadSelection(project);
+        if (selection?.at === at) {
+          await saveSelection(project, {
+            frame: selection.frame,
+            at: done.at,
+            version: done.version,
+          });
+        }
+        return told(
+          project,
+          files,
+          `${CHANGE_DONE[change.op]} The element is now at:\n${json(done)}`,
         );
       },
     },

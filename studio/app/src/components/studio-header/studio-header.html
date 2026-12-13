@@ -1,0 +1,218 @@
+<!-- @bascik
+The studio's header: the brand (logo, and its label while there is room) and the host's links. With no theme it is Bascik Studio's logo and no links; a theme (`--theme`, `src/theme.ts`) names the brand, where the logo leads (`home`), and links such as an account page or sign-out, so a host gives people their way around without the studio knowing about accounts. The bar is one row at every width: when the links do not fit beside the brand they move behind a menu button, whose menu opens under it (adapted from the `site-header` example component: measured, not set by breakpoints).
+
+Props and slots: none. Around it: the page's first row, above `<main>`. It reads `/api/theme/theme.json` once and sets the document's title to the brand's name.
+-->
+<style>
+  .header {
+    flex: none;
+    border-block-end: 1px solid var(--border-strong);
+    background: var(--surface);
+  }
+  /* One row, never wrapped: the brand keeps its width, the links take
+     what is left, the menu button keeps its own. */
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    block-size: 3rem;
+    padding-inline: var(--space-3) var(--space-2);
+  }
+  .brand {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-2);
+    min-block-size: 2.75rem;
+    padding-inline: var(--space-1);
+    border-radius: var(--r-sm);
+    color: var(--text);
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .brand[href]:hover {
+    background: var(--pressed);
+  }
+  .logo {
+    display: block;
+    block-size: 1.25rem;
+    inline-size: auto;
+  }
+  /* The brand's words, in the display face, as on the brand's own site. */
+  .label {
+    font-family: var(--display);
+    font-size: 1.0625rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  /* The nav is also the menu's popover: these rules undo the browser's
+     popover styles while it sits in the bar. */
+  .nav {
+    position: static;
+    display: flex;
+    flex: 1 1 0;
+    min-inline-size: 0;
+    inline-size: auto;
+    block-size: auto;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    background: none;
+    color: inherit;
+  }
+  .list {
+    display: flex;
+    gap: var(--space-1);
+    margin: 0 0 0 auto;
+    padding: 0;
+    list-style: none;
+    white-space: nowrap;
+  }
+  .item {
+    margin: 0;
+  }
+  .link {
+    display: flex;
+    align-items: center;
+    min-block-size: 2.75rem;
+    padding-inline: var(--space-3);
+    border-radius: var(--r-sm);
+    color: var(--text);
+    font-weight: 500;
+    text-decoration: none;
+  }
+  .link:hover {
+    background: var(--pressed);
+  }
+  .link:focus-visible {
+    outline-offset: -2px;
+  }
+  .menu-button {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+    margin-inline-start: auto;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .menu-button:hover {
+    background: var(--pressed);
+  }
+  /* Three bars that become a cross while the menu is open. */
+  .menu-icon,
+  .menu-icon::before,
+  .menu-icon::after {
+    display: block;
+    inline-size: 1.125rem;
+    block-size: 2px;
+    border-radius: 2px;
+    background: currentColor;
+  }
+  .menu-icon {
+    position: relative;
+  }
+  .menu-icon::before,
+  .menu-icon::after {
+    position: absolute;
+    left: 0;
+    content: "";
+  }
+  .menu-icon::before {
+    translate: 0 -5px;
+  }
+  .menu-icon::after {
+    translate: 0 5px;
+  }
+  .menu-button[aria-expanded="true"] .menu-icon {
+    background: transparent;
+  }
+  .menu-button[aria-expanded="true"] .menu-icon::before {
+    translate: 0 0;
+    rotate: 45deg;
+  }
+  .menu-button[aria-expanded="true"] .menu-icon::after {
+    translate: 0 0;
+    rotate: -45deg;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .menu-icon::before,
+    .menu-icon::after {
+      transition:
+        translate 150ms ease-out,
+        rotate 150ms ease-out;
+    }
+  }
+  /* Collapsed: the links did not fit, so the nav leaves the bar. */
+  .bar:has(> .menu-button:not([hidden])) .nav:not(:popover-open) {
+    display: none;
+  }
+  /* The open menu: a list under the button, right edges lined up; the
+     script sets its top and right. */
+  .nav:popover-open {
+    position: fixed;
+    inset: auto auto auto auto;
+    display: block;
+    min-inline-size: 12rem;
+    padding: var(--space-1);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r);
+    background: var(--elevated);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+  }
+  .nav:popover-open .list {
+    flex-direction: column;
+    gap: 0;
+    margin: 0;
+  }
+  .nav:popover-open .link {
+    padding-inline: var(--space-3);
+  }
+</style>
+<header class="header" data-testid="studio-header">
+  <div class="bar" id="bar">
+    <a class="brand" id="brand" data-testid="studio-brand"
+      ><img
+        class="logo"
+        id="logo"
+        src="/logo.svg"
+        alt="Bascik Studio"
+        height="20"
+        data-testid="studio-brand-logo"
+      /><span class="label" id="label" data-testid="studio-brand-label"
+        >Studio</span
+      ></a
+    >
+    <nav
+      class="nav"
+      id="nav"
+      aria-label="Account and site"
+      popover
+      data-testid="studio-header-nav"
+    >
+      <ul class="list" id="list" data-testid="studio-header-links"></ul>
+    </nav>
+    <button
+      class="menu-button"
+      id="menu-button"
+      type="button"
+      popovertarget="nav"
+      aria-controls="nav"
+      aria-expanded="false"
+      aria-label="Menu"
+      data-testid="studio-header-menu-button"
+      hidden
+    >
+      <span class="menu-icon"></span>
+    </button>
+  </div>
+</header>
+<script src="studio-header.ts"></script>

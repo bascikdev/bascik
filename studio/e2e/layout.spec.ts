@@ -119,9 +119,14 @@ async function audit(): Promise<string[]> {
     );
   }
   if (!open) {
+    // The whole window under the studio's header.
+    const header = document
+      .querySelector('[data-testid="studio-header"]')!
+      .getBoundingClientRect();
     if (
       Math.abs(box(canvas).width - width) > 1 ||
-      Math.abs(box(canvas).height - innerHeight) > 1
+      Math.abs(box(canvas).top - header.bottom) > 1 ||
+      Math.abs(box(canvas).height - (innerHeight - header.bottom)) > 1
     ) {
       problems.push("canvas: not the whole window while the panel is closed");
     }
@@ -705,6 +710,7 @@ test("the toolbar's More menu holds what does not fit, and works from the keyboa
   const menu = page.getByTestId("studio-canvas-menu");
 
   // Wide: everything is in the toolbar.
+  await page.setViewportSize({ width: 1920, height: 900 });
   await expect(more).toBeHidden();
   await expect(
     page.getByTestId("studio-canvas-bar").getByTestId("studio-canvas-remove"),
@@ -733,26 +739,27 @@ test("the toolbar's More menu holds what does not fit, and works from the keyboa
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
 
-  // Choosing an action runs it and closes the menu.
+  // Choosing an action runs it and closes the menu: index.html has one
+  // frame, so Remove frame says why it stays.
   await more.click();
-  await menu.getByTestId("studio-canvas-edit").click();
+  await menu.getByTestId("studio-canvas-remove").click();
   await expect(menu).toBeHidden();
-  await expect(page.getByTestId("studio-canvas-source")).toBeVisible();
-  await page.getByTestId("studio-canvas-cancel").click();
+  await expect(page.getByTestId("studio-canvas-status")).toContainText(
+    "only frame of index.html",
+  );
 
   // Wide again: everything is back in the toolbar, in order.
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1920, height: 900 });
   await expect(more).toBeHidden();
   const names = [
     "Zoom out",
     /%$/,
     "Zoom in",
     "Select",
-    "Review",
-    "+ Phone",
-    "+ Tablet",
-    "Duplicate",
-    "Source",
+    "Check all widths",
+    "Add phone frame",
+    "Add tablet frame",
+    "Copy page as draft",
     "Remove frame",
     "Inspector",
   ];

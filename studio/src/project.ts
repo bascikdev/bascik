@@ -621,6 +621,28 @@ export async function writeSourceFile(
   return shown;
 }
 
+/**
+ * Replace a text file, as `writeSourceFile`, only when it still holds
+ * `before` (what the editor opened): otherwise nothing is written and the
+ * error says so. Returns the name it is shown by.
+ */
+export async function writeSourceFileIfUnchanged(
+  project: Project,
+  path: string,
+  before: string,
+  after: string,
+): Promise<string> {
+  const { file, shown } = sourceFile(project, path);
+  if (!existsSync(file)) throw new Error(`There is no file ${shown}.`);
+  await writeIfUnchanged(
+    file,
+    before,
+    after,
+    `${shown} changed since you opened it. Copy your changes, close it and open it again.`,
+  );
+  return shown;
+}
+
 /** Where a running canvas writes down the address of the project's dev server. */
 export const serverFile = (project: Project): string =>
   join(project.root, ".bascik", "studio", "server.json");

@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -140,6 +141,30 @@ test.beforeAll(async () => {
   }
   project = join(base, "fixture");
   log = join(base, "saves.jsonl");
+  // The host's own look (--theme): a made-up brand, where its logo leads,
+  // and its links in the header.
+  const theme = join(base, "theme");
+  mkdirSync(theme);
+  writeFileSync(
+    join(theme, "theme.json"),
+    JSON.stringify({
+      name: "Acme Sites",
+      label: "Acme Sites",
+      home: "https://acme.example.test/",
+      links: [
+        { label: "Account", href: "/account" },
+        { label: "Sign out", href: "/signout" },
+      ],
+    }),
+  );
+  writeFileSync(
+    join(theme, "theme.css"),
+    ":root { --accent: light-dark(#7a1f5c, #e07ab8); }",
+  );
+  writeFileSync(
+    join(theme, "logo.svg"),
+    '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#7a1f5c"/></svg>',
+  );
   proxy = await startProxy();
   studio = spawn(
     process.execPath,
@@ -160,6 +185,8 @@ test.beforeAll(async () => {
       "--save-hook",
       join(HERE, "..", "hosting", "save-log.ts"),
       "--mcp-http",
+      "--theme",
+      join(base, "theme"),
     ],
     {
       env: { ...process.env, STUDIO_TOKEN: TOKEN, STUDIO_SAVE_LOG: log },
@@ -267,6 +294,67 @@ test("through a reverse proxy at a public name: the canvas works, frames are iso
     writeFileSync(file, before);
   }
   await expect(heading).toHaveText("About", { timeout: 15_000 });
+});
+
+test("the host's theme: its brand and its links in the header, which fold into a menu on a phone", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto(`${STUDIO}/`);
+  await expect(page).toHaveTitle("Acme Sites");
+  const brand = page.getByTestId("studio-brand");
+  await expect(brand).toHaveAttribute("href", "https://acme.example.test/");
+  await expect(brand).toHaveAccessibleName("Acme Sites, home");
+  await expect(page.getByTestId("studio-brand-logo")).toHaveAttribute(
+    "src",
+    "/api/theme/logo.svg",
+  );
+  await expect(page.getByTestId("studio-brand-label")).toHaveText("Acme Sites");
+  // The theme's stylesheet comes after the studio's: its accent wins.
+  expect(
+    await page.evaluate(() =>
+      getComputedStyle(document.documentElement)
+        .getPropertyValue("--accent")
+        .trim(),
+    ),
+  ).toContain("#7a1f5c");
+  const links = page.getByTestId("studio-header-links").getByRole("link");
+  await expect(links).toHaveText(["Account", "Sign out"]);
+  await expect(links.nth(1)).toHaveAttribute("href", "/signout");
+  const menu = page.getByTestId("studio-header-menu-button");
+  await expect(menu).toBeHidden();
+
+  // A phone too narrow for the brand and both links: a menu button, on the
+  // same row, and the links in its menu.
+  await page.setViewportSize({ width: 300, height: 700 });
+  await expect(menu).toBeVisible();
+  const row = async () =>
+    page.evaluate(() =>
+      [
+        '[data-testid="studio-brand"]',
+        '[data-testid="studio-header-menu-button"]',
+      ].map((selector) => {
+        const box = document.querySelector(selector)!.getBoundingClientRect();
+        return Math.round(box.top + box.height / 2);
+      }),
+    );
+  const [brandMiddle, menuMiddle] = await row();
+  expect(Math.abs(brandMiddle! - menuMiddle!)).toBeLessThanOrEqual(1);
+  await expect(links.first()).toBeHidden();
+  await menu.click();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await expect(links.first()).toBeFocused();
+  await expect(links).toHaveText(["Account", "Sign out"]);
+  const inside = await page
+    .getByTestId("studio-header-nav")
+    .evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      return box.left >= 0 && box.right <= innerWidth;
+    });
+  expect(inside).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await expect(menu).toBeFocused();
 });
 
 test("MCP over HTTP with the bearer-token hook: refused without it, the tools and review_page's images with it", async () => {

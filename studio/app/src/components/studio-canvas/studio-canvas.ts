@@ -1,4 +1,7 @@
 import { frameUrl } from "./frame-url.ts";
+import { notReadyNote, reloadDelay } from "./ready.ts";
+import { zoomKey } from "./zoom.ts";
+import { ARROW, markFile, movesFor } from "../../lib/moves.ts";
 import {
   focusFrame,
   layoutOf,
@@ -33,6 +36,17 @@ interface Pick {
   version?: string;
   /** Its ancestors' marks and its own, outermost first. */
   path: { at: string; tag: string }[];
+  /** How it sits among its siblings (in-frame.js `placeOf`), or null. */
+  place?: Place | null;
+  /** For a component's tag: the component's own root mark, or null. */
+  inner?: string | null;
+}
+
+/** Across a row or down a column, and whether it is first or last. */
+interface Place {
+  axis: "row" | "row-rtl" | "column";
+  first: boolean;
+  last: boolean;
 }
 
 const REFRESH_MS = 1500;
@@ -57,13 +71,8 @@ const copy = byId<HTMLButtonElement>(document.getElementById("copy"));
 const review = byId<HTMLButtonElement>(document.getElementById("review"));
 const phone = byId<HTMLButtonElement>(document.getElementById("phone"));
 const tablet = byId<HTMLButtonElement>(document.getElementById("tablet"));
-const edit = byId<HTMLButtonElement>(document.getElementById("edit"));
 const remove = byId<HTMLButtonElement>(document.getElementById("remove"));
-const source = byId<HTMLDialogElement>(document.getElementById("source"));
-const sourceTitle = byId<HTMLElement>(document.getElementById("source-title"));
-const code = byId<HTMLTextAreaElement>(document.getElementById("code"));
-const save = byId<HTMLButtonElement>(document.getElementById("save"));
-const cancel = byId<HTMLButtonElement>(document.getElementById("cancel"));
+const context = byId<HTMLElement>(document.getElementById("context"));
 const more = byId<HTMLButtonElement>(document.getElementById("more"));
 const menu = byId<HTMLElement>(document.getElementById("menu"));
 const actionsRule = byId<HTMLElement>(document.getElementById("actions-rule"));
@@ -78,22 +87,15 @@ const offerPhone = byId<HTMLButtonElement>(
 /* ---- The toolbar: one row, and a More menu for what does not fit ---- */
 
 /** The controls that can go to the More menu, in the toolbar's order. */
-const OVERFLOW: HTMLElement[] = [
-  switcher,
-  review,
-  phone,
-  tablet,
-  copy,
-  edit,
-  remove,
-];
+const OVERFLOW: HTMLElement[] = [switcher, review, phone, tablet, copy, remove];
 /** The toolbar's distance from each side of the canvas. */
 const BAR_INSET = 8;
 
 /**
  * Put every action in the toolbar, then, while it is wider than the canvas
- * leaves it, move the rightmost into the More menu. Zoom and Select always
- * stay. Measured, not set by breakpoints, so it is right at every width.
+ * leaves it, move the rightmost into the More menu. Zoom, Select and the
+ * panel button always stay. Measured, not set by breakpoints, so it is
+ * right at every width.
  * O(actions).
  */
 function layoutBar(): void {
@@ -108,7 +110,12 @@ function layoutBar(): void {
     if (bar.offsetWidth <= room) break;
     menu.prepend(button);
   }
-  actionsRule.hidden = menu.children.length === OVERFLOW.length;
+  const left = OVERFLOW.filter((each) => bar.contains(each) && !each.hidden);
+  actionsRule.hidden = left.length === 0;
+  // Only hidden actions in the menu: nothing to offer under More.
+  more.hidden = ![...menu.children].some(
+    (each) => !(each as HTMLElement).hidden,
+  );
 }
 new ResizeObserver(layoutBar).observe(canvas);
 
@@ -134,6 +141,8 @@ const shown = new Map<
     frame: Frame;
     element: HTMLElement;
     ready: boolean;
+    /** True when it was loaded again RELOAD_TRIES times and is still not ready. */
+    gaveUp?: boolean;
     pathname?: string;
     /** The origin this frame's page is served from, and speaks from. */
     origin: string;
@@ -350,12 +359,27 @@ function select(id: string | null): void {
   for (const [frameId, { element }] of shown) {
     element.classList.toggle("selected", frameId === selected);
   }
-  for (const button of [phone, tablet, copy, edit, remove]) {
-    button.disabled = selected === null;
+  // The frame actions show only while a frame is selected: a toolbar of
+  // grayed-out buttons reads as broken. The toolbar is measured again only
+  // when they come or go (it closes an open More menu).
+  const none = selected === null;
+  if (phone.hidden !== none) {
+    for (const button of [review, phone, tablet, copy, remove]) {
+      button.hidden = none;
+    }
+    layoutBar();
   }
-  review.disabled = selected === null || reviewing;
+  review.disabled = reviewing;
   drawOffer();
 }
+
+/** The note for frames that gave up loading, or "" when none did. */
+const stuck = (): string => {
+  const pages = [...shown.values()]
+    .filter((entry) => !entry.ready && entry.gaveUp)
+    .map((entry) => entry.frame.page);
+  return pages.length === 0 ? "" : notReadyNote(pages.join(", "));
+};
 
 /** What went wrong with the last change, and with the last read. */
 const problems = { change: "", read: "" };
@@ -430,16 +454,27 @@ function add(frame: Frame, src: URL): HTMLElement {
 /**
  * A frame for a page just written can ask for it before the project's dev
  * server has built it, and get "not found", which never redraws itself. So a
- * frame whose page has not said it is ready is loaded again: after 2
- * seconds, then 4, then every 8.
+ * frame whose page has not said it is ready is loaded again (ready.ts,
+ * `reloadDelay`: after 2 seconds, 4, then 8, at most RELOAD_TRIES times).
+ * A page that is still not ready then is left as it is, and the status says
+ * so: a frame never reloads on its own forever.
  */
-function loadAgainUntilReady(id: string, delay: number): void {
+function loadAgainUntilReady(id: string, tries = 0): void {
+  const delay = reloadDelay(tries);
+  if (delay === null) {
+    const entry = shown.get(id);
+    if (entry && !entry.ready) {
+      entry.gaveUp = true;
+      say("read", stuck());
+    }
+    return;
+  }
   setTimeout(() => {
     const entry = shown.get(id);
     if (!entry || entry.ready) return;
     const view = part<HTMLIFrameElement>(entry.element, "view");
     view.src = view.src;
-    loadAgainUntilReady(id, Math.min(delay * 2, 8000));
+    loadAgainUntilReady(id, tries + 1);
   }, delay);
 }
 
@@ -466,7 +501,7 @@ async function refresh(): Promise<void> {
     );
     return;
   }
-  say("read", "");
+  say("read", stuck());
   frameOrigin = data.frameOrigin;
   maxFrames = data.maxFrames;
   const seen = new Set<string>();
@@ -480,10 +515,11 @@ async function refresh(): Promise<void> {
       frame,
       element,
       ready: entry?.ready ?? false,
+      gaveUp: entry?.gaveUp,
       pathname: entry?.pathname,
       origin: entry?.origin ?? src.origin,
     });
-    if (!entry) loadAgainUntilReady(frame.id, 2000);
+    if (!entry) loadAgainUntilReady(frame.id);
     drawFrame(frame, element);
   }
   for (const [id, { element }] of shown) {
@@ -715,25 +751,106 @@ canvas.addEventListener("pointerdown", (event) => {
   );
 });
 
-canvas.addEventListener(
+/* ---- Zoom: every zoom gesture over the studio zooms the canvas ---- */
+
+/** Zoom the canvas by a factor around a point on screen (client pixels). */
+function zoomAround(clientX: number, clientY: number, factor: number): void {
+  const box = canvas.getBoundingClientRect();
+  view = zoomAt(view, { x: clientX - box.left, y: clientY - box.top }, factor);
+  drawView();
+}
+
+/** The canvas's middle, on screen: where a zoom from the keyboard or a panel centers. */
+const middle = () => {
+  const box = canvas.getBoundingClientRect();
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+};
+
+/** A point in a frame's page, on screen: the frame's place plus the zoom. */
+function onScreen(id: string, x: number, y: number) {
+  const view = shown.get(id);
+  if (!view) return middle();
+  const box = part(view.element, "view").getBoundingClientRect();
+  const scale = box.width / view.frame.width;
+  return { x: box.left + x * scale, y: box.top + y * scale };
+}
+
+/** The factor a wheel's deltaY zooms by: smooth, and the same both ways. */
+const wheelFactor = (deltaY: number) =>
+  Math.exp(-Math.max(-100, Math.min(100, deltaY)) / 200);
+
+function zoomFromKey(key: string, at = middle()): boolean {
+  const action = zoomKey(key);
+  if (action === null) return false;
+  if (action === "reset") {
+    view = zoomAt(
+      view,
+      {
+        x: at.x - canvas.getBoundingClientRect().left,
+        y: at.y - canvas.getBoundingClientRect().top,
+      },
+      1 / view.scale,
+    );
+    drawView();
+  } else zoomAround(at.x, at.y, action === "in" ? 1.25 : 0.8);
+  return true;
+}
+
+// Ctrl or Cmd with the wheel (a trackpad pinch in Chrome, Edge and Firefox)
+// anywhere in the studio, toolbar and panel included, zooms the canvas: the
+// browser's own page zoom would push the toolbar and panel out of the
+// window. Over the canvas it zooms around the pointer, elsewhere around the
+// canvas's middle. A plain wheel over the canvas pans it; elsewhere it
+// scrolls as usual. Over a frame the frame's page says so (in-frame.js).
+document.addEventListener(
   "wheel",
   (event) => {
-    if (bar.contains(event.target as Node) || source.open) return;
-    if (menu.matches(":popover-open")) menu.hidePopover();
+    const zoom = event.ctrlKey || event.metaKey;
+    const overCanvas =
+      canvas.contains(event.target as Node) &&
+      !bar.contains(event.target as Node);
+    if (!zoom && !overCanvas) return;
     event.preventDefault();
-    if (event.ctrlKey || event.metaKey) {
-      const box = canvas.getBoundingClientRect();
-      view = zoomAt(
-        view,
-        { x: event.clientX - box.left, y: event.clientY - box.top },
-        Math.exp(-event.deltaY / 200),
-      );
-    } else {
-      view = { ...view, x: view.x - event.deltaX, y: view.y - event.deltaY };
+    if (menu.matches(":popover-open")) menu.hidePopover();
+    if (context.matches(":popover-open")) context.hidePopover();
+    if (zoom) {
+      const at = overCanvas ? { x: event.clientX, y: event.clientY } : middle();
+      zoomAround(at.x, at.y, wheelFactor(event.deltaY));
+      return;
     }
+    view = { ...view, x: view.x - event.deltaX, y: view.y - event.deltaY };
     drawView();
   },
-  { passive: false },
+  { passive: false, capture: true },
+);
+// Safari's pinch is a gesture, not a wheel.
+let pinchFrom = 1;
+for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
+  document.addEventListener(
+    type,
+    (event) => {
+      event.preventDefault();
+      const gesture = event as Event & {
+        scale: number;
+        clientX: number;
+        clientY: number;
+      };
+      if (type === "gesturestart") pinchFrom = 1;
+      if (type !== "gesturechange") return;
+      zoomAround(gesture.clientX, gesture.clientY, gesture.scale / pinchFrom);
+      pinchFrom = gesture.scale;
+    },
+    { passive: false, capture: true },
+  );
+}
+// Ctrl or Cmd with + - 0 zooms the canvas, not the page.
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    if (zoomFromKey(event.key)) event.preventDefault();
+  },
+  true,
 );
 
 function zoomButton(factor: number): void {
@@ -827,43 +944,6 @@ remove.addEventListener("click", () => {
   if (selected !== null) void send("DELETE", "/api/frame", { id: selected });
 });
 
-edit.addEventListener("click", async () => {
-  const frame = selectedFrame();
-  if (!frame) return;
-  try {
-    const response = await fetch(
-      `/api/page?page=${encodeURIComponent(frame.page)}`,
-    );
-    const data = (await response.json()) as { html?: string; error?: string };
-    if (!response.ok || data.html === undefined) {
-      say("change", data.error ?? `The studio answered ${response.status}.`);
-      return;
-    }
-    say("change", "");
-    sourceTitle.textContent = frame.page;
-    code.value = data.html;
-    source.dataset.page = frame.page;
-    source.showModal();
-  } catch {
-    say(
-      "change",
-      "The studio's server is not answering. The page was not opened.",
-    );
-  }
-});
-cancel.addEventListener("click", () => source.close());
-save.addEventListener("click", async () => {
-  // The dialog stays open when the save fails, so nothing typed is lost.
-  if (
-    await send("POST", "/api/page", {
-      page: source.dataset.page,
-      html: code.value,
-    })
-  ) {
-    source.close();
-  }
-});
-
 /* ---- Elements: what is selected inside a frame ---- */
 
 /** Say something to the page in every frame, or in one. */
@@ -943,6 +1023,17 @@ const isPath = (value: unknown): value is Pick["path"] =>
     (step) => typeof step?.at === "string" && typeof step?.tag === "string",
   );
 
+/** A frame's word on where the element sits, checked. */
+function placeOf(value: unknown): Place | null {
+  const place = value as Place | null;
+  return place &&
+    ["row", "row-rtl", "column"].includes(place.axis) &&
+    typeof place.first === "boolean" &&
+    typeof place.last === "boolean"
+    ? { axis: place.axis, first: place.first, last: place.last }
+    : null;
+}
+
 const onPage = (entry: { frame: Frame; pathname?: string }): boolean =>
   entry.pathname !== undefined &&
   entry.pathname.replace(/\/$/, "") === entry.frame.route.replace(/\/$/, "");
@@ -959,11 +1050,31 @@ window.addEventListener("message", (event) => {
   const entry = shown.get(frame)!;
   if (event.origin !== entry.origin) return;
   const message = event.data as Record<string, unknown>;
+  const number = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) ? value : null;
+  // Zooms come from any page in a frame, even one it navigated to.
+  if (message.type === "zoom" || message.type === "pinch") {
+    const x = number(message.x);
+    const y = number(message.y);
+    const by =
+      message.type === "zoom"
+        ? wheelFactor(number(message.deltaY) ?? 0)
+        : number(message.by);
+    if (x === null || y === null || by === null || by <= 0) return;
+    const at = onScreen(frame, x, y);
+    zoomAround(at.x, at.y, Math.max(0.5, Math.min(2, by)));
+    return;
+  }
+  if (message.type === "zoom-key") {
+    if (typeof message.key === "string") zoomFromKey(message.key);
+    return;
+  }
   if (message.type === "ready") {
     entry.ready = true;
     entry.pathname =
       typeof message.pathname === "string" ? message.pathname : undefined;
     tell({ type: "design", on: design }, event.source as Window);
+    tell({ type: "colors", ...pickColors() }, event.source as Window);
     if (!onPage(entry)) {
       if (picked?.frame === frame) pick(null);
       say("change", navigatedNote);
@@ -982,17 +1093,41 @@ window.addEventListener("message", (event) => {
     isPath(message.path)
   ) {
     select(frame);
-    pick({ frame, at: message.at, path: message.path });
+    pick({
+      frame,
+      at: message.at,
+      path: message.path,
+      place: placeOf(message.place),
+      inner: typeof message.inner === "string" ? message.inner : null,
+    });
+  } else if (
+    message.type === "menu" &&
+    design &&
+    picked?.frame === frame &&
+    message.at === picked.at
+  ) {
+    const x = number(message.x);
+    const y = number(message.y);
+    if (x !== null && y !== null) {
+      const at = onScreen(frame, x, y);
+      openContext(at.x, at.y);
+    }
   } else if (
     message.type === "path" &&
     picked !== null &&
     frame === picked.frame &&
     message.at === picked.at &&
     isPath(message.path) &&
-    JSON.stringify(message.path) !== JSON.stringify(picked.path)
+    JSON.stringify([message.path, message.place, message.inner ?? null]) !==
+      JSON.stringify([picked.path, picked.place, picked.inner ?? null])
   ) {
     // The marks of a changed file are new: the frame sends the path again.
-    picked = { ...picked, path: message.path };
+    picked = {
+      ...picked,
+      path: message.path,
+      place: placeOf(message.place),
+      inner: typeof message.inner === "string" ? message.inner : null,
+    };
     document.dispatchEvent(new CustomEvent("studio:pick", { detail: picked }));
   } else if (
     message.type === "move" &&
@@ -1012,6 +1147,178 @@ window.addEventListener("message", (event) => {
     });
   }
 });
+
+/* ---- The context menu: a right click on an element in a frame ---- */
+
+const SVG = "http://www.w3.org/2000/svg";
+/** Each item's icon, a path in a 16 × 16 box. */
+const ICONS = {
+  edit: "M3 13h3l7-7-3-3-7 7v3ZM9 4l3 3",
+  inside: "M2.5 2.5h11v11h-11zM5.5 5.5h5v5h-5z",
+  source: "M5.5 4 2 8l3.5 4M10.5 4 14 8l-3.5 4",
+  duplicate: "M5.25 5.25h8.5v8.5h-8.5zM10.5 3V2.25H2.25v8.25H3",
+  delete: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.75 9h5.5l.75-9",
+};
+
+function icon(path: string): SVGSVGElement {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.classList.add("glyph");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const line = document.createElementNS(SVG, "path");
+  line.setAttribute("d", path);
+  line.setAttribute("fill", "none");
+  line.setAttribute("stroke", "currentColor");
+  line.setAttribute("stroke-width", "1.5");
+  svg.append(line);
+  return svg;
+}
+
+/** Tell the inspector to do something to the selected element. */
+const act = (detail: object) =>
+  document.dispatchEvent(new CustomEvent("studio:act", { detail }));
+
+/** Open a file in the side panel's source editor, at a line. */
+function openSource(at: string): void {
+  openForSelection();
+  document.dispatchEvent(
+    new CustomEvent("studio:source", { detail: markFile(at) }),
+  );
+}
+
+/** Select a component's own root, inside the frame, as a double click would. */
+function enter(at: string): void {
+  if (!picked) return;
+  const entry = shown.get(picked.frame);
+  const page = entry && part<HTMLIFrameElement>(entry.element, "view");
+  if (entry && page?.contentWindow) {
+    page.contentWindow.postMessage(
+      { studio: true, type: "enter", at },
+      entry.origin,
+    );
+  }
+}
+document.addEventListener("studio:enter", (event) =>
+  enter((event as CustomEvent<{ at: string }>).detail.at),
+);
+
+/**
+ * The menu for the selected element, at a point on screen: edit it in the
+ * inspector; for a component's tag, go inside it or open its source; view
+ * the element's source; move it (named for where it goes, moves.ts),
+ * duplicate it, delete it. A move it cannot make is shown, off, with why.
+ */
+function openContext(x: number, y: number): void {
+  if (!picked) return;
+  const at = picked.at;
+  const inner = picked.inner ?? null;
+  // The selected element's own step of the path (the path goes on to what
+  // was under the pointer, inside it).
+  const name = picked.path.find((step) => step.at === at)?.tag ?? "element";
+  const items: (HTMLElement | null)[] = [];
+  const item = (
+    label: string,
+    path: string,
+    run: () => void,
+    testid: string,
+    blocked = "",
+  ) => {
+    const button = document.createElement("button");
+    // Written out here: Bascik scopes a class name written as a literal.
+    button.className = "item";
+    button.type = "button";
+    button.setAttribute("role", "menuitem");
+    button.dataset.testid = `studio-context-${testid}`;
+    button.append(icon(path), label);
+    if (blocked) {
+      button.disabled = true;
+      button.title = blocked;
+    }
+    button.addEventListener("click", () => {
+      context.hidePopover();
+      run();
+    });
+    items.push(button);
+  };
+  const rule = () => {
+    const line = document.createElement("hr");
+    line.className = "line";
+    items.push(line);
+  };
+  item(
+    "Edit in the inspector",
+    ICONS.edit,
+    () => {
+      openForSelection();
+      document.dispatchEvent(new CustomEvent("studio:focus-inspector"));
+    },
+    "edit",
+  );
+  if (inner) {
+    item(`Edit inside <${name}>`, ICONS.inside, () => enter(at), "inside");
+    item(
+      `Open <${name}>'s source`,
+      ICONS.source,
+      () => openSource(inner),
+      "component-source",
+    );
+  }
+  item("View source", ICONS.source, () => openSource(at), "source");
+  rule();
+  for (const move of movesFor(picked.place)) {
+    item(
+      move.label,
+      ARROW[move.arrow],
+      () => act({ op: "step", by: move.by }),
+      `move-${move.by < 0 ? "back" : "ahead"}`,
+      move.blocked,
+    );
+  }
+  item(
+    "Duplicate",
+    ICONS.duplicate,
+    () => act({ op: "duplicate" }),
+    "duplicate",
+  );
+  item("Delete", ICONS.delete, () => act({ op: "remove" }), "delete");
+  context.replaceChildren(...(items as HTMLElement[]));
+  context.showPopover();
+  // At the pointer, kept inside the window.
+  const { width, height } = context.getBoundingClientRect();
+  const left = Math.max(4, Math.min(x, innerWidth - width - 4));
+  const top = Math.max(4, Math.min(y, innerHeight - height - 4));
+  context.style.left = `${left}px`;
+  context.style.top = `${top}px`;
+  context.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+}
+// The arrow keys walk the menu's items.
+context.addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  event.preventDefault();
+  const buttons = [
+    ...context.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+  ];
+  const now = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  const next =
+    (now + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) %
+    buttons.length;
+  buttons[next]?.focus();
+});
+
+/**
+ * The selection outline's two colors in a frame, from the studio's tokens
+ * (`--pick`, `--pick-edge`, so a theme sets them). The frame takes six-digit
+ * hex only and keeps its own otherwise.
+ */
+const pickColors = (): { fill: string; edge: string } => {
+  const root = getComputedStyle(document.documentElement);
+  return {
+    fill: root.getPropertyValue("--pick").trim(),
+    edge: root.getPropertyValue("--pick-edge").trim(),
+  };
+};
 
 /** Change an element in its source. The selection follows it. */
 async function change(at: string, body: object): Promise<void> {

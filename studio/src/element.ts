@@ -126,6 +126,13 @@ const PROP = "data-bascik-prop-";
 const MAX_SNIPPET = 4000;
 
 export interface ElementDetails {
+  /**
+   * For a component's tag: the component's template file (from the
+   * project's folder, as marks name files) and its slots ("default" for an
+   * unnamed `data-bascik-slot`), so the person can go into it. Null for
+   * anything else, or a component the project does not have.
+   */
+  component: { name: string; file: string; slots: string[] } | null;
   at: string;
   version: string;
   tag: string;
@@ -207,6 +214,7 @@ export async function describeElement(
         ]),
     ),
     defaults: await defaultsOf(project, element.tag),
+    component: await componentOf(project, element.tag),
     kind: located.kind,
     shared: located.shared,
     ...stylesOf(located),
@@ -214,6 +222,38 @@ export async function describeElement(
     source:
       source.length > MAX_SNIPPET ? `${source.slice(0, MAX_SNIPPET)}…` : source,
   };
+}
+
+/** The slots a component's template declares, in order, once each. */
+export function slotsOf(template: string): string[] {
+  const names = [
+    ...template.matchAll(
+      /\sdata-bascik-slot(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g,
+    ),
+  ].map(
+    (match) => (match[1] ?? match[2] ?? match[3] ?? "").trim() || "default",
+  );
+  return [...new Set(names)];
+}
+
+async function componentOf(
+  project: Project,
+  tag: string,
+): Promise<ElementDetails["component"]> {
+  if (!tag.includes("-")) return null;
+  const found = (await listComponents(project)).find(
+    (each) => each.name === tag,
+  );
+  if (!found) return null;
+  try {
+    return {
+      name: tag,
+      file: found.path,
+      slots: slotsOf(await readComponent(project, tag)),
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function defaultsOf(

@@ -1,6 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { PORT, PROJECT_PORT } from "../playwright.config.ts";
 
@@ -46,9 +52,41 @@ async function mcpCall(name: string, args: object): Promise<string> {
   return reply.result.content[0].text;
 }
 
+/**
+ * Run a frame action from the toolbar, or from its More menu when the
+ * toolbar has no room for it. The actions show once a frame is selected.
+ */
+async function act(page: Page, id: string): Promise<void> {
+  const button = page.getByTestId(id);
+  await expect(button).not.toHaveAttribute("hidden", "");
+  if (await page.getByTestId("studio-canvas-bar").getByTestId(id).isVisible()) {
+    await button.click();
+    return;
+  }
+  await page.getByTestId("studio-canvas-more").click();
+  await page.getByTestId("studio-canvas-menu").getByTestId(id).click();
+}
+
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("studio-frame")).not.toHaveCount(0);
+});
+
+test("with no theme the header is Bascik Studio's: its logo, leading nowhere, and no links", async ({
+  page,
+}) => {
+  await expect(page).toHaveTitle("Bascik Studio");
+  const brand = page.getByTestId("studio-brand");
+  await expect(brand).not.toHaveAttribute("href");
+  await expect(page.getByTestId("studio-brand-logo")).toHaveAttribute(
+    "alt",
+    "Bascik Studio",
+  );
+  await expect(page.getByTestId("studio-brand-label")).toHaveText("Studio");
+  await expect(
+    page.getByTestId("studio-header-links").getByRole("link"),
+  ).toHaveCount(0);
+  await expect(page.getByTestId("studio-header-menu-button")).toBeHidden();
 });
 
 test("every page is a frame that shows the page itself", async ({ page }) => {
@@ -135,7 +173,7 @@ test("Duplicate copies the selected page to a draft with its own frame", async (
   page,
 }) => {
   await frameOf(page, "about.html").getByTestId("studio-frame-title").click();
-  await page.getByTestId("studio-canvas-copy").click();
+  await act(page, "studio-canvas-copy");
   const draft = frameOf(page, "drafts/about-1.html");
   await expect(draft).toHaveCount(1);
   await expect(
@@ -154,9 +192,11 @@ test("Duplicate copies the selected page to a draft with its own frame", async (
 test("a phone frame is added for the selected page, resized and removed", async ({
   page,
 }) => {
-  await expect(page.getByTestId("studio-canvas-phone")).toBeDisabled();
+  // With no frame selected there is nothing to add a frame for: the frame
+  // actions are not shown at all, rather than shown and unusable.
+  await expect(page.getByTestId("studio-canvas-phone")).toBeHidden();
   await frameOf(page, "index.html").getByTestId("studio-frame-title").click();
-  await page.getByTestId("studio-canvas-phone").click();
+  await act(page, "studio-canvas-phone");
   // The full title is the title's accessible name; its text drops the size
   // when the frame is drawn too narrow for it.
   const phone = page.getByTestId("studio-frame").filter({
@@ -179,7 +219,7 @@ test("a phone frame is added for the selected page, resized and removed", async 
     )
     .toHaveLength(1);
 
-  await page.getByTestId("studio-canvas-remove").click();
+  await act(page, "studio-canvas-remove");
   await expect(page.getByTestId("studio-frame")).toHaveCount(2);
 });
 
@@ -187,30 +227,76 @@ test("a page's only frame cannot be removed, and the canvas says why", async ({
   page,
 }) => {
   await frameOf(page, "about.html").getByTestId("studio-frame-title").click();
-  await page.getByTestId("studio-canvas-remove").click();
+  await act(page, "studio-canvas-remove");
   await expect(page.getByTestId("studio-canvas-status")).toContainText(
     "only frame of about.html",
   );
   await expect(page.getByTestId("studio-frame")).toHaveCount(2);
 });
 
-test("a source edit is saved to the file and the frame shows it", async ({
+test("View source opens the file beside the canvas; Ctrl or Cmd+S saves it, and a file changed meanwhile is not overwritten", async ({
   page,
 }) => {
-  await frameOf(page, "about.html").getByTestId("studio-frame-title").click();
-  await page.getByTestId("studio-canvas-edit").click();
-  const code = page.getByTestId("studio-canvas-code");
-  await expect(code).toHaveValue(/<h1>About<\/h1>/);
-  await code.fill(
-    (await code.inputValue()).replace("<h1>About</h1>", "<h1>About us</h1>"),
-  );
-  await page.getByTestId("studio-canvas-save").click();
-  await expect(page.getByTestId("studio-canvas-source")).toBeHidden();
-  await expect(
-    frameOf(page, "about.html").frameLocator("iframe").getByRole("heading", {
-      level: 1,
-    }),
-  ).toHaveText("About us");
+  const file = join(PROJECT, "src", "pages", "about.html");
+  const original = readFileSync(file, "utf8");
+  const heading = frameOf(page, "about.html")
+    .frameLocator("iframe")
+    .getByRole("heading", { level: 1 });
+  try {
+    await heading.click();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<h1>",
+    );
+    await page.getByTestId("studio-inspector-view-source").click();
+    // A side panel, not a dialog over the canvas: the canvas stays usable.
+    const editor = page.getByTestId("studio-source");
+    await expect(editor).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByTestId("studio-source-file")).toContainText(
+      "src/pages/about.html",
+    );
+    const code = page.getByTestId("studio-source-text");
+    await expect(code).toHaveValue(original);
+    // Nothing is written until it is saved.
+    await code.fill(original.replace("<h1>About</h1>", "<h1>About us</h1>"));
+    await expect(page.getByTestId("studio-source-unsaved")).toBeVisible();
+    expect(readFileSync(file, "utf8")).toBe(original);
+
+    await code.press("ControlOrMeta+s");
+    await expect(page.getByTestId("studio-source-note")).toHaveText(
+      "Saved src/pages/about.html.",
+    );
+    await expect(page.getByTestId("studio-source-unsaved")).toBeHidden();
+    expect(readFileSync(file, "utf8")).toContain("<h1>About us</h1>");
+    await expect(heading).toHaveText("About us");
+
+    // Someone else writes the file while it is open: a save is refused
+    // and their change stays.
+    const theirs = readFileSync(file, "utf8").replace(
+      "<h1>About us</h1>",
+      "<h1>About the shop</h1>",
+    );
+    writeFileSync(file, theirs);
+    await code.fill(
+      (await code.inputValue()).replace("About us", "About our shop"),
+    );
+    await page.getByTestId("studio-source-save").click();
+    await expect(page.getByTestId("studio-source-note")).toContainText(
+      "changed since you opened it",
+    );
+    expect(readFileSync(file, "utf8")).toBe(theirs);
+
+    // Closing with unsaved changes asks once, then drops them.
+    await page.getByTestId("studio-source-close").click();
+    await expect(page.getByTestId("studio-source-close")).toHaveText(
+      "Close without saving",
+    );
+    await page.getByTestId("studio-source-close").click();
+    await expect(editor).toBeHidden();
+    expect(readFileSync(file, "utf8")).toBe(theirs);
+  } finally {
+    writeFileSync(file, original);
+  }
 });
 
 test("a page an agent writes over MCP appears as a frame, with no reload", async ({
@@ -306,9 +392,11 @@ test("the canvas says how to connect an agent, with a command that works, folded
     JSON.parse(written).result.tools.map((tool: { name: string }) => tool.name),
   ).toContain("get_selection");
 
-  // Hide folds it to its one line, "Connect your agent", and it stays folded
-  // after a reload; the line opens it again.
-  await page.getByTestId("studio-connect-dismiss").click();
+  // Folding it by its line, "Connect your agent", is remembered: it stays
+  // folded after a reload; the line opens it again. No Hide button stands
+  // alone under it.
+  await expect(page.getByTestId("studio-connect-dismiss")).toHaveCount(0);
+  await page.getByTestId("studio-connect-summary").click();
   await expect(page.getByTestId("studio-connect-claude")).toBeHidden();
   await expect(help).toBeVisible();
   await page.reload();

@@ -22,9 +22,6 @@ const design = byId<HTMLElement>(document.getElementById("connect-design"));
 const copyDesign = byId<HTMLButtonElement>(
   document.getElementById("copy-design"),
 );
-const dismiss = byId<HTMLButtonElement>(
-  document.getElementById("connect-dismiss"),
-);
 
 /**
  * The commands for the agent. A studio that serves MCP over HTTP
@@ -74,9 +71,12 @@ copier(copyClaude, claude);
 copier(copyCommand, command);
 copier(copyDesign, design);
 
-dismiss.addEventListener("click", () => {
-  connect.open = false;
-  localStorage.setItem(DISMISSED_KEY, "yes");
+// The person folds it by its line: remembered, so it stays one line. It is
+// unfolded again by its line, which forgets that. A fold the studio makes
+// (something was selected) is not the person's and is not remembered.
+connect.querySelector("summary")?.addEventListener("click", () => {
+  if (connect.open) localStorage.setItem(DISMISSED_KEY, "yes");
+  else localStorage.removeItem(DISMISSED_KEY);
 });
 
 // Something selected: the inspector's controls come first, the help is one

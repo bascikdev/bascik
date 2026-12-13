@@ -340,11 +340,16 @@ test("a component is added after the selection, and its props are offered with t
   expect(source()).toContain("      <book-card />\n");
 });
 
-test("Later, Earlier, Duplicate and Remove change the order in the file", async ({
+test("Move up, Move down, Duplicate and Delete change the order in the file, and say where the element goes", async ({
   page,
 }) => {
   await shelf(page).getByText("Grace Lin").click();
-  await page.getByTestId("studio-inspector-later").click();
+  const back = page.getByTestId("studio-inspector-move-back");
+  const ahead = page.getByTestId("studio-inspector-move-ahead");
+  // The cards sit in a column, so the moves read up and down.
+  await expect(back).toHaveAccessibleName("Move up");
+  await expect(ahead).toHaveAccessibleName("Move down");
+  await ahead.click();
   await expect
     .poll(titles)
     .toEqual([
@@ -352,32 +357,125 @@ test("Later, Earlier, Duplicate and Remove change the order in the file", async 
       "Refactoring the Monolith",
       "Shipping Small Changes",
     ]);
-  // The same element is still selected, so Earlier undoes it.
+  // The same element is still selected, so Move up undoes it.
   await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
     "Refactoring the Monolith",
   );
-  await page.getByTestId("studio-inspector-earlier").click();
+  await back.click();
   await expect.poll(source).toBe(SHELF_HTML);
 
-  // The heading is the first element in <main>: there is nowhere earlier.
+  // The heading is the first element in <main>: Move up is off, and says why.
   await drawn(page);
   await shelf(page).getByRole("heading", { level: 1 }).click();
   await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
-  await page.getByTestId("studio-inspector-earlier").click();
-  await expect(page.getByTestId("studio-inspector-note")).toHaveText(
-    "It is already the first.",
-  );
+  await expect(back).toBeDisabled();
+  await expect(back).toHaveAttribute("title", "It is already the first.");
+  await expect(ahead).toBeEnabled();
   expect(source()).toBe(SHELF_HTML);
 
   await shelf(page).getByText("Sam Rivera").click();
+  await expect(ahead).toBeDisabled();
   await page.getByTestId("studio-inspector-duplicate").click();
   await expect(shelf(page).getByTestId("book-card")).toHaveCount(4);
   await drawn(page);
   await shelf(page).getByText("Sam Rivera").first().click();
+  await expect(
+    page.getByTestId("studio-inspector-remove"),
+  ).toHaveAccessibleName("Delete");
   await page.getByTestId("studio-inspector-remove").click();
   await expect(shelf(page).getByTestId("book-card")).toHaveCount(3);
   await expect(page.getByTestId("studio-inspector")).toBeHidden();
   await expect.poll(source).toBe(SHELF_HTML);
+});
+
+test("right-click opens a menu on the element with what can be done to it, from the keyboard too", async ({
+  page,
+}) => {
+  await shelf(page).getByText("Ada Okafor").click({ button: "right" });
+  const menu = page.getByTestId("studio-context-menu");
+  await expect(menu).toBeVisible();
+  // It selected the element under the pointer.
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<book-card>",
+  );
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "Edit in the inspector",
+    /Edit inside <book-card>/,
+    /Open <book-card>.s source/,
+    /View source/,
+    /Move up/,
+    /Move down/,
+    /Duplicate/,
+    /Delete/,
+  ]);
+  // The menu stays inside the window.
+  const inside = await menu.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return (
+      box.left >= 0 &&
+      box.top >= 0 &&
+      box.right <= innerWidth &&
+      box.bottom <= innerHeight
+    );
+  });
+  expect(inside).toBe(true);
+  // Arrow keys walk it; Escape closes it.
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByTestId("studio-context-inside")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+
+  // An item does what it says: Move down changes the file.
+  await shelf(page).getByText("Ada Okafor").click({ button: "right" });
+  await menu.getByTestId("studio-context-move-ahead").click();
+  await expect(menu).toBeHidden();
+  await expect
+    .poll(titles)
+    .toEqual([
+      "Refactoring the Monolith",
+      "Shipping Small Changes",
+      "Practical Type Systems",
+    ]);
+  writeFileSync(SHELF, SHELF_HTML);
+  await drawn(page);
+
+  // Edit inside selects the component's own root, in its own file.
+  await shelf(page).getByText("Ada Okafor").click({ button: "right" });
+  await menu.getByTestId("studio-context-inside").click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<article>",
+  );
+  await expect(page.getByTestId("studio-inspector-where")).toContainText(
+    "src/components/book-card/book-card.html",
+  );
+});
+
+test("a component's tag offers to go into the component: edit inside, its source, and its slots", async ({
+  page,
+}) => {
+  await shelf(page).getByText("Grace Lin").click();
+  const group = page.getByTestId("studio-inspector-component");
+  await expect(group).toBeVisible();
+  await expect(
+    page.getByTestId("studio-inspector-component-where"),
+  ).toContainText("src/components/book-card/book-card.html");
+  // book-card has no <slot>: the panel says so rather than showing nothing.
+  await expect(page.getByTestId("studio-inspector-slots")).toHaveText(
+    "No slots: nothing goes between its tags.",
+  );
+  await page.getByTestId("studio-inspector-component-source").click();
+  await expect(page.getByTestId("studio-source-file")).toContainText(
+    "src/components/book-card/book-card.html",
+  );
+  await expect(page.getByTestId("studio-source-text")).toHaveValue(
+    /<article class="card" data-testid="book-card">/,
+  );
+  await page.getByTestId("studio-source-close").click();
+  await page.getByTestId("studio-inspector-enter").click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<article>",
+  );
 });
 
 test("dragging a selected element drops it among its siblings", async ({

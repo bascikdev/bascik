@@ -10,11 +10,14 @@
   if (window.parent === window) return;
 
   const MARK = "data-bascik-at";
-  // Bascik's lime and a deep green, 9:1 apart, drawn side by side: on any
-  // page color one of the two is 3:1 or more, so the outline always shows
-  // (WCAG technique C40, a two-color indicator).
-  const LIME = "#d3ff8d";
-  const GREEN = "#1f4a00";
+  // Two colors far apart, drawn side by side: on any page color one of the
+  // two is 3:1 or more, so the outline always shows (WCAG technique C40, a
+  // two-color indicator). Bascik's lime and a deep green until the canvas
+  // sends the studio's own (--pick and --pick-edge, a theme's colors), as
+  // six-digit hex only, since they go into a style.
+  let LIME = "#d3ff8d";
+  let GREEN = "#1f4a00";
+  const HEX = /^#[0-9a-f]{6}$/i;
   const USE_MARK = "data-bascik-used-at";
   const DRAG_START = 5;
 
@@ -148,6 +151,7 @@
       at: mark.at,
       // Outermost first, for the inspector's path.
       path: marks.map(({ at, tag }) => ({ at, tag })).reverse(),
+      ...about(),
     });
   }
 
@@ -168,6 +172,48 @@
       (other) => other !== element && siblingMark(other),
     );
   }
+
+  /**
+   * Where the selected element sits among the siblings it can move past
+   * (marked like it, from its file): across a row or down a column, and
+   * whether it is first or last. The inspector and the context menu name
+   * their move controls from it ("Move left" in a row, "Move up" in a
+   * column). Null when it is drawn more than once or not at all.
+   */
+  function placeOf() {
+    const drawn = elementsOf(selected);
+    if (drawn.length !== 1 || !drawn[0].parentElement) return null;
+    const [element] = drawn;
+    const row = [...element.parentElement.children].filter(
+      (each) => each === element || siblingMark(each),
+    );
+    const index = row.indexOf(element);
+    const beside = row[index - 1] ?? row[index + 1];
+    let axis = "column";
+    if (beside) {
+      const a = element.getBoundingClientRect();
+      const b = beside.getBoundingClientRect();
+      // Side by side: their vertical spans overlap by more than half the
+      // shorter one, and they start at different x.
+      const overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      if (overlap > Math.min(a.height, b.height) / 2 && a.left !== b.left) {
+        axis =
+          getComputedStyle(element.parentElement).direction === "rtl"
+            ? "row-rtl"
+            : "row";
+      }
+    }
+    return { axis, first: index === 0, last: index === row.length - 1 };
+  }
+
+  /** A component's own root mark, for a selected tag: where "Edit inside" goes. */
+  const innerOf = () =>
+    selected?.attribute === USE_MARK
+      ? (elementsOf(selected)[0]?.getAttribute(MARK) ?? null)
+      : null;
+
+  /** What the canvas is told about the selection besides its mark. */
+  const about = () => ({ place: placeOf(), inner: innerOf() });
 
   function dragOver(event) {
     if (!selected) return;
@@ -306,6 +352,70 @@
     draw();
   });
 
+  // Every zoom gesture over a frame zooms the canvas, never the browser's
+  // page (which would push the studio's toolbar and panel out of the
+  // window): Ctrl or Cmd with the wheel (a trackpad pinch in Chrome, Edge
+  // and Firefox), Safari's pinch (gesture events), and Ctrl or Cmd with
+  // + - 0. The canvas is told and zooms itself; with Select off too.
+  window.addEventListener(
+    "wheel",
+    (event) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      send({
+        type: "zoom",
+        x: event.clientX,
+        y: event.clientY,
+        deltaY: event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY,
+      });
+    },
+    { passive: false, capture: true },
+  );
+  let pinchFrom = 1;
+  for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
+    window.addEventListener(
+      type,
+      (event) => {
+        event.preventDefault();
+        if (type === "gesturestart") pinchFrom = 1;
+        if (type !== "gesturechange") return;
+        send({
+          type: "pinch",
+          x: event.clientX,
+          y: event.clientY,
+          by: event.scale / pinchFrom,
+        });
+        pinchFrom = event.scale;
+      },
+      { passive: false, capture: true },
+    );
+  }
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      if (!["=", "+", "-", "_", "0"].includes(event.key)) return;
+      event.preventDefault();
+      send({ type: "zoom-key", key: event.key });
+    },
+    true,
+  );
+
+  // With Select on, a right click selects what is under it, as a click
+  // does, and asks the canvas for its menu at that point.
+  window.addEventListener(
+    "contextmenu",
+    (event) => {
+      if (!design) return;
+      const mark = shallow(marksFrom(event.target));
+      if (!mark) return;
+      event.preventDefault();
+      pick(event.target, false);
+      send({ type: "menu", at: mark.at, x: event.clientX, y: event.clientY });
+    },
+    true,
+  );
+
   /** What a color preview set: [element, property, value and priority
    * the element's own style had for it before]. */
   let previewed = [];
@@ -398,8 +508,15 @@
           path: marksFrom(element)
             .map(({ at, tag }) => ({ at, tag }))
             .reverse(),
+          ...about(),
         });
       }
+    } else if (message.type === "enter" && typeof message.at === "string") {
+      // Into a component: select its own root, as a double click would.
+      const tag = document.querySelector(
+        `[${USE_MARK}="${CSS.escape(message.at)}"]`,
+      );
+      if (tag) pick(tag, true);
     } else if (message.type === "preview") {
       preview(message);
     } else if (message.type === "unhover") {
@@ -407,6 +524,11 @@
     } else if (message.type === "design") {
       design = message.on === true;
       hovered = null;
+    } else if (message.type === "colors") {
+      if (HEX.test(message.fill) && HEX.test(message.edge)) {
+        LIME = message.fill;
+        GREEN = message.edge;
+      }
     }
     draw();
   });

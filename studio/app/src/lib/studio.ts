@@ -7,6 +7,7 @@
  */
 import { openProject } from "../../../src/project.ts";
 import { loadSaveHook, setSaveHook } from "../../../src/saves.ts";
+import { readTheme, type Theme } from "../../../src/theme.ts";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -46,3 +47,8 @@ export const mcpUrl = process.env.STUDIO_MCP_URL ?? "";
 if (process.env.STUDIO_SAVE_HOOK) {
   setSaveHook(await loadSaveHook(process.env.STUDIO_SAVE_HOOK), project.root);
 }
+
+/** The studio's own look (`--theme`), or null for Bascik Studio's. */
+export const theme: Theme | null = process.env.STUDIO_THEME
+  ? readTheme(process.env.STUDIO_THEME)
+  : null;

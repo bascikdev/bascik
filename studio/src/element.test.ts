@@ -654,3 +654,13 @@ test("a component is made in the first root, and a name in any root is taken", a
   });
   expect(read(project.root)).toContain("<book-shelf />");
 });
+
+test("slotsOf lists a component's slots", async () => {
+  const { slotsOf } = await import("./element.ts");
+  expect(
+    slotsOf(
+      `<header><div data-bascik-slot></div><p data-bascik-slot="note"></p><i data-bascik-slot='note'></i><b data-bascik-slot=aside></b></header>`,
+    ),
+  ).toEqual(["default", "note", "aside"]);
+  expect(slotsOf("<header></header>")).toEqual([]);
+});

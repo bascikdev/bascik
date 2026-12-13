@@ -1,4 +1,5 @@
 import { pickedValue, pickerFor, tokenOf, type Swatch } from "./color.ts";
+import { ARROW, markFile, movesFor, type Place } from "../../lib/moves.ts";
 
 interface Details {
   at: string;
@@ -15,6 +16,7 @@ interface Details {
   style: Record<string, string> | null;
   styleProblem: string | null;
   variant: Variant | null;
+  component: { name: string; file: string; slots: string[] } | null;
 }
 
 /** A component tag's variants, as the server reads them. */
@@ -50,6 +52,8 @@ interface Pick {
   at: string;
   version?: string;
   path: { at: string; tag: string }[];
+  place?: Place | null;
+  inner?: string | null;
 }
 
 /** The properties "Add a style" offers; a rule may set others, shown too. */
@@ -104,8 +108,25 @@ const newVariantCancel = byId<HTMLButtonElement>(
 const field = byId<HTMLTemplateElement>(document.getElementById("field"));
 const prop = byId<HTMLTemplateElement>(document.getElementById("prop"));
 const addStyle = byId<HTMLSelectElement>(document.getElementById("add-style"));
-const earlier = byId<HTMLButtonElement>(document.getElementById("earlier"));
-const later = byId<HTMLButtonElement>(document.getElementById("later"));
+const moveBack = byId<HTMLButtonElement>(document.getElementById("move-back"));
+const moveAhead = byId<HTMLButtonElement>(
+  document.getElementById("move-ahead"),
+);
+const align = byId<HTMLElement>(document.getElementById("align"));
+const viewSource = byId<HTMLButtonElement>(
+  document.getElementById("view-source"),
+);
+const componentGroup = byId<HTMLElement>(
+  document.getElementById("component-group"),
+);
+const componentWhere = byId<HTMLElement>(
+  document.getElementById("component-where"),
+);
+const slots = byId<HTMLElement>(document.getElementById("slots"));
+const enterButton = byId<HTMLButtonElement>(document.getElementById("enter"));
+const componentSource = byId<HTMLButtonElement>(
+  document.getElementById("component-source"),
+);
 const duplicate = byId<HTMLButtonElement>(document.getElementById("duplicate"));
 const remove = byId<HTMLButtonElement>(document.getElementById("remove"));
 const insert = byId<HTMLFormElement>(document.getElementById("insert"));
@@ -117,6 +138,9 @@ const extractName = byId<HTMLInputElement>(
   document.getElementById("extract-name"),
 );
 const note = byId<HTMLElement>(document.getElementById("note"));
+// Focus can be moved to these by "Edit in the inspector".
+heading.tabIndex = -1;
+empty.tabIndex = -1;
 
 /** The element shown, as the server last described it. */
 let shown: Details | null = null;
@@ -609,6 +633,9 @@ function draw(details: Details, pick: Pick): void {
   extract.hidden = details.kind !== "page" || isTag;
 
   drawVariant(details);
+  drawComponent(details);
+  drawMoves(pick.place);
+  drawAlign(details);
   // The rows are drawn again after every save: a swatch that had the
   // keyboard gets it back, so a pick made from the keyboard does not lose
   // its place.
@@ -663,6 +690,75 @@ function draw(details: Details, pick: Pick): void {
   empty.hidden = true;
   void listComponents();
 }
+
+/** A component's tag: what it is, its slots, and the way in. */
+function drawComponent(details: Details): void {
+  const info = details.component;
+  componentGroup.hidden = info === null;
+  if (info === null) return;
+  // Where it is defined, as a path (copied, so the code face); what Edit
+  // inside does is the button's title, not a paragraph.
+  componentWhere.textContent = info.file;
+  slots.textContent =
+    info.slots.length === 0
+      ? "No slots: nothing goes between its tags."
+      : `Slots: ${info.slots.join(", ")}. Fill them between its tags on this page, in View source.`;
+}
+
+/** The move buttons, named for where the element goes (moves.ts). */
+function drawMoves(place: Place | null | undefined): void {
+  for (const [button, move] of [
+    [moveBack, movesFor(place)[0]],
+    [moveAhead, movesFor(place)[1]],
+  ] as const) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    line.setAttribute("d", ARROW[move.arrow]);
+    line.setAttribute("fill", "none");
+    line.setAttribute("stroke", "currentColor");
+    line.setAttribute("stroke-width", "1.5");
+    svg.append(line);
+    button.replaceChildren(svg, move.label);
+    button.disabled = move.blocked !== "";
+    button.title = move.blocked || `${move.label}, past the element beside it`;
+    button.dataset.by = String(move.by);
+  }
+}
+
+/**
+ * Text alignment, for an element whose styles the studio edits (inside a
+ * component, or a variant): `text-align` in that rule; the button of the
+ * value in use is pressed, and pressing it again takes it off.
+ */
+function drawAlign(details: Details): void {
+  const rule = details.variant?.current ? details.variant.style : details.style;
+  align.hidden = rule === null || details.styleProblem !== null;
+  const now = rule?.["text-align"] ?? "";
+  for (const button of align.querySelectorAll<HTMLButtonElement>("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.align === now));
+  }
+}
+align.addEventListener("click", (event) => {
+  const button = (event.target as Element).closest<HTMLButtonElement>(
+    "button[data-align]",
+  );
+  if (!button || !shown) return;
+  const value =
+    button.getAttribute("aria-pressed") === "true" ? "" : button.dataset.align!;
+  const picked = shown.variant;
+  void (picked?.current && picked.style !== null && picked.problem === null
+    ? change({
+        op: "variant-style",
+        property: "text-align",
+        value,
+        componentVersion: picked.version,
+      })
+    : change({ op: "style", property: "text-align", value }));
+});
 
 function hide(): void {
   shown = null;
@@ -724,7 +820,7 @@ async function show(pick: Pick | null): Promise<void> {
 }
 
 document.addEventListener("studio:pick", (event) => {
-  void show((event as CustomEvent<Pick | null>).detail);
+  reading = show((event as CustomEvent<Pick | null>).detail);
 });
 
 /** The site's tokens, read each time something is selected, or null. */
@@ -788,8 +884,225 @@ text.addEventListener(
   "change",
   () => void change({ op: "text", text: text.value }),
 );
-earlier.addEventListener("click", () => void change({ op: "step", by: -1 }));
-later.addEventListener("click", () => void change({ op: "step", by: 1 }));
+for (const button of [moveBack, moveAhead]) {
+  button.addEventListener(
+    "click",
+    () => void change({ op: "step", by: Number(button.dataset.by) }),
+  );
+}
+viewSource.addEventListener("click", () => {
+  if (shown) void openEditor(markFile(shown.at));
+});
+enterButton.addEventListener("click", () => {
+  if (shown) {
+    document.dispatchEvent(
+      new CustomEvent("studio:enter", { detail: { at: shown.at } }),
+    );
+  }
+});
+componentSource.addEventListener("click", () => {
+  if (shown?.component)
+    void openEditor({ file: shown.component.file, line: 1 });
+});
+
+/** The reading of the selection in progress, which an action waits for. */
+let reading: Promise<void> = Promise.resolve();
+
+// The canvas's context menu acts on the selected element once it is read.
+document.addEventListener("studio:act", (event) => {
+  const detail = (event as CustomEvent<object>).detail;
+  void reading.then(() => change(detail));
+});
+document.addEventListener("studio:focus-inspector", () => {
+  void reading.then(() =>
+    (inspector.hidden ? empty : heading).focus({ preventScroll: false }),
+  );
+});
+document.addEventListener("studio:source", (event) => {
+  void openEditor(
+    (event as CustomEvent<{ file: string; line: number }>).detail,
+  );
+});
+
+/* ---- The source editor: a file in the side panel, saved on request ---- */
+
+const panelElement = byId<HTMLElement>(document.getElementById("panel"));
+const editor = byId<HTMLElement>(document.getElementById("editor"));
+const editorFile = byId<HTMLElement>(document.getElementById("editor-file"));
+const editorText = byId<HTMLTextAreaElement>(
+  document.getElementById("editor-text"),
+);
+const editorLabel = byId<HTMLElement>(document.getElementById("editor-label"));
+const editorNote = byId<HTMLElement>(document.getElementById("editor-note"));
+const editorUnsaved = byId<HTMLElement>(
+  document.getElementById("editor-unsaved"),
+);
+const editorSave = byId<HTMLButtonElement>(
+  document.getElementById("editor-save"),
+);
+const editorClose = byId<HTMLButtonElement>(
+  document.getElementById("editor-close"),
+);
+const editorKeys = byId<HTMLElement>(document.getElementById("editor-keys"));
+editorKeys.textContent = /Mac|iPhone|iPad/.test(navigator.platform)
+  ? "⌘S saves"
+  : "Ctrl+S saves";
+
+/**
+ * The open file: its name as marks name files, the text it had on disk
+ * when opened or last saved, and that text's version. The rules: a save
+ * is explicit (the Save button, or Ctrl or Cmd with S), never automatic;
+ * it is written only over the version opened, so an agent's change made
+ * meanwhile is never overwritten (the server refuses, and the note says
+ * what to do); closing with changes not saved asks once, in the note.
+ */
+let open: { file: string; saved: string; version: string } | null = null;
+let closeAsked = false;
+
+const dirty = () => open !== null && editorText.value !== open.saved;
+
+function drawDirty(): void {
+  editorUnsaved.hidden = !dirty();
+  editorSave.disabled = !dirty();
+  closeAsked = false;
+  editorClose.textContent = "Close";
+}
+
+async function openEditor(where: {
+  file: string;
+  line: number;
+}): Promise<void> {
+  if (dirty() && open?.file !== where.file) {
+    showEditor();
+    editorNote.textContent = `${open!.file} has changes that are not saved. Save or close it before opening another file.`;
+    return;
+  }
+  try {
+    const response = await fetch(
+      `/api/file?${new URLSearchParams({ file: where.file })}`,
+    );
+    const data = (await response.json()) as {
+      text?: string;
+      version?: string;
+      error?: string;
+    };
+    if (!response.ok || data.text === undefined || !data.version) {
+      note.textContent =
+        data.error ?? `The studio answered ${response.status}.`;
+      return;
+    }
+    open = { file: where.file, saved: data.text, version: data.version };
+    editorText.value = data.text;
+  } catch {
+    note.textContent =
+      "The studio's server is not answering. The file was not opened.";
+    return;
+  }
+  editorFile.textContent = where.file;
+  editorLabel.textContent = `Source of ${where.file}`;
+  editorNote.textContent = "";
+  drawDirty();
+  showEditor();
+  // The element's line selected, so it is found at a glance, and scrolled
+  // into view.
+  const lines = editorText.value.split("\n");
+  const start = lines
+    .slice(0, Math.max(0, where.line - 1))
+    .reduce((sum, line) => sum + line.length + 1, 0);
+  const end = start + (lines[where.line - 1]?.length ?? 0);
+  editorText.focus();
+  editorText.setSelectionRange(start, end);
+  const lineHeight = parseFloat(getComputedStyle(editorText).lineHeight) || 18;
+  editorText.scrollTop = Math.max(0, (where.line - 4) * lineHeight);
+}
+
+function showEditor(): void {
+  editor.hidden = false;
+  panelElement.dataset.editing = "";
+}
+
+function closeEditor(): void {
+  open = null;
+  editor.hidden = true;
+  delete panelElement.dataset.editing;
+  editorText.value = "";
+}
+
+async function saveEditor(): Promise<void> {
+  if (!open || !dirty()) return;
+  const text = editorText.value;
+  editorNote.textContent = "Saving…";
+  try {
+    const response = await fetch("/api/file", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ file: open.file, text, version: open.version }),
+    });
+    const data = (await response.json()) as {
+      version?: string;
+      error?: string;
+      warnings?: string[];
+    };
+    if (!response.ok || !data.version) {
+      editorNote.textContent =
+        data.error ?? `The studio answered ${response.status}. Not saved.`;
+      return;
+    }
+    open = { ...open, saved: text, version: data.version };
+    editorNote.textContent = data.warnings?.join(" ") || `Saved ${open.file}.`;
+    drawDirty();
+  } catch {
+    editorNote.textContent =
+      "The studio's server is not answering. The file was not saved.";
+  }
+}
+
+editorText.addEventListener("input", drawDirty);
+editorSave.addEventListener("click", () => void saveEditor());
+editorClose.addEventListener("click", () => {
+  if (dirty() && !closeAsked) {
+    closeAsked = true;
+    editorClose.textContent = "Close without saving";
+    editorNote.textContent =
+      "Your changes are not saved. Save them, or close again to drop them.";
+    return;
+  }
+  closeEditor();
+});
+// Ctrl or Cmd with S saves the open file, wherever the keyboard is in the
+// studio; the browser's "save page" never opens over it.
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (open === null || !(event.ctrlKey || event.metaKey)) return;
+    if (event.key.toLowerCase() !== "s" || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    void saveEditor();
+  },
+  true,
+);
+// Tab in the editor indents, as in a code editor; Escape then Tab leaves.
+let escaped = false;
+editorText.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    escaped = true;
+    return;
+  }
+  if (event.key !== "Tab" || escaped || event.shiftKey) {
+    escaped = false;
+    return;
+  }
+  event.preventDefault();
+  editorText.setRangeText(
+    "  ",
+    editorText.selectionStart,
+    editorText.selectionEnd,
+    "end",
+  );
+  drawDirty();
+});
 duplicate.addEventListener("click", () => void change({ op: "duplicate" }));
 remove.addEventListener("click", () => void change({ op: "remove" }));
 

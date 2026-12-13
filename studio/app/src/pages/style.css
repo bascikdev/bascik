@@ -46,6 +46,9 @@
   --accent: #d3ff8d;
   --on-accent: #18191b;
   --accent-line: light-dark(#3d6b00, #d3ff8d);
+  /* A pressed toggle's fill: a pale (light) or deep (dark) tint of the
+     accent, so "on" never reads as the primary action. */
+  --accent-soft: light-dark(#f2ffdd, #5a6949);
   --focus: var(--accent-line);
 
   /* Type: the docs' sans for every word of the interface, the docs' mono
@@ -71,6 +74,33 @@
   --control: 2rem;
   --r-sm: 6px;
   --r: 10px;
+
+  /* Shape and depth, for a theme to restyle the whole studio at once:
+     - --display, the face of headings (the selection's name, a section's
+       title, the brand);
+     - --line, the width of a control's edge;
+     - --r-control, a button's corners (a theme may make them pills);
+       fields keep --r-sm, so a text area never turns into a capsule;
+     - --float, the shadow of what floats over the canvas (the toolbar,
+       menus); --lift, a frame's shadow, so a page reads as a sheet on the
+       pasteboard, in em: the canvas keeps its em one size on screen at
+       every zoom;
+     - --frame-line, a frame's edge, and --dot, the pasteboard's dots. */
+  --display: var(--sans);
+  --line: 1px;
+  --r-control: var(--r-sm);
+  --float:
+    0 1px 2px rgb(0 0 0 / 0.06),
+    0 8px 24px light-dark(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.4));
+  --lift:
+    0 0.1em 0.2em rgb(0 0 0 / 0.06),
+    0 1em 2.5em light-dark(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.45));
+  --frame-line: var(--border-strong);
+  --dot: light-dark(rgb(0 0 0 / 0.14), rgb(255 255 255 / 0.1));
+  /* The selection outline inside a frame: a fill and an edge far apart
+     (in-frame.js), six-digit hex. */
+  --pick: #d3ff8d;
+  --pick-edge: #1f4a00;
 }
 
 * {
@@ -113,11 +143,26 @@ body {
   gap: var(--space-1);
   min-block-size: var(--control);
   padding: 0 var(--space-2);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-sm);
+  border: var(--line) solid var(--border-strong);
+  border-radius: var(--r-control);
   background: var(--button);
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
+  /* Only the press moves; colors change at once, so a control's state is
+     never between two looks. */
+  transition: scale 120ms ease-out;
+}
+:where(button:active:not(:disabled)) {
+  scale: 0.97;
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(button) {
+    transition: none;
+  }
+  :where(button:active:not(:disabled)) {
+    scale: none;
+  }
 }
 :where(button:hover:not(:disabled)) {
   background: var(--elevated);
@@ -132,12 +177,12 @@ body {
   cursor: default;
 }
 /* The primary action: Bascik's lime with dark text, one per view. */
-:where(button.primary) {
+:where(button.primary:not(:disabled)) {
   border-color: var(--accent-line);
   background: var(--accent);
   color: var(--on-accent);
 }
-:where(button.primary:hover) {
+:where(button.primary:hover:not(:disabled)) {
   background: var(--accent);
   filter: brightness(0.94);
 }
@@ -146,7 +191,7 @@ body {
    and is never mistaken for the view's primary action. */
 :where(button[aria-pressed="true"]) {
   border-color: var(--accent-line);
-  background: light-dark(#f2ffdd, #5a6949);
+  background: var(--accent-soft);
   box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 /* A field: white (on light) with an edge that shows, so it reads as one. */
@@ -155,7 +200,7 @@ body {
   min-inline-size: 0;
   min-block-size: var(--control);
   padding: 0 var(--space-2);
-  border: 1px solid var(--border-strong);
+  border: var(--line) solid var(--border-strong);
   border-radius: var(--r-sm);
   background: var(--field);
 }
@@ -205,10 +250,16 @@ svg {
    own height, at most 40% of the window's), so a desktop frame keeps the
    window's whole width. The toolbar's Inspector button shows and hides it:
    the canvas script sets data-panel on the page. */
+body {
+  display: flex;
+  flex-direction: column;
+  block-size: 100dvh;
+}
 .studio {
   display: grid;
+  flex: 1 1 0;
   grid-template-columns: minmax(0, 1fr) auto;
-  block-size: 100dvh;
+  min-block-size: 0;
 }
 @media (max-width: 1023.98px) {
   .studio {
