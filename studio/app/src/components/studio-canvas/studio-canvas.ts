@@ -582,6 +582,8 @@ async function refresh(): Promise<void> {
     element.remove();
     shown.delete(id);
     if (picked?.frame === id) pick(null);
+    // Its page is gone, and the words typed in it with it.
+    if (typing?.frame === id) setTyping(null);
   }
   select(selected);
   drawSwitcher();
@@ -1311,7 +1313,7 @@ let editableAt: string | null = null;
     at: set when its frame says typing started, used once by its words. */
 let typing: { frame: string; at: string; version: string } | null = null;
 /** Typing starts or stops: the frame being typed in carries `data-typing`
-    while it lasts (for its look and for tests to wait on). */
+    while it lasts, so a test can wait until the canvas knows. */
 function setTyping(next: typeof typing): void {
   if (typing) delete shown.get(typing.frame)?.element.dataset.typing;
   typing = next;

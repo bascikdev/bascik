@@ -57,6 +57,15 @@ const drawn = async (page: Page) => {
           )?.value ?? "Untitled",
       ),
   );
+  // And main's children, one per element the file writes there: a page
+  // still showing a card an earlier test added (and the reload yet to come)
+  // is not the file as it is now.
+  const main = [...walk(parseSource(source()))].find(
+    (element) => element.tag === "main",
+  );
+  await expect(shelf(page).locator("main > *")).toHaveCount(
+    main?.children.length ?? 0,
+  );
   // And its heading's words, which a test may have typed over.
   const words = /<h1>([^<]*)<\/h1>/.exec(source())?.[1] ?? "";
   await expect(shelf(page).getByRole("heading", { level: 1 })).toHaveText(
@@ -351,6 +360,11 @@ test("component roots distinguish template and usage, and a shared component fol
     expect(source()).toBe(html);
   } finally {
     writeFileSync(file, before);
+    // Wait for the page to show the component as restored: the reload that
+    // write causes lands here, not in the middle of the next test's click.
+    await expect(
+      shelf(page).getByTestId("shared-card").locator("p"),
+    ).toHaveText("From the shared folder");
   }
 });
 

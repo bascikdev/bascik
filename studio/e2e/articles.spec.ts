@@ -125,6 +125,7 @@ test("words typed while a save is on its way are saved right after it, and leavi
   await expect
     .poll(() => readFileSync(LIST, "utf8"))
     .toContain("And one more.");
+  expect(readFileSync(LIST, "utf8")).toContain("description: Six books.");
   await expect(page.getByTestId("studio-articles-note")).toHaveText("Saved.");
   await expect(page.getByTestId("studio-articles-unsaved")).toBeHidden();
   expect(posts).toBe(2);
