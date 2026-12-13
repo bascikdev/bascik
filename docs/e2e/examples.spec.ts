@@ -1,6 +1,6 @@
 // Browser tests for the repo-root examples:
 //  - the docs site's example component pages, and add-example.mjs downloading /assets/examples.json from them
-//  - a temporary copy of the starter site served with bascik --server, with the test page
+//  - a temporary copy of the starter site served with bascik --server (starter-site.ts), with the test page
 //    e2e/fixtures/example-components.html added: two instances of every example component, tested pair by pair,
 //    then the starter site's own behavior
 import { test, expect, type Locator, type Page } from "@playwright/test";
@@ -10,13 +10,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { examplesDir, skillsDir } from "../scripts/example-fixtures.ts";
-import { serveStarterSite, type StarterServer } from "./starter-server.ts";
+import { serveStarterSite, type StarterSite } from "./starter-site.ts";
 
-const fixturePage = fileURLToPath(
-  new URL("./fixtures/example-components.html", import.meta.url),
-);
 const tabs = (scope: Locator) => scope.getByRole("tab");
 const axeScript = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
@@ -145,22 +141,17 @@ test.describe("example component pages", () => {
 test.describe("built examples", () => {
   test.describe.configure({ mode: "serial" });
 
-  let starter: StarterServer;
+  let site: StarterSite;
   let origin: string;
 
   test.beforeAll(async () => {
     test.setTimeout(180_000);
-    starter = await serveStarterSite((ws) =>
-      ws.write(
-        "starter-site/src/pages/example-components.html",
-        readFileSync(fixturePage, "utf8"),
-      ),
-    );
-    origin = starter.origin;
+    site = await serveStarterSite();
+    origin = site.origin;
   });
 
   test.afterAll(async () => {
-    await starter?.stop();
+    await site?.stop();
   });
 
   test.describe("two of every component on one page", () => {
@@ -197,6 +188,7 @@ test.describe("built examples", () => {
             "contact-form-status",
           ],
         ],
+        ["select", "select-field", ["select-field-select"]],
         ["theme", "theme-toggle", []],
       ];
       for (const [wrapper, root, parts] of pairs)
