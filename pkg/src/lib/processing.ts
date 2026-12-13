@@ -79,6 +79,11 @@ import {
   listComponents,
 } from "./components.ts";
 import { withElementSources } from "./dev-element-sources.ts";
+import {
+  newSourceHashes,
+  recordSourceHash,
+  type SourceHashes,
+} from "./source-hashes.ts";
 import { stampDirectiveSources } from "./directive-source.ts";
 import { resetModuleCheckerForBuild } from "./typescript.ts";
 import { executeBuildScripts } from "./build-scripts.ts";
@@ -180,6 +185,8 @@ export interface PageJob {
   preCleanedHtml?: string;
   /** `preCleanedHtml` with its build-once scripts already run, shared by every route. */
   onceResolvedHtml?: string;
+  /** The page file's hash as read for `preCleanedHtml`, when source hashes are recorded. */
+  pageSourceHashes?: SourceHashes;
 }
 
 // `<script\b${OPEN_TAG_ATTRS}\s${BUILD_ONCE_ATTR_NAME}` (flag `i`), in linear time.
@@ -350,8 +357,11 @@ export const expandPageToJobs = async (
   }
 
   let rawHtml: string;
+  const pageSourceHashes = newSourceHashes();
   try {
-    const source = decodeSource(await readFile(pagePath));
+    const bytes = await readFile(pagePath);
+    recordSourceHash(pageSourceHashes, pagePath, bytes);
+    const source = decodeSource(bytes);
     rawHtml = withElementSources(
       stampDirectiveSources(source, pagePath),
       source,
@@ -409,6 +419,7 @@ export const expandPageToJobs = async (
       relativePagePath,
       preCleanedHtml: result.cleanedHtml,
       onceResolvedHtml,
+      pageSourceHashes,
     });
   }
 
@@ -732,7 +743,10 @@ export const processPageBatch = async (
       globalStylesHtml!,
       job.route,
       job.preCleanedHtml,
-      { onceResolvedHtml: job.onceResolvedHtml },
+      {
+        onceResolvedHtml: job.onceResolvedHtml,
+        pageSourceHashes: job.pageSourceHashes,
+      },
     );
     if (result?.buildScripts && scriptStats)
       addBuildScriptStats(scriptStats, result.buildScripts);

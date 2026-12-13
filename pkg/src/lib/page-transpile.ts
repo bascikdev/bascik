@@ -19,6 +19,12 @@ import { scriptDirectiveFinder } from "./html-patterns.ts";
 import { getLiveReloadScript, nextLiveReloadVersion } from "./live-reload.ts";
 import { getHttpPath } from "./paths.ts";
 import { escapeHtml } from "./url-safety.ts";
+import {
+  SOURCE_HASHES_ATTR,
+  newSourceHashes,
+  recordSourceHash,
+  type SourceHashes,
+} from "./source-hashes.ts";
 
 import {
   rewriteCssBasePaths,
@@ -208,6 +214,8 @@ const transpileCountedPage = async (
     deferDiskWrite?: boolean;
     /** `preCleanedHtml` with its build-once scripts already run (dynamic routes). */
     onceResolvedHtml?: string;
+    /** The page file's hash as read for `preCleanedHtml` (dynamic routes). */
+    pageSourceHashes?: SourceHashes;
   },
 ): Promise<TranspilePageResult | null> => {
   let workMs = 0;
@@ -233,14 +241,19 @@ const transpileCountedPage = async (
   // Execute <script data-bascik-build> blocks first so that the generated HTML
   // can contain component tags, which will be resolved below.
   let rawHtml: string;
+  // The page's own file first, then each component's files where the
+  // live-reload script is written.
+  const sourceHashes = newSourceHashes();
   if (preCleanedHtml !== undefined) {
     rawHtml = preCleanedHtml;
+    if (sourceHashes) Object.assign(sourceHashes, options?.pageSourceHashes);
   } else {
     try {
       const pendingRead = readFile(pagePath);
       pause();
       const fileBuf = await pendingRead;
       resume();
+      recordSourceHash(sourceHashes, pagePath, fileBuf);
       // Directive scripts record where they are before the routes script is removed.
       const source = decodeSource(fileBuf);
       rawHtml = withElementSources(
@@ -530,7 +543,18 @@ const transpileCountedPage = async (
   }
 
   if (!BascikConfig.isBuild) {
-    transpiledHtmlBody = `${transpiledHtmlBody}${getLiveReloadScript(withBasePath("/bascik-live-reload", BascikConfig.base), nextLiveReloadVersion(threadId))}`;
+    // O(component instances on the page), each with a few files: about
+    // 1,000 instances on a large page.
+    if (sourceHashes) {
+      for (const component of [...usedComponents, ...headUsedComponents])
+        Object.assign(sourceHashes, component.sourceHashes);
+    }
+    transpiledHtmlBody = `${transpiledHtmlBody}${getLiveReloadScript(
+      withBasePath("/bascik-live-reload", BascikConfig.base),
+      nextLiveReloadVersion(threadId),
+      sourceHashes &&
+        ` ${SOURCE_HASHES_ATTR}="${escapeHtml(JSON.stringify(sourceHashes))}"`,
+    )}`;
     // Dev tools run on every author-compiled dev page, including custom 404
     // and 500 pages, but never on the boot placeholder.
     if (!BascikConfig.isProdServer) {

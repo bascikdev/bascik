@@ -48,6 +48,7 @@ import {
 import { getScriptType, JAVASCRIPT_SCRIPT_TYPES } from "./script-types.ts";
 import { stampScriptLines, withScriptLine } from "./script-source-lines.ts";
 import { withElementSources } from "./dev-element-sources.ts";
+import { newSourceHashes, recordSourceHash } from "./source-hashes.ts";
 import { stampDirectiveSources } from "./directive-source.ts";
 import {
   BUILD_ATTR_NAME,
@@ -1182,6 +1183,7 @@ export const listComponents = async (
       let companionScripts:
         Awaited<ReturnType<typeof getComponentScripts>> | undefined;
       const importedStylesheets = new Set<string>();
+      const sourceHashes = newSourceHashes();
       const recordImportedStylesheets = () => {
         for (const path of importedStylesheets) {
           const importers =
@@ -1199,6 +1201,7 @@ export const listComponents = async (
               fileName,
               componentCssFileNames,
               importedStylesheets,
+              sourceHashes,
             ),
             // The HTML tells which scripts are browser companions and which are
             // directive `src=` modules; the other components' names keep the
@@ -1207,6 +1210,7 @@ export const listComponents = async (
               getComponentScripts(fileName, componentScriptFileNames, {
                 html: decodeSource(buffer),
                 componentFileNames: componentHtmlFileNames,
+                sourceHashes,
               }),
             ),
           ]);
@@ -1220,6 +1224,7 @@ export const listComponents = async (
         return {};
       }
       forgetUnreadableSourceFile(fileName);
+      recordSourceHash(sourceHashes, fileName, fileContentBuffer);
 
       const rawContent = decodeSource(fileContentBuffer);
       if (!rawContent.trim()) {
@@ -1405,6 +1410,7 @@ export const listComponents = async (
       if (combinedCss) {
         component.cssFileContent = combinedCss;
       }
+      if (sourceHashes) component.sourceHashes = sourceHashes;
       return component;
     }),
   );
