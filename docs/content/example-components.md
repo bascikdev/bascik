@@ -8,7 +8,7 @@ Every component works with several instances on one page, uses [semantic HTML](/
 
 | Component                                        | Shows                                                                                  |
 | ------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| [Site Header](/example-components/site-header)   | A skip link and navigation that marks the current page at build time                   |
+| [Site Header](/example-components/site-header)   | A one-row header whose links mark the current page and collapse into a menu            |
 | [Site Footer](/example-components/site-footer)   | Links and a copyright year from component build scripts                                |
 | [Tab Group](/example-components/tab-group)       | Tabs from slotted sections, arrow keys, runtime ARIA IDs that stay unique per instance |
 | [Modal Dialog](/example-components/modal-dialog) | Native `<dialog>`, backdrop click, scroll lock with `html:has()`                       |

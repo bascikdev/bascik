@@ -300,7 +300,8 @@ Use the `bascik-images` skill for responsive assets, its WebP generator, image l
 | `filter-list`                | Slotted `<li>` items via a container, `pageshow` re-sync, `<search>` hidden until JS |
 | `contact-form`               | Literal field names, validation, JSON `fetch`, the API route behind it               |
 | `select-field`               | Native `<select>` with a padded chevron from `--select-chevron`, long options cut    |
-| `theme-toggle`, `theme-init` | Theme with no flash, `aria-pressed`, a `theme-change` event                          |
+| `theme-toggle`, `theme-init` | Theme with no flash, an action-named icon button, a `theme-change` event             |
+| `site-header`                | One-row header: links collapse into a `popover` menu when a measurement says so      |
 
 `node <skills-dir>/bascik/scripts/add-example.mjs <name>`. Each page at `https://bascik.dev/example-components/<name>` explains how it works and how to adapt it.
 

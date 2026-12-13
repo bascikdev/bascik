@@ -61,15 +61,18 @@ test.describe("example component pages", () => {
     await page.goto("/example-components/theme-toggle");
     const preview = page
       .locator("[data-demo-theme]")
-      .filter({ has: page.getByRole("button", { name: "Dark theme" }) });
-    const toggle = preview.getByRole("button", { name: "Dark theme" });
+      .filter({ has: page.getByTestId("theme-toggle") });
+    const toggle = preview.getByTestId("theme-toggle");
     const documentTheme = await page.locator("html").getAttribute("data-theme");
     const savedTheme = await page.evaluate(() => localStorage.getItem("theme"));
 
     await expect(preview).toHaveAttribute("data-demo-theme", "dark");
+    // The button names the action, so its name follows the preview's theme.
+    await expect(toggle).toHaveAccessibleName("Switch to light theme");
     await toggle.click();
 
     await expect(preview).toHaveAttribute("data-demo-theme", "light");
+    await expect(toggle).toHaveAccessibleName("Switch to dark theme");
     expect(await page.locator("html").getAttribute("data-theme")).toBe(
       documentTheme,
     );
@@ -84,7 +87,7 @@ test.describe("example component pages", () => {
     await expect(
       page
         .locator("[data-demo-theme]")
-        .filter({ has: page.getByRole("button", { name: "Dark theme" }) }),
+        .filter({ has: page.getByTestId("theme-toggle") }),
     ).toHaveAttribute("data-demo-theme", "light");
   });
 
@@ -213,6 +216,8 @@ test.describe("built examples", () => {
         "site-header",
         "site-header-skip-link",
         "site-header-nav",
+        "site-header-brand",
+        "site-header-menu-button",
         "site-footer",
         "site-footer-nav",
       ])
@@ -240,6 +245,7 @@ test.describe("built examples", () => {
           "filter-list-search",
           "tab-group-tablist",
           "theme-toggle",
+          "site-header-menu-button",
         ]) {
           const controls = page.getByTestId(id);
           await expect(controls, id).toHaveCount(2);
@@ -290,7 +296,7 @@ test.describe("built examples", () => {
       await tabs(page.getByTestId("tabs-a")).nth(1).click();
       await page
         .getByTestId("theme-a")
-        .getByRole("button", { name: "Dark theme" })
+        .getByRole("button", { name: "Switch to dark theme" })
         .click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
       expect(await axeViolations(page, pageOfPairs)).toEqual([]);
@@ -466,17 +472,18 @@ test.describe("built examples", () => {
     test("theme toggles switch the page theme and stay in sync with each other", async ({
       page,
     }) => {
-      const a = page
-        .getByTestId("theme-a")
-        .getByRole("button", { name: "Dark theme" });
-      const b = page
-        .getByTestId("theme-b")
-        .getByRole("button", { name: "Dark theme" });
-      await expect(a).toHaveAttribute("aria-pressed", "false");
+      const a = page.getByTestId("theme-a").getByTestId("theme-toggle");
+      const b = page.getByTestId("theme-b").getByTestId("theme-toggle");
+      // Each button names the theme it switches to, and shows only its icon outside a wide container.
+      await expect(a).toHaveAccessibleName("Switch to dark theme");
+      await expect(a.getByText("Dark")).toBeHidden();
       await a.click();
-      await expect(a).toHaveAttribute("aria-pressed", "true");
-      await expect(b).toHaveAttribute("aria-pressed", "true");
+      await expect(a).toHaveAccessibleName("Switch to light theme");
+      await expect(b).toHaveAccessibleName("Switch to light theme");
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+      const box = await a.boundingBox();
+      expect(box?.width).toBe(44);
+      expect(box?.height).toBe(44);
     });
   });
 
@@ -526,16 +533,16 @@ test.describe("built examples", () => {
     }) => {
       await page.emulateMedia({ colorScheme: "light" });
       await page.goto(`${origin}/`);
-      const toggle = page.getByRole("button", { name: "Dark theme" });
-      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      const toggle = page.getByTestId("theme-toggle");
+      await expect(toggle).toHaveAccessibleName("Switch to dark theme");
       await toggle.click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
       await page.reload();
       // theme-init runs in <head>, so the attribute is set before the toggle's script runs at the end of the body.
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-      await expect(
-        page.getByRole("button", { name: "Dark theme" }),
-      ).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("theme-toggle")).toHaveAccessibleName(
+        "Switch to light theme",
+      );
       expect(
         await page.evaluate(
           () => getComputedStyle(document.body).backgroundColor,

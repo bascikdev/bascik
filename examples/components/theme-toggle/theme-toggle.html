@@ -1,40 +1,109 @@
 <!-- @bascik
-A button that switches between light and dark themes and remembers the choice. Needs <theme-init /> in <head> and the color-scheme rules in styles.css. Hidden until its script runs.
+A button that switches between light and dark themes and remembers the choice. Needs <theme-init /> in <head> and the color-scheme rules in styles.css. Hidden until its script runs. An icon button by default; in a container query container at least 15rem wide (the open Site Header menu is one) it is a full-width row that also names the theme it switches to.
 -->
 <style>
   .toggle {
     display: inline-flex;
+    flex: none;
     align-items: center;
-    gap: var(--space-2, 0.5rem);
-    padding: var(--space-1, 0.25rem) var(--space-2, 0.5rem);
-    border: 1px solid var(--color-border, currentColor);
+    justify-content: center;
+    gap: var(--space-3, 1rem);
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    border: 0;
     border-radius: var(--radius, 0.5rem);
-    background: var(
-      --color-surface,
-      color-mix(in srgb, currentColor 8%, transparent)
-    );
-    color: inherit;
+    background: none;
+    color: var(--color-muted, inherit);
     font: inherit;
     cursor: pointer;
+    transition: scale 150ms ease-out;
+  }
+
+  .toggle:hover {
+    background: var(--color-surface, transparent);
+    color: var(--color-text, inherit);
+  }
+
+  .toggle:active {
+    scale: 0.97;
   }
 
   /* An author display value beats the hidden attribute, so restate it: the button stays hidden until its script runs. */
   .toggle[hidden] {
     display: none;
   }
+
+  .icon {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  /* The icon shows the theme the button switches to: a moon in light theme, a sun in dark theme. */
+  .toggle[data-current="dark"] .moon,
+  .toggle:not([data-current="dark"]) .sun,
+  .label {
+    display: none;
+  }
+
+  @container (min-width: 15rem) {
+    .toggle {
+      justify-content: flex-start;
+      width: 100%;
+      height: auto;
+      min-height: 3rem;
+      padding-inline: var(--space-3, 1rem);
+    }
+
+    .label {
+      display: inline;
+    }
+  }
 </style>
 <button
   class="toggle"
   id="toggle"
   type="button"
+  aria-label="Switch to dark theme"
   data-testid="theme-toggle"
   hidden
 >
-  Dark theme
+  <svg
+    class="icon moon"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z" />
+  </svg>
+  <svg
+    class="icon sun"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <circle cx="12" cy="12" r="4" />
+    <path
+      d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"
+    />
+  </svg>
+  <span class="label" id="label">Dark</span>
 </button>
 <script type="text/typescript">
-  // aria-pressed tells assistive technology whether dark theme is on; the label stays the same.
+  // The button names the action, "Switch to dark theme" or "Switch to light theme", so its name changes with the
+  // theme and it has no aria-pressed. data-current holds the theme now showing, for the icon.
   const toggle = document.getElementById("toggle") as HTMLButtonElement;
+  const label = document.getElementById("label") as HTMLSpanElement;
   const media = matchMedia("(prefers-color-scheme: dark)");
   const preview = toggle.closest<HTMLElement>("[data-demo-theme]");
   const themeTarget: HTMLElement = preview ?? document.documentElement;
@@ -56,7 +125,10 @@ A button that switches between light and dark themes and remembers the choice. N
     (media.matches ? "dark" : "light");
 
   const render = (): void => {
-    toggle.setAttribute("aria-pressed", String(current() === "dark"));
+    const next = current() === "dark" ? "light" : "dark";
+    toggle.dataset.current = current();
+    toggle.setAttribute("aria-label", `Switch to ${next} theme`);
+    label.textContent = next === "dark" ? "Dark" : "Light";
   };
 
   toggle.addEventListener("click", () => {
