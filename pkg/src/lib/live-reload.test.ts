@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import fc from "fast-check";
 import {
   LIVE_RELOAD_SCRIPT,
@@ -342,9 +342,15 @@ describe("LIVE_RELOAD_SCRIPT", () => {
 describe("page versions", () => {
   const run = (version: string | null) => {
     let reloads = 0;
-    const sources: { onmessage: (e: { data: string }) => void }[] = [];
+    const sources: {
+      onmessage: (e: { data: string }) => void;
+      onerror: () => void;
+    }[] = [];
     class MockEventSource {
       readyState = 1;
+      close() {
+        this.readyState = 2;
+      }
       onmessage: ((e: { data: string }) => void) | null = null;
       onerror: (() => void) | null = null;
       addEventListener = vi.fn();
@@ -380,7 +386,13 @@ describe("page versions", () => {
       MockEventSource,
     );
     return {
-      send: (data: string) => sources[0].onmessage({ data }),
+      send: (data: string) => sources.at(-1)!.onmessage({ data }),
+      /** The stream drops; the page opens a new one after its retry delay. */
+      drop: () => {
+        sources.at(-1)!.onerror();
+        vi.advanceTimersByTime(1000);
+      },
+      sources: () => sources.length,
       reloads: () => reloads,
     };
   };
@@ -408,6 +420,57 @@ describe("page versions", () => {
     const unstamped = run(null);
     unstamped.send("connected 8");
     expect(unstamped.reloads()).toBe(0);
+  });
+
+  // A proxy in front of the dev server (a hosted editor's) can drop an idle
+  // stream; each reconnect reloaded every open page, so a page in an editor's
+  // frame kept refreshing with nothing changed.
+  describe("a reconnect", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("does not reload a page when the same server still has its version", () => {
+      const page = run("7");
+      page.send("connected 7 boot=a1");
+      page.drop();
+      expect(page.sources()).toBe(2);
+      page.send("connected 7 boot=a1");
+      expect(page.reloads()).toBe(0);
+    });
+
+    it("reloads when the page changed while it was away", () => {
+      const page = run("7");
+      page.send("connected 7 boot=a1");
+      page.drop();
+      page.send("connected 9 boot=a1");
+      expect(page.reloads()).toBe(1);
+    });
+
+    it("reloads when the server started again, even with the same version", () => {
+      const page = run("7");
+      page.send("connected 7 boot=a1");
+      page.drop();
+      page.send("connected 7 boot=b2");
+      expect(page.reloads()).toBe(1);
+    });
+
+    it("reloads when either side cannot say which version it has", () => {
+      const unstamped = run(null);
+      unstamped.send("connected 7 boot=a1");
+      unstamped.drop();
+      unstamped.send("connected 7 boot=a1");
+      expect(unstamped.reloads()).toBe(1);
+      const unknownPage = run("7");
+      unknownPage.send("connected boot=a1");
+      unknownPage.drop();
+      unknownPage.send("connected boot=a1");
+      expect(unknownPage.reloads()).toBe(1);
+      const oldServer = run("7");
+      oldServer.send("connected 7");
+      oldServer.drop();
+      oldServer.send("connected 7");
+      expect(oldServer.reloads()).toBe(1);
+    });
   });
 
   it("reads the version back from the stored page, quoted or minified, last one wins", () => {

@@ -1,0 +1,1357 @@
+import { pickedValue, pickerFor, tokenOf, type Swatch } from "./color.ts";
+import { ARROW, markFile, movesFor, type Place } from "../../lib/moves.ts";
+import { elementName, humanize, pageName, styleName } from "../../lib/names.ts";
+import { say } from "../../lib/words.ts";
+
+interface Details {
+  at: string;
+  version: string;
+  tag: string;
+  file: string;
+  line: number;
+  text: string | null;
+  props: Record<string, string>;
+  defaults: Record<string, string>;
+  kind: "page" | "component";
+  shared: boolean;
+  /** Null for an element of a page: styles live in components. */
+  style: Record<string, string> | null;
+  styleProblem: string | null;
+  variant: Variant | null;
+  component: { name: string; file: string; slots: string[] } | null;
+}
+
+/** A component tag's variants, as the server reads them. */
+interface Variant {
+  component: string;
+  file: string;
+  version: string;
+  shared: boolean;
+  names: string[];
+  current: string | null;
+  style: Record<string, string> | null;
+  problem: string | null;
+}
+
+interface Token {
+  name: string;
+  value: string;
+  file: string;
+  kind: string;
+}
+
+/** The site's design tokens, from `/api/tokens`. */
+interface Tokens {
+  tokens: Token[];
+  stylesheets: string[];
+  skipped: string[];
+  /** The kinds of token each property offers first. */
+  fits: Record<string, string[]>;
+}
+
+interface Pick {
+  frame: string;
+  at: string;
+  version?: string;
+  path: { at: string; tag: string }[];
+  place?: Place | null;
+  inner?: string | null;
+}
+
+/** The properties "Add a style" offers; a rule may set others, shown too. */
+const STYLES = [
+  "color",
+  "background",
+  "font-family",
+  "font-size",
+  "font-weight",
+  "text-align",
+  "padding",
+  "margin",
+  "gap",
+  "border-radius",
+  "width",
+];
+
+const byId = <T extends HTMLElement>(element: HTMLElement | null): T => {
+  if (!element) throw new Error("studio-inspector: a part of it is missing.");
+  return element as T;
+};
+const inspector = byId<HTMLElement>(document.getElementById("inspector"));
+const empty = byId<HTMLElement>(document.getElementById("empty"));
+const heading = byId<HTMLElement>(document.getElementById("heading"));
+const where = byId<HTMLElement>(document.getElementById("where"));
+const shared = byId<HTMLElement>(document.getElementById("shared"));
+const path = byId<HTMLElement>(document.getElementById("path"));
+const step = byId<HTMLTemplateElement>(document.getElementById("step"));
+const textGroup = byId<HTMLElement>(document.getElementById("text-group"));
+const text = byId<HTMLTextAreaElement>(document.getElementById("text"));
+const propsGroup = byId<HTMLElement>(document.getElementById("props-group"));
+const props = byId<HTMLElement>(document.getElementById("props"));
+const styleWhere = byId<HTMLElement>(document.getElementById("style-where"));
+const styles = byId<HTMLElement>(document.getElementById("styles"));
+const tokensNote = byId<HTMLElement>(document.getElementById("tokens-note"));
+const variantGroup = byId<HTMLElement>(
+  document.getElementById("variant-group"),
+);
+const variant = byId<HTMLSelectElement>(document.getElementById("variant"));
+const variantWhere = byId<HTMLElement>(
+  document.getElementById("variant-where"),
+);
+const newVariant = byId<HTMLFormElement>(
+  document.getElementById("new-variant"),
+);
+const newVariantName = byId<HTMLInputElement>(
+  document.getElementById("new-variant-name"),
+);
+const newVariantCancel = byId<HTMLButtonElement>(
+  document.getElementById("new-variant-cancel"),
+);
+const field = byId<HTMLTemplateElement>(document.getElementById("field"));
+const prop = byId<HTMLTemplateElement>(document.getElementById("prop"));
+const addStyle = byId<HTMLSelectElement>(document.getElementById("add-style"));
+const moveBack = byId<HTMLButtonElement>(document.getElementById("move-back"));
+const moveAhead = byId<HTMLButtonElement>(
+  document.getElementById("move-ahead"),
+);
+const align = byId<HTMLElement>(document.getElementById("align"));
+const viewSource = byId<HTMLButtonElement>(
+  document.getElementById("view-source"),
+);
+const componentGroup = byId<HTMLElement>(
+  document.getElementById("component-group"),
+);
+const componentWhere = byId<HTMLElement>(
+  document.getElementById("component-where"),
+);
+const slots = byId<HTMLElement>(document.getElementById("slots"));
+const enterButton = byId<HTMLButtonElement>(document.getElementById("enter"));
+const componentSource = byId<HTMLButtonElement>(
+  document.getElementById("component-source"),
+);
+const duplicate = byId<HTMLButtonElement>(document.getElementById("duplicate"));
+const remove = byId<HTMLButtonElement>(document.getElementById("remove"));
+const insert = byId<HTMLFormElement>(document.getElementById("insert"));
+const insertName = byId<HTMLSelectElement>(
+  document.getElementById("insert-name"),
+);
+const extract = byId<HTMLFormElement>(document.getElementById("extract"));
+const extractName = byId<HTMLInputElement>(
+  document.getElementById("extract-name"),
+);
+const note = byId<HTMLElement>(document.getElementById("note"));
+// Focus can be moved to these by "Edit in the inspector".
+heading.tabIndex = -1;
+empty.tabIndex = -1;
+
+/** The element shown, as the server last described it. */
+let shown: Details | null = null;
+/** Counts selections, so an answer for an earlier one is dropped. */
+let turn = 0;
+/** The site's tokens, read with each selection; null when unread. */
+let tokens: Tokens | null = null;
+/** The variant list's choice that opens the form for a new one. */
+const NEW_VARIANT = "+new";
+const KIND_LABEL: Record<string, string> = {
+  color: "Colors",
+  length: "Lengths",
+  font: "Fonts",
+};
+
+const clone = (template: HTMLTemplateElement): HTMLElement =>
+  byId(
+    (template.content.cloneNode(true) as DocumentFragment)
+      .firstElementChild as HTMLElement | null,
+  );
+const part = <T extends HTMLElement>(element: HTMLElement, name: string): T =>
+  byId<T>(element.querySelector<HTMLElement>(`[data-part="${name}"]`));
+
+/** Send a change for the shown element, and tell the canvas its new mark. */
+/**
+ * What a save hook said about the last change (it was saved; its backup or
+ * history may be missing), shown once the element is read again.
+ */
+let saveWarning = "";
+
+/** True when the change was saved. */
+async function change(body: object): Promise<boolean> {
+  if (!shown) {
+    note.textContent =
+      "The selection is still being read. Try again in a moment.";
+    return false;
+  }
+  const from = shown.at;
+  note.textContent = "";
+  try {
+    const response = await fetch("/api/element", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ at: from, version: shown.version, ...body }),
+    });
+    const data = (await response.json()) as {
+      at?: string | null;
+      version: string;
+      error?: string;
+      warnings?: string[];
+    };
+    if (!response.ok) {
+      note.textContent =
+        data.error ?? `The studio answered ${response.status}.`;
+      return false;
+    }
+    saveWarning = data.warnings?.join(" ") ?? "";
+    note.textContent = saveWarning;
+    document.dispatchEvent(
+      new CustomEvent("studio:changed", {
+        detail: { from, at: data.at ?? null, version: data.version },
+      }),
+    );
+    return true;
+  } catch {
+    note.textContent =
+      "The studio's server is not answering. The change was not saved.";
+    return false;
+  }
+}
+
+/**
+ * Set a site token from its swatch, through set_tokens' own path
+ * (`POST /api/tokens`). `was` is the value the swatch was drawn from: the
+ * server refuses the change when the stylesheet now has another. Saved, the
+ * frames reload from the stylesheet and the element is read again, so the
+ * rows show the token as it is now.
+ */
+async function changeToken(token: Token, value: string): Promise<boolean> {
+  note.textContent = "";
+  try {
+    const response = await fetch("/api/tokens", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: token.name, value, was: token.value }),
+    });
+    const data = (await response.json()) as {
+      error?: string;
+      warnings?: string[];
+    };
+    if (!response.ok) {
+      note.textContent =
+        data.error ?? `The studio answered ${response.status}.`;
+      return false;
+    }
+    saveWarning = data.warnings?.join(" ") ?? "";
+    void show(lastPick);
+    return true;
+  } catch {
+    note.textContent =
+      "The studio's server is not answering. The change was not saved.";
+    return false;
+  }
+}
+
+/* ---- The color picker: a swatch per color, previewed live ---- */
+
+/** True while the frames show a picked color that is not saved. */
+let previewing = false;
+
+/** Show a color in every frame before it is saved, or (null) clear it. */
+function preview(
+  detail: { property: string; value: string; variant: string | null } | null,
+): void {
+  previewing = detail !== null;
+  document.dispatchEvent(
+    new CustomEvent("studio:preview", {
+      detail: detail && { at: shown?.at, ...detail },
+    }),
+  );
+}
+
+/** Clear a preview that was never saved; a saved one is left to the reload. */
+const clearPreview = (): void => {
+  if (previewing) preview(null);
+};
+
+const SIDE_LABEL = { light: "Light", dark: "Dark" };
+
+/**
+ * One swatch: the browser's own color input, drawn as a square of the
+ * color, named `Pick a color for <property>`. The rules:
+ * - `input` (the person drags in the picker): every frame shows the color
+ *   at once; nothing is written.
+ * - `change` (the picker commits): the value is saved through `save`. A
+ *   color equal to the one drawn saves nothing. A refused save (the file
+ *   changed since it was drawn, an invalid value) says why in the note and
+ *   clears the preview, so the canvas never shows a color that is not in
+ *   the file.
+ * - The swatch loses the keyboard with no commit (the picker was
+ *   dismissed): the preview is cleared and the swatch shows its color
+ *   again.
+ * A part with no plain color gets a mark with the reason in place of the
+ * input (color.ts states which colors a picker can hold).
+ */
+function swatchFor(
+  property: string,
+  swatch: Swatch,
+  previewAs: { property: string; variant: string | null },
+  save: (hex: string) => Promise<boolean>,
+): HTMLElement {
+  const suffix = swatch.side ? `-${swatch.side}` : "";
+  const side = swatch.side ? ` (${swatch.side})` : "";
+  if (swatch.why !== "") {
+    const none = document.createElement("span");
+    none.className = "no-swatch";
+    none.setAttribute("role", "img");
+    none.title = `No color picker for ${property}${side}: ${swatch.why}. Type the value.`;
+    none.setAttribute("aria-label", none.title);
+    none.dataset.testid = `studio-inspector-${property}-no-pick${suffix}`;
+    return none;
+  }
+  const input = document.createElement("input");
+  input.type = "color";
+  // A row just added has no color yet: the swatch is drawn empty, and the
+  // picker opens on black.
+  input.className = "swatch";
+  if (swatch.hex === null) input.dataset.unset = "";
+  const drawn = swatch.hex ?? "#000000";
+  input.value = drawn;
+  input.setAttribute("aria-label", `Pick a color for ${property}${side}`);
+  input.title = `Pick a color for ${property}${side}`;
+  input.dataset.testid = `studio-inspector-${property}-pick${suffix}`;
+  input.addEventListener("input", () =>
+    preview({ ...previewAs, value: input.value }),
+  );
+  input.addEventListener("change", async () => {
+    if (input.value === swatch.hex) return clearPreview();
+    // Saved, the frames reload from the file: the preview is theirs to
+    // drop, with no flash of the old color in between.
+    previewing = false;
+    if (!(await save(input.value))) {
+      preview(null);
+      input.value = drawn;
+    }
+  });
+  input.addEventListener("blur", () => {
+    if (!previewing) return;
+    clearPreview();
+    input.value = drawn;
+  });
+  return input;
+}
+
+/**
+ * The color controls of a style row (color.ts `pickerFor` decides which
+ * rows have them): one swatch inside the field, at its start, for a value
+ * that is one color; for `light-dark()`, a line under the field with a
+ * swatch for each side, labeled Light and Dark. A value that names a site
+ * token edits the token, and the line says so before a pick is made:
+ * every use of the token changes, not only this rule.
+ */
+function addSwatches(row: HTMLElement, property: string, value: string): void {
+  const picker = pickerFor(property, value, tokens?.tokens ?? []);
+  if (!picker) return;
+  const { token } = picker;
+  const variant = shown?.variant?.current ?? null;
+  const swatches = picker.swatches.map((swatch) =>
+    swatchFor(
+      property,
+      swatch,
+      // A light-dark() pick is previewed as the picked color alone, so it
+      // shows in whichever scheme the frame is in.
+      { property: token ? token.name : property, variant },
+      (hex) => {
+        const next = pickedValue(picker, swatch, hex);
+        return token ? changeToken(token, next) : saveStyle(property, next);
+      },
+    ),
+  );
+  const [first] = picker.swatches;
+  if (first!.side === null) {
+    part(row, "value").before(swatches[0]!);
+    if (!token) return;
+  }
+  const under = document.createElement("div");
+  under.className = "picks";
+  if (first!.side !== null) {
+    const pair = document.createElement("div");
+    pair.className = "pair";
+    pair.dataset.row = "";
+    for (const [index, swatch] of swatches.entries()) {
+      // A label with its swatch: the word names the input it holds.
+      const label = document.createElement(
+        swatch instanceof HTMLInputElement ? "label" : "span",
+      );
+      label.className = "pick";
+      label.append(SIDE_LABEL[picker.swatches[index]!.side!], swatch);
+      pair.append(label);
+    }
+    under.append(pair);
+  }
+  if (token) {
+    const says = document.createElement("p");
+    says.className = "where";
+    says.dataset.testid = `studio-inspector-${property}-token-note`;
+    says.textContent = say(
+      `This is one of your site's saved colors: changing it changes it everywhere.`,
+      `A pick changes the token ${token.name} in ${token.file}: every use of it changes.`,
+    );
+    under.append(says);
+  }
+  row.after(under);
+}
+
+/**
+ * The site's tokens as choices for a style property: those whose kind fits
+ * it first, then every other one under "Other", so none is hidden.
+ */
+function tokenChoices(select: HTMLSelectElement, property: string): void {
+  const all = tokens?.tokens ?? [];
+  const kinds = tokens?.fits[property] ?? [];
+  const option = (token: Token) =>
+    new Option(
+      `${token.name}: ${token.value.length > 28 ? `${token.value.slice(0, 27)}…` : token.value}`,
+      token.name,
+    );
+  const group = (label: string, list: Token[]) => {
+    const element = document.createElement("optgroup");
+    element.label = label;
+    element.append(...list.map(option));
+    return element;
+  };
+  const fit = all.filter((token) => kinds.includes(token.kind));
+  const other = all.filter((token) => !kinds.includes(token.kind));
+  select.replaceChildren(
+    new Option("Token…", ""),
+    ...(fit.length > 0
+      ? [group(kinds.map((kind) => KIND_LABEL[kind] ?? kind).join(", "), fit)]
+      : []),
+    ...(other.length > 0 ? [group("Other", other)] : []),
+  );
+}
+
+/** One prop: its label above its field, saved when the value is committed. */
+function addProp(
+  name: string,
+  value: string,
+  placeholder: string,
+  save: (value: string) => void,
+): void {
+  const row = clone(prop);
+  part(row, "name").textContent = say(humanize(name), name);
+  const input = part<HTMLInputElement>(row, "value");
+  input.value = value;
+  input.placeholder = placeholder;
+  input.dataset.testid = `studio-inspector-${name}`;
+  input.addEventListener("change", () => save(input.value));
+  props.append(row);
+}
+
+/** What saves a style property of the rule shown; set by addStyleFields. */
+let saveStyle: (property: string, value: string) => Promise<boolean> = () =>
+  Promise.resolve(false);
+
+/**
+ * One style row: the property, its value field with the token choice
+ * attached, and a remove button. A row the rule does not set yet (just
+ * added) writes nothing until a value is committed.
+ */
+function addStyleRow(property: string, value: string, focus = false): void {
+  const row = clone(field);
+  const input = part<HTMLInputElement>(row, "value");
+  part(row, "name").textContent = say(styleName(property), property);
+  // The row's name is drawn beside the field; the field carries it too.
+  input.setAttribute("aria-label", property);
+  input.value = value;
+  input.dataset.testid = `studio-inspector-${property}`;
+  input.addEventListener("change", () => void saveStyle(property, input.value));
+  const remove = part<HTMLButtonElement>(row, "remove");
+  remove.setAttribute("aria-label", `Remove ${property}`);
+  remove.title = `Remove ${property}`;
+  remove.dataset.testid = `studio-inspector-${property}-remove`;
+  remove.addEventListener("click", () => {
+    // Set in the file: an empty value takes the declaration off. Only
+    // added here: the row goes, and nothing is written.
+    if (value !== "") void saveStyle(property, "");
+    else {
+      clearPreview();
+      row.remove();
+      offerStyles();
+    }
+  });
+  const select = part<HTMLSelectElement>(row, "token");
+  if ((tokens?.tokens.length ?? 0) > 0) {
+    tokenChoices(select, property);
+    select.hidden = false;
+    select.setAttribute("aria-label", `Token for ${property}`);
+    select.title = `Token for ${property}`;
+    select.dataset.testid = `studio-inspector-${property}-token`;
+    const showToken = () => {
+      const named = tokenOf(input.value);
+      select.value =
+        named && tokens!.tokens.some((token) => token.name === named)
+          ? named
+          : "";
+    };
+    showToken();
+    input.addEventListener("input", showToken);
+    select.addEventListener("change", () => {
+      if (select.value === "") return;
+      input.value = `var(${select.value})`;
+      void saveStyle(property, input.value);
+    });
+  }
+  styles.append(row);
+  addSwatches(row, property, value);
+  if (focus) input.focus();
+}
+
+/** The properties shown as rows, in order. */
+const shownStyles = (): string[] =>
+  [...styles.children]
+    // A color row's line of swatches sits between the rows: not a row.
+    .filter((row) => (row as HTMLElement).dataset.row !== undefined)
+    .map((row) => part(row as HTMLElement, "name").textContent ?? "");
+
+/** "Add a style" offers the usual properties that have no row yet. */
+function offerStyles(): void {
+  const taken = shownStyles();
+  addStyle.replaceChildren(
+    new Option(say("Add a design setting…", "Add a style…"), ""),
+    ...STYLES.filter((name) => !taken.includes(name)).map(
+      (name) => new Option(say(styleName(name), name), name),
+    ),
+  );
+  addStyle.hidden = addStyle.options.length === 1;
+}
+addStyle.addEventListener("change", () => {
+  if (addStyle.value === "") return;
+  addStyleRow(addStyle.value, "", true);
+  offerStyles();
+});
+
+/** The style rows for one rule (only what it sets), each saved through `save`. */
+function addStyleFields(
+  rule: Record<string, string>,
+  save: (property: string, value: string) => Promise<boolean>,
+): void {
+  saveStyle = save;
+  for (const [property, value] of Object.entries(rule)) {
+    if (value !== "") addStyleRow(property, value);
+  }
+  offerStyles();
+  // Say where the tokens come from when there are none, so an empty list
+  // is not a mystery.
+  if (tokens === null) {
+    tokensNote.textContent =
+      "The site's design tokens could not be read: the fields take raw values.";
+  } else if (tokens.tokens.length === 0) {
+    tokensNote.textContent = `No design tokens found. The studio looks for custom properties on :root and html in the stylesheets the pages and components link from src/pages: ${
+      tokens.stylesheets.length > 0
+        ? tokens.stylesheets.join(", ")
+        : "none are linked"
+    }.${tokens.skipped.length > 0 ? ` ${tokens.skipped.join(" ")}` : ""}`;
+  } else {
+    tokensNote.textContent = tokens.skipped.join(" ");
+  }
+  tokensNote.hidden = tokensNote.textContent === "";
+}
+
+/** The Variant control for a component's tag. */
+function drawVariant(details: Details): void {
+  const info = details.variant;
+  variantGroup.hidden = info === null;
+  newVariant.hidden = true;
+  newVariantName.value = "";
+  if (info === null) return;
+  variant.disabled = info.problem !== null;
+  const current = info.current ?? "";
+  variant.replaceChildren(
+    new Option(say("Default look", "None"), "", false, current === ""),
+    ...info.names.map(
+      (name) =>
+        new Option(say(humanize(name), name), name, false, name === current),
+    ),
+    // A variant the tag picks that the component does not define still
+    // shows, as what is written.
+    ...(current !== "" && !info.names.includes(current)
+      ? [new Option(`${current} (not defined)`, current, false, true)]
+      : []),
+    new Option(say("New look…", "New variant…"), NEW_VARIANT),
+  );
+  // A problem's text names files and CSS: in simple words it is said
+  // plainly, and Advanced has the detail.
+  variantWhere.textContent = info.problem
+    ? say(
+        "Its looks can't be changed here. Ask your AI assistant, or switch to Advanced to see why.",
+        info.problem,
+      )
+    : say(
+        `Pick how this ${humanize(info.component)} looks.${info.shared ? " Other sites that use this block get it too." : ""}`,
+        `A look <${info.component}> defines, picked for this tag by data-variant. A variant styles the component's root element.${
+          info.shared
+            ? " Shared: other sites that use this folder get it too."
+            : ""
+        }`,
+      );
+}
+
+function draw(details: Details, pick: Pick): void {
+  shown = details;
+  // Simple words name it as a visitor sees it; advanced, by its tag.
+  heading.textContent = say(
+    elementName(details.tag, details.component !== null),
+    `<${details.tag}>`,
+  );
+  // "line 12" never breaks, so a long path never leaves its number alone.
+  const line = document.createElement("span");
+  line.className = "line";
+  line.textContent = `line ${details.line}`;
+  where.replaceChildren(`${details.file}, `, line);
+  shared.hidden = !details.shared;
+
+  path.replaceChildren();
+  for (const each of pick.path) {
+    const item = clone(step);
+    const button = part<HTMLButtonElement>(item, "step");
+    // A tag with a hyphen is a component's (a custom element's name).
+    button.textContent = say(
+      elementName(each.tag, each.tag.includes("-")),
+      each.tag,
+    );
+    button.setAttribute("aria-current", String(each.at === details.at));
+    button.addEventListener("click", () =>
+      document.dispatchEvent(
+        new CustomEvent("studio:repick", { detail: { at: each.at } }),
+      ),
+    );
+    path.append(item);
+  }
+  // A long path scrolls: show its end, the selected element.
+  path.scrollLeft = path.scrollWidth;
+
+  textGroup.hidden = details.text === null;
+  text.value = details.text ?? "";
+
+  props.replaceChildren();
+  // Every prop the component declares, then any other written on the tag.
+  // An empty field is a prop not written: the component's default shows,
+  // and is the field's placeholder.
+  const names = [
+    ...new Set([
+      ...Object.keys(details.defaults),
+      ...Object.keys(details.props),
+    ]),
+  ];
+  propsGroup.hidden = names.length === 0;
+  for (const name of names) {
+    addProp(
+      name,
+      details.props[name] ?? "",
+      details.defaults[name] ?? "",
+      (value) =>
+        void change({ op: "prop", name, value: value === "" ? null : value }),
+    );
+  }
+
+  // Plain markup on a page can become a component; a component's tag, and
+  // what is inside a component, already is one.
+  const isTag = details.tag.includes("-");
+  extract.hidden = details.kind !== "page" || isTag;
+
+  drawVariant(details);
+  drawComponent(details);
+  drawMoves(pick.place);
+  drawAlign(details);
+  // The rows are drawn again after every save: a swatch that had the
+  // keyboard gets it back, so a pick made from the keyboard does not lose
+  // its place.
+  const focused = styles.contains(document.activeElement)
+    ? (document.activeElement as HTMLElement).dataset.testid
+    : undefined;
+  // A swatch that is taken away mid-pick can no longer commit or lose the
+  // keyboard, so a preview it left unsaved is cleared with it.
+  clearPreview();
+  styles.replaceChildren();
+  addStyle.hidden = true;
+  tokensNote.hidden = true;
+  const picked = details.variant;
+  // Say where a style change goes before it is made. A page's element has
+  // none: the studio never writes a style attribute. A tag that picks a
+  // variant edits that variant, in the component.
+  if (picked?.current && picked.problem === null) {
+    if (picked.style === null) {
+      styleWhere.textContent = say(
+        `This look isn't made yet. Make it with New look…, or pick another.`,
+        `<${picked.component}> does not define the variant "${picked.current}". Make it with New variant…, or pick another.`,
+      );
+    } else {
+      styleWhere.textContent =
+        say(
+          `Changes here change every ${humanize(picked.component)} with the look "${humanize(picked.current)}".`,
+          `Variant ${picked.current} of ${picked.component}: every instance that picks it changes.`,
+        ) +
+        (picked.shared ? " Other sites that use this folder change too." : "");
+      addStyleFields(picked.style, (property, value) =>
+        change({
+          op: "variant-style",
+          property,
+          value,
+          componentVersion: picked.version,
+        }),
+      );
+    }
+  } else if (details.style === null) {
+    styleWhere.textContent = isTag
+      ? say(
+          "Its design is set inside the block: double-click it to change it.",
+          "Styles live in the component. Double-click to edit the component's styles, or pick a variant for this one.",
+        )
+      : say(
+          "Design is set on blocks. Save this as a reusable block below, then double-click it to change its design.",
+          "Styles live in components. Make a component of this markup below, then double-click into it to style it.",
+        );
+  } else if (details.styleProblem !== null) {
+    styleWhere.textContent = say(
+      "Its design can't be changed here. Ask your AI assistant, or switch to Advanced to see why.",
+      details.styleProblem,
+    );
+  } else {
+    styleWhere.textContent = say(
+      "Changes here show everywhere this block is used.",
+      "In the component's own styles: every place it is used changes.",
+    );
+    addStyleFields(details.style, (property, value) =>
+      change({ op: "style", property, value }),
+    );
+  }
+  if (focused?.includes("-pick")) {
+    styles
+      .querySelector<HTMLElement>(`[data-testid="${CSS.escape(focused)}"]`)
+      ?.focus();
+  }
+  inspector.hidden = false;
+  empty.hidden = true;
+  void listComponents();
+}
+
+/** A component's tag: what it is, its slots, and the way in. */
+function drawComponent(details: Details): void {
+  const info = details.component;
+  componentGroup.hidden = info === null;
+  if (info === null) return;
+  // Where it is defined, as a path (copied, so the code face); what Edit
+  // inside does is the button's title, not a paragraph.
+  componentWhere.textContent = info.file;
+  slots.textContent =
+    info.slots.length === 0
+      ? "No slots: nothing goes between its tags."
+      : `Slots: ${info.slots.join(", ")}. Fill them between its tags on this page, in View source.`;
+}
+
+/** The move buttons, named for where the element goes (moves.ts). */
+function drawMoves(place: Place | null | undefined): void {
+  for (const [button, move] of [
+    [moveBack, movesFor(place)[0]],
+    [moveAhead, movesFor(place)[1]],
+  ] as const) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    line.setAttribute("d", ARROW[move.arrow]);
+    line.setAttribute("fill", "none");
+    line.setAttribute("stroke", "currentColor");
+    line.setAttribute("stroke-width", "1.5");
+    svg.append(line);
+    button.replaceChildren(svg, move.label);
+    button.disabled = move.blocked !== "";
+    button.title = move.blocked || `${move.label}, past the element beside it`;
+    button.dataset.by = String(move.by);
+  }
+}
+
+/**
+ * Text alignment, for an element whose styles the studio edits (inside a
+ * component, or a variant): `text-align` in that rule; the button of the
+ * value in use is pressed, and pressing it again takes it off.
+ */
+function drawAlign(details: Details): void {
+  const rule = details.variant?.current ? details.variant.style : details.style;
+  align.hidden = rule === null || details.styleProblem !== null;
+  const now = rule?.["text-align"] ?? "";
+  for (const button of align.querySelectorAll<HTMLButtonElement>("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.align === now));
+  }
+}
+align.addEventListener("click", (event) => {
+  const button = (event.target as Element).closest<HTMLButtonElement>(
+    "button[data-align]",
+  );
+  if (!button || !shown) return;
+  const value =
+    button.getAttribute("aria-pressed") === "true" ? "" : button.dataset.align!;
+  const picked = shown.variant;
+  void (picked?.current && picked.style !== null && picked.problem === null
+    ? change({
+        op: "variant-style",
+        property: "text-align",
+        value,
+        componentVersion: picked.version,
+      })
+    : change({ op: "style", property: "text-align", value }));
+});
+
+function hide(): void {
+  shown = null;
+  extract.hidden = true;
+  insert.hidden = true;
+  inspector.hidden = true;
+  empty.hidden = false;
+}
+
+/** The selection as the canvas last gave it, to read it again. */
+let lastPick: Pick | null = null;
+
+// The words changed (Simple or Advanced): the selection is drawn again in
+// them, from what was read; nothing is fetched.
+document.addEventListener("studio:mode", () => {
+  if (shown && lastPick && shown.at === lastPick.at) draw(shown, lastPick);
+});
+
+async function show(pick: Pick | null): Promise<void> {
+  const mine = ++turn;
+  // Another element, or none: a color being picked for the one before is
+  // not saved, so the frames stop showing it.
+  if (lastPick?.at !== pick?.at) clearPreview();
+  lastPick = pick;
+  // The same element read again (its frame redrew) stays the one a change
+  // is made to until the new reading arrives; a change made with the old
+  // file version is refused by the server, never lost here.
+  if (shown?.at !== pick?.at) shown = null;
+  if (pick === null) {
+    hide();
+    note.textContent = "";
+    return;
+  }
+  try {
+    const [response, read] = await Promise.all([
+      fetch(
+        `/api/element?${new URLSearchParams({ at: pick.at, ...(pick.version ? { version: pick.version } : {}) })}`,
+      ),
+      readTokens(),
+    ]);
+    const data = (await response.json()) as Details & { error?: string };
+    if (mine !== turn) return;
+    tokens = read;
+    if (!response.ok) {
+      // The file changed under the selection (an agent, an editor, or a
+      // click in the moment before the frame redrew). Say so: a click that
+      // selects nothing without a word looks broken.
+      hide();
+      note.textContent = data.error ?? "That could not be selected.";
+      return;
+    }
+    note.textContent = saveWarning;
+    saveWarning = "";
+    draw(data, pick);
+    document.dispatchEvent(
+      new CustomEvent("studio:described", {
+        detail: { frame: pick.frame, at: data.at, version: data.version },
+      }),
+    );
+  } catch {
+    if (mine === turn) {
+      note.textContent = "The studio's server is not answering.";
+    }
+  }
+}
+
+document.addEventListener("studio:pick", (event) => {
+  reading = show((event as CustomEvent<Pick | null>).detail);
+});
+
+/** The site's tokens, read each time something is selected, or null. */
+async function readTokens(): Promise<Tokens | null> {
+  try {
+    const response = await fetch("/api/tokens");
+    return response.ok ? ((await response.json()) as Tokens) : null;
+  } catch {
+    return null;
+  }
+}
+
+variant.addEventListener("change", () => {
+  if (variant.value === NEW_VARIANT) {
+    newVariant.hidden = false;
+    newVariantName.focus();
+    return;
+  }
+  void change({ op: "variant", name: variant.value || null });
+});
+newVariant.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!shown?.variant) return;
+  void change({
+    op: "new-variant",
+    name: newVariantName.value,
+    componentVersion: shown.variant.version,
+  });
+});
+newVariantCancel.addEventListener("click", () => {
+  if (shown) drawVariant(shown);
+  variant.focus();
+});
+
+/** The project's components, read each time something is selected. */
+async function listComponents(): Promise<void> {
+  try {
+    const response = await fetch("/api/components");
+    const all = (await response.json()) as { name: string }[];
+    const chosen = insertName.value;
+    insertName.replaceChildren(
+      ...all.map(
+        ({ name }) =>
+          new Option(say(humanize(name), name), name, false, name === chosen),
+      ),
+    );
+    // Nothing selected any more: there is nothing to add after.
+    insert.hidden = shown === null || all.length === 0;
+  } catch {
+    insert.hidden = true;
+  }
+}
+insert.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void change({ op: "insert", name: insertName.value });
+});
+extract.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void change({ op: "extract", name: extractName.value }).then(
+    () => (extractName.value = ""),
+  );
+});
+text.addEventListener(
+  "change",
+  () => void change({ op: "text", text: text.value }),
+);
+for (const button of [moveBack, moveAhead]) {
+  button.addEventListener(
+    "click",
+    () => void change({ op: "step", by: Number(button.dataset.by) }),
+  );
+}
+viewSource.addEventListener("click", () => {
+  if (shown) void openEditor(markFile(shown.at));
+});
+enterButton.addEventListener("click", () => {
+  if (shown) {
+    document.dispatchEvent(
+      new CustomEvent("studio:enter", { detail: { at: shown.at } }),
+    );
+  }
+});
+componentSource.addEventListener("click", () => {
+  if (shown?.component)
+    void openEditor({ file: shown.component.file, line: 1 });
+});
+
+/** The reading of the selection in progress, which an action waits for. */
+let reading: Promise<void> = Promise.resolve();
+
+// The canvas's context menu acts on the selected element once it is read.
+document.addEventListener("studio:act", (event) => {
+  const detail = (event as CustomEvent<object>).detail;
+  void reading.then(() => change(detail));
+});
+document.addEventListener("studio:focus-inspector", () => {
+  void reading.then(() =>
+    (inspector.hidden ? empty : heading).focus({ preventScroll: false }),
+  );
+});
+document.addEventListener("studio:source", (event) => {
+  void openEditor(
+    (event as CustomEvent<{ file: string; line: number }>).detail,
+  );
+});
+
+/* ---- The source editor: a file in the side panel, saved on request ---- */
+
+const panelElement = byId<HTMLElement>(document.getElementById("panel"));
+const editor = byId<HTMLElement>(document.getElementById("editor"));
+const editorFile = byId<HTMLElement>(document.getElementById("editor-file"));
+const editorText = byId<HTMLTextAreaElement>(
+  document.getElementById("editor-text"),
+);
+const editorLabel = byId<HTMLElement>(document.getElementById("editor-label"));
+const editorNote = byId<HTMLElement>(document.getElementById("editor-note"));
+const editorUnsaved = byId<HTMLElement>(
+  document.getElementById("editor-unsaved"),
+);
+const editorSave = byId<HTMLButtonElement>(
+  document.getElementById("editor-save"),
+);
+const editorClose = byId<HTMLButtonElement>(
+  document.getElementById("editor-close"),
+);
+const editorKeys = byId<HTMLElement>(document.getElementById("editor-keys"));
+editorKeys.textContent = /Mac|iPhone|iPad/.test(navigator.platform)
+  ? "⌘S saves"
+  : "Ctrl+S saves";
+
+/**
+ * The open file: its name as marks name files, the text it had on disk
+ * when opened or last saved, and that text's version. The rules: a save
+ * is explicit (the Save button, or Ctrl or Cmd with S), never automatic;
+ * it is written only over the version opened, so an agent's change made
+ * meanwhile is never overwritten (the server refuses, and the note says
+ * what to do); closing with changes not saved asks once, in the note.
+ */
+let open: { file: string; saved: string; version: string } | null = null;
+let closeAsked = false;
+
+const dirty = () => open !== null && editorText.value !== open.saved;
+
+function drawDirty(): void {
+  editorUnsaved.hidden = !dirty();
+  editorSave.disabled = !dirty();
+  closeAsked = false;
+  editorClose.textContent = "Close";
+}
+
+async function openEditor(where: {
+  file: string;
+  line: number;
+}): Promise<void> {
+  if (dirty() && open?.file !== where.file) {
+    showEditor();
+    editorNote.textContent = `${open!.file} has changes that are not saved. Save or close it before opening another file.`;
+    return;
+  }
+  try {
+    const response = await fetch(
+      `/api/file?${new URLSearchParams({ file: where.file })}`,
+    );
+    const data = (await response.json()) as {
+      text?: string;
+      version?: string;
+      error?: string;
+    };
+    if (!response.ok || data.text === undefined || !data.version) {
+      note.textContent =
+        data.error ?? `The studio answered ${response.status}.`;
+      return;
+    }
+    open = { file: where.file, saved: data.text, version: data.version };
+    editorText.value = data.text;
+  } catch {
+    note.textContent =
+      "The studio's server is not answering. The file was not opened.";
+    return;
+  }
+  editorFile.textContent = where.file;
+  editorLabel.textContent = `Source of ${where.file}`;
+  editorNote.textContent = "";
+  drawDirty();
+  showEditor();
+  // The element's line selected, so it is found at a glance, and scrolled
+  // into view.
+  const lines = editorText.value.split("\n");
+  const start = lines
+    .slice(0, Math.max(0, where.line - 1))
+    .reduce((sum, line) => sum + line.length + 1, 0);
+  const end = start + (lines[where.line - 1]?.length ?? 0);
+  editorText.focus();
+  editorText.setSelectionRange(start, end);
+  const lineHeight = parseFloat(getComputedStyle(editorText).lineHeight) || 18;
+  editorText.scrollTop = Math.max(0, (where.line - 4) * lineHeight);
+}
+
+function showEditor(): void {
+  editor.hidden = false;
+  panelElement.dataset.editing = "";
+}
+
+function closeEditor(): void {
+  open = null;
+  editor.hidden = true;
+  delete panelElement.dataset.editing;
+  editorText.value = "";
+}
+
+async function saveEditor(): Promise<void> {
+  if (!open || !dirty()) return;
+  const text = editorText.value;
+  editorNote.textContent = "Saving…";
+  try {
+    const response = await fetch("/api/file", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ file: open.file, text, version: open.version }),
+    });
+    const data = (await response.json()) as {
+      version?: string;
+      error?: string;
+      warnings?: string[];
+    };
+    if (!response.ok || !data.version) {
+      editorNote.textContent =
+        data.error ?? `The studio answered ${response.status}. Not saved.`;
+      return;
+    }
+    open = { ...open, saved: text, version: data.version };
+    editorNote.textContent = data.warnings?.join(" ") || `Saved ${open.file}.`;
+    drawDirty();
+  } catch {
+    editorNote.textContent =
+      "The studio's server is not answering. The file was not saved.";
+  }
+}
+
+editorText.addEventListener("input", drawDirty);
+editorSave.addEventListener("click", () => void saveEditor());
+editorClose.addEventListener("click", () => {
+  if (dirty() && !closeAsked) {
+    closeAsked = true;
+    editorClose.textContent = "Close without saving";
+    editorNote.textContent =
+      "Your changes are not saved. Save them, or close again to drop them.";
+    return;
+  }
+  closeEditor();
+});
+// Ctrl or Cmd with S saves the open file, wherever the keyboard is in the
+// studio; the browser's "save page" never opens over it.
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (open === null || !(event.ctrlKey || event.metaKey)) return;
+    if (event.key.toLowerCase() !== "s" || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    void saveEditor();
+  },
+  true,
+);
+// The same keys pressed in a frame's page (in-frame.js sends them).
+document.addEventListener("studio:save-key", () => {
+  if (open !== null) void saveEditor();
+});
+// Tab in the editor indents, as in a code editor; Escape then Tab leaves.
+let escaped = false;
+editorText.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    escaped = true;
+    return;
+  }
+  if (event.key !== "Tab" || escaped || event.shiftKey) {
+    escaped = false;
+    return;
+  }
+  event.preventDefault();
+  editorText.setRangeText(
+    "  ",
+    editorText.selectionStart,
+    editorText.selectionEnd,
+    "end",
+  );
+  drawDirty();
+});
+duplicate.addEventListener("click", () => void change({ op: "duplicate" }));
+remove.addEventListener("click", () => void change({ op: "remove" }));
+
+/* ---- The review of a page: its findings, and what was checked ---- */
+
+/** A finding as the review answers it (src/review/rules.ts). */
+interface Finding {
+  rule: string;
+  message: string;
+  fact: string;
+  widths: string;
+  widthList: number[];
+  at: string | null;
+  file: string | null;
+  line: number | null;
+  own: boolean;
+  usedAt: string | null;
+  element: string | null;
+  scope: "this page" | "shared" | "outside the project";
+  usedByPages: number | null;
+  status: "new" | "already there" | null;
+}
+
+/** "Shared component, used by 3 pages · new": whose job, and since when. */
+function findingLabels(finding: Finding): string {
+  const pages =
+    finding.usedByPages === null
+      ? ""
+      : `, used by ${finding.usedByPages} page${finding.usedByPages === 1 ? "" : "s"}`;
+  const scope =
+    finding.scope === "this page"
+      ? "On this page"
+      : finding.scope === "shared"
+        ? `Shared${pages}`
+        : `Outside the project${pages}`;
+  return finding.status === null ? scope : `${scope} · ${finding.status}`;
+}
+
+/** A review as `/api/review` answers it (src/review/review.ts). */
+interface ReviewResult {
+  page: string;
+  summary: string;
+  findings: Finding[];
+  more: { count: number; byRule: Record<string, number> };
+  widths: { width: number; why: string[] }[];
+  checked: { rule: string; definition: string }[];
+  notChecked: string[];
+  screenshots: {
+    label: string;
+    width: number;
+    path: string;
+    cut: string | null;
+  }[];
+}
+
+type ReviewNews =
+  | { page: string; state: "running" }
+  | { page: string; state: "failed"; error: string }
+  | { page: string; frame: string; state: "done"; review: ReviewResult };
+
+const reviewSection = byId<HTMLElement>(document.getElementById("review"));
+const reviewTitle = byId<HTMLElement>(document.getElementById("review-title"));
+const reviewSummary = byId<HTMLElement>(
+  document.getElementById("review-summary"),
+);
+const findings = byId<HTMLElement>(document.getElementById("findings"));
+const reviewMore = byId<HTMLElement>(document.getElementById("review-more"));
+const reviewLists = byId<HTMLElement>(document.getElementById("review-lists"));
+const reviewChecked = byId<HTMLElement>(
+  document.getElementById("review-checked"),
+);
+const reviewNotChecked = byId<HTMLElement>(
+  document.getElementById("review-not-checked"),
+);
+const reviewWidths = byId<HTMLElement>(
+  document.getElementById("review-widths"),
+);
+const reviewShots = byId<HTMLElement>(document.getElementById("review-shots"));
+byId<HTMLButtonElement>(
+  document.getElementById("review-hide"),
+).addEventListener("click", () => (reviewSection.hidden = true));
+
+const item = (text: string): HTMLLIElement => {
+  const li = document.createElement("li");
+  li.textContent = text;
+  return li;
+};
+const span = (text: string): HTMLSpanElement => {
+  const element = document.createElement("span");
+  element.textContent = text;
+  return element;
+};
+
+/**
+ * One finding: its rule, its widths and source position, and what was
+ * measured. With a source position it is a button that selects the element
+ * in the frame; without one (the page as a whole) it is text.
+ */
+function drawFinding(finding: Finding, frame: string): HTMLLIElement {
+  const li = document.createElement("li");
+  const where = [
+    `at ${finding.widths} px`,
+    finding.file ? `${finding.file}:${finding.line}` : null,
+    finding.usedAt ? `used at ${finding.usedAt.replace(/:\d+$/, "")}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  // Class names written out at each assignment: Bascik scopes a class
+  // name written as a literal there, not one passed in a variable.
+  const rule = span(finding.message);
+  rule.className = "finding-rule";
+  const labels = span(findingLabels(finding));
+  labels.className = "finding-labels";
+  labels.dataset.testid = "studio-review-finding-labels";
+  const widths = span(where);
+  widths.className = "finding-where";
+  const fact = span(
+    finding.at && !finding.own
+      ? `${finding.fact} (the position is its nearest ancestor's)`
+      : finding.fact,
+  );
+  fact.className = "finding-fact";
+  const parts = [rule, labels, widths, fact];
+  const at = finding.at;
+  if (at) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "finding";
+    button.dataset.testid = "studio-review-finding";
+    button.dataset.rule = finding.rule;
+    button.title = "Select this element in the frame";
+    button.append(...parts);
+    button.addEventListener("click", () =>
+      document.dispatchEvent(
+        new CustomEvent("studio:select", { detail: { frame, at } }),
+      ),
+    );
+    li.append(button);
+  } else {
+    const box = document.createElement("div");
+    box.className = "finding";
+    box.dataset.testid = "studio-review-finding";
+    box.dataset.rule = finding.rule;
+    box.append(...parts);
+    li.append(box);
+  }
+  return li;
+}
+
+function drawReview(news: ReviewNews): void {
+  reviewSection.hidden = false;
+  reviewTitle.textContent = say(
+    `Check of ${pageName(news.page)}`,
+    `Review of ${news.page}`,
+  );
+  findings.replaceChildren();
+  reviewMore.textContent = "";
+  reviewLists.hidden = news.state !== "done";
+  if (news.state === "running") {
+    reviewSummary.textContent = say(
+      `Checking ${pageName(news.page)} on phones, tablets and desktops…`,
+      `Reviewing ${news.page} at every width…`,
+    );
+    return;
+  }
+  if (news.state === "failed") {
+    reviewSummary.textContent = news.error;
+    return;
+  }
+  const { review, frame } = news;
+  reviewSummary.textContent = review.summary;
+  findings.append(...review.findings.map((each) => drawFinding(each, frame)));
+  if (review.more.count > 0) {
+    reviewMore.textContent = `${review.more.count} more not listed: ${Object.entries(
+      review.more.byRule,
+    )
+      .map(([rule, count]) => `${count} ${rule}`)
+      .join(", ")}. Fix these and review again.`;
+  }
+  reviewChecked.replaceChildren(
+    ...review.checked.map((each) => item(`${each.rule}: ${each.definition}`)),
+  );
+  reviewNotChecked.replaceChildren(...review.notChecked.map(item));
+  reviewWidths.replaceChildren(
+    ...review.widths.map((each) =>
+      item(`${each.width}: ${each.why.join("; ")}`),
+    ),
+  );
+  reviewShots.replaceChildren(
+    ...review.screenshots.map((each) =>
+      item(`${each.path}${each.cut ? ` (${each.cut})` : ""}`),
+    ),
+  );
+}
+
+document.addEventListener("studio:review", (event) =>
+  drawReview((event as CustomEvent<ReviewNews>).detail),
+);

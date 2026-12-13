@@ -32,12 +32,12 @@ It runs four gated test stages on the `.nvmrc` Node (26, the current LTS) and Ub
 
 - **Semgrep Static Analysis (`semgrep`)**: Security and vulnerability rulesets via `semgrep-action` (`p/default`).
 - **Jelly Static Analysis (`jelly`)**: Object spread and control flow analysis via `@cs-au-dk/jelly` on `pkg/src/index.ts`.
-- **Workspace Typechecks (`typecheck`)**: Runs `yarn typecheck:all` across `pkg/`, `create/`, `docs/`, `extensions/vscode-bascik/`, `adapters/cloudflare/`, `lsp/`, and `skills-tests/`.
+- **Workspace Typechecks (`typecheck`)**: Runs `yarn typecheck:all` across `pkg/`, `create/`, `docs/`, `extensions/vscode-bascik/`, `adapters/cloudflare/`, `lsp/`, `studio/`, and `skills-tests/`.
 - **Spelling & Web Standards (`standards`)**: Runs `yarn check:format` (Prettier), `yarn check:spelling` (codespell), and `yarn check:standards` (webhint).
 
 ### Stage 2: Unit Tests
 
-Unit tests with coverage across `@bascik/bascik` (`yarn pkg:test:ci`), `create-bascik` (`yarn create:test:ci`), `bascik-docs` (`yarn docs:unit`), `bascik-skills-tests` (`yarn skills:unit`, job `unit-skills`), `extensions/vscode-bascik` (`yarn ext:unit`), `@bascik/adapter-cloudflare` (`yarn adapter:cf:test:ci`), and `@bascik/language-server` (`yarn lsp:test:ci`, job `unit-lsp`). The Windows job (`unit-windows`, `windows-latest`) runs the framework, language server, Cloudflare adapter, and `create-bascik` unit tests in this stage too, because Windows is a supported platform.
+Unit tests with coverage across `@bascik/bascik` (`yarn pkg:test:ci`), `create-bascik` (`yarn create:test:ci`), `bascik-docs` (`yarn docs:unit`), `bascik-skills-tests` (`yarn skills:unit`, job `unit-skills`), `extensions/vscode-bascik` (`yarn ext:unit`), `@bascik/adapter-cloudflare` (`yarn adapter:cf:test:ci`), `@bascik/language-server` (`yarn lsp:test:ci`, job `unit-lsp`), and the private `@bascik/studio` (`yarn studio:unit`, job `unit-studio`, which builds the package first). The Windows job (`unit-windows`, `windows-latest`) runs the framework, language server, Cloudflare adapter, and `create-bascik` unit tests in this stage too, because Windows is a supported platform.
 
 ### Stage 3: Integration Tests and the Node 24.21 Floor
 
@@ -61,6 +61,7 @@ Runs after every Stage 3 job passes. The Playwright jobs install Chromium via `p
 - **Cloudflare Adapter E2E (local workerd)**: `yarn adapter:cf:e2e`
 - **Docs Site E2E**: `yarn docs:e2e`
 - **Create Scaffold E2E**: `yarn create:test-site`
+- **Studio E2E** (`e2e-studio`): `yarn studio:e2e`, after the package build and Chromium install, when the studio or the package changed. The studio is private and never published.
 - **Adapters Against Their Oldest Core** (`adapter-core-floor`): `yarn adapter:core-floor`, when either adapter changed. Every other adapter job runs against the workspace core, so this one runs both adapters' build and tests against the oldest `@bascik/bascik` their peer range admits, installed from npm into a temporary tree that has no link to the workspace core. When the floor is not on npm yet because the branch raises it to the version it is about to publish (1.2.0 raised it for its security fixes), the job builds the workspace core and installs the tarball `npm pack` makes, the file `npm publish` would upload, into the same isolated tree; once that version is published, it installs it from npm again. A floor that is neither published nor the workspace version fails the job. It fails when an adapter uses a core export or behavior newer than the floor its range states.
 - **VS Code Extension E2E (real editor)** (`e2e-extension`): `xvfb-run -a yarn ext:e2e`, both configurations in `extensions/vscode-bascik/.vscode-test.cjs` in a real VS Code. `@vscode/test-cli` downloads the newest stable VS Code into `extensions/vscode-bascik/.vscode-test/`, which the job caches under the newest stable version from VS Code's update API (the ISO week when the API does not answer), so each release downloads once; `xvfb-run` gives the Electron app a virtual display on Linux.
 

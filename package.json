@@ -11,7 +11,8 @@
     "adapters/netlify",
     "adapters/netlify/e2e/fixture",
     "lsp",
-    "skills-tests"
+    "skills-tests",
+    "studio"
   ],
   "engines": {
     "node": ">=24.21.0"
@@ -158,6 +159,9 @@
     "lsp:unit": "yarn workspace @bascik/language-server unit",
     "lsp:linear-time": "yarn workspace @bascik/language-server linear-time",
     "lsp:test:ci": "yarn workspace @bascik/language-server test:ci",
+    "studio:typecheck": "yarn workspace @bascik/studio typecheck",
+    "studio:unit": "yarn workspace @bascik/studio unit",
+    "studio:e2e": "yarn workspace @bascik/studio e2e",
     "lsp:typecheck": "yarn workspace @bascik/language-server typecheck",
     "lsp:coverage": "yarn workspace @bascik/language-server coverage",
     "lsp:cover": "yarn lsp:coverage",
@@ -175,11 +179,11 @@
     "check:format": "prettier --check .",
     "check:versions": "node .github/scripts/version-bumps.mjs",
     "check:all": "yarn check:format && yarn check:versions && yarn check:spelling && yarn check:standards",
-    "typecheck:all": "yarn pkg:typecheck && yarn create:typecheck && yarn docs:typecheck && yarn ext:typecheck && yarn adapter:cf:typecheck && yarn adapter:nf:typecheck && yarn lsp:typecheck && yarn skills:typecheck && yarn shop:typecheck",
-    "unit:all": "yarn pkg:unit && yarn create:unit && yarn docs:unit && yarn ext:unit && yarn adapter:cf:unit && yarn adapter:nf:unit && yarn lsp:unit && yarn skills:unit && yarn shop:unit",
+    "typecheck:all": "yarn pkg:typecheck && yarn create:typecheck && yarn docs:typecheck && yarn ext:typecheck && yarn adapter:cf:typecheck && yarn adapter:nf:typecheck && yarn lsp:typecheck && yarn studio:typecheck && yarn skills:typecheck && yarn shop:typecheck",
+    "unit:all": "yarn pkg:unit && yarn create:unit && yarn docs:unit && yarn ext:unit && yarn adapter:cf:unit && yarn adapter:nf:unit && yarn lsp:unit && yarn skills:unit && yarn studio:unit && yarn shop:unit",
     "integration:all": "yarn pkg:integration && yarn docs:integration && yarn skills:integration && yarn shop:integration",
     "linear-time:all": "yarn pkg:linear-time && yarn lsp:linear-time && yarn skills:linear-time",
-    "e2e:all": "yarn pkg:e2e:all && yarn docs:e2e && yarn adapter:cf:e2e && yarn adapter:nf:e2e && yarn shop:build && yarn shop:e2e",
+    "e2e:all": "yarn pkg:e2e:all && yarn docs:e2e && yarn studio:e2e && yarn adapter:cf:e2e && yarn adapter:nf:e2e && yarn shop:build && yarn shop:e2e",
     "coverage:all": "yarn pkg:coverage && yarn create:coverage && yarn docs:coverage && yarn ext:coverage && yarn adapter:cf:coverage && yarn adapter:nf:coverage && yarn lsp:coverage && yarn skills:coverage",
     "cover:all": "yarn coverage:all",
     "update-coverage:all": "yarn coverage:all",
