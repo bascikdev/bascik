@@ -1,0 +1,457 @@
+<!--
+studio-articles: the side panel's articles view. Lists the project's
+articles (Markdown in content/posts), starts a new one as a draft, and edits
+one: its title, summary, date, tags and draft setting as fields, its words
+in a plain text box with a formatting bar that writes Markdown, saved with a
+button or Ctrl/Cmd+S only over the version it opened (src/posts.ts states
+the rules), and a preview of the article's page as last saved.
+
+Props and slots: none. Around it: the inspector's panel (`studio-panel`),
+which it fills while open (`data-editing="articles"` on the panel). Opened by
+`studio:articles` on `document` (the canvas's Articles button). It needs the
+studio's `/api/posts` route and the studio's tokens from `style.css`.
+-->
+<style>
+  .articles {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-block-size: 100%;
+  }
+  .view {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .view[hidden],
+  .preview[hidden],
+  .unsaved[hidden] {
+    display: none;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .title {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    margin: 0;
+    font-family: var(--display);
+    font-size: 1.375rem;
+    font-weight: 700;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+  }
+  .head > button {
+    flex: none;
+  }
+  .where {
+    margin: 0;
+    color: var(--text-muted);
+  }
+  .file {
+    font-family: var(--mono);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+  .note {
+    margin: 0;
+    color: var(--text-muted);
+  }
+  .note:empty {
+    display: none;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-inline-size: 0;
+  }
+  .label {
+    color: var(--text-muted);
+  }
+  .hint {
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+  }
+  /* A field and its one action on one line, the same height. */
+  .row {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .row > input {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+  .row > button {
+    flex: none;
+  }
+  .pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: var(--space-2);
+  }
+  /* A checkbox at its own size, its words right beside it. */
+  .check {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .check > input {
+    flex: none;
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    min-block-size: 0;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  /* The list: one row per article, its title, then its date and state. */
+  .list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .item {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    inline-size: 100%;
+    block-size: auto;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--r-sm);
+    text-align: start;
+  }
+  .item-title {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .item-meta {
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+  }
+  .badge,
+  .unsaved {
+    display: inline-block;
+    padding: 0 var(--space-2);
+    border-radius: 999px;
+    background: var(--elevated);
+    color: var(--text);
+    font-size: var(--text-xs);
+    line-height: 1.6;
+  }
+  /* The formatting bar: one row of icon buttons, the same size. */
+  .bar {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: var(--space-1);
+    overflow-x: auto;
+  }
+  .bar > button {
+    flex: none;
+    inline-size: var(--control);
+    padding: 0;
+    font-weight: 700;
+  }
+  .body {
+    flex: 1 1 auto;
+    min-block-size: 14rem;
+    padding: var(--space-2) var(--space-3);
+    font: var(--text-md) / 1.6 var(--sans);
+    resize: vertical;
+  }
+  .preview {
+    inline-size: 100%;
+    min-block-size: 24rem;
+    border: var(--line) solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: #fff;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .actions > .where {
+    flex: 1 1 auto;
+    font-size: var(--text-xs);
+  }
+  .actions > button {
+    flex: none;
+    padding-inline: var(--space-3);
+  }
+</style>
+<section
+  class="articles"
+  id="articles"
+  data-articles
+  hidden
+  aria-labelledby="articles-title"
+  data-testid="studio-articles"
+>
+  <!-- Every article, newest first, and a new one. -->
+  <div class="view" id="list-view" data-testid="studio-articles-list-view">
+    <div class="head">
+      <h2 class="title" id="articles-title">Articles</h2>
+      <button type="button" id="close" data-testid="studio-articles-close">
+        Close
+      </button>
+    </div>
+    <p class="where">
+      <span data-words="simple"
+        >Your site's articles, newest first. A draft stays off the published
+        site until you turn Draft off.</span
+      ><span data-words="advanced"
+        >Markdown files in content/posts, newest first. Drafts (draft: true) are
+        left out of a production build.</span
+      >
+    </p>
+    <form class="field" id="new" data-testid="studio-articles-new">
+      <label class="label" for="new-title">New article's title</label>
+      <div class="row">
+        <input
+          id="new-title"
+          required
+          maxlength="200"
+          autocomplete="off"
+          placeholder="Five novels for a rainy weekend"
+          data-testid="studio-articles-new-title"
+        />
+        <button
+          class="primary"
+          type="submit"
+          data-testid="studio-articles-start"
+        >
+          Start
+        </button>
+      </div>
+    </form>
+    <ul class="list" id="list" data-testid="studio-articles-list"></ul>
+    <p class="note" id="list-note" role="status"></p>
+  </div>
+
+  <!-- One article. -->
+  <div class="view" id="edit-view" hidden data-testid="studio-articles-edit">
+    <div class="head">
+      <h2 class="title">Article</h2>
+      <span
+        class="unsaved"
+        id="unsaved"
+        hidden
+        data-testid="studio-articles-unsaved"
+        >Not saved</span
+      >
+      <button type="button" id="back" data-testid="studio-articles-back">
+        All articles
+      </button>
+    </div>
+    <p
+      class="where file"
+      id="file"
+      data-words="advanced"
+      data-testid="studio-articles-file"
+    ></p>
+    <label class="field">
+      <span class="label">Title</span>
+      <input
+        id="title"
+        required
+        maxlength="200"
+        autocomplete="off"
+        data-testid="studio-articles-title"
+      />
+    </label>
+    <label class="field">
+      <span class="label">Summary</span>
+      <input
+        id="description"
+        required
+        maxlength="300"
+        autocomplete="off"
+        data-testid="studio-articles-description"
+      />
+      <span class="hint">One sentence, shown in lists and search results.</span>
+    </label>
+    <div class="pair">
+      <label class="field">
+        <span class="label">Date</span>
+        <input
+          type="date"
+          id="date"
+          required
+          data-testid="studio-articles-date"
+        />
+      </label>
+      <label class="field">
+        <span class="label">Updated on</span>
+        <input type="date" id="updated" data-testid="studio-articles-updated" />
+      </label>
+    </div>
+    <label class="field">
+      <span class="label">Tags</span>
+      <input
+        id="tags"
+        autocomplete="off"
+        placeholder="new-books, events"
+        data-testid="studio-articles-tags"
+      />
+      <span class="hint"
+        >Separated by commas; small letters and digits, words joined by
+        hyphens.</span
+      >
+    </label>
+    <label class="check">
+      <input type="checkbox" id="draft" data-testid="studio-articles-draft" />
+      <span>Draft: keep it off the published site</span>
+    </label>
+    <div class="field">
+      <span class="label" id="body-label">The article</span>
+      <div
+        class="bar"
+        id="bar"
+        role="toolbar"
+        aria-label="Formatting"
+        aria-controls="body"
+        data-testid="studio-articles-bar"
+      >
+        <button
+          type="button"
+          data-format="heading"
+          title="Heading"
+          aria-label="Heading"
+          data-testid="studio-articles-heading"
+        >
+          H
+        </button>
+        <button
+          type="button"
+          data-format="bold"
+          title="Bold"
+          aria-label="Bold"
+          data-testid="studio-articles-bold"
+        >
+          B
+        </button>
+        <button
+          type="button"
+          data-format="italic"
+          title="Italic"
+          aria-label="Italic"
+          data-testid="studio-articles-italic"
+        >
+          <i>I</i>
+        </button>
+        <button
+          type="button"
+          data-format="link"
+          title="Link"
+          aria-label="Link"
+          data-testid="studio-articles-link"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 014.5 9l1-1"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          data-format="list"
+          title="List"
+          aria-label="List"
+          data-testid="studio-articles-list-button"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M6 4h7M6 8h7M6 12h7"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+            <circle cx="3" cy="4" r="1" fill="currentColor" />
+            <circle cx="3" cy="8" r="1" fill="currentColor" />
+            <circle cx="3" cy="12" r="1" fill="currentColor" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          data-format="numbered"
+          title="Numbered list"
+          aria-label="Numbered list"
+          data-testid="studio-articles-numbered"
+        >
+          1.
+        </button>
+        <button
+          type="button"
+          data-format="quote"
+          title="Quote"
+          aria-label="Quote"
+          data-testid="studio-articles-quote"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M3 4v8M6.5 5.5h6.5M6.5 8h6.5M6.5 10.5h4"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+      </div>
+      <textarea
+        class="body"
+        id="body"
+        aria-labelledby="body-label"
+        data-testid="studio-articles-body"
+      ></textarea>
+      <span class="hint" id="body-hint"
+        >Written in Markdown: the bar adds it for you, and a blank line starts a
+        new paragraph.</span
+      >
+    </div>
+    <iframe
+      class="preview"
+      id="preview"
+      hidden
+      title="Preview of the article as last saved"
+      data-testid="studio-articles-preview"
+    ></iframe>
+    <p
+      class="note"
+      id="note"
+      role="status"
+      data-testid="studio-articles-note"
+    ></p>
+    <div class="actions">
+      <span class="where" id="keys"></span>
+      <button
+        type="button"
+        id="preview-button"
+        aria-pressed="false"
+        hidden
+        data-testid="studio-articles-preview-button"
+      >
+        Preview
+      </button>
+      <button
+        class="primary"
+        type="button"
+        id="save"
+        data-testid="studio-articles-save"
+      >
+        Save
+      </button>
+    </div>
+  </div>
+</section>
+<script src="studio-articles.ts"></script>

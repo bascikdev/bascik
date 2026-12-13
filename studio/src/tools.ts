@@ -35,6 +35,7 @@ import { readTokens } from "./tokens.ts";
 import { setTokens } from "./set-tokens.ts";
 import { styleWarnings, withWarnings } from "./style-warnings.ts";
 import { told } from "./changes.ts";
+import { listPosts, newPost, readPost, savePost } from "./posts.ts";
 import {
   describeSelection,
   loadSelection,
@@ -61,6 +62,7 @@ import {
 /** One named value in a tool's input, as JSON Schema writes it. */
 export type ToolInputProperty =
   | { type: "string"; description?: string; enum?: readonly string[] }
+  | { type: "boolean"; description?: string }
   | { type: "integer"; description?: string };
 
 /** A JSON Schema for a tool's input: an object of named values. */
@@ -111,6 +113,11 @@ const PAGE = {
   type: "string",
   description:
     "The page's path under src/pages, such as index.html or blog/first-post.html.",
+} as const;
+
+const POST_SLUG = {
+  type: "string",
+  description: "The file name in content/posts without .md, from list_posts.",
 } as const;
 
 const ELEMENT_AT = {
@@ -358,6 +365,79 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
         "List the text files under the project's src folder (paths from src): pages, components, global stylesheets (often pages/css/), and shared scripts (lib/); then the files in component folders outside src, such as ../components/site-header/links.ts (paths from the project's folder). Read the global stylesheet before designing, for the site's colors, fonts and spacing tokens.",
       inputSchema: schema({}),
       run: async () => json(await listFiles(project)),
+    },
+    {
+      name: "list_posts",
+      description:
+        "List Markdown articles in content/posts, including drafts, newest first. Returns slug, title, date and draft or a problem. Use read_post for the body and version before editing.",
+      inputSchema: schema({}),
+      run: async () => json(await listPosts(project)),
+    },
+    {
+      name: "read_post",
+      description:
+        "Read content/posts/<slug>.md: title, description, date, updated (date or null), tags, draft, Markdown body and version. Pass this version to write_post.",
+      inputSchema: schema({ slug: POST_SLUG }),
+      run: async (input) => json(await readPost(project, input.slug as string)),
+    },
+    {
+      name: "write_post",
+      description:
+        "Replace the title, description, date, updated date, tags, draft flag and Markdown body of content/posts/<slug>.md. Send all fields and the version from read_post. Refuses a changed file; read it again and reconcile edits. Returns slug and new version.",
+      inputSchema: schema({
+        slug: POST_SLUG,
+        title: { type: "string", description: "1 to 200 characters." },
+        description: { type: "string", description: "1 to 300 characters." },
+        date: { type: "string", description: "YYYY-MM-DD." },
+        updated: {
+          type: "string",
+          description: "YYYY-MM-DD or an empty string for no update date.",
+        },
+        tags: {
+          type: "string",
+          description:
+            "Up to 20 comma-separated lowercase tags or an empty string for none.",
+        },
+        draft: { type: "boolean" },
+        body: {
+          type: "string",
+          description: "Markdown without front matter, at most 512 KiB.",
+        },
+        version: { type: "string" },
+      }),
+      run: async (input) => {
+        // MCP's input checker takes primitive values, not lists or null.
+        const tags = input.tags as string;
+        const result = await savePost(
+          project,
+          input.slug as string,
+          {
+            title: input.title as string,
+            description: input.description as string,
+            date: input.date as string,
+            updated: input.updated === "" ? null : (input.updated as string),
+            tags: tags === "" ? [] : tags.split(",").map((tag) => tag.trim()),
+            draft: input.draft as boolean,
+            body: input.body as string,
+          },
+          input.version as string,
+        );
+        return told(project, [`content/posts/${result.slug}.md`], json(result));
+      },
+    },
+    {
+      name: "new_post",
+      description:
+        "Create a draft Markdown article in content/posts from a title. Uses the title as description, today's UTC date and an empty body. Never overwrites a file. Returns slug and version for write_post.",
+      inputSchema: schema({ title: { type: "string" } }),
+      run: async (input) => {
+        const result = await newPost(
+          project,
+          input.title as string,
+          new Date().toISOString().slice(0, 10),
+        );
+        return told(project, [`content/posts/${result.slug}.md`], json(result));
+      },
     },
     {
       name: "read_file",

@@ -1074,7 +1074,7 @@ async function openEditor(where: {
 
 function showEditor(): void {
   editor.hidden = false;
-  panelElement.dataset.editing = "";
+  panelElement.dataset.editing = "source";
 }
 
 function closeEditor(): void {
@@ -1139,6 +1139,18 @@ document.addEventListener(
   },
   true,
 );
+// The articles view takes the panel only when the source editor gives way:
+// closed at once when nothing is unsaved, else kept with the usual note.
+document.addEventListener("studio:close-source", (event) => {
+  const asked = (event as CustomEvent<{ closed: boolean }>).detail;
+  if (open === null) return;
+  if (dirty()) {
+    asked.closed = false;
+    editorNote.textContent = `${open.file} has changes that are not saved. Save or close it first.`;
+    return;
+  }
+  closeEditor();
+});
 // The same keys pressed in a frame's page (in-frame.js sends them).
 document.addEventListener("studio:save-key", () => {
   if (open !== null) void saveEditor();

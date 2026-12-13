@@ -43,6 +43,7 @@ export const PARITY: Record<string, Parity> = {
   },
   "studio-canvas-frames": { view: VIEW.zoom },
   "studio-canvas-review": { tool: "review_page" },
+  "studio-canvas-articles": { tool: "list_posts" },
   "studio-canvas-phone": { tool: "add_frame" },
   "studio-canvas-tablet": { tool: "add_frame" },
   "studio-canvas-copy": { tool: "duplicate_page" },
@@ -105,6 +106,12 @@ export const PARITY: Record<string, Parity> = {
   "studio-source-text": { tool: "edit_file" },
   "studio-source-save": { tool: "edit_file" },
   "studio-source-close": { view: VIEW.panel },
+  // Articles: list, start, read and save (src/posts.ts).
+  "studio-articles-new": { tool: "new_post", container: true },
+  "studio-articles-list": { tool: "read_post", container: true },
+  "studio-articles-close": { view: VIEW.panel },
+  "studio-articles-back": { view: VIEW.panel },
+  "studio-articles-edit": { tool: "write_post", container: true },
   // How to connect the agent.
   "studio-connect": { view: VIEW.help, container: true },
 };

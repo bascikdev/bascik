@@ -108,6 +108,16 @@ for (const mode of ["advanced", "simple"] as const) {
       await page.getByTestId("studio-source-close").click();
     }
 
+    // The articles: the list, then one article.
+    await page.getByTestId("studio-canvas-articles").click();
+    await expect(page.getByTestId("studio-articles")).toBeVisible();
+    await check("the articles list");
+    await page.getByTestId("studio-articles-item-staff-reading-list").click();
+    await expect(page.getByTestId("studio-articles-title")).toBeVisible();
+    await check("an article open");
+    await page.getByTestId("studio-articles-back").click();
+    await page.getByTestId("studio-articles-close").click();
+
     // A phone: the header's links and the mode switch fold into its menu.
     await page.setViewportSize({ width: 360, height: 800 });
     const menu = page.getByTestId("studio-header-menu-button");

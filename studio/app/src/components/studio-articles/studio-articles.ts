@@ -1,0 +1,390 @@
+import { format, type Format } from "../../lib/markdown-format.ts";
+import { say } from "../../lib/words.ts";
+
+// The articles view of the side panel (studio-articles.html says what it
+// is). The rules:
+// - It fills the panel while open: `data-editing="articles"` on the panel,
+//   which hides the rest (studio-inspector.html). It opens only when the
+//   source editor is closed or closes cleanly (`studio:close-source`).
+// - Nothing is written until Save or Ctrl/Cmd+S, and only over the version
+//   the article was opened at; a refusal says why and keeps the person's
+//   words in the panel. Leaving an article with unsaved changes asks once.
+// - The preview shows the article's page as last saved (drafts show on the
+//   dev server), and only when the server found the one page that shows
+//   articles; otherwise there is no Preview button.
+
+interface Listing {
+  slug: string;
+  title: string | null;
+  date?: string;
+  draft?: boolean;
+  problem?: string;
+}
+
+interface Article {
+  slug: string;
+  title: string;
+  description: string;
+  date: string;
+  updated: string | null;
+  tags: string[];
+  draft: boolean;
+  body: string;
+  version: string;
+  preview: string | null;
+}
+
+// Each id is written out in getElementById: Bascik scopes a component's ids
+// and rewrites them where they are written as a literal.
+const byId = <T extends HTMLElement>(element: HTMLElement | null): T => {
+  if (!element) throw new Error("studio-articles: a part of it is missing.");
+  return element as T;
+};
+const root = byId<HTMLElement>(document.getElementById("articles"));
+const listView = byId<HTMLElement>(document.getElementById("list-view"));
+const editView = byId<HTMLElement>(document.getElementById("edit-view"));
+const list = byId<HTMLUListElement>(document.getElementById("list"));
+const listNote = byId<HTMLElement>(document.getElementById("list-note"));
+const newForm = byId<HTMLFormElement>(document.getElementById("new"));
+const newTitle = byId<HTMLInputElement>(document.getElementById("new-title"));
+const close = byId<HTMLButtonElement>(document.getElementById("close"));
+const back = byId<HTMLButtonElement>(document.getElementById("back"));
+const unsaved = byId<HTMLElement>(document.getElementById("unsaved"));
+const file = byId<HTMLElement>(document.getElementById("file"));
+const title = byId<HTMLInputElement>(document.getElementById("title"));
+const description = byId<HTMLInputElement>(
+  document.getElementById("description"),
+);
+const date = byId<HTMLInputElement>(document.getElementById("date"));
+const updated = byId<HTMLInputElement>(document.getElementById("updated"));
+const tags = byId<HTMLInputElement>(document.getElementById("tags"));
+const draft = byId<HTMLInputElement>(document.getElementById("draft"));
+const body = byId<HTMLTextAreaElement>(document.getElementById("body"));
+const bar = byId<HTMLElement>(document.getElementById("bar"));
+const preview = byId<HTMLIFrameElement>(document.getElementById("preview"));
+const previewButton = byId<HTMLButtonElement>(
+  document.getElementById("preview-button"),
+);
+const note = byId<HTMLElement>(document.getElementById("note"));
+const keys = byId<HTMLElement>(document.getElementById("keys"));
+const save = byId<HTMLButtonElement>(document.getElementById("save"));
+
+const panel = () =>
+  document.querySelector<HTMLElement>('[data-testid="studio-panel"]');
+
+keys.textContent = /Mac|iPhone|iPad/.test(navigator.platform)
+  ? "⌘S saves"
+  : "Ctrl+S saves";
+
+/** The open article as last read or saved, or null on the list. */
+let open: Article | null = null;
+/** Asked once before unsaved words are left behind. */
+let leaveAsked = false;
+
+/* ---- The fields and the article ---- */
+
+const fields = () => ({
+  title: title.value.trim(),
+  description: description.value.trim(),
+  date: date.value,
+  updated: updated.value === "" ? null : updated.value,
+  tags: tags.value
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter((tag) => tag !== ""),
+  draft: draft.checked,
+  body: body.value,
+});
+
+const dirty = (): boolean => {
+  if (!open) return false;
+  const now = fields();
+  return (
+    now.title !== open.title ||
+    now.description !== open.description ||
+    now.date !== open.date ||
+    now.updated !== open.updated ||
+    now.tags.join(",") !== open.tags.join(",") ||
+    now.draft !== open.draft ||
+    now.body !== open.body
+  );
+};
+
+function drawDirty(): void {
+  unsaved.hidden = !dirty();
+  save.disabled = !dirty();
+  leaveAsked = false;
+  back.textContent = "All articles";
+}
+
+function fill(article: Article): void {
+  open = article;
+  title.value = article.title;
+  description.value = article.description;
+  date.value = article.date;
+  updated.value = article.updated ?? "";
+  tags.value = article.tags.join(", ");
+  draft.checked = article.draft;
+  body.value = article.body;
+  file.textContent = `content/posts/${article.slug}.md`;
+  previewButton.hidden = article.preview === null;
+  previewButton.setAttribute("aria-pressed", "false");
+  preview.hidden = true;
+  preview.removeAttribute("src");
+  note.textContent = "";
+  drawDirty();
+}
+
+/* ---- Opening and closing ---- */
+
+function show(view: "list" | "edit"): void {
+  listView.hidden = view !== "list";
+  editView.hidden = view !== "edit";
+}
+
+async function openPanel(): Promise<void> {
+  // The source editor gives way only when it has nothing unsaved.
+  const asked = { closed: true };
+  document.dispatchEvent(
+    new CustomEvent("studio:close-source", { detail: asked }),
+  );
+  if (!asked.closed) return;
+  root.hidden = false;
+  const at = panel();
+  if (at) at.dataset.editing = "articles";
+  if (!open) await drawList();
+  (open ? title : newTitle).focus();
+}
+
+function closePanel(): void {
+  if (!leave()) return;
+  root.hidden = true;
+  open = null;
+  show("list");
+  const at = panel();
+  if (at?.dataset.editing === "articles") delete at.dataset.editing;
+}
+
+/** Leave the open article: true when there is nothing unsaved, or the
+    person was told once and asks again. */
+function leave(): boolean {
+  if (!dirty() || leaveAsked) return true;
+  leaveAsked = true;
+  note.textContent =
+    "Your changes are not saved. Save them, or go again to drop them.";
+  back.textContent = "Leave without saving";
+  return false;
+}
+
+document.addEventListener("studio:articles", () => void openPanel());
+// The source editor took the panel: this view steps aside and keeps what
+// it holds, unsaved words too, for when Articles is opened again.
+const host = panel();
+if (host) {
+  new MutationObserver(() => {
+    if (host.dataset.editing !== "articles") root.hidden = true;
+  }).observe(host, { attributes: true, attributeFilter: ["data-editing"] });
+}
+close.addEventListener("click", closePanel);
+back.addEventListener("click", () => {
+  if (!leave()) return;
+  open = null;
+  show("list");
+  void drawList();
+});
+
+/* ---- The list ---- */
+
+async function drawList(): Promise<void> {
+  show("list");
+  listNote.textContent = "";
+  try {
+    const response = await fetch("/api/posts");
+    const data = (await response.json()) as {
+      folder?: boolean;
+      posts?: Listing[];
+      error?: string;
+    };
+    if (!response.ok) throw new Error(data.error);
+    list.replaceChildren(...(data.posts ?? []).map(row));
+    if (!data.folder) {
+      listNote.textContent = say(
+        "This site has no articles folder yet. Ask your AI assistant to add a blog.",
+        "This project has no content/posts folder.",
+      );
+    } else if (list.children.length === 0) {
+      listNote.textContent =
+        "No articles yet. Give the first one a title above.";
+    }
+  } catch {
+    listNote.textContent =
+      "The studio's server is not answering. Reload the studio, then try again.";
+  }
+}
+
+function row(post: Listing): HTMLLIElement {
+  const item = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "item";
+  button.dataset.testid = `studio-articles-item-${post.slug}`;
+  const name = document.createElement("span");
+  name.className = "item-title";
+  name.textContent = post.title ?? post.slug;
+  const meta = document.createElement("span");
+  meta.className = "item-meta";
+  if (post.title === null) {
+    meta.textContent = say(
+      "Can't be opened here. Ask your AI assistant to fix it.",
+      post.problem ?? "",
+    );
+    button.disabled = true;
+  } else {
+    meta.textContent = post.date ?? "";
+    if (post.draft) {
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = "Draft";
+      meta.append(" ", badge);
+    }
+    button.addEventListener("click", () => void openArticle(post.slug));
+  }
+  button.append(name, meta);
+  item.append(button);
+  return item;
+}
+
+async function openArticle(slug: string): Promise<void> {
+  listNote.textContent = "";
+  try {
+    const response = await fetch(`/api/posts?${new URLSearchParams({ slug })}`);
+    const data = (await response.json()) as Article & { error?: string };
+    if (!response.ok) throw new Error(data.error);
+    fill(data);
+    show("edit");
+    title.focus();
+  } catch (error) {
+    listNote.textContent =
+      (error as Error).message ||
+      "The studio's server is not answering. Reload the studio, then try again.";
+  }
+}
+
+const localDay = (): string => {
+  const now = new Date();
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+};
+
+newForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void (async () => {
+    listNote.textContent = "";
+    try {
+      const response = await fetch("/api/posts", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: newTitle.value, today: localDay() }),
+      });
+      const data = (await response.json()) as { slug?: string; error?: string };
+      if (!response.ok || !data.slug) throw new Error(data.error);
+      newTitle.value = "";
+      await openArticle(data.slug);
+      body.focus();
+    } catch (error) {
+      listNote.textContent =
+        (error as Error).message ||
+        "The studio's server is not answering. Reload the studio, then try again.";
+    }
+  })();
+});
+
+/* ---- Saving ---- */
+
+async function saveArticle(): Promise<void> {
+  if (!open || !dirty()) return;
+  const post = fields();
+  note.textContent = "Saving…";
+  try {
+    const response = await fetch("/api/posts", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ slug: open.slug, post, version: open.version }),
+    });
+    const data = (await response.json()) as {
+      version?: string;
+      error?: string;
+    };
+    if (!response.ok || !data.version) {
+      note.textContent =
+        data.error ?? `The studio answered ${response.status}.`;
+      return;
+    }
+    open = { ...open, ...post, version: data.version };
+    note.textContent = "Saved.";
+    drawDirty();
+    if (!preview.hidden && open.preview) preview.src = open.preview;
+  } catch {
+    note.textContent =
+      "The studio's server is not answering. The article was not saved.";
+  }
+}
+
+for (const field of [title, description, date, updated, tags, draft, body]) {
+  field.addEventListener("input", drawDirty);
+  field.addEventListener("change", drawDirty);
+}
+save.addEventListener("click", () => void saveArticle());
+// Ctrl or Cmd with S saves the open article, wherever the keyboard is in the
+// studio, and in a frame's page (in-frame.js sends it).
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (root.hidden || !open || !(event.ctrlKey || event.metaKey)) return;
+    if (event.key.toLowerCase() !== "s" || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    void saveArticle();
+  },
+  true,
+);
+document.addEventListener("studio:save-key", () => {
+  if (!root.hidden && open) void saveArticle();
+});
+
+/* ---- The formatting bar and the preview ---- */
+
+bar.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
+    "button[data-format]",
+  );
+  if (!button) return;
+  const edit = format(
+    body.value,
+    body.selectionStart,
+    body.selectionEnd,
+    button.dataset.format as Format,
+  );
+  body.focus();
+  // Through the editing command, so the browser's undo takes it back.
+  body.setSelectionRange(0, body.value.length);
+  if (!document.execCommand("insertText", false, edit.text)) {
+    body.value = edit.text;
+  }
+  body.setSelectionRange(edit.start, edit.end);
+  drawDirty();
+});
+
+previewButton.addEventListener("click", () => {
+  if (!open?.preview) return;
+  const on = preview.hidden;
+  preview.hidden = !on;
+  previewButton.setAttribute("aria-pressed", String(on));
+  if (on) {
+    preview.src = open.preview;
+    note.textContent = dirty()
+      ? "The preview shows the article as last saved. Save to see your changes."
+      : "";
+  }
+});

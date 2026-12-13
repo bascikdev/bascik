@@ -50,6 +50,7 @@ With **Select** on (the default), a click in a frame selects the element under i
 
 - **One click** selects what the page itself wrote: a heading, a link, or a component's tag such as `<book-card />`. **A double click** selects inside the component, in the component's own file. The path at the top of the panel steps back out.
 - **Text** edits an element that holds only text, shown as its words (a formatter's line breaks are kept in the file). Text with a comment or a character written by name (`&copy;`) is edited in the source, so it is not damaged.
+- **Type on the page.** Click an element that holds only text, then click it again (or choose **Type on the page** from its right-click menu), and type straight into the frame. Enter or clicking away saves it to the file the same way the **Text** field does; Escape puts the words back. Only text the page writes once can be typed over: words a component's template draws for every use are edited in the component.
 - **Props** edits the `data-bascik-prop-*` values written on a component's tag.
 - **Style** writes where Bascik keeps styles: in components. For an element inside a component, it changes the component's own scoped `<style>` rule (under the element's class, or its tag when it is the only one), so every place the component is used changes. It shows a row for each property the rule sets; **Add a style** adds a row for another, and a row's × (or an emptied field) takes the property off. An element of a page takes no style, and the studio never writes a `style` attribute: for plain markup the panel points to **Make a component**, and for a component's tag it says to double-click into the component to edit its styles.
 - **Variant**, for a component's tag: "this one should look different" becomes a named variant the component defines and the page picks. See [Variants](#variants).
@@ -68,6 +69,16 @@ Every change is written to your file, at that element, and nothing else in the f
 What is selected is also what your agent means by "this": the `get_selection` tool gives it the element's file, line, text, props and source, and inside a component its scoped style.
 
 Where the frames sit is kept in `studio.json` at the project's root. Commit it with the pages it arranges. A page without a frame gets one, and a frame whose page is gone is left out.
+
+## Articles
+
+When the project keeps articles as Markdown in `content/posts` (the starter's blog does), the toolbar shows **Articles**. It opens a list in the side panel, newest first, with each draft marked, and a field to start a new one from its title: the file name comes from the title, and it starts as a draft dated today.
+
+An open article shows its title, summary, date, updated date, tags and draft setting as fields, and its words in a plain text box. The formatting bar (heading, bold, italic, link, list, numbered list, quote) writes plain Markdown around the selection, and a line mark comes off again when every selected line has it, so the file stays one anyone can read and edit by hand. Front matter the panel does not show is kept as written.
+
+Nothing is written until **Save** or Ctrl/Cmd+S, and only over the version the article was opened at: if the file changed meanwhile, the save is refused and your words stay in the panel. Leaving an article with changes not saved asks once. **Preview** shows the article's page as last saved, when exactly one page in `src/pages` has a `[slug]` in its path; with none, or more than one, the studio does not guess and offers no preview.
+
+Your agent does the same with `list_posts`, `read_post`, `write_post` and `new_post`.
 
 ## Variants
 

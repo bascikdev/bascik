@@ -37,7 +37,8 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
   /* While the source editor is open it is the panel's only content, and
      the panel is wider (beside the canvas) or taller (as the sheet), so a
      line of code reads whole. */
-  .inspector[data-editing] > :not(.editor) {
+  .inspector[data-editing="source"] > :not(.editor),
+  .inspector[data-editing="articles"] > :not([data-articles]) {
     display: none !important;
   }
   .inspector[data-editing] {
@@ -1170,5 +1171,6 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
     data-testid="studio-inspector-note"
   ></p>
   <studio-connect />
+  <studio-articles />
 </aside>
 <script src="studio-inspector.ts"></script>

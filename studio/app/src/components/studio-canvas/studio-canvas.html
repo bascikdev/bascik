@@ -344,6 +344,24 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
     </select>
     <button
       type="button"
+      id="articles"
+      hidden
+      title="Write and edit your site's articles"
+      data-testid="studio-canvas-articles"
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <path
+          d="M4 2.5h6l2.5 2.5v8.5h-8.5zM6 7h4.5M6 9.5h4.5M6 12h3"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linejoin="round"
+        />
+      </svg>
+      Articles
+    </button>
+    <button
+      type="button"
       id="review"
       hidden
       title="Open the selected page at every width, from a phone to a very wide screen, and list what breaks: rows that wrap, text cut off, low contrast, small targets."

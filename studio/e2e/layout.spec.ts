@@ -756,6 +756,7 @@ test("the toolbar's More menu holds what does not fit, and works from the keyboa
     /%$/,
     "Zoom in",
     "Select",
+    "Articles",
     "Check all widths",
     "Add phone frame",
     "Add tablet frame",

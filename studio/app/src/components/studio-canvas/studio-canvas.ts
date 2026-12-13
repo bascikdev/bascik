@@ -89,7 +89,16 @@ const offerPhone = byId<HTMLButtonElement>(
 /* ---- The toolbar: one row, and a More menu for what does not fit ---- */
 
 /** The controls that can go to the More menu, in the toolbar's order. */
-const OVERFLOW: HTMLElement[] = [switcher, review, phone, tablet, copy, remove];
+const articles = byId<HTMLButtonElement>(document.getElementById("articles"));
+const OVERFLOW: HTMLElement[] = [
+  switcher,
+  articles,
+  review,
+  phone,
+  tablet,
+  copy,
+  remove,
+];
 /** The toolbar's distance from each side of the canvas. */
 const BAR_INSET = 8;
 
@@ -205,6 +214,30 @@ function openForSelection(): void {
   openedForSelection = true;
   drawPanel();
 }
+/** Open the panel for the person's own asking: it stays open. */
+function openPanel(): void {
+  openedForSelection = false;
+  if (panelOpen) return;
+  panelOpen = true;
+  drawPanel();
+}
+
+// Articles: offered when the project keeps them (content/posts); the
+// panel's articles view does the rest (studio-articles).
+articles.addEventListener("click", () => {
+  openPanel();
+  document.dispatchEvent(new CustomEvent("studio:articles"));
+});
+void fetch("/api/posts")
+  .then((response) => response.json())
+  .then((data: { folder?: boolean }) => {
+    articles.hidden = data.folder !== true;
+    layoutBar();
+  })
+  .catch(() => {
+    // No answer: no Articles button; the canvas says the server is down.
+  });
+
 /** Nothing selected any more: a panel the selection opened closes again. */
 function closeAfterSelection(): void {
   if (!openedForSelection) return;
