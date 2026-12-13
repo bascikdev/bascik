@@ -333,6 +333,7 @@ const transpileCountedPage = async (
   const instanceState = {
     ordinalMap: new Map<string, number>(),
     issuedIds: new Set<string>(),
+    emptyComponentNames: new Set<string>(),
   };
 
   let { transpiledHtmlBody, usedComponents } = recursivelyTranspile(
@@ -721,7 +722,11 @@ const transpileCountedPage = async (
     relativePagePath,
     absolutePagePath: pagePath,
     distHtml,
-    usedComponentsNames: allUsedComponents.map(({ name }) => name),
+    // Empty components too: an edit that gives one markup rebuilds the page.
+    usedComponentsNames: [
+      ...allUsedComponents.map(({ name }) => name),
+      ...instanceState.emptyComponentNames,
+    ],
     fileDependencies,
     serverScripts,
     cspHashes,
