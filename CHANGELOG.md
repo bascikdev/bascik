@@ -20,6 +20,10 @@ it is not `@bascik/bascik`.
 
 - Agent skills: `bascik-components` has a CSS rule for very wide screens (cap the content, keep backgrounds edge to edge), and `bascik-testing` tests pages at 1920, 2560, 3840 and past 5000 wide as well as at phone widths.
 
+### Fixed
+
+- Dev server: a component file that is empty for a moment (a new file, or an editor that clears it before it writes) no longer cuts its pages off from later edits. The pages built while it was empty render nothing for it, as before, and now rebuild when the file gets markup. Before, they kept rendering nothing until the dev server restarted. Released in `@bascik/bascik` 1.3.0.
+
 ## [1.2.0] - 2026-11-30
 
 ### Security
