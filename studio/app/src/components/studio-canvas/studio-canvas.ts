@@ -2,6 +2,8 @@ import { frameUrl } from "./frame-url.ts";
 import { notReadyNote, reloadDelay } from "./ready.ts";
 import { zoomKey } from "./zoom.ts";
 import { ARROW, markFile, movesFor } from "../../lib/moves.ts";
+import { deviceName, humanize, pageName } from "../../lib/names.ts";
+import { mode as wordsMode, say as words } from "../../lib/words.ts";
 import {
   focusFrame,
   layoutOf,
@@ -225,6 +227,14 @@ addEventListener("resize", () => {
 });
 drawPanel();
 
+// The words changed (Simple or Advanced): titles and the frame list are
+// written again in them; the toolbar fits its labels again.
+document.addEventListener("studio:mode", () => {
+  drawView();
+  drawOffer();
+  layoutBar();
+});
+
 const part = <T extends HTMLElement>(element: HTMLElement, name: string): T =>
   byId<T>(element.querySelector<HTMLElement>(`[data-part="${name}"]`));
 
@@ -260,12 +270,18 @@ function drawFrame(frame: Frame, element: HTMLElement): void {
 function fitTitle(frame: Frame, element: HTMLElement): void {
   const title = part(element, "title");
   const changed = element.dataset.changed !== undefined ? "changed · " : "";
-  const full = `${changed}${frame.page} · ${frame.width} × ${frame.height}`;
+  // Simple words: "Home · Phone"; advanced: "index.html · 375 × 812".
+  const name = words(pageName(frame.page), frame.page);
+  const size = words(
+    deviceName(frame.width),
+    `${frame.width} × ${frame.height}`,
+  );
+  const full = `${changed}${name} · ${size}`;
   title.title = full;
   title.setAttribute("aria-label", full);
   title.textContent = full;
   if (title.scrollWidth > title.clientWidth) {
-    title.textContent = `${changed}${frame.page}`;
+    title.textContent = `${changed}${name}`;
   }
 }
 
@@ -519,7 +535,13 @@ async function refresh(): Promise<void> {
       pathname: entry?.pathname,
       origin: entry?.origin ?? src.origin,
     });
-    if (!entry) loadAgainUntilReady(frame.id);
+    if (!entry) {
+      // Until its page says it is ready, the page cannot catch a pinch or
+      // Ctrl+wheel (in-frame.js is not running yet), so the frame takes no
+      // pointer and the canvas under it zooms instead of the browser.
+      element.dataset.waiting = "";
+      loadAgainUntilReady(frame.id);
+    }
     drawFrame(frame, element);
   }
   for (const [id, { element }] of shown) {
@@ -572,13 +594,21 @@ function fitOne(frame: Frame): void {
  */
 function drawSwitcher(): void {
   const frames = frameList();
-  const names = frames.map((frame) => `${frame.page} · ${frame.width}`);
-  const key = frames.map((frame, i) => `${frame.id}=${names[i]}`).join("|");
+  const names = frames.map((frame) =>
+    words(
+      `${pageName(frame.page)} · ${deviceName(frame.width)}`,
+      `${frame.page} · ${frame.width}`,
+    ),
+  );
+  const all = words("All views", "All frames");
+  const key = [
+    all,
+    ...frames.map((frame, i) => `${frame.id}=${names[i]}`),
+  ].join("|");
   if (switcher.dataset.key !== key) {
     switcher.dataset.key = key;
-    const all = new Option("All frames", "");
     switcher.replaceChildren(
-      all,
+      new Option(all, ""),
       ...frames.map((frame, i) => new Option(names[i], frame.id)),
     );
     // The select is as wide as its longest option, so the toolbar is
@@ -612,7 +642,9 @@ function drawOffer(): void {
   const show =
     !panelOpen && offersPhone(frames, focus, layoutOf(innerWidth), maxFrames);
   offer.hidden = !show;
-  if (show) offerText.textContent = `${focus!.page} on a phone:`;
+  if (show) {
+    offerText.textContent = `${words(pageName(focus!.page), focus!.page)} on a phone:`;
+  }
   offer.dataset.page = show ? focus!.page : "";
 }
 offerPhone.addEventListener("click", () => {
@@ -1065,12 +1097,17 @@ window.addEventListener("message", (event) => {
     zoomAround(at.x, at.y, Math.max(0.5, Math.min(2, by)));
     return;
   }
+  if (message.type === "save-key") {
+    document.dispatchEvent(new CustomEvent("studio:save-key"));
+    return;
+  }
   if (message.type === "zoom-key") {
     if (typeof message.key === "string") zoomFromKey(message.key);
     return;
   }
   if (message.type === "ready") {
     entry.ready = true;
+    delete entry.element.dataset.waiting;
     entry.pathname =
       typeof message.pathname === "string" ? message.pathname : undefined;
     tell({ type: "design", on: design }, event.source as Window);
@@ -1248,7 +1285,7 @@ function openContext(x: number, y: number): void {
     items.push(line);
   };
   item(
-    "Edit in the inspector",
+    words("Edit", "Edit in the inspector"),
     ICONS.edit,
     () => {
       openForSelection();
@@ -1257,15 +1294,25 @@ function openContext(x: number, y: number): void {
     "edit",
   );
   if (inner) {
-    item(`Edit inside <${name}>`, ICONS.inside, () => enter(at), "inside");
     item(
-      `Open <${name}>'s source`,
-      ICONS.source,
-      () => openSource(inner),
-      "component-source",
+      words(`Edit the parts of ${humanize(name)}`, `Edit inside <${name}>`),
+      ICONS.inside,
+      () => enter(at),
+      "inside",
     );
+    // The code is a developer's: in simple words it is not offered.
+    if (wordsMode() === "advanced") {
+      item(
+        `Open <${name}>'s source`,
+        ICONS.source,
+        () => openSource(inner),
+        "component-source",
+      );
+    }
   }
-  item("View source", ICONS.source, () => openSource(at), "source");
+  if (wordsMode() === "advanced") {
+    item("View source", ICONS.source, () => openSource(at), "source");
+  }
   rule();
   for (const move of movesFor(picked.place)) {
     item(
@@ -1277,7 +1324,7 @@ function openContext(x: number, y: number): void {
     );
   }
   item(
-    "Duplicate",
+    words("Make a copy", "Duplicate"),
     ICONS.duplicate,
     () => act({ op: "duplicate" }),
     "duplicate",

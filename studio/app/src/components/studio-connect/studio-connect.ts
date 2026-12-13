@@ -31,7 +31,10 @@ const copyDesign = byId<HTMLButtonElement>(
 function show(mcp: string, url: string | null): void {
   if (url) {
     claude.textContent = `claude mcp add --transport http bascik-studio ${url}`;
-    commandLabel.textContent = "Another agent: add the MCP server at";
+    // Written both ways; style.css shows the one for the words in use.
+    commandLabel.innerHTML =
+      '<span data-words="simple">Another AI assistant: add a connector at</span>' +
+      '<span data-words="advanced">Another agent: add the MCP server at</span>';
     command.textContent = url;
   } else {
     claude.textContent = `claude mcp add bascik-studio -- ${mcp}`;

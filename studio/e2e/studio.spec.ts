@@ -89,6 +89,47 @@ test("with no theme the header is Bascik Studio's: its logo, leading nowhere, an
   await expect(page.getByTestId("studio-header-menu-button")).toBeHidden();
 });
 
+test("Simple words replace the developer's terms, and the choice is kept", async ({
+  page,
+}) => {
+  const html = page.locator("html");
+  // The frame's own page, found by its iframe, whose title is the file.
+  const frame = page
+    .getByTestId("studio-frame")
+    .filter({ has: page.locator('iframe[title="index.html"]') });
+  const title = frame.getByTestId("studio-frame-title");
+  // No theme names a mode: the open studio speaks a developer's terms.
+  await expect(html).toHaveAttribute("data-mode", "advanced");
+  await expect(page.getByTestId("studio-mode-advanced")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(title).toContainText("index.html");
+  await expect(page.getByTestId("studio-canvas-mode")).toHaveText("Select", {
+    useInnerText: true,
+  });
+
+  await page.getByTestId("studio-mode-simple").click();
+  await expect(html).toHaveAttribute("data-mode", "simple");
+  await expect(title).toContainText("Home");
+  await expect(page.getByTestId("studio-canvas-mode")).toHaveText(
+    "Click to edit",
+    { useInnerText: true },
+  );
+  await frame.frameLocator("iframe").getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "Main heading",
+  );
+  // A file path is a developer's: not shown in simple words.
+  await expect(page.getByTestId("studio-inspector-where")).toBeHidden();
+  await expect(page.getByTestId("studio-inspector-view-source")).toBeHidden();
+
+  await page.reload();
+  await expect(html).toHaveAttribute("data-mode", "simple");
+  await page.getByTestId("studio-mode-advanced").click();
+  await expect(title).toContainText("index.html");
+});
+
 test("every page is a frame that shows the page itself", async ({ page }) => {
   await expect(page.getByTestId("studio-frame")).toHaveCount(2);
   await expect(
@@ -299,6 +340,29 @@ test("View source opens the file beside the canvas; Ctrl or Cmd+S saves it, and 
   }
 });
 
+test("Ctrl or Cmd+S pressed in a frame's page saves the open file, never the browser's page", async ({
+  page,
+}) => {
+  const file = join(PROJECT, "src", "pages", "about.html");
+  const original = readFileSync(file, "utf8");
+  const about = frameOf(page, "about.html").frameLocator("iframe");
+  try {
+    await about.getByRole("heading", { level: 1 }).click();
+    await page.getByTestId("studio-inspector-view-source").click();
+    const code = page.getByTestId("studio-source-text");
+    await expect(code).toHaveValue(original);
+    await code.fill(original.replace("<h1>About</h1>", "<h1>About us</h1>"));
+    // The keyboard goes to the frame's page, as when the person clicks it.
+    await about.locator("body").press("ControlOrMeta+s");
+    await expect(page.getByTestId("studio-source-note")).toHaveText(
+      "Saved src/pages/about.html.",
+    );
+    expect(readFileSync(file, "utf8")).toContain("<h1>About us</h1>");
+  } finally {
+    writeFileSync(file, original);
+  }
+});
+
 test("a page an agent writes over MCP appears as a frame, with no reload", async ({
   page,
 }) => {
@@ -403,6 +467,7 @@ test("the canvas says how to connect an agent, with a command that works, folded
   await expect(page.getByTestId("studio-frame")).not.toHaveCount(0);
   await expect(page.getByTestId("studio-connect-summary")).toHaveText(
     "Connect your agent",
+    { useInnerText: true },
   );
   await expect(page.getByTestId("studio-connect-claude")).toBeHidden();
   await page.getByTestId("studio-connect-summary").click();

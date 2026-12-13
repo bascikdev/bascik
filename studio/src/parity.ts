@@ -23,6 +23,17 @@ const VIEW = {
 };
 
 export const PARITY: Record<string, Parity> = {
+  // The header: the host's links and the words the studio speaks.
+  "studio-brand": { view: "the logo leads to the host's home page" },
+  "studio-header-links": {
+    view: "the host's own pages (an account, signing out) are the person's",
+    container: true,
+  },
+  "studio-header-menu-button": { view: VIEW.panel },
+  "studio-mode": {
+    view: "Simple or Advanced words are how the studio speaks to the person",
+    container: true,
+  },
   // The canvas's toolbar.
   "studio-canvas-zoom-out": { view: VIEW.zoom },
   "studio-canvas-fit": { view: VIEW.zoom },

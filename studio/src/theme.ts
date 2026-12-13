@@ -8,7 +8,11 @@
  *   logo leads, and `links` (optional, at most MAX_LINKS) are the host's
  *   own links in the studio's header, such as an account page or sign-out:
  *   each `{ "label": 1 to 24 characters, "href": a path from "/" or an
- *   http(s) address }`, so a link can never run script. A folder without them, or with a
+ *   http(s) address }`, so a link can never run script. `mode` (optional)
+ *   is the words the studio starts in: "simple" (plain words, for people
+ *   who are not developers) or "advanced" (the developer's terms: props,
+ *   variants, source), the default. The person can switch; their choice
+ *   is kept in their browser. A folder without them, or with a
  *   name that breaks the rule, stops the studio at start with the reason,
  *   never a half-themed studio.
  * - Every file in the folder is served at `/api/theme/<path>`, so the
@@ -30,7 +34,10 @@ export interface Theme {
   /** Where the logo leads, or "" for nowhere. */
   home: string;
   links: Link[];
+  mode: Mode;
 }
+
+export type Mode = "simple" | "advanced";
 
 export interface Link {
   label: string;
@@ -52,6 +59,7 @@ export interface Brand {
   logo: string;
   home: string;
   links: Link[];
+  mode: Mode;
 }
 
 export const DEFAULT_BRAND: Brand = {
@@ -60,6 +68,7 @@ export const DEFAULT_BRAND: Brand = {
   logo: "/logo.svg",
   home: "",
   links: [],
+  mode: "advanced",
 };
 
 export const TYPES: Record<string, string> = {
@@ -97,7 +106,11 @@ export function readTheme(folder: string): Theme {
     label = "",
     home = "",
     links = [],
+    mode = "advanced",
   } = (info ?? {}) as Record<string, unknown>;
+  if (mode !== "simple" && mode !== "advanced") {
+    fail(folder, 'theme.json\'s "mode" is "simple" or "advanced".');
+  }
   if (typeof name !== "string" || name.trim() === "" || name.length > 40) {
     fail(folder, 'theme.json needs a "name" of 1 to 40 characters.');
   }
@@ -133,6 +146,7 @@ export function readTheme(folder: string): Theme {
     label: (label as string).trim(),
     hasLogo: existsSync(join(real, "logo.svg")),
     home: home as string,
+    mode: mode as Mode,
     links: (links as Link[]).map(({ label: words, href }) => ({
       label: words.trim(),
       href,
@@ -150,6 +164,7 @@ export const brandOf = (theme: Theme | null): Brand =>
         logo: theme.hasLogo ? "/api/theme/logo.svg" : DEFAULT_BRAND.logo,
         home: theme.home,
         links: theme.links,
+        mode: theme.mode,
       };
 
 /**

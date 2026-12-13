@@ -394,6 +394,13 @@
     "keydown",
     (event) => {
       if (!event.ctrlKey && !event.metaKey) return;
+      // Ctrl or Cmd with S saves the studio's open file, as it does
+      // outside a frame; the browser's "save page" never opens over a page.
+      if (event.key.toLowerCase() === "s" && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        send({ type: "save-key" });
+        return;
+      }
       if (!["=", "+", "-", "_", "0"].includes(event.key)) return;
       event.preventDefault();
       send({ type: "zoom-key", key: event.key });

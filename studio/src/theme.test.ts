@@ -34,7 +34,26 @@ describe("readTheme", () => {
       logo: "/api/theme/logo.svg",
       home: "",
       links: [],
+      mode: "advanced",
     });
+  });
+
+  it("starts in the words the theme names, and refuses any other", () => {
+    const simple = readTheme(
+      folder({
+        ...good,
+        "theme.json": JSON.stringify({ name: "A", mode: "simple" }),
+      }),
+    );
+    expect(brandOf(simple).mode).toBe("simple");
+    expect(() =>
+      readTheme(
+        folder({
+          ...good,
+          "theme.json": JSON.stringify({ name: "A", mode: "expert" }),
+        }),
+      ),
+    ).toThrow(/mode/);
   });
 
   it("reads where the logo leads and the host's links for the header", () => {

@@ -112,6 +112,18 @@
   display: none !important;
 }
 
+/* The studio's two vocabularies (lib/words.ts): a label written both ways
+   shows the one for the mode; a part only a developer needs is shown in
+   advanced only. Until the mode is known, neither shows, so a person whose
+   studio starts simple never sees the developer's word flash first. */
+:root[data-mode="simple"] [data-words="advanced"],
+:root[data-mode="advanced"] [data-words="simple"] {
+  display: none !important;
+}
+:root:not([data-mode]) [data-words] {
+  visibility: hidden;
+}
+
 body {
   margin: 0;
   background: var(--bg);
@@ -279,4 +291,10 @@ body {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* A reusable block's name is a tag (code) to a developer; in simple words
+   it is a name the person types, so it is in the text face. */
+:root[data-mode="simple"] [data-testid="studio-inspector-extract-name"] {
+  font-family: var(--sans);
 }

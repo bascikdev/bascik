@@ -1,5 +1,7 @@
 import { pickedValue, pickerFor, tokenOf, type Swatch } from "./color.ts";
 import { ARROW, markFile, movesFor, type Place } from "../../lib/moves.ts";
+import { elementName, humanize, pageName, styleName } from "../../lib/names.ts";
+import { say } from "../../lib/words.ts";
 
 interface Details {
   at: string;
@@ -387,7 +389,10 @@ function addSwatches(row: HTMLElement, property: string, value: string): void {
     const says = document.createElement("p");
     says.className = "where";
     says.dataset.testid = `studio-inspector-${property}-token-note`;
-    says.textContent = `A pick changes the token ${token.name} in ${token.file}: every use of it changes.`;
+    says.textContent = say(
+      `This is one of your site's saved colors: changing it changes it everywhere.`,
+      `A pick changes the token ${token.name} in ${token.file}: every use of it changes.`,
+    );
     under.append(says);
   }
   row.after(under);
@@ -430,7 +435,7 @@ function addProp(
   save: (value: string) => void,
 ): void {
   const row = clone(prop);
-  part(row, "name").textContent = name;
+  part(row, "name").textContent = say(humanize(name), name);
   const input = part<HTMLInputElement>(row, "value");
   input.value = value;
   input.placeholder = placeholder;
@@ -451,7 +456,7 @@ let saveStyle: (property: string, value: string) => Promise<boolean> = () =>
 function addStyleRow(property: string, value: string, focus = false): void {
   const row = clone(field);
   const input = part<HTMLInputElement>(row, "value");
-  part(row, "name").textContent = property;
+  part(row, "name").textContent = say(styleName(property), property);
   // The row's name is drawn beside the field; the field carries it too.
   input.setAttribute("aria-label", property);
   input.value = value;
@@ -509,9 +514,9 @@ const shownStyles = (): string[] =>
 function offerStyles(): void {
   const taken = shownStyles();
   addStyle.replaceChildren(
-    new Option("Add a style…", ""),
+    new Option(say("Add a design setting…", "Add a style…"), ""),
     ...STYLES.filter((name) => !taken.includes(name)).map(
-      (name) => new Option(name, name),
+      (name) => new Option(say(styleName(name), name), name),
     ),
   );
   addStyle.hidden = addStyle.options.length === 1;
@@ -559,27 +564,42 @@ function drawVariant(details: Details): void {
   variant.disabled = info.problem !== null;
   const current = info.current ?? "";
   variant.replaceChildren(
-    new Option("None", "", false, current === ""),
+    new Option(say("Default look", "None"), "", false, current === ""),
     ...info.names.map(
-      (name) => new Option(name, name, false, name === current),
+      (name) =>
+        new Option(say(humanize(name), name), name, false, name === current),
     ),
     // A variant the tag picks that the component does not define still
     // shows, as what is written.
     ...(current !== "" && !info.names.includes(current)
       ? [new Option(`${current} (not defined)`, current, false, true)]
       : []),
-    new Option("New variant…", NEW_VARIANT),
+    new Option(say("New look…", "New variant…"), NEW_VARIANT),
   );
-  variantWhere.textContent =
-    info.problem ??
-    `A look <${info.component}> defines, picked for this tag by data-variant. A variant styles the component's root element.${
-      info.shared ? " Shared: other sites that use this folder get it too." : ""
-    }`;
+  // A problem's text names files and CSS: in simple words it is said
+  // plainly, and Advanced has the detail.
+  variantWhere.textContent = info.problem
+    ? say(
+        "Its looks can't be changed here. Ask your AI assistant, or switch to Advanced to see why.",
+        info.problem,
+      )
+    : say(
+        `Pick how this ${humanize(info.component)} looks.${info.shared ? " Other sites that use this block get it too." : ""}`,
+        `A look <${info.component}> defines, picked for this tag by data-variant. A variant styles the component's root element.${
+          info.shared
+            ? " Shared: other sites that use this folder get it too."
+            : ""
+        }`,
+      );
 }
 
 function draw(details: Details, pick: Pick): void {
   shown = details;
-  heading.textContent = `<${details.tag}>`;
+  // Simple words name it as a visitor sees it; advanced, by its tag.
+  heading.textContent = say(
+    elementName(details.tag, details.component !== null),
+    `<${details.tag}>`,
+  );
   // "line 12" never breaks, so a long path never leaves its number alone.
   const line = document.createElement("span");
   line.className = "line";
@@ -591,7 +611,11 @@ function draw(details: Details, pick: Pick): void {
   for (const each of pick.path) {
     const item = clone(step);
     const button = part<HTMLButtonElement>(item, "step");
-    button.textContent = each.tag;
+    // A tag with a hyphen is a component's (a custom element's name).
+    button.textContent = say(
+      elementName(each.tag, each.tag.includes("-")),
+      each.tag,
+    );
     button.setAttribute("aria-current", String(each.at === details.at));
     button.addEventListener("click", () =>
       document.dispatchEvent(
@@ -654,11 +678,17 @@ function draw(details: Details, pick: Pick): void {
   // variant edits that variant, in the component.
   if (picked?.current && picked.problem === null) {
     if (picked.style === null) {
-      styleWhere.textContent = `<${picked.component}> does not define the variant "${picked.current}". Make it with New variant…, or pick another.`;
+      styleWhere.textContent = say(
+        `This look isn't made yet. Make it with New look…, or pick another.`,
+        `<${picked.component}> does not define the variant "${picked.current}". Make it with New variant…, or pick another.`,
+      );
     } else {
-      styleWhere.textContent = `Variant ${picked.current} of ${picked.component}: every instance that picks it changes.${
-        picked.shared ? " Other sites that use this folder change too." : ""
-      }`;
+      styleWhere.textContent =
+        say(
+          `Changes here change every ${humanize(picked.component)} with the look "${humanize(picked.current)}".`,
+          `Variant ${picked.current} of ${picked.component}: every instance that picks it changes.`,
+        ) +
+        (picked.shared ? " Other sites that use this folder change too." : "");
       addStyleFields(picked.style, (property, value) =>
         change({
           op: "variant-style",
@@ -670,13 +700,24 @@ function draw(details: Details, pick: Pick): void {
     }
   } else if (details.style === null) {
     styleWhere.textContent = isTag
-      ? "Styles live in the component. Double-click to edit the component's styles, or pick a variant for this one."
-      : "Styles live in components. Make a component of this markup below, then double-click into it to style it.";
+      ? say(
+          "Its design is set inside the block: double-click it to change it.",
+          "Styles live in the component. Double-click to edit the component's styles, or pick a variant for this one.",
+        )
+      : say(
+          "Design is set on blocks. Save this as a reusable block below, then double-click it to change its design.",
+          "Styles live in components. Make a component of this markup below, then double-click into it to style it.",
+        );
   } else if (details.styleProblem !== null) {
-    styleWhere.textContent = details.styleProblem;
+    styleWhere.textContent = say(
+      "Its design can't be changed here. Ask your AI assistant, or switch to Advanced to see why.",
+      details.styleProblem,
+    );
   } else {
-    styleWhere.textContent =
-      "In the component's own styles: every place it is used changes.";
+    styleWhere.textContent = say(
+      "Changes here show everywhere this block is used.",
+      "In the component's own styles: every place it is used changes.",
+    );
     addStyleFields(details.style, (property, value) =>
       change({ op: "style", property, value }),
     );
@@ -771,6 +812,12 @@ function hide(): void {
 /** The selection as the canvas last gave it, to read it again. */
 let lastPick: Pick | null = null;
 
+// The words changed (Simple or Advanced): the selection is drawn again in
+// them, from what was read; nothing is fetched.
+document.addEventListener("studio:mode", () => {
+  if (shown && lastPick && shown.at === lastPick.at) draw(shown, lastPick);
+});
+
 async function show(pick: Pick | null): Promise<void> {
   const mine = ++turn;
   // Another element, or none: a color being picked for the one before is
@@ -862,7 +909,10 @@ async function listComponents(): Promise<void> {
     const all = (await response.json()) as { name: string }[];
     const chosen = insertName.value;
     insertName.replaceChildren(
-      ...all.map(({ name }) => new Option(name, name, false, name === chosen)),
+      ...all.map(
+        ({ name }) =>
+          new Option(say(humanize(name), name), name, false, name === chosen),
+      ),
     );
     // Nothing selected any more: there is nothing to add after.
     insert.hidden = shown === null || all.length === 0;
@@ -1083,6 +1133,10 @@ document.addEventListener(
   },
   true,
 );
+// The same keys pressed in a frame's page (in-frame.js sends them).
+document.addEventListener("studio:save-key", () => {
+  if (open !== null) void saveEditor();
+});
 // Tab in the editor indents, as in a code editor; Escape then Tab leaves.
 let escaped = false;
 editorText.addEventListener("keydown", (event) => {
@@ -1254,12 +1308,18 @@ function drawFinding(finding: Finding, frame: string): HTMLLIElement {
 
 function drawReview(news: ReviewNews): void {
   reviewSection.hidden = false;
-  reviewTitle.textContent = `Review of ${news.page}`;
+  reviewTitle.textContent = say(
+    `Check of ${pageName(news.page)}`,
+    `Review of ${news.page}`,
+  );
   findings.replaceChildren();
   reviewMore.textContent = "";
   reviewLists.hidden = news.state !== "done";
   if (news.state === "running") {
-    reviewSummary.textContent = `Reviewing ${news.page} at every width…`;
+    reviewSummary.textContent = say(
+      `Checking ${pageName(news.page)} on phones, tablets and desktops…`,
+      `Reviewing ${news.page} at every width…`,
+    );
     return;
   }
   if (news.state === "failed") {

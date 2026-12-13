@@ -62,10 +62,23 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
     background: none;
     color: inherit;
   }
+  /* Simple | Advanced: two ordinary buttons side by side; the chosen one
+     is pressed (aria-pressed), drawn as every pressed toggle is
+     (style.css), so neither looks disabled. */
+  .mode {
+    display: flex;
+    flex: none;
+    gap: var(--space-1);
+    align-self: center;
+    margin-inline-start: auto;
+  }
+  .mode-option {
+    padding-inline: var(--space-2);
+  }
   .list {
     display: flex;
     gap: var(--space-1);
-    margin: 0 0 0 auto;
+    margin: 0 0 0 var(--space-2);
     padding: 0;
     list-style: none;
     white-space: nowrap;
@@ -173,6 +186,14 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
     gap: 0;
     margin: 0;
   }
+  /* In the menu the switch is its first row, with room around it. */
+  .nav:popover-open .mode {
+    justify-content: stretch;
+    margin: var(--space-1) var(--space-1) var(--space-2);
+  }
+  .nav:popover-open .mode-option {
+    flex: 1 1 0;
+  }
   .nav:popover-open .link {
     padding-inline: var(--space-3);
   }
@@ -198,6 +219,36 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
       popover
       data-testid="studio-header-nav"
     >
+      <!-- The studio's words: plain (Simple) or the developer's terms
+           (Advanced). A setting, so it sits with the links and folds into
+           the menu with them. -->
+      <div
+        class="mode"
+        role="group"
+        aria-label="Words the studio uses"
+        data-testid="studio-mode"
+      >
+        <button
+          type="button"
+          class="mode-option"
+          id="mode-simple"
+          aria-pressed="false"
+          title="Plain words, for editing your site without code"
+          data-testid="studio-mode-simple"
+        >
+          Simple
+        </button>
+        <button
+          type="button"
+          class="mode-option"
+          id="mode-advanced"
+          aria-pressed="false"
+          title="The developer's terms: components, props, variants and the code"
+          data-testid="studio-mode-advanced"
+        >
+          Advanced
+        </button>
+      </div>
       <ul class="list" id="list" data-testid="studio-header-links"></ul>
     </nav>
     <button

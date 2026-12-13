@@ -659,23 +659,47 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
     </div>
   </section>
   <div class="empty" id="empty" data-testid="studio-inspector-empty">
-    <h2 class="heading">Nothing selected</h2>
+    <h2 class="heading">
+      <span data-words="simple">Click something to edit it</span
+      ><span data-words="advanced">Nothing selected</span>
+    </h2>
     <dl class="ways">
       <div>
         <dt>Click</dt>
-        <dd>selects what is under the pointer in a frame.</dd>
+        <dd>
+          <span data-words="simple">anything on your page to change it.</span
+          ><span data-words="advanced"
+            >selects what is under the pointer in a frame.</span
+          >
+        </dd>
       </div>
       <div>
         <dt>Double-click</dt>
-        <dd>selects inside a component, to change its styles.</dd>
+        <dd>
+          <span data-words="simple">a block to change the parts inside it.</span
+          ><span data-words="advanced"
+            >selects inside a component, to change its styles.</span
+          >
+        </dd>
       </div>
       <div>
         <dt>Right-click</dt>
-        <dd>shows what you can do: edit, move, view its source.</dd>
+        <dd>
+          <span data-words="simple"
+            >for what you can do: edit, move, copy or delete.</span
+          ><span data-words="advanced"
+            >shows what you can do: edit, move, view its source.</span
+          >
+        </dd>
       </div>
       <div>
         <dt>Drag</dt>
-        <dd>what is selected, to put it somewhere else.</dd>
+        <dd>
+          <span data-words="simple">what you clicked to a new spot.</span
+          ><span data-words="advanced"
+            >what is selected, to put it somewhere else.</span
+          >
+        </dd>
       </div>
     </dl>
   </div>
@@ -686,14 +710,23 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
         id="heading"
         data-testid="studio-inspector-heading"
       ></h2>
-      <p class="where file" id="where" data-testid="studio-inspector-where"></p>
+      <p
+        class="where file"
+        id="where"
+        data-words="advanced"
+        data-testid="studio-inspector-where"
+      ></p>
       <p
         class="shared"
         id="shared"
         hidden
         data-testid="studio-inspector-shared"
       >
-        Shared: other sites that use this folder change too.
+        <span data-words="simple"
+          >Other sites that use this block change too.</span
+        ><span data-words="advanced"
+          >Shared: other sites that use this folder change too.</span
+        >
       </p>
     </header>
     <ol
@@ -719,9 +752,16 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
       hidden
       data-testid="studio-inspector-component"
     >
-      <legend class="legend">Component</legend>
+      <legend class="legend">
+        <span data-words="simple">Reusable block</span
+        ><span data-words="advanced">Component</span>
+      </legend>
+      <p class="where" data-words="simple">
+        Change it once and every page that uses it changes.
+      </p>
       <p
         class="where file"
+        data-words="advanced"
         id="component-where"
         data-testid="studio-inspector-component-where"
       ></p>
@@ -740,9 +780,11 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
               stroke-width="1.5"
             />
           </svg>
-          Edit inside
+          <span data-words="simple">Edit its parts</span
+          ><span data-words="advanced">Edit inside</span>
         </button>
         <button
+          data-words="advanced"
           type="button"
           id="component-source"
           title="Open the component's file in the source editor"
@@ -759,7 +801,12 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
           Open its source
         </button>
       </div>
-      <p class="where" id="slots" data-testid="studio-inspector-slots"></p>
+      <p
+        class="where"
+        id="slots"
+        data-words="advanced"
+        data-testid="studio-inspector-slots"
+      ></p>
     </fieldset>
     <fieldset
       class="group"
@@ -856,9 +903,11 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
               stroke-width="1.5"
             />
           </svg>
-          Duplicate
+          <span data-words="simple">Make a copy</span
+          ><span data-words="advanced">Duplicate</span>
         </button>
         <button
+          data-words="advanced"
           type="button"
           id="view-source"
           title="Open the file it is written in, at its line, in the source editor"
@@ -904,7 +953,10 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
       </label>
     </fieldset>
     <fieldset class="group" id="props-group" hidden>
-      <legend class="legend">Props</legend>
+      <legend class="legend">
+        <span data-words="simple">Content</span
+        ><span data-words="advanced">Props</span>
+      </legend>
       <div class="group" id="props" data-testid="studio-inspector-props"></div>
     </fieldset>
     <template id="prop">
@@ -919,9 +971,18 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
       hidden
       data-testid="studio-inspector-variant-group"
     >
-      <legend class="legend">Variant</legend>
+      <legend class="legend">
+        <span data-words="simple">Look</span
+        ><span data-words="advanced">Variant</span>
+      </legend>
+      <p class="where" data-words="simple">
+        A look changes how this block appears, not what it says.
+      </p>
       <label>
-        <span class="visually-hidden">Variant</span>
+        <span class="visually-hidden"
+          ><span data-words="simple">Look</span
+          ><span data-words="advanced">Variant</span></span
+        >
         <select id="variant" data-testid="studio-inspector-variant"></select>
       </label>
       <form
@@ -930,7 +991,10 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
         hidden
         data-testid="studio-inspector-new-variant"
       >
-        <label class="label" for="new-variant-name">New variant's name</label>
+        <label class="label" for="new-variant-name"
+          ><span data-words="simple">Name the new look</span
+          ><span data-words="advanced">New variant's name</span></label
+        >
         <div class="row" data-row>
           <input
             class="code"
@@ -965,7 +1029,10 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
       ></p>
     </fieldset>
     <fieldset class="group" id="style-group">
-      <legend class="legend" id="style-legend">Style</legend>
+      <legend class="legend" id="style-legend">
+        <span data-words="simple">Design</span
+        ><span data-words="advanced">Style</span>
+      </legend>
       <p
         class="where"
         id="style-where"
@@ -1026,7 +1093,10 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
     </template>
   </div>
   <form class="field" id="insert" hidden data-testid="studio-inspector-insert">
-    <label class="legend" for="insert-name">Add a component after this</label>
+    <label class="legend" for="insert-name"
+      ><span data-words="simple">Add a block below this</span
+      ><span data-words="advanced">Add a component after this</span></label
+    >
     <div class="row" data-row>
       <select
         id="insert-name"
@@ -1044,10 +1114,18 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
     hidden
     data-testid="studio-inspector-extract"
   >
-    <h3 class="legend">Make a component</h3>
+    <h3 class="legend">
+      <span data-words="simple">Save as a reusable block</span
+      ><span data-words="advanced">Make a component</span>
+    </h3>
     <p class="where">
-      Moves this markup into its own file, makes each text a prop, and leaves
-      the component's tag here.
+      <span data-words="simple"
+        >Use it on other pages; change it once and it changes everywhere. Its
+        words stay yours to change on each page.</span
+      ><span data-words="advanced"
+        >Moves this markup into its own file, makes each text a prop, and leaves
+        the component's tag here.</span
+      >
     </p>
     <div class="field">
       <label class="label" for="extract-name">Name</label>
@@ -1067,7 +1145,8 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
           type="submit"
           data-testid="studio-inspector-extract-make"
         >
-          Make component
+          <span data-words="simple">Save block</span
+          ><span data-words="advanced">Make component</span>
         </button>
       </div>
     </div>

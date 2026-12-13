@@ -73,6 +73,11 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
     background: var(--accent);
     color: var(--on-accent);
   }
+  /* A page that has not said it is ready takes no pointer: the canvas
+     under it catches a pinch or Ctrl+wheel (studio-canvas.ts). */
+  .frame[data-waiting] > .view {
+    pointer-events: none;
+  }
   .view {
     inline-size: 100%;
     block-size: 100%;
@@ -324,7 +329,8 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
       title="On: a click in a frame selects. Off: the page is used as a visitor would."
       data-testid="studio-canvas-mode"
     >
-      Select
+      <span data-words="simple">Click to edit</span
+      ><span data-words="advanced">Select</span>
     </button>
     <span class="rule" id="actions-rule" aria-hidden="true"></span>
     <select
@@ -373,7 +379,8 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
         />
         <path d="M7 12h2" stroke="currentColor" stroke-width="1.5" />
       </svg>
-      Add phone frame
+      <span data-words="simple">Add phone view</span
+      ><span data-words="advanced">Add phone frame</span>
     </button>
     <button
       type="button"
@@ -395,7 +402,8 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
         />
         <path d="M7 12h2" stroke="currentColor" stroke-width="1.5" />
       </svg>
-      Add tablet frame
+      <span data-words="simple">Add tablet view</span
+      ><span data-words="advanced">Add tablet frame</span>
     </button>
     <button
       type="button"
@@ -422,7 +430,8 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
           stroke-width="1.5"
         />
       </svg>
-      Copy page as draft
+      <span data-words="simple">Try changes on a copy</span
+      ><span data-words="advanced">Copy page as draft</span>
     </button>
     <button
       type="button"
@@ -434,7 +443,8 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
         <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" />
       </svg>
-      Remove frame
+      <span data-words="simple">Remove view</span
+      ><span data-words="advanced">Remove frame</span>
     </button>
     <button
       class="icon more"
@@ -499,7 +509,8 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
         id="offer-phone"
         data-testid="studio-canvas-offer-phone"
       >
-        Add phone frame
+        <span data-words="simple">Add phone view</span
+        ><span data-words="advanced">Add phone frame</span>
       </button>
     </p>
   </div>

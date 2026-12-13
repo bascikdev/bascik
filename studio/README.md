@@ -307,11 +307,20 @@ The studio's header carries its brand and, from a host, the host's links. With n
 
 `--theme <folder>` (`BASCIK_STUDIO_THEME`) dresses the studio in a host's brand. The folder holds:
 
-- `theme.json`: `{ "name": "…" }` (1 to 40 characters, the window's title and the logo's text alternative), an optional `label` (at most 24, shown beside the logo), an optional `home` (where the logo leads) and optional `links` (at most 6, each `{ "label": 1 to 24 characters, "href": … }`), for an account page or a sign-out. An `href` is a path from `/` or an `http(s)` address, nothing else, so a theme's link can never run script.
+- `theme.json`: `{ "name": "…" }` (1 to 40 characters, the window's title and the logo's text alternative), an optional `label` (at most 24, shown beside the logo), an optional `home` (where the logo leads), an optional `mode` (`"simple"` or `"advanced"`, the words it starts in; see below) and optional `links` (at most 6, each `{ "label": 1 to 24 characters, "href": … }`), for an account page or a sign-out. An `href` is a path from `/` or an `http(s)` address, nothing else, so a theme's link can never run script.
 - `theme.css`: loaded after the studio's own stylesheet, so it sets the studio's tokens (`app/src/pages/style.css` lists every one with its rule): colors in light and dark, `--sans`, `--display` and `--mono`, and the shape tokens `--line` (a control's edge), `--r-control` (a button's corners, `999px` for pills), `--r` and `--r-sm`, `--lift` (a frame's shadow, in `em`), `--float`, `--frame-line`, `--dot`, and `--pick` and `--pick-edge` (the selection outline inside a page, six-digit hex, two colors far apart). Its `url()`s are relative to the folder.
 - `logo.svg` (optional), and any fonts or images the stylesheet names (`.css`, `.json`, `.svg`, `.woff2`, `.woff`, `.png`, at most 2 MiB each), served at `/api/theme/<path>` from inside the folder only.
 
 A folder that breaks a rule stops the studio at start, with the reason. The header's links fold behind a menu button when they do not fit beside the brand.
+
+## Simple and Advanced words
+
+The studio speaks two ways, switched in the header (and in its menu on a phone):
+
+- **Advanced**, the default: a developer's terms. Components, props, variants, slots, the source and its file and line.
+- **Simple**, for people who are not developers: plain words, each idea taught once where it first appears. A component is a reusable block ("change it once and every page that uses it changes"), props are its content, a variant is a look, a frame is a view ("Home · Phone"), an element is named for what it is ("Main heading", "Image"), and style properties by what they change ("Inside spacing", "Rounded corners"). The source, file paths and slots are not shown.
+
+A theme starts the studio in Simple with `"mode": "simple"` in `theme.json`. The person's own choice wins over it and is kept in their browser. Both ways do the same things, with the same MCP tools (`src/parity.ts`; `e2e/parity.spec.ts` checks every control in both).
 
 ## Host it yourself
 

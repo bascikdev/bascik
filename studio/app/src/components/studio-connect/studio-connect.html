@@ -77,12 +77,19 @@ Props and slots: none. Around it: any block container; it takes the width it is 
 </style>
 <details class="connect" id="connect" hidden data-testid="studio-connect">
   <summary class="summary" data-testid="studio-connect-summary">
-    Connect your agent
+    <span data-words="simple">Use your AI assistant</span
+    ><span data-words="advanced">Connect your agent</span>
   </summary>
   <div class="content">
     <p class="text">
-      Your own agent builds on this canvas through the studio's MCP server. Keep
-      it beside this window.
+      <span data-words="simple"
+        >Your AI assistant (Claude, Copilot or another) can change this site for
+        you while you watch. Paste the line below into it once, then keep it
+        open beside this window.</span
+      ><span data-words="advanced"
+        >Your own agent builds on this canvas through the studio's MCP server.
+        Keep it beside this window.</span
+      >
     </p>
     <div class="command">
       <span class="text" id="connect-claude-label">Claude Code: run</span>
@@ -108,7 +115,11 @@ Props and slots: none. Around it: any block container; it takes the width it is 
     </div>
     <div class="command">
       <span class="text" id="connect-command-label"
-        >Another agent: add an MCP server that runs</span
+        ><span data-words="simple"
+          >Another AI assistant: add a connector that runs</span
+        ><span data-words="advanced"
+          >Another agent: add an MCP server that runs</span
+        ></span
       >
       <div class="row" data-row>
         <pre
@@ -131,7 +142,10 @@ Props and slots: none. Around it: any block container; it takes the width it is 
     </div>
     <div class="command">
       <span class="text" id="connect-design-label"
-        >Optional design guidance for your agent: run</span
+        ><span data-words="simple">Optional, to teach it good design: run</span
+        ><span data-words="advanced"
+          >Optional design guidance for your agent: run</span
+        ></span
       >
       <div class="row" data-row>
         <pre

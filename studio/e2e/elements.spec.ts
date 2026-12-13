@@ -173,6 +173,7 @@ test("component roots distinguish template and usage, and a shared component fol
     );
     await expect(page.getByTestId("studio-inspector-shared")).toHaveText(
       "Shared: other sites that use this folder change too.",
+      { useInnerText: true },
     );
     const text = page.getByTestId("studio-inspector-text");
     await text.fill("From every site's shelf");

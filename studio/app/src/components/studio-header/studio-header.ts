@@ -5,12 +5,15 @@
 // is the nav as a popover, so Escape, a click outside and the Tab order come
 // from the browser. With the theme unreadable the header keeps Bascik
 // Studio's own brand and shows no links: the canvas still works.
+import { mode, setMode, storedMode, type Mode } from "../../lib/words.ts";
+
 interface Brand {
   name: string;
   label: string;
   logo: string;
   home: string;
   links: { label: string; href: string }[];
+  mode: Mode;
 }
 
 const bar = document.getElementById("bar") as HTMLElement;
@@ -20,6 +23,8 @@ const label = document.getElementById("label") as HTMLElement;
 const nav = document.getElementById("nav") as HTMLElement;
 const list = document.getElementById("list") as HTMLElement;
 const button = document.getElementById("menu-button") as HTMLButtonElement;
+const simple = document.getElementById("mode-simple") as HTMLButtonElement;
+const advanced = document.getElementById("mode-advanced") as HTMLButtonElement;
 let focusWasInMenu = false;
 
 const isOpen = (): boolean => nav.matches(":popover-open");
@@ -30,7 +35,6 @@ const fit = (): void => {
   const hadFocus = document.activeElement === button;
   button.hidden = true;
   label.hidden = label.textContent === "";
-  if (list.children.length === 0) return;
   if (nav.scrollWidth > nav.clientWidth) {
     button.hidden = false;
   }
@@ -64,7 +68,24 @@ nav.addEventListener("focusout", (event): void => {
   }
 });
 
+/* ---- Simple or Advanced words (lib/words.ts states the rules) ---- */
+
+const drawMode = (): void => {
+  simple.setAttribute("aria-pressed", String(mode() === "simple"));
+  advanced.setAttribute("aria-pressed", String(mode() === "advanced"));
+};
+document.addEventListener("studio:mode", drawMode);
+simple.addEventListener("click", () => setMode("simple", true));
+advanced.addEventListener("click", () => setMode("advanced", true));
+// The person's own choice now; the theme's when it arrives, unless they
+// made one.
+const chosen = storedMode();
+if (chosen) setMode(chosen, false);
+drawMode();
+
 function draw(theme: Brand): void {
+  if (!storedMode())
+    setMode(theme.mode === "simple" ? "simple" : "advanced", false);
   logo.src = theme.logo;
   logo.alt = theme.name;
   label.textContent = theme.label;
@@ -100,8 +121,10 @@ fetch("/api/theme/theme.json")
   .then((response) => (response.ok ? response.json() : null))
   .then((theme: Brand | null) => {
     if (theme) draw(theme);
+    else if (!storedMode()) setMode("advanced", false);
   })
   .catch(() => {
+    if (!storedMode()) setMode("advanced", false);
     // The studio's server is not answering: the default brand stays, and
     // the canvas says the server is down on its own.
   });
