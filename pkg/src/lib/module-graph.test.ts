@@ -44,6 +44,26 @@ describe("module graph: generations and edges", () => {
     expect(graph.size).toBe(0);
   });
 
+  it("tells its listeners each key once, the first time it is seen, and survives a listener that throws", () => {
+    const graph = createModuleGraph();
+    const seen: string[] = [];
+    graph.onNewKey(() => {
+      throw new Error("a broken listener");
+    });
+    const stop = graph.onNewKey((k) => seen.push(k));
+    const route = key("/project/src/api/value.ts");
+    const helper = key("/project/lib/helper.ts");
+    graph.track(route);
+    graph.recordEdge(helper, route);
+    graph.recordEdge(helper, route);
+    graph.track(helper);
+    expect(seen).toEqual([route, helper]);
+    expect([...graph.keys()]).toEqual([route, helper]);
+    stop();
+    graph.track(key("/project/lib/later.ts"));
+    expect(seen).toEqual([route, helper]);
+  });
+
   it("advances a tracked key and, transitively, every recorded parent", () => {
     const graph = createModuleGraph();
     const util = key("/p/src/lib/util.ts");

@@ -16,8 +16,9 @@
  * hook that
  *
  *   1. records `child -> Set<parent>` edges for every resolved `file:` URL
- *      whose realpath is under a tracked root (the project root or the
- *      configured import root) and not under `node_modules`, and
+ *      whose realpath is under a tracked root (the project root, the import
+ *      root, a component root, or a pipeline.watchPaths folder) and not
+ *      under `node_modules`, and
  *   2. rewrites a resolved child URL to carry `?bascik-gen=<gen>` when that
  *      child's generation is above 0. First loads keep clean URLs.
  *
@@ -165,6 +166,15 @@ export interface ModuleGraph {
    * an empty set and allocates nothing.
    */
   invalidateModule(key: string): ReadonlySet<string>;
+  /** Every tracked key, in the order first seen. */
+  keys(): Iterable<string>;
+  /**
+   * Call `listener` with each key the graph sees for the first time (from
+   * `track` or `recordEdge`), so the dev watcher can watch a helper no other
+   * watcher covers. Returns the function that stops the calls. A listener
+   * that throws does not stop the graph or the other listeners.
+   */
+  onNewKey(listener: (key: string) => void): () => void;
   /** Drop all generations and edges (tests). Does not touch Node's module map. */
   clear(): void;
 }
@@ -174,6 +184,19 @@ const EMPTY: ReadonlySet<string> = new Set();
 export const createModuleGraph = (): ModuleGraph => {
   const generations = new Map<string, number>();
   const parents = new Map<string, Set<string>>();
+  const listeners = new Set<(key: string) => void>();
+  /** Start a key at generation 0, and tell the listeners it is new. */
+  const see = (key: string): void => {
+    if (generations.has(key)) return;
+    generations.set(key, 0);
+    for (const listener of listeners) {
+      try {
+        listener(key);
+      } catch {
+        // A listener's failure is its own; the import that resolved goes on.
+      }
+    }
+  };
 
   return {
     generationOf: (key) => generations.get(key) ?? 0,
@@ -183,11 +206,11 @@ export const createModuleGraph = (): ModuleGraph => {
     },
     parentsOf: (key) => parents.get(key) ?? EMPTY,
     track(key) {
-      if (!generations.has(key)) generations.set(key, 0);
+      see(key);
     },
     recordEdge(child, parent) {
-      if (!generations.has(child)) generations.set(child, 0);
-      if (!generations.has(parent)) generations.set(parent, 0);
+      see(parent);
+      see(child);
       let set = parents.get(child);
       if (!set) {
         set = new Set();
@@ -212,6 +235,11 @@ export const createModuleGraph = (): ModuleGraph => {
         }
       }
       return advanced;
+    },
+    keys: () => generations.keys(),
+    onNewKey(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
     clear() {
       generations.clear();
@@ -295,7 +323,7 @@ export const createResolveHook = (
 export interface InstallModuleGraphHookOptions {
   /** Absolute project root; files under it (outside `node_modules`) are tracked. */
   projectRoot: string;
-  /** Extra roots to track, such as `scripts.importRoot` when it lies outside the project. */
+  /** Extra roots to track: the import root, component roots and pipeline.watchPaths folders, which may lie outside the project. */
   extraRoots?: readonly string[];
   /** Only development installs anything. */
   isDev: boolean;
