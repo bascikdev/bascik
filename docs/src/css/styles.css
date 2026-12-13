@@ -32,6 +32,13 @@
   top: 16px;
 }
 
+/* One focus ring for every control: 2px in the accent text color (lime on dark, near-black on light), 2px clear of
+   the control. Components with their own ring (code-block, showcase-card, video-link) keep it. */
+:focus-visible {
+  outline: 2px solid var(--accent-fg);
+  outline-offset: 2px;
+}
+
 :root {
   color-scheme: dark;
   --bg: #18191b;
@@ -41,9 +48,26 @@
   --border-hover: rgba(211, 255, 141, 0.35);
   --accent: #d3ff8d;
   --accent-dim: rgba(211, 255, 141, 0.12);
+  /* Text and rings drawn on a solid accent fill, in either theme. */
+  --on-accent: #18191b;
   --text: #f0f1f2;
+  /* Three text tiers: headings and labels in --text, running prose in --text-body, metadata and chrome in
+     --text-muted. Prose one step below the headings keeps them in front; prose in the muted color reads as
+     secondary and tires the eye over a long page. */
+  --text-body: #c9ccd3;
   --text-muted: #8d929e;
   --pillar-text: #9aa0ae;
+  /* Surfaces: --bg is the canvas; --surface and --elevated sit on it, each one step closer to the reader, so a
+     raised panel is lighter than what it sits on in both themes. --hover is the fill a row or tab takes under
+     the pointer; it is not a surface and stays visible on every surface. */
+  --hover: rgba(255, 255, 255, 0.06);
+  /* Running text stops at about 75 characters a line (42rem at the body size); code, demos, and tables keep the
+     full column. */
+  --measure: 42rem;
+  /* The curve and duration for a panel that opens or closes. Color and fill changes elsewhere run 0.15s with the
+     browser's default ease, written where they are set. */
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --duration-open: 0.25s;
   --mono:
     "SF Mono", "Fira Code", Menlo, Monaco, Consolas, "Liberation Mono",
     monospace;
@@ -117,13 +141,15 @@ html[data-theme="light"],
 [data-demo-theme="light"] {
   color-scheme: light;
   --bg: #f2f3f0;
-  --surface: #eaebe8;
-  --elevated: #e2e3e0;
-  --border: rgba(0, 0, 0, 0.09);
+  --surface: #f8f8f6;
+  --elevated: #ffffff;
+  --hover: rgba(24, 25, 27, 0.06);
+  --border: rgba(0, 0, 0, 0.1);
   --border-hover: rgba(211, 255, 141, 0.65);
   --accent: #d3ff8d;
   --accent-dim: rgba(211, 255, 141, 0.28);
   --text: #18191b;
+  --text-body: #33373d;
   --text-muted: #475569;
   --pillar-text: var(--text-muted);
   --nav-bg: rgba(242, 243, 240, 0.92);
@@ -221,8 +247,10 @@ body {
   --pagination-label: #d3ff8d;
   --pagination-border-hover: rgba(211, 255, 141, 0.35);
   --text: #f0f1f2;
+  --text-body: #c9ccd3;
   --text-muted: #8d929e;
   --pillar-text: #9aa0ae;
+  --hover: rgba(255, 255, 255, 0.06);
   --pre-bg: #0d0e0f;
   --bg-muted: #1e2022;
   color: var(--text);
@@ -320,7 +348,7 @@ body {
   }
 
   .tab-btn:hover:not(.active)::before {
-    background: var(--elevated);
+    background: var(--hover);
   }
 }
 
@@ -366,11 +394,13 @@ h4 {
 
 h1 {
   font-size: clamp(1.8rem, 4vw, 2.6rem);
+  letter-spacing: -0.02em;
   margin-bottom: 12px;
 }
 
 h2 {
   font-size: 1.5rem;
+  letter-spacing: -0.01em;
   margin: 48px 0 12px;
   border-top: 1px solid var(--border);
   padding-top: 40px;
@@ -431,6 +461,21 @@ h3 {
 p {
   margin-top: 0;
   color: var(--text-muted);
+}
+
+/* Running prose (the Markdown's own paragraphs and lists, at any depth of list) takes the body tier and the reading
+   measure. Only the content's direct children qualify, and only unclassed ones: paragraphs inside components, cards,
+   and callouts keep their own colors and widths, the section label keeps its accent, a styled list such as
+   .steps keeps the full column for its code blocks, and a paragraph that holds an image or video keeps the full
+   column for it. */
+.docs-content > p:not([class]),
+.docs-content > :is(ul, ol):not([class]) :is(li, li > p) {
+  color: var(--text-body);
+}
+
+.docs-content > p:not([class], :has(img, picture, video)),
+.docs-content > :is(ul, ol):not([class]) {
+  max-width: var(--measure);
 }
 
 .docs-content strong,
@@ -839,7 +884,9 @@ pre code {
     --accent-dim: #f0f7e6;
     --accent-border: #b2d98a;
     --text: #111;
+    --text-body: #111;
     --text-muted: #444;
+    --hover: #f5f5f5;
     --pillar-text: #444;
     --pre-bg: #f5f5f5;
     --pre-text: #111;

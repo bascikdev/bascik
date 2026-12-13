@@ -21,6 +21,7 @@ it is not `@bascik/bascik`.
 ### Changed
 
 - Agent skills: `bascik-components` has a CSS rule for very wide screens (cap the content, keep backgrounds edge to edge), and `bascik-testing` tests pages at 1920, 2560, 3840 and past 5000 wide as well as at phone widths.
+- Agent skills: `bascik-components` has two more CSS rules. Raised surfaces are lighter than the canvas in both themes, hover has its own fill, text comes in three strengths, and prose stops at about 75 characters a line. A panel opens by growing a one-row grid from `0fr` to `1fr`, so the page below slides instead of jumping. See [Surfaces, Spacing & Motion](https://bascik.dev/how-to/surfaces-spacing-motion).
 
 ### Fixed
 

@@ -1,0 +1,223 @@
+import { test, expect, type Page } from "@playwright/test";
+
+// Guards for the rules on /how-to/surfaces-spacing-motion that this docs site follows itself.
+
+function relativeLuminance(rgb: string): number {
+  const [r, g, b] = (rgb.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+  const channel = (value: number) => {
+    const c = value / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+}
+
+async function tokenColor(page: Page, token: string): Promise<string> {
+  return page.evaluate((name) => {
+    const probe = document.createElement("div");
+    probe.style.background = `var(${name})`;
+    document.body.append(probe);
+    const color = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color;
+  }, token);
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test(`${theme}: raised surfaces are lighter than the canvas`, async ({
+    page,
+  }) => {
+    await page.goto("/components");
+    await page.evaluate(
+      (t) => (document.documentElement.dataset.theme = t),
+      theme,
+    );
+    const canvas = relativeLuminance(await tokenColor(page, "--bg"));
+    const surface = relativeLuminance(await tokenColor(page, "--surface"));
+    const elevated = relativeLuminance(await tokenColor(page, "--elevated"));
+    expect(surface).toBeGreaterThan(canvas);
+    expect(elevated).toBeGreaterThan(surface);
+  });
+
+  test(`${theme}: the hover fill shows on the canvas and on every raised surface`, async ({
+    page,
+  }) => {
+    await page.goto("/components");
+    await page.evaluate(
+      (t) => (document.documentElement.dataset.theme = t),
+      theme,
+    );
+    for (const under of ["--bg", "--surface", "--elevated"]) {
+      // The fill as it is drawn: --hover painted over the surface it lands on.
+      const [plain, hovered] = await page.evaluate((name) => {
+        const base = document.createElement("div");
+        base.style.background = `var(${name})`;
+        const fill = document.createElement("div");
+        fill.style.cssText =
+          "background: var(--hover); width: 4px; height: 4px";
+        base.append(fill);
+        document.body.append(base);
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext("2d")!;
+        const paint = (color: string) => {
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+        };
+        paint(getComputedStyle(base).backgroundColor);
+        const plainPixel = [...context.getImageData(0, 0, 1, 1).data];
+        paint(getComputedStyle(fill).backgroundColor);
+        const hoveredPixel = [...context.getImageData(0, 0, 1, 1).data];
+        base.remove();
+        return [plainPixel, hoveredPixel].map(
+          ([r, g, b]) => `rgb(${r}, ${g}, ${b})`,
+        );
+      }, under);
+      const [light, dark] = [
+        relativeLuminance(plain),
+        relativeLuminance(hovered),
+      ].sort((a, b) => b - a);
+      const ratio = (light + 0.05) / (dark + 0.05);
+      expect(ratio, `hover over ${under}`).toBeGreaterThanOrEqual(1.08);
+    }
+  });
+}
+
+for (const path of ["/components", "/how-to/surfaces-spacing-motion"]) {
+  test(`${path} has no horizontal scroll from 360 to 7680 pixels wide`, async ({
+    page,
+  }) => {
+    await page.goto(path);
+    for (const width of [360, 768, 1024, 1440, 1920, 2560, 3840, 5120, 7680]) {
+      await page.setViewportSize({ width, height: 900 });
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - innerWidth,
+      );
+      expect(overflow, `at ${width}px`).toBeLessThanOrEqual(0);
+    }
+  });
+}
+
+test("prose stops at the reading measure, while the section label, steps and images keep their own styles", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/getting-started");
+  const measure = await page.evaluate(
+    () => parseFloat(getComputedStyle(document.documentElement).fontSize) * 42,
+  );
+  const prose = page.locator("#main-content > p:not([class])").first();
+  expect((await prose.boundingBox())!.width).toBeLessThanOrEqual(measure + 1);
+
+  // The section label is a direct child paragraph too, and keeps its accent color.
+  const label = page.locator("#main-content > p.section-label");
+  const accent = await tokenColor(page, "--accent-fg");
+  await expect(label).toHaveCSS("color", accent);
+
+  // A code block inside the styled steps list keeps the full column.
+  const stepCode = page
+    .locator(
+      "#main-content > ol.steps code-block, #main-content > ol.steps [data-testid]",
+    )
+    .first();
+  const column = (await page.locator("#main-content").boundingBox())!.width;
+  const stepsWidth = (await page
+    .locator("#main-content > ol.steps")
+    .first()
+    .boundingBox())!.width;
+  expect(stepsWidth).toBeGreaterThan(measure + 1);
+  expect(stepsWidth).toBeLessThanOrEqual(column);
+  await expect(stepCode).toBeVisible();
+});
+
+test("the output info note opens from the keyboard and closes to nothing", async ({
+  page,
+}) => {
+  await page.goto("/components");
+  const demo = page.getByTestId("component-demo").first();
+  await demo.getByTestId("demo-tab-output").click();
+  const toggle = demo.getByTestId("demo-info-toggle");
+  const notice = demo.getByTestId("demo-info-notice");
+  await expect(notice).toBeHidden();
+  expect((await notice.boundingBox())?.height ?? 0).toBe(0);
+
+  await toggle.focus();
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(toggle).toBeChecked();
+  await expect(notice).toBeVisible();
+  await expect
+    .poll(async () => (await notice.boundingBox())!.height)
+    .toBeGreaterThan(20);
+
+  await page.keyboard.press("Space");
+  await expect(toggle).not.toBeChecked();
+  await expect(notice).toBeHidden();
+  await expect
+    .poll(async () => (await notice.boundingBox())?.height ?? 0)
+    .toBe(0);
+});
+
+test("the phone menu covers the screen down to its bottom edge and takes no clicks once closed", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto("/components");
+  const toggle = page.getByTestId("docs-nav-menu-toggle");
+  const menu = page.getByTestId("docs-nav-menu");
+  await toggle.click();
+  await expect(menu).toBeVisible();
+  await expect
+    .poll(async () => {
+      const box = (await menu.boundingBox())!;
+      return Math.round(box.y + box.height);
+    })
+    .toBe(800);
+  await expect(menu).toHaveCSS("pointer-events", "auto");
+  await toggle.click();
+  await expect(menu).toHaveCSS("pointer-events", "none");
+  await expect(menu).toBeHidden();
+});
+
+test("the open and close demo slides its panel open and closes it to nothing", async ({
+  page,
+}) => {
+  await page.goto("/how-to/surfaces-spacing-motion");
+  const toggle = page.getByTestId("open-close-panel-toggle");
+  const panel = page.getByTestId("open-close-panel-panel");
+  await toggle.scrollIntoViewIfNeeded();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(panel).toBeHidden();
+  expect((await panel.boundingBox())?.height ?? 0).toBe(0);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(toggle).toHaveText("Hide details");
+  await expect(panel).toBeVisible();
+  await expect
+    .poll(async () => (await panel.boundingBox())!.height)
+    .toBeGreaterThan(40);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(panel).toBeHidden();
+  await expect
+    .poll(async () => (await panel.boundingBox())?.height ?? 0)
+    .toBe(0);
+});
+
+test("at 360 pixels a demo's file path ends in an ellipsis inside its header", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/how-to/surfaces-spacing-motion");
+  const demo = page.getByTestId("component-demo").first();
+  const path = demo.getByTestId("demo-file");
+  await path.scrollIntoViewIfNeeded();
+  await expect(path).toHaveCSS("text-overflow", "ellipsis");
+  await expect(path).toHaveCSS("overflow", "hidden");
+  const pathBox = (await path.boundingBox())!;
+  const demoBox = (await demo.boundingBox())!;
+  expect(pathBox.x + pathBox.width).toBeLessThanOrEqual(
+    demoBox.x + demoBox.width,
+  );
+});

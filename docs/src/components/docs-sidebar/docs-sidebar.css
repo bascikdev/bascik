@@ -61,13 +61,24 @@
   transition: background 0.15s;
 }
 
+/* Inside the scrolling sidebar a ring outside the link would be clipped by the sidebar's edge. On the current page's
+   link the ring is drawn in --on-accent, because a lime ring vanishes on the lime fill. */
+.sidebar-nav li a:focus-visible,
+.toc a:focus-visible {
+  outline-offset: -2px;
+}
+
+.sidebar-nav li a[aria-current="page"]:focus-visible {
+  outline-color: var(--on-accent);
+}
+
 .sidebar-nav li a:hover {
   color: var(--text);
   opacity: 1;
 }
 
 .sidebar-nav li a:hover::before {
-  background: var(--elevated);
+  background: var(--hover);
 }
 
 .sidebar-nav li a[aria-current="page"] {

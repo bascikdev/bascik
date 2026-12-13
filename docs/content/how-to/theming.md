@@ -1,6 +1,6 @@
 # Theming
 
-Bascik styles a site in two layers: one global stylesheet that declares design tokens and base styles, and component CSS that uses those tokens. This page covers the token stylesheet, light and dark themes, a theme toggle with no flash on load, and web fonts. The [starter site](https://github.com/bascikdev/bascik/tree/main/examples/starter-site) in the Bascik repository uses all of it.
+Bascik styles a site in two layers: one global stylesheet that declares design tokens and base styles, and component CSS that uses those tokens. This page covers the token stylesheet, light and dark themes, a theme toggle with no flash on load, and web fonts. The [starter site](https://github.com/bascikdev/bascik/tree/main/examples/starter-site) in the Bascik repository uses all of it. How to layer surfaces, space a page, and animate panels with those tokens is in [Surfaces, Spacing & Motion](/how-to/surfaces-spacing-motion).
 
 ## Two Layers
 

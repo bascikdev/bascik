@@ -15,9 +15,10 @@ for (const width of [1440, 390]) {
     const links = results.getByTestId("search-result-link");
     await expect(links.first()).toBeVisible();
     expect(await links.count()).toBeGreaterThan(1);
-    expect(
-      await results.getByTestId("search-result-text").count(),
-    ).toBeGreaterThan(1);
+    // Snippets come from a separate text file that can arrive after the first results are drawn.
+    await expect
+      .poll(() => results.getByTestId("search-result-text").count())
+      .toBeGreaterThan(1);
 
     for (const link of await links.all()) {
       await expect(link).toHaveCSS("display", "block");
