@@ -85,8 +85,9 @@ let open: Article | null = null;
     before its words. A save puts both back, so only edited words change. */
 let shape = { crlf: false, lead: "" };
 /** A save on its way: a second one waits for it, rather than offering the
-    version the first one replaces. */
+    version the first one replaces, and runs once it is done. */
 let saving = false;
+let saveAgain = false;
 /** What a failed request says: the server's own words when it refused,
     else (no answer, or one that is not the studio's) that it is not
     answering. */
@@ -330,7 +331,11 @@ newForm.addEventListener("submit", (event) => {
 /* ---- Saving ---- */
 
 async function saveArticle(): Promise<void> {
-  if (!open || !dirty() || saving) return;
+  if (saving) {
+    saveAgain = true;
+    return;
+  }
+  if (!open || !dirty()) return;
   saving = true;
   const post = fields();
   // Written back in the file's own shape (see `shape`).
@@ -365,6 +370,12 @@ async function saveArticle(): Promise<void> {
       "The studio's server is not answering. The article was not saved.";
   } finally {
     saving = false;
+  }
+  // Asked again while this one was on its way: save what is there now,
+  // over the version this one wrote (a refusal stops it: nothing to wait for).
+  if (saveAgain) {
+    saveAgain = false;
+    if (note.textContent === "Saved.") await saveArticle();
   }
 }
 // Reloading or closing the studio with words not saved asks first.

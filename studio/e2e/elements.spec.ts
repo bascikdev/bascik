@@ -38,6 +38,9 @@ const shelf = (page: Page) =>
     .filter({ hasText: "shelf.html" })
     .frameLocator("iframe");
 
+const shelfFrame = (page: Page) =>
+  page.getByTestId("studio-frame").filter({ hasText: "shelf.html" });
+
 /** Wait until the frame shows the file as it is now, not as it was. */
 const drawn = async (page: Page) => {
   await expect(shelf(page).locator("main")).toHaveAttribute(
@@ -154,6 +157,7 @@ test("typed words are saved when Select goes off mid-typing, and the page's own 
   await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
   await heading.press("End");
   await heading.pressSequentially(" today");
+  await expect(shelfFrame(page)).toHaveAttribute("data-typing", "");
   expect(
     await heading.evaluate(() => (window as unknown as { keys: number }).keys),
   ).toBe(0);
@@ -163,6 +167,26 @@ test("typed words are saved when Select goes off mid-typing, and the page's own 
   await expect.poll(source).toContain("<h1>Staff picks today</h1>");
   await page.getByTestId("studio-canvas-mode").click();
   await drawn(page);
+});
+
+test("closing the studio while words are being typed on the page asks first", async ({
+  page,
+}) => {
+  const heading = shelf(page).getByRole("heading", { level: 1 });
+  await heading.click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Staff picks",
+  );
+  await heading.click();
+  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await heading.pressSequentially(" now");
+  // The canvas knows the words are being typed (the frame says so).
+  await expect(shelfFrame(page)).toHaveAttribute("data-typing", "");
+  const asked = page.waitForEvent("dialog");
+  await page.close({ runBeforeUnload: true });
+  const dialog = await asked;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.dismiss();
 });
 
 test("a typed save the file refuses shows the file's words again, with why", async ({

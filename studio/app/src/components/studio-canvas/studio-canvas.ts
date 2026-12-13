@@ -1213,15 +1213,16 @@ window.addEventListener("message", (event) => {
     // is typed is kept with the version it was read at, so the words are
     // saved even when the selection moves or Select goes off before they
     // arrive. The frame sends the words before it says typing stopped.
-    typing =
+    setTyping(
       message.on === true &&
-      design &&
-      frame === picked?.frame &&
-      message.at === picked.at &&
-      message.at === editableAt &&
-      picked.version
+        design &&
+        frame === picked?.frame &&
+        message.at === picked.at &&
+        message.at === editableAt &&
+        picked.version
         ? { frame, at: message.at, version: picked.version }
-        : null;
+        : null,
+    );
   } else if (
     message.type === "text" &&
     typing !== null &&
@@ -1230,7 +1231,7 @@ window.addEventListener("message", (event) => {
     typeof message.text === "string"
   ) {
     const { at, version } = typing;
-    typing = null;
+    setTyping(null);
     if (message.text.length > 10000) {
       say("change", TOO_LONG);
     } else {
@@ -1252,7 +1253,7 @@ window.addEventListener("message", (event) => {
     frame === typing.frame &&
     message.at === typing.at
   ) {
-    typing = null;
+    setTyping(null);
     say("change", TOO_LONG);
   } else if (
     message.type === "move" &&
@@ -1309,6 +1310,21 @@ let editableAt: string | null = null;
 /** The element being typed into on the page, and the version it was read
     at: set when its frame says typing started, used once by its words. */
 let typing: { frame: string; at: string; version: string } | null = null;
+/** Typing starts or stops: the frame being typed in carries `data-typing`
+    while it lasts (for its look and for tests to wait on). */
+function setTyping(next: typeof typing): void {
+  if (typing) delete shown.get(typing.frame)?.element.dataset.typing;
+  typing = next;
+  if (typing) {
+    const element = shown.get(typing.frame)?.element;
+    if (element) element.dataset.typing = "";
+  }
+}
+// Reloading or closing the studio while words are being typed on the page
+// asks first: the frame's page goes with it, and the words are not saved.
+addEventListener("beforeunload", (event) => {
+  if (typing !== null) event.preventDefault();
+});
 const TOO_LONG =
   "Those words are over 10,000 characters, so they were not saved. Put long text in the source.";
 document.addEventListener("studio:editable", (event) => {

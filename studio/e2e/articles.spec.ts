@@ -102,6 +102,41 @@ test("an article with Windows line endings opens unchanged and keeps them; a qui
   expect(saved).toContain("description: Six books.");
 });
 
+test("words typed while a save is on its way are saved right after it, and leaving with unsaved words asks first", async ({
+  page,
+}) => {
+  await page.getByTestId("studio-articles-item-staff-reading-list").click();
+  // The first save is held until the second words are typed.
+  let release: () => void = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let posts = 0;
+  await page.route("**/api/posts", async (route) => {
+    if (route.request().method() === "POST" && ++posts === 1) await held;
+    await route.fallback();
+  });
+  const body = page.getByTestId("studio-articles-body");
+  await page.getByTestId("studio-articles-description").fill("Six books.");
+  await body.press("ControlOrMeta+s");
+  await expect(page.getByTestId("studio-articles-note")).toHaveText("Saving…");
+  await body.press("End");
+  await body.pressSequentially(" And one more.");
+  await body.press("ControlOrMeta+s");
+  release();
+  await expect
+    .poll(() => readFileSync(LIST, "utf8"))
+    .toContain("And one more.");
+  await expect(page.getByTestId("studio-articles-note")).toHaveText("Saved.");
+  await expect(page.getByTestId("studio-articles-unsaved")).toBeHidden();
+  expect(posts).toBe(2);
+
+  // Unsaved words: closing the studio asks first.
+  await body.pressSequentially(" Unsaved.");
+  const asked = page.waitForEvent("dialog");
+  await page.close({ runBeforeUnload: true });
+  expect((await asked).type()).toBe("beforeunload");
+  await (await asked).dismiss();
+});
+
 test("a new article starts as a draft with today's date, and shows in the list", async ({
   page,
 }) => {

@@ -52,10 +52,13 @@ const CARD_HTML = read(CARD);
 const STYLES = join(PROJECT, "src", "pages", "css", "styles.css");
 const STYLES_CSS = read(STYLES);
 
-const WIDTHS = Array.from(
-  { length: (1920 - 360) / 20 + 1 },
-  (_, i) => 360 + i * 20,
-);
+/** Every 20px from 360 to 1920, then the very wide screens (UI rule 3a):
+    1440p, 4K, 5K and 8K wide. */
+const WIDE = [2560, 3840, 5120, 7680];
+const WIDTHS = [
+  ...Array.from({ length: (1920 - 360) / 20 + 1 }, (_, i) => 360 + i * 20),
+  ...WIDE,
+];
 const HEIGHTS = [800, 600];
 /**
  * For the sweeps that force the panel open or closed: every 40px, and each
@@ -64,7 +67,8 @@ const HEIGHTS = [800, 600];
  */
 const PANEL_WIDTHS = [
   ...new Set([
-    ...WIDTHS.filter((width) => width % 40 === 0),
+    ...WIDTHS.filter((width) => width <= 1920 && width % 40 === 0),
+    ...WIDE,
     1000,
     1020,
     1024,
@@ -561,7 +565,7 @@ function expectNone(problems: string[]): void {
 
 // One page through every state, in order, one test per state so each sweep
 // has its own timeout (all of them in one test passed 20 minutes).
-test.describe.serial("the layout holds at every width from 360 to 1920", () => {
+test.describe.serial("the layout holds at every width from 360 to 7680", () => {
   let page: Page;
   test.beforeAll(async ({ browser, baseURL }) => {
     page = await browser.newPage({ baseURL });
