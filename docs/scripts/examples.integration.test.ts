@@ -278,6 +278,7 @@ describe("add-example.mjs into a fresh project", () => {
       '<copy-button data-bascik-prop-text="copied text" />',
       '<filter-list data-bascik-prop-label="Filter"><li>One</li><li>Two</li></filter-list>',
       "<contact-form />",
+      '<select-field data-bascik-prop-label="Format" data-bascik-prop-name="format"><option value="hardcover">Hardcover</option><option value="paperback">Paperback</option></select-field>',
       "<theme-toggle />",
       "<site-header><theme-toggle /></site-header>",
       "<site-footer />",

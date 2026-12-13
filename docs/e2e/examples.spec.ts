@@ -1,29 +1,18 @@
 // Browser tests for the repo-root examples:
 //  - the docs site's example component pages, and add-example.mjs downloading /assets/examples.json from them
-//  - a temporary copy of the starter site served with bascik --server, with the test page
+//  - a temporary copy of the starter site served with bascik --server (starter-site.ts), with the test page
 //    e2e/fixtures/example-components.html added: two instances of every example component, tested pair by pair,
 //    then the starter site's own behavior
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import type axe from "axe-core";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import {
-  SITE_URL,
-  buildStarterSite,
-  copyExamples,
-  examplesDir,
-  skillsDir,
-  type Workspace,
-} from "../scripts/example-fixtures.ts";
+import { examplesDir, skillsDir } from "../scripts/example-fixtures.ts";
+import { serveStarterSite, type StarterSite } from "./starter-site.ts";
 
-const fixturePage = fileURLToPath(
-  new URL("./fixtures/example-components.html", import.meta.url),
-);
 const tabs = (scope: Locator) => scope.getByRole("tab");
 const axeScript = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
@@ -149,79 +138,17 @@ test.describe("example component pages", () => {
 test.describe("built examples", () => {
   test.describe.configure({ mode: "serial" });
 
-  let ws: Workspace;
-  let server: ChildProcess;
+  let site: StarterSite;
   let origin: string;
-  let serverLog = "";
-
-  async function freePort(): Promise<number> {
-    const probe = createServer();
-    await new Promise<void>((resolve, reject) => {
-      probe.once("error", reject);
-      probe.listen(0, "127.0.0.1", resolve);
-    });
-    const port = (probe.address() as AddressInfo).port;
-    await new Promise<void>((resolve, reject) =>
-      probe.close((error) => (error ? reject(error) : resolve())),
-    );
-    return port;
-  }
 
   test.beforeAll(async () => {
     test.setTimeout(180_000);
-    ws = copyExamples();
-    ws.write(
-      "starter-site/src/pages/example-components.html",
-      readFileSync(fixturePage, "utf8"),
-    );
-    buildStarterSite(ws);
-    const port = await freePort();
-    origin = `http://localhost:${port}`;
-    server = spawn(
-      process.execPath,
-      [
-        join(ws.dir, "node_modules/@bascik/bascik/bin/bascik.js"),
-        "--server",
-        "--port",
-        String(port),
-      ],
-      {
-        cwd: join(ws.dir, "starter-site"),
-        env: { ...process.env, BASCIK_SITE_URL: SITE_URL, NO_COLOR: "1" },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    server.stdout?.on("data", (chunk) => {
-      serverLog += chunk;
-    });
-    server.stderr?.on("data", (chunk) => {
-      serverLog += chunk;
-    });
-    const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline) {
-      if (server.exitCode !== null)
-        throw new Error(`bascik --server exited early:\n${serverLog}`);
-      try {
-        if ((await fetch(`${origin}/`)).ok) return;
-      } catch {
-        /* not listening yet */
-      }
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-    throw new Error(`bascik --server did not answer:\n${serverLog}`);
+    site = await serveStarterSite();
+    origin = site.origin;
   });
 
   test.afterAll(async () => {
-    if (server && server.exitCode === null) {
-      const exited = new Promise<void>((resolve) =>
-        server.once("exit", () => resolve()),
-      );
-      server.kill("SIGTERM");
-      const timer = setTimeout(() => server.kill("SIGKILL"), 5_000);
-      await exited;
-      clearTimeout(timer);
-    }
-    ws?.remove();
+    await site?.stop();
   });
 
   test.describe("two of every component on one page", () => {
@@ -258,6 +185,7 @@ test.describe("built examples", () => {
             "contact-form-status",
           ],
         ],
+        ["select", "select-field", ["select-field-select"]],
         ["theme", "theme-toggle", []],
       ];
       for (const [wrapper, root, parts] of pairs)
