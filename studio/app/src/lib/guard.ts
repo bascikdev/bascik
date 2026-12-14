@@ -9,6 +9,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { GATEWAY_HEADER, USER_HEADER } from "../../../src/gateway.ts";
 import { withSaves } from "../../../src/saves.ts";
+import { history, labelFor } from "../../../src/undo.ts";
 
 const same = (a: string, b: string): boolean =>
   a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -28,7 +29,7 @@ export function fromAnotherPage(request: Request): Response | null {
 }
 
 /** Who the auth hook said made the request, as the gateway passed it on. */
-function userOf(request: Request): string | undefined {
+export function userOf(request: Request): string | undefined {
   const user = request.headers.get(USER_HEADER);
   if (user === null) return undefined;
   try {
@@ -41,7 +42,7 @@ function userOf(request: Request): string | undefined {
 /**
  * Run a change and answer with what it returns, or with why it failed. A
  * save hook's failure (src/saves.ts) is added as `warnings`: the change was
- * made.
+ * made. Every file it wrote is one step of Edit, Undo (src/undo.ts).
  */
 export async function answer(
   request: Request,
@@ -61,11 +62,14 @@ export async function answer(
       { status: 400 },
     );
   }
+  const tool = `${request.method} ${new URL(request.url).pathname}`;
+  const fields = body as Record<string, unknown>;
   try {
     const { value, warnings } = await withSaves(
-      `${request.method} ${new URL(request.url).pathname}`,
+      tool,
       userOf(request),
-      () => change(body as Record<string, unknown>),
+      () => change(fields),
+      (files) => history.record(labelFor(tool, fields), files),
     );
     const result = (value ?? {}) as object;
     return Response.json(warnings.length ? { ...result, warnings } : result);
