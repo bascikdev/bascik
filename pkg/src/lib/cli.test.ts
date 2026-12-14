@@ -540,6 +540,51 @@ describe("cli helper tests", () => {
     });
   });
 
+  describe("--allowed-hosts", () => {
+    it("parses a comma-separated list in both forms", () => {
+      for (const args of [
+        ["--allowed-hosts", "local, preview.example.test"],
+        ["--allowed-hosts=local,preview.example.test"],
+        ["--server", "--allowed-hosts", "*"],
+      ]) {
+        const decision = resolveCliAction(args);
+        expect(decision.action, args.join(" ")).not.toBe("error");
+        expect(decision.flags.allowedHosts!.length).toBeGreaterThan(0);
+      }
+      expect(
+        resolveCliAction(["--allowed-hosts", "local, preview.example.test"])
+          .flags.allowedHosts,
+      ).toEqual(["local", "preview.example.test"]);
+    });
+
+    it.each([
+      ["https://preview.example.test", "https://preview.example.test"],
+      ["local,preview.example.test:8080", "preview.example.test:8080"],
+    ])("rejects %s, naming the bad entry", (value, bad) => {
+      const decision = resolveCliAction(["--allowed-hosts", value]);
+      expect(decision.action).toBe("error");
+      expect(decision.errorMessage).toContain("--allowed-hosts");
+      expect(decision.errorMessage).toContain(JSON.stringify(bad));
+    });
+
+    it("rejects a list with no hosts", () => {
+      const decision = resolveCliAction(["--allowed-hosts", " , "]);
+      expect(decision.action).toBe("error");
+      expect(decision.errorMessage).toContain("at least one hostname");
+    });
+
+    it.each([["--build"], ["--check"]])(
+      "only applies to the dev server and --server, not %s",
+      (mode) => {
+        const decision = resolveCliAction([mode, "--allowed-hosts", "local"]);
+        expect(decision.action).toBe("error");
+        expect(decision.errorMessage).toBe(
+          "Error: --allowed-hosts only applies to the dev server and --server.",
+        );
+      },
+    );
+  });
+
   describe("--no-pin", () => {
     it("is accepted by the dev server", () => {
       expect(resolveCliAction(["--no-pin"])).toMatchObject({

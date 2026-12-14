@@ -116,6 +116,7 @@ afterEach(async () => {
 const startSite = async (
   mode: "dev" | "server",
   http: Record<string, unknown> = {},
+  launch: { args?: string[]; env?: Record<string, string> } = {},
 ) => {
   root = await mkdtemp(join(tmpdir(), "bascik-allowed-hosts-"));
   const files: Record<string, string> = {
@@ -144,10 +145,14 @@ const startSite = async (
   const state = { log: "" };
   server = spawn(
     process.execPath,
-    [PKG_ENTRY, ...(mode === "server" ? ["--server"] : [])],
+    [
+      PKG_ENTRY,
+      ...(mode === "server" ? ["--server"] : []),
+      ...(launch.args ?? []),
+    ],
     {
       cwd: root,
-      env: childEnv({ BASCIK_SERVER_PORT: String(port) }),
+      env: childEnv({ BASCIK_SERVER_PORT: String(port), ...launch.env }),
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
@@ -286,5 +291,80 @@ describe("http.allowedHosts (real servers)", () => {
       "POST",
     );
     expect(out.status).toBe(200);
+  }, 90_000);
+
+  it("--allowed-hosts replaces the configured list for one run of the dev server", async () => {
+    const { port } = await startSite(
+      "dev",
+      { allowedHosts: ["local"] },
+      { args: ["--allowed-hosts", "local,preview.example.test"] },
+    );
+    expect(
+      (await send(port, "/api/notes", { host: "preview.example.test" })).status,
+    ).toBe(200);
+    // "local" was passed in the list, so local names still answer.
+    expect(
+      (await send(port, "/api/notes", { host: `localhost:${port}` })).status,
+    ).toBe(200);
+    expect(
+      (await send(port, "/api/notes", { host: "other.example.test" })).status,
+    ).toBe(403);
+  }, 90_000);
+
+  it("BASCIK_ALLOWED_HOSTS narrows what bascik --server answers", async () => {
+    const { port } = await startSite(
+      "server",
+      {},
+      { env: { BASCIK_ALLOWED_HOSTS: "local, app.example.test" } },
+    );
+    expect(
+      (await send(port, "/api/notes", { host: "app.example.test" })).status,
+    ).toBe(200);
+    expect(
+      (await send(port, "/api/notes", { host: "rebind.evil.example" })).status,
+    ).toBe(403);
+  }, 90_000);
+
+  it("the flag beats BASCIK_ALLOWED_HOSTS", async () => {
+    const { port } = await startSite(
+      "dev",
+      {},
+      {
+        args: ["--allowed-hosts=local,flag.example.test"],
+        env: { BASCIK_ALLOWED_HOSTS: "local,env.example.test" },
+      },
+    );
+    expect(
+      (await send(port, "/api/notes", { host: "flag.example.test" })).status,
+    ).toBe(200);
+    expect(
+      (await send(port, "/api/notes", { host: "env.example.test" })).status,
+    ).toBe(403);
+  }, 90_000);
+
+  it("an invalid BASCIK_ALLOWED_HOSTS stops the server before it listens, naming the entry", async () => {
+    root = await mkdtemp(join(tmpdir(), "bascik-allowed-hosts-"));
+    await mkdir(join(root, "src/pages"), { recursive: true });
+    await writeFile(join(root, "src/pages/index.html"), PAGE);
+    const out = await new Promise<{ code: number | null; output: string }>(
+      (done, reject) => {
+        const child = spawn(process.execPath, [PKG_ENTRY], {
+          cwd: root,
+          env: childEnv({
+            BASCIK_SERVER_PORT: "1",
+            BASCIK_ALLOWED_HOSTS: "local,https://preview.example.test",
+          }),
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let output = "";
+        child.stdout.on("data", (d: Buffer) => (output += d.toString()));
+        child.stderr.on("data", (d: Buffer) => (output += d.toString()));
+        child.on("error", reject);
+        child.on("close", (code) => done({ code, output }));
+      },
+    );
+    expect(out.code).not.toBe(0);
+    expect(out.output).toContain("invalid BASCIK_ALLOWED_HOSTS");
+    expect(out.output).toContain('"https://preview.example.test"');
   }, 90_000);
 });

@@ -18,6 +18,8 @@ it is not `@bascik/bascik`.
 - `devScripts`: load a tool's scripts on every compiled dev page, including custom 404 and 500 pages, without editing page files. URLs run in the configured order, and their origins are allowed in the dev CSP header. The "Building site" placeholder, builds, and the production server never add them. Released in `@bascik/bascik` 1.3.0. See [Configuration](https://bascik.dev/configuration#devscripts).
 - Agent skills and examples: a `select-field` example component, a labeled native `<select>` that draws its own chevron set in by the control's padding, cuts a long option with an ellipsis, and has light and dark themes. The starter site's stylesheet declares the `--select-chevron` token it reads, once per theme. Copy both with `add-example.mjs select-field` and `add-example.mjs starter-site/src/pages/css/styles.css`; the `bascik-components` skill's select rule points to them. See [Select Field](https://bascik.dev/example-components/select-field).
 
+- `--allowed-hosts <list>` and `BASCIK_ALLOWED_HOSTS` set [`http.allowedHosts`](https://bascik.dev/configuration#http) for one run of the dev server or `bascik --server`, such as `--allowed-hosts local,preview.example.com`, so a tool that runs the server behind its own preview address does not have to edit your config. The list replaces the configured one (flag over variable over config), so keep `local` in it for `localhost`. An invalid entry stops the server before it listens.
+
 ### Changed
 
 - Agent skills: `bascik-components` has a CSS rule for very wide screens (cap the content, keep backgrounds edge to edge), and `bascik-testing` tests pages at 1920, 2560, 3840 and past 5000 wide as well as at phone widths.

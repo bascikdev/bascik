@@ -89,12 +89,13 @@ Most specific and most ephemeral wins. The config file is checked into git and s
 
 The flags that override specific config keys:
 
-| Flag                  | Env var                 | Config key      |
-| --------------------- | ----------------------- | --------------- |
-| `--port <n>`          | `BASCIK_SERVER_PORT`    | `http.port`     |
-| `--host <name>`       | `BASCIK_SERVER_HOST`    | `http.hostname` |
-| `--log-level <level>` | `BASCIK_LOG_LEVEL`      | `logging.level` |
-| `--quiet`, `-q`       | `BASCIK_LOG_LEVEL=warn` | `logging.level` |
+| Flag                     | Env var                 | Config key          |
+| ------------------------ | ----------------------- | ------------------- |
+| `--port <n>`             | `BASCIK_SERVER_PORT`    | `http.port`         |
+| `--host <name>`          | `BASCIK_SERVER_HOST`    | `http.hostname`     |
+| `--allowed-hosts <list>` | `BASCIK_ALLOWED_HOSTS`  | `http.allowedHosts` |
+| `--log-level <level>`    | `BASCIK_LOG_LEVEL`      | `logging.level`     |
+| `--quiet`, `-q`          | `BASCIK_LOG_LEVEL=warn` | `logging.level`     |
 
 Each channel gets the config key's rule. `--port` and `BASCIK_SERVER_PORT` take whole digits from 1 to 65535: a bad `--port` is an error, and a bad `BASCIK_SERVER_PORT` such as `8080abc` is ignored with a warning, so the configured port applies instead of part of the value. When `BASCIK_SERVER_PORT` is unset, the server reads `PORT`, the variable many hosting platforms set, by the same rule. `--host` and `BASCIK_SERVER_HOST` take a hostname like `localhost` or `0.0.0.0`, as `http.hostname` does: a URL such as `http://0.0.0.0`, a path, or a host with a port such as `localhost:3000` is an error naming the flag or variable. Pass the port on its own, with `--port`, `BASCIK_SERVER_PORT` or `http.port`. An IPv6 address is written bare, as Node's `server.listen` takes it: `::` binds every interface, `::1` is the loopback, and a link-local address carries its interface as a zone (`fe80::1%en0`). The bracketed form `[::1]` belongs in URLs, so it is an error that says to drop the brackets; the server prints its URL with them (`http://[::1]:8080`). A port below 1024 needs administrator privileges on most systems, so `bascik --server --port 80` as a normal user stops with `[bascik] error: permission denied to listen on localhost:80 (EACCES)`: use a port of 1024 or higher behind a reverse proxy or your host's port mapping. A `--host` that is not an address of this computer stops with `[bascik] error: cannot listen on ...`.
 
@@ -918,6 +919,8 @@ export const dev = defineConfig({
   http: { allowedHosts: ["local", "my-app.ngrok.app"] },
 });
 ```
+
+A tool that runs the server for you, such as a preview behind your own proxy, can set the list for one run without editing the config: `--allowed-hosts local,preview.example.com`, or `BASCIK_ALLOWED_HOSTS=local,preview.example.com`. Either takes the same entries as the list, separated by commas, and replaces `allowedHosts` from the config (the flag beats the variable), so keep `local` in it if `localhost` should still answer. An invalid entry stops the server before it listens and names the entry; an empty variable counts as unset. The flag applies to the dev server and `bascik --server` only.
 
 A list does not include the default's IP addresses: add them as entries, or use `"*"` to answer any host. The dev server and `bascik --server` apply the option. `bascik --target cloudflare` and `--target netlify` run the platform's own local runtime behind a proxy that does not check hosts, and on a serverless host the platform's routing decides which hosts reach the function.
 
