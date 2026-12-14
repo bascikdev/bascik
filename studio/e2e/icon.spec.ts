@@ -5,17 +5,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PORT } from "../playwright.config.ts";
 
-// The studio's page names its icon (/api/theme/logo.svg: the theme's logo,
-// else the studio's own), so the browser never asks for a missing
-// /favicon.ico. Loading the studio answers no request with a 4xx and logs
-// no error, with and without a theme. The headless shell asks for no icon
-// at all, so these tests run in full Chromium, which does.
+// The studio's page names its icon (/api/theme/icon.svg: the theme's
+// icon, else its logo, else the studio's own square icon), so the browser
+// never asks for a missing /favicon.ico. Loading the studio answers no
+// request with a 4xx and logs no error, with and without a theme. The
+// headless shell asks for no icon at all, so these tests run in full
+// Chromium, which does.
 test.use({ channel: "chromium" });
 
 const HERE = import.meta.dirname;
 const STUDIO_PORT = PORT + 40;
 const FRAMES_PORT = PORT + 41;
 const STUDIO = `http://localhost:${STUDIO_PORT}`;
+const THEME_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="#7a1f5c"/></svg>';
 const THEME_LOGO =
   '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#7a1f5c"/></svg>';
 
@@ -31,7 +34,7 @@ test.afterAll(async () => {
   if (base) rmSync(base, { recursive: true, force: true });
 });
 
-/** A themed studio (with a logo) on STUDIO_PORT, started once. */
+/** A themed studio (with a logo and an icon) on STUDIO_PORT, started once. */
 async function themedStudio(): Promise<void> {
   if (studio) return;
   base = mkdtempSync(join(tmpdir(), "bascik-studio-icon-"));
@@ -46,6 +49,7 @@ async function themedStudio(): Promise<void> {
   );
   writeFileSync(join(theme, "theme.css"), "");
   writeFileSync(join(theme, "logo.svg"), THEME_LOGO);
+  writeFileSync(join(theme, "icon.svg"), THEME_ICON);
   studio = spawn(
     process.execPath,
     [
@@ -110,18 +114,33 @@ async function load(page: Page, url: string) {
   return { failed, errors, icon: icon! };
 }
 
-test("without a theme, the icon is the studio's own logo and nothing fails", async ({
+/** The width and height of an SVG by its viewBox (or width and height). */
+function sizeOf(svg: string): [number, number] {
+  const box = /viewBox="[\d.-]+[\s,]+[\d.-]+[\s,]+([\d.]+)[\s,]+([\d.]+)"/.exec(
+    svg,
+  );
+  if (box) return [Number(box[1]), Number(box[2])];
+  const width = /width="([\d.]+)"/.exec(svg);
+  const height = /height="([\d.]+)"/.exec(svg);
+  return [Number(width?.[1]), Number(height?.[1])];
+}
+
+test("without a theme, the icon is the studio's own square icon and nothing fails", async ({
   page,
 }) => {
   const { failed, errors, icon } = await load(page, "/");
   expect(failed).toEqual([]);
   expect(errors).toEqual([]);
-  // /api/theme/logo.svg leads to the studio's own /logo.svg.
-  expect(new URL(icon.url).pathname).toBe("/logo.svg");
+  // /api/theme/icon.svg leads to the studio's own /icon.svg.
+  expect(new URL(icon.url).pathname).toBe("/icon.svg");
   expect(icon.type).toContain("image/svg+xml");
+  // A browser draws an icon in a square: a wide one is a thin strip.
+  const [width, height] = sizeOf(icon.body);
+  expect(width).toBeGreaterThan(0);
+  expect(width).toBe(height);
 });
 
-test("with a theme, the icon is the theme's logo and nothing fails", async ({
+test("with a theme, the icon is the theme's icon and nothing fails", async ({
   page,
 }) => {
   test.setTimeout(90_000);
@@ -129,14 +148,27 @@ test("with a theme, the icon is the theme's logo and nothing fails", async ({
   const { failed, errors, icon } = await load(page, `${STUDIO}/`);
   expect(failed).toEqual([]);
   expect(errors).toEqual([]);
-  expect(new URL(icon.url).pathname).toBe("/api/theme/logo.svg");
-  expect(icon.body).toBe(THEME_LOGO);
+  expect(new URL(icon.url).pathname).toBe("/api/theme/icon.svg");
+  expect(icon.body).toBe(THEME_ICON);
 });
 
-test("without a theme, the logo address redirects to the studio's own, never a 404", async () => {
-  const response = await fetch(`http://localhost:${PORT}/api/theme/logo.svg`, {
+test("a theme with a logo and no icon: the icon address leads to its logo", async () => {
+  test.setTimeout(90_000);
+  await themedStudio();
+  rmSync(join(base, "theme", "icon.svg"));
+  const response = await fetch(`${STUDIO}/api/theme/icon.svg`, {
     redirect: "manual",
   });
   expect(response.status).toBe(302);
-  expect(response.headers.get("location")).toBe("/logo.svg");
+  expect(response.headers.get("location")).toBe("/api/theme/logo.svg");
+  const logo = await fetch(`${STUDIO}/api/theme/logo.svg`);
+  expect(await logo.text()).toBe(THEME_LOGO);
+});
+
+test("without a theme, the icon address redirects to the studio's own, never a 404", async () => {
+  const response = await fetch(`http://localhost:${PORT}/api/theme/icon.svg`, {
+    redirect: "manual",
+  });
+  expect(response.status).toBe(302);
+  expect(response.headers.get("location")).toBe("/icon.svg");
 });

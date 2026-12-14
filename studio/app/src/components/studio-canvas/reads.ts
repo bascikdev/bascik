@@ -3,15 +3,20 @@
  * - One read at a time. A refresh asked for while a read is out waits for
  *   it and then reads once more (a change made meanwhile is seen); any
  *   number of such asks share that one follow-up read.
- * - The next timed refresh starts REFRESH_MS after the previous read
- *   answered or failed, never on a fixed beat, so a slow server is never
- *   sent a second read before it answered the first.
+ * - The next timed refresh comes REFRESH_MS after the previous timed one
+ *   answered or failed, never on a fixed beat. When it comes while another
+ *   read is out (the first one, or one a change asked for), it waits for
+ *   that read and follows it. Either way a slow server is never sent a
+ *   second read before it answered the first.
  * - Each read has READ_LIMIT_MS to answer, then it is cut off (aborted)
- *   and counts as failed. Why 10 s: the read answered in 2 ms on a laptop
- *   (median of 10, the e2e fixture, 14 Dec 2026), so 10 s leaves a server
- *   thousands of times slower (a container at a quarter of a CPU, busy
- *   building) room to answer, while the canvas still says "not answering"
- *   about as soon as a person would wonder.
+ *   and counts as failed. Why 10 s: measured 14 Dec 2026 with curl on the
+ *   e2e fixture, the read answered in 2 ms on a laptop (median of 10); in
+ *   the studio's container at a quarter of a CPU (`docker run --cpus
+ *   0.25`) in 8.5 ms idle (median of 20, slowest 70 ms), 10.7 ms while
+ *   both pages were rebuilt every 2 s (median of 30, slowest 17 ms), and
+ *   657 ms the first time. 10 s is 15 times that slowest answer, and still
+ *   short enough that the canvas says "not answering" about when a person
+ *   would start to wonder.
  * - A failed read never stops the refreshes: the next one comes on time.
  */
 export const REFRESH_MS = 1500;
