@@ -48,7 +48,7 @@ Then of course, I hope for very few patch updates as stability is a top priority
 
 Component names are normalized to lowercase when loaded. `My-Card.html` registers as `my-card` and is used as `<my-card>` in pages.
 
-If you have two files that differ only in case (for example `my-card.html` and `My-Card.html`), they both map to the same `my-card` component key and the last one loaded wins. Avoid this situation by using consistent lowercase filenames.
+If you have two files that differ only in case (for example `my-card.html` and `My-Card.html`), they both map to the same `my-card` component key, so the build stops with `two component files both define the tag <my-card>` and lists both files. Rename one of them. The same error comes from two files with the same name in different subfolders or component roots, because neither creates a separate namespace.
 
 > **Convention.** Use lowercase, hyphenated filenames for all components: `site-nav.html`, `feature-card.html`, `alert-box.html`. This matches the HTML custom element convention and avoids any case-collision surprises.
 

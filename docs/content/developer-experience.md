@@ -33,7 +33,7 @@ This is a real run on a new project. After the server starts, one page is saved 
 
 ### Daily Edit-and-Save Loop
 
-Edit any file and save. Bascik re-transpiles only the affected pages in milliseconds and updates your browser automatically without full page reloads:
+Edit any file and save. Bascik re-transpiles only the affected pages in milliseconds and reloads the open browser tabs that show them, with no refresh from you. Every change, a stylesheet included, reloads the whole page:
 
 ```terminal
 transpiled: pages/index.html in 1.8ms
