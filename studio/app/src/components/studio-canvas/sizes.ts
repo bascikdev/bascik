@@ -28,8 +28,16 @@ export const sizeOf = (width: number): Size =>
 
 interface Sized {
   page: string;
+  /** For a template's frame: which of its pages it shows. */
+  route?: string;
   width: number;
 }
+
+/** What a frame shows: its page, and for a template the route too. */
+const shows = (frame: { page: string; route?: string }): string =>
+  frame.route === undefined || !frame.page.includes("[")
+    ? frame.page
+    : `${frame.page}\u0000${frame.route}`;
 
 /** The view kept in the browser, or "all" when none (or a bad one) is. */
 export function storedView(value: string | null): ViewSize {
@@ -45,10 +53,10 @@ export function storedView(value: string | null): ViewSize {
 export function visible<F extends Sized>(frames: F[], view: ViewSize): F[] {
   if (view === "all") return frames;
   const hasSize = new Set(
-    frames.filter((frame) => sizeOf(frame.width) === view).map((f) => f.page),
+    frames.filter((frame) => sizeOf(frame.width) === view).map(shows),
   );
   return frames.filter(
-    (frame) => !hasSize.has(frame.page) || sizeOf(frame.width) === view,
+    (frame) => !hasSize.has(shows(frame)) || sizeOf(frame.width) === view,
   );
 }
 
@@ -59,16 +67,24 @@ export function visible<F extends Sized>(frames: F[], view: ViewSize): F[] {
 export function missing(
   frames: Sized[],
   view: ViewSize,
-): { page: string; size: Size }[] {
+): { page: string; route?: string; size: Size }[] {
   const wanted: Size[] =
     view === "all" ? ["desktop", "tablet", "phone"] : [view];
   const have = new Set(
-    frames.map((frame) => `${frame.page}\u0000${sizeOf(frame.width)}`),
+    frames.map((frame) => `${shows(frame)}\u0001${sizeOf(frame.width)}`),
   );
-  const pages = [...new Set(frames.map((frame) => frame.page))];
-  return pages.flatMap((page) =>
+  // One frame for each thing shown, in the frames' order.
+  const firsts = new Map<string, Sized>();
+  for (const frame of frames) {
+    if (!firsts.has(shows(frame))) firsts.set(shows(frame), frame);
+  }
+  return [...firsts.entries()].flatMap(([key, frame]) =>
     wanted
-      .filter((size) => !have.has(`${page}\u0000${size}`))
-      .map((size) => ({ page, size })),
+      .filter((size) => !have.has(`${key}\u0001${size}`))
+      .map((size) => ({
+        page: frame.page,
+        ...(key !== frame.page ? { route: frame.route } : {}),
+        size,
+      })),
   );
 }

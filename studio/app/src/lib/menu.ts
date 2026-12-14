@@ -49,7 +49,10 @@ export type Command =
   | "insert-block"
   | "check-widths"
   | "copy-page"
-  | "articles";
+  | "articles"
+  | "navigator"
+  | "all-pages"
+  | "close-others";
 
 /** A move of the selected block, as moves.ts words it. */
 export interface MoveState {
@@ -89,6 +92,10 @@ export interface MenuState {
   accountMenu: boolean;
   /** True when a frame is selected (for Remove this frame). */
   frameSelected: boolean;
+  /** True while the navigator (the site's pages, blocks and files) is open. */
+  navigatorOpen: boolean;
+  /** How many pages the canvas shows (for Close other pages). */
+  pagesOnCanvas: number;
 }
 
 export const initialState = (mode: Mode, mac: boolean): MenuState => ({
@@ -106,6 +113,8 @@ export const initialState = (mode: Mode, mac: boolean): MenuState => ({
   reviewing: false,
   accountMenu: false,
   frameSelected: false,
+  navigatorOpen: false,
+  pagesOnCanvas: 0,
 });
 
 /** A key with the platform's command key (Cmd on a Mac, Ctrl elsewhere). */
@@ -144,6 +153,7 @@ const SHORTCUTS: Partial<Record<Command, Shortcut>> = {
   "zoom-in": { key: "=", mod: true },
   "zoom-out": { key: "-", mod: true },
   "zoom-100": { key: "0", mod: true },
+  navigator: { key: "\\", mod: true },
 };
 
 const NO_BLOCK = "Select a block on a page first.";
@@ -217,6 +227,26 @@ export function menus(state: MenuState): Menu[] {
     ["phone", "Phone"],
   ];
   const view: Entry[] = [
+    item("navigator", say("Show pages and blocks", "Show navigator"), "", {
+      kind: "checkbox",
+      checked: state.navigatorOpen,
+      hint: say(
+        "The list of your site's pages, its reusable blocks and its settings.",
+        "The site's pages, routes, components and files.",
+      ),
+    }),
+    item("all-pages", "All pages", "", {
+      hint: "A picture of every page; click one to open it.",
+    }),
+    item(
+      "close-others",
+      say("Close other pages", "Close other frames' pages"),
+      state.pagesOnCanvas > 1 ? "" : "Only one page is on the canvas.",
+      {
+        hint: "Keep only the selected page (or the one in view) on the canvas. The other pages stay in your site.",
+      },
+    ),
+    "separator",
     ...sizes.map(([size, name]) =>
       item(`view-${size}` as Command, `View as ${name.toLowerCase()}`, "", {
         kind: "radio",
@@ -403,6 +433,7 @@ export function commandForKey(
   const key = press.key.length === 1 ? press.key.toLowerCase() : press.key;
   if (mod && key === "z") return press.shiftKey ? "redo" : "undo";
   if (mod && !state.mac && key === "y" && !press.shiftKey) return "redo";
+  if (mod && key === "\\" && !press.shiftKey) return "navigator";
   if (!state.block) return null;
   if (mod && key === "d" && !press.shiftKey) return "duplicate";
   if (!mod && !press.shiftKey && (key === "Delete" || key === "Backspace")) {

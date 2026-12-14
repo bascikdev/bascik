@@ -14,12 +14,14 @@
   </head>
   <body>
     <studio-header />
-    <!-- The canvas, and the inspector beside it. The person's own agent works
+    <!-- The navigator (the site's pages, blocks and files), the canvas,
+         and the inspector beside it. The person's own agent works
          on the same project over MCP, in a window beside this one; what it
          changes reaches the canvas through /api/canvas and the project's own
          live reload. -->
     <main class="studio">
       <h1 class="visually-hidden">Bascik Studio</h1>
+      <studio-navigator />
       <studio-canvas />
       <studio-inspector />
     </main>

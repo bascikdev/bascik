@@ -22,7 +22,12 @@ export const POST = (request: Request): Promise<Response> =>
 
 export const PUT = (request: Request): Promise<Response> =>
   answer(request, (body) =>
-    addFrame(project, String(body.page), integers(body, ["width", "height"])),
+    addFrame(
+      project,
+      String(body.page),
+      integers(body, ["width", "height"]),
+      typeof body.route === "string" ? body.route : undefined,
+    ),
   );
 
 export const DELETE = (request: Request): Promise<Response> =>

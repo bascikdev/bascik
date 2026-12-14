@@ -405,6 +405,11 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
           },
           offset: { type: "integer", description: "Default 0." },
           limit: { type: "integer", description: "Default 100, at most 500." },
+          find: {
+            type: "string",
+            description:
+              "Words to find in a page's plain name, address or file, any case.",
+          },
         },
         [],
       ),
@@ -412,6 +417,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
         json(
           await pageTree(project, {
             folder: input.folder as string | undefined,
+            find: input.find as string | undefined,
             ...numbers(input, ["offset", "limit"]),
           }),
         ),

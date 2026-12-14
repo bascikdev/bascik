@@ -186,7 +186,13 @@ export async function pageRows(project: Project): Promise<{
  */
 export async function pageTree(
   project: Project,
-  options: { folder?: string; offset?: number; limit?: number } = {},
+  options: {
+    folder?: string;
+    offset?: number;
+    limit?: number;
+    /** Words to find: in the plain name, the URL or the file, any case. */
+    find?: string;
+  } = {},
 ): Promise<PageTree> {
   const offset = options.offset ?? 0;
   const limit = options.limit ?? 100;
@@ -203,10 +209,16 @@ export async function pageTree(
     );
   }
   const { rows, built } = await pageRows(project);
-  const kept =
-    folder === undefined || folder === "/"
-      ? rows
-      : rows.filter((row) => row.route.startsWith(folder));
+  const words = (options.find ?? "").trim().toLowerCase();
+  const kept = rows.filter(
+    (row) =>
+      (folder === undefined ||
+        folder === "/" ||
+        row.route.startsWith(folder)) &&
+      (words === "" ||
+        // A folder row is kept only when it is itself found.
+        `${row.name}\n${row.route}\n${row.page}`.toLowerCase().includes(words)),
+  );
   return {
     total: kept.length,
     offset,

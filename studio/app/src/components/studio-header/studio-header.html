@@ -193,7 +193,8 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
     padding-inline: var(--space-2);
     font-variant-numeric: tabular-nums;
   }
-  .panel {
+  .panel,
+  .navigator-toggle {
     flex: none;
     inline-size: var(--control);
     padding: 0;
@@ -500,7 +501,7 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
     }
   }
   /* Collapsed: the brand and the menu button only. */
-  .header[data-collapsed] .bar > :not(.brand, .menu-button) {
+  .header[data-collapsed] .bar > :not(.brand, .menu-button, .navigator-toggle) {
     display: none;
   }
   /* The account menu's copy of the status and the bar's links shows only
@@ -511,6 +512,30 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
 </style>
 <header class="header" id="header" data-testid="studio-header">
   <div class="bar" id="bar">
+    <!-- The navigator's button, at the bar's start (studio-navigator). -->
+    <button
+      class="navigator-toggle"
+      type="button"
+      id="navigator-toggle"
+      aria-label="Pages"
+      aria-expanded="false"
+      title="Show or hide your site's pages, blocks and settings"
+      data-testid="studio-navigator-toggle"
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <rect
+          x="2"
+          y="2.75"
+          width="12"
+          height="10.5"
+          rx="1.5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+        />
+        <path d="M6 3v10" stroke="currentColor" stroke-width="1.5" />
+      </svg>
+    </button>
     <a class="brand" id="brand" data-testid="studio-brand"
       ><img
         class="logo"

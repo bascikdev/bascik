@@ -154,6 +154,12 @@ test("paging and a folder: the tree in parts", async () => {
     "Tag pages",
     "Journal posts",
   ]);
+  expect(
+    (await pageTree(project, { find: "FICTION" })).rows.map((row) => row.page),
+  ).toEqual(["shelves/fiction.html"]);
+  expect(
+    (await pageTree(project, { find: "[slug]" })).rows.map((row) => row.name),
+  ).toEqual(["Journal posts"]);
   await expect(pageTree(project, { folder: "journal" })).rejects.toThrow(
     /starting and ending with \//,
   );
@@ -288,6 +294,19 @@ test("what made a block: each rule, plain and advanced", () => {
       { kind: "build-once", line: 6 },
     ],
   });
+  // In a template, the layout comes first, then what its scripts make.
+  expect(
+    blockOrigin(
+      facts({
+        file: "src/pages/blog/[slug]/index.html",
+        page: "blog/[slug]/index.html",
+        articles: true,
+        source: "<article><script data-bascik-build>x</script></article>",
+      }),
+    ).plain,
+  ).toBe(
+    "Part of the layout every blog post uses. Part of this is filled in when the site builds.",
+  );
   expect(scriptsIn('<script data-bascik-buildish="x">', 1)).toEqual([]);
 });
 

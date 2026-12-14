@@ -60,8 +60,30 @@ export const pageName = (page: string): string => {
   const path = page.replace(/\.html$/, "").replace(/(^|\/)index$/, "");
   if (path === "") return "Home";
   if (path === "404") return "Page not found";
+  if (path === "500") return "Server error";
   return humanize(path);
 };
+
+/**
+ * What a frame shows, by name: its page's, or for a frame of a dynamic
+ * route template (blog/[slug]/index.html) the page it shows, from its
+ * address's last part ("/blog/hello-world/" is "Hello world"). Advanced:
+ * the file, and for a template's frame its address.
+ */
+export const frameName = (frame: {
+  page: string;
+  route?: string;
+}): { plain: string; advanced: string } =>
+  frame.page.includes("[") && frame.route && !frame.route.includes("[")
+    ? {
+        plain: humanize(
+          decodeURIComponent(
+            frame.route.split("/").filter(Boolean).at(-1) ?? frame.route,
+          ),
+        ),
+        advanced: frame.route,
+      }
+    : { plain: pageName(frame.page), advanced: frame.page };
 
 /** A view's width as a device, when it is one of the usual ones. */
 export const deviceName = (width: number): string =>

@@ -15,7 +15,8 @@
  * 1. Its source holds directive scripts: each kind it holds is said, in
  *    Bascik's order (server, stream, build, build-once): "made fresh for
  *    each visitor", "arrives after the page appears", "filled in when the
- *    site builds", "made once and shared wherever it is used".
+ *    site builds", "made once and shared wherever it is used"; in a
+ *    template, after rule 4's first sentence.
  * 2. It is a component's tag: "A reusable block, used on N pages".
  * 3. It is in a component's file: "Part of the <name> block, used on N
  *    pages".
@@ -100,6 +101,14 @@ export interface OriginFacts {
   routes: number | null;
 }
 
+/** A template's first words: the layout its pages use. */
+function layoutLine(facts: OriginFacts): string {
+  if (facts.articles) return "Part of the layout every blog post uses.";
+  return facts.routes === null
+    ? "Part of the layout every page of this kind uses."
+    : `Part of the layout that all ${pages(facts.routes)} of this kind use.`;
+}
+
 /** The rules above, from what is known. Pure. */
 export function blockOrigin(facts: OriginFacts): BlockOrigin {
   const at = `${facts.file}:${facts.line}`;
@@ -110,7 +119,10 @@ export function blockOrigin(facts: OriginFacts): BlockOrigin {
   );
   if (kinds.length > 0) {
     const said = kinds.map((kind) => PLAIN_SCRIPT[kind]);
-    const plain = `Part of this ${said.join("; another part ")}.`;
+    // In a template, the layout every page of it uses is said first.
+    const layout =
+      facts.page && isTemplate(facts.page) ? `${layoutLine(facts)} ` : "";
+    const plain = `${layout}Part of this ${said.join("; another part ")}.`;
     return {
       ...base,
       kind: kinds[0]!,
@@ -150,8 +162,8 @@ export function blockOrigin(facts: OriginFacts): BlockOrigin {
       ...base,
       kind: "template",
       plain: facts.articles
-        ? "Part of the layout every blog post uses. Each post's words come from Articles when the site builds."
-        : `Part of the layout${count ? ` that${count} of this kind use` : " every page of this kind uses"}. Each one is filled in when the site builds.`,
+        ? `${layoutLine(facts)} Each post's words come from Articles when the site builds.`
+        : `${layoutLine(facts)} Each one is filled in when the site builds.`,
       advanced: `Template ${facts.file} (${routeOf(facts.page)}) at line ${facts.line}: a change reaches${count || " every route it makes"}.`,
     };
   }

@@ -58,6 +58,9 @@ const MENU_ITEMS: Record<string, Parity> = {
   "check-widths": { tool: "review_page" },
   "copy-page": { tool: "duplicate_page" },
   articles: { tool: "list_posts" },
+  navigator: { view: VIEW.panel },
+  "all-pages": { tool: "list_pages" },
+  "close-others": { tool: "remove_frame" },
 };
 
 export const PARITY: Record<string, Parity> = {
@@ -152,6 +155,23 @@ export const PARITY: Record<string, Parity> = {
   "studio-articles-close": { view: VIEW.panel },
   "studio-articles-back": { view: VIEW.panel },
   "studio-articles-edit": { tool: "write_post", container: true },
+  // The navigator: the site's pages (list_pages, list_routes, open_page),
+  // its blocks (list_components) and its files (list_files, read_file).
+  "studio-navigator-toggle": { view: VIEW.panel },
+  "studio-navigator-close": { view: VIEW.panel },
+  "studio-navigator-tabs": { view: VIEW.panel, container: true },
+  "studio-navigator-find": { tool: "list_pages" },
+  "studio-navigator-tree": { tool: "open_page", container: true },
+  "studio-navigator-more": { tool: "list_pages" },
+  "studio-navigator-all": { tool: "list_pages" },
+  "studio-navigator-blocks": { tool: "list_components", container: true },
+  "studio-navigator-files": { tool: "read_file", container: true },
+  "studio-all-pages-body": { tool: "open_page", container: true },
+  "studio-all-pages-close": { view: VIEW.panel },
+  "studio-all-pages-back": { tool: "list_pages" },
+  "studio-all-pages-next": { tool: "list_pages" },
+  // What made the selected block (explain_block), and its file.
+  "studio-inspector-origin-open": { tool: "explain_block" },
   // How to connect the agent.
   "studio-connect": { view: VIEW.help, container: true },
 };
