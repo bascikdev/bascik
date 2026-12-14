@@ -35,8 +35,135 @@ describe("readTheme", () => {
       home: "",
       links: [],
       mode: "advanced",
+      account: null,
+      assistant: null,
     });
   });
+
+  const examples = [
+    "Add a section with three reasons to visit",
+    "Make the buttons rounder everywhere",
+    "Check every page at phone width",
+    "Write a short About page",
+  ];
+
+  it("reads the host's account menu: its icon's name, its links and its last item", () => {
+    const theme = readTheme(
+      folder({
+        ...good,
+        "theme.json": JSON.stringify({
+          name: "Acme Studio",
+          account: {
+            label: " Account ",
+            links: [{ label: "Account", href: "https://acme.example/account" }],
+            last: { label: "Sign out", href: "/signout" },
+          },
+        }),
+      }),
+    );
+    expect(brandOf(theme).account).toEqual({
+      label: "Account",
+      links: [{ label: "Account", href: "https://acme.example/account" }],
+      last: { label: "Sign out", href: "/signout" },
+    });
+  });
+
+  it.each([
+    [{}, /account.*label/],
+    [{ label: "A".repeat(25) }, /account.*label/],
+    [{ label: "Account", links: "x" }, /account\.links/],
+    [
+      {
+        label: "Account",
+        links: [{ label: "x", href: "javascript:alert(1)" }],
+      },
+      /account\.links/,
+    ],
+    [
+      { label: "Account", last: { label: "", href: "/signout" } },
+      /account\.last/,
+    ],
+  ])("refuses an account menu that breaks a rule: %j", (account, reason) => {
+    expect(() =>
+      readTheme(
+        folder({
+          ...good,
+          "theme.json": JSON.stringify({ name: "A", account }),
+        }),
+      ),
+    ).toThrow(reason);
+  });
+
+  it("reads how the host connects the person's AI assistant", () => {
+    const theme = readTheme(
+      folder({
+        ...good,
+        "theme.json": JSON.stringify({
+          name: "Acme Studio",
+          assistant: {
+            title: "Your AI assistant",
+            status: "https://app.acme.example/connect/status",
+            connect: "https://app.acme.example/connect",
+            examples: examples.map((example) => ` ${example} `),
+          },
+        }),
+      }),
+    );
+    expect(brandOf(theme).assistant).toEqual({
+      title: "Your AI assistant",
+      status: "https://app.acme.example/connect/status",
+      connect: "https://app.acme.example/connect",
+      examples,
+    });
+  });
+
+  it.each([
+    [{ status: "/s", connect: "/c", examples }, /title/],
+    [
+      { title: "AI", status: "javascript:x", connect: "/c", examples },
+      /status/,
+    ],
+    [{ title: "AI", status: "/s", connect: "//evil", examples }, /connect/],
+    [
+      {
+        title: "AI",
+        status: "/s",
+        connect: "/c",
+        examples: examples.slice(0, 3),
+      },
+      /4 to 6/,
+    ],
+    [
+      {
+        title: "AI",
+        status: "/s",
+        connect: "/c",
+        examples: [...examples, "a", "b", "c"],
+      },
+      /4 to 6/,
+    ],
+    [
+      {
+        title: "AI",
+        status: "/s",
+        connect: "/c",
+        examples: [...examples.slice(0, 3), "x".repeat(121)],
+      },
+      /4 to 6/,
+    ],
+  ])(
+    "refuses an assistant section that breaks a rule: %j",
+    (assistant, reason) => {
+      expect(() =>
+        readTheme(
+          folder({
+            ...good,
+            "theme.json": JSON.stringify({ name: "A", assistant }),
+          }),
+        ),
+      ).toThrow(reason);
+    },
+  );
 
   it("starts in the words the theme names, and refuses any other", () => {
     const simple = readTheme(

@@ -15,6 +15,19 @@
  *   is kept in their browser. A folder without them, or with a
  *   name that breaks the rule, stops the studio at start with the reason,
  *   never a half-themed studio.
+ * - `account` (optional) puts the host's account menu in the header: one
+ *   person icon button named `label` (1 to 24 characters), opening a menu
+ *   of the host's `links` (at most MAX_LINKS, each a link as above), the
+ *   Simple/Advanced switch as one row, and `last` (a link, such as sign
+ *   out) at the end. With it, the switch is not in the bar.
+ * - `assistant` (optional) is how the host connects the person's own AI
+ *   assistant, in place of the studio's own instructions: a `title` (1 to
+ *   40 characters), `status` (an address on the host that answers JSON
+ *   `{ "connected": [{ "name": "…", "since": "…" }] }` for the signed-in
+ *   person; the studio reads it with the person's cookies), `connect` (the
+ *   host's page that connects or manages one) and `examples` (4 to 6
+ *   requests to try, each 1 to MAX_EXAMPLE characters). The header shows
+ *   the same state as a small status link.
  * - Every file in the folder is served at `/api/theme/<path>`, so the
  *   stylesheet's `url("fonts/x.woff2")` works; only the types in TYPES,
  *   only inside the folder (its real path, so a link cannot lead out), and
@@ -35,6 +48,23 @@ export interface Theme {
   home: string;
   links: Link[];
   mode: Mode;
+  account: Account | null;
+  assistant: Assistant | null;
+}
+
+/** The host's account menu (theme.json `account`). */
+export interface Account {
+  label: string;
+  links: Link[];
+  last: Link | null;
+}
+
+/** How the host connects the person's AI assistant (theme.json `assistant`). */
+export interface Assistant {
+  title: string;
+  status: string;
+  connect: string;
+  examples: string[];
 }
 
 export type Mode = "simple" | "advanced";
@@ -45,6 +75,8 @@ export interface Link {
 }
 
 export const MAX_LINKS = 6;
+/** The longest request to try, so each reads on one or two lines. */
+export const MAX_EXAMPLE = 120;
 
 /** A path on this host ("/account") or an http(s) address; nothing else. */
 export const isHref = (value: unknown): value is string =>
@@ -60,6 +92,8 @@ export interface Brand {
   home: string;
   links: Link[];
   mode: Mode;
+  account: Account | null;
+  assistant: Assistant | null;
 }
 
 export const DEFAULT_BRAND: Brand = {
@@ -69,6 +103,8 @@ export const DEFAULT_BRAND: Brand = {
   home: "",
   links: [],
   mode: "advanced",
+  account: null,
+  assistant: null,
 };
 
 export const TYPES: Record<string, string> = {
@@ -85,6 +121,93 @@ export const MAX_BYTES = 2 * 1024 * 1024;
 const fail = (folder: string, why: string): never => {
   throw new Error(`The theme in ${folder} cannot be used: ${why}`);
 };
+
+const LINK_RULE =
+  '{ "label": 1 to 24 characters, "href": a path from "/" or an http(s) address }';
+
+/** A link, trimmed, or null when it breaks LINK_RULE. */
+function linkOf(value: unknown): Link | null {
+  const { label, href } = (value ?? {}) as Record<string, unknown>;
+  if (
+    typeof label !== "string" ||
+    label.trim() === "" ||
+    label.length > 24 ||
+    !isHref(href)
+  ) {
+    return null;
+  }
+  return { label: label.trim(), href };
+}
+
+const isText = (value: unknown, most: number): value is string =>
+  typeof value === "string" && value.trim() !== "" && value.length <= most;
+
+function accountOf(folder: string, value: unknown): Account | null {
+  if (value === undefined) return null;
+  const { label, links = [], last } = (value ?? {}) as Record<string, unknown>;
+  if (!isText(label, 24)) {
+    fail(
+      folder,
+      'theme.json\'s "account" needs a "label" of 1 to 24 characters.',
+    );
+  }
+  if (!Array.isArray(links) || links.length > MAX_LINKS) {
+    fail(
+      folder,
+      `theme.json's "account.links" is a list of at most ${MAX_LINKS}.`,
+    );
+  }
+  const checked = (links as unknown[]).map(linkOf);
+  if (checked.includes(null)) {
+    fail(folder, `each of theme.json's "account.links" is ${LINK_RULE}.`);
+  }
+  const end = last === undefined ? null : linkOf(last);
+  if (last !== undefined && end === null) {
+    fail(folder, `theme.json's "account.last" is ${LINK_RULE}.`);
+  }
+  return {
+    label: (label as string).trim(),
+    links: checked as Link[],
+    last: end,
+  };
+}
+
+function assistantOf(folder: string, value: unknown): Assistant | null {
+  if (value === undefined) return null;
+  const { title, status, connect, examples } = (value ?? {}) as Record<
+    string,
+    unknown
+  >;
+  if (!isText(title, 40)) {
+    fail(
+      folder,
+      'theme.json\'s "assistant" needs a "title" of 1 to 40 characters.',
+    );
+  }
+  if (!isHref(status) || !isHref(connect)) {
+    fail(
+      folder,
+      'theme.json\'s "assistant.status" and "assistant.connect" are each a path from "/" or an http(s) address.',
+    );
+  }
+  if (
+    !Array.isArray(examples) ||
+    examples.length < 4 ||
+    examples.length > 6 ||
+    !examples.every((example) => isText(example, MAX_EXAMPLE))
+  ) {
+    fail(
+      folder,
+      `theme.json's "assistant.examples" is a list of 4 to 6 requests, each 1 to ${MAX_EXAMPLE} characters.`,
+    );
+  }
+  return {
+    title: (title as string).trim(),
+    status: status as string,
+    connect: connect as string,
+    examples: (examples as string[]).map((example) => example.trim()),
+  };
+}
 
 /** Read and check a theme folder. Throws with the reason when it breaks a rule. */
 export function readTheme(folder: string): Theme {
@@ -107,6 +230,8 @@ export function readTheme(folder: string): Theme {
     home = "",
     links = [],
     mode = "advanced",
+    account,
+    assistant,
   } = (info ?? {}) as Record<string, unknown>;
   if (mode !== "simple" && mode !== "advanced") {
     fail(folder, 'theme.json\'s "mode" is "simple" or "advanced".');
@@ -126,19 +251,9 @@ export function readTheme(folder: string): Theme {
   if (!Array.isArray(links) || links.length > MAX_LINKS) {
     fail(folder, `theme.json's "links" is a list of at most ${MAX_LINKS}.`);
   }
-  for (const link of links as unknown[]) {
-    const { label: words, href } = (link ?? {}) as Record<string, unknown>;
-    if (
-      typeof words !== "string" ||
-      words.trim() === "" ||
-      words.length > 24 ||
-      !isHref(href)
-    ) {
-      fail(
-        folder,
-        'each of theme.json\'s "links" is { "label": 1 to 24 characters, "href": a path from "/" or an http(s) address }.',
-      );
-    }
+  const checked = (links as unknown[]).map(linkOf);
+  if (checked.includes(null)) {
+    fail(folder, `each of theme.json's "links" is ${LINK_RULE}.`);
   }
   return {
     folder: real,
@@ -147,10 +262,9 @@ export function readTheme(folder: string): Theme {
     hasLogo: existsSync(join(real, "logo.svg")),
     home: home as string,
     mode: mode as Mode,
-    links: (links as Link[]).map(({ label: words, href }) => ({
-      label: words.trim(),
-      href,
-    })),
+    links: checked as Link[],
+    account: accountOf(folder, account),
+    assistant: assistantOf(folder, assistant),
   };
 }
 
@@ -165,6 +279,8 @@ export const brandOf = (theme: Theme | null): Brand =>
         home: theme.home,
         links: theme.links,
         mode: theme.mode,
+        account: theme.account,
+        assistant: theme.assistant,
       };
 
 /**

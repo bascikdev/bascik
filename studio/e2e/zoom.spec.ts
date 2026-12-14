@@ -62,6 +62,12 @@ test("a frame whose page never gets ready is loaded again 5 times, then left wit
   // Each load of a frame's page asks for its studio script once; it never
   // arrives, so neither frame (index.html, about.html) ever says ready.
   let loads = 0;
+  // The frames' own live reload is cut off: a connecting page reloads when a
+  // static file changed after the page began loading, which it measures with
+  // performance.now(). That restarts at 0 in every new page in a browser, but
+  // the fake clock below keeps it running across loads, so once an earlier
+  // test has changed a stylesheet each new load would reload at once.
+  await page.route("**/bascik-live-reload*", (route) => route.abort());
   await page.route("**/in-frame.js*", (route) => {
     loads += 1;
     return route.abort();

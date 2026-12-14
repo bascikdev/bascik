@@ -421,6 +421,7 @@ test("examples that are not a bundle the studio reads are refused whole, with wh
       );
       expect(failure).toMatch(message);
       expect(failure).toContain("Nothing was written.");
+      expect(failure).not.toContain("..");
     }
   }
   expect(await listFiles(project)).toEqual([]);

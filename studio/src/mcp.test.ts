@@ -173,11 +173,12 @@ test("initialize carries the studio's working rules for every connected agent", 
     "var(--name)",
     "screenshots",
     "design guidance or design skills",
-    "npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y",
     "header, footer and head components",
   ]) {
     expect(instructions).toContain(rule);
   }
+  // No command to install another repository's skills reaches an agent.
+  expect(instructions).not.toContain("skills add");
 });
 
 test("a server without instructions sends none", async () => {

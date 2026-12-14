@@ -236,6 +236,43 @@ test("the commit saves the color in the component's CSS, never a style attribute
   await expect(page.getByTestId("studio-inspector-note")).toHaveText("");
 });
 
+test("a frame that loads again while a color is picked shows it again; once saved, it draws from the file", async ({
+  page,
+}) => {
+  // A reload from an earlier save can land after the next drag began (CI
+  // saw it on a slow runner): the frame comes back from the file.
+  await palette(page).getByText("Grace Lin").dblclick();
+  const swatch = page.getByTestId("studio-inspector-color-pick");
+  await expect(swatch).toHaveValue("#6b6862");
+  await drag(swatch, "#ff0000");
+  const author = card(page, "index.html", "Ada Okafor").locator("p");
+  await expect(author).toHaveCSS("color", RED);
+  // The frame loads again, as a late reload would.
+  await author
+    .evaluate(() => {
+      (window as { before?: boolean }).before = true;
+      location.reload();
+    })
+    .catch(() => {});
+  await expect
+    .poll(() =>
+      author
+        .evaluate(() => (window as { before?: boolean }).before ?? false)
+        .catch(() => true),
+    )
+    .toBe(false);
+  await expect(author).toHaveCSS("color", RED);
+  expect(read(CARD)).toBe(CARD_HTML);
+  // Saved: the frames draw it from the file, and no element keeps a style.
+  await commit(swatch);
+  await expect
+    .poll(() => read(CARD))
+    .toBe(CARD_HTML.replace("color: #6b6862;", "color: #ff0000;"));
+  await expect(author).not.toHaveAttribute("style", /.*/, { timeout: 15_000 });
+  await expect(author).toHaveCSS("color", RED);
+  expect(styleAttributes()).toEqual([]);
+});
+
 test("a variant's color is previewed only on the elements that pick the variant", async ({
   page,
 }) => {
