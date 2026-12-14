@@ -1079,17 +1079,38 @@ describe("watchFiles – ignored predicates", () => {
 // add before ready (initialScanDone = false)
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Records a watcher handler. A second listener for the same event (watchFiles
+ * also listens for each watcher's `ready`, to know its first scan is done)
+ * runs after the first, as chokidar would run both.
+ */
+const capture = (
+  handlers: Record<string, (...args: any[]) => any>,
+  event: string,
+  handler: (...args: any[]) => any,
+): void => {
+  const earlier = handlers[event];
+  handlers[event] = earlier
+    ? async (...args: any[]) => {
+        await earlier(...args);
+        return handler(...args);
+      }
+    : handler;
+};
+
 describe("watchFiles – add before ready (initialScanDone = false)", () => {
   it("does NOT call pageProcessing when initialScanDone is false", async () => {
     const captured: Record<string, (...args: any[]) => any> = {};
     const deferredWatcher = {
       on: vi.fn(function (this: any, event: string, handler: any) {
-        captured[event] = handler;
+        capture(captured, event, handler);
         return this;
       }),
     };
+    // Its first scan is done as soon as `ready` is listened for.
     const simpleWatcher = {
-      on: vi.fn(function (this: any) {
+      on: vi.fn(function (this: any, event: string, handler: any) {
+        if (event === "ready") void handler();
         return this;
       }),
     };
@@ -1118,7 +1139,7 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
     const captured: Record<string, (...args: any[]) => any> = {};
     const pagesWatcher = {
       on: vi.fn(function (this: any, event: string, handler: any) {
-        captured[event] = handler;
+        capture(captured, event, handler);
         return this;
       }),
     };
@@ -1126,17 +1147,29 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
     const assetWatcher = {
       on: vi.fn(function (this: any, event: string, handler: any) {
         assetCaptured[event] = handler;
+        if (event === "ready") void handler();
         return this;
       }),
     };
+    const componentCaptured: Record<string, (...args: any[]) => any> = {};
+    const componentWatcher = {
+      on: vi.fn(function (this: any, event: string, handler: any) {
+        componentCaptured[event] = handler;
+        if (event === "ready") void handler();
+        return this;
+      }),
+    };
+    // Its first scan is done as soon as `ready` is listened for.
     const simpleWatcher = {
-      on: vi.fn(function (this: any) {
+      on: vi.fn(function (this: any, event: string, handler: any) {
+        if (event === "ready") void handler();
         return this;
       }),
     };
     mockWatch
       .mockImplementationOnce(() => assetWatcher)
       .mockImplementationOnce(() => pagesWatcher)
+      .mockImplementationOnce(() => componentWatcher)
       .mockImplementation(() => simpleWatcher);
     const bootCompileRunning = Promise.withResolvers<void>();
     const releaseBootCompile = Promise.withResolvers<void>();
@@ -1148,7 +1181,13 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
     await new Promise((r) => setTimeout(r, 0));
     await captured["ready"]?.();
     await bootCompileRunning.promise;
-    return { captured, assetCaptured, releaseBootCompile, watchPromise };
+    return {
+      captured,
+      assetCaptured,
+      componentCaptured,
+      releaseBootCompile,
+      watchPromise,
+    };
   };
 
   it("compiles a page added after ready but during the boot compile, once boot ends", async () => {
@@ -1210,6 +1249,47 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
     }
   });
 
+  // A component written while the boot compile runs may have been read
+  // before the write; the dependency graph does not know its pages yet, so
+  // the edit is recorded and covered by one full rebuild after boot.
+  it("arms the components watcher before the boot compile, and folds a component edit, add or delete during it into one rebuild after it", async () => {
+    const { componentCaptured, releaseBootCompile, watchPromise } =
+      await bootWithPausedCompile();
+    expect(componentCaptured["change"]).toBeDefined();
+    await componentCaptured["change"]?.("/project/src/components/nav.html");
+    await componentCaptured["add"]?.("/project/src/components/footer.html");
+    await componentCaptured["unlink"]?.("/project/src/components/old.html");
+    expect(selectivelyProcessPages).not.toHaveBeenCalled();
+    expect(processAllPages).toHaveBeenCalledTimes(1);
+    releaseBootCompile.resolve();
+    await watchPromise;
+    expect(processAllPages).toHaveBeenCalledTimes(2);
+    expect(clearBuildScriptCaches).toHaveBeenCalledWith(
+      "/project/src/components/nav.html",
+    );
+  });
+
+  it("recovers from a boot compile that failed on a component when the component was saved while it ran", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { componentCaptured, releaseBootCompile, watchPromise } =
+        await bootWithPausedCompile();
+      const failure = new Error("[bascik] nav.html is broken");
+      reportComponentLoadFailure(failure);
+      await componentCaptured["change"]?.("/project/src/components/nav.html");
+      releaseBootCompile.reject(failure);
+      await watchPromise;
+      // The failed boot compile, then the recovery rebuild for the edit,
+      // which succeeds and clears the failure.
+      expect(processAllPages).toHaveBeenCalledTimes(2);
+      expect(errorSpy).toHaveBeenCalledWith(failure.message);
+      expect(getBootFailure()).toBeUndefined();
+    } finally {
+      errorSpy.mockRestore();
+      clearBootFailure();
+    }
+  });
+
   it("rebuilds nothing extra when no page was added or removed during boot", async () => {
     const { releaseBootCompile, watchPromise } = await bootWithPausedCompile();
     releaseBootCompile.resolve();
@@ -1221,12 +1301,14 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
     const captured: Record<string, (...args: any[]) => any> = {};
     const deferredWatcher = {
       on: vi.fn(function (this: any, event: string, handler: any) {
-        captured[event] = handler;
+        capture(captured, event, handler);
         return this;
       }),
     };
+    // Its first scan is done as soon as `ready` is listened for.
     const simpleWatcher = {
-      on: vi.fn(function (this: any) {
+      on: vi.fn(function (this: any, event: string, handler: any) {
+        if (event === "ready") void handler();
         return this;
       }),
     };
@@ -1255,7 +1337,40 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
     expect(processAllPages).toHaveBeenCalledTimes(1);
   });
 
-  it("installs component and watchPaths watchers only after bootCompile returns, outside the publisher scope", async () => {
+  it("leaves an edit to a watched path during the boot compile to the one rebuild after it", async () => {
+    (BascikConfig as any).pipeline = { watchPaths: ["/extra/watch/path"] };
+    let watchPathChangeHandler: ((path: string) => Promise<void>) | undefined;
+    mockWatch.mockImplementation((path: string | string[]) => {
+      const watched = Array.isArray(path) ? path : [path];
+      return {
+        on: vi.fn(function (this: any, event: string, handler: any) {
+          if (watched.includes("/extra/watch/path") && event === "change")
+            watchPathChangeHandler = handler;
+          if (event === "ready") void handler();
+          return this;
+        }),
+      };
+    });
+    const bootCompileRunning = Promise.withResolvers<void>();
+    const releaseBootCompile = Promise.withResolvers<void>();
+    mockProcessAllPages.mockImplementationOnce(async () => {
+      bootCompileRunning.resolve();
+      await releaseBootCompile.promise;
+    });
+    const watchPromise = watchFiles();
+    await bootCompileRunning.promise;
+    // No page is known to read the file yet.
+    await watchPathChangeHandler?.("/extra/watch/path/early.md");
+    expect(selectivelyProcessPagesForWatchPath).not.toHaveBeenCalled();
+    releaseBootCompile.resolve();
+    await watchPromise;
+    expect(processAllPages).toHaveBeenCalledTimes(2);
+  });
+
+  // On macOS every added folder watch restarts the process's one FSEvents
+  // stream, and a change made during the restart is lost: every watcher is
+  // added before the boot compile, none while it runs or after it.
+  it("installs every watcher before bootCompile, outside the publisher scope", async () => {
     (BascikConfig as any).pipeline = { watchPaths: ["/extra/watch/path"] };
     const bootCompilePaused = Promise.withResolvers<void>();
     const releaseBootCompile = Promise.withResolvers<void>();
@@ -1317,17 +1432,17 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
 
     await bootCompilePaused.promise;
     const watchedBeforeBootReturns = mockWatch.mock.calls.map(([path]) => path);
-    expect(watchedBeforeBootReturns).not.toContainEqual([
+    expect(watchedBeforeBootReturns).toContainEqual([
       "/project/src/components",
     ]);
-    expect(watchedBeforeBootReturns).not.toContainEqual(["/extra/watch/path"]);
+    expect(watchedBeforeBootReturns).toContainEqual(["/extra/watch/path"]);
+    expect(watchedBeforeBootReturns).toContainEqual(["/project/src"]);
 
     releaseBootCompile.resolve();
     await watchPromise;
 
     const watchedAfterBootReturns = mockWatch.mock.calls.map(([path]) => path);
-    expect(watchedAfterBootReturns).toContainEqual(["/project/src/components"]);
-    expect(watchedAfterBootReturns).toContainEqual(["/extra/watch/path"]);
+    expect(watchedAfterBootReturns).toEqual(watchedBeforeBootReturns);
     expect(registrationPublisherStates).toEqual([false, false]);
 
     mockSelectivelyProcessPages.mockImplementation(async () => {
@@ -1995,6 +2110,36 @@ describe("watchFiles – chokidar 6 contract", () => {
       return watcher;
     });
     await expect(watchFiles()).rejects.toBe(failure);
+  });
+
+  it("logs an error from another watcher before its first scan ends, and still boots once that scan ends", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failure = new Error("EMFILE: too many open files, watch");
+    let created = 0;
+    mockWatch.mockImplementation(() => {
+      // The third watcher is the components watcher. Chokidar 6 still emits
+      // `ready` after an error during the first scan.
+      const fails = ++created === 3;
+      const handlers = new Map<string, (...args: any[]) => any>();
+      const watcher = {
+        on: vi.fn((event: string, handler: (...args: any[]) => any) => {
+          handlers.set(event, handler);
+          if (event === "ready")
+            queueMicrotask(() => {
+              if (fails) handlers.get("error")?.(failure);
+              handler();
+            });
+          return watcher;
+        }),
+      };
+      return watcher;
+    });
+    try {
+      await expect(watchFiles()).resolves.toBeUndefined();
+      expect(errorSpy).toHaveBeenCalledWith("[bascik] watch error:", failure);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it("passes chokidar 6 option validation and uses no deprecated alias", async () => {
