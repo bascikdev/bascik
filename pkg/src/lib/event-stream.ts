@@ -36,7 +36,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import {
   BuildScriptError,
@@ -341,6 +341,12 @@ export const openEventSink = (
     // A missing folder is created, as `--log` creates its own.
     mkdirSync(dirname(path), { recursive: true });
     fd = openSync(path, "a");
+    // Windows opens a folder for appending without an error, where POSIX
+    // refuses it with EISDIR: check, so a folder fails the same everywhere.
+    if (fstatSync(fd).isDirectory()) {
+      closeSync(fd);
+      throw Object.assign(new Error(`EISDIR: ${path}`), { code: "EISDIR" });
+    }
   } catch (error) {
     throw new Error(
       openFailureMessage(source, target, path, error as NodeJS.ErrnoException),
