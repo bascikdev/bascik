@@ -17,11 +17,13 @@ When started, Bascik:
 
 1. Loads your project configuration from `bascik.config.ts`.
 2. Cleans the output directory (`dist/`) to remove stale artifacts.
-3. Transpiles all pages and components into memory and disk. Pages open in your browser compile first, then the home page, then the rest (see [Compile Order](#compile-order)).
-4. Initializes high-speed filesystem watchers across pages, components, the import root, and custom `pipeline.watchPaths`.
+3. Starts filesystem watchers across pages, components, the import root, API routes, and custom `pipeline.watchPaths`. Every watcher finishes its first scan before the next step, so an edit made while the site compiles is not lost: it is applied by one more rebuild when the first compile ends.
+4. Transpiles all pages and components into memory and disk. Pages open in your browser compile first, then the home page, then the rest (see [Compile Order](#compile-order)).
 5. Starts an HTTP development server with live reload on port 8080.
 
 With the default `http.hostname: "localhost"`, Bascik listens on both loopback addresses, `127.0.0.1` and `[::1]`, so either URL works, and a port already taken on either one counts as in use.
+
+`Server running at` (or `All tasks completed`, when the URL is pinned to the top of the terminal) is printed only once every watcher has finished its first scan, so a file written at that moment, by you or by a tool, is always picked up.
 
 This is the real output of a new project, recorded from the starter site on one machine. Startup takes a fraction of a second, and saving a page afterward rebuilds only that page:
 
