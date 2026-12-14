@@ -30,6 +30,7 @@ import { getImportRoot } from "./import-root.ts";
 import { sourceWatchRoot } from "./watch-root.ts";
 import { resolve } from "node:path";
 import { exitAfterStopping } from "./exit-stoppers.ts";
+import { recordStaticAssetChange } from "./sse.ts";
 
 export interface DevServerOptions {
   exitOnError?: boolean;
@@ -84,6 +85,13 @@ export const startDevServer = (
     ],
     isDev: !BascikConfig.isBuild && !BascikConfig.isProdServer,
   });
+  // Installed before the watcher starts and before any live-reload
+  // connection, and prepended, so the change is recorded before any tab is
+  // told to reload: a tab that reloads on that message then began loading
+  // after the recorded change and is not reloaded again when it reconnects.
+  eventEmitter.prependListener("asset-changed", () =>
+    recordStaticAssetChange(),
+  );
   const url = startServer().catch((err) => {
     // A located error (a port that needs privileges, a host that is not
     // this computer's) is its message; anything else keeps its stack.

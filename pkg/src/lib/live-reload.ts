@@ -260,6 +260,15 @@ export const getLiveReloadScript = (
             window.location.reload();
           }
           wasConnected = true;
+        } else if (msg.indexOf('assets ') === 0) {
+          // The static assets last changed this many milliseconds ago. A page that has been loading for longer
+          // may hold a stylesheet or script from before that change, and the reload sent at the change went
+          // out before this connection opened: reload. performance.now() counts from this page's own start.
+          var assetsAge = parseInt(msg.slice(7), 10);
+          if (assetsAge >= 0 && assetsAge < performance.now()) {
+            closeErrorOverlay();
+            window.location.reload();
+          }
         }
       };
       source.addEventListener('build-error', function(e) {

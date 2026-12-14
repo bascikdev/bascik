@@ -94,6 +94,8 @@ yarn pkg:integration:watch
 yarn pkg:test:all
 ```
 
+Some `pkg` integration tests run `bascik --check` and expect its per-file checks, which come from `@bascik/language-server`, and the workspace resolves it from `lsp/dist`. `yarn pkg:integration` and `yarn pkg:integration:watch` build the language server first, as `docs` and `skills-tests` do. A direct `vitest` run on one of those files needs `yarn lsp:build` first, and the tests say so when it is missing.
+
 ## Running Linear-Time Checks
 
 The checks that guard against super-linear work (see [Time-Boundary Testing Model](#time-boundary-testing-model)) live in `*.linear-time.test.ts` files next to the module's other tests, and run in their own Vitest project. Each check times several samples in CPU time, which Windows counts in ticks of about 15.6 ms, so a check takes seconds there and milliseconds on Linux and macOS. Keeping them out of the `unit` project keeps the unit suite fast on every operating system, and keeps them out of coverage runs, whose instrumentation skews a growth ratio. `pkg`, `lsp`, and `skills-tests` each have a `linear-time` project. CI runs them once, on Linux, in the integration stage.
