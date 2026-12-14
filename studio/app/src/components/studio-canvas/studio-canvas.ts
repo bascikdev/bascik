@@ -1396,7 +1396,7 @@ document.addEventListener("studio:open-file", (event) => {
   const { file, line } = (event as CustomEvent<{ file: string; line?: number }>)
     .detail;
   document.dispatchEvent(
-    new CustomEvent("studio:source", { detail: { file, line: line ?? 1 } }),
+    new CustomEvent("studio:source", { detail: { file, line: line ?? 0 } }),
   );
 });
 

@@ -630,7 +630,7 @@ test("the navigator's tools: list_pages, list_routes, open_page, with their guar
     "Home",
     "About",
     "Journal",
-    "Slug pages",
+    "Pages in Journal",
     "Page not found",
   ]);
   expect(
@@ -701,7 +701,7 @@ test("explain_block says what made the selected block", async () => {
   await saveSelection(project, { frame: "f1", at, version });
   expect(JSON.parse(await run("explain_block"))).toMatchObject({
     kind: "stream",
-    plain: "Part of this arrives after the page appears.",
+    plain: "Some of it arrives after the page appears.",
     file: "src/pages/about.html",
     scripts: [{ kind: "stream", line: 3 }],
   });
@@ -730,6 +730,8 @@ test("every new tool's description says what to tell the person after", () => {
     "write_file",
     "edit_file",
     "list_pages",
+    "list_routes",
+    "read_file",
   ]) {
     expect(tools.find((tool) => tool.name === name)!.description, name).toMatch(
       /[Tt]ell the person/,

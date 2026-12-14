@@ -1150,6 +1150,15 @@ async function openEditor(where: {
   drawEditable();
   showEditor();
   drawLines();
+  // A whole file (line 0, from the navigator) opens at its start with
+  // nothing selected and the keyboard left where it was, so no key typed
+  // next replaces a line.
+  if (where.line <= 0) {
+    editorText.setSelectionRange(0, 0);
+    editorText.scrollTop = 0;
+    editorLines.scrollTop = 0;
+    return;
+  }
   // The element's line selected, so it is found at a glance, and scrolled
   // into view.
   const lines = editorText.value.split("\n");

@@ -66,6 +66,8 @@ const find = byId<HTMLInputElement>(document.getElementById("find"));
 const pagesNote = byId<HTMLElement>(document.getElementById("pages-note"));
 const tree = byId<HTMLUListElement>(document.getElementById("tree"));
 const more = byId<HTMLButtonElement>(document.getElementById("more"));
+const keyCanvas = byId<HTMLElement>(document.getElementById("key-canvas"));
+const keyChanged = byId<HTMLElement>(document.getElementById("key-changed"));
 const allOpen = byId<HTMLButtonElement>(document.getElementById("all-open"));
 const blocksNote = byId<HTMLElement>(document.getElementById("blocks-note"));
 const blocksList = byId<HTMLElement>(document.getElementById("blocks-list"));
@@ -95,6 +97,9 @@ const allBody = byId<HTMLElement>(document.getElementById("all-body"));
 const allNote = byId<HTMLElement>(document.getElementById("all-note"));
 const allBack = byId<HTMLButtonElement>(document.getElementById("all-back"));
 const allNext = byId<HTMLButtonElement>(document.getElementById("all-next"));
+const thumbTemplate = byId<HTMLTemplateElement>(
+  document.getElementById("thumb-template"),
+);
 const cardTemplate = byId<HTMLTemplateElement>(
   document.getElementById("card-template"),
 );
@@ -360,6 +365,15 @@ function drawPages(data: Tree, lists: Map<string, Routes>): void {
     }
   }
   tree.replaceChildren(...items);
+  // The key says what each mark shown means.
+  const marks = new Set(
+    items.map(
+      (item) =>
+        (part<HTMLElement>(item, "mark") as HTMLElement | null)?.dataset.on,
+    ),
+  );
+  keyCanvas.hidden = !marks.has("canvas");
+  keyChanged.hidden = !marks.has("changed");
   if (data.rows.length === 0) {
     pagesNote.hidden = false;
     pagesNote.textContent = find.value.trim()
@@ -605,7 +619,8 @@ async function openPage(
 /** A file in the side panel's code editor (read only in Simple words). */
 function openFile(file: string): void {
   document.dispatchEvent(
-    new CustomEvent("studio:open-file", { detail: { file, line: 1 } }),
+    // No line: a whole file, opened at its start with nothing selected.
+    new CustomEvent("studio:open-file", { detail: { file, line: 0 } }),
   );
   if (drawer()) setOpen(false, false);
 }
@@ -948,12 +963,7 @@ function card(row: Row): HTMLElement {
 }
 /** A page's picture (src/thumbs.ts), or words in its place when it fails. */
 function thumb(route: string, picture: HTMLElement): HTMLImageElement {
-  const image = document.createElement("img");
-  image.alt = "";
-  image.width = 320;
-  image.height = 200;
-  image.loading = "lazy";
-  image.decoding = "async";
+  const image = clone(thumbTemplate) as HTMLImageElement;
   image.src = `/api/thumb?${new URLSearchParams({ route, v: stamp })}`;
   image.addEventListener("error", () => {
     image.remove();

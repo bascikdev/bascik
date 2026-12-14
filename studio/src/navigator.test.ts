@@ -120,8 +120,8 @@ test("the tree: Home first, a folder row where a folder has no page, plain names
     ["Events", "page", 0, "/events"],
     ["Journal", "page", 0, "/journal/"],
     ["Tags", "folder", 1, "/journal/tags/"],
-    ["Tag pages", "template", 2, "/journal/tags/[tag]/"],
-    ["Journal posts", "template", 1, "/journal/[slug]/"],
+    ["Pages in Tags", "template", 2, "/journal/tags/[tag]/"],
+    ["Blog posts", "template", 1, "/journal/[slug]/"],
     ["Shelves", "folder", 0, "/shelves/"],
     ["Fiction", "page", 1, "/shelves/fiction"],
     ["Page not found", "error", 0, "/404"],
@@ -224,15 +224,15 @@ test("paging and a folder: the tree in parts", async () => {
   expect(journal.rows.map((row) => row.name)).toEqual([
     "Journal",
     "Tags",
-    "Tag pages",
-    "Journal posts",
+    "Pages in Tags",
+    "Blog posts",
   ]);
   expect(
     (await pageTree(project, { find: "FICTION" })).rows.map((row) => row.page),
   ).toEqual(["shelves/fiction.html"]);
   expect(
     (await pageTree(project, { find: "[slug]" })).rows.map((row) => row.name),
-  ).toEqual(["Journal posts"]);
+  ).toEqual(["Blog posts"]);
   await expect(pageTree(project, { folder: "journal" })).rejects.toThrow(
     /starting and ending with \//,
   );
@@ -270,9 +270,25 @@ test("plain names: articles' template, other templates, the root's", () => {
   expect(pageTitle("blog/[slug]/index.html", "blog/[slug]/index.html")).toBe(
     "Blog posts",
   );
-  expect(pageTitle("[slug].html", "[slug].html")).toBe("Posts");
-  expect(pageTitle("blog/[slug]/index.html", null)).toBe("Slug pages");
-  expect(pageTitle("shop/[...path].html", null)).toBe("Path pages");
+  expect(pageTitle("[slug].html", "[slug].html")).toBe("Blog posts");
+  expect(
+    pageTitle("journal/[slug]/index.html", "journal/[slug]/index.html"),
+  ).toBe("Blog posts");
+  expect(pageTitle("blog/[slug]/index.html", null)).toBe("Pages in Blog");
+  expect(pageTitle("shop/[...path].html", null)).toBe("Pages in Shop");
+  expect(pageTitle("shop/[id]/reviews/[n].html", null)).toBe("Pages in Shop");
+  expect(pageTitle("[id].html", null)).toBe("More pages");
+  // Never a dynamic part's own name, a developer's word, in Simple.
+  for (const page of [
+    "blog/[slug]/index.html",
+    "shop/[id].html",
+    "[...path].html",
+    "tags/[tag]/index.html",
+  ]) {
+    expect(pageTitle(page, null)).not.toMatch(
+      /slug|\bid\b|path|\btag\b|param/i,
+    );
+  }
   expect(pageTitle("500.html", null)).toBe("Server error");
   expect(pageTitle("about-us.html", null)).toBe("About us");
   expect(liveKinds('<script data-bascik-stream type="module">')).toEqual([
@@ -361,7 +377,7 @@ test("what made a block: each rule, plain and advanced", () => {
   expect(live).toMatchObject({
     kind: "server",
     plain:
-      "Part of this is made fresh for each visitor; another part is made once and shared wherever it is used.",
+      "Some of it is made fresh for each visitor; some is made once and shared wherever it is used.",
     scripts: [
       { kind: "server", line: 5 },
       { kind: "build-once", line: 6 },
@@ -378,7 +394,7 @@ test("what made a block: each rule, plain and advanced", () => {
       }),
     ).plain,
   ).toBe(
-    "Part of the layout every blog post uses. Part of this is filled in when the site builds.",
+    "Part of the layout every blog post uses. Some of it is filled in when the site builds.",
   );
   expect(scriptsIn('<script data-bascik-buildish="x">', 1)).toEqual([]);
 });

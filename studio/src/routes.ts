@@ -22,8 +22,10 @@
  * 2. No build: no list. The navigator then says "Build the site to list its
  *    posts" and offers `buildSite`.
  *
- * A dev-server route list (Bascik upstream, branch route-graph-2026-12-14)
- * would replace (1) when it lands; it had no commits when this was written.
+ * Bascik's route graph (`bascik --graph --json` and the dev server's
+ * `/__bascik/graph.json`, draft PR #396, branch route-graph-2026-12-14)
+ * replaces (1) once it is in the release branch this studio builds on; it
+ * is not yet.
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";

@@ -86,10 +86,10 @@ export async function noteChange(
 }
 
 /**
- * Under R2 most pages have no frame, so a change could land out of sight.
- * The rule (navigator design, "A change to a page with no frame"): when no
- * frame shows any changed page and the person has nothing selected, the
- * first changed page in R1 order is opened (its frame added and saved).
+ * Under R2 (src/canvas.ts) most pages have no frame, so a change could
+ * land out of sight. The rule: when no frame shows any changed page and
+ * the person has nothing selected, the first changed page in R1 order
+ * (src/page-order.ts) is opened (its frame added and saved).
  * Never more than one frame per change.
  */
 async function openIfNoneShown(

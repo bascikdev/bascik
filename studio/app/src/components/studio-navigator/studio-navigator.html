@@ -81,9 +81,10 @@ the studio's tokens from style.css.
   }
   /* The tabs: one row, the chosen one marked. Each is a
      white button with a clear edge (ui-rules 7: a gray fill reads as
-     disabled); the chosen one has the ink's edge and the accent's line
-     under its words (not bold words, which would move the tabs' widths
-     when another is chosen). */
+     disabled); the chosen one has the accent's soft fill (as the chosen
+     row has), the ink's edge and the accent's line under its words (not
+     bold words, which would move the tabs' widths when another is
+     chosen). */
   .tabs {
     display: flex;
     gap: var(--space-1);
@@ -102,6 +103,7 @@ the studio's tokens from style.css.
   }
   .tab[aria-selected="true"] {
     border-color: var(--text);
+    background: var(--accent-soft);
     box-shadow: inset 0 -2px 0 var(--accent-line);
   }
   .find {
@@ -250,6 +252,26 @@ the studio's tokens from style.css.
     flex: 1 1 auto;
     padding: 0;
   }
+  /* What the marks mean, under the list: only the marks it shows, so a
+     phone (no hover titles) says it too. */
+  .key {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    margin: 0;
+    padding: var(--space-1) var(--space-1) 0;
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+  }
+  .key:not(:has(> :not([hidden]))) {
+    display: none;
+  }
+  .key > span {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
   .foot {
     display: flex;
     flex: none;
@@ -388,8 +410,11 @@ the studio's tokens from style.css.
     text-align: start;
     white-space: normal;
   }
+  /* One column the box's width, so the picture fills it; a page's name in
+     its place (no picture) is centered in it. */
   .picture {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     place-items: center;
     aspect-ratio: 8 / 5;
     overflow: hidden;
@@ -398,9 +423,13 @@ the studio's tokens from style.css.
     background: var(--bg);
     color: var(--text-muted);
   }
-  .picture > img {
+  /* The picture's own shape (320 × 200), the box's width: a height of
+     100% resolves to nothing in a centered grid cell, which kept the
+     natural 200px and cropped the sides. */
+  .shot {
     inline-size: 100%;
-    block-size: 100%;
+    block-size: auto;
+    aspect-ratio: 8 / 5;
     object-fit: cover;
     object-position: top;
   }
@@ -549,6 +578,15 @@ the studio's tokens from style.css.
         data-testid="studio-navigator-more"
       ></button>
     </div>
+    <p class="key" id="key" data-testid="studio-navigator-key">
+      <span id="key-canvas" data-testid="studio-navigator-key-canvas" hidden
+        ><span class="mark" data-on="canvas"></span>On the canvas</span
+      >
+      <span id="key-changed" data-testid="studio-navigator-key-changed" hidden
+        ><span class="mark" data-on="changed"></span>Changed by your AI
+        assistant</span
+      >
+    </p>
     <div class="foot">
       <button type="button" id="all-open" data-testid="studio-navigator-all">
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
@@ -709,6 +747,19 @@ the studio's tokens from style.css.
       </button>
     </div>
   </dialog>
+  <!-- A page's picture: from a template, so its class is scoped (an
+       element made in code gets no scoped styles). -->
+  <template id="thumb-template">
+    <img
+      class="shot"
+      alt=""
+      width="320"
+      height="200"
+      loading="lazy"
+      decoding="async"
+      data-testid="studio-all-pages-picture"
+    />
+  </template>
   <template id="card-template">
     <li>
       <button

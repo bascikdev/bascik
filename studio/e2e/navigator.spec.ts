@@ -121,8 +121,8 @@ test.describe("the bookshop", () => {
     await expect(page.getByTestId("studio-navigator")).toBeVisible();
     await expect(rows(page).first()).toContainText("Home");
     await expect(rows(page).last()).toContainText("Page not found");
-    await expect(row(page, "Journal posts")).toContainText("6 posts");
-    await expect(row(page, "Tag pages")).toContainText("7 pages");
+    await expect(row(page, "Blog posts")).toContainText("6 posts");
+    await expect(row(page, "Pages in Tags")).toContainText("7 pages");
     await expect(row(page, "Events")).toContainText("Live");
     // studio.json now keeps Home alone, as version 2.
     const saved = JSON.parse(
@@ -170,14 +170,14 @@ test.describe("the bookshop", () => {
     ).toBeVisible();
     await expect(row(page, "About")).toHaveAttribute("aria-current", "page");
     // Right opens a route's list; Left closes it again.
-    await row(page, "Journal posts").focus();
+    await row(page, "Blog posts").focus();
     await page.keyboard.press("ArrowRight");
-    await expect(row(page, "Journal posts")).toHaveAttribute(
+    await expect(row(page, "Blog posts")).toHaveAttribute(
       "aria-expanded",
       "true",
     );
     await expect(row(page, "On reading aloud")).toBeVisible();
-    await row(page, "Journal posts").focus();
+    await row(page, "Blog posts").focus();
     await page.keyboard.press("ArrowLeft");
     await expect(row(page, "On reading aloud")).toHaveCount(0);
   });
@@ -186,7 +186,7 @@ test.describe("the bookshop", () => {
     page,
   }) => {
     await open(page, shop!);
-    await row(page, "Journal posts").click();
+    await row(page, "Blog posts").click();
     await expect(page.locator('[data-kind="route"]')).toHaveCount(6);
     await row(page, "On reading aloud").click();
     const post = frames(page).filter({
@@ -202,7 +202,7 @@ test.describe("the bookshop", () => {
     ).toHaveText("On reading aloud");
     await post.frameLocator("iframe").locator("h1").click();
     await expect(page.getByTestId("studio-inspector-origin-plain")).toHaveText(
-      "Part of the layout every blog post uses. Part of this is filled in when the site builds.",
+      "Part of the layout every blog post uses. Some of it is filled in when the site builds.",
     );
     // Advanced: the developer's line, and the template opens in the editor.
     // The selection stays; its lines are now the developer's.
@@ -260,12 +260,21 @@ test.describe("the bookshop", () => {
     const text = page.getByTestId("studio-source-text");
     await expect(text).not.toHaveAttribute("readonly", "");
     await expect(page.getByTestId("studio-source-read-only")).toBeHidden();
-    // The caret after the last character (the file opens with line 1
-    // selected), once the file's words are in the field.
+    // A whole file opens at its start with nothing selected, and the
+    // keyboard stays where it was: a key typed next replaces nothing.
     await expect(text).toHaveValue(/feed: the journal's feed/);
-    await text.focus();
-    await text.evaluate((field: HTMLTextAreaElement) =>
-      field.setSelectionRange(field.value.length, field.value.length),
+    const opened = await text.inputValue();
+    expect(
+      await text.evaluate((field: HTMLTextAreaElement) => [
+        field.selectionStart,
+        field.selectionEnd,
+        document.activeElement === field,
+      ]),
+    ).toEqual([0, 0, false]);
+    await text.click();
+    // To the end of the file, as each platform's keys do it.
+    await text.press(
+      process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End",
     );
     expect(
       await text.evaluate(
@@ -278,9 +287,9 @@ test.describe("the bookshop", () => {
     await expect(page.getByTestId("studio-source-note")).toHaveText(
       "Saved scripts/feed.ts.",
     );
-    expect(
-      readFileSync(join(shop!.project, "scripts/feed.ts"), "utf8"),
-    ).toMatch(/\/\/ Written in the studio\.$/);
+    expect(readFileSync(join(shop!.project, "scripts/feed.ts"), "utf8")).toBe(
+      `${opened}\n// Written in the studio.`,
+    );
   });
 
   test("Blocks lists each reusable block and opens a page that uses it", async ({
@@ -321,6 +330,18 @@ test.describe("the bookshop", () => {
         },
       )
       .toBe(320);
+    // Drawn whole: the picture's box keeps the picture's own shape, so
+    // nothing of the page is cropped off its sides.
+    const drawn = await home.evaluate((image: HTMLImageElement) => {
+      const box = image.getBoundingClientRect();
+      const frame = image.parentElement!.getBoundingClientRect();
+      return {
+        ratio: Math.round((box.width / box.height) * 100) / 100,
+        natural: image.naturalWidth / image.naturalHeight,
+        fills: Math.abs(box.width - frame.width) <= 2,
+      };
+    });
+    expect(drawn).toEqual({ ratio: 1.6, natural: 1.6, fills: true });
     await cards.filter({ hasText: "About" }).click();
     await expect(dialog).toBeHidden();
     await expect(
@@ -442,6 +463,52 @@ test.describe("the bookshop", () => {
       });
       expect(problems, `${mode}, ${width} wide`).toEqual([]);
     }
+  });
+
+  // Last in this group: the change marks its page for 10 minutes.
+  test("a page an AI assistant changes is marked, and the key under the list says so", async ({
+    page,
+  }) => {
+    await open(page, shop!);
+    const key = page.getByTestId("studio-navigator-key");
+    await expect(page.getByTestId("studio-navigator-key-canvas")).toHaveText(
+      "On the canvas",
+    );
+    await expect(page.getByTestId("studio-navigator-key-changed")).toBeHidden();
+    // One tool call, through the MCP server as an editor runs it.
+    const server = spawn(
+      process.execPath,
+      [join(import.meta.dirname, "..", "src", "cli.ts"), "mcp", shop!.project],
+      { stdio: ["pipe", "pipe", "inherit"] },
+    );
+    let written = "";
+    server.stdout.on("data", (chunk: Buffer) => (written += chunk.toString()));
+    server.stdin.end(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "edit_page",
+          arguments: {
+            page: "shelves/fiction.html",
+            find: "<h1>Fiction</h1>",
+            replace: "<h1>Fiction, new and old</h1>",
+          },
+        },
+      }) + "\n",
+    );
+    await new Promise((done) => server.once("exit", done));
+    expect(JSON.parse(written).result.isError).toBe(false);
+    const fiction = row(page, "Fiction");
+    await expect(fiction).toHaveAttribute(
+      "aria-label",
+      /changed by your AI assistant/,
+    );
+    await expect(page.getByTestId("studio-navigator-key-changed")).toHaveText(
+      "Changed by your AI assistant",
+    );
+    await expect(key).toBeVisible();
   });
 });
 

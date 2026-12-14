@@ -9,7 +9,7 @@
  * always complete; two changes in the same few milliseconds keep the later
  * one. Within one process changes run one at a time.
  *
- * What the canvas holds (R2 in the navigator design; Collin, 14 Dec 2026:
+ * What the canvas holds (called R2 wherever the studio cites it; Collin, 14 Dec 2026:
  * "What if you have a huge amount of pages? I wouldn't default to all"):
  * only the frames someone opened, from the navigator, View, or an agent's
  * open_page. A project opened for the first time shows Home alone (no Home:

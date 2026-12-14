@@ -467,6 +467,19 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
     tab-size: 2;
     resize: none;
   }
+  /* One focus ring around the whole field, line numbers included, as the
+     style rows' combo draws it; not the text's own, which cut across the
+     line numbers' box. */
+  .editor-field {
+    border-radius: var(--r-sm);
+  }
+  .editor-field:has(> textarea:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .editor-field > textarea:focus-visible {
+    outline: none;
+  }
   .editor-field > textarea[readonly] {
     background: var(--surface);
   }

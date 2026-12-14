@@ -11,9 +11,10 @@
  *   /500, else its path's last part in plain words (`about-us` is "About
  *   us"; a folder's index is the folder's name).
  * - A template: when it is the site's one `[slug]` template and the site
- *   keeps articles (`content/posts`), "<parent folder> posts" ("Blog
- *   posts"; "Posts" at the site's root); else its last dynamic part's name
- *   plus "pages" ("Tag pages").
+ *   keeps articles (`content/posts`), "Blog posts", wherever its folder is
+ *   (his decision above); else "Pages in <its folder>" ("Pages in Tags"),
+ *   or "More pages" at the site's root. Never the dynamic part's own name
+ *   (slug, id, tag): that is a developer's word, for Advanced.
  * - A folder with pages but no page of its own gets a row of its own,
  *   which opens nothing, so the tree has no gap.
  */
@@ -65,10 +66,6 @@ const plain = (name: string): string => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
-/** A dynamic part's name: `[slug]` and `[...rest]` give slug, rest. */
-const paramOf = (segment: string): string =>
-  segment.replace(/^\[(?:\.\.\.)?/, "").replace(/\]$/, "");
-
 /** A page's plain name (the rules above). */
 export function pageTitle(
   page: string,
@@ -80,12 +77,14 @@ export function pageTitle(
   if (route === "/500") return "Server error";
   const segments = segmentsOf(route);
   if (isTemplate(page)) {
-    if (page === articleTemplate) {
-      const parent = segments.slice(0, -1).at(-1);
-      return parent ? `${plain(parent)} posts` : "Posts";
-    }
-    const dynamic = segments.filter((segment) => segment.startsWith("["));
-    return `${plain(paramOf(dynamic.at(-1)!))} pages`;
+    if (page === articleTemplate) return "Blog posts";
+    const folder = segments
+      .slice(
+        0,
+        segments.findIndex((segment) => segment.startsWith("[")),
+      )
+      .at(-1);
+    return folder ? `Pages in ${plain(folder)}` : "More pages";
   }
   return plain(segments.at(-1)!);
 }

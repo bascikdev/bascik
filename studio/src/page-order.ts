@@ -2,7 +2,7 @@
  * The order pages are listed in, everywhere the studio lists them: the
  * canvas, the navigator, View > All pages and `list_pages` (Collin, 14 Dec
  * 2026: "weird that you have Not found as the first one. The index should
- * be the first one."). One rule, R1 in the navigator design:
+ * be the first one."). One rule, called R1 wherever the studio cites it:
  *
  * 1. Rank: Home (the route `/`) first, then every other page and dynamic
  *    route template, then the error pages, whose route is exactly `/404` or

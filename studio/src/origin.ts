@@ -5,9 +5,10 @@
  * being put together in the interface").
  *
  * Only what is known from the block's own source is said; nothing is
- * guessed ("we think" is never written). Upstream origin markers (Bascik
- * branch origin-markers-2026-12-14) had no commits when this was written,
- * so the facts come from what the studio already reads: the element's file
+ * guessed ("we think" is never written). Bascik's own origin markers
+ * (draft PR #395, branch origin-markers-2026-12-14) are not in the release
+ * branch this studio builds on, so until they are, the facts come from
+ * what the studio already reads: the element's file
  * and source (its mark), the project's components and where they are used
  * (`pagesUsing`), and the dynamic route templates. The rules, first that
  * applies:
@@ -15,8 +16,9 @@
  * 1. Its source holds directive scripts: each kind it holds is said, in
  *    Bascik's order (server, stream, build, build-once): "made fresh for
  *    each visitor", "arrives after the page appears", "filled in when the
- *    site builds", "made once and shared wherever it is used"; in a
- *    template, after rule 4's first sentence.
+ *    site builds", "made once and shared wherever it is used", as "Some
+ *    of it is …; some is …"; in a template, after rule 4's first
+ *    sentence.
  * 2. It is a component's tag: "A reusable block, used on N pages".
  * 3. It is in a component's file: "Part of the <name> block, used on N
  *    pages".
@@ -122,7 +124,7 @@ export function blockOrigin(facts: OriginFacts): BlockOrigin {
     // In a template, the layout every page of it uses is said first.
     const layout =
       facts.page && isTemplate(facts.page) ? `${layoutLine(facts)} ` : "";
-    const plain = `${layout}Part of this ${said.join("; another part ")}.`;
+    const plain = `${layout}Some of it ${said.join("; some ")}.`;
     return {
       ...base,
       kind: kinds[0]!,

@@ -425,7 +425,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "list_routes",
       description:
-        "List the pages a dynamic route template makes (blog/[slug]/index.html makes /blog/hello-world/ and the rest), from the site's last build, sorted by address, at most 50 from offset. Each has url and a plain name. built says which build the list is from and when; null means the site was never built: call build_site, then list again. Open one on the person's canvas with open_page { page: the template, route: its url }.",
+        "List the pages a dynamic route template makes (blog/[slug]/index.html makes /blog/hello-world/ and the rest), from the site's last build, sorted by address, at most 50 from offset. Each has url and a plain name. built says which build the list is from and when; null means the site was never built: call build_site, then list again. Open one on the person's canvas with open_page { page: the template, route: its url }. Tell the person the page's name, not its address, unless they asked for addresses.",
       inputSchema: schema(
         {
           template: {
@@ -585,7 +585,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "read_file",
       description:
-        "Read any text file of the project by its path from the project's folder: a page (src/pages/index.html), a stylesheet, a shared script (src/lib/posts.ts), a form handler (src/api/contact.ts), a build task (scripts/feed.ts), the config (bascik.config.ts), an article (content/posts/hello.md), or a file in a component folder outside the project as list_files shows it (../components/site-header/links.ts). A path from src (pages/css/styles.css) is still read from src when its first part is not at the project's root. .env, other files starting with \".\", node_modules and dist are not reached.",
+        "Read any text file of the project by its path from the project's folder: a page (src/pages/index.html), a stylesheet, a shared script (src/lib/posts.ts), a form handler (src/api/contact.ts), a build task (scripts/feed.ts), the config (bascik.config.ts), an article (content/posts/hello.md), or a file in a component folder outside the project as list_files shows it (../components/site-header/links.ts). A path from src (pages/css/styles.css) is still read from src when its first part is not at the project's root. .env, other files starting with \".\", node_modules and dist are not reached. Reading changes nothing: tell the person what you found in plain words, not the file's code, unless they asked for it.",
       inputSchema: schema({
         path: {
           type: "string",
