@@ -1,6 +1,10 @@
 # Component Best Practices
 
-Bascik ships the markup a component holds, element for element and attribute for attribute, with no runtime around it. That shapes how a Bascik site is built: a page is a list of named components, each component is a small folder of HTML, CSS, and TypeScript that owns its own styles and script, and the elements you pick are the elements visitors get. This page covers those conventions first, then two HTML habits that matter most: pick the element the HTML standard defines for each job, and treat `name` as the page-level contract it is.
+Bascik ships the markup a component holds, element for element and attribute for attribute, with no runtime around it. The elements you pick are the elements visitors get.
+
+That shapes how a Bascik site is built: a page is a list of named components, and each component is a small folder of HTML, CSS, and TypeScript that owns its own styles and script.
+
+This page covers those conventions first, then two HTML habits that matter most: pick the element the HTML standard defines for each job, and treat `name` as the page-level contract it is.
 
 ## Build the Bascik Way
 
@@ -64,7 +68,19 @@ src/components/faq-list/
 - **Only shared modules go in `src/lib/`:** a helper several components or pages call, such as an SEO helper or a collection reader, or a module that `bascik.config.ts`, an [exec script](/exec-scripts), or an [API route](/api-routes) also imports. Import those with `@/lib/...` in a script block, and with a relative path in a `.ts` file such as an API route ([Script Imports](/scripts/imports)).
 - **No watch entry needed.** The dev server watches component folders and the pages folder already, and an edit to a module there rebuilds every page whose scripts import it. Only `src/lib/` and other folders outside them need [`pipeline.watchPaths`](/watch-paths).
 
-The `bascik` agent skill's `audit-components.mjs` checks this (`single-use-module`). It reports a `src/lib/` module that exactly one component or page imports, and content one component renders that pages also read for JSON-LD: a module that exports values rather than functions, even when those values are built with `html`. Each finding names the folder to move the module to and the `@/components/...` path the pages then import. It leaves genuine shared helpers alone: a module that exports functions a component and a page both call, a module several components use, and a module two other `src/lib/` modules import (a `site.ts` that `seo.ts` and `schema.ts` both read), whoever reaches those modules. A module that config, an exec script or an API route imports stays too.
+The `bascik` agent skill's `audit-components.mjs` checks this (`single-use-module`). It reports:
+
+- a `src/lib/` module that exactly one component or page imports
+- content one component renders that pages also read for JSON-LD: a module that exports values rather than functions, even when those values are built with `html`
+
+Each finding names the folder to move the module to and the `@/components/...` path the pages then import.
+
+It leaves genuine shared helpers alone, whoever reaches those modules:
+
+- a module that exports functions a component and a page both call
+- a module several components use
+- a module two other `src/lib/` modules import (a `site.ts` that `seo.ts` and `schema.ts` both read)
+- a module that config, an exec script or an API route imports
 
 ## Props for Text, Slots for Markup
 
@@ -96,13 +112,19 @@ Put `data-testid="plan-card"` on each component's root and `data-testid="plan-ca
 
 Bascik is built on web standards: HTML, CSS, and JavaScript as browsers ship them, with no runtime in between. Semantic HTML is the same idea applied to your markup. Pick the element the [HTML standard](https://html.spec.whatwg.org/multipage/) defines for the job, and browsers, search engines, AI agents, and screen readers already know what it means.
 
-Bascik ships the code you wrote. A component tag is replaced by its template, and the elements in that template are the elements visitors get. Bascik never adds a wrapper, never turns a `<nav>` into a `<div>`, and never turns a `<div>` into a `<nav>`. The choice of element is yours, and Bascik keeps it.
+Bascik ships the code you wrote. A component tag is replaced by its template, and the elements in that template are the elements visitors get.
+
+Bascik never adds a wrapper, never turns a `<nav>` into a `<div>`, and never turns a `<div>` into a `<nav>`. The choice of element is yours, and Bascik keeps it.
 
 ## Tag Names Never Reach the Browser
 
-`<site-nav>` and `<faq-item>` exist only in your source. At build time each one is replaced by its template, so the browser, search engines, and screen readers never see the tag name. A component tag does not have to be a semantic element, and it cannot be one: what visitors get is the root element and the markup inside it. That markup is where the HTML standard's elements belong.
+`<site-nav>` and `<faq-item>` exist only in your source. At build time each one is replaced by its template, so the browser, search engines, and screen readers never see the tag name.
 
-Still name a component after what it is. `<site-nav>`, `<book-card>`, and `<faq-item>` read like the page they build, so a page made of components reads almost like an outline. `<blue-box>` or `<wrapper-2>` says nothing. A good name often echoes its root element: `<site-nav>` has a `<nav>` root, and `<faq-item>` has a `<details>` root. The name is for the people reading your code, and the root element is for everyone else.
+A component tag does not have to be a semantic element, and it cannot be one: what visitors get is the root element and the markup inside it. That markup is where the HTML standard's elements belong.
+
+Still name a component after what it is. `<site-nav>`, `<book-card>`, and `<faq-item>` read like the page they build, so a page made of components reads almost like an outline. `<blue-box>` or `<wrapper-2>` says nothing.
+
+A good name often echoes its root element: `<site-nav>` has a `<nav>` root, and `<faq-item>` has a `<details>` root. The name is for the people reading your code, and the root element is for everyone else.
 
 ## Why Semantic HTML Matters
 
@@ -113,7 +135,15 @@ Still name a component after what it is. `<site-nav>`, `<book-card>`, and `<faq-
 
 ## Components Keep Their Semantics
 
-A component's root element is the element that replaces its tag, and attributes on the usage tag (`class`, `aria-label`, `id`) land on it through [attribute inheritance](/attribute-inheritance). A `class` is appended to the root's own, and a `data-testid` on the usage tag replaces the root's, but any other attribute already on the root wins over the same attribute on the usage tag. So leave a label off the component's root and pass it where the component is used, as the demos below do. Make the root the element for the component's job, not a wrapper `<div>` around it.
+Make the root the element for the component's job, not a wrapper `<div>` around it. A component's root element is the element that replaces its tag.
+
+Attributes on the usage tag (`class`, `aria-label`, `id`) land on the root through [attribute inheritance](/attribute-inheritance):
+
+- A `class` is appended to the root's own.
+- A `data-testid` on the usage tag replaces the root's.
+- Any other attribute already on the root wins over the same attribute on the usage tag.
+
+So leave a label off the component's root and pass it where the component is used, as the demos below do.
 
 | Component job                         | Root element                         |
 | ------------------------------------- | ------------------------------------ |
@@ -128,7 +158,9 @@ A component's root element is the element that replaces its tag, and attributes 
 | A disclosure (show more, FAQ answer)  | `<details>` with `<summary>`         |
 | A list of links or items              | `<ul>` or `<ol>` with `<li>` per row |
 
-A card is an [`<article>`](https://html.spec.whatwg.org/multipage/sections.html#the-article-element) only when it stands on its own, something that could be shared or reused as a whole, such as a blog post or a book. A stat, icon, or feature card is fine as a `<div>`, or as an `<li>` when the cards form a list. Every `<article>` adds an entry to the accessibility tree, so a page of them is noise for a screen reader user.
+A card is an [`<article>`](https://html.spec.whatwg.org/multipage/sections.html#the-article-element) only when it stands on its own, something that could be shared or reused as a whole, such as a blog post or a book. A stat, icon, or feature card is fine as a `<div>`, or as an `<li>` when the cards form a list.
+
+Every `<article>` adds an entry to the accessibility tree, so a page of them is noise for a screen reader user.
 
 ### Bad: A Wrapper Div
 
@@ -253,7 +285,15 @@ The root is a `<nav>`, the links are a list, and the `aria-label` from the usage
 
 ## Buttons for Actions, Links for Navigation
 
-A link (`<a href>`) goes somewhere. A button (`<button type="button">`) does something on the page. A `<div>` or `<span>` with a click listener does neither for a keyboard user: it cannot be focused with Tab, does not respond to Enter or Space, and a screen reader reads it as plain text. Adding `role="button"` and `tabindex="0"` brings back only some of that, and you then write the key handling yourself.
+A link (`<a href>`) goes somewhere. A button (`<button type="button">`) does something on the page.
+
+A `<div>` or `<span>` with a click listener does neither for a keyboard user:
+
+- It cannot be focused with Tab.
+- It does not respond to Enter or Space.
+- A screen reader reads it as plain text.
+
+Adding `role="button"` and `tabindex="0"` brings back only some of that, and you then write the key handling yourself.
 
 Here is a clickable `<div>`:
 
@@ -454,14 +494,28 @@ Each item links to the HTML standard (WHATWG) or MDN.
 
 Bascik guides and warns. It never rewrites or rejects your markup, so these checks are suggestions you can weigh.
 
-- **The `bascik` agent skill's `audit-components.mjs`** warns about a clickable `<div>` or `<span>`, a component whose root is a `<div>` when its name says it is a nav, header, footer, form, post, review, or section, a skipped heading level in a page's output (it follows headings through components and slots), an `<img>` with no `alt`, a form control with no label, and a page with no `<main>` (rules `clickable-element`, `generic-root`, `skipped-heading`, `missing-alt`, `unlabeled-control`, and `missing-main`). Each warning names `file:line` and the fix. See [Agent Skills](/agent-skills).
+- **The `bascik` agent skill's `audit-components.mjs`** warns about the cases below. Each warning names `file:line` and the fix. See [Agent Skills](/agent-skills).
+  - `clickable-element`: a clickable `<div>` or `<span>`
+  - `generic-root`: a component whose root is a `<div>` when its name says it is a nav, header, footer, form, post, review, or section
+  - `skipped-heading`: a skipped heading level in a page's output (it follows headings through components and slots)
+  - `missing-alt`: an `<img>` with no `alt`
+  - `unlabeled-control`: a form control with no label
+  - `missing-main`: a page with no `<main>`
 - **The `bascik-seo` skill's audit** checks `lang`, one `<h1>` per page, and image `alt` in the built `dist/`.
 - **Lighthouse** scores accessibility on the built page. [Accessibility](/lighthouse/accessibility) covers each audit.
 - **Tests** that find elements by role and label (`getByRole("button", { name: "Like" })`, `getByLabel("Email")`) pass only when the markup is semantic. See [Testing](/testing).
 
 ## Name Form Controls and Groups
 
-`name` is a contract with the rest of the page, not a private label. A form field's `name` is the key its value is submitted under, radios that share a `name` are one group, and an `<iframe name>` is a target that links elsewhere on the page point at. Bascik ships every `name` exactly as you write it, so each of these works the way the HTML standard says it does. `id` and `class` are still [scoped per component](/scoped-styles), so two copies of a component never share an id; `name` is different on purpose, because when two copies share a `name` the browser treats them as one group. The sections below show how to decide whether that is what you want.
+`name` is a contract with the rest of the page, not a private label. Bascik ships every `name` exactly as you write it, so each of these works the way the HTML standard says it does:
+
+- A form field's `name` is the key its value is submitted under.
+- Radios that share a `name` are one group.
+- An `<iframe name>` is a target that links elsewhere on the page point at.
+
+`id` and `class` are still [scoped per component](/scoped-styles), so two copies of a component never share an id. `name` is different on purpose, because when two copies share a `name` the browser treats them as one group.
+
+The sections below show how to decide whether that is what you want.
 
 ## What `name` Is For
 
@@ -503,11 +557,15 @@ export async function POST(request: Request): Promise<Response> {
 }
 ```
 
-`label for="email"` and `id="email"` are scoped together per instance, so two signups on one page still label their own inputs. `name="email"` stays `email`, so `new FormData(form)` in a component script, a fetch that sends it, and a form service on another domain all see the same key. The [Contact Form](/example-components/contact-form) example posts this way to an API route.
+`label for="email"` and `id="email"` are scoped together per instance, so two signups on one page still label their own inputs.
+
+`name="email"` stays `email`, so `new FormData(form)` in a component script, a fetch that sends it, and a form service on another domain all see the same key. The [Contact Form](/example-components/contact-form) example posts this way to an API route.
 
 ## Radio Groups per Component Instance
 
-Radios are one group when they share a `name` and a form owner. A radio outside any `<form>` has no form owner, so radios with one `name` and no form are one group across the whole page, whichever component they came from. A component that holds a whole radio group needs a `<form>` of its own so each copy on a page is its own group. The form does not have to submit anywhere; it gives the radios their own owner.
+A component that holds a whole radio group needs a `<form>` of its own so each copy on a page is its own group. The form does not have to submit anywhere; it gives the radios their own owner.
+
+Radios are one group when they share a `name` and a form owner. A radio outside any `<form>` has no form owner, so radios with one `name` and no form are one group across the whole page, whichever component they came from.
 
 Here the same `format-picker` appears twice. Each copy wraps its radios in a `<form>`, so choosing the paperback of one book leaves the format chosen for the other alone:
 
@@ -612,7 +670,9 @@ Here the same `format-picker` appears twice. Each copy wraps its radios in a `<f
 
 ### Radios Inside a Larger Form
 
-When the radios already sit inside a larger form, such as a checkout with one format per line item, a `<form>` per copy is not an option: forms cannot nest. Give each copy its own name through a prop instead. Bind `name` with `data-bascik-attr-name` and leave out the literal `name`:
+When the radios already sit inside a larger form, such as a checkout with one format per line item, a `<form>` per copy is not an option: forms cannot nest.
+
+Give each copy its own name through a prop instead. Bind `name` with `data-bascik-attr-name` and leave out the literal `name`:
 
 ```html
 <!-- src/components/format-picker/format-picker.html -->
@@ -641,7 +701,9 @@ When the radios already sit inside a larger form, such as a checkout with one fo
 />
 ```
 
-The server then receives `monolith-format=ebook&types-format=paperback`, one key per book. One radio per component, such as a `size-option` used three times to build one group, is the opposite case: there the shared `name` is what makes the copies one group.
+The server then receives `monolith-format=ebook&types-format=paperback`, one key per book.
+
+One radio per component, such as a `size-option` used three times to build one group, is the opposite case: there the shared `name` is what makes the copies one group.
 
 The linter catches the mistake. A `format-picker` with a literal `name="format"` on both radios and no `<form>` of its own, used twice on a page, gets a `shared-name-group` warning on the first `name`, in the editor and in `bascik --check`:
 
@@ -719,7 +781,9 @@ src/components/format-picker/format-picker.html:4:25 - warning: (shared-name-gro
 
 ### One Accordion per Copy
 
-A component that holds the whole accordion, used twice on one page, makes one accordion of both copies. For a group per copy, bind the name to a prop (`<details data-bascik-attr-name="group">` with no literal `name`, and a different `data-bascik-prop-group` on each usage). The linter warns `shared-name-group` for this case too; when one accordion across the copies is what you want, silence it with `<!-- bascik-ignore shared-name-group -->` on the line above.
+A component that holds the whole accordion, used twice on one page, makes one accordion of both copies. For a group per copy, bind the name to a prop (`<details data-bascik-attr-name="group">` with no literal `name`, and a different `data-bascik-prop-group` on each usage).
+
+The linter warns `shared-name-group` for this case too. When one accordion across the copies is what you want, silence it with `<!-- bascik-ignore shared-name-group -->` on the line above.
 
 ## `<iframe>` Targets and Image Maps
 
@@ -746,7 +810,9 @@ An `<iframe name="sample">` is a target: `<a href="/sample/find-the-seams" targe
 <sample-viewer></sample-viewer>
 ```
 
-Two copies of `sample-viewer` would be two targets with one name, and a link loads into the first. `usemap="#parts"` works the same way: it uses the first `<map name="parts">` in the page, so a component with a `<map>` used twice gets a `shared-name-group` warning. Give each copy its own names through props (`data-bascik-attr-name` on the `<map>`, `data-bascik-attr-usemap` on the `<img>`), or move the map into the page.
+Two copies of `sample-viewer` would be two targets with one name, and a link loads into the first. `usemap="#parts"` works the same way: it uses the first `<map name="parts">` in the page, so a component with a `<map>` used twice gets a `shared-name-group` warning.
+
+Give each copy its own names through props (`data-bascik-attr-name` on the `<map>`, `data-bascik-attr-usemap` on the `<img>`), or move the map into the page.
 
 ## Do Not Name a Control After a Form Property
 
@@ -764,7 +830,11 @@ A form exposes its named controls as properties, and a named control wins over t
 </script>
 ```
 
-Do not name a control `action`, `method`, `target`, `submit`, `reset`, `requestSubmit`, `elements`, `length`, `name`, `id`, `className`, or any other property or method of `HTMLFormElement`. Choose names that describe the data: `intent` instead of `action`, `delivery` instead of `method`. The same applies to `<form name>`, `<img name>`, `<iframe name>`, and `<object name>`, which also become properties of `document`: a form named `cookie` or `title` hides `document.cookie` or `document.title` from scripts on the page. Bascik never renames `name`, so it never hides a clobbered name from you either: the name in your source is the name on the page.
+Do not name a control `action`, `method`, `target`, `submit`, `reset`, `requestSubmit`, `elements`, `length`, `name`, `id`, `className`, or any other property or method of `HTMLFormElement`. Choose names that describe the data: `intent` instead of `action`, `delivery` instead of `method`.
+
+The same applies to `<form name>`, `<img name>`, `<iframe name>`, and `<object name>`, which also become properties of `document`: a form named `cookie` or `title` hides `document.cookie` or `document.title` from scripts on the page.
+
+Bascik never renames `name`, so it never hides a clobbered name from you either: the name in your source is the name on the page.
 
 ## What Bascik Does
 
@@ -772,4 +842,13 @@ Do not name a control `action`, `method`, `target`, `submit`, `reset`, `requestS
 - **`id` and `class` are still scoped.** `<label for>`, `aria-*` id lists, `form="id"`, and other id references are rewritten together with their ids, so a component's labels and controls keep pointing at their own copy.
 - **`data-bascik-attr-name="prop"`** sets `name` per usage from a prop, at build time and in server-script output, for a group per copy.
 - **The linter warns `shared-name-group`** when a component used more than once on a page holds a whole radio group outside its own `<form>`, two or more `<details>` with one `name`, or a `<map name>`. See [Linter](/tools/linter#shared-name-group).
-- **Name scoping is an opt-in.** [`scoping.attributes.name: true`](/configuration#scopingattributesname) renames every `name` except `<meta name>` per component instance, the default in earlier Bascik releases. Each copy's radios and `<details>` are then their own group without a `<form>` or a prop, but everything that reads a name from outside the component breaks: field names a server reads come out as `bascik__format-picker__a1b2c3d4__format` and need [`data-bascik-preserve="name"`](/preserve) on the form, and an `<iframe>` target no longer matches the links that point at it. Turn it on only for a site with many components that each hold a whole radio group or accordion, where opting the few page-wide names out is less work than a form or a prop per component. The linter then checks forms that post to another site for `data-bascik-preserve="name"` (`external-form-missing-preserve-name`) and stops reporting `shared-name-group`.
+- **Name scoping is an opt-in.** [`scoping.attributes.name: true`](/configuration#scopingattributesname) renames every `name` except `<meta name>` per component instance, the default in earlier Bascik releases.
+
+  Turn it on only for a site with many components that each hold a whole radio group or accordion, where opting the few page-wide names out is less work than a form or a prop per component.
+
+With it on, each copy's radios and `<details>` are their own group without a `<form>` or a prop, but everything that reads a name from outside the component breaks:
+
+- Field names a server reads come out as `bascik__format-picker__a1b2c3d4__format` and need [`data-bascik-preserve="name"`](/preserve) on the form.
+- An `<iframe>` target no longer matches the links that point at it.
+
+The linter then checks forms that post to another site for `data-bascik-preserve="name"` (`external-form-missing-preserve-name`) and stops reporting `shared-name-group`.

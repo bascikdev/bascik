@@ -28,7 +28,9 @@ const dist = E2E_DIST_DIR;
  * The largest page is compatibility.html, which grows by a table row with each scoping or minifier capability: it
  * was 300 KB with the 1.0.1 rows. On 14 Dec 2026 configuration.html was 319,856 bytes, 144 under the old 320,000
  * limit, and the .code-word spans that keep long inline code from splitting at a hyphen (md-renderer.ts) took it to
- * 320,414; 340,000 leaves room for more rows again and still fails long before a highlighter.
+ * 320,414; 340,000 leaves room for more rows again and still fails long before a highlighter. The docs copy split
+ * into short paragraphs, lists and subheadings (13 Dec 2026) then took configuration.html to 324,406 bytes
+ * (nine new subheadings and their table of contents links).
  */
 const MAX_PAGE_BYTES = 340_000;
 /** Most inline script hashes in one page's Content-Security-Policy. It was 44 on components.html. */

@@ -23,9 +23,17 @@ transpiled: pages/about.html in 0.3ms
 Server running at http://localhost:8080
 ```
 
-In an interactive terminal, the `Server running at` line is pinned to the top row the moment the server is up, so the address never scrolls away as logs arrive. What was on screen before the command, an earlier run's output for example, is scrolled up into the terminal's scrollback, so the address is followed only by the command and this run's output. Piped output and CI print it as an ordinary line instead. In VS Code's terminal, starting the server also clears the terminal's scrollback, as `clear` does, because its sticky scroll feature would otherwise draw an earlier command over the address. Start with `bascik --no-pin`, or set `BASCIK_PIN_SERVER_URL=0` in your shell profile, to turn pinning off and keep your scrollback. Pinning is a terminal setting, so it is a flag and an environment variable rather than a config key.
+In an interactive terminal, the `Server running at` line is pinned to the top row the moment the server is up, so the address never scrolls away as logs arrive.
 
-To see less, run `bascik --quiet` (or `-q`). It hides the per-page, copy, request, and script lines, so a running dev server prints the summary and `Server running at` at boot, then stays silent while you edit until a warning or an error. See [Logging](/configuration#logging) for exactly what each level hides.
+- What was on screen before the command, an earlier run's output for example, is scrolled up into the terminal's scrollback, so the address is followed only by the command and this run's output.
+- Piped output and CI print it as an ordinary line instead.
+- In VS Code's terminal, starting the server also clears the terminal's scrollback, as `clear` does, because its sticky scroll feature would otherwise draw an earlier command over the address.
+
+To turn pinning off and keep your scrollback, start with `bascik --no-pin`, or set `BASCIK_PIN_SERVER_URL=0` in your shell profile. Pinning is a terminal setting, so it is a flag and an environment variable rather than a config key.
+
+To see less, run `bascik --quiet` (or `-q`). It hides the per-page, copy, request, and script lines.
+
+A quiet dev server prints the summary and `Server running at` at boot, then stays silent while you edit until a warning or an error. See [Logging](/configuration#logging) for exactly what each level hides.
 
 This is a real run on a new project. After the server starts, one page is saved and only that page is rebuilt:
 
@@ -45,9 +53,16 @@ Drop a new component file at `src/components/user-badge/user-badge.html` and use
 
 ### Recovering from a Broken Page
 
-A syntax error, missing `<body>`, or other page-level transpilation failure does not terminate the dev server. Initial boot still completes, successfully compiled pages remain available, and the failed route returns an error response instead of remaining on the boot screen. Bascik logs the source path, stage, and error message.
+A syntax error, missing `<body>`, or other page-level transpilation failure does not terminate the dev server:
 
-In development, Bascik displays a **build-error overlay** in the browser immediately via SSE (`event: build-error`), detailing the file, line number, and error stack trace so you do not have to check your terminal. Fix and save the page normally; the overlay clears automatically and your page refreshes.
+- Initial boot still completes.
+- Successfully compiled pages remain available.
+- The failed route returns an error response instead of remaining on the boot screen.
+- Bascik logs the source path, stage, and error message.
+
+In development, Bascik displays a **build-error overlay** in the browser immediately via SSE (`event: build-error`). It details the file, line number, and error stack trace, so you do not have to check your terminal.
+
+Fix and save the page normally; the overlay clears automatically and your page refreshes.
 
 ![An editor above a browser. A typo in a build script, String changed to Strin, is saved and the browser shows a Bascik Build Error overlay naming the file and the ReferenceError. Restoring the letter and saving dismisses the overlay](/assets/demos/error-overlay@2x.webp)
 
@@ -55,15 +70,29 @@ The live-reload connection also includes comment heartbeats every 20 seconds, en
 
 ### Inspecting Dev Output
 
-Dev mode writes each transpiled HTML page to `dist/` after placing it in the in-memory page store. Open files such as `dist/index.html` to inspect the latest compiled markup while the server is running. The disk write is asynchronous, so browser requests receive the updated in-memory page without waiting for file I/O.
+Open files such as `dist/index.html` to inspect the latest compiled markup while the server is running. Dev mode writes each transpiled HTML page to `dist/` after placing it in the in-memory page store.
+
+The disk write is asynchronous, so browser requests receive the updated in-memory page without waiting for file I/O.
 
 ### Open-Page Prioritization for Instant Feedback
 
-When you edit a shared component or a global stylesheet used across many pages, Bascik does not make your active browser tab wait for the entire site to recompile. The dev server tracks which pages currently have active live-reload browser tabs connected. It partitions the rebuild queue, transpiles the open page(s) first, stores them in memory, and emits the live-reload signal immediately. Your visible browser window updates in milliseconds while any remaining background pages finish compiling afterwards.
+When you edit a shared component or a global stylesheet used across many pages, Bascik does not make your active browser tab wait for the entire site to recompile.
 
-The same order applies when the dev server starts: open pages first, then the home page, then everything else. A tab that connects after compilation has begun, for example one reconnecting after a restart, still moves its page ahead of the pages that have not started. See [Compile Order](/development-server#compile-order).
+The dev server tracks which pages currently have active live-reload browser tabs connected. On a rebuild it:
 
-> **Zero-Refresh Dev Server Reconnection:** If you stop or restart the local development server while working in your code editor, you do not need to click refresh in your browser. As soon as you focus back onto your web page, Bascik's injected live reload client immediately re-establishes the SSE connection and reloads the page automatically.
+1. Partitions the rebuild queue.
+2. Transpiles the open page(s) first and stores them in memory.
+3. Emits the live-reload signal immediately.
+
+Your visible browser window updates in milliseconds while any remaining background pages finish compiling afterward.
+
+The same order applies when the dev server starts: open pages first, then the home page, then everything else.
+
+A tab that connects after compilation has begun, for example one reconnecting after a restart, still moves its page ahead of the pages that have not started. See [Compile Order](/development-server#compile-order).
+
+> **Zero-Refresh Dev Server Reconnection:** If you stop or restart the local development server while working in your code editor, you do not need to click refresh in your browser.
+>
+> As soon as you focus back onto your web page, Bascik's injected live reload client immediately re-establishes the SSE connection and reloads the page automatically.
 
 > **Deep Dive:** Read [CLI Dev Server](/cli#starting-the-dev-server) for server options, or explore [Server Architecture Internals](/internals/server) for live reload mechanics.
 
@@ -91,7 +120,9 @@ Inside a component opening tag, IntelliSense suggests props inferred from that c
 
 ![The suggest widget listing data-bascik-prop-status and data-bascik-prop-tone after typing data-bascik-prop inside a user-badge tag](/assets/vscode/complete-props@2x.webp)
 
-Component authors can add a leading `@bascik` comment to describe the component and its inferred props and slots. Those descriptions appear in tag, prop, and slot suggestions and in hover details. Markup remains the source of truth, and editor warnings identify duplicate annotations or names that the component does not declare.
+Component authors can add a leading `@bascik` comment to describe the component and its inferred props and slots. Those descriptions appear in tag, prop, and slot suggestions and in hover details.
+
+Markup remains the source of truth, and editor warnings identify duplicate annotations or names that the component does not declare.
 
 Suggestions follow the closest owning Bascik config, including custom component roots, nested projects, and multi-root workspaces.
 
@@ -122,7 +153,9 @@ The same gesture works for relative imports, the `@/` import-root alias, and `sr
 <script data-bascik-server src="./scripts/greet.ts"></script>
 ```
 
-A `.ts` `src=`, or an inline block marked `type="text/typescript"`, is TypeScript: Bascik strips its types before it runs and errors name the source's lines (see [Build Scripts](/scripts/build#typescript)). Alias imports resolve against `scripts.importRoot` (default `src`). The extension reads that key from the closest owning Bascik config, so nested projects keep their navigation and diagnostics isolated.
+A `.ts` `src=`, or an inline block marked `type="text/typescript"`, is TypeScript: Bascik strips its types before it runs and errors name the source's lines (see [Build Scripts](/scripts/build#typescript)).
+
+Alias imports resolve against `scripts.importRoot` (default `src`). The extension reads that key from the closest owning Bascik config, so nested projects keep their navigation and diagnostics isolated.
 
 ### Structural & Scoping Warnings in the Problems Panel
 
@@ -157,7 +190,7 @@ src/components/user-card/
 
 ### Clean Component Authoring (`src/components/user-card/user-card.html`)
 
-Write standard HTML, plain CSS, and standard JavaScript in one file:
+Write vanilla HTML, CSS, and JavaScript in one file:
 
 ```html
 <style>
@@ -235,7 +268,9 @@ Notice the clean output: no synthetic wrapper `<div>` elements, no framework run
 
 ### Client Script Breakpoints
 
-Open the DevTools **Sources** tab to set breakpoints in component scripts. Because Bascik outputs standard JavaScript, browser breakpoints pause directly on your actual source line numbers without virtual DOM stack traces:
+Open the DevTools **Sources** tab to set breakpoints in component scripts.
+
+Because Bascik outputs standard JavaScript, browser breakpoints pause directly on your actual source line numbers without virtual DOM stack traces:
 
 ```html
 <!-- Inside src/components/counter/counter.html -->
@@ -285,7 +320,12 @@ Bascik eliminates the overhead and synchronization issues of traditional multi-m
 
 ### Zero-Overhead Browser Source Mapping (`//# sourceURL`)
 
-During component compilation, Bascik automatically appends a `//# sourceURL` comment to every client `<script>` block and pads the script with blank lines, one for each line above it in the component file. For a component whose `<script>` tag is on line 3:
+During component compilation, Bascik automatically:
+
+- Appends a `//# sourceURL` comment to every client `<script>` block.
+- Pads the script with blank lines, one for each line above it in the component file.
+
+For a component whose `<script>` tag is on line 3:
 
 ```html
 <!-- Compiled output injected into page HTML -->
@@ -305,10 +345,9 @@ When inspecting your application in Chrome DevTools, Firefox Developer Tools, Sa
 
 - **Virtual File Tree:** Component scripts appear under their actual project paths (such as `src/components/counter/counter.html`) in the **Sources** or **Debugger** tab. Each instance on a page is its own file: the second is `counter.html?instance=2`.
 - **Accurate Breakpoints:** Clicking a line number in DevTools pauses that instance directly on the original source line. A `debugger;` statement pauses every instance.
-
-Line numbers match while JavaScript is not minified, which is the default for the dev server. `bascik --build` minifies JavaScript by default.
-
 - **Console Log and Error Mapping:** Messages from `console.log()` and uncaught runtime errors reference the component file and line number rather than a compiled monolithic page.
+
+> **Minified builds.** Line numbers match while JavaScript is not minified, which is the default for the dev server. `bascik --build` minifies JavaScript by default.
 
 ### Build and Server Script Stack Trace Remapping
 
@@ -400,7 +439,9 @@ bascik --check
 
 With findings, each is listed with its file, line, and rule, and the summary line counts them (for example `✓ 0 errors, 2 warnings`).
 
-Scaffolded projects also include `npm run lint`, which is `bascik --check`. It runs the same `@bascik/language-server` checks as the editor extension, plus the project-wide checks, from the terminal. Each finding names the file, line, column, and rule:
+Scaffolded projects also include `npm run lint`, which is `bascik --check`.
+
+It runs the same `@bascik/language-server` checks as the editor extension, plus the project-wide checks, from the terminal. Each finding names the file, line, column, and rule:
 
 ![A terminal running npm run lint. It reports two warnings, an undeclared prop on site-header and an unclosed feature-card tag, and two errors, a data-bascik-build attribute on a div and a script with two conflicting directives. It ends with 2 errors, 2 warnings](/assets/demos/lint@2x.webp)
 
@@ -431,7 +472,9 @@ copied (minified): pages/css/styles.css
 
 ### Inspecting Output Files (`dist/index.html`)
 
-Open `dist/index.html` to see the compiled result. Custom component tags are fully expanded, and component CSS is scoped into one `<style>` block per page. Shown here unminified and with readable class names; a default build also minifies and shortens them:
+Open `dist/index.html` to see the compiled result. Custom component tags are fully expanded, and component CSS is scoped into one `<style>` block per page.
+
+Shown here unminified and with readable class names; a default build also minifies and shortens them:
 
 ```html
 <!DOCTYPE html>

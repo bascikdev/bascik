@@ -92,7 +92,9 @@ Displays a person's identity and available actions.
 
 That comment is what produced the hover card above: the description line, the `role` prop description, and the descriptions of the `actions` and default slots.
 
-> **Markup stays authoritative.** An `@prop` or `@slot` line adds a description to a member the markup already declares. It cannot create a new prop or slot. Use `@slot default` to describe an inferred default slot. Annotation names are matched case-insensitively.
+> **Markup stays authoritative.** An `@prop` or `@slot` line adds a description to a member the markup already declares. It cannot create a new prop or slot.
+>
+> Use `@slot default` to describe an inferred default slot. Annotation names are matched case-insensitively.
 
 The comment must appear before component markup, `<style>`, or `<script>` elements. A byte-order mark, whitespace, and ordinary leading comments may precede it. Authored text is displayed literally rather than interpreted as Markdown or HTML.
 
@@ -127,7 +129,13 @@ VS Code's standard Find All References works on components, so the shortcuts you
 
 ![VS Code: Shift+F12 on the @bascik comment of book-card.html opens Peek References listing featured-row.html, gifts.html, and shop.html; selecting the usage in featured-row.html previews it, and Enter opens that component at the tag](/assets/vscode/find-references@2x.webp)
 
-`Shift+F12` opens Peek References, which previews each usage in place. Select one and press `Enter` to open it. To list them in the References panel instead, right-click and choose **Find All References**, or press `Shift+Option+F12` (`Shift+Alt+F12` on Windows and Linux). Each result is the tag name in an opening tag, and self-closing tags count. A tag inside an HTML comment, an attribute value, or a `<script>`, `<style>`, or `<textarea>` body is not a usage, because Bascik does not expand it there. Results include unsaved edits in open files, and follow files you add, change, or delete.
+`Shift+F12` opens Peek References, which previews each usage in place. Select one and press `Enter` to open it.
+
+To list them in the References panel instead, right-click and choose **Find All References**, or press `Shift+Option+F12` (`Shift+Alt+F12` on Windows and Linux).
+
+Each result is the tag name in an opening tag, and self-closing tags count. A tag inside an HTML comment, an attribute value, or a `<script>`, `<style>`, or `<textarea>` body is not a usage, because Bascik does not expand it there.
+
+Results include unsaved edits in open files, and follow files you add, change, or delete.
 
 > **Source files only.** References come from the HTML files in your project, so a usage that only exists in the output of a build script, a Markdown file, or a server script is not listed.
 
@@ -153,7 +161,15 @@ A `<script type="text/typescript">` block is colored as TypeScript, with the gra
 
 Inside the block, VS Code's editing commands also work as they do in a `.ts` file: **Toggle Line Comment** (`Cmd+/` or `Ctrl+/`) adds `//` instead of `<!-- -->`, and bracket matching, auto-closing pairs, and TypeScript snippets follow TypeScript's rules. The `type` attribute can go anywhere in the tag, next to any directive, in single, double, or no quotes, and in a tag that Prettier wraps over several lines.
 
-The rest of the file is unchanged. Scripts with no `type`, `type="module"`, or another JavaScript type stay JavaScript, any other type stays as VS Code shows it, and `.ts` companion files are ordinary TypeScript files. A `</script>` inside a `//` or `/* */` comment ends the block, as VS Code does for a JavaScript block. One inside a string is colored as part of the string, again as in a JavaScript block, but a browser and Bascik end the script there, so write it as `<\/script>` in a string.
+The rest of the file is unchanged:
+
+- Scripts with no `type`, `type="module"`, or another JavaScript type stay JavaScript.
+- Any other type stays as VS Code shows it.
+- `.ts` companion files are ordinary TypeScript files.
+
+A `</script>` inside a `//` or `/* */` comment ends the block, as VS Code does for a JavaScript block.
+
+> **Strings.** One inside a string is colored as part of the string, again as in a JavaScript block, but a browser and Bascik end the script there, so write it as `<\/script>` in a string.
 
 > **Errors and imports come from Bascik.** VS Code's HTML support completes and describes names declared in the block itself, but it reports no type errors there and knows nothing about what the block imports. The extension adds TypeScript's errors and everything that needs another file, as the next two sections describe. Bascik's own checks, such as conflicting directives and unsafe server output, run inside the block too.
 
@@ -171,15 +187,42 @@ A type error in a `<script type="text/typescript">` block is underlined with Typ
 
 Each block is checked the way Bascik compiles it:
 
-- **Each block is checked in the scope it runs in.** A page's browser blocks become plain `<script>` elements, so they share the page's scope: a block can call a function another block declares, and declaring the same `const` in two blocks is an error. A component's browser blocks are each wrapped in a function when [`scoping.scriptBlocks`](/configuration#scopingscriptblocks) is on (the default), so they never see each other's names. A server-side block is a module of its own. Top-level `await` is reported in a browser block, which runs as a classic script, and allowed in a server-side block.
-- **A page's browser blocks are checked as the classic script they are.** Names a page's plain `<script>` elements declare are known to its TypeScript blocks, and so are the names declared by the scripts of components it uses when `scoping.scriptBlocks` is off (those are `any`). A top-level name is never reported as unused, even with `noUnusedLocals`, since markup such as `onclick="toggleSample()"` and later scripts can use it. A top-level `var` or `function`, and a name a plain `<script>` declares, is also a property of `window`, `self` and `globalThis`, so `function gtag() {}` followed by `window.gtag("js", new Date())` is not reported; `let`, `const` and `class` names are not properties of `window`, in TypeScript as in a browser. A `var` that a block types again (`var shared: number;`) after a plain script sets it is not reported as used before being assigned. `interface Window { dataLayer: unknown[] }` adds to the browser's `Window`, as it does in a classic script, for that page only: no two pages run together, so one page's additions never reach another page's checks. A component's additions hold on every page that uses it, scoped or not, since its script runs there: a `<ga-tag />` component that declares `interface Window { dataLayer: unknown[] }` lets the page call `window.dataLayer.push(...)`. A block with a syntax error is reported on its own and the page's other blocks are checked without it, as a browser skips that one script and runs the rest.
-- **A browser block and a server-side block see different globals.** A block with no directive runs in the browser, so it gets the DOM (`document`, `HTMLButtonElement`) and no Node.js. A block with `data-bascik-build`, `data-bascik-build-once`, `data-bascik-routes`, `data-bascik-server`, or `data-bascik-stream` runs in Node.js, so it gets Node.js's types when the project has `@types/node` installed, and no DOM. Without `@types/node`, it gets the web globals Node.js and workerd share (`Request`, `Response`, `URL`, `fetch`, `import.meta.url`), and Node.js's own globals (`process`) and built-in modules (`node:fs`) are known but untyped, so code that runs is never reported. Install `@types/node` to have them checked.
+- **Each block is checked in the scope it runs in.** A page's browser blocks become plain `<script>` elements, so they share the page's scope: a block can call a function another block declares, and declaring the same `const` in two blocks is an error.
+
+  A component's browser blocks are each wrapped in a function when [`scoping.scriptBlocks`](/configuration#scopingscriptblocks) is on (the default), so they never see each other's names. A server-side block is a module of its own.
+
+  Top-level `await` is reported in a browser block, which runs as a classic script, and allowed in a server-side block.
+
+- **A page's browser blocks are checked as the classic script they are.** Names a page's plain `<script>` elements declare are known to its TypeScript blocks, and so are the names declared by the scripts of components it uses when `scoping.scriptBlocks` is off (those are `any`).
+
+  A top-level name is never reported as unused, even with `noUnusedLocals`, since markup such as `onclick="toggleSample()"` and later scripts can use it.
+
+  A top-level `var` or `function`, and a name a plain `<script>` declares, is also a property of `window`, `self` and `globalThis`, so `function gtag() {}` followed by `window.gtag("js", new Date())` is not reported; `let`, `const` and `class` names are not properties of `window`, in TypeScript as in a browser.
+
+  A `var` that a block types again (`var shared: number;`) after a plain script sets it is not reported as used before being assigned.
+
+  `interface Window { dataLayer: unknown[] }` adds to the browser's `Window`, as it does in a classic script, for that page only: no two pages run together, so one page's additions never reach another page's checks.
+
+  A component's additions hold on every page that uses it, scoped or not, since its script runs there: a `<ga-tag />` component that declares `interface Window { dataLayer: unknown[] }` lets the page call `window.dataLayer.push(...)`.
+
+  A block with a syntax error is reported on its own and the page's other blocks are checked without it, as a browser skips that one script and runs the rest.
+
+- **A browser block and a server-side block see different globals.** A block with no directive runs in the browser, so it gets the DOM (`document`, `HTMLButtonElement`) and no Node.js.
+
+  A block with `data-bascik-build`, `data-bascik-build-once`, `data-bascik-routes`, `data-bascik-server`, or `data-bascik-stream` runs in Node.js, so it gets Node.js's types when the project has `@types/node` installed, and no DOM.
+
+  Without `@types/node`, it gets the web globals Node.js and workerd share (`Request`, `Response`, `URL`, `fetch`, `import.meta.url`), and Node.js's own globals (`process`) and built-in modules (`node:fs`) are known but untyped, so code that runs is never reported. Install `@types/node` to have them checked.
+
 - **A directive script's `export default` is typed.** A server or stream script's `request`, `context`, and `{ signal }` get their types (`ServerScript` from `@bascik/bascik`), a build script must return a string or an `html` value (`BuildScript`), and a routes script must return route objects (`RoutesScript`). This needs a version of `@bascik/bascik` that publishes these types; with an older one the parameters are not checked.
 - **Imports resolve as Bascik resolves them.** Relative imports resolve from the page's folder, `@/` resolves against [`scripts.importRoot`](/configuration#scriptsimportroot), and `.ts` extensions in import paths are allowed. A misspelled import path is underlined on the path.
 - **Your `tsconfig.json` applies.** The project's `tsconfig.json`, when it has one, sets options such as `strict` and its own `paths`; Bascik's settings go on top, and each kind of block keeps the libraries it needs, so a tsconfig written for Node.js still gives browser blocks the DOM. Without a tsconfig, blocks are checked with `strict` on.
 - **Unsaved edits count.** Errors update as you type in the page, and when you edit a `.ts` file the page imports, before either is saved.
 
-The check uses VS Code's own TypeScript, so there is nothing to install, and it runs beside the extension's other diagnostics without delaying them. Pages opened together are checked together, and once no open page has a TypeScript block for 30 seconds, the check gives its memory back until the next one opens. Scripts without `type="text/typescript"` are not type checked. To check in CI too, run [`bascik --check --typescript`](/cli#typescript-errors-with-typescript).
+The check uses VS Code's own TypeScript, so there is nothing to install, and it runs beside the extension's other diagnostics without delaying them.
+
+Pages opened together are checked together, and once no open page has a TypeScript block for 30 seconds, the check gives its memory back until the next one opens.
+
+Scripts without `type="text/typescript"` are not type checked. To check in CI too, run [`bascik --check --typescript`](/cli#typescript-errors-with-typescript).
 
 ### Imports in TypeScript Script Tags
 
@@ -198,7 +241,21 @@ In a `<script type="text/typescript">` block, what comes from another file works
 </script>
 ```
 
-VS Code's HTML support keeps answering for the names the page declares itself and for the DOM's globals, and the extension leaves those to it, so a suggestion or a signature is never listed twice. VS Code reads a server-side block with the DOM too, whatever its directive, so there a global that Node.js and the DOM both have (`console`, `setTimeout`, `fetch`, `URL`) and its members come from VS Code's library, and the extension adds only what VS Code does not know: Node.js's own globals and members (`process`, `Buffer`, `console.Console`) and the types Bascik gives the default export's parameters. Because VS Code sees every import as `any`, the extension also completes the names a module exports inside an import's braces (`import { | } from "@/lib/books.ts"`), and the members, methods and signatures of a library type reached through an import, such as `readingTime(1).` on a string or `books.map(` on an imported array. Hovering an imported name can show two cards, VS Code's (which sees the import as `any`) and the extension's. VS Code reads a block as TypeScript only when its `type` attribute is written exactly `type="text/typescript"` (or with single quotes). A block Bascik still compiles but VS Code does not recognize, such as `type="text/TypeScript"` or an unquoted `type=text/typescript`, gets every answer from the extension, its own names too. A block whose attribute is written in capitals, `TYPE="text/typescript"`, is read by VS Code as JavaScript, together with the page's plain scripts, so there VS Code answers the page's own names and the extension adds only what needs another file. With VS Code's built-in HTML Language Features extension disabled, the extension answers for the page's own names in every block.
+VS Code's HTML support keeps answering for the names the page declares itself and for the DOM's globals, and the extension leaves those to it, so a suggestion or a signature is never listed twice.
+
+VS Code reads a server-side block with the DOM too, whatever its directive. There a global that Node.js and the DOM both have (`console`, `setTimeout`, `fetch`, `URL`) and its members come from VS Code's library.
+
+The extension adds only what VS Code does not know: Node.js's own globals and members (`process`, `Buffer`, `console.Console`) and the types Bascik gives the default export's parameters.
+
+Because VS Code sees every import as `any`, the extension also completes the names a module exports inside an import's braces (`import { | } from "@/lib/books.ts"`), and the members, methods and signatures of a library type reached through an import, such as `readingTime(1).` on a string or `books.map(` on an imported array.
+
+Hovering an imported name can show two cards, VS Code's (which sees the import as `any`) and the extension's.
+
+VS Code reads a block as TypeScript only when its `type` attribute is written exactly `type="text/typescript"` (or with single quotes). A block Bascik still compiles but VS Code does not recognize, such as `type="text/TypeScript"` or an unquoted `type=text/typescript`, gets every answer from the extension, its own names too.
+
+A block whose attribute is written in capitals, `TYPE="text/typescript"`, is read by VS Code as JavaScript, together with the page's plain scripts, so there VS Code answers the page's own names and the extension adds only what needs another file.
+
+With VS Code's built-in HTML Language Features extension disabled, the extension answers for the page's own names in every block.
 
 These features use the same TypeScript as the errors, so the [TypeScript settings](#typescript-settings) apply, and they need no setup. Scripts without `type="text/typescript"` get none of them. Rename, quick fixes, and adding a missing import are not offered.
 
@@ -250,12 +307,22 @@ These checks apply to component files only: the component's `.html` file and the
 
 ### Audit Server and Stream Scripts
 
-Server and stream script diagnostics enforce the runtime contract and flag output contexts that need special handling. The markup rules below also run in build and routes scripts, and in the `.ts` and `.js` files those scripts and API routes import (a build script's `src/lib/` helper, for example), as soon as you open the file. An open helper is checked again as you type in a page or module that starts or stops importing it, before you save. Helpers of server and stream scripts and API routes get every sink rule; helpers only build scripts import get the build-time ones: see [the Linter](/tools/linter#server-script-unescaped-markup) for which files count.
+Server and stream script diagnostics enforce the runtime contract and flag output contexts that need special handling.
+
+The markup rules below also run in build and routes scripts, and in the `.ts` and `.js` files those scripts and API routes import (a build script's `src/lib/` helper, for example), as soon as you open the file. An open helper is checked again as you type in a page or module that starts or stops importing it, before you save.
+
+Helpers of server and stream scripts and API routes get every sink rule; helpers only build scripts import get the build-time ones: see [the Linter](/tools/linter#server-script-unescaped-markup) for which files count.
 
 - An inline server or stream script must `export default` a handler function.
 - Server and stream scripts may import `@bascik/bascik/html`, and nothing else from `@bascik/bascik`, which is build tooling.
 - A default export that returns a `Response` (`return new Response(...)`, `return Response.json(...)`) gets `server-script-returns-response`: the return value is spliced into the page as markup, so return a string or an `html` value, and put a Response in an [API route](/api-routes).
-- A markup template that interpolates a value without `html` gets `server-script-unescaped-markup` on that hole, with the quick fix **Wrap template in html\`...\`**, which adds the tag and the import. The fix is not offered when a hole calls a hand-written escaper such as `escape(q)`, holds a joined string, or calls a function from a project module (`productCard(p)`, which may return markup), because wrapping would escape that markup, nor on an XML template such as a sitemap, nor where the template's value reaches a `string` type (a function annotated `: string`), which the wrapped `SafeHtml` value would not fit.
+- A markup template that interpolates a value without `html` gets `server-script-unescaped-markup` on that hole, with the quick fix **Wrap template in html\`...\`**, which adds the tag and the import.
+
+  The fix is not offered:
+  - when a hole calls a hand-written escaper such as `escape(q)`, holds a joined string, or calls a function from a project module (`productCard(p)`, which may return markup), because wrapping would escape that markup;
+  - on an XML template such as a sitemap;
+  - where the template's value reaches a `string` type (a function annotated `: string`), which the wrapped `SafeHtml` value would not fit.
+
 - Template substitutions in URL attributes, event handlers, unquoted attributes, inline scripts, and CSS contexts receive targeted warnings because normal HTML escaping is not sufficient there. Inside an `html` template, the ones `html` refuses are errors.
 - `esc()` inside an `html` template is reported as `html-escaped-twice`, and a `.join("")` of `html` values inside one as `html-joined-string`. Both would show escaped tags as text on the page.
 - A `throw`, `Promise.reject()` or executor `reject()` whose value can never be an `Error` (`throw "not found"`, `throw null`, `Promise.reject()`) gets `throw-non-error` on the value, in every directive script, API route and module they run in Node, since only an `Error` carries the stack trace that names the line. On a string or template literal, the quick fix **Wrap in new Error(...)** keeps the text.
@@ -304,11 +371,26 @@ A project gets this setting in one of three ways. None of them touches your user
 
 - **`npm create bascik`** writes it to the new project's `.vscode/settings.json`, so it works for teammates before they install the extension.
 - **`bascik init`** adds it to `.vscode/settings.json` in the current folder, and keeps any settings that file already has.
-- **The extension's prompt, or pasting it yourself.** When the extension starts in a workspace that holds a `bascik.config.js`, `bascik.config.mjs`, or `bascik.config.ts` and nobody has set `html.validate.scripts` in the user, workspace, or folder settings, it shows one message (unless VS Code's built-in **HTML Language Features** extension is disabled: then nothing checks inline scripts, the error cannot appear, and the extension asks nothing) that explains the false error, with two buttons. **Add to workspace settings** writes the setting to `.vscode/settings.json` in each Bascik folder and keeps what that file already has. **Don't ask again** stops the message for that workspace. The message shows at most once per window. Or paste the JSON above into `.vscode/settings.json` at the project root; if the file already has settings, add the `"html.validate.scripts": false` line inside its braces.
+- **The extension's prompt, or pasting it yourself.** When the extension starts in a workspace that holds a `bascik.config.js`, `bascik.config.mjs`, or `bascik.config.ts` and nobody has set `html.validate.scripts` in the user, workspace, or folder settings, it shows one message that explains the false error, with two buttons.
+
+  If VS Code's built-in **HTML Language Features** extension is disabled, nothing checks inline scripts, the error cannot appear, and the extension asks nothing.
+
+  - **Add to workspace settings** writes the setting to `.vscode/settings.json` in each Bascik folder and keeps what that file already has.
+  - **Don't ask again** stops the message for that workspace.
+
+  The message shows at most once per window.
+
+  Or paste the JSON above into `.vscode/settings.json` at the project root; if the file already has settings, add the `"html.validate.scripts": false` line inside its braces.
 
 The extension never changes the setting without your click, and it never asks when the value is already set either way. A project that wants VS Code's check can set it to `true`.
 
-Here is what you give up. With the setting off, VS Code no longer reports JavaScript syntax errors or type and semantic errors for code inside `<script>` tags in `.html` files: no red underlines and no Problems entries for it. Completions, hover, `<style>` checks, and checks in `.js` and `.ts` files work as before. The Bascik language server still checks Bascik's own rules inside scripts, such as conflicting directives and unsafe server output, in the editor and under `bascik --check`, but it does not check general JavaScript syntax in an inline script either. Script errors are still caught when the code loads:
+Here is what you give up.
+
+With the setting off, VS Code no longer reports JavaScript syntax errors or type and semantic errors for code inside `<script>` tags in `.html` files: no red underlines and no Problems entries for it.
+
+Completions, hover, `<style>` checks, and checks in `.js` and `.ts` files work as before.
+
+The Bascik language server still checks Bascik's own rules inside scripts, such as conflicting directives and unsafe server output, in the editor and under `bascik --check`, but it does not check general JavaScript syntax in an inline script either. Script errors are still caught when the code loads:
 
 - **A build script or server script** with a syntax error fails at load, with the file and line. The dev server prints the error and leaves that page out (it returns 404), and `bascik --build` fails.
 - **A script for the browser** with a syntax error shows the error in the browser console when the page loads.
@@ -363,7 +445,11 @@ Configure extension behavior per project without modifying application config (`
 }
 ```
 
-A `bascik.ext.ts` or `bascik.ext.js` is read without running it, so it holds literal values only: `export default { ... }` (with `satisfies` after it if you like), `const config: BascikExtensionConfig = { ... }; export default config;`, or `module.exports = { ... }`. The first of these files present is the config. When it cannot be read (invalid JSON, a computed value, no default export, or a file the editor may not open), the language server ignores it, without falling back to the next name, and logs the file, line, and reason to the **Bascik** output panel, or to the terminal under `--check`.
+A `bascik.ext.ts` or `bascik.ext.js` is read without running it, so it holds literal values only: `export default { ... }` (with `satisfies` after it if you like), `const config: BascikExtensionConfig = { ... }; export default config;`, or `module.exports = { ... }`.
+
+The first of these files present is the config.
+
+When it cannot be read (invalid JSON, a computed value, no default export, or a file the editor may not open), the language server ignores it, without falling back to the next name, and logs the file, line, and reason to the **Bascik** output panel, or to the terminal under `--check`.
 
 ### TypeScript Settings
 
@@ -374,7 +460,17 @@ Two settings control the TypeScript errors and import features in script tags:
 | `bascik.typescript.enabled` | `true`  | Report TypeScript errors in `type="text/typescript"` blocks, and answer hover, completion, definition, and signature help for imports there. Turn it off to keep only Bascik's own diagnostics                                                                           |
 | `bascik.typescript.path`    | `""`    | An absolute path to a `typescript` package folder (TypeScript 5 or 6) to check with instead of VS Code's own. A relative path is rejected, not read from the open workspace. It is a user setting only, so a workspace you open cannot choose code for the editor to run |
 
-The extension never bundles TypeScript. It looks for one in this order: the folder `bascik.typescript.path` names, then the TypeScript VS Code ships with, then the project's own `typescript` package. When `bascik.typescript.path` names a folder that cannot be used (a typo, a relative path, a folder that is not a `typescript` package, TypeScript 7, or a TypeScript older than 5), VS Code shows a warning once and the check uses VS Code's own TypeScript instead. TypeScript 7 publishes no language service for other programs to use, so a TypeScript 7 install is skipped, and so is one older than TypeScript 5, which cannot resolve `.ts` imports as Bascik does. When no usable TypeScript is found, the checks are off and the **Bascik** output panel says why, once. Changing either setting restarts the language server.
+The extension never bundles TypeScript. It looks for one in this order:
+
+1. the folder `bascik.typescript.path` names;
+2. then the TypeScript VS Code ships with;
+3. then the project's own `typescript` package.
+
+When `bascik.typescript.path` names a folder that cannot be used (a typo, a relative path, a folder that is not a `typescript` package, TypeScript 7, or a TypeScript older than 5), VS Code shows a warning once and the check uses VS Code's own TypeScript instead.
+
+TypeScript 7 publishes no language service for other programs to use, so a TypeScript 7 install is skipped, and so is one older than TypeScript 5, which cannot resolve `.ts` imports as Bascik does.
+
+When no usable TypeScript is found, the checks are off and the **Bascik** output panel says why, once. Changing either setting restarts the language server.
 
 ### Filter Generic Editor Word Suggestions
 
@@ -390,15 +486,28 @@ VS Code by default offers word-based completions derived from surrounding text i
 
 The extension discovers Bascik configs recursively inside every VS Code workspace folder. Each config directory is treated as an independent project with its own component roots, import root, component usage index, navigation, hover details, and diagnostics.
 
-When projects are nested, the closest enclosing project owns the file. Separate workspace folders remain isolated. A workspace folder with no Bascik config still receives zero-config support with `src/components` and `src` as the defaults, as long as its root has a language server config (`bascik.ext.json`, `.bascikrc.json`, `bascik.ext.ts`, or `bascik.ext.js`) or its `package.json` lists `@bascik/bascik` or `@bascik/language-server` in `dependencies`, `devDependencies`, `peerDependencies`, or `optionalDependencies`. A folder with none of these is not a Bascik project, such as a React or Vue app that has its own `src/components` and `src/api`: it gets no Bascik diagnostics, and the **Bascik** output panel says why, once. Adding a `bascik.config.*` turns the checks on right away; adding a language server config or the dependency turns them on at your next edit. Neither needs a reload.
+When projects are nested, the closest enclosing project owns the file. Separate workspace folders remain isolated.
 
-Component discovery follows `directory.components` in the owning project's config file, found in the same order the CLI uses: `bascik.config.js`, then `bascik.config.mjs`, then `bascik.config.ts`. When a folder holds more than one, the first in that order wins, so the editor and the build read the same file. It supports one component directory, multiple directories, absolute paths, and relative paths, including shared component directories outside the project root.
+A workspace folder with no Bascik config still receives zero-config support with `src/components` and `src` as the defaults, as long as:
+
+- its root has a language server config (`bascik.ext.json`, `.bascikrc.json`, `bascik.ext.ts`, or `bascik.ext.js`);
+- or its `package.json` lists `@bascik/bascik` or `@bascik/language-server` in `dependencies`, `devDependencies`, `peerDependencies`, or `optionalDependencies`.
+
+A folder with none of these is not a Bascik project, such as a React or Vue app that has its own `src/components` and `src/api`: it gets no Bascik diagnostics, and the **Bascik** output panel says why, once.
+
+Adding a `bascik.config.*` turns the checks on right away; adding a language server config or the dependency turns them on at your next edit. Neither needs a reload.
+
+Component discovery follows `directory.components` in the owning project's config file, found in the same order the CLI uses: `bascik.config.js`, then `bascik.config.mjs`, then `bascik.config.ts`. When a folder holds more than one, the first in that order wins, so the editor and the build read the same file.
+
+It supports one component directory, multiple directories, absolute paths, and relative paths, including shared component directories outside the project root.
 
 Config files, component directories, project HTML usage, and `.ts` and `.js` modules are watched for changes. Creating, editing, renaming, or deleting them refreshes extension state automatically, so reopening VS Code is not required: when a closed module starts or stops importing a helper, the open helper's markup diagnostics follow.
 
 ## How It Works
 
-The extension does not analyze anything itself. It starts `@bascik/language-server`, which ships inside the extension, and connects it to VS Code. Every diagnostic, completion, hover, definition, and reference on this page comes from that server. The same server runs under [`bascik --check`](/cli#static-analysis-with-bascik-check) and in other editors, so a squiggle in VS Code is the same finding CI reports.
+The extension does not analyze anything itself. It starts `@bascik/language-server`, which ships inside the extension, and connects it to VS Code.
+
+Every diagnostic, completion, hover, definition, and reference on this page comes from that server. The same server runs under [`bascik --check`](/cli#static-analysis-with-bascik-check) and in other editors, so a squiggle in VS Code is the same finding CI reports.
 
 If diagnostics ever look stale or missing, open the **Bascik** output panel to see the server's log. Reloading the window restarts it.
 

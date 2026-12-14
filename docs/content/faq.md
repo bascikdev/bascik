@@ -10,11 +10,19 @@ The spelling comes from my maternal grandmother's maiden name. So the name is un
 
 ## Isn't BASIC already a programming language?
 
-Yes. In fact some of my earliest exposure to programming was to TI-Basic on my friend's calculator. BASIC is an old programming language and enough time has passed. It can take on new meaning.
+Yes. In fact some of my earliest exposure to programming was to TI-Basic on my friend's calculator.
+
+BASIC is an old programming language and enough time has passed. It can take on new meaning.
 
 ## What is Bascik?
 
-Bascik is a build tool for HTML components with automatically scoped CSS and JS. Zero runtime. The code that ships is the code you wrote. You write reusable components in vanilla HTML, CSS, and JavaScript. At build time, Bascik resolves your custom tags to their component source, scopes CSS and JavaScript so they never collide across instances, and outputs a directory of vanilla HTML files.
+Bascik is a build tool for HTML components with automatically scoped CSS and JS. Zero runtime. The code that ships is the code you wrote.
+
+You write reusable components in vanilla HTML, CSS, and JavaScript. At build time, Bascik:
+
+- resolves your custom tags to their component source
+- scopes CSS and JavaScript so they never collide across instances
+- outputs a directory of vanilla HTML files
 
 By default the output is fully static and can be hosted anywhere. If you need per-request dynamic content, the [production server](/production-server) lets you run [server scripts](/scripts/server) that inject into specific sections of a page at request time, while everything else stays static.
 
@@ -26,13 +34,21 @@ Bascik was created by [Collin Thomas](https://github.com/collin-thomas).
 
 ## Why did you build Bascik?
 
-I started building Bascik in late 2022. I wanted to build the fastest websites. As soon as you have more than just a single page, you need components to share elements, like a nav or footer, across pages. I thought modern HTML, CSS, and JavaScript have gotten so good and widely adopted by browsers that I don't need or want any abstraction layer from a framework getting in the way. I definitely didn't want JavaScript as a runtime bottleneck.
+I started building Bascik in late 2022. I wanted to build the fastest websites. As soon as you have more than just a single page, you need components to share elements, like a nav or footer, across pages.
 
-Components have always been a JavaScript thing. Web Components tried to make it native but it's still JavaScript. There's always shadow DOM or virtual DOM involved with components. I decided we don't need any of that. Think about it, you can write HTML, CSS, and JavaScript and use it in multiple places on a site, you just need to copy it and scope it. To automate that, at it's core, it's just a bunch of regular expressions.
+I thought modern HTML, CSS, and JavaScript have gotten so good and widely adopted by browsers that I don't need or want any abstraction layer from a framework getting in the way. I definitely didn't want JavaScript as a runtime bottleneck.
+
+Components have always been a JavaScript thing. Web Components tried to make it native but it's still JavaScript.
+
+There's always shadow DOM or virtual DOM involved with components. I decided we don't need any of that.
+
+Think about it, you can write HTML, CSS, and JavaScript and use it in multiple places on a site, you just need to copy it and scope it. To automate that, at its core, it's just a bunch of regular expressions.
 
 That might seem like a big undertaking, but the web standards are so well defined that you have an obtainable target. It'll just take some effort. So that's what I did.
 
-Then I saw the rise of AI-assisted coding and thought, this tool I've been building is going to be perfect for that. Web development frameworks and tooling primarily exists to make tasks easier for developers. But when the levels of abstraction start getting in the way, a tool that doesn't impose its own rules and instead uses the fundamental web languages is going to be great for both developers and AI-assisted coding.
+Then I saw the rise of AI-assisted coding and thought, this tool I've been building is going to be perfect for that.
+
+Web development frameworks and tooling primarily exists to make tasks easier for developers. But when the levels of abstraction start getting in the way, a tool that doesn't impose its own rules and instead uses the fundamental web languages is going to be great for both developers and AI-assisted coding.
 
 ## Will there ever be a version 2.0.0 of Bascik?
 
@@ -58,31 +74,62 @@ A directory of plain `.html` files (and your assets). No client-side JavaScript 
 
 ## Does Bascik add any JavaScript to my pages?
 
-No. Bascik is a build-time tool. The output is vanilla HTML, CSS, and exactly the JavaScript you wrote. No runtime script is injected into your pages.
+No. Bascik is a build-time tool.
+
+The output is vanilla HTML, CSS, and exactly the JavaScript you wrote. No runtime script is injected into your pages.
 
 ## How does Bascik's scoping compare with `<template>` and Web Components?
 
-A native `<template>` stores inert markup for a script to clone; it does not resolve reusable component files or scope CSS. Bascik components are expanded at build time instead. You can still put a `<template>` inside a Bascik component and clone it at runtime: Bascik scopes its authored markup and CSS during the build, and the cloned elements keep those scoped names. See the [runtime template example](/how-to/interactivity#fetch-with-loading-and-error-states).
+A native `<template>` stores inert markup for a script to clone; it does not resolve reusable component files or scope CSS. Bascik components are expanded at build time instead.
 
-Web Components are browser-native custom elements, and Shadow DOM can isolate their styles. Bascik component tags are build-time source markers, compiled away before the browser sees them. Bascik rewrites CSS selectors and markup names in the regular DOM; it does not create a Shadow DOM boundary, so global CSS can still affect the elements.
+You can still put a `<template>` inside a Bascik component and clone it at runtime: Bascik scopes its authored markup and CSS during the build, and the cloned elements keep those scoped names. See the [runtime template example](/how-to/interactivity#fetch-with-loading-and-error-states).
 
-Use `<template>` for a fragment a script will clone, Web Components when you need browser-native custom elements or Shadow DOM, and Bascik components for reusable source markup expanded at build time with scoped CSS and no component runtime.
+Web Components are browser-native custom elements, and Shadow DOM can isolate their styles. Bascik component tags are build-time source markers, compiled away before the browser sees them.
+
+Bascik rewrites CSS selectors and markup names in the regular DOM; it does not create a Shadow DOM boundary, so global CSS can still affect the elements.
+
+Use:
+
+- `<template>` for a fragment a script will clone
+- Web Components when you need browser-native custom elements or Shadow DOM
+- Bascik components for reusable source markup expanded at build time with scoped CSS and no component runtime
 
 ## Does Bascik enforce semantic HTML?
 
-No. Bascik ships the markup you wrote and never rewrites or rejects it, so a `<div>` stays a `<div>` and a `<nav>` stays a `<nav>`. It guides and warns instead. [Component Best Practices](/component-best-practices#use-htmls-elements) has the checklist, and the `bascik` agent skill's `audit-components.mjs` warns about a clickable `<div>`, a component whose root is a `<div>` where a `<nav>` or `<article>` fits, a skipped heading level, an image with no `alt`, a form control with no label, and a page with no `<main>`.
+No. Bascik ships the markup you wrote and never rewrites or rejects it, so a `<div>` stays a `<div>` and a `<nav>` stays a `<nav>`. It guides and warns instead.
+
+[Component Best Practices](/component-best-practices#use-htmls-elements) has the checklist, and the `bascik` agent skill's `audit-components.mjs` warns about:
+
+- a clickable `<div>`
+- a component whose root is a `<div>` where a `<nav>` or `<article>` fits
+- a skipped heading level
+- an image with no `alt`
+- a form control with no label
+- a page with no `<main>`
 
 ## Can I use Bascik with JavaScript libraries like Alpine.js or HTMX?
 
-Yes. Bascik's output is vanilla HTML. Any library that works with HTML works with Bascik. Drop a `<script>` tag in and it loads like it always has. See the [JavaScript Libraries](/libraries) page for examples.
+Yes. Bascik's output is vanilla HTML. Any library that works with HTML works with Bascik.
+
+Drop a `<script>` tag in and it loads like it always has. See the [JavaScript Libraries](/libraries) page for examples.
 
 ## Can I use an npm package with no CDN build?
 
-Yes, by bundling it yourself. Bascik does not rewrite bare specifiers in client-side scripts, so `import x from 'some-package'` in a `<script type="module">` fails in the browser. Run esbuild as a `pipeline.exec` step with `phase: 'pre'`, write the bundle into `dist/assets/js/`, and import it from the page with a root-relative URL. See [Bundling npm Packages](/how-to/bundling-npm-packages) for the full recipe.
+Yes, by bundling it yourself. Bascik does not rewrite bare specifiers in client-side scripts, so `import x from 'some-package'` in a `<script type="module">` fails in the browser.
+
+1. Run esbuild as a `pipeline.exec` step with `phase: 'pre'`.
+2. Write the bundle into `dist/assets/js/`.
+3. Import it from the page with a root-relative URL.
+
+See [Bundling npm Packages](/how-to/bundling-npm-packages) for the full recipe.
 
 ## Which templating library should I use with Bascik?
 
-**Handlebars** is the recommended option. It is small, its logic-less design fits a build-time system where the template is evaluated once and the result is static HTML, and it escapes values by default. For a single interpolated value on a single page, a roughly fifteen-line dependency-free helper is enough; when it grows past about twenty lines, that is the signal to reach for Handlebars. If your team already knows EJS or Nunjucks, keep using it. See [Templating](/how-to/templating) for the full guide.
+**Handlebars** is the recommended option. It is small, its logic-less design fits a build-time system where the template is evaluated once and the result is static HTML, and it escapes values by default.
+
+For a single interpolated value on a single page, a roughly fifteen-line dependency-free helper is enough; when it grows past about twenty lines, that is the signal to reach for Handlebars.
+
+If your team already knows EJS or Nunjucks, keep using it. See [Templating](/how-to/templating) for the full guide.
 
 ## Does Bascik run on Windows?
 
@@ -105,19 +152,33 @@ Tag names come from the filename only, so subfolders do not create separate name
 
 ## Do I need to restart the dev server when I add a new component?
 
-No. The dev server watches the components directory. Drop a new `.html` (or paired `.css`) file in and all pages that use that tag are automatically re-transpiled and reloaded. No restart required.
+No. The dev server watches the components directory.
+
+Drop a new `.html` (or paired `.css`) file in and all pages that use that tag are automatically re-transpiled and reloaded. No restart required.
 
 ## How do I share components between projects?
 
-A components directory is plain files, so sharing means using `bascik add` from an npm package, copying files directly, or using a git submodule. Component names derive from filenames regardless of subfolder nesting, so a copied component that collides with a local one fails the build by design; rename with a prefix on the way in. See [Sharing Components](/how-to/sharing-components).
+A components directory is plain files, so sharing means one of:
+
+- using `bascik add` from an npm package
+- copying files directly
+- using a git submodule
+
+Component names derive from filenames regardless of subfolder nesting, so a copied component that collides with a local one fails the build by design; rename with a prefix on the way in. See [Sharing Components](/how-to/sharing-components).
 
 ## Is there a component registry?
 
-No. Bascik does not host a centralized component registry or index. Instead, Bascik uses standard npm packages as the distribution mechanism via the `bascik.components` field in `package.json`. You install packages using standard package managers (npm, yarn, pnpm) and copy components in with `bascik add`. This avoids a proprietary registry ecosystem, lets you inspect installed files directly, and keeps the build independent of remote network registries.
+No. Bascik does not host a centralized component registry or index.
+
+Instead, Bascik uses standard npm packages as the distribution mechanism via the `bascik.components` field in `package.json`. You install packages using standard package managers (npm, yarn, pnpm) and copy components in with `bascik add`.
+
+This avoids a proprietary registry ecosystem, lets you inspect installed files directly, and keeps the build independent of remote network registries.
 
 ## What happens if I edit a component I added?
 
-The copied files belong to your project and are meant to be customized. When you edit a copied component, `bascik-lock.json` detects the content modification via its recorded SHA-256 hash. If you later re-run `bascik add <package>`, Bascik protects your work by refusing to overwrite your modified files unless you explicitly pass the `--force` flag.
+The copied files belong to your project and are meant to be customized.
+
+When you edit a copied component, `bascik-lock.json` detects the content modification via its recorded SHA-256 hash. If you later re-run `bascik add <package>`, Bascik protects your work by refusing to overwrite your modified files unless you explicitly pass the `--force` flag.
 
 ## What happens if I place other files or helper modules in my component directory?
 
@@ -137,13 +198,22 @@ Static assets intended to be served directly as public URLs should be placed in 
 
 When a component `.html` file includes a `<script src="counter.ts"></script>` tag pointing to a local file in its component directory, Bascik resolves and inlines that script at build time.
 
-A `.ts` or `.mts` companion is stripped to JavaScript first (erasable syntax only, no configuration needed). Bascik then wraps the script in an isolated IIFE, rewrites DOM selector calls for scoping, runs any `minify.js` step, and attaches a DevTools `//# sourceURL` directive on its own final line, mapping directly back to your source `.ts`/`.js` file. Inline blocks can opt in with `<script type="text/typescript">`; an ordinary unmarked `<script>` stays JavaScript, and Bascik warns when it finds TypeScript syntax there.
+A `.ts` or `.mts` companion is stripped to JavaScript first (erasable syntax only, no configuration needed). Bascik then:
+
+1. wraps the script in an isolated IIFE
+2. rewrites DOM selector calls for scoping
+3. runs any `minify.js` step
+4. attaches a DevTools `//# sourceURL` directive on its own final line, mapping directly back to your source `.ts`/`.js` file
+
+Inline blocks can opt in with `<script type="text/typescript">`; an ordinary unmarked `<script>` stays JavaScript, and Bascik warns when it finds TypeScript syntax there.
 
 Unreferenced local files are ignored so Node build/server helpers are never accidentally bundled into client code. External `<script src="...">` links pointing to CDNs or global assets are left untouched and passed through to the page output.
 
 ## How do I put a prop into an attribute?
 
-Add `data-bascik-attr-{attribute}="{propName}"` to the target element in the component template. For example, `<a data-bascik-attr-href="link">` reads `data-bascik-prop-link="/about"` from the component usage and emits `<a href="/about">`. This works on non-root elements, unlike attribute inheritance. It is a build-time `data-*` directive, not a variable or templating expression. See [Props](/props#put-a-prop-in-an-attribute).
+Add `data-bascik-attr-{attribute}="{propName}"` to the target element in the component template. For example, `<a data-bascik-attr-href="link">` reads `data-bascik-prop-link="/about"` from the component usage and emits `<a href="/about">`.
+
+This works on non-root elements, unlike attribute inheritance. It is a build-time `data-*` directive, not a variable or templating expression. See [Props](/props#put-a-prop-in-an-attribute).
 
 ## Where should I put images and fonts?
 
@@ -160,7 +230,10 @@ The following files are **excluded** from static asset copying:
 - **`.html` page templates**: compiled into output HTML pages in `dist/`.
 - **Source and documentation files**: `.ts`, `.mjs`, `.cjs`, `.mts`, `.cts`, `.map`, and `.md`.
 - **Test files**: any file matching `*.test.*` or `*.spec.*` (such as `styles.test.ts` or `api.spec.js`).
-- **Hidden paths**: any dotfile or file inside a dot-directory. The exception is a top-level `src/pages/.well-known/` directory, which is published to `/.well-known/` (see [Well-Known URIs](/deployment#well-known-uris)). A host that needs a dotfile such as `/.nojekyll` can publish them all with [`security.hideDotfiles: false`](/configuration#security); check `src/pages` for stray files such as `.DS_Store` first. `/.bascik/` stays private either way.
+- **Hidden paths**: any dotfile or file inside a dot-directory.
+  - The exception is a top-level `src/pages/.well-known/` directory, which is published to `/.well-known/` (see [Well-Known URIs](/deployment#well-known-uris)).
+  - A host that needs a dotfile such as `/.nojekyll` can publish them all with [`security.hideDotfiles: false`](/configuration#security); check `src/pages` for stray files such as `.DS_Store` first.
+  - `/.bascik/` stays private either way.
 - **Dependencies**: any file inside a `node_modules` directory.
 - **Inlined stylesheets**: global CSS files configured in `assets.inlineStyles` (injected directly into page `<head>` blocks).
 - **Component directory files**: everything in `src/components/` is source-only and never copied directly to `dist/`.
@@ -171,21 +244,38 @@ The following files are **excluded** from static asset copying:
 
 Add `src/pages/404.html` for not found errors or `src/pages/500.html` for server errors.
 
-Bascik supports custom error pages by convention without needing any configuration. In production server mode, `src/pages/500.html` is transpiled at boot and served whenever an internal error occurs. If absent, a minimal built-in document is served instead. For static sites, `dist/404.html` and `dist/500.html` are standard files ready for your static host or CDN.
+Bascik supports custom error pages by convention without needing any configuration.
+
+- **Production server mode:** `src/pages/500.html` is transpiled at boot and served whenever an internal error occurs. If absent, a minimal built-in document is served instead.
+- **Static sites:** `dist/404.html` and `dist/500.html` are standard files ready for your static host or CDN.
 
 ## How do I keep server scripts safe?
 
-Build every server and stream script's output with `html` from `@bascik/bascik/html`: `` return html`<p>${q}</p>` ``. It escapes each value for where it lands, turns `javascript:` URLs into `about:invalid`, and throws on places escaping cannot make safe, such as an `onclick` value or a `<script>` body. Sanitize CMS or Markdown HTML, then insert it with `raw()`; give client scripts data through `data-*` attributes or `json()`; and turn on a Content-Security-Policy with the `contentSecurityPolicy` option. The linter warns about templates that skip `html`. See [Security](/scripts/security) for the whole picture and [HTML Helpers](/html-helpers) for the API.
+Build every server and stream script's output with `html` from `@bascik/bascik/html`: `` return html`<p>${q}</p>` ``. It escapes each value for where it lands, turns `javascript:` URLs into `about:invalid`, and throws on places escaping cannot make safe, such as an `onclick` value or a `<script>` body.
+
+Beyond `html`:
+
+- Sanitize CMS or Markdown HTML, then insert it with `raw()`.
+- Give client scripts data through `data-*` attributes or `json()`.
+- Turn on a Content-Security-Policy with the `contentSecurityPolicy` option.
+
+The linter warns about templates that skip `html`. See [Security](/scripts/security) for the whole picture and [HTML Helpers](/html-helpers) for the API.
 
 ## How do I generate pages dynamically from a CMS, database, or API?
 
 Use [Dynamic Routes](/scripts/dynamic-routes). Create a template file with bracket parameter syntax in its filename (such as `src/pages/blog/[slug].html` or `src/pages/products/[id].html`) and add a `<script data-bascik-routes>` script.
 
-The script runs in Node.js at build time, queries your headless CMS, database, or REST API, and exports a default callable function returning an array of `{ params, data? }` route objects. Bascik expands the single template into concrete static HTML pages in `dist/`. Inside the template, `<script data-bascik-build>` blocks read the route params and data from `process.env.BASCIK_ROUTE`.
+The script runs in Node.js at build time, queries your headless CMS, database, or REST API, and exports a default callable function returning an array of `{ params, data? }` route objects.
+
+Bascik expands the single template into concrete static HTML pages in `dist/`. Inside the template, `<script data-bascik-build>` blocks read the route params and data from `process.env.BASCIK_ROUTE`.
 
 ## Should I fingerprint my assets?
 
-Probably not. Bascik inlines component CSS and JavaScript, so fingerprinting only matters for images, fonts, and other copied page assets. The production server already sends content-hash `ETag` headers, and `http.cacheControl` tunes per-extension caching with no build step. Fingerprinting is for immutable, far-future caching on a CDN, and it will not improve a Lighthouse score (`uses-long-cache-ttl` is unweighted in Lighthouse 10 and later). See [Asset Fingerprinting](/how-to/asset-fingerprinting).
+Probably not. Bascik inlines component CSS and JavaScript, so fingerprinting only matters for images, fonts, and other copied page assets.
+
+The production server already sends content-hash `ETag` headers, and `http.cacheControl` tunes per-extension caching with no build step.
+
+Fingerprinting is for immutable, far-future caching on a CDN, and it will not improve a Lighthouse score (`uses-long-cache-ttl` is unweighted in Lighthouse 10 and later). See [Asset Fingerprinting](/how-to/asset-fingerprinting).
 
 ## How can I speed up development when my site has many static assets?
 
@@ -199,17 +289,23 @@ export default defineConfig({
 
 Bascik then links unchanged assets from `src/pages/` into `dist/` instead of copying their bytes on each development startup. It still copies files that Bascik transforms, such as minified CSS or JavaScript and rewritten web manifests. Production builds always create regular files, never symlinks.
 
-Restart the dev server after changing configuration. Each dev startup clears `dist/`, so previously copied assets are recreated as links. On Windows, if symlink permissions are unavailable, Bascik warns once and falls back to copying. Enable Developer Mode or grant symlink permission to use the faster path.
+Restart the dev server after changing configuration. Each dev startup clears `dist/`, so previously copied assets are recreated as links.
+
+On Windows, if symlink permissions are unavailable, Bascik warns once and falls back to copying. Enable Developer Mode or grant symlink permission to use the faster path.
 
 ## Why do build scripts export a function instead of using console.log()?
 
 Build scripts (`<script data-bascik-build>`) and dynamic route scripts (`<script data-bascik-routes>`) run as standard ECMAScript modules outside the browser. They export a callable default function that returns their result: an HTML string for build scripts, or an array of route entries for dynamic route scripts.
 
-Standard console methods (`console.log()`, `console.error()`) write diagnostic logs to the terminal for debugging only. By separating the result channel from standard output, diagnostic messages from user code and third-party dependencies never leak into generated HTML markup or corrupt route payloads. If you need request-time server rendering with access to the incoming request, server scripts (`<script data-bascik-server>`) export a default request handler function (`export default function(request) { return ... }`). See [Build Scripts](/scripts/build#handler-contract-console-logging).
+Standard console methods (`console.log()`, `console.error()`) write diagnostic logs to the terminal for debugging only. By separating the result channel from standard output, diagnostic messages from user code and third-party dependencies never leak into generated HTML markup or corrupt route payloads.
+
+If you need request-time server rendering with access to the incoming request, server scripts (`<script data-bascik-server>`) export a default request handler function (`export default function(request) { return ... }`). See [Build Scripts](/scripts/build#handler-contract-console-logging).
 
 ## Can I rebuild only part of my site?
 
-Yes. Run `bascik --build --only "<glob>"` to selectively transpile matching pages (e.g. `bascik --build --only "blog/**"`). Targeted builds do not clean the output directory, so your other compiled pages remain intact in `dist/`. Note that sitemap and robots generation is skipped during targeted builds to prevent delisting pages that were not rebuilt; run a full build before deploying to production.
+Yes. Run `bascik --build --only "<glob>"` to selectively transpile matching pages (e.g. `bascik --build --only "blog/**"`). Targeted builds do not clean the output directory, so your other compiled pages remain intact in `dist/`.
+
+Note that sitemap and robots generation is skipped during targeted builds to prevent delisting pages that were not rebuilt; run a full build before deploying to production.
 
 ## Can I see the transpiled HTML during development?
 
@@ -243,26 +339,62 @@ Run `bascik --check --json` for machine-readable results, and `bascik --check --
 
 ## How does Bascik handle bad markup or invalid code? Does it crash?
 
-The dev server is resilient to a bad page, while a production build fails rather than shipping incomplete output. During development, Bascik logs the page failure, completes boot, continues serving healthy pages, and retries the failed page when you save a fix. During `bascik --build`, hard failures from all pages are aggregated into one report and the process exits nonzero.
+The dev server is resilient to a bad page, while a production build fails rather than shipping incomplete output.
+
+- **During development,** Bascik logs the page failure, completes boot, continues serving healthy pages, and retries the failed page when you save a fix.
+- **During `bascik --build`,** hard failures from all pages are aggregated into one report and the process exits nonzero.
+
+How each kind of problem is handled:
 
 - **Unclosed Component Tags:** If a component tag is unclosed, for example `<my-component>` with no closing `</my-component>` tag, Bascik safely falls back to treating it as a self-closing tag, compiles it with empty inner content, and proceeds. The VS Code extension also issues a warning so you can fix it easily.
-- **Unclosed or Invalid Standard HTML:** Bascik does not use a rigid HTML/XML AST parser for standard elements. If you have unclosed or invalid native HTML tags (such as `<div>` or `<p>`), they are passed directly to the output files untouched. The exceptions are `<style>` and `<script>` in a component: one that is never closed would swallow the rest of the page as CSS or JavaScript, so the build stops at the line of the opening tag. This allows the browser's native parser to handle the layout, ensuring that standard markup errors never crash your build processes.
+- **Unclosed or Invalid Standard HTML:** Bascik does not use a rigid HTML/XML AST parser for standard elements. If you have unclosed or invalid native HTML tags (such as `<div>` or `<p>`), they are passed directly to the output files untouched. This allows the browser's native parser to handle the layout, ensuring that standard markup errors never crash your build processes.
+
+  The exceptions are `<style>` and `<script>` in a component: one that is never closed would swallow the rest of the page as CSS or JavaScript, so the build stops at the line of the opening tag.
+
 - **Missing Page Body:** A page without a non-empty `<body>` cannot produce a deployable page. It is a hard build error and a recoverable page error in dev mode.
-- **Runaway Component Expansion:** A component whose template includes itself, directly or through other templates, is a hard page error as soon as the first repeat is reached, with the same `component cycle detected: <a> -> <b> -> <a>` message `bascik --check` prints. A tag in slot fallback content that the usage replaces does not count. Any other runaway expansion is a hard page error when it reaches the safety limit. Partial HTML is never reported as a successful build output.
+- **Runaway Component Expansion:** A component whose template includes itself, directly or through other templates, is a hard page error as soon as the first repeat is reached, with the same `component cycle detected: <a> -> <b> -> <a>` message `bascik --check` prints. A tag in slot fallback content that the usage replaces does not count.
+
+  Any other runaway expansion is a hard page error when it reaches the safety limit. Partial HTML is never reported as a successful build output.
+
 - **Component Transpilation Failures:** Each component transpilation step is wrapped in a `try-catch` block. If a component fails to compile, Bascik logs a detailed error with line and column numbers to `console.error`, removes the failed component tag, and continues compiling the rest of the page.
 - **Build-time & Server-side Scripts (`data-bascik-build` / `data-bascik-server`):** If a script block fails to execute due to syntax errors or runtime exceptions, Bascik logs the detailed error to `console.error` and stops by default. You can tune behavior separately with `scripts.onBuildScriptError`, `scripts.onRoutesScriptError`, and `scripts.onServerScriptError` in `bascik.config.ts`.
-- **Client-side / Browser-side JavaScript:** Standard scripts are wrapped in an IIFE for scoping and are never executed during the build. A component's inline `<script>` and its companion `.js` or `.mjs` file are parsed, though: a syntax error stops the build with the file, line, and column (`type="module"` scripts use the module grammar), because the browser would reject the whole block. Scripts in pages are not parsed, so a syntax error there shows in the browser's developer console. Logical bugs always show at run time.
+- **Client-side / Browser-side JavaScript:** Standard scripts are wrapped in an IIFE for scoping and are never executed during the build.
+
+  A component's inline `<script>` and its companion `.js` or `.mjs` file are parsed, though: a syntax error stops the build with the file, line, and column (`type="module"` scripts use the module grammar), because the browser would reject the whole block.
+
+  Scripts in pages are not parsed, so a syntax error there shows in the browser's developer console. Logical bugs always show at run time.
+
 - **CSS Syntax and File-Read Errors:** If a companion `.css` file or style block contains invalid syntax, Bascik's scoping engines skip the invalid patterns, scope the valid rules, and continue compiling. If a component file, its companion `.css` or script, or a stylesheet it `@import`s exists but cannot be read (for example because of its permissions), `bascik --build` and `bascik --check` fail with an error naming the file, because the page would ship without it; the dev server warns once and keeps serving.
 - **Source and Output I/O:** A missing or unreadable configured pages directory (or a folder inside it), failure to create an output directory, or failure to write a page is fatal in build mode. These errors are never discarded, including `ENOENT` write failures.
 - **Missing Components Directory:** A project without `src/components/` builds as a site with no components; create the directory when you add the first one, and the dev server picks it up without a restart. Any other directory listed in `directory.components` that does not exist is an error naming that path, because it is usually a typo.
 
 ## Why do two builds of the same source produce byte-identical output?
 
-Bascik builds are fully deterministic. Component instance IDs (used for scoped `id` attributes, and `name` when `scoping.attributes.name` is on) are derived deterministically from the page path, component name, and ordinal index of each instance on the page. Under the default configuration, class names omit instance IDs entirely and were already deterministic. This design guarantees that identical source input produces byte-identical output across repeated runs, worker threads, and different machines.
+Bascik builds are fully deterministic. Component instance IDs (used for scoped `id` attributes, and `name` when `scoping.attributes.name` is on) are derived deterministically from the page path, component name, and ordinal index of each instance on the page.
+
+Under the default configuration, class names omit instance IDs entirely and were already deterministic. This design guarantees that identical source input produces byte-identical output across repeated runs, worker threads, and different machines.
 
 ## What is the `.bascik/` folder?
 
-`.bascik/dist/` is Bascik's private build folder: it sits beside `dist/`, never inside it, so a static host that serves every file of `dist/` never publishes it. It holds the build state and the ownership inventory that `bascik --server` and `--only` builds read, and the artifacts generated for deployment tools and runtime servers: `generate.manifest: true` writes `.bascik/dist/manifest.json`, `generate.cspHashes: true` writes `.bascik/dist/csp-hashes.json`, and builds with server scripts write `.bascik/dist/server-scripts.json` (the source of every server script) and `.bascik/dist/components.json`, the component templates used to render component tags that server and stream scripts return. The folder is named after `directory.out`, so `build/www` gets `build/.bascik/www/`. Bascik writes a `.gitignore` into `.bascik/` so none of it is committed, and a full build clears `.bascik/dist/` along with `dist/`. A server deploy that runs `bascik --server` copies both `dist/` and `.bascik/dist/` from the same build (it warns about pages whose HTML differs from the build's record, but cannot tell a `.bascik/dist/` from a build that changed only server-script source, and it refuses to start when a page names a server script `.bascik/dist/` does not hold or lost a placeholder `.bascik/dist/` holds for it); a static deploy copies `dist/` only, from a plain `bascik --build`. After a `--target` build, `dist/` also holds the deployment folder `dist/.bascik/<target>/`, with the deployment bundle (the Worker on Cloudflare) and its config, so do not publish `dist/` to a static host then. See [Deployment Overview](/deployment#whats-in-dist).
+`.bascik/dist/` is Bascik's private build folder: it sits beside `dist/`, never inside it, so a static host that serves every file of `dist/` never publishes it. The folder is named after `directory.out`, so `build/www` gets `build/.bascik/www/`.
+
+It holds the build state and the ownership inventory that `bascik --server` and `--only` builds read, and the artifacts generated for deployment tools and runtime servers:
+
+- `generate.manifest: true` writes `.bascik/dist/manifest.json`.
+- `generate.cspHashes: true` writes `.bascik/dist/csp-hashes.json`.
+- Builds with server scripts write `.bascik/dist/server-scripts.json` (the source of every server script) and `.bascik/dist/components.json`, the component templates used to render component tags that server and stream scripts return.
+
+Bascik writes a `.gitignore` into `.bascik/` so none of it is committed, and a full build clears `.bascik/dist/` along with `dist/`.
+
+What a deploy copies:
+
+- **A server deploy** that runs `bascik --server` copies both `dist/` and `.bascik/dist/` from the same build. The server:
+  - Warns about pages whose HTML differs from the build's record.
+  - Cannot tell a `.bascik/dist/` from a build that changed only server-script source.
+  - Refuses to start when a page names a server script `.bascik/dist/` does not hold or lost a placeholder `.bascik/dist/` holds for it.
+- **A static deploy** copies `dist/` only, from a plain `bascik --build`.
+
+After a `--target` build, `dist/` also holds the deployment folder `dist/.bascik/<target>/`, with the deployment bundle (the Worker on Cloudflare) and its config, so do not publish `dist/` to a static host then. See [Deployment Overview](/deployment#whats-in-dist).
 
 `dist/.bascik/<target>/` is something else: the deployment folder a `--target` build writes, such as `dist/.bascik/cloudflare/`. Bascik's built-in servers and the Cloudflare Worker answer 404 for `/.bascik/*` in any letter case.
 
@@ -274,11 +406,21 @@ Bascik follows the standard precedence chain instead: `--site-url` flag, then th
 
 ## How do I deploy to `example.com/docs` instead of `example.com`?
 
-Set `base: '/docs/'` in `bascik.config.ts`. Bascik prefixes root-relative HTML and CSS URLs during the build, serves dev and production-server requests below `/docs/`, and includes the prefix in generated sitemap, robots, and canonical URLs. Requests without the prefix return `404`, matching a static subdirectory host. See [Subdirectory deploys](/deployment#subdirectory-deploys).
+Set `base: '/docs/'` in `bascik.config.ts`. Bascik then:
+
+- Prefixes root-relative HTML and CSS URLs during the build.
+- Serves dev and production-server requests below `/docs/`.
+- Includes the prefix in generated sitemap, robots, and canonical URLs.
+
+Requests without the prefix return `404`, matching a static subdirectory host. See [Subdirectory deploys](/deployment#subdirectory-deploys).
 
 ## Does Bascik set a Content Security Policy header?
 
-Only when you ask. By default Bascik sends none, because a policy has to list the sites your pages load from, and only you know them. A strict policy lists the hash of each inline script instead of allowing `'unsafe-inline'`. Set [`contentSecurityPolicy`](/configuration#contentsecuritypolicy) with your directives and the dev server, `bascik --server`, and Cloudflare send the header with your directives plus each route's inline script and style hashes. On Cloudflare, static pages get it through exact-path rules in the generated `_headers` file. For a static host, `generate.cspHashes: true` writes the SHA-256 hashes of every page's inline scripts and styles to `.bascik/dist/csp-hashes.json` for your host or CDN to serve. See [Content Security Policy](/how-to/content-security-policy) for a recipe per host.
+Only when you ask. By default Bascik sends none, because a policy has to list the sites your pages load from, and only you know them. A strict policy lists the hash of each inline script instead of allowing `'unsafe-inline'`.
+
+Set [`contentSecurityPolicy`](/configuration#contentsecuritypolicy) with your directives and the dev server, `bascik --server`, and Cloudflare send the header with your directives plus each route's inline script and style hashes. On Cloudflare, static pages get it through exact-path rules in the generated `_headers` file.
+
+For a static host, `generate.cspHashes: true` writes the SHA-256 hashes of every page's inline scripts and styles to `.bascik/dist/csp-hashes.json` for your host or CDN to serve. See [Content Security Policy](/how-to/content-security-policy) for a recipe per host.
 
 ## Do I need a process supervisor?
 
@@ -288,15 +430,27 @@ Bascik provides process-level crash safety handlers for unexpected rejections or
 
 ## How do I do a zero-downtime deploy?
 
-Configure your orchestrator or reverse proxy to use `GET /_health` as the readiness probe. When a deployment replaces existing containers, sending `SIGTERM` makes Bascik report `503` on `/_health` immediately while draining existing requests within `http.timeouts.drain` (default 5 seconds). Once the load balancer shifts traffic to the new instances, the old process exits cleanly.
+Configure your orchestrator or reverse proxy to use `GET /_health` as the readiness probe. When a deployment replaces existing containers:
+
+1. Sending `SIGTERM` makes Bascik report `503` on `/_health` immediately while draining existing requests within `http.timeouts.drain` (default 5 seconds).
+2. The load balancer shifts traffic to the new instances.
+3. Once it has, the old process exits cleanly.
 
 ## Can a script return a component?
 
-Yes. Any script can return the tags of your own components, such as one `<book-card>` per search result, and Bascik renders each tag with the component's markup, props, slots, and scoped CSS. A `data-bascik-build` script's tags render at build time; a `data-bascik-server` or `data-bascik-stream` script's tags render at request time. There is no import and no setting. Escape the values you put into props, and sanitize HTML from a CMS or an API before returning it, because every tag in the output renders. A few component shapes cannot be rendered this way and are left as written; `bascik --check` lists them. See [Returning component tags](/scripts#returning-component-tags) for a worked example and the rules, or see it live on Cloudflare Workers in the [book catalog demo](https://cloudflare-adapter.bascik.dev/catalog?q=monolith).
+Yes. Any script can return the tags of your own components, such as one `<book-card>` per search result, and Bascik renders each tag with the component's markup, props, slots, and scoped CSS.
+
+A `data-bascik-build` script's tags render at build time; a `data-bascik-server` or `data-bascik-stream` script's tags render at request time. There is no import and no setting.
+
+Escape the values you put into props, and sanitize HTML from a CMS or an API before returning it, because every tag in the output renders. A few component shapes cannot be rendered this way and are left as written; `bascik --check` lists them.
+
+See [Returning component tags](/scripts#returning-component-tags) for a worked example and the rules, or see it live on Cloudflare Workers in the [book catalog demo](https://cloudflare-adapter.bascik.dev/catalog?q=monolith).
 
 ## Can Bascik handle form submissions and API requests?
 
-Yes. Define API route handlers in TypeScript or JavaScript under `src/api/` (such as `src/api/contact.ts` or `src/api/users/[id].ts`). Handlers take a standard WHATWG `Request` and return a standard `Response`. You can accept POST JSON, parse form bodies, set custom status codes, and issue cookies directly without external backend dependencies. Run `bascik --server` to serve API routes in production.
+Yes. Define API route handlers in TypeScript or JavaScript under `src/api/` (such as `src/api/contact.ts` or `src/api/users/[id].ts`). Handlers take a standard WHATWG `Request` and return a standard `Response`.
+
+You can accept POST JSON, parse form bodies, set custom status codes, and issue cookies directly without external backend dependencies. Run `bascik --server` to serve API routes in production.
 
 ## Do I need a separate backend server for my API?
 
@@ -308,7 +462,9 @@ Bascik favors explicit, standard TypeScript composition over implicit framework 
 
 ## Is Bascik good for SEO?
 
-Yes. Bascik outputs complete, static HTML, so crawlers read your content without running JavaScript. Titles, meta descriptions, canonical URLs, structured data, `sitemap.xml`, and `robots.txt` are ordinary markup or generated files. See [SEO](/lighthouse/seo) for the head tags to set and how to audit them.
+Yes. Bascik outputs complete, static HTML, so crawlers read your content without running JavaScript.
+
+Titles, meta descriptions, canonical URLs, structured data, `sitemap.xml`, and `robots.txt` are ordinary markup or generated files. See [SEO](/lighthouse/seo) for the head tags to set and how to audit them.
 
 ## What license is Bascik under?
 
@@ -316,7 +472,9 @@ Bascik is released under the MIT License, which allows commercial use, modificat
 
 ## Does Bascik support internationalization (i18n)?
 
-Bascik has no i18n runtime, and none is needed. Use one folder per locale under `src/pages/` (for example `src/pages/en/` and `src/pages/fr/`), or generate locale pages from one template with a [dynamic route](/scripts/dynamic-routes) such as `src/pages/[lang]/index.html`. Shared components receive the text as props or slots. Set `<html lang>` and `hreflang` links yourself, as in any static site.
+Bascik has no i18n runtime, and none is needed. Use one folder per locale under `src/pages/` (for example `src/pages/en/` and `src/pages/fr/`), or generate locale pages from one template with a [dynamic route](/scripts/dynamic-routes) such as `src/pages/[lang]/index.html`.
+
+Shared components receive the text as props or slots. Set `<html lang>` and `hreflang` links yourself, as in any static site.
 
 ## Am I locked in to Bascik? How do I leave?
 

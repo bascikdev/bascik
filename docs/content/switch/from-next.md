@@ -1,8 +1,15 @@
 # From Next.js
 
-Next.js and Bascik share intuitive file-based routing, but they serve different architectural goals. Next.js is a full-stack React framework offering server-side rendering, React Server Components (RSC), client-side hydration, and virtual DOM reconciliation. Bascik is a build-time HTML assembler and server that outputs standard vanilla HTML, CSS, and JavaScript with zero client runtime.
+Next.js and Bascik share intuitive file-based routing, but they serve different architectural goals.
 
-Switching to Bascik replaces framework abstractions with standard web platform primitives: JSX components become vanilla HTML files, data-fetching functions become build scripts or server scripts, and specialized Next.js components become standard HTML tags.
+- Next.js is a full-stack React framework offering server-side rendering, React Server Components (RSC), client-side hydration, and virtual DOM reconciliation.
+- Bascik is a build-time HTML assembler and server that outputs standard vanilla HTML, CSS, and JavaScript with zero client runtime.
+
+Switching to Bascik replaces framework abstractions with standard web platform primitives:
+
+- JSX components become vanilla HTML files.
+- Data-fetching functions become build scripts or server scripts.
+- Specialized Next.js components become standard HTML tags.
 
 ## Mental Model Comparison
 
@@ -29,7 +36,7 @@ To migrate a whole production site with coding agents, matching it at every brea
 
 ## Pages Router vs Bascik Routing
 
-The Next.js Pages Router maps cleanly to Bascik's `src/pages/` directory. Each `.js` / `.tsx` page file becomes a plain `.html` file at the same relative path:
+The Next.js Pages Router maps cleanly to Bascik's `src/pages/` directory. Each `.js` / `.tsx` page file becomes a vanilla `.html` file at the same relative path:
 
 ```text
 Before (Next.js Pages Router)    After (Bascik)
@@ -43,9 +50,13 @@ pages/                           src/pages/
 
 ### Dynamic Routes: [slug].html Templates
 
-In Next.js, `pages/blog/[slug].js` uses `getStaticPaths` (Pages Router) and `app/blog/[slug]/page.tsx` uses `generateStaticParams` (App Router) to define dynamic routes. In Bascik, you create a dynamic route template file like `src/pages/blog/[slug].html` with a `<script data-bascik-routes>` block that returns the array of routes to generate at build time (see [Dynamic Routes](/scripts/dynamic-routes)).
+In Next.js, `pages/blog/[slug].js` uses `getStaticPaths` (Pages Router) and `app/blog/[slug]/page.tsx` uses `generateStaticParams` (App Router) to define dynamic routes.
 
-A template is a full page, like every file in `src/pages/`: it needs `<html>`, `<head>`, and a non-empty `<body>`. The routes script can sit in the `<head>`. The template below writes `dist/blog/<slug>.html`, served at `/blog/<slug>`; use `src/pages/blog/[slug]/index.html` instead for `/blog/<slug>/` URLs.
+In Bascik, you create a dynamic route template file like `src/pages/blog/[slug].html` with a `<script data-bascik-routes>` block that returns the array of routes to generate at build time (see [Dynamic Routes](/scripts/dynamic-routes)).
+
+A template is a full page, like every file in `src/pages/`: it needs `<html>`, `<head>`, and a non-empty `<body>`. The routes script can sit in the `<head>`.
+
+The template below writes `dist/blog/<slug>.html`, served at `/blog/<slug>`; use `src/pages/blog/[slug]/index.html` instead for `/blog/<slug>/` URLs.
 
 ```html
 <!-- src/pages/blog/[slug].html -->
@@ -84,11 +95,15 @@ A template is a full page, like every file in `src/pages/`: it needs `<html>`, `
 </html>
 ```
 
-`marked` is not part of a new project: install it with `npm install marked`. A script that reads `content/` cannot be cached by its imports, so add the template to `scripts.cache.exclude` and `content/` to `pipeline.watchPaths` (see [Build Scripts](/scripts/build)). An unknown slug gets the site's 404 page.
+`marked` is not part of a new project: install it with `npm install marked`.
+
+A script that reads `content/` cannot be cached by its imports, so add the template to `scripts.cache.exclude` and `content/` to `pipeline.watchPaths` (see [Build Scripts](/scripts/build)). An unknown slug gets the site's 404 page.
 
 ## App Router Layouts → Shared Layout Components
 
-Next.js App Router uses `layout.tsx` files to wrap nested pages in shared UI. In Bascik, the `<html>`, `<head>`, and `<body>` tags live in each page file, and repeated layout structure lives in components with slots.
+Next.js App Router uses `layout.tsx` files to wrap nested pages in shared UI.
+
+In Bascik, the `<html>`, `<head>`, and `<body>` tags live in each page file, and repeated layout structure lives in components with slots.
 
 ```jsx
 // app/layout.tsx (Next.js - before)
@@ -154,7 +169,9 @@ If many pages share the same outer wrapper, extract it into a layout component t
 
 ## Server Components and getStaticProps → Build Scripts
 
-`getStaticProps` (Pages Router) and an async server component (App Router) fetch data at build time. In Bascik, use a `<script data-bascik-build>` block. The script runs as a Node.js ESM module at build time, exporting a callable default function whose returned HTML replaces the tag in the page. Top-level `import` and top-level `await` are natively supported at module scope.
+`getStaticProps` (Pages Router) and an async server component (App Router) fetch data at build time. In Bascik, use a `<script data-bascik-build>` block.
+
+The script runs as a Node.js ESM module at build time, exporting a callable default function whose returned HTML replaces the tag in the page. Top-level `import` and top-level `await` are natively supported at module scope.
 
 A build script returns HTML, not JSX. The `html` tagged template from `@bascik/bascik/html` escapes each interpolated value, as JSX did; see [Escaping](#escaping-and-shared-helpers).
 
@@ -229,10 +246,17 @@ See [Passing Data to Client Scripts](/scripts/build#passing-data-to-client-scrip
 
 ### Escaping and Shared Helpers
 
-Move the code that turns data into markup into `.ts` helpers that return `html` values. A helper or data module that one component or page uses sits beside it, in that component's folder or next to the page, and is imported with `./`; only a helper several components or pages share goes in `src/lib/`, imported with the `@/` alias. See [Component Best Practices](/component-best-practices). Two rules differ from Next.js:
+Move the code that turns data into markup into `.ts` helpers that return `html` values:
+
+- A helper or data module that one component or page uses sits beside it, in that component's folder or next to the page, and is imported with `./`.
+- Only a helper several components or pages share goes in `src/lib/`, imported with the `@/` alias.
+
+See [Component Best Practices](/component-best-practices). Two rules differ from Next.js:
 
 - **`@/` works only in the script tag.** Bascik resolves `@/lib/x.ts` inside `<script data-bascik-build>`. A helper file is run by Node as-is, so tsconfig `paths` do not apply there: a helper that imports another helper uses a relative path with its extension (`./site.ts`), and a type-only import must be `import type`.
-- **Build markup with `html`.** JSX escapes text for you; a plain template string does not. The `html` tagged template from `@bascik/bascik/html` escapes every interpolated value for where it lands, text or attribute, and blocks `javascript:` URLs. A helper that returns it declares `SafeHtml`. See [HTML Helpers](/html-helpers).
+- **Build markup with `html`.** JSX escapes text for you; a template string on its own does not.
+
+  The `html` tagged template from `@bascik/bascik/html` escapes every interpolated value for where it lands, text or attribute, and blocks `javascript:` URLs. A helper that returns it declares `SafeHtml`. See [HTML Helpers](/html-helpers).
 
 ```ts
 // src/lib/render.ts (illustrative)
@@ -246,7 +270,9 @@ export function renderPreview(post: Post): SafeHtml {
 
 ## Metadata → Head Build Scripts
 
-`export const metadata` and `generateMetadata` become a build script in the page `<head>` that returns `<title>` and `<meta>` tags. For absolute Open Graph URLs, read `BASCIK_SITE_URL` (set with `--site-url`, the environment, or `.env`). Fail the build when it is missing rather than falling back: Next.js falls back to `http://localhost:3000` with a warning when `metadataBase` is unset, which ships social URLs that point at a developer machine.
+`export const metadata` and `generateMetadata` become a build script in the page `<head>` that returns `<title>` and `<meta>` tags. For absolute Open Graph URLs, read `BASCIK_SITE_URL` (set with `--site-url`, the environment, or `.env`).
+
+> **Fail the build when `BASCIK_SITE_URL` is missing** rather than falling back. Next.js falls back to `http://localhost:3000` with a warning when `metadataBase` is unset, which ships social URLs that point at a developer machine.
 
 ```html
 <head>
@@ -263,7 +289,11 @@ A dynamic route reads the same `BASCIK_ROUTE` in its head script as in its body.
 
 ## next/image → Standard img
 
-Replace `<Image>` from `next/image` with a standard `<img>` tag. Add `width`, `height`, and `loading="lazy"` attributes where appropriate. Files under `src/pages/` that are not pages or source code (images, fonts, `.webmanifest`, and similar) are copied to `dist/` at the same path, so `src/pages/assets/hero.jpg` is served at `/assets/hero.jpg`. Bascik has no `public/` directory, and it does not resize images or generate `srcset`.
+Replace `<Image>` from `next/image` with a standard `<img>` tag. Add `width`, `height`, and `loading="lazy"` attributes where appropriate.
+
+Files under `src/pages/` that are not pages or source code (images, fonts, `.webmanifest`, and similar) are copied to `dist/` at the same path, so `src/pages/assets/hero.jpg` is served at `/assets/hero.jpg`.
+
+Bascik has no `public/` directory, and it does not resize images or generate `srcset`.
 
 ```jsx
 // Before (Next.js)
@@ -281,13 +311,26 @@ Replace `<Link href="...">` with a standard `<a href="...">`. Because Bascik sit
 
 ## next/font → @font-face
 
-`next/font` downloads a font, self-hosts it, and adds a preload. Do the same by hand: put the `.woff2` file and its license under `src/pages/assets/fonts/`, declare it with `@font-face` in your global stylesheet, and add `<link rel="preload" as="font" type="font/woff2" crossorigin>` to the head. Bascik does not generate fallback-metric adjustments.
+`next/font` downloads a font, self-hosts it, and adds a preload. Do the same by hand:
+
+1. Put the `.woff2` file and its license under `src/pages/assets/fonts/`.
+2. Declare it with `@font-face` in your global stylesheet.
+3. Add `<link rel="preload" as="font" type="font/woff2" crossorigin>` to the head.
+
+Bascik does not generate fallback-metric adjustments.
 
 ## Client Components → Component Scripts
 
-A `"use client"` component becomes a Bascik component with a plain `<script>`. There is no hydration: the HTML is final, and the script attaches behavior. `useState` becomes a variable or a DOM attribute, and `useEffect` becomes code that runs once when the script runs. Use `getElementById` for the component's own elements, because Bascik rewrites those ids per instance.
+A `"use client"` component becomes a Bascik component with a vanilla `<script>`. There is no hydration: the HTML is final, and the script attaches behavior.
 
-A script that must run before the page paints (for example, applying a saved color scheme) goes in `<head>`. Production HTML minification moves scripts in the body to the end of the body, but leaves head scripts where they are.
+- `useState` becomes a variable or a DOM attribute.
+- `useEffect` becomes code that runs once when the script runs.
+
+Use `getElementById` for the component's own elements, because Bascik rewrites those ids per instance.
+
+A script that must run before the page paints (for example, applying a saved color scheme) goes in `<head>`.
+
+Production HTML minification moves scripts in the body to the end of the body, but leaves head scripts where they are.
 
 ## next/head → Inline head Tags
 
@@ -347,15 +390,36 @@ export const POST = async (request: Request): Promise<Response> => {
 };
 ```
 
-The second argument differs. In Next.js 15 and later, `params` is a promise you `await`; in Bascik it is a plain object, `context.params.id`. Code that awaits it still works, because awaiting a plain object returns the object.
+The second argument differs.
 
-Handlers run in-process on the production server (`bascik --server`) or during local dev (`bascik`). A static build (`bascik --build`) cannot serve them and prints a warning; see [Static Builds vs Production Server](/api-routes#static-builds-vs-production-server) and [Deployment](/deployment#serverless-hosting) for the supported serverless targets.
+In Next.js 15 and later, `params` is a promise you `await`; in Bascik it is a plain object, `context.params.id`. Code that awaits it still works, because awaiting a plain object returns the object.
+
+Handlers run in-process on the production server (`bascik --server`) or during local dev (`bascik`).
+
+> **Static builds.** A static build (`bascik --build`) cannot serve API routes and prints a warning; see [Static Builds vs Production Server](/api-routes#static-builds-vs-production-server) and [Deployment](/deployment#serverless-hosting) for the supported serverless targets.
 
 ## CSS Modules & Tailwind CSS
 
-- **CSS Modules:** Create a plain `.css` file alongside the component HTML (e.g. `src/components/card/card.css`). Replace `className={styles.foo}` with `class="foo"`. Bascik scopes class names at build time without requiring PostCSS or Webpack configuration. A rule such as `.markdown h2` matches only `h2` elements written in the component's template; to style HTML passed through a slot, such as rendered Markdown, write `.markdown :is(h2)`.
-- **Tailwind CSS:** Keep your Tailwind classes and run Tailwind as a `pipeline.exec` script with `phase: 'pre'` that writes the stylesheet into `BASCIK_OUT_DIR`, then link it from the head. Point Tailwind's `content` at `src/**/*.{html,ts}`, which covers component files and the markup helpers beside them as well as shared ones in `src/lib/`. Bascik leaves a class unscoped when the component's own stylesheet does not define it, so Tailwind utilities and a `dark` class toggled on `<html>` keep matching without `scoping.attributes.class: false`. `@apply` in a component's `.css` file is not processed, because Bascik does not run Tailwind on component stylesheets; write the CSS out or keep `@apply` in the Tailwind input file. See [Libraries](/libraries#tailwind-css) for the CDN option.
+### CSS Modules
+
+Create a vanilla `.css` file alongside the component HTML (e.g. `src/components/card/card.css`). Replace `className={styles.foo}` with `class="foo"`. Bascik scopes class names at build time without requiring PostCSS or Webpack configuration.
+
+> **Slotted content.** A rule such as `.markdown h2` matches only `h2` elements written in the component's template. To style HTML passed through a slot, such as rendered Markdown, write `.markdown :is(h2)`.
+
+### Tailwind
+
+Keep your Tailwind classes and run Tailwind as a `pipeline.exec` script with `phase: 'pre'` that writes the stylesheet into `BASCIK_OUT_DIR`, then link it from the head.
+
+Point Tailwind's `content` at `src/**/*.{html,ts}`, which covers component files and the markup helpers beside them as well as shared ones in `src/lib/`.
+
+Bascik leaves a class unscoped when the component's own stylesheet does not define it, so Tailwind utilities and a `dark` class toggled on `<html>` keep matching without `scoping.attributes.class: false`.
+
+> **`@apply` in a component's `.css` file is not processed**, because Bascik does not run Tailwind on component stylesheets. Write the CSS out or keep `@apply` in the Tailwind input file.
+
+See [Libraries](/libraries#tailwind-css) for the CDN option.
 
 ## TypeScript in Bascik
 
-Bascik component files are vanilla HTML. If you have TypeScript helper functions, data fetchers, or API routes, you can keep them in `.ts` files and import them directly into build scripts, server scripts, or API routes. The scripts themselves can be TypeScript too: mark any inline script, browser or `data-bascik-*`, with `type="text/typescript"`, or point its `src=` at a `.ts` file, and Bascik strips the types before it runs (see [`scripts.typescript`](/configuration#scriptstypescript)).
+Bascik component files are vanilla HTML. If you have TypeScript helper functions, data fetchers, or API routes, you can keep them in `.ts` files and import them directly into build scripts, server scripts, or API routes.
+
+The scripts themselves can be TypeScript too: mark any inline script, browser or `data-bascik-*`, with `type="text/typescript"`, or point its `src=` at a `.ts` file, and Bascik strips the types before it runs (see [`scripts.typescript`](/configuration#scriptstypescript)).

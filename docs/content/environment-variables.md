@@ -1,6 +1,8 @@
 # Environment Variables
 
-Bascik automatically populates a collection of dedicated environment variables for your scripts: build scripts, dynamic route generators, and exec scripts get them in their own processes, and server and stream scripts read them from the server's environment. These variables give your scripts direct access to the active page path, filesystem locations, site configuration, dynamic route parameters, and compiler execution modes without requiring manual configuration or boilerplate.
+Bascik automatically populates a collection of dedicated environment variables for your scripts: build scripts, dynamic route generators, and exec scripts get them in their own processes, and server and stream scripts read them from the server's environment.
+
+These variables give your scripts direct access to the active page path, filesystem locations, site configuration, dynamic route parameters, and compiler execution modes without requiring manual configuration or boilerplate.
 
 You access these variables using standard Node.js `process.env.<VARIABLE_NAME>`. [Environment variables](/scripts#environment-variables) on the scripts overview shows which ones each kind of script gets.
 
@@ -20,7 +22,11 @@ You access these variables using standard Node.js `process.env.<VARIABLE_NAME>`.
 | `BASCIK_SERVER`      | Server and stream scripts, worker threads                                          | `"1"` when running the production server (`bascik --server`), `"0"` otherwise.                                                                                               |
 | `BASCIK_BUILD_LOG`   | CLI runtime                                                                        | Absolute filesystem path to the build log destination when invoked with `--log`.                                                                                             |
 
-`data-bascik-build-once` scripts do not receive page or route context, because their output is shared wherever the file is used. `BASCIK_SOURCE_FILE` names the file the script is written in; `BASCIK_PAGE_FILE` and `BASCIK_PAGE_PATH` are empty, and `BASCIK_ROUTE` is unset.
+`data-bascik-build-once` scripts do not receive page or route context, because their output is shared wherever the file is used:
+
+- `BASCIK_SOURCE_FILE` names the file the script is written in.
+- `BASCIK_PAGE_FILE` and `BASCIK_PAGE_PATH` are empty.
+- `BASCIK_ROUTE` is unset.
 
 ## Build-Time Scripts (`data-bascik-build`)
 
@@ -43,7 +49,7 @@ const isCurrent = currentPath === "/components";
 
 Component scripts can read this variable directly or through an imported helper; they always run in the context of the page that uses the component.
 
-This applies to `data-bascik-build`. A `data-bascik-build-once` script has no page path, because one run serves every use of a component and every route of a dynamic template; use it only when its output is identical everywhere. [Why there is no page path](/scripts/build#why-there-is-no-page-path) shows what would go wrong otherwise.
+> **Build-once scripts.** This applies to `data-bascik-build`. A `data-bascik-build-once` script has no page path, because one run serves every use of a component and every route of a dynamic template; use it only when its output is identical everywhere. [Why there is no page path](/scripts/build#why-there-is-no-page-path) shows what would go wrong otherwise.
 
 ### `BASCIK_SOURCE_FILE` vs `BASCIK_PAGE_FILE`
 
@@ -63,7 +69,11 @@ const pageMarkup = await readFile(process.env.BASCIK_PAGE_FILE!, "utf8");
 
 ### `BASCIK_SITE_URL` and `BASCIK_PAGES_DIR`
 
-`BASCIK_SITE_URL` provides the deployment origin set via `--site-url`, the environment, or a `.env` file. When none of them sets it, the variable is absent rather than an empty string, so `"BASCIK_SITE_URL" in process.env` tells the two apart. `BASCIK_PAGES_DIR` provides the resolved directory containing page templates. Together with `BASCIK_PAGE_PATH`, they enable automatic canonical URL and structured data generation:
+`BASCIK_SITE_URL` provides the deployment origin set via `--site-url`, the environment, or a `.env` file. When none of them sets it, the variable is absent rather than an empty string, so `"BASCIK_SITE_URL" in process.env` tells the two apart.
+
+`BASCIK_PAGES_DIR` provides the resolved directory containing page templates.
+
+Together with `BASCIK_PAGE_PATH`, they enable automatic canonical URL and structured data generation:
 
 ```ts
 // src/lib/canonical.ts
@@ -76,7 +86,9 @@ export function getCanonicalUrl(): string {
 
 ### `BASCIK_BASE`
 
-Bascik forwards the normalized [`base`](/configuration#base) config value to every build script and exec script as `BASCIK_BASE`. It is always present and defaults to `/`. This is useful when build output must expose the deployment prefix to client code, because Bascik deliberately does not rewrite URLs assembled inside JavaScript:
+Bascik forwards the normalized [`base`](/configuration#base) config value to every build script and exec script as `BASCIK_BASE`. It is always present and defaults to `/`.
+
+This is useful when build output must expose the deployment prefix to client code, because Bascik deliberately does not rewrite URLs assembled inside JavaScript:
 
 ```html
 <!-- src/pages/index.html: emit the base at build time into a data attribute. In a component on every page, use data-bascik-build-once. -->
@@ -107,7 +119,9 @@ When rendering dynamic pages from parameterized templates (such as `src/pages/po
 
 > **Dynamic Route Safety.** `process.env.BASCIK_ROUTE` is only defined when transpiling dynamic routes. For static pages, the variable is omitted from the environment.
 
-> **Large payloads.** `data` can be any size, such as a whole post body. Above 32 KB, Bascik passes the value through a temporary file and sets `process.env.BASCIK_ROUTE` before your script and its imports run, so reading it is unchanged. Returning `data.contentHtml` from a CMS places that HTML in the page as is; sanitize it first (see [Printing Untrusted HTML](/scripts/build#printing-untrusted-html)).
+> **Large payloads.** `data` can be any size, such as a whole post body. Above 32 KB, Bascik passes the value through a temporary file and sets `process.env.BASCIK_ROUTE` before your script and its imports run, so reading it is unchanged.
+
+> **Untrusted HTML.** Returning `data.contentHtml` from a CMS places that HTML in the page as is; sanitize it first (see [Printing Untrusted HTML](/scripts/build#printing-untrusted-html)).
 
 ## Dynamic Route Scripts (`data-bascik-routes`)
 
@@ -142,7 +156,9 @@ Server and stream scripts run inside the server that answers the request, so `pr
 - `BASCIK_BUILD`: `"0"`, because no build is running.
 - `BASCIK_SITE_URL`: the configured site URL, when one is set.
 
-They get no page variables (`BASCIK_PAGE_PATH`, `BASCIK_PAGE_FILE`, `BASCIK_ROUTE`): the same process serves every page, so read the page from `request.url` instead. This is where secrets belong, such as a `DATABASE_URL` or an API token, because a value a server script reads never reaches the browser unless the script returns it.
+They get no page variables (`BASCIK_PAGE_PATH`, `BASCIK_PAGE_FILE`, `BASCIK_ROUTE`): the same process serves every page, so read the page from `request.url` instead.
+
+This is where secrets belong, such as a `DATABASE_URL` or an API token, because a value a server script reads never reaches the browser unless the script returns it.
 
 ```html
 <script data-bascik-server>
@@ -159,7 +175,7 @@ They get no page variables (`BASCIK_PAGE_PATH`, `BASCIK_PAGE_FILE`, `BASCIK_ROUT
 </script>
 ```
 
-On Cloudflare Workers, Bascik does not fill `process.env`. Read secrets and bindings from `context.platform.env` instead; see [Bindings and secrets](/deployment/cloudflare#bindings-and-secrets). On Netlify, environment variables stay in `process.env`.
+> **Cloudflare and Netlify.** On Cloudflare Workers, Bascik does not fill `process.env`. Read secrets and bindings from `context.platform.env` instead; see [Bindings and secrets](/deployment/cloudflare#bindings-and-secrets). On Netlify, environment variables stay in `process.env`.
 
 ## Compiler & Runtime Flags
 

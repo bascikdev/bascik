@@ -12,11 +12,18 @@ However, client-side npm libraries present a distinct set of problems:
 - Scope hoisting, dead code elimination, and tree-shaking unused exports.
 - Emitting code-split chunks and managing bundle cache boundaries.
 
-Rather than embedding a heavy JavaScript bundler into its core compiler, Bascik delegates client module bundling to specialized tools like esbuild, Rolldown, or Rollup. You run your preferred bundler through Bascik's `pipeline.exec` hook. Bascik manages the server and page compilation, while your bundler optimizes your client libraries.
+Rather than embedding a heavy JavaScript bundler into its core compiler, Bascik delegates client module bundling to specialized tools like esbuild, Rolldown, or Rollup.
+
+- You run your preferred bundler through Bascik's `pipeline.exec` hook.
+- Bascik manages the server and page compilation.
+- Your bundler optimizes your client libraries.
 
 ## What Bascik does with bare specifiers
 
-Bascik does **not** rewrite bare specifiers in client-side scripts. A line like `import x from 'some-package'` in a `<script type="module">` passes through to the browser verbatim, and the browser fails with `Failed to resolve module specifier`. Bare specifiers work in `data-bascik-build` and `data-bascik-server` scripts because those run in Node.js, which resolves them against `node_modules`. Client scripts run in the browser, where no such resolution exists.
+Bascik does **not** rewrite bare specifiers in client-side scripts. A line like `import x from 'some-package'` in a `<script type="module">` passes through to the browser verbatim, and the browser fails with `Failed to resolve module specifier`.
+
+- **Build and server scripts:** bare specifiers work in `data-bascik-build` and `data-bascik-server` scripts because those run in Node.js, which resolves them against `node_modules`.
+- **Client scripts:** these run in the browser, where no such resolution exists.
 
 <!-- demo:bare-specifier -->
 
@@ -63,7 +70,7 @@ await build({
 });
 ```
 
-The entry point is where the bare specifier lives. esbuild resolves it against `node_modules`, inlines the package into the bundle, and strips the entry's types, so the page loads plain JavaScript:
+The entry point is where the bare specifier lives. esbuild resolves it against `node_modules`, inlines the package into the bundle, and strips the entry's types, so the page loads vanilla JavaScript:
 
 <!-- demo:bundle-entry -->
 
@@ -96,7 +103,8 @@ export default defineConfig({
 });
 ```
 
-`phase: 'pre'` guarantees the bundle exists before page transpilation begins, so pages can reference it on the very first build. The `watch` entry re-runs the bundler in dev mode when the entry point changes, then triggers a coordinated browser reload.
+- `phase: 'pre'` guarantees the bundle exists before page transpilation begins, so pages can reference it on the very first build.
+- The `watch` entry re-runs the bundler in dev mode when the entry point changes, then triggers a coordinated browser reload.
 
 Finally, reference the bundle from the page with a root-relative URL:
 
@@ -140,8 +148,17 @@ Because Bascik's `pipeline.exec` runs standalone Node scripts, the rest of your 
 
 ## Why direct output is the escape hatch
 
-Bascik copies page assets from the pages tree, but generated files that live outside the pages tree, like bundles, need a deliberate destination. Writing directly into `directory.out` (`dist/` by default) is the explicit escape hatch for generated files: the bundler owns `dist/assets/js/`, Bascik owns the rest, and neither fights the other. Because the exec step runs on every build, the bundle in `dist/` is never stale.
+Bascik copies page assets from the pages tree, but generated files that live outside the pages tree, like bundles, need a deliberate destination.
+
+Writing directly into `directory.out` (`dist/` by default) is the explicit escape hatch for generated files. The bundler owns `dist/assets/js/`, Bascik owns the rest, and neither fights the other.
+
+Because the exec step runs on every build, the bundle in `dist/` is never stale.
 
 ## What happens on watch
 
-In dev mode, editing a source listed in `pipeline.exec[].watch` reruns the bundler in its configured phase and rebuilds associated pages in the same cycle. Use `pre` when pages need the bundle ready. Do not add generated bundles to `pipeline.watchPaths`: completion and output writes never start another compile. Editing a page recompiles it without rerunning the bundler unless its watch patterns also match that page.
+In dev mode, editing a source listed in `pipeline.exec[].watch` reruns the bundler in its configured phase and rebuilds associated pages in the same cycle.
+
+- Use `pre` when pages need the bundle ready.
+- Editing a page recompiles it without rerunning the bundler unless its watch patterns also match that page.
+
+> **Generated bundles.** Do not add generated bundles to `pipeline.watchPaths`: completion and output writes never start another compile.

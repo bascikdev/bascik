@@ -41,7 +41,19 @@ For a new site, let `create-bascik` set this up:
 npm create bascik my-site -- --adapter netlify
 ```
 
-The `--` is required: npm keeps flags placed before it for itself. That is the standard starter with the adapter and Netlify CLI installed, `npm run dev` left as `bascik`, `npm run dev:netlify` set to `bascik --target netlify`, `npm run build` set to `bascik --build --target netlify && bascik-netlify-install`, a `netlify.toml` that publishes `publish/` and uses Netlify's `URL` as the site URL unless `BASCIK_SITE_URL` is set, `npm run preview` and `npm run deploy` running the Netlify CLI through `npx`, and a demo page (`src/pages/edge.html`) and API route (`src/api/hello.ts`) that run in the function. The manual steps below are for adding the adapter to an existing project.
+The `--` is required: npm keeps flags placed before it for itself.
+
+That is the standard starter with:
+
+- the adapter and Netlify CLI installed
+- `npm run dev` left as `bascik`
+- `npm run dev:netlify` set to `bascik --target netlify`
+- `npm run build` set to `bascik --build --target netlify && bascik-netlify-install`
+- a `netlify.toml` that publishes `publish/` and uses Netlify's `URL` as the site URL unless `BASCIK_SITE_URL` is set
+- `npm run preview` and `npm run deploy` running the Netlify CLI through `npx`
+- a demo page (`src/pages/edge.html`) and API route (`src/api/hello.ts`) that run in the function
+
+The manual steps below are for adding the adapter to an existing project.
 
 ## Prerequisites
 
@@ -64,9 +76,16 @@ npm install --save-dev netlify-cli
 bascik --build --target netlify && bascik-netlify-install
 ```
 
-`bascik --build --target netlify` writes the normal `dist/` and, beside it, `dist/.bascik/netlify/` with `publish/` and `functions/bascik-pages.mjs`. Bascik only lets an adapter write inside that folder, so `bascik-netlify-install` is a second step: it replaces `publish/` in the project root with the static files and writes the function to `.netlify/v1/functions/bascik-pages.mjs`, where Netlify's [Frameworks API](https://docs.netlify.com/build/frameworks/frameworks-api/) picks it up next to any functions of your own in `netlify/functions/`.
+`bascik --build --target netlify` writes the normal `dist/` and, beside it, `dist/.bascik/netlify/` with `publish/` and `functions/bascik-pages.mjs`.
 
-The installer honors the build configuration's `directory.out` instead of assuming `dist/`. If you build with `--config <path>`, pass the same flag to `bascik-netlify-install`; a missing custom output or invalid configuration is an error, not a fallback to an older build. Before changing either destination, the installer refuses overlap with configured pages, component roots, API sources, `scripts.importRoot`, or its own adapter build, including symlink aliases. Keep `publish/` and the generated function outside your source roots.
+Bascik only lets an adapter write inside that folder, so `bascik-netlify-install` is a second step:
+
+- it replaces `publish/` in the project root with the static files
+- it writes the function to `.netlify/v1/functions/bascik-pages.mjs`, where Netlify's [Frameworks API](https://docs.netlify.com/build/frameworks/frameworks-api/) picks it up next to any functions of your own in `netlify/functions/`
+
+The installer honors the build configuration's `directory.out` instead of assuming `dist/`. If you build with `--config <path>`, pass the same flag to `bascik-netlify-install`; a missing custom output or invalid configuration is an error, not a fallback to an older build.
+
+> **Keep `publish/` and the generated function outside your source roots.** Before changing either destination, the installer refuses overlap with configured pages, component roots, API sources, `scripts.importRoot`, or its own adapter build, including symlink aliases.
 
 Put both commands in `package.json` and point `netlify.toml` at them:
 
@@ -107,11 +126,18 @@ bascik --target netlify
 # or, in the Netlify starter: npm run dev:netlify
 ```
 
-Keep `npm run dev` as plain `bascik` for everyday editing, and give Netlify Dev its own script, such as `"dev:netlify": "bascik --target netlify"`. Do not point `dev` at `netlify dev`: on its own it serves output that is already built, so it neither watches your source nor reloads the browser.
+Keep `npm run dev` as plain `bascik` for everyday editing, and give Netlify Dev its own script, such as `"dev:netlify": "bascik --target netlify"`.
 
-Open `http://127.0.0.1:8888`. Use `--port <n>` and `--host <name>` to override the public address. Bascik performs a full production build with the adapter, installs the generated output for Netlify, and starts Netlify Dev from the project root behind a local HTTP proxy. Source changes rebuild the complete bundle and reload connected browsers, including changes to request-time scripts and API routes.
+> **Do not point `dev` at `netlify dev`.** On its own it serves output that is already built, so it neither watches your source nor reloads the browser.
 
-The proxy is HTTP only; the Node server's TLS setting does not enable HTTPS here. Requests may receive 503 while a build is running or after a build fails. The watcher stays alive and retries on the next edit. Live reload is injected into local HTML responses only, not production artifacts. Bare `bascik` still starts the Node development server.
+Open `http://127.0.0.1:8888`. Use `--port <n>` and `--host <name>` to override the public address.
+
+Bascik performs a full production build with the adapter, installs the generated output for Netlify, and starts Netlify Dev from the project root behind a local HTTP proxy. Source changes rebuild the complete bundle and reload connected browsers, including changes to request-time scripts and API routes.
+
+- The proxy is HTTP only; the Node server's TLS setting does not enable HTTPS here.
+- Requests may receive 503 while a build is running or after a build fails. The watcher stays alive and retries on the next edit.
+- Live reload is injected into local HTML responses only, not production artifacts.
+- Bare `bascik` still starts the Node development server.
 
 ## Preview locally
 
@@ -137,7 +163,12 @@ A page answers `GET` and `HEAD`; any other method is a `405` with `Allow: GET, H
 
 ## The request context on Netlify
 
-Server scripts, stream scripts, and API routes get `context.platform` as `{ name: "netlify", context, waitUntil }`. `context` is Netlify's own request [Context](https://docs.netlify.com/build/functions/api/) (geo, cookies, site, deploy), and `waitUntil` keeps the function alive for background work after the response. `context.remoteIp` is the client address Netlify reports. Environment variables stay in `process.env`.
+Server scripts, stream scripts, and API routes get `context.platform` as `{ name: "netlify", context, waitUntil }`:
+
+- `context` is Netlify's own request [Context](https://docs.netlify.com/build/functions/api/) (geo, cookies, site, deploy).
+- `waitUntil` keeps the function alive for background work after the response.
+
+`context.remoteIp` is the client address Netlify reports. Environment variables stay in `process.env`.
 
 ```ts
 // src/api/where.ts (illustrative)
@@ -149,9 +180,18 @@ export const GET = (request: Request, { platform }) => {
 
 ## Security headers and Content-Security-Policy
 
-The function sends `security.headers`, `security.hsts`, and the opt-in `contentSecurityPolicy` on everything it renders, exactly as `bascik --server` does. For static files, which the CDN serves without the function, the adapter writes `publish/_headers`: one `/*` rule with `security.headers`, and one rule per URL of each static page with that page's Content-Security-Policy. Netlify already sends `Strict-Transport-Security` on HTTPS sites, so the file leaves it out.
+The function sends `security.headers`, `security.hsts`, and the opt-in `contentSecurityPolicy` on everything it renders, exactly as `bascik --server` does.
 
-Netlify combines the values of a header that several matching rules set and cannot remove one, so the adapter never edits an authored `_headers`. If your site ships its own (`src/pages/_headers`), it is published as written and the build warns: add the headers you want to it. Headers in `netlify.toml` combine the same way, so do not repeat a header there that the adapter writes.
+For static files, which the CDN serves without the function, the adapter writes `publish/_headers`:
+
+- one `/*` rule with `security.headers`
+- one rule per URL of each static page with that page's Content-Security-Policy
+
+Netlify already sends `Strict-Transport-Security` on HTTPS sites, so the file leaves it out.
+
+Netlify combines the values of a header that several matching rules set and cannot remove one, so the adapter never edits an authored `_headers`. If your site ships its own (`src/pages/_headers`), it is published as written and the build warns: add the headers you want to it.
+
+> **Adapter headers.** Headers in `netlify.toml` combine the same way, so do not repeat a header there that the adapter writes.
 
 ## Logs and diagnostics
 
@@ -164,19 +204,31 @@ Netlify combines the values of a header that several matching rules set and cann
 | `script.start`, `script.complete` | Each server, stream, and component script, with its id, mode, and duration. |
 | `script.error`, `request.error`   | A failure, with the message and stack.                                      |
 
-A summary line per request (no `event` field) records the method, path, status, duration, mode (`buffered`, `stream`, or `api`), the `x-nf-request-id`, and each cookie's name and size. Every response the function produces carries `X-Bascik-Handler: bascik-pages`.
+A summary line per request (no `event` field) records the method, path, status, duration, mode (`buffered`, `stream`, or `api`), the `x-nf-request-id`, and each cookie's name and size.
+
+Every response the function produces carries `X-Bascik-Handler: bascik-pages`.
 
 > **Log text arrives late.** Netlify can deliver a log line's text several minutes after the request; until then `netlify logs` shows the record with an empty message. Wait before treating a blank message as missing logs.
 
-To trace a failed request, take its `x-nf-request-id` (also shown on an `Internal Error. ID: ...` page) and look for its `request.start`. If it remains absent after logs arrive, verify the selected deploy and time window. Failure before invocation is one possibility, but missing logs alone do not prove it. Netlify support can investigate the request id.
+To trace a failed request:
+
+1. Take its `x-nf-request-id` (also shown on an `Internal Error. ID: ...` page) and look for its `request.start`.
+2. If it remains absent after logs arrive, verify the selected deploy and time window.
+3. Failure before invocation is one possibility, but missing logs alone do not prove it. Netlify support can investigate the request id.
 
 ## Netlify Identity: keep tokens small
 
-Netlify decodes Identity tokens (the `nf_jwt` cookie or an `Authorization` header) into function context. Large metadata has been associated with platform `Internal Error. ID: ...` responses across functions. The observation below does not establish an exact Netlify token-size limit or the underlying platform mechanism; AWS Lambda's context limit is not a verified Netlify token limit.
+Netlify decodes Identity tokens (the `nf_jwt` cookie or an `Authorization` header) into function context. Large metadata has been associated with platform `Internal Error. ID: ...` responses across functions.
 
-Google sign-in is the usual cause: it stores a long `avatar_url` (often over 1 kB) in `user_metadata`, and the token carries all of `user_metadata`. On one deployed site, an account created through Google failed on every function with 1,171 bytes of `user_metadata`, while email accounts with 29 bytes worked, and dropping the avatar fixed it.
+The observation below does not establish an exact Netlify token-size limit or the underlying platform mechanism; AWS Lambda's context limit is not a verified Netlify token limit.
 
-If you do not display the avatar, drop it on signup and on every login with Identity event functions. `null`, not a missing key, removes it: Identity deletes `null` keys when it merges the metadata a function returns.
+Google sign-in is the usual cause: it stores a long `avatar_url` (often over 1 kB) in `user_metadata`, and the token carries all of `user_metadata`.
+
+On one deployed site, an account created through Google failed on every function with 1,171 bytes of `user_metadata`, while email accounts with 29 bytes worked, and dropping the avatar fixed it.
+
+If you do not display the avatar, drop it on signup and on every login with Identity event functions.
+
+> **Set it to `null`.** `null`, not a missing key, removes it: Identity deletes `null` keys when it merges the metadata a function returns.
 
 ```ts
 // netlify/functions/identity-login.ts (illustrative)
@@ -194,19 +246,20 @@ Return the same `user_metadata` from `identity-signup` for new users. An affecte
 
 ## Adapter acceptance site
 
-Adapter development uses a dedicated [Netlify acceptance site](https://netlify-adapter.bascik.dev),
-not an application's production project. Its permanent fixture and Playwright suite
-live in `adapters/netlify/e2e/`; from the Bascik monorepo root, run
-`yarn adapter:nf:e2e` for offline Netlify Dev, or `yarn adapter:nf:demo:test`
-against the hosted site. `yarn adapter:nf:demo:deploy` builds and deploys only that
-dedicated project.
+Adapter development uses a dedicated [Netlify acceptance site](https://netlify-adapter.bascik.dev), not an application's production project. Its permanent fixture and Playwright suite live in `adapters/netlify/e2e/`.
 
-Tests cover static/CDN routing, SSR, streaming without JavaScript, runtime components,
-APIs, cookies/context, native functions, CSP/security headers, and error diagnostics.
-The exact foreign-origin 403 assertion runs hosted only because Netlify Dev 27.14.2
-retries function 403s as static paths and returns 404 instead. Identity, OAuth,
-database and payments are separate application integrations and are not enabled
-or claimed as covered by this fixture.
+From the Bascik monorepo root, run either:
+
+- `yarn adapter:nf:e2e` for offline Netlify Dev
+- `yarn adapter:nf:demo:test` against the hosted site
+
+`yarn adapter:nf:demo:deploy` builds and deploys only that dedicated project.
+
+Tests cover static/CDN routing, SSR, streaming without JavaScript, runtime components, APIs, cookies/context, native functions, CSP/security headers, and error diagnostics.
+
+The exact foreign-origin 403 assertion runs hosted only because Netlify Dev 27.14.2 retries function 403s as static paths and returns 404 instead.
+
+Identity, OAuth, database and payments are separate application integrations and are not enabled or claimed as covered by this fixture.
 
 ## Limits
 

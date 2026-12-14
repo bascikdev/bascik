@@ -1,6 +1,8 @@
 # Sitemap & robots.txt
 
-Bascik generates a `sitemap.xml` and `robots.txt` automatically at build time. Set your site URL and both files appear in `dist/` alongside your compiled pages with no plugins, no extra steps.
+Bascik generates a `sitemap.xml` and `robots.txt` automatically at build time.
+
+Set your site URL and both files appear in `dist/` alongside your compiled pages with no plugins, no extra steps.
 
 Sitemap generation is on by default. The site URL is a per-deployment value, so it comes from the environment rather than the config file:
 
@@ -53,7 +55,9 @@ Sitemap: https://example.com/sitemap.xml
 
 If you author your own `src/pages/robots.txt` or `src/pages/sitemap.xml`, Bascik preserves your authored file and skips writing the generated version.
 
-Bascik checks for the existence of authored files in `directory.pages` (the source tree), never in `directory.out` (the output tree). Checking the output tree would cause stale artifacts from past builds to block regeneration indefinitely. When an authored file is found in `src/pages/` while generation is enabled, Bascik emits an actionable warning:
+Bascik checks for the existence of authored files in `directory.pages` (the source tree), never in `directory.out` (the output tree). Checking the output tree would cause stale artifacts from past builds to block regeneration indefinitely.
+
+When an authored file is found in `src/pages/` while generation is enabled, Bascik emits an actionable warning:
 
 ```text
 warning: src/pages/robots.txt exists, so generate.robots did not write dist/robots.txt.
@@ -62,7 +66,8 @@ warning: src/pages/robots.txt exists, so generate.robots did not write dist/robo
   - Your authored robots.txt should include its own "Sitemap:" line
 ```
 
-Robots.txt and sitemap precedence are evaluated independently. Authoring one does not suppress generation of the other. Nested files (such as `src/pages/about/robots.txt`) are ignored for site-root precedence.
+- Robots.txt and sitemap precedence are evaluated independently. Authoring one does not suppress generation of the other.
+- Nested files (such as `src/pages/about/robots.txt`) are ignored for site-root precedence.
 
 ### Composing generated sitemaps with custom additions
 
@@ -102,11 +107,15 @@ export default defineConfig({
 });
 ```
 
-`sitemapLastmod` is opt-in because filesystem mtimes can vary across CI checkouts, which would create unnecessary diff churn. Bascik intentionally omits `changefreq` and `priority` elements, as search engines publicly ignore them.
+`sitemapLastmod` is opt-in because filesystem mtimes can vary across CI checkouts, which would create unnecessary diff churn.
+
+Bascik intentionally omits `changefreq` and `priority` elements, as search engines publicly ignore them.
 
 ### Dates from git history
 
-A git checkout sets every file's modification time to the checkout time, so mtime-based dates claim that every page changed on each deploy. Search engines stop trusting `<lastmod>` once it proves unreliable. If your pages live in a git repository, a `post` exec script can use the date of the last commit that touched each page's source files instead:
+A git checkout sets every file's modification time to the checkout time, so mtime-based dates claim that every page changed on each deploy. Search engines stop trusting `<lastmod>` once it proves unreliable.
+
+If your pages live in a git repository, a `post` exec script can use the date of the last commit that touched each page's source files instead:
 
 ```sh
 git log -1 --format=%cI -- src/pages/about.html content/about.md
@@ -114,7 +123,10 @@ git log -1 --format=%cI -- src/pages/about.html content/about.md
 
 The script reads `dist/sitemap.xml`, adds a `<lastmod>` to each `<url>`, and writes the file back. Two details matter:
 
-- **Shallow clones:** CI systems often fetch only recent history. A shallow clone treats its oldest visible commit as if it created every file, so dates taken from it are only upper bounds. Skip that boundary commit and leave a page undated when no real commit is visible, or fetch the full history (`git fetch --unshallow`, or `fetch-depth: 0` in GitHub Actions).
+- **Shallow clones:** CI systems often fetch only recent history. A shallow clone treats its oldest visible commit as if it created every file, so dates taken from it are only upper bounds.
+
+  Skip that boundary commit and leave a page undated when no real commit is visible, or fetch the full history (`git fetch --unshallow`, or `fetch-depth: 0` in GitHub Actions).
+
 - **Pages built from content files:** a page whose text comes from a Markdown file changed when either the HTML shell or the Markdown changed, so use the newest date across both.
 
 ## URL path rules
@@ -129,15 +141,21 @@ Each page is converted from its file path to a URL path following these rules:
 | `src/pages/blog/post.html`             | `/blog/post`                                                        |
 | `src/pages/blog/[slug].html` (dynamic) | `/blog/hello-world`, `/blog/second-post` (concrete generated paths) |
 
-Directory index URLs include a trailing slash. The sitemap uses the same canonical path as the development and production servers, so crawlers reach the page directly instead of following a redirect from `/blog` to `/blog/`. If both `about.html` and `about/index.html` exist, the build warns that `/about` and `/about/` are served by different pages, and the sitemap lists `/about` only.
+Directory index URLs include a trailing slash. The sitemap uses the same canonical path as the development and production servers, so crawlers reach the page directly instead of following a redirect from `/blog` to `/blog/`.
 
-When `base` is not `/`, every generated absolute URL composes `BASCIK_SITE_URL`, the normalized base, and the page path. For example, `BASCIK_SITE_URL=https://example.com`, `base: '/docs/'`, and `src/pages/about.html` produce `https://example.com/docs/about`. The `Sitemap:` line in `robots.txt` uses the same composition and never adds a doubled slash.
+> **Duplicate routes.** If both `about.html` and `about/index.html` exist, the build warns that `/about` and `/about/` are served by different pages, and the sitemap lists `/about` only.
+
+When `base` is not `/`, every generated absolute URL composes `BASCIK_SITE_URL`, the normalized base, and the page path.
+
+For example, `BASCIK_SITE_URL=https://example.com`, `base: '/docs/'`, and `src/pages/about.html` produce `https://example.com/docs/about`. The `Sitemap:` line in `robots.txt` uses the same composition and never adds a doubled slash.
 
 ### Dynamic route expansion and percent-encoding
 
 When using [Dynamic Routes](/scripts/dynamic-routes), Bascik discovers all concrete HTML pages generated from your templates and adds their final URLs to `sitemap.xml`. The unexpanded template path with literal brackets (such as `/blog/[slug]`) is omitted from the sitemap.
 
-Parameter segments containing non-ASCII characters are automatically percent-encoded (for example, `/products/caf%C3%A9` for the param `café`) to ensure valid XML sitemap output. Spaces and characters such as `#`, `%`, `&` and `+` are rejected in route params (see [Error Handling and Diagnostics](/scripts/dynamic-routes#error-handling-and-diagnostics)), so they never reach the sitemap.
+Parameter segments containing non-ASCII characters are automatically percent-encoded (for example, `/products/caf%C3%A9` for the param `café`) to ensure valid XML sitemap output.
+
+Spaces and characters such as `#`, `%`, `&` and `+` are rejected in route params (see [Error Handling and Diagnostics](/scripts/dynamic-routes#error-handling-and-diagnostics)), so they never reach the sitemap.
 
 ## Opting out
 
@@ -160,7 +178,9 @@ export default {
 };
 ```
 
-If `generate.sitemap` or `generate.robots` is `true` but no site URL is available from any source, the build **fails** with an error showing how to set `BASCIK_SITE_URL`. It cannot produce absolute URLs without a base URL, and a warning on every zero-config build would train you to ignore Bascik warnings.
+> **Missing site URL with generation enabled.** If `generate.sitemap` or `generate.robots` is `true` but no site URL is available from any source, the build **fails** with an error showing how to set `BASCIK_SITE_URL`.
+
+The build cannot produce absolute URLs without a base URL, and a warning on every zero-config build would train you to ignore Bascik warnings.
 
 ## Build-only
 
