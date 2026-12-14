@@ -375,16 +375,26 @@ async function reviewNow(
       Object.assign(Quiet, { CONNECTING: 0, OPEN: 1, CLOSED: 2 });
       window.EventSource = Quiet;
     });
+    // The canvas's own script is not part of the page, so the review never
+    // loads it. Where the studio's public address cannot be reached from the
+    // studio's machine (a hosted container with no internet), loading it
+    // held the page's load event until the timeout.
+    await context.route(
+      (address) => isStudioScript(address, url),
+      (route) => route.abort(),
+    );
     const tab = await context.newPage();
+    const pending = new Set<string>();
+    tab.on("request", (request) => pending.add(request.url()));
+    tab.on("requestfinished", (request) => pending.delete(request.url()));
+    tab.on("requestfailed", (request) => pending.delete(request.url()));
     let status: number | undefined;
     try {
       status = (
         await tab.goto(url, { waitUntil: "load", timeout: LOAD_TIMEOUT_MS })
       )?.status();
-    } catch {
-      throw new Error(
-        `The project's dev server did not answer at ${url}. Start the canvas with bascik-studio, then try again.`,
-      );
+    } catch (error) {
+      throw new Error(loadFailedMessage(error, url, [...pending]));
     }
     // A page answers 200; the not-found page answers 404, as it should.
     const expected = page === "404.html" ? 404 : 200;
@@ -531,6 +541,38 @@ async function reviewNow(
  * The stated message for a page that navigated while it was measured (its
  * own script went to another address), or null for any other error.
  */
+/**
+ * True for the studio's canvas script (`in-frame.js`, which the studio adds to
+ * every page its dev server serves) when it comes from another origin than the
+ * page: the page's own file of that name is reviewed like any other.
+ */
+export function isStudioScript(address: URL, pageUrl: string): boolean {
+  return (
+    address.pathname === "/in-frame.js" &&
+    address.origin !== new URL(pageUrl).origin
+  );
+}
+
+/**
+ * Why a page did not load, from Playwright's error: the dev server not
+ * answering, or the page not finishing within the time, with the requests it
+ * was still waiting for.
+ */
+export function loadFailedMessage(
+  error: unknown,
+  url: string,
+  pending: string[],
+): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/Timeout \d+ms exceeded/.test(message)) {
+    const waiting = pending.filter((each) => each !== url);
+    return waiting.length > 0
+      ? `${url} did not finish loading in ${LOAD_TIMEOUT_MS / 1000} s, so nothing was measured. It was still waiting for: ${waiting.join(", ")}. A request the studio's machine cannot reach holds the page's load event; load it from the project, or review where that address answers.`
+      : `${url} did not finish loading in ${LOAD_TIMEOUT_MS / 1000} s, so nothing was measured. Review it again; if this repeats, the dev server is too slow to answer it.`;
+  }
+  return `The project's dev server did not answer at ${url}. Start the canvas with bascik-studio, then try again. (${message.split("\n")[0]})`;
+}
+
 export function navigatedMessage(error: unknown, url: string): string | null {
   return error instanceof Error &&
     /Execution context was destroyed|frame was detached/i.test(error.message)
