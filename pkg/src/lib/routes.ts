@@ -16,6 +16,7 @@ import { getProjectPath, getRelativePath } from "./file-system.ts";
 import { findComponentRoot } from "./component-roots.ts";
 import { getHttpPath } from "./paths.ts";
 import { echoScriptOutput, runDirectiveHandler } from "./script-runner.ts";
+import { timeScript } from "./event-stream.ts";
 import {
   LeadingSlashSpecifierError,
   resolveScriptSrcPath,
@@ -578,10 +579,8 @@ export const executeRoutesScript = async (
   let handlerResult: unknown = [];
   try {
     await writeFile(tmpPath, preparedScript + sourceUrlComment, "utf8");
-    const { result, stdout, stderr } = await runDirectiveHandler<unknown[]>(
-      tmpPath,
-      "routes",
-      { extraEnv },
+    const { result, stdout, stderr } = await timeScript("routes", relPath, () =>
+      runDirectiveHandler<unknown[]>(tmpPath, "routes", { extraEnv }),
     );
     echoScriptOutput({ stdout, stderr });
     handlerResult = result;

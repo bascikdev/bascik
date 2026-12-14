@@ -64,6 +64,7 @@ import { getSiteUrl } from "./environment.ts";
 import { cleanStackTrace, remapRewrittenColumns } from "./stack-trace.ts";
 import { computePagePath } from "./routes.ts";
 import { echoScriptOutput, runDirectiveHandler } from "./script-runner.ts";
+import { timeScript } from "./event-stream.ts";
 import {
   LeadingSlashSpecifierError,
   classifySpecifier,
@@ -1234,10 +1235,14 @@ export const executeBuildScripts = async (
             "utf8",
           );
           if (stats) stats.ran++;
-          const { result, stdout, stderr, readsPageContext } =
-            await runDirectiveHandler<string>(task.tmpPath, "build", {
-              extraEnv: taskEnv,
-            });
+          const { result, stdout, stderr, readsPageContext } = await timeScript(
+            options?.once ? "build-once" : "build",
+            task.location?.sourceFile ?? task.moduleSourcePath,
+            () =>
+              runDirectiveHandler<string>(task.tmpPath, "build", {
+                extraEnv: taskEnv,
+              }),
+          );
           echoScriptOutput({ stdout, stderr });
           const output = result;
           if (task.cacheKey !== null)

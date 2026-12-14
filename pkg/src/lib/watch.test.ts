@@ -289,6 +289,11 @@ import { BascikConfig } from "./config.ts";
 import { eventEmitter } from "./events.ts";
 import { clearBootFailure, getBootFailure } from "./boot-failure.ts";
 import {
+  _resetEventStreamForTesting,
+  startEventBacklog,
+  subscribeEvents,
+} from "./event-stream.ts";
+import {
   PageProcessingError,
   reportComponentLoadFailure,
 } from "./page-diagnostics.ts";
@@ -1267,6 +1272,42 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
     expect(clearBuildScriptCaches).toHaveBeenCalledWith(
       "/project/src/components/nav.html",
     );
+  });
+
+  // The event stream's `rebuild` says the work a change started has ended.
+  // For a change made during the boot compile that work is the one rebuild
+  // after it, so the event waits for it.
+  it("sends the rebuild event of a component edited during the boot compile only after the rebuild that covers it", async () => {
+    startEventBacklog({
+      kind: "hello",
+      version: 1,
+      bascik: "0.0.0",
+      mode: "dev",
+    });
+    const rebuilds: { files: string[]; fullRebuilds: number }[] = [];
+    const unsubscribe = subscribeEvents((event) => {
+      if (event.kind === "rebuild")
+        rebuilds.push({
+          files: event.files,
+          fullRebuilds: mockProcessAllPages.mock.calls.length,
+        });
+    });
+    try {
+      const { componentCaptured, releaseBootCompile, watchPromise } =
+        await bootWithPausedCompile();
+      await componentCaptured["change"]?.("/project/src/components/nav.html");
+      // Recorded, not rebuilt: no event yet.
+      expect(rebuilds).toEqual([]);
+      releaseBootCompile.resolve();
+      await watchPromise;
+      expect(rebuilds).toHaveLength(1);
+      expect(rebuilds[0]!.files[0]).toMatch(/src\/components\/nav\.html$/);
+      // Sent once the rebuild after boot (the second full compile) ran.
+      expect(rebuilds[0]!.fullRebuilds).toBe(2);
+    } finally {
+      unsubscribe();
+      _resetEventStreamForTesting();
+    }
   });
 
   it("recovers from a boot compile that failed on a component when the component was saved while it ran", async () => {
