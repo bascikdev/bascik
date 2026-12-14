@@ -8,6 +8,7 @@ import {
   renderMdRange,
   extractDemoBlock,
   demoImage,
+  wrapCodeWords,
   MARKDOWN_IMAGE_SIZES,
   VERSIONED_IMAGE_FOLDERS,
 } from "./md-renderer.js";
@@ -55,6 +56,30 @@ const x = 1;
     expect(html).toContain(
       '<a target="_blank" rel="noopener noreferrer" href="https://example.com"',
     );
+  });
+
+  it("renderMd wraps the hyphenated words of inline code that has spaces, so a line never breaks inside one", async () => {
+    const mdFile = join(tempDir, "code-words.md");
+    await writeFile(
+      mdFile,
+      "Run `npm create bascik my-site -- --adapter cloudflare`, or pass `--no-dev` and `a <b>`.\n\n```sh\nnpm run dev -- --port 8080\n```\n",
+    );
+    const html = await renderMd(mdFile);
+    expect(html).toContain(
+      '<code>npm create bascik <span class="code-word">my-site</span> -- <span class="code-word">--adapter</span> cloudflare</code>',
+    );
+    // A single word keeps its plain code element; escaped markup stays escaped inside its word.
+    expect(html).toContain("<code>--no-dev</code>");
+    expect(html).toContain("<code>a &lt;b&gt;</code>");
+    expect(wrapCodeWords("cd src/pages && ls ./a && ls ./b/c")).toBe(
+      'cd <span class="code-word">src/pages</span> && ls <span class="code-word">./a</span> && ls <span class="code-word">./b/c</span>',
+    );
+    // Short enough to fit a phone's line: it moves to the next line whole, so it gets no spans.
+    expect(wrapCodeWords("npm create bascik my-site -y")).toBe(
+      "npm create bascik my-site -y",
+    );
+    // Code blocks are not touched.
+    expect(html).not.toMatch(/<code-block[^>]*>[^<]*<span class="code-word">/);
   });
 
   it('renderMd gives "See it live" blockquotes the live-demo callout variant and leaves others plain', async () => {

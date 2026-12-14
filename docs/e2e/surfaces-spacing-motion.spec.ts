@@ -310,3 +310,41 @@ test("the hero's three actions never stack one per row", async ({ page }) => {
     expect(Math.abs(tops[1] - tops[2]), `ghosts at ${width}`).toBeLessThan(2);
   }
 });
+
+test("inline code moves to the next line whole instead of splitting at a hyphen", async ({
+  page,
+}) => {
+  for (const path of ["/getting-started", "/components", "/scoped-styles"]) {
+    for (const width of [360, 390, 768]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(path);
+      const split = await page.evaluate(() => {
+        return [...document.querySelectorAll("#main-content :not(pre) > code")]
+          .filter((code) => !code.closest("table"))
+          .filter((code) => {
+            // The line the code sits on: its paragraph or list item, inside its padding.
+            const block = code.closest("p, li, dd, h2, h3, h4")!;
+            const style = getComputedStyle(block);
+            const column =
+              block.clientWidth -
+              parseFloat(style.paddingLeft) -
+              parseFloat(style.paddingRight);
+            // How wide the code is on one line; one that fits its line but spans two lines was split inside.
+            const probe = code.cloneNode(true) as HTMLElement;
+            probe.style.cssText =
+              "position:absolute;visibility:hidden;white-space:nowrap;max-width:none";
+            code.parentElement!.append(probe);
+            const oneLine = probe.getBoundingClientRect().width;
+            probe.remove();
+            const lineHeight = parseFloat(getComputedStyle(code).lineHeight);
+            return (
+              oneLine <= column &&
+              code.getBoundingClientRect().height > lineHeight * 1.6
+            );
+          })
+          .map((code) => code.textContent);
+      });
+      expect(split, `${path} at ${width}`).toEqual([]);
+    }
+  }
+});

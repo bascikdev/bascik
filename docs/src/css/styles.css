@@ -559,6 +559,17 @@ code {
   overflow-wrap: break-word;
 }
 
+/* Inline code moves to the next line whole rather than splitting at a hyphen (`--no-dev`, a path, a file name):
+   as an inline box it wraps to a new line when it fits there, and breaks inside only when it is wider than the
+   line on its own. In code with spaces in it, each word with a hyphen or slash is in a .code-word span
+   (md-renderer.ts), kept whole the same way, so a long command breaks between its words. */
+:not(pre) > code,
+code > .code-word {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: baseline;
+}
+
 h1 code,
 h2 code,
 h3 code,
