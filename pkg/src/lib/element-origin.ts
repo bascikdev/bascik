@@ -129,6 +129,27 @@ const markScanned = (
 };
 
 /**
+ * A page file's text with an author's own `data-bascik-origin`, written as
+ * an element's first attribute, moved one space off the tag name. Slot
+ * marking reads an origin only right after the tag name, so it never takes
+ * the author's value for one Bascik recorded: page text in a slot is
+ * marked `slot <component>` before it, and the browser keeps that first
+ * one. The DOM is the same (space between attributes is not kept).
+ */
+export const setAsideAuthorOrigins = (html: string): string => {
+  if (!html.includes(MARKER_START)) return html;
+  let result = "";
+  let cursor = 0;
+  for (const start of scanStampedTags(html).starts) {
+    const nameEnd = tagNameEnd(html, start);
+    if (!html.startsWith(MARKER_START, nameEnd)) continue;
+    result += html.slice(cursor, nameEnd) + " ";
+    cursor = nameEnd;
+  }
+  return cursor === 0 ? html : result + html.slice(cursor);
+};
+
+/**
  * A server or stream script's output with every element marked.
  *
  * - A returned string, or a `server` script's chunks, which every host joins

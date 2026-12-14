@@ -3,6 +3,7 @@ import {
   markElementOrigins,
   markScriptOutput,
   originAttributeValue,
+  setAsideAuthorOrigins,
   slotMarkingFor,
 } from "./element-origin.ts";
 import type { ScriptJobOutput } from "./request-execution.ts";
@@ -97,6 +98,33 @@ describe("slotMarkingFor", () => {
     expect(markElementOrigins(html, "slot inner-y", "unmarked")).toBe(
       '<em data-bascik-origin="slot outer-x">b</em><b data-bascik-origin="slot inner-y">c</b>',
     );
+  });
+});
+
+describe("setAsideAuthorOrigins", () => {
+  it("keeps an origin an author typed in the page from passing as Bascik's", () => {
+    const page =
+      '<p data-bascik-origin="build src/pages/a.html:1">typed</p><b>x</b>';
+    const set = setAsideAuthorOrigins(page);
+    expect(set).toBe(
+      '<p  data-bascik-origin="build src/pages/a.html:1">typed</p><b>x</b>',
+    );
+    // Placed in a slot, the page's text names the slot; the browser keeps
+    // the first of the two attributes.
+    expect(markElementOrigins(set, "slot c", "unmarked-or-slot")).toBe(
+      '<p data-bascik-origin="slot c"  data-bascik-origin="build src/pages/a.html:1">typed</p><b data-bascik-origin="slot c">x</b>',
+    );
+  });
+
+  it("leaves other attributes, comments, raw text and scripts alone", () => {
+    for (const html of [
+      '<p class="x" data-bascik-origin="mine">a</p>',
+      '<!-- <p data-bascik-origin="x"> -->',
+      '<script data-bascik-origin="x"></script>',
+      '<textarea><p data-bascik-origin="x"></textarea>',
+      "plain",
+    ])
+      expect(setAsideAuthorOrigins(html)).toBe(html);
   });
 });
 

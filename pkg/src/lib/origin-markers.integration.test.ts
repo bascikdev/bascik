@@ -98,6 +98,17 @@ const FILES: Record<string, string> = {
   "src/pages/index.html": INDEX,
   "src/pages/cart.html": CART,
   "src/pages/books/[slug].html": BOOK,
+  // An author who typed the attribute: it must not pass as Bascik's.
+  "src/pages/typed.html": `<!doctype html>
+<html lang="en">
+  <head><title>Typed</title></head>
+  <body>
+    <main>
+      <book-card><p data-bascik-origin="build src/pages/typed.html:1">Typed by hand</p></book-card>
+    </main>
+  </body>
+</html>
+`,
 };
 
 /** The 1-based line of the first line of `text` that contains `needle`. */
@@ -153,10 +164,12 @@ const stop = async (): Promise<void> => {
   await new Promise<void>((done) => {
     running.once("exit", () => done());
     running.kill("SIGTERM");
+    // Time to stop its build-script runners itself: a SIGKILL leaves them to
+    // notice on their own that their stdin closed.
     setTimeout(() => {
       if (running.exitCode === null && running.signalCode === null)
         running.kill("SIGKILL");
-    }, 3000).unref();
+    }, 15_000).unref();
   });
 };
 
@@ -188,6 +201,21 @@ const page = async (port: number, path: string): Promise<string> => {
     await new Promise((done) => setTimeout(done, 100));
   }
   throw new Error(`server did not serve ${path}:\n${output}`);
+};
+
+/**
+ * Every page of the fixture, once each is compiled, so that no build script
+ * is still running when the server is stopped.
+ */
+const settle = async (port: number): Promise<void> => {
+  for (const path of [
+    "/",
+    "/cart",
+    "/typed",
+    "/books/old-code",
+    "/books/small-changes",
+  ])
+    await page(port, path);
 };
 
 /** Every file under `dir`, by its path from `dir`, with its bytes. */
@@ -272,6 +300,11 @@ describe("originMarkers on a real dev server", () => {
       // Elements written in the page itself carry none.
       expect(originOf(html, "main", "")).toBeNull();
 
+      // An origin the author typed in slot content is not taken for one.
+      expect(originOf(await page(port, "/typed"), "p", "Typed by hand")).toBe(
+        "slot book-card",
+      );
+
       // A dynamic route: its build script's output names the template; the
       // routes script prints no markup, so nothing names it.
       const book = await page(port, "/books/old-code");
@@ -288,6 +321,7 @@ describe("originMarkers on a real dev server", () => {
       const stream = `stream ${cart("<script data-bascik-stream>")}`;
       expect(originOf(cartHtml, "section", "One")).toBe(stream);
       expect(originOf(cartHtml, "section", "Two")).toBe(stream);
+      await settle(port);
     },
     90_000,
   );
@@ -301,7 +335,17 @@ describe("originMarkers on a real dev server", () => {
         FIXTURE_ORIGIN_MARKERS: markers,
         FIXTURE_WORKERS: "0",
       });
-      const served = [await page(port, "/"), await page(port, "/cart")];
+      // Every page is compiled before either is read, and the live-reload
+      // version, which counts the server's rebuilds and not the page, is left
+      // out of the comparison.
+      await settle(port);
+      const served = [await page(port, "/"), await page(port, "/cart")].map(
+        (html) =>
+          html.replace(
+            /data-bascik-live-reload-version="\d+"/,
+            'data-bascik-live-reload-version="n"',
+          ),
+      );
       await stop();
       return served;
     };
@@ -351,6 +395,7 @@ describe("originMarkers in production", () => {
       expect(await page(port, "/books/old-code")).toContain(
         "data-bascik-origin",
       );
+      await settle(port);
       await stop();
       await rm(join(root, "dist"), { recursive: true, force: true });
       await build({ ...env, FIXTURE_ORIGIN_MARKERS: "1" });

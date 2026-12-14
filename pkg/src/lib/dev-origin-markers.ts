@@ -6,6 +6,7 @@
 import { relative, resolve } from "node:path";
 import { BascikConfig } from "./config.ts";
 import { ORIGIN_ATTRIBUTE, originAttributeValue } from "./element-origin.ts";
+import { setAsideAuthorOrigins } from "./element-origin.ts";
 import { stampStartTags } from "./element-source.ts";
 import { getHtmlAttributeValue } from "./html-patterns.ts";
 
@@ -81,3 +82,11 @@ export const scriptOriginFromTag = (
     return undefined;
   }
 };
+
+/**
+ * A page file's text as read, with an author's own `data-bascik-origin` set
+ * aside (`setAsideAuthorOrigins`) when markers are on, so slot content
+ * written in the page never reports an origin the author typed.
+ */
+export const withPageOrigins = (html: string): string =>
+  originMarkersOn() ? setAsideAuthorOrigins(html) : html;

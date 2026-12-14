@@ -79,6 +79,7 @@ import {
   listComponents,
 } from "./components.ts";
 import { withElementSources } from "./dev-element-sources.ts";
+import { withPageOrigins } from "./dev-origin-markers.ts";
 import {
   newSourceHashes,
   recordSourceHash,
@@ -362,10 +363,12 @@ export const expandPageToJobs = async (
     const bytes = await readFile(pagePath);
     recordSourceHash(pageSourceHashes, pagePath, bytes);
     const source = decodeSource(bytes);
-    rawHtml = withElementSources(
-      stampDirectiveSources(source, pagePath),
-      source,
-      pagePath,
+    rawHtml = withPageOrigins(
+      withElementSources(
+        stampDirectiveSources(source, pagePath),
+        source,
+        pagePath,
+      ),
     );
   } catch (err) {
     // As in `transpilePage`: a build fails on a page it cannot read.

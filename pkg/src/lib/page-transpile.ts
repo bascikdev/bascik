@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { threadId } from "node:worker_threads";
 import { getTag, listComponents, maskRawTextContent } from "./components.ts";
 import { withElementSources } from "./dev-element-sources.ts";
+import { withPageOrigins } from "./dev-origin-markers.ts";
 import { stampDirectiveSources } from "./directive-source.ts";
 import { createExternalTagMatcher } from "./external-components.ts";
 import {
@@ -256,10 +257,12 @@ const transpileCountedPage = async (
       recordSourceHash(sourceHashes, pagePath, fileBuf);
       // Directive scripts record where they are before the routes script is removed.
       const source = decodeSource(fileBuf);
-      rawHtml = withElementSources(
-        stampDirectiveSources(source, pagePath),
-        source,
-        pagePath,
+      rawHtml = withPageOrigins(
+        withElementSources(
+          stampDirectiveSources(source, pagePath),
+          source,
+          pagePath,
+        ),
       );
       if (isDynamicPagePath(pagePath)) {
         const pendingRoutes = executeRoutesScript(rawHtml, pagePath);
