@@ -1,5 +1,5 @@
 <!-- @bascik
-How to connect the person's own agent (Claude Code, VS Code Copilot, a local model) to the studio: the studio has no chat, and an agent works on the canvas through the studio's MCP server. It shows the command for Claude Code and the plain command for any other agent, both for this project, from `/api/agent`, and the optional command that adds design guidance skills to the agent, each on one line that scrolls, with a Copy button. It is a disclosure: open while nothing has been selected and it was never hidden; once anything is selected, or after the person folds it by its line (which the browser keeps, `localStorage`, so it stays one line after a reload; folding it is the only way to hide it, so no separate Hide button stands alone under it), it is the one line "Connect your agent", which opens it again.
+How to connect the person's own agent (Claude Code, VS Code Copilot, a local model) to the studio: the studio has no chat, and an agent works on the canvas through the studio's MCP server. It shows the command for Claude Code and the plain command for any other agent, both for this project, from `/api/agent`, each on one line that scrolls, with a Copy button. A theme with an `assistant` (`src/theme.ts`) replaces those with the host's own: its title, whether the person's assistant is connected (`lib/assistant.ts`, the same state as the header's status link: "Connected: <names>" with a Manage link, a "Connect your AI assistant" button, or, when the studio could not check, a sentence that says so and a link to check), and "Try asking": the theme's example requests, each with a Copy button. It is a disclosure: open while nothing has been selected and it was never hidden; once anything is selected, or after the person folds it by its line (which the browser keeps, `localStorage`, so it stays one line after a reload; folding it is the only way to hide it, so no separate Hide button stands alone under it), it is the one line "Connect your agent", which opens it again.
 
 Props and slots: none. Around it: any block container; it takes the width it is given. It listens for `studio:pick` on `document`. It needs the studio's tokens from `style.css`.
 -->
@@ -74,13 +74,124 @@ Props and slots: none. Around it: any block container; it takes the width it is 
   .row > button {
     flex: none;
   }
+  /* The host's section (a theme's assistant). */
+  .status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    margin: 0;
+    font-weight: 500;
+  }
+  .dot {
+    flex: none;
+    inline-size: 0.5rem;
+    block-size: 0.5rem;
+    border-radius: 50%;
+    background: var(--ok);
+  }
+  .manage {
+    color: var(--accent-line);
+    font-weight: 600;
+  }
+  /* A link drawn as a button: the primary one while not connected. */
+  .button {
+    display: inline-flex;
+    align-self: flex-start;
+    align-items: center;
+    min-block-size: var(--control);
+    padding: 0 var(--space-3);
+    border: var(--line) solid var(--border-strong);
+    border-radius: var(--r-control);
+    background: var(--button);
+    color: var(--text);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .button.primary {
+    border-color: var(--accent-line);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .button:hover {
+    filter: brightness(0.96);
+  }
+  .heading {
+    margin: var(--space-2) 0 0;
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+  .examples {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  /* One request per row: its words, then its Copy button on the same
+     center line. */
+  .example {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+    border: var(--line) solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--field);
+  }
+  .example-text {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    margin: 0;
+  }
+  .example > button {
+    flex: none;
+  }
 </style>
 <details class="connect" id="connect" hidden data-testid="studio-connect">
   <summary class="summary" data-testid="studio-connect-summary">
-    <span data-words="simple">Use your AI assistant</span
-    ><span data-words="advanced">Connect your agent</span>
+    <span id="summary-local"
+      ><span data-words="simple">Use your AI assistant</span
+      ><span data-words="advanced">Connect your agent</span></span
+    ><span id="summary-host" hidden></span>
   </summary>
-  <div class="content">
+  <!-- The host's section, for a theme with an assistant. -->
+  <div class="content" id="host" hidden data-testid="studio-connect-host">
+    <p
+      class="status"
+      id="connected"
+      hidden
+      data-testid="studio-connect-connected"
+    >
+      <span class="dot" aria-hidden="true"></span
+      ><span id="connected-text"></span
+      ><a class="manage" id="manage" data-testid="studio-connect-manage"
+        >Manage</a
+      >
+    </p>
+    <p class="text" id="none" hidden data-testid="studio-connect-none">
+      Connect your own AI assistant (Claude, Copilot or another) once. Then ask
+      it to change your site, and watch it happen here.
+    </p>
+    <p class="text" id="unknown" hidden data-testid="studio-connect-unknown">
+      We could not check whether your AI assistant is connected.
+    </p>
+    <a
+      class="button"
+      id="connect-link"
+      hidden
+      data-testid="studio-connect-link"
+    ></a>
+    <h3 class="heading" id="try-heading">Try asking</h3>
+    <ul
+      class="examples"
+      id="examples"
+      aria-labelledby="try-heading"
+      data-testid="studio-connect-examples"
+    ></ul>
+  </div>
+  <div class="content" id="local" data-testid="studio-connect-local">
     <p class="text">
       <span data-words="simple"
         >Your AI assistant (Claude, Copilot or another) can change this site for
@@ -135,33 +246,6 @@ Props and slots: none. Around it: any block container; it takes the width it is 
           id="copy-command"
           aria-label="Copy the MCP server command"
           data-testid="studio-connect-copy-command"
-        >
-          Copy
-        </button>
-      </div>
-    </div>
-    <div class="command">
-      <span class="text" id="connect-design-label"
-        ><span data-words="simple">Optional, to teach it good design: run</span
-        ><span data-words="advanced"
-          >Optional design guidance for your agent: run</span
-        ></span
-      >
-      <div class="row" data-row>
-        <pre
-          class="code"
-          id="connect-design"
-          tabindex="0"
-          aria-labelledby="connect-design-label"
-          data-scrolls
-          data-testid="studio-connect-design"
-        >
-npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y</pre>
-        <button
-          type="button"
-          id="copy-design"
-          aria-label="Copy the design guidance command"
-          data-testid="studio-connect-copy-design"
         >
           Copy
         </button>

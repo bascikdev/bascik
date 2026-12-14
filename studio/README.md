@@ -178,12 +178,6 @@ The tools are `list_examples`, `add_example` ([The catalog](#the-catalog)), `get
 
 When an agent connects, the studio's MCP server sends it the working rules (the protocol's `instructions`): read the components and tokens first, build with components, variants and tokens (`var(--name)` wherever a token fits) and never a `style` attribute, design from 360px up to very wide screens (cap the content, keep backgrounds full width), for a common part (a form, a header, navigation, a dialog, tabs) copy a tested example with `list_examples` and `add_example` and adapt it, set the site's tokens with `set_tokens` first for a look the person asks for, read the findings each change answers with ([Checked after every change](#checked-after-every-change)) and `review_page` the other pages it names, fix every finding at its source before saying it is done (a shared component of the project included: fix the component and say which pages change; never a one-page variant), ask first only about a finding outside the project, look at its screenshots, keep the site's own header, footer and head components and use no pictures from other sites, and follow the person's own design guidance or skills when they have them.
 
-Design guidance skills can be added to your agent with this command (it is also under "Connect your agent"):
-
-```sh
-npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y
-```
-
 Copilot CLI passes a server's `instructions` to the model only for servers it allow-lists; run it with `--allow-all-mcp-server-instructions`, or the rules above reach the model only through the tools' own descriptions. So the rules the trials showed Copilot missing are repeated, short, in the descriptions of the tools it uses most: `write_page` (keep the site's head, header and footer components, no pictures from other sites, tokens first for a look, fix every finding at its source), `write_component` (one component is a section, not a page; tokens first, `set_tokens` for a new look), `list_tokens` (`set_tokens` for a new look) and `review_page` (fix every finding at its source; ask only outside the project).
 
 **Warnings from `write_component` and `edit_component`.** The component is written, and the answer lists what to fix, each with its line (`src/style-warnings.ts` states the rules):
@@ -322,11 +316,16 @@ The studio's header carries its brand and, from a host, the host's links. With n
 - `theme.css`: loaded after the studio's own stylesheet, so it sets the studio's tokens (`app/src/pages/style.css` lists every one with its rule): colors in light and dark, `--sans`, `--display` and `--mono`, and the shape tokens `--line` (a control's edge), `--r-control` (a button's corners, `999px` for pills), `--r` and `--r-sm`, `--lift` (a frame's shadow, in `em`), `--float`, `--frame-line`, `--dot`, and `--pick` and `--pick-edge` (the selection outline inside a page, six-digit hex, two colors far apart). Its `url()`s are relative to the folder.
 - `logo.svg` (optional), and any fonts or images the stylesheet names (`.css`, `.json`, `.svg`, `.woff2`, `.woff`, `.png`, at most 2 MiB each), served at `/api/theme/<path>` from inside the folder only.
 
-A folder that breaks a rule stops the studio at start, with the reason. The header's links fold behind a menu button when they do not fit beside the brand.
+Two optional parts of `theme.json` let a host with accounts fit the studio into its product:
+
+- `account`: `{ "label": "Account", "links": [ … ], "last": { "label": "Sign out", "href": … } }`. The header ends with one person icon button, named `label` (1 to 24 characters), that opens a menu: the `links` (at most 6, as above), the Simple/Advanced switch as one row showing its state, and `last`. The switch then leaves the bar.
+- `assistant`: `{ "title": …, "status": …, "connect": …, "examples": [ … ] }`. It replaces the panel's instructions for connecting an agent with the host's own: the `title` (1 to 40 characters), whether the person's AI assistant is connected, and "Try asking" with the `examples` (4 to 6 requests, each at most 120 characters), each with a Copy button. `status` is an address on the host that answers `{ "connected": [{ "name": "…", "since": "…" }] }` for the signed-in person; the studio reads it with the person's cookies (so a host on another origin allows the studio's origin with credentials) when it starts and each time its tab comes back into view. A list with names shows "Connected: <names>" and a Manage link to `connect`; an empty list shows a "Connect your AI assistant" button to `connect`; any other answer (a refusal, the host down, another shape) says the studio could not check, never that nothing is connected. The header shows the same state as a small link before the person icon: "AI connected" with a dot, "Connect AI", or "AI assistant".
+
+A folder that breaks a rule stops the studio at start, with the reason. The header's links fold behind a menu button when they do not fit beside the brand; with an `account`, a window under 640px, or a bar that does not fit, shows the brand and the menu button only, and the menu holds the status, the links and the account menu's rows.
 
 ## Simple and Advanced words
 
-The studio speaks two ways, switched in the header (and in its menu on a phone):
+The studio speaks two ways, switched in the header (and in its menu on a phone; in a theme's account menu when it has one):
 
 - **Advanced**, the default: a developer's terms. Components, props, variants, slots, the source and its file and line.
 - **Simple**, for people who are not developers: plain words, each idea taught once where it first appears. A component is a reusable block ("change it once and every page that uses it changes"), props are its content, a variant is a look, a frame is a view ("Home · Phone"), an element is named for what it is ("Main heading", "Image"), and style properties by what they change ("Inside spacing", "Rounded corners"). The source, file paths and slots are not shown.

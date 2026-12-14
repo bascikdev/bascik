@@ -1,11 +1,13 @@
 import { expect, test } from "vitest";
 import {
+  fitRows,
   fitView,
   fitWidth,
   MAX_SCALE,
   MIN_READABLE,
   MIN_SCALE,
   parseView,
+  rowSteps,
   WIDTH_MARGIN,
   zoomAt,
 } from "./view.ts";
@@ -107,4 +109,63 @@ test("a stored view is read back", () => {
     y: 2,
     scale: 0.5,
   });
+});
+
+test("rows are pushed down one title band per row above them", () => {
+  const boxes = [
+    { x: 0, y: 0, width: 1280, height: 800 },
+    { x: 1360, y: 0, width: 1280, height: 800 },
+    // A row under both, and one staggered beside it (not wholly under it).
+    { x: 0, y: 960, width: 1280, height: 800 },
+    { x: 1360, y: 1000, width: 375, height: 812 },
+    // A third row, under the second.
+    { x: 0, y: 1920, width: 1280, height: 800 },
+  ];
+  expect(rowSteps(boxes)).toEqual([0, 0, 1, 1, 2]);
+  expect(rowSteps([])).toEqual([]);
+});
+
+test("pushed by their steps, drawn frames never intersect at any band", () => {
+  const boxes = [
+    { x: 0, y: 0, width: 1280, height: 800 },
+    { x: 1360, y: 0, width: 1280, height: 800 },
+    { x: 2720, y: 0, width: 1280, height: 800 },
+    { x: 0, y: 960, width: 1280, height: 800 },
+    { x: 1360, y: 960, width: 375, height: 812 },
+  ];
+  const steps = rowSteps(boxes);
+  for (const band of [0, 30, 160, 600, 5000]) {
+    const drawn = boxes.map((box, i) => ({
+      ...box,
+      y: box.y + steps[i] * band,
+      height: box.height + band,
+    }));
+    for (const a of drawn) {
+      for (const b of drawn) {
+        if (a === b) continue;
+        const across =
+          Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+        const down =
+          Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+        expect(across > 0 && down > 0, `band ${band}`).toBe(false);
+      }
+    }
+  }
+});
+
+test("fitting rows keeps every band in the window and centers them", () => {
+  const boxes = [
+    { x: 0, y: 0, width: 1280, height: 800 },
+    { x: 0, y: 960, width: 1280, height: 800 },
+  ];
+  const steps = rowSteps(boxes);
+  const band = 30;
+  const window = { width: 800, height: 600 };
+  const view = fitRows(boxes, steps, band, window);
+  const top = view.y;
+  const bottom = view.y + 1760 * view.scale + 2 * band;
+  expect(top).toBeGreaterThanOrEqual(48 - 0.01);
+  expect(bottom).toBeLessThanOrEqual(window.height - 0 + 0.01);
+  expect(top).toBeCloseTo(window.height - bottom);
+  expect(fitRows([], [], band, window)).toEqual(fitView([], window));
 });
