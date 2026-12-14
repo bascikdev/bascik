@@ -648,7 +648,7 @@ npx stylelint "src/**/*.css" && bascik --check && bascik --build
 bascik --graph --json > graph.json
 ```
 
-It compiles no page and writes nothing to the output directory, and it starts no server (so `--port` and `--host` are refused). It does load the config as the dev server does, which runs it, and runs each template's [routes script](/scripts/dynamic-routes) once, one at a time, so a template's pages are the ones `bascik` would serve. A routes script runs as it does in a build: whatever it does (read files, call an API) it does here too, and Bascik writes its prepared module to `node_modules/.cache/bascik` while it runs. Anything the config or a routes script prints goes to stderr; stdout holds only the document.
+It compiles no page and writes nothing to the output directory, and it starts no server (so `--port` and `--host` are refused). It does load the config as the dev server does, which runs it, and runs each template's [routes script](/scripts/dynamic-routes) once, one at a time, so a template's pages are the ones `bascik` would serve. A routes script runs as it does in a build: whatever it does (read files, call an API) it does here too, and Bascik writes its prepared module and Node's compile cache under `node_modules/.cache/bascik`. Anything the config or a routes script prints goes to stderr; stdout holds only the document.
 
 ### Schema
 
@@ -723,7 +723,7 @@ The document has a `version` field, `1` today. A change that removes or renames 
 
 ### Exit codes and failures
 
-A failure that leaves the rest of the graph useful is reported inside it, and the command exits `0`: a routes script that throws is its template's `error`, whatever `scripts.onRoutesScriptError` says, and the other pages are still listed. The command exits `1`, prints the reason on stderr and nothing on stdout, only when there is no graph to print: the pages directory is missing or unreadable, or the config does not load. The document is written whole before the command exits, so a pipe (`bascik --graph --json | jq`) gets all of it. A tool should check `errors` and each template's `status`.
+A failure that leaves the rest of the graph useful is reported inside it, and the command exits `0`: a routes script that throws is its template's `error`, whatever `scripts.onRoutesScriptError` says, and the other pages are still listed. The command exits `1`, prints the reason on stderr and nothing on stdout, only when there is no graph to print: the pages directory is missing or unreadable, or the config does not load. The document is written whole before the command exits, so a pipe (`bascik --graph --json | jq`) gets all of it. A reader that stops early (`| head`) ends the command with `0` and no message; any other failure to write the document is printed on stderr and exits `1`. A tool should check `errors` and each template's `status`.
 
 `--graph` without `--json` is an error: there is no human listing.
 

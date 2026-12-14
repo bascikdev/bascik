@@ -31,7 +31,8 @@
  * that cannot be read throws.
  *
  * Cost: one read of each page file (16 at a time), the component list
- * (the dev server's current one; never loaded for the endpoint), one scan of each page and component source (linear in its size),
+ * (for the endpoint, the dev server's; loaded at most once per component
+ * change), one scan of each page and component source (linear in its size),
  * and, per page, a walk of the component graph: O(P·(C + E)) for P pages, C
  * components and E component-to-component uses, plus O(I) for I generated
  * pages. Nothing is cached here: the dev endpoint recomputes per request.

@@ -6,7 +6,8 @@
  * the dev server generated when it last expanded it, so the graph runs no
  * routes script. Recomputed on every request (nothing to invalidate, never
  * stale): one read of each page file plus the scans `route-graph.ts` costs,
- * against the component list the dev server already holds.
+ * against the component list the dev server holds (loaded once after a
+ * component change when no rebuild has loaded it).
  * The production server answers 404 for the path (`server.ts`).
  */
 
@@ -40,8 +41,7 @@ const json = (
 /**
  * The response for one request. Rules: while the first build runs, 503 with
  * `Retry-After: 1` (the templates are not expanded yet, so the graph would
- * say a site has fewer pages than it has); while no component list is
- * loaded, 503 with `Retry-After: 1` too; a pages directory that cannot be
+ * say a site has fewer pages than it has); a pages directory that cannot be
  * read, 500 with the reason; otherwise 200 with the graph. Never rejects.
  */
 export const devRouteGraphResponse = async (): Promise<RouteGraphResponse> => {
@@ -52,26 +52,17 @@ export const devRouteGraphResponse = async (): Promise<RouteGraphResponse> => {
       { "retry-after": "1" },
     );
   try {
-    // Taken once, so one request sees one list. A graph request never starts
-    // a load: a listing runs component build scripts, bundles their browser
-    // scripts and prints its warnings again.
-    const { cachedComponentList } = await import("./components.ts");
-    const componentList = cachedComponentList();
-    if (!componentList)
-      return json(
-        503,
-        {
-          error:
-            "The dev server is loading the component list again (after a component edit), or the last load failed (see the dev server's output). Retry shortly.",
-        },
-        { "retry-after": "1" },
-      );
+    // The dev server's list, or one load shared by every request until the
+    // next component change (an edit to a component no page uses rebuilds
+    // nothing, so nothing else would load it). A list that fails to load is
+    // the graph's `components` error, as in `bascik --graph`.
+    const { sharedComponentList } = await import("./components.ts");
     const { collectRouteGraph } = await import("./route-graph.ts");
     const { templateRoutesForGraph } = await import("./processing.ts");
     const graph = await collectRouteGraph({
       templateRoutes: async (pagePath) =>
         templateRoutesForGraph.get(pagePath) ?? { status: "pending" },
-      componentList: async () => componentList,
+      componentList: sharedComponentList,
     });
     return json(200, graph);
   } catch (error) {

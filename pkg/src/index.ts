@@ -216,15 +216,24 @@ export const runCli = async (
         process.stdout.write = stdoutWrite;
       }
       if (options.logger) options.logger(json);
-      else
+      else {
         // A pipe takes the document in chunks, asynchronously on macOS:
         // exiting before the write's callback would cut it off at the pipe
-        // buffer (64 KB to 128 KB).
-        await new Promise<void>((done, fail) =>
-          process.stdout.write(`${json}\n`, (error) =>
-            error ? fail(error) : done(),
-          ),
+        // buffer (64 KB to 128 KB). A reader that closes early (`| head`)
+        // has taken what it wanted: EPIPE ends the command quietly with 0.
+        // Any other write failure is printed on stderr and exits 1.
+        const writeError = await new Promise<NodeJS.ErrnoException | null>(
+          (done) => {
+            process.stdout.once("error", done);
+            process.stdout.write(`${json}\n`, (error) => done(error ?? null));
+          },
         );
+        if (writeError && writeError.code !== "EPIPE") {
+          console.error(`Could not write the graph: ${writeError.message}`);
+          exit(1);
+          return { action: "graph", exitCode: 1 };
+        }
+      }
       exit(0);
       return { action: "graph", exitCode: 0 };
     }

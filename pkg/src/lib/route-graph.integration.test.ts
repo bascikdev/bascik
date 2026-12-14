@@ -46,6 +46,8 @@ export default () => { throw new Error("genre list unavailable"); };
     '<section data-testid="book-shelf"><book-card /></section>',
   "src/components/book-card.html":
     '<article data-testid="book-card"><h2>Book</h2></article>',
+  // Used by no page: an edit to it rebuilds nothing.
+  "src/components/staff-note.html": "<aside>Staff pick</aside>",
   "src/api/books/[id].ts": "export const GET = () => new Response('book');\n",
 };
 
@@ -192,6 +194,11 @@ describe("bascik --graph --json", () => {
           file: "src/components/book-shelf.html",
           uses: ["book-card"],
         },
+        {
+          tag: "staff-note",
+          file: "src/components/staff-note.html",
+          uses: [],
+        },
       ]);
       expect(graph.apiRoutes).toEqual([
         {
@@ -240,6 +247,25 @@ describe("bascik --graph --json", () => {
       expect(
         pageOf(graph, "src/pages/authors/[slug].html").instances,
       ).toHaveLength(3000);
+    },
+  );
+
+  it(
+    "ends quietly with 0 when the reader closes the pipe early",
+    { timeout: TIMEOUT_MS },
+    async () => {
+      await createFixture();
+      const slugs = Array.from({ length: 5000 }, (_, i) => `book-${i}`);
+      await writeFile(
+        join(root, "src/pages/authors/[slug].html"),
+        authorsTemplate(slugs),
+      );
+      // As `bascik --graph --json | head -c 50`: the reader leaves after the
+      // first chunk.
+      const running = run(["--graph", "--json"]);
+      running.stdout?.once("data", () => running.stdout?.destroy());
+      expect(await exitCodeOf(running), stderr).toBe(0);
+      expect(stderr).not.toContain("EPIPE");
     },
   );
 
@@ -312,6 +338,64 @@ describe("GET /__bascik/graph.json", () => {
       expect(pageOf(after, "src/pages/about.html").components).toEqual([
         "book-card",
       ]);
+    },
+  );
+
+  it(
+    "answers with the graph after an edit to a component no page uses",
+    { timeout: TIMEOUT_MS },
+    async () => {
+      await createFixture();
+      // A page whose last build failed is rebuilt on every component edit,
+      // which would load the list for the endpoint.
+      await rm(join(root, "src/pages/genres"), { recursive: true });
+      const port = await freePort();
+      run(["--port", String(port)]);
+      const usesOfStaffNote = (graph: RouteGraph) =>
+        graph.components.find((c) => c.tag === "staff-note")?.uses;
+      expect(usesOfStaffNote(await fetchGraph(port))).toEqual([]);
+
+      // The edit clears the component list and rebuilds no page, so no
+      // rebuild loads it again: the endpoint must.
+      await writeFile(
+        join(root, "src/components/staff-note.html"),
+        "<aside><book-card /></aside>",
+      );
+      let after = await fetchGraph(port);
+      for (const deadline = Date.now() + 20_000; Date.now() < deadline;) {
+        if (usesOfStaffNote(after)?.length) break;
+        await new Promise((done) => setTimeout(done, 100));
+        after = await fetchGraph(port);
+      }
+      expect(usesOfStaffNote(after)).toEqual(["book-card"]);
+    },
+  );
+
+  it(
+    "reports a component list that fails to load inside the graph, as the CLI does",
+    { timeout: TIMEOUT_MS },
+    async () => {
+      await createFixture();
+      const port = await freePort();
+      run(["--port", String(port)]);
+      expect((await fetchGraph(port)).errors).toEqual([]);
+      // Two files for one tag name: no component list can be built.
+      await mkdir(join(root, "src/components/more"), { recursive: true });
+      await writeFile(
+        join(root, "src/components/more/book-card.html"),
+        "<article>Other</article>",
+      );
+      let graph = await fetchGraph(port);
+      for (const deadline = Date.now() + 20_000; Date.now() < deadline;) {
+        if (graph.errors.length) break;
+        await new Promise((done) => setTimeout(done, 100));
+        graph = await fetchGraph(port);
+      }
+      expect(graph.components).toEqual([]);
+      expect(graph.errors).toEqual([
+        { source: "components", message: expect.stringContaining("book-card") },
+      ]);
+      expect(graph.pages.map((p) => p.file)).toContain("src/pages/index.html");
     },
   );
 

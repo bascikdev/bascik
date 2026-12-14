@@ -22,7 +22,7 @@ vi.mock("./route-graph.ts", () => ({
   collectRouteGraph: mocks.collectRouteGraph,
 }));
 vi.mock("./components.ts", () => ({
-  cachedComponentList: () => mocks.componentList,
+  sharedComponentList: async () => mocks.componentList,
 }));
 vi.mock("./processing.ts", () => ({
   templateRoutesForGraph: mocks.recorded,
@@ -88,16 +88,7 @@ describe("devRouteGraphResponse", () => {
     });
   });
 
-  it("answers 503 while no component list is loaded, and never loads one", async () => {
-    mocks.componentList = null;
-    const response = await devRouteGraphResponse();
-    expect(response.status).toBe(503);
-    expect(response.headers["retry-after"]).toBe("1");
-    expect(JSON.parse(response.body).error).toMatch(/component list/);
-    expect(mocks.collectRouteGraph).not.toHaveBeenCalled();
-  });
-
-  it("builds the graph from the component list the dev server holds", async () => {
+  it("builds the graph from the dev server's shared component list", async () => {
     const list = { "book-card": { fileName: "src/components/book-card.html" } };
     mocks.componentList = list;
     mocks.collectRouteGraph.mockImplementation(
