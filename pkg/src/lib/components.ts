@@ -277,6 +277,29 @@ let componentListCache: ComponentList | null = null;
 let componentListInvalidations = 0;
 const componentCompatFingerprints = new Map<string, string>();
 
+/** The load `sharedComponentList` started, and the invalidation count it started at. */
+let sharedListLoad: {
+  invalidations: number;
+  promise: Promise<ComponentList>;
+} | null = null;
+
+/**
+ * The component list, loaded at most once per component change: the cached
+ * list when there is one, otherwise one load shared by every caller until the
+ * next invalidation. A load that failed stays failed (the same rejection) until
+ * a component changes, so it is not run, and its warnings printed, again on
+ * every call. For readers outside a rebuild, such as the dev route graph.
+ */
+export const sharedComponentList = (): Promise<ComponentList> => {
+  if (componentListCache) return Promise.resolve(componentListCache);
+  if (sharedListLoad?.invalidations !== componentListInvalidations)
+    sharedListLoad = {
+      invalidations: componentListInvalidations,
+      promise: listComponents(),
+    };
+  return sharedListLoad.promise;
+};
+
 export const invalidateComponentListCache = () => {
   componentListCache = null;
   componentListInvalidations++;
