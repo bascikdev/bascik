@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { threadId } from "node:worker_threads";
 import { getTag, listComponents, maskRawTextContent } from "./components.ts";
+import { withElementSources } from "./dev-element-sources.ts";
 import { stampDirectiveSources } from "./directive-source.ts";
 import { createExternalTagMatcher } from "./external-components.ts";
 import {
@@ -17,6 +18,13 @@ import {
 import { scriptDirectiveFinder } from "./html-patterns.ts";
 import { getLiveReloadScript, nextLiveReloadVersion } from "./live-reload.ts";
 import { getHttpPath } from "./paths.ts";
+import { escapeHtml } from "./url-safety.ts";
+import {
+  SOURCE_HASHES_ATTR,
+  newSourceHashes,
+  recordSourceHash,
+  type SourceHashes,
+} from "./source-hashes.ts";
 
 import {
   rewriteCssBasePaths,
@@ -206,6 +214,8 @@ const transpileCountedPage = async (
     deferDiskWrite?: boolean;
     /** `preCleanedHtml` with its build-once scripts already run (dynamic routes). */
     onceResolvedHtml?: string;
+    /** The page file's hash as read for `preCleanedHtml` (dynamic routes). */
+    pageSourceHashes?: SourceHashes;
   },
 ): Promise<TranspilePageResult | null> => {
   let workMs = 0;
@@ -231,16 +241,26 @@ const transpileCountedPage = async (
   // Execute <script data-bascik-build> blocks first so that the generated HTML
   // can contain component tags, which will be resolved below.
   let rawHtml: string;
+  // The page's own file first, then each component's files where the
+  // live-reload script is written.
+  const sourceHashes = newSourceHashes();
   if (preCleanedHtml !== undefined) {
     rawHtml = preCleanedHtml;
+    if (sourceHashes) Object.assign(sourceHashes, options?.pageSourceHashes);
   } else {
     try {
       const pendingRead = readFile(pagePath);
       pause();
       const fileBuf = await pendingRead;
       resume();
+      recordSourceHash(sourceHashes, pagePath, fileBuf);
       // Directive scripts record where they are before the routes script is removed.
-      rawHtml = stampDirectiveSources(decodeSource(fileBuf), pagePath);
+      const source = decodeSource(fileBuf);
+      rawHtml = withElementSources(
+        stampDirectiveSources(source, pagePath),
+        source,
+        pagePath,
+      );
       if (isDynamicPagePath(pagePath)) {
         const pendingRoutes = executeRoutesScript(rawHtml, pagePath);
         pause();
@@ -326,6 +346,7 @@ const transpileCountedPage = async (
   const instanceState = {
     ordinalMap: new Map<string, number>(),
     issuedIds: new Set<string>(),
+    emptyComponentNames: new Set<string>(),
   };
 
   let { transpiledHtmlBody, usedComponents } = recursivelyTranspile(
@@ -522,7 +543,25 @@ const transpileCountedPage = async (
   }
 
   if (!BascikConfig.isBuild) {
-    transpiledHtmlBody = `${transpiledHtmlBody}${getLiveReloadScript(withBasePath("/bascik-live-reload", BascikConfig.base), nextLiveReloadVersion(threadId))}`;
+    // O(component instances on the page), each with a few files: about
+    // 1,000 instances on a large page.
+    if (sourceHashes) {
+      for (const component of [...usedComponents, ...headUsedComponents])
+        Object.assign(sourceHashes, component.sourceHashes);
+    }
+    transpiledHtmlBody = `${transpiledHtmlBody}${getLiveReloadScript(
+      withBasePath("/bascik-live-reload", BascikConfig.base),
+      nextLiveReloadVersion(threadId),
+      sourceHashes &&
+        ` ${SOURCE_HASHES_ATTR}="${escapeHtml(JSON.stringify(sourceHashes))}"`,
+    )}`;
+    // Dev tools run on every author-compiled dev page, including custom 404
+    // and 500 pages, but never on the boot placeholder.
+    if (!BascikConfig.isProdServer) {
+      for (const url of BascikConfig.devScripts ?? []) {
+        transpiledHtmlBody += `<script src="${escapeHtml(url)}" data-bascik-dev-script></script>`;
+      }
+    }
   }
 
   // Minify the body AFTER component resolution so that <pre> blocks from resolved
@@ -707,7 +746,11 @@ const transpileCountedPage = async (
     relativePagePath,
     absolutePagePath: pagePath,
     distHtml,
-    usedComponentsNames: allUsedComponents.map(({ name }) => name),
+    // Empty components too: an edit that gives one markup rebuilds the page.
+    usedComponentsNames: [
+      ...allUsedComponents.map(({ name }) => name),
+      ...instanceState.emptyComponentNames,
+    ],
     fileDependencies,
     serverScripts,
     cspHashes,

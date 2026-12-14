@@ -224,6 +224,8 @@ describe("example components follow the test id and semantic root rules", () => 
       // A fragment: the trigger in the page flow, then the <dialog> it opens.
       "modal-dialog": "button",
       "popover-menu": "button",
+      // HTML has no field element: the root groups the label with its select.
+      "select-field": "div",
       "site-footer": "footer",
       // The skip link is the header's first child, so the <header> is the one root.
       "site-header": "header",

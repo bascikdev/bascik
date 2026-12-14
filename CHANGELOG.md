@@ -9,6 +9,25 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Added
+
+- `sourcePositions`: set it to `true` and the dev server records on every element where it was written (`data-bascik-at="src/pages/index.html:12:5"`), and on a component's root where the component was used (`data-bascik-used-at`). It is for tools that edit your source from the rendered page, such as a visual editor or an agent you point at an element. `bascik --build` never records positions. Released in `@bascik/bascik` 1.3.0. See [Configuration](https://bascik.dev/configuration#sourcepositions).
+- `sourceHashes`: set it to `true` and each compiled dev page lists the source files it was compiled from (the page, and each component's `.html`, companion stylesheet and companion scripts), each with the SHA-256 of the bytes read, as `data-bascik-source-hashes` on the live-reload script. A tool that writes a file and then checks the rebuilt page can tell, from one request, a compile that holds its write from one that began before it, which the page's version alone cannot. `bascik --build` and `bascik --server` never record them. Released in `@bascik/bascik` 1.3.0. See [Configuration](https://bascik.dev/configuration#sourcehashes).
+- `devScripts`: load a tool's scripts on every compiled dev page, including custom 404 and 500 pages, without editing page files. URLs run in the configured order, and their origins are allowed in the dev CSP header. The "Building site" placeholder, builds, and the production server never add them. Released in `@bascik/bascik` 1.3.0. See [Configuration](https://bascik.dev/configuration#devscripts).
+- Agent skills and examples: a `select-field` example component, a labeled native `<select>` that draws its own chevron set in by the control's padding, cuts a long option with an ellipsis, and has light and dark themes. The starter site's stylesheet declares the `--select-chevron` token it reads, once per theme. Copy both with `add-example.mjs select-field` and `add-example.mjs starter-site/src/pages/css/styles.css`; the `bascik-components` skill's select rule points to them. See [Select Field](https://bascik.dev/example-components/select-field).
+
+### Changed
+
+- Agent skills: `bascik-components` has a CSS rule for very wide screens (cap the content, keep backgrounds edge to edge), and `bascik-testing` tests pages at 1920, 2560, 3840 and past 5000 wide as well as at phone widths.
+
+### Fixed
+
+- Dev server: a component file that is empty for a moment (a new file, or an editor that clears it before it writes) no longer cuts its pages off from later edits. The pages built while it was empty render nothing for it, as before, and now rebuild when the file gets markup. Before, they kept rendering nothing until the dev server restarted. Released in `@bascik/bascik` 1.3.0.
+- Example components: the [Site Header](https://bascik.dev/example-components/site-header) that the starter site uses is one row at every width. On a phone its links and the theme toggle wrapped onto a second and third row; now, when the links do not fit beside the site name, they move behind a menu button that opens a full-screen menu with the theme switch as its last row. The script measures the links, so adding links to `links.ts` needs no breakpoint change. The [Theme Toggle](https://bascik.dev/example-components/theme-toggle) is now a 44px sun or moon icon button named for its action ("Switch to dark theme") instead of a gray "Dark theme" button, and the Site Footer's edges line up with the page content. A site made from the starter gets the fix with `add-example.mjs site-header theme-toggle site-footer`; a test that found the toggle by the name "Dark theme" or read its `aria-pressed` now finds it by `data-testid="theme-toggle"` and reads its accessible name.
+- Agent skills: `add-example.mjs` now names the source and says that it does not hold the examples bundle when the address or file answers with something else, such as an HTML sign-in or error page, an empty file, or JSON of another shape. It printed the JSON parser's message (`Unexpected token '<'`) with no source named, or "version undefined". Check the address, or pass `--source <examples.json>`.
+
 ## [1.2.0] - 2026-11-30
 
 ### Security

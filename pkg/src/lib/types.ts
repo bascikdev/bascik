@@ -87,6 +87,12 @@ export interface BascikComponent {
    * component rebuilds when one changes.
    */
   browserImportDependencies?: string[];
+  /**
+   * With `sourceHashes` on: the component's `.html`, companion stylesheet and
+   * companion scripts, each with the SHA-256 of the bytes this component was
+   * made from (see `source-hashes.ts`).
+   */
+  sourceHashes?: Record<string, string>;
   cssFileContent?: string;
   /** The full matched usage tag string from the page HTML, e.g. `<my-nav class="x">...</my-nav>` */
   content?: string;
@@ -555,6 +561,25 @@ export interface BascikConfigOptions {
   http: HttpOptions;
   logging: LoggingOptions;
   base: string;
+  /**
+   * Dev server only: record on every element where it was written, as
+   * `data-bascik-at="<file>:<line>:<column>"`, and on a component's root
+   * where it was used, as `data-bascik-used-at`. Never applied in a build.
+   */
+  sourcePositions: boolean;
+  /**
+   * Dev server only: record on each compiled page which source files it was
+   * compiled from, each with the SHA-256 of the bytes read, as
+   * `data-bascik-source-hashes` on the live-reload script. Never applied in
+   * a build or by the production server.
+   */
+  sourceHashes: boolean;
+  /**
+   * Dev server only: script URLs added in order to compiled pages, except
+   * error pages. HTTP(S) URLs or root-relative paths. Default `[]`.
+   * Never added by a build or the production server.
+   */
+  devScripts: string[];
   /** Opt-in Content-Security-Policy header for HTML responses (unset: none). */
   contentSecurityPolicy?: ContentSecurityPolicyConfig;
   security: SecurityOptions;
@@ -643,6 +668,28 @@ export type UserConfig = {
   };
   logging?: Partial<LoggingOptions>;
   base?: string;
+  /**
+   * Dev server only: record on every element where it was written
+   * (`data-bascik-at`, `data-bascik-used-at`), for tools that edit source
+   * from the rendered page. Default `false`. Never applied in a build.
+   */
+  sourcePositions?: boolean;
+  /**
+   * Dev server only: record on each compiled page which source files it was
+   * compiled from (the page, and each component's `.html`, companion
+   * stylesheet and companion scripts), each with the SHA-256 of the bytes
+   * read, as `data-bascik-source-hashes` on the live-reload script. For
+   * tools that write a source file and need to know the page they see was
+   * compiled from that write. Default `false`. Never applied in a build or
+   * by the production server.
+   */
+  sourceHashes?: boolean;
+  /**
+   * Dev server only: script URLs added in order to compiled pages, except
+   * error pages. HTTP(S) URLs or root-relative paths. Default `[]`.
+   * Never added by a build or the production server.
+   */
+  devScripts?: string[];
   /**
    * Opt in to a Content-Security-Policy header on every HTML response: the
    * directives as written, plus each route's inline script and style hashes

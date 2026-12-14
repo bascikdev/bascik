@@ -343,15 +343,31 @@ describe.each([true, false])(
     // Both sizes reach the substitution limit, and its 1000 substitutions
     // cost more than locating the rest of the usages: read alone, the
     // growth of a quadratic locate hid under that fixed cost (1.3 to 1.9).
-    // So each output is the usages that reach the limit, then `size`
-    // characters more of the same, and the growth is taken over the first
-    // part alone (the baseline): it is the growth of the part that varies.
+    // So each output is the usages that reach the limit, then more usages
+    // of the same, and the growth is taken over the first part alone (the
+    // baseline): it is the growth of the part that varies.
     const BASE_USAGES = requestLimits.maxSubstitutions + 1;
-    // The part that varies, about twice the fixed cost at a quarter of it.
-    // At 800k it was only as large, and under coverage on CI the fixed cost
-    // was three times the part that varies: noise on that small part read
-    // as a growth of 16.
-    const VARYING_SIZE = 1_600_000;
+    // The part that varies is counted in usages, not characters: locating
+    // costs about the same for each usage whatever its length. Counted in
+    // characters (1.6M of them) it was 145k usages of the 11-character
+    // openers but 57k of the 28-character one with a closer in its
+    // attribute, so at a quarter size that part was 3 times the fixed cost
+    // for the first two inputs and only 1.1 to 1.9 times it for the other
+    // two (the 28-character opener, and `<plain-card>`, whose substitutions
+    // cost twice as much). On the Linux x64 CI runner, with the other
+    // linear-time files running beside it, the 28-character opener once read
+    // 22 ms over a baseline of 52 ms (0.43 times it, under the half that
+    // expectGrowth requires before it reads a growth) and 277 ms over it at
+    // full size, a growth of 12.4: the quarter-size input (400k characters)
+    // was located at 1.5 microseconds a usage, and the full-size one at 4.8.
+    // At 400k usages the part that varies is 4 to 10 times the fixed cost
+    // for every input (measured on an M-series Mac), and the quarter-size
+    // input is 1.1M characters or more, past the size a core's own cache
+    // holds, which is the likely reason the smaller one was located faster.
+    // (At 800k characters, under coverage on CI, the fixed cost was three
+    // times the part that varies, and noise on that small part read as a
+    // growth of 16.)
+    const VARYING_USAGES = 400_000;
     it.each([
       [
         "unclosed openers, one closer at the end",
@@ -376,14 +392,14 @@ describe.each([true, false])(
     ])(
       "locates the usages of %s in linear time",
       (_name, unit, around) => {
-        const html = (size: number) =>
-          around(unit.repeat(BASE_USAGES) + fill(unit, size));
+        const html = (usages: number) =>
+          around(unit.repeat(BASE_USAGES + usages));
         const baseline = html(0);
-        expect(expand(html(VARYING_SIZE))).toBe("limit");
+        expect(expand(html(VARYING_USAGES))).toBe("limit");
         expect(expand(baseline)).toBe("limit");
         // Linear growth over the baseline is the bound; one full-size run
-        // under coverage on CI takes 2.2 to 2.5 s, over the default ceiling.
-        expectLinearTime(html, VARYING_SIZE, expand, {
+        // can pass the default ceiling on a CI runner.
+        expectLinearTime(html, VARYING_USAGES, expand, {
           baseline,
           ceilingMs: 10_000,
         });
