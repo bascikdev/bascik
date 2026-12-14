@@ -238,6 +238,21 @@ test.describe("the bookshop", () => {
     await page.getByTestId("studio-source-close").click();
 
     await toAdvanced(page);
+    // A path longer than the column ends in "…", the whole of it in its
+    // title, never cut off bare.
+    const long = page
+      .getByTestId("studio-navigator-link")
+      .filter({ hasText: "content/posts/a-visit-from-mara-ellison.md" });
+    await expect(long).toHaveAttribute(
+      "title",
+      /content\/posts\/a-visit-from-mara-ellison\.md/,
+    );
+    expect(
+      await long.evaluate((link) => ({
+        cut: link.scrollWidth > link.clientWidth,
+        ends: getComputedStyle(link).textOverflow,
+      })),
+    ).toEqual({ cut: true, ends: "ellipsis" });
     await page
       .getByTestId("studio-navigator-link")
       .filter({ hasText: "scripts/feed.ts" })
@@ -336,18 +351,37 @@ test.describe("the bookshop", () => {
   test("nothing overflows or wraps with the navigator open, from 360 to 7680 wide", async ({
     page,
   }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(240_000);
     await open(page, shop!);
-    for (const width of [
-      360, 375, 479, 480, 767, 768, 1023, 1024, 1311, 1312, 1440, 1920, 2560,
-      3840, 5120, 7680,
-    ]) {
+    // Simple's names, then Advanced's ("Components", "Site files").
+    for (const [mode, width] of ["simple", "advanced"].flatMap((mode) =>
+      [
+        360, 375, 479, 480, 767, 768, 1023, 1024, 1311, 1312, 1440, 1920, 2560,
+        3840, 5120, 7680,
+      ].map((width) => [mode, width] as const),
+    )) {
+      if (
+        mode === "advanced" &&
+        (await page.locator("html").getAttribute("data-mode")) !== mode
+      ) {
+        await toAdvanced(page);
+      }
       await page.setViewportSize({ width, height: 900 });
+      // Crossing 1312 closes the drawer on the window's resize event: let
+      // it run before asking whether the navigator is open.
+      await page.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(done)),
+          ),
+      );
       const navigator = page.getByTestId("studio-navigator");
       if (!(await navigator.isVisible())) {
         await choose(page, "view", "navigator");
       }
-      await row(page, "Journal posts").waitFor();
+      await expect(navigator).toBeVisible();
+      // The tree drawn (its rows' names are Simple's or Advanced's).
+      await expect(rows(page)).not.toHaveCount(0);
       const problems = await page.evaluate(() => {
         const found: string[] = [];
         const root = document.documentElement;
@@ -370,9 +404,33 @@ test.describe("the bookshop", () => {
           (tab) => tab.getBoundingClientRect().top,
         );
         if (new Set(tabs).size !== 1) found.push("the tabs are on two rows");
+        // A tab's words keep a gap of TAB_ROOM px or more from each side
+        // of its edge (a pill's round ends included), never touching it.
+        const TAB_ROOM = 6;
         for (const tab of nav.querySelectorAll<HTMLElement>('[role="tab"]')) {
-          if (tab.scrollWidth > tab.clientWidth + 1) {
-            found.push(`a tab's name is cut: ${tab.textContent?.trim()}`);
+          const words =
+            [...tab.querySelectorAll<HTMLElement>("span")].find((span) =>
+              span.checkVisibility(),
+            ) ?? tab;
+          const range = document.createRange();
+          range.selectNodeContents(words);
+          const text = range.getBoundingClientRect();
+          const edge = tab.getBoundingClientRect();
+          const round = Math.min(
+            parseFloat(getComputedStyle(tab).borderTopLeftRadius) || 0,
+            edge.height / 2,
+          );
+          const room = Math.min(text.left - edge.left, edge.right - text.right);
+          if (tab.scrollWidth > tab.clientWidth + 1 || room < TAB_ROOM) {
+            found.push(
+              `a tab's name has ${room.toFixed(1)}px to its edge: ${words.textContent?.trim()}`,
+            );
+          }
+          // In a pill, the words also clear its round ends' curve.
+          if (round > edge.height / 4 && room < round / 2) {
+            found.push(
+              `a tab's name is in its round end: ${words.textContent}`,
+            );
           }
         }
         const bar = document.querySelector<HTMLElement>(
@@ -382,7 +440,7 @@ test.describe("the bookshop", () => {
           found.push("the bar overflows");
         return found;
       });
-      expect(problems, `${width} wide`).toEqual([]);
+      expect(problems, `${mode}, ${width} wide`).toEqual([]);
     }
   });
 });

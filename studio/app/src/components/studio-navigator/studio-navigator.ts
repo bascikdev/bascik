@@ -13,8 +13,9 @@ import type { MenuState } from "../../lib/menu.ts";
 // - Pages are read from /api/pages (src/navigator.ts states the order and
 //   the names), PAGE_ROWS at a time; a route's pages from /api/routes, 50
 //   at a time; a search asks the server (name, address and file).
-// - It reads again when the canvas reads a new site stamp, a new change or
-//   another set of pages on the canvas (`studio:canvas-read`), keeping
+// - It reads again when the canvas reads a new site stamp, a new build, a
+//   new change or another set of pages on the canvas
+//   (`studio:canvas-read`), keeping
 //   what is open, so an agent's work shows without a click.
 // - Keyboard (a tree, as WAI-ARIA's tree pattern): Up and Down move, Home
 //   and End go to the ends, Right opens a route or folder (or goes to its
@@ -976,10 +977,20 @@ allOpen.addEventListener("click", () => void openAll());
 let seen = "";
 document.addEventListener("studio:canvas-read", (event) => {
   const detail = (
-    event as CustomEvent<{ stamp: string; change: string; pages: string }>
+    event as CustomEvent<{
+      stamp: string;
+      built: string;
+      change: string;
+      pages: string;
+    }>
   ).detail;
   stamp = detail.stamp;
-  const now = `${detail.stamp}|${detail.change}|${detail.pages}`;
+  const now = JSON.stringify([
+    detail.stamp,
+    detail.built,
+    detail.change,
+    detail.pages,
+  ]);
   if (now === seen) return;
   seen = now;
   void load();

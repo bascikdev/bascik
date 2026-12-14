@@ -516,6 +516,7 @@ async function refresh(): Promise<void> {
     changed?: { id: string; pages: string[] } | null;
     opened?: { id: string; frame: string } | null;
     stamp?: string;
+    built?: string;
     history?: { undo: string | null; redo: string | null };
     error?: string;
   };
@@ -581,6 +582,7 @@ async function refresh(): Promise<void> {
     new CustomEvent("studio:canvas-read", {
       detail: {
         stamp: data.stamp ?? "",
+        built: data.built ?? "",
         change: data.changed?.id ?? "",
         pages: JSON.stringify(
           data.frames.map((frame) => [frame.page, frame.route]),

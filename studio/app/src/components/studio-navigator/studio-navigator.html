@@ -79,18 +79,23 @@ the studio's tokens from style.css.
     inline-size: var(--control);
     padding: 0;
   }
-  /* The tabs: one row, equal widths, the chosen one marked. Each is a
+  /* The tabs: one row, the chosen one marked. Each is a
      white button with a clear edge (ui-rules 7: a gray fill reads as
-     disabled); the chosen one has the ink's edge, bold words and the
-     accent's line under them. */
+     disabled); the chosen one has the ink's edge and the accent's line
+     under its words (not bold words, which would move the tabs' widths
+     when another is chosen). */
   .tabs {
     display: flex;
     gap: var(--space-1);
   }
+  /* Widths from the words, the room left shared out, so a long name
+     ("Components") is never pressed against its edge, a pill's round end
+     included. */
   .tab {
-    flex: 1 1 0;
+    flex: 1 1 auto;
     min-inline-size: 0;
-    padding-inline: var(--space-1);
+    padding-inline: var(--space-2);
+    font-size: var(--text-sm);
     border-color: var(--border-strong);
     background: var(--button);
     color: var(--text);
@@ -98,7 +103,6 @@ the studio's tokens from style.css.
   .tab[aria-selected="true"] {
     border-color: var(--text);
     box-shadow: inset 0 -2px 0 var(--accent-line);
-    font-weight: 600;
   }
   .find {
     flex: none;
@@ -291,9 +295,13 @@ the studio's tokens from style.css.
     padding: 0 0 0 1.5rem;
     list-style: none;
   }
+  /* A block, not the buttons' flex box, so a long path ends in "…"
+     (text-overflow works on a block's own text, not a flex item's). */
   .link {
-    justify-content: flex-start;
+    display: block;
     inline-size: 100%;
+    line-height: calc(var(--control) - 2 * var(--line));
+    text-align: start;
     min-inline-size: 0;
     overflow: hidden;
     border-color: transparent;

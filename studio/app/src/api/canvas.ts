@@ -7,7 +7,7 @@
 // Edit can undo and redo (src/undo.ts).
 import { frameRoute, loadCanvas, MAX_FRAMES } from "../../../src/canvas.ts";
 import { lastChange, lastOpen } from "../../../src/changes.ts";
-import { routeNames } from "../../../src/routes.ts";
+import { lastBuild, routeNames } from "../../../src/routes.ts";
 import { siteStamp } from "../../../src/thumbs.ts";
 import { history } from "../../../src/undo.ts";
 import { frameOrigin, project } from "../lib/studio.ts";
@@ -38,6 +38,14 @@ export const GET = async (): Promise<Response> => {
         changed: await lastChange(project),
         opened: await lastOpen(project),
         stamp: await siteStamp(project),
+        // The build the navigator lists pages from: it reads again when
+        // this changes (the dev server writes its pages one by one).
+        built: await (async () => {
+          const build = await lastBuild(project);
+          return build
+            ? `${build.folder}|${build.at}|${build.urls.length}`
+            : "";
+        })(),
         history: history.state(),
       },
       { headers: { "cache-control": "no-store" } },

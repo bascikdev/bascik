@@ -1,10 +1,11 @@
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { noteChange } from "./changes.ts";
 import { loadCanvas, openPage } from "./canvas.ts";
 import { liveKinds, pageTitle, pageTree } from "./navigator.ts";
 import {
+  BUILD_REREAD_MS,
   buildSite,
   builtFileOf,
   headingOf,
@@ -85,6 +86,27 @@ test("a built page is named by its first heading, else by its address", async ()
   expect(
     (await listRoutes(project, "journal/[slug]/index.html")).routes[1],
   ).toEqual({ url: "/journal/reading-aloud/", name: "On reading aloud" });
+});
+
+test("a build's pages written one by one, deeper down, are listed within 2 s", async () => {
+  const project = testProject(SHOP);
+  built(project.root, "dist", ["journal/the-winter-list/index.html"]);
+  const dist = join(project.root, "dist");
+  const at = new Date(Date.now() - 60_000);
+  utimesSync(dist, at, at);
+  const slug = "journal/[slug]/index.html";
+  expect((await listRoutes(project, slug)).total).toBe(1);
+  // A page written into an existing folder: dist's own time stays.
+  built(project.root, "dist", ["journal/reading-aloud/index.html"]);
+  utimesSync(dist, at, at);
+  expect((await listRoutes(project, slug)).total).toBe(1);
+  const now = Date.now();
+  const later = vi.spyOn(Date, "now").mockReturnValue(now + BUILD_REREAD_MS);
+  try {
+    expect((await listRoutes(project, slug)).total).toBe(2);
+  } finally {
+    later.mockRestore();
+  }
 });
 
 test("the tree: Home first, a folder row where a folder has no page, plain names, error last", async () => {

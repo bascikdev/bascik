@@ -103,8 +103,20 @@ async function builtFiles(dir: string): Promise<string[]> {
   return found;
 }
 
-/** The last read of each folder, kept while its modified time stays. */
-const cache = new Map<string, { mtime: number; urls: string[] }>();
+/**
+ * How long a folder's list is used again while its modified time stays.
+ * A folder's time changes when a page is added at its top only, and the
+ * dev server writes its pages one by one, deeper down too, so the list is
+ * read again after this long whatever the time says: one listing of the
+ * folder at most every 2 s.
+ */
+export const BUILD_REREAD_MS = 2_000;
+
+/** The last read of each folder: its modified time, its URLs, when read. */
+const cache = new Map<
+  string,
+  { mtime: number; urls: string[]; readAt: number }
+>();
 
 /** The newest build's pages, or null when neither folder is there. */
 export async function lastBuild(project: Project): Promise<Built | null> {
@@ -119,13 +131,14 @@ export async function lastBuild(project: Project): Promise<Built | null> {
     if (!best || mtimeMs > best.mtime) best = { ...candidate, mtime: mtimeMs };
   }
   if (!best) return null;
+  const kept = cache.get(best.dir);
   let urls =
-    cache.get(best.dir)?.mtime === best.mtime
-      ? cache.get(best.dir)!.urls
+    kept?.mtime === best.mtime && Date.now() - kept.readAt < BUILD_REREAD_MS
+      ? kept.urls
       : null;
   if (!urls) {
     urls = (await builtFiles(best.dir)).map(urlOfBuiltFile).sort();
-    cache.set(best.dir, { mtime: best.mtime, urls });
+    cache.set(best.dir, { mtime: best.mtime, urls, readAt: Date.now() });
   }
   return {
     from: best.from,
