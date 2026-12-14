@@ -566,7 +566,17 @@ export interface CalibratedRatio {
   plain: number;
   /** Measured with coverage (`yarn pkg:test:ci`). */
   coverage: number;
+  /**
+   * Calibrations for machines whose ratio differs from the one above, keyed
+   * by `machineKey()` (such as `darwin-arm64`). A reference workload that
+   * copies memory runs much faster on some machines than the code under
+   * test does, so the same code reads a higher ratio there.
+   */
+  machines?: Record<string, { plain: number; coverage: number }>;
 }
+
+/** This machine's key in `CalibratedRatio.machines`: platform and CPU. */
+export const machineKey = (): string => `${process.platform}-${process.arch}`;
 
 export interface CostRatio {
   /** CPU time of one run, fastest sample. */
@@ -711,7 +721,8 @@ export const measureCostRatio = (
 
 /**
  * Fails a cost ratio at `COST_RATIO_HEADROOM` times its calibrated value for
- * this run's coverage mode, naming the check and both times.
+ * this run's coverage mode, and this machine's when it has one, naming the
+ * check and both times.
  */
 export const expectCostRatio = (
   { runMs, referenceMs, ratio, runs }: CostRatio,
@@ -719,11 +730,14 @@ export const expectCostRatio = (
   label = "",
 ): void => {
   const coverage = coverageEnabled();
+  const machine = machineKey();
+  const forMachine = calibrated.machines?.[machine];
+  const chosen = forMachine ?? calibrated;
   const limit =
-    COST_RATIO_HEADROOM * (coverage ? calibrated.coverage : calibrated.plain);
+    COST_RATIO_HEADROOM * (coverage ? chosen.coverage : chosen.plain);
   expect(
     ratio,
-    `${label ? `${label}: ` : ""}${runMs.toFixed(2)} ms against ${referenceMs.toFixed(2)} ms of reference work, ${runs} runs per sample, ratio ${ratio.toFixed(2)} against ${limit.toFixed(2)} (twice the ${coverage ? "coverage" : "plain"} calibration)`,
+    `${label ? `${label}: ` : ""}${runMs.toFixed(2)} ms against ${referenceMs.toFixed(2)} ms of reference work, ${runs} runs per sample, ratio ${ratio.toFixed(2)} against ${limit.toFixed(2)} (twice the ${coverage ? "coverage" : "plain"} calibration${forMachine ? ` for ${machine}` : ""})`,
   ).toBeLessThan(limit);
 };
 

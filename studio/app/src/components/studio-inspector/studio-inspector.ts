@@ -324,6 +324,7 @@ function swatchFor(
     // Saved, the frames reload from the file: the preview is theirs to
     // drop, with no flash of the old color in between.
     previewing = false;
+    document.dispatchEvent(new Event("studio:preview-saved"));
     if (!(await save(input.value))) {
       preview(null);
       input.value = drawn;

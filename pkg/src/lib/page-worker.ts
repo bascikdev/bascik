@@ -81,6 +81,8 @@ export const handlePageWorkerMessage = async (
         deferDiskWrite: true,
         onceResolvedHtml:
           typeof input === "string" ? undefined : input.onceResolvedHtml,
+        pageSourceHashes:
+          typeof input === "string" ? undefined : input.pageSourceHashes,
       },
     );
     if (!result) {

@@ -12,10 +12,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { onFreePort, waitForOwnPort } from "./free-port.test-helper.ts";
 
 const PKG_ENTRY = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -41,16 +41,6 @@ const NOTES_ROUTE = `
 export const GET = () => new Response("notes");
 export const POST = () => new Response("saved");
 `;
-
-const freePort = (): Promise<number> =>
-  new Promise((done, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => done(port));
-    });
-  });
 
 interface Reply {
   status: number;
@@ -116,6 +106,7 @@ afterEach(async () => {
 const startSite = async (
   mode: "dev" | "server",
   http: Record<string, unknown> = {},
+  launch: { args?: string[]; env?: Record<string, string> } = {},
 ) => {
   root = await mkdtemp(join(tmpdir(), "bascik-allowed-hosts-"));
   const files: Record<string, string> = {
@@ -140,23 +131,47 @@ const startSite = async (
     if (build.code !== 0)
       throw new Error(`build exited ${build.code}:\n${build.output}`);
   }
-  const port = await freePort();
+  // Nothing is requested until the server has printed that it owns its port;
+  // a port another program took first is replaced (free-port.test-helper.ts).
   const state = { log: "" };
-  server = spawn(
-    process.execPath,
-    [PKG_ENTRY, ...(mode === "server" ? ["--server"] : [])],
-    {
-      cwd: root,
-      env: childEnv({ BASCIK_SERVER_PORT: String(port) }),
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  server.stdout?.on("data", (d: Buffer) => (state.log += d.toString()));
-  server.stderr?.on("data", (d: Buffer) => (state.log += d.toString()));
+  const port = await onFreePort(async (picked) => {
+    state.log = "";
+    const child = spawn(
+      process.execPath,
+      [
+        PKG_ENTRY,
+        ...(mode === "server" ? ["--server"] : []),
+        ...(launch.args ?? []),
+      ],
+      {
+        cwd: root,
+        env: childEnv({ BASCIK_SERVER_PORT: String(picked), ...launch.env }),
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    server = child;
+    child.stdout?.on("data", (d: Buffer) => (state.log += d.toString()));
+    child.stderr?.on("data", (d: Buffer) => (state.log += d.toString()));
+    try {
+      await waitForOwnPort(picked, {
+        output: () => state.log,
+        exited: () => child.exitCode !== null,
+      });
+    } catch (error) {
+      if (child.exitCode === null && child.signalCode === null) {
+        await new Promise<void>((done) => {
+          child.once("close", () => done());
+          child.kill("SIGKILL");
+        });
+      }
+      throw error;
+    }
+    return picked;
+  });
   const started = Date.now();
   // The API route answers once the dev server has loaded it.
   for (;;) {
-    if (server.exitCode !== null)
+    if (server?.exitCode !== null)
       throw new Error(`server exited:\n${state.log}`);
     if (Date.now() - started > 60_000)
       throw new Error(`server did not start:\n${state.log}`);
@@ -286,5 +301,80 @@ describe("http.allowedHosts (real servers)", () => {
       "POST",
     );
     expect(out.status).toBe(200);
+  }, 90_000);
+
+  it("--allowed-hosts replaces the configured list for one run of the dev server", async () => {
+    const { port } = await startSite(
+      "dev",
+      { allowedHosts: ["local"] },
+      { args: ["--allowed-hosts", "local,preview.example.test"] },
+    );
+    expect(
+      (await send(port, "/api/notes", { host: "preview.example.test" })).status,
+    ).toBe(200);
+    // "local" was passed in the list, so local names still answer.
+    expect(
+      (await send(port, "/api/notes", { host: `localhost:${port}` })).status,
+    ).toBe(200);
+    expect(
+      (await send(port, "/api/notes", { host: "other.example.test" })).status,
+    ).toBe(403);
+  }, 90_000);
+
+  it("BASCIK_ALLOWED_HOSTS narrows what bascik --server answers", async () => {
+    const { port } = await startSite(
+      "server",
+      {},
+      { env: { BASCIK_ALLOWED_HOSTS: "local, app.example.test" } },
+    );
+    expect(
+      (await send(port, "/api/notes", { host: "app.example.test" })).status,
+    ).toBe(200);
+    expect(
+      (await send(port, "/api/notes", { host: "rebind.evil.example" })).status,
+    ).toBe(403);
+  }, 90_000);
+
+  it("the flag beats BASCIK_ALLOWED_HOSTS", async () => {
+    const { port } = await startSite(
+      "dev",
+      {},
+      {
+        args: ["--allowed-hosts=local,flag.example.test"],
+        env: { BASCIK_ALLOWED_HOSTS: "local,env.example.test" },
+      },
+    );
+    expect(
+      (await send(port, "/api/notes", { host: "flag.example.test" })).status,
+    ).toBe(200);
+    expect(
+      (await send(port, "/api/notes", { host: "env.example.test" })).status,
+    ).toBe(403);
+  }, 90_000);
+
+  it("an invalid BASCIK_ALLOWED_HOSTS stops the server before it listens, naming the entry", async () => {
+    root = await mkdtemp(join(tmpdir(), "bascik-allowed-hosts-"));
+    await mkdir(join(root, "src/pages"), { recursive: true });
+    await writeFile(join(root, "src/pages/index.html"), PAGE);
+    const out = await new Promise<{ code: number | null; output: string }>(
+      (done, reject) => {
+        const child = spawn(process.execPath, [PKG_ENTRY], {
+          cwd: root,
+          env: childEnv({
+            BASCIK_SERVER_PORT: "1",
+            BASCIK_ALLOWED_HOSTS: "local,https://preview.example.test",
+          }),
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let output = "";
+        child.stdout.on("data", (d: Buffer) => (output += d.toString()));
+        child.stderr.on("data", (d: Buffer) => (output += d.toString()));
+        child.on("error", reject);
+        child.on("close", (code) => done({ code, output }));
+      },
+    );
+    expect(out.code).not.toBe(0);
+    expect(out.output).toContain("invalid BASCIK_ALLOWED_HOSTS");
+    expect(out.output).toContain('"https://preview.example.test"');
   }, 90_000);
 });

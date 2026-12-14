@@ -101,8 +101,10 @@ export const liveReloadVersionOf = (html: string): string | null => {
 export const getLiveReloadScript = (
   url = "/bascik-live-reload",
   version?: string,
+  /** More attributes for the tag, already escaped, with a leading space. */
+  attributes = "",
 ) => `
-<script ${LIVE_RELOAD_SCRIPT_ATTR}${version ? ` ${LIVE_RELOAD_VERSION_ATTR}="${version}"` : ""}>
+<script ${LIVE_RELOAD_SCRIPT_ATTR}${version ? ` ${LIVE_RELOAD_VERSION_ATTR}="${version}"` : ""}${attributes}>
   (function() {
     var wasConnected = false;
     var firstBoot = '';
@@ -277,6 +279,15 @@ export const getLiveReloadScript = (
           }
           if (!wasConnected) firstBoot = boot;
           wasConnected = true;
+        } else if (msg.indexOf('assets ') === 0) {
+          // The static assets last changed this many milliseconds ago. A page that has been loading for longer
+          // may hold a stylesheet or script from before that change, and the reload sent at the change went
+          // out before this connection opened: reload. performance.now() counts from this page's own start.
+          var assetsAge = parseInt(msg.slice(7), 10);
+          if (assetsAge >= 0 && assetsAge < performance.now()) {
+            closeErrorOverlay();
+            window.location.reload();
+          }
         }
       };
       source.addEventListener('build-error', function(e) {
