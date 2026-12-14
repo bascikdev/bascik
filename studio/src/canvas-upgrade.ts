@@ -36,9 +36,24 @@
  *       return { x: 0, y: bottom + 2 * GAP, ...size };
  *     }
  *
- * Each frame is matched against the places the old layout would have given
- * the frames before it (not where they are now): a person moving or
- * resizing frame 2 does not make frame 3, placed before that, look moved.
+ * A frame counts as the studio's when it is of a size the studio gives
+ * and any one of these holds:
+ *
+ * 1. It sits where the old layout would have put it after the frames
+ *    before it, at the places the old layout gave them (not where they are
+ *    now): a person moving or resizing frame 2 does not make frame 3,
+ *    placed before that, look moved.
+ * 2. It sits where the old layout would have put it after the frames
+ *    before it, where they are now: a frame the old studio added after a
+ *    person moved one.
+ * 3. It is desktop sized and sits on the old desktop grid (x 0, 1360 or
+ *    2720; y a whole number of 960 rows): the old studio laid every page
+ *    there, and a page deleted since leaves a gap that 1 and 2 cannot
+ *    explain. A drag lands on one of those exact points only by chance.
+ *
+ * A tablet or phone frame counts only when its page has a frame before it
+ * in the file: the old View added those beside a page's first frame, so
+ * a page's only frame at 375 x 812 was resized there by the person.
  */
 
 interface Placed {
@@ -79,15 +94,24 @@ const STUDIO_SIZES: readonly (readonly [number, number])[] = [
 
 /**
  * For each frame, in the file's order: true when the studio placed it and
- * nobody moved or resized it since. O(frames squared): oldPlaceNew looks
- * at every frame before; a canvas holds at most MAX_FRAMES (100).
+ * nobody moved or resized it since (the rules above). O(frames squared):
+ * oldPlaceNew looks at every frame before; a canvas holds at most
+ * MAX_FRAMES (100).
  */
-export function placedByOldLayout(frames: readonly Placed[]): boolean[] {
+export function placedByOldLayout(
+  frames: readonly (Placed & { page: string })[],
+): boolean[] {
   const expected: Placed[] = [];
-  return frames.map((frame) => {
-    const sized = STUDIO_SIZES.some(
-      ([width, height]) => frame.width === width && frame.height === height,
-    );
+  const seen = new Set<string>();
+  return frames.map((frame, i) => {
+    const desktop = frame.width === 1280 && frame.height === 800;
+    const sized =
+      desktop ||
+      (seen.has(frame.page) &&
+        STUDIO_SIZES.some(
+          ([width, height]) => frame.width === width && frame.height === height,
+        ));
+    seen.add(frame.page);
     // A frame of a size the studio never gives was resized after it was
     // placed, most likely after the frames behind it were placed too (the
     // old studio framed every page at once): those were placed against
@@ -95,6 +119,14 @@ export function placedByOldLayout(frames: readonly Placed[]): boolean[] {
     const size = sized ? frame : { width: 1280, height: 800 };
     const at = oldPlaceNew(expected, size);
     expected.push({ ...at, width: size.width, height: size.height });
-    return sized && frame.x === at.x && frame.y === at.y;
+    const now = oldPlaceNew(frames.slice(0, i), size);
+    const on = (place: { x: number; y: number }) =>
+      frame.x === place.x && frame.y === place.y;
+    const onGrid =
+      desktop &&
+      [0, 1360, 2720].includes(frame.x) &&
+      frame.y >= 0 &&
+      frame.y % 960 === 0;
+    return sized && (on(at) || on(now) || onGrid);
   });
 }
