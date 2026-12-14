@@ -168,6 +168,70 @@ describe("cli helper tests", () => {
     });
   });
 
+  describe("--graph", () => {
+    it("resolves --graph --json to the graph action", () => {
+      const decision = resolveCliAction(["--graph", "--json"]);
+      expect(decision.action).toBe("graph");
+      expect(decision.flags.json).toBe(true);
+      expect(resolveCliAction(["--json", "--graph"]).action).toBe("graph");
+    });
+
+    it("rejects --graph without --json: there is no human listing", () => {
+      const decision = resolveCliAction(["--graph"]);
+      expect(decision.action).toBe("error");
+      expect(decision.errorMessage).toBe(
+        "Error: --graph prints one JSON document and needs --json: `bascik --graph --json`.",
+      );
+    });
+
+    it("rejects --graph with another mode, naming it", () => {
+      for (const other of ["--build", "--server", "--check"]) {
+        const decision = resolveCliAction(["--graph", "--json", other]);
+        expect(decision.action).toBe("error");
+        expect(decision.errorMessage).toBe(
+          `Error: --graph cannot be combined with ${other}. Run \`bascik --graph --json\` on its own.`,
+        );
+      }
+    });
+
+    it("rejects the --check-only flags with --graph", () => {
+      for (const flag of ["--strict", "--fix", "--typescript"]) {
+        const decision = resolveCliAction(["--graph", "--json", flag]);
+        expect(decision.action).toBe("error");
+        expect(decision.errorMessage).toContain(
+          `${flag} only applies to --check`,
+        );
+      }
+    });
+
+    it("still rejects --json with a mode it does not apply to", () => {
+      const decision = resolveCliAction(["--build", "--json"]);
+      expect(decision.action).toBe("error");
+      expect(decision.errorMessage).toBe(
+        "Error: --json only applies to --check and --graph.",
+      );
+    });
+
+    it("rejects --port and --host with --graph: it starts no server", () => {
+      for (const [flag, value] of [
+        ["--port", "4000"],
+        ["--host", "localhost"],
+      ]) {
+        const decision = resolveCliAction(["--graph", "--json", flag, value]);
+        expect(decision.action).toBe("error");
+        expect(decision.errorMessage).toContain(
+          `${flag} does not apply to --graph: it starts no server.`,
+        );
+      }
+    });
+
+    it("suggests --graph for a typo", () => {
+      expect(resolveCliAction(["--grap", "--json"]).errorMessage).toContain(
+        'Did you mean "--graph"',
+      );
+    });
+  });
+
   describe("conflicting flags", () => {
     it("rejects --build --server, naming both flags", () => {
       const decision = resolveCliAction(["--build", "--server"]);
