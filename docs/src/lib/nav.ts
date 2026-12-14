@@ -229,6 +229,7 @@ export const NAV: NavSection[] = [
     pages: [
       { href: "/showcase", label: "Showcase" },
       { href: "/releases", label: "Releases" },
+      { href: "/newsletter", label: "Newsletter" },
       { href: "/press", label: "Press Resources" },
       { href: "/sponsor", label: "Sponsor" },
       {

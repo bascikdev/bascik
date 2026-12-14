@@ -138,17 +138,24 @@ describe("renderPagination", () => {
     expect(html).toContain('href="/releases"');
   });
 
-  it("links releases to showcase and to press", () => {
+  it("links releases to showcase and to the newsletter", () => {
     const html = renderPagination("/releases");
     expect(html).toContain('data-bascik-prop-section="Community"');
     expect(html).toContain('data-bascik-prop-label="Showcase"');
+    expect(html).toContain('href="/newsletter"');
+  });
+
+  it("links the newsletter to releases and to press", () => {
+    const html = renderPagination("/newsletter");
+    expect(html).toContain('data-bascik-prop-section="Community"');
+    expect(html).toContain('data-bascik-prop-label="Releases"');
     expect(html).toContain('href="/press"');
   });
 
-  it("links press to releases and to sponsor", () => {
+  it("links press to the newsletter and to sponsor", () => {
     const html = renderPagination("/press");
     expect(html).toContain('data-bascik-prop-section="Community"');
-    expect(html).toContain('data-bascik-prop-label="Releases"');
+    expect(html).toContain('data-bascik-prop-label="Newsletter"');
     expect(html).toContain('href="/sponsor"');
   });
 

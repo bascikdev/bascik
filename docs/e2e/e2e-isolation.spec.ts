@@ -12,9 +12,10 @@ import e2eSiteConfig from "./bascik.config.ts";
 import { DEV_PORT, E2E_DIST_DIR, parseE2ePort } from "./site.ts";
 
 const docsDir = fileURLToPath(new URL("..", import.meta.url));
-const webServer = Array.isArray(config.webServer)
-  ? config.webServer[0]
-  : config.webServer;
+// The run also starts the newsletter service (playwright.config.ts); the docs server is the one at baseURL.
+const webServer = [config.webServer]
+  .flat()
+  .find((server) => server?.url === config.use?.baseURL);
 
 test.describe("e2e runs beside the dev server", () => {
   test("serves on its own port, never the dev server's", () => {
