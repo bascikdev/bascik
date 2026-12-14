@@ -55,13 +55,14 @@ If a Windows environment does not allow symlink creation, Bascik warns once and 
 
 ## CLI Flags
 
-| Flag                | Description                  | Default                              |
-| :------------------ | :--------------------------- | :----------------------------------- |
-| `--port <number>`   | Port to listen on            | `8080`                               |
-| `--host <name>`     | Interface to bind            | `localhost`                          |
-| `--config <path>`   | Path to explicit config file | `bascik.config.js`, `.mjs`, or `.ts` |
-| `--env-file <path>` | Custom environment file path | `./.env`                             |
-| `--site-url <url>`  | Override canonical site URL  | `process.env.BASCIK_SITE_URL`        |
+| Flag                     | Description                                                     | Default                              |
+| :----------------------- | :-------------------------------------------------------------- | :----------------------------------- |
+| `--port <number>`        | Port to listen on                                               | `8080`                               |
+| `--host <name>`          | Interface to bind                                               | `localhost`                          |
+| `--allowed-hosts <list>` | Hosts to answer, comma-separated (replaces `http.allowedHosts`) | local names and IP addresses         |
+| `--config <path>`        | Path to explicit config file                                    | `bascik.config.js`, `.mjs`, or `.ts` |
+| `--env-file <path>`      | Custom environment file path                                    | `./.env`                             |
+| `--site-url <url>`       | Override canonical site URL                                     | `process.env.BASCIK_SITE_URL`        |
 
 ```sh
 # Start dev server on custom port

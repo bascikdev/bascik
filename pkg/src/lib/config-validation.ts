@@ -20,7 +20,12 @@ import { existsSync, statSync, accessSync, constants } from "node:fs";
 import { relative, resolve } from "node:path";
 import { SITE_URL_ENV_VAR, validateSiteUrl } from "./environment.ts";
 import { LOG_LEVELS } from "./log-level.ts";
-import { hostnameExpectation, isPlausibleHostname } from "./server-address.ts";
+import {
+  ALLOWED_HOST_ENTRY_EXPECTATION,
+  hostnameExpectation,
+  isPlausibleHostname,
+  isValidAllowedHostEntry,
+} from "./server-address.ts";
 import {
   CSP_DIRECTIVES,
   CSP_KEYWORDS,
@@ -720,20 +725,11 @@ export const validateConfigShape = (
         );
       } else {
         allowedHosts.forEach((entry, index) => {
-          if (
-            typeof entry !== "string" ||
-            !(
-              entry === "local" ||
-              entry === "*" ||
-              /^(\*\.)?[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*\.?$/.test(entry) ||
-              (/^\[?[0-9a-fA-F:.]+\]?$/.test(entry) &&
-                (entry.match(/:/g)?.length ?? 0) >= 2)
-            )
-          ) {
+          if (!isValidAllowedHostEntry(entry)) {
             push(
               `http.allowedHosts[${index}]`,
               entry,
-              'expected a hostname without scheme or port, such as "frontdesk.lan", "*.example.com", "local" or "*" (any host)',
+              `expected ${ALLOWED_HOST_ENTRY_EXPECTATION}`,
             );
           }
         });
