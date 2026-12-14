@@ -87,6 +87,7 @@ export const KNOWN_DEFAULTS = {
   base: "/",
   sourcePositions: false,
   sourceHashes: false,
+  originMarkers: false,
   devScripts: [],
   "security.blockScriptUrls": true,
   "security.blockCodeBindings": true,

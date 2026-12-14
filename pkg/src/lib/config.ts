@@ -251,6 +251,7 @@ export const defaultConfig: Omit<
   base: "/",
   sourcePositions: false,
   sourceHashes: false,
+  originMarkers: false,
   devScripts: [],
   // Every protection that changes the author's output is on by default and
   // can be turned off by name (see docs/content/scripts/security.md).
