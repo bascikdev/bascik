@@ -32,6 +32,7 @@ export type CliAction =
   | "init"
   | "add"
   | "check"
+  | "graph"
   | "server"
   | "build"
   | "dev"
@@ -105,6 +106,7 @@ const BOOLEAN_FLAGS = new Set([
   "--build",
   "--server",
   "--check",
+  "--graph",
   "--fix",
   "--typescript",
   "--strict",
@@ -156,6 +158,7 @@ const SUGGESTION_CANDIDATES = [
   "--build",
   "--server",
   "--check",
+  "--graph",
   "--fix",
   "--typescript",
   "--strict",
@@ -535,6 +538,16 @@ const parseCliArgs = (
     );
   }
 
+  // `--graph` is its own action: it compiles no page and starts no server.
+  const modeFlags = ["--build", "--server", "--check", "--graph"].filter(
+    (flag) => present.has(flag),
+  );
+  if (present.has("--graph") && modeFlags.length > 1) {
+    return error(
+      `Error: --graph cannot be combined with ${modeFlags.filter((flag) => flag !== "--graph").join(", ")}. Run \`bascik --graph --json\` on its own.`,
+    );
+  }
+
   if (present.has("--build") && present.has("--server")) {
     return error(
       "Error: --build and --server cannot be used together. " +
@@ -576,18 +589,37 @@ const parseCliArgs = (
 
   const action: CliAction = present.has("--check")
     ? "check"
-    : present.has("--server")
-      ? "server"
-      : present.has("--build")
-        ? "build"
-        : "dev";
+    : present.has("--graph")
+      ? "graph"
+      : present.has("--server")
+        ? "server"
+        : present.has("--build")
+          ? "build"
+          : "dev";
+
+  // `--graph` starts no server, so a port or host would do nothing.
+  if (
+    action === "graph" &&
+    (flags.port !== undefined || flags.host !== undefined)
+  ) {
+    return error(
+      `Error: ${flags.port !== undefined ? "--port" : "--host"} does not apply to --graph: it starts no server. Read the graph from a running dev server at /__bascik/graph.json instead.`,
+    );
+  }
 
   if (flags.strict && action !== "check") {
     return error("Error: --strict only applies to --check.");
   }
 
-  if (flags.json && action !== "check") {
-    return error("Error: --json only applies to --check.");
+  if (flags.json && action !== "check" && action !== "graph") {
+    return error("Error: --json only applies to --check and --graph.");
+  }
+
+  // The graph is a document for tools; there is no human listing to print instead.
+  if (action === "graph" && !flags.json) {
+    return error(
+      "Error: --graph prints one JSON document and needs --json: `bascik --graph --json`.",
+    );
   }
 
   if (flags.fix && action !== "check") {
@@ -651,12 +683,16 @@ Options:
   --server           Serve the production build over HTTP/1.1
                      (HTTP/2 when http.tls.enabled is set)
   --check            Validate the project (pages, components, config)
+  --graph            Print the route graph (pages, generated pages, components,
+                     API routes, exec scripts) as one JSON document and exit
+                     (needs --json)
   --fix              Apply deterministic fixes during --check, such as adding a
                      missing data-bascik-prop- prefix, then report what remains
   --typescript       Also report TypeScript errors in type="text/typescript"
                      scripts during --check (needs typescript 5 or 6)
   --strict           Treat warnings as errors during --check (exits 1 on warnings)
-  --json             Emit structured JSON findings during --check
+  --json             Emit structured JSON findings during --check, or the
+                     route graph with --graph
   --force            Overwrite modified local components when running add
   --yes, -y          Skip prompts during add and init
   --no-skills        Do not install the Bascik agent skills during init

@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer, type AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { onFreePort, waitForOwnPort } from "./free-port.test-helper.ts";
 
 const PKG_ENTRY = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -48,14 +48,6 @@ const createFixture = async (): Promise<void> => {
   }
 };
 
-const freePort = async (): Promise<number> => {
-  const probe = createServer();
-  await new Promise<void>((done) => probe.listen(0, done));
-  const { port } = probe.address() as AddressInfo;
-  await new Promise<void>((done) => probe.close(() => done()));
-  return port;
-};
-
 const run = (args: string[], env: Record<string, string>): ChildProcess => {
   output = "";
   child = spawn(process.execPath, [PKG_ENTRY, ...args], {
@@ -91,6 +83,26 @@ const stop = async (): Promise<void> => {
     }, 3000).unref();
   });
 };
+
+/**
+ * Starts the server on a free port and returns the port once the server has
+ * printed that it owns it; a port another program took first is replaced
+ * (see free-port.test-helper.ts).
+ */
+const start = (args: string[], env: Record<string, string>): Promise<number> =>
+  onFreePort(async (port) => {
+    const server = run(args, { ...env, BASCIK_SERVER_PORT: String(port) });
+    try {
+      await waitForOwnPort(port, {
+        output: () => output,
+        exited: () => server.exitCode !== null,
+      });
+    } catch (error) {
+      await stop();
+      throw error;
+    }
+    return port;
+  });
 
 const page = async (port: number, path = "/") => {
   for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
@@ -132,9 +144,7 @@ describe("devScripts on real servers", () => {
     "injects ordered scripts on compiled dev pages, with workers=%s, and permits their CSP sources",
     async (workers) => {
       await createFixture();
-      const port = await freePort();
-      run([], {
-        BASCIK_SERVER_PORT: String(port),
+      const port = await start([], {
         FIXTURE_DEV_SCRIPTS: JSON.stringify(DEV_SCRIPTS),
         FIXTURE_WORKERS: workers,
       });
@@ -173,20 +183,17 @@ describe("devScripts on real servers", () => {
 
   it("keeps page bytes identical when the option is unset or empty", async () => {
     await createFixture();
-    const port = await freePort();
-    run([], {
-      BASCIK_SERVER_PORT: String(port),
+    const unsetPort = await start([], {
       FIXTURE_DEV_SCRIPTS: "",
       FIXTURE_WORKERS: "0",
     });
-    const unset = await page(port);
+    const unset = await page(unsetPort);
     await stop();
-    run([], {
-      BASCIK_SERVER_PORT: String(port),
+    const emptyPort = await start([], {
       FIXTURE_DEV_SCRIPTS: "[]",
       FIXTURE_WORKERS: "0",
     });
-    const empty = await page(port);
+    const empty = await page(emptyPort);
     expect(empty).toEqual(unset);
     expect(empty.html).not.toContain("data-bascik-dev-script");
   }, 90_000);
@@ -203,12 +210,7 @@ describe("devScripts on real servers", () => {
     expect(built).toContain("Shipping Small Changes");
     expect(built).not.toContain("data-bascik-dev-script");
     for (const url of DEV_SCRIPTS) expect(built).not.toContain(url);
-    const port = await freePort();
-    run(["--server"], {
-      ...env,
-      BASCIK_SERVER: "1",
-      BASCIK_SERVER_PORT: String(port),
-    });
+    const port = await start(["--server"], { ...env, BASCIK_SERVER: "1" });
     const served = await page(port);
     expect(served.html).toBe(built);
     expect(served.policy).toBe("default-src 'none'");

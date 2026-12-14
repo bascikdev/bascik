@@ -12,10 +12,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { onFreePort, waitForOwnPort } from "./free-port.test-helper.ts";
 
 const PKG_ENTRY = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -41,16 +41,6 @@ const NOTES_ROUTE = `
 export const GET = () => new Response("notes");
 export const POST = () => new Response("saved");
 `;
-
-const freePort = (): Promise<number> =>
-  new Promise((done, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => done(port));
-    });
-  });
 
 interface Reply {
   status: number;
@@ -141,27 +131,47 @@ const startSite = async (
     if (build.code !== 0)
       throw new Error(`build exited ${build.code}:\n${build.output}`);
   }
-  const port = await freePort();
+  // Nothing is requested until the server has printed that it owns its port;
+  // a port another program took first is replaced (free-port.test-helper.ts).
   const state = { log: "" };
-  server = spawn(
-    process.execPath,
-    [
-      PKG_ENTRY,
-      ...(mode === "server" ? ["--server"] : []),
-      ...(launch.args ?? []),
-    ],
-    {
-      cwd: root,
-      env: childEnv({ BASCIK_SERVER_PORT: String(port), ...launch.env }),
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  server.stdout?.on("data", (d: Buffer) => (state.log += d.toString()));
-  server.stderr?.on("data", (d: Buffer) => (state.log += d.toString()));
+  const port = await onFreePort(async (picked) => {
+    state.log = "";
+    const child = spawn(
+      process.execPath,
+      [
+        PKG_ENTRY,
+        ...(mode === "server" ? ["--server"] : []),
+        ...(launch.args ?? []),
+      ],
+      {
+        cwd: root,
+        env: childEnv({ BASCIK_SERVER_PORT: String(picked), ...launch.env }),
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    server = child;
+    child.stdout?.on("data", (d: Buffer) => (state.log += d.toString()));
+    child.stderr?.on("data", (d: Buffer) => (state.log += d.toString()));
+    try {
+      await waitForOwnPort(picked, {
+        output: () => state.log,
+        exited: () => child.exitCode !== null,
+      });
+    } catch (error) {
+      if (child.exitCode === null && child.signalCode === null) {
+        await new Promise<void>((done) => {
+          child.once("close", () => done());
+          child.kill("SIGKILL");
+        });
+      }
+      throw error;
+    }
+    return picked;
+  });
   const started = Date.now();
   // The API route answers once the dev server has loaded it.
   for (;;) {
-    if (server.exitCode !== null)
+    if (server?.exitCode !== null)
       throw new Error(`server exited:\n${state.log}`);
     if (Date.now() - started > 60_000)
       throw new Error(`server did not start:\n${state.log}`);

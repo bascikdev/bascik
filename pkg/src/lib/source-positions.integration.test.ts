@@ -11,10 +11,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer, type AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { onFreePort, waitForOwnPort } from "./free-port.test-helper.ts";
 
 const PKG_ENTRY = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -69,14 +69,6 @@ const FILES: Record<string, string> = {
 let root = "";
 let child: ChildProcess | undefined;
 
-const freePort = async (): Promise<number> => {
-  const probe = createServer();
-  await new Promise<void>((done) => probe.listen(0, done));
-  const { port } = probe.address() as AddressInfo;
-  await new Promise<void>((done) => probe.close(() => done()));
-  return port;
-};
-
 const run = (args: string[], env: Record<string, string>): ChildProcess =>
   spawn(process.execPath, [PKG_ENTRY, ...args], {
     cwd: root,
@@ -105,37 +97,44 @@ const stop = async (): Promise<void> => {
   });
 };
 
-/** The home page as the dev server sends it, on `port`. */
-const devPage = async (
-  port: number,
-  env: Record<string, string>,
-): Promise<string> => {
-  let output = "";
-  child = run([], {
-    BASCIK_BUILD: "0",
-    BASCIK_SERVER_PORT: String(port),
-    ...env,
-  });
-  child.stdout?.on("data", (data: Buffer) => (output += data.toString()));
-  child.stderr?.on("data", (data: Buffer) => (output += data.toString()));
-  try {
-    for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
-      try {
-        const response = await fetch(`http://localhost:${port}/`);
-        const html = await response.text();
-        // While the first compile runs, the server answers with a
-        // "Building site" page: wait for the real one.
-        if (response.status === 200 && html.includes("<h1")) return html;
-      } catch {
-        // Not listening yet.
+/**
+ * The home page as the dev server sends it. Nothing is requested until the
+ * server has printed that it owns its port, and a port another program took
+ * first is replaced (see free-port.test-helper.ts).
+ */
+const devPage = (env: Record<string, string>): Promise<string> =>
+  onFreePort(async (port) => {
+    let output = "";
+    child = run([], {
+      BASCIK_BUILD: "0",
+      BASCIK_SERVER_PORT: String(port),
+      ...env,
+    });
+    const server = child;
+    server.stdout?.on("data", (data: Buffer) => (output += data.toString()));
+    server.stderr?.on("data", (data: Buffer) => (output += data.toString()));
+    try {
+      await waitForOwnPort(port, {
+        output: () => output,
+        exited: () => server.exitCode !== null,
+      });
+      for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
+        try {
+          const response = await fetch(`http://localhost:${port}/`);
+          const html = await response.text();
+          // While the first compile runs, the server answers with a
+          // "Building site" page: wait for the real one.
+          if (response.status === 200 && html.includes("<h1")) return html;
+        } catch {
+          // Not listening yet.
+        }
+        await new Promise((done) => setTimeout(done, 100));
       }
-      await new Promise((done) => setTimeout(done, 100));
+      throw new Error(`the dev server did not serve the page:\n${output}`);
+    } finally {
+      await stop();
     }
-    throw new Error(`the dev server did not serve the page:\n${output}`);
-  } finally {
-    await stop();
-  }
-};
+  });
 
 const withoutPositions = (html: string): string =>
   html.replace(/ data-bascik-(?:used-)?at="[^"]*"/g, "");
@@ -162,12 +161,11 @@ describe("sourcePositions", () => {
     "records where each element was written and used, %s, and changes nothing else",
     async (_name, workers) => {
       await createFixture();
-      const port = await freePort();
-      const plain = await devPage(port, {
+      const plain = await devPage({
         FIXTURE_POSITIONS: "0",
         FIXTURE_WORKERS: workers,
       });
-      const marked = await devPage(port, {
+      const marked = await devPage({
         FIXTURE_POSITIONS: "1",
         FIXTURE_WORKERS: workers,
       });
