@@ -166,7 +166,7 @@ const startSite = async (
   const started = Date.now();
   // The API route answers once the dev server has loaded it.
   for (;;) {
-    if (server.exitCode !== null)
+    if (server?.exitCode !== null)
       throw new Error(`server exited:\n${state.log}`);
     if (Date.now() - started > 60_000)
       throw new Error(`server did not start:\n${state.log}`);
