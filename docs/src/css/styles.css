@@ -80,7 +80,11 @@
   --r: 10px;
   --r-sm: 6px;
   --r-lg: 16px;
-  --site-max-width: 1440px;
+  /* The docs run the full width of the screen up to 1920px, then the whole layout centers, so the side rails never
+     drift away from the content on a very wide screen. The home page sets its own, narrower, cap. --gutter is the
+     space between the screen edge and the header, sidebar and footer. */
+  --site-max-width: 1920px;
+  --gutter: 24px;
   --scroll-margin-h2: 84px;
   --scroll-margin-h3: 122px;
   --anchor-scroll-offset: 154px;
@@ -370,19 +374,27 @@ body {
 .container {
   max-width: var(--site-max-width);
   margin: 0 auto;
-  padding: 0 32px;
+  padding: 0 var(--gutter);
 }
 
+/* The sidebar and "On this page" rails keep to the screen edges; the article is centered between them and capped,
+   so code and demos get room while prose keeps to --measure. */
 .docs-layout {
   display: grid;
-  grid-template-columns: 232px minmax(0, 920px) 208px;
-  justify-content: space-between;
+  grid-template-columns: clamp(232px, 16vw, 276px) minmax(0, 1fr) clamp(
+      208px,
+      15vw,
+      264px
+    );
   min-height: 80vh;
 }
 
 .docs-content {
   grid-column: 2;
-  padding: var(--column-top) 48px 80px;
+  justify-self: center;
+  width: 100%;
+  max-width: 1176px;
+  padding: var(--column-top) clamp(24px, 3vw, 48px) 80px;
   min-width: 0;
   overflow-x: hidden;
 }
@@ -846,8 +858,7 @@ pre code {
 /* ── Responsive ── */
 @media (max-width: 1200px) {
   .docs-layout {
-    grid-template-columns: 232px minmax(0, 920px);
-    justify-content: start;
+    grid-template-columns: 232px minmax(0, 1fr);
   }
 }
 
@@ -860,10 +871,6 @@ pre code {
 
   .docs-layout {
     display: block;
-  }
-
-  .container {
-    padding: 0 24px;
   }
 
   .docs-content {

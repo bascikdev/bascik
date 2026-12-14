@@ -245,3 +245,68 @@ test("the sidebar, the content and the table of contents start on one line", asy
     }
   }
 });
+
+test("the docs run full width up to 1920px, then center, with the rails at the layout's edges", async ({
+  page,
+}) => {
+  for (const width of [1440, 1920, 3840]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/getting-started");
+    const layout = Math.min(width, 1920);
+    const left = (width - layout) / 2;
+    const logo = (await page
+      .getByTestId("docs-nav")
+      .locator("a")
+      .first()
+      .boundingBox())!;
+    const sidebar = (await page.getByTestId("docs-sidebar").boundingBox())!;
+    const toc = (await page.getByTestId("docs-toc").boundingBox())!;
+    // The logo and the sidebar start one gutter in from the layout's left edge, and the table of contents ends one
+    // gutter in from its right edge.
+    expect(Math.abs(logo.x - (left + 24)), `logo at ${width}`).toBeLessThan(2);
+    expect(
+      Math.abs(sidebar.x - (left + 24)),
+      `sidebar at ${width}`,
+    ).toBeLessThan(2);
+    expect(
+      Math.abs(toc.x + toc.width - (left + layout - 24)),
+      `toc at ${width}`,
+    ).toBeLessThan(2);
+  }
+});
+
+test("the home page's logo, hero and section headings share one left edge", async ({
+  page,
+}) => {
+  for (const width of [390, 1024, 1440, 1920, 3840]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    const logo = (await page
+      .getByTestId("docs-nav")
+      .locator("a")
+      .first()
+      .boundingBox())!;
+    const title = (await page.locator(".hero-title").boundingBox())!;
+    const heading = (await page
+      .locator(".home-section .section-heading")
+      .first()
+      .boundingBox())!;
+    expect(Math.abs(title.x - logo.x), `hero at ${width}`).toBeLessThan(2);
+    expect(Math.abs(heading.x - logo.x), `section at ${width}`).toBeLessThan(2);
+  }
+});
+
+test("the hero's three actions never stack one per row", async ({ page }) => {
+  for (const width of [360, 390, 479, 480, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    const tops = await page
+      .locator(".hero-actions .btn")
+      .evaluateAll((buttons) =>
+        buttons.map((b) => Math.round(b.getBoundingClientRect().top)),
+      );
+    expect(new Set(tops).size, `rows at ${width}`).toBeLessThanOrEqual(2);
+    // The two ghost links share a row.
+    expect(Math.abs(tops[1] - tops[2]), `ghosts at ${width}`).toBeLessThan(2);
+  }
+});
