@@ -265,47 +265,72 @@ test("a change to pages with no frame opens the first of them, once", async () =
   ]);
 });
 
-test("a folder's singular only when it is certain; else none", () => {
-  const made: Record<string, string | null> = {
-    tags: "tag",
-    books: "book",
-    days: "day",
-    authors: "author",
+test("a folder's singular comes only from the fixed map; any other word has none", () => {
+  const known: Record<string, string> = {
     articles: "article",
-    pages: "page",
-    notes: "note",
+    authors: "author",
+    books: "book",
     categories: "category",
-    stories: "story",
     classes: "class",
-    branches: "branch",
-    boxes: "box",
-    watches: "watch",
-    addresses: "address",
-    glasses: "glass",
-    wishes: "wish",
-    "book authors": "book author",
-    // Not certain, or not plural: no singular.
-    heroes: null,
-    series: null,
-    species: null,
-    cookies: null,
-    movies: null,
-    atlas: null,
-    canvas: null,
-    lens: null,
-    kudos: null,
-    news: null,
-    caches: null,
-    physics: null,
-    statuses: null,
-    quizzes: null,
-    lives: null,
-    bonus: null,
-    press: null,
-    shop: null,
+    collections: "collection",
+    courses: "course",
+    episodes: "episode",
+    events: "event",
+    guides: "guide",
+    items: "item",
+    lessons: "lesson",
+    locations: "location",
+    menus: "menu",
+    people: "person",
+    posts: "post",
+    products: "product",
+    projects: "project",
+    recipes: "recipe",
+    services: "service",
+    stories: "story",
+    tags: "tag",
+    topics: "topic",
   };
-  for (const [word, one] of Object.entries(made)) {
+  for (const [word, one] of Object.entries(known)) {
     expect(singular(word), word).toBe(one);
+    expect(pageTitle(`${word}/[slug].html`, null), word).toBe(
+      `One page per ${one}`,
+    );
+  }
+  // Every word the inspector found made wrong (rounds 2 and 3), and other
+  // plurals and non-plurals: "Pages in <folder>", never a guess.
+  for (const word of [
+    "branches",
+    "boxes",
+    "watches",
+    "addresses",
+    "glasses",
+    "sunglasses",
+    "heroes",
+    "series",
+    "species",
+    "atlas",
+    "canvas",
+    "lens",
+    "kudos",
+    "pants",
+    "trousers",
+    "shorts",
+    "leggings",
+    "goods",
+    "diabetes",
+    "news",
+    "physics",
+    "cookies",
+    "movies",
+    "press",
+    "shop",
+    "team",
+  ]) {
+    expect(singular(word), word).toBeNull();
+    expect(pageTitle(`${word}/[slug].html`, null), word).toBe(
+      `Pages in ${word.charAt(0).toUpperCase()}${word.slice(1)}`,
+    );
   }
 });
 
@@ -321,7 +346,7 @@ test("plain names: articles' template, other templates, the root's", () => {
   expect(pageTitle("tags/[tag]/index.html", null)).toBe("One page per tag");
   expect(pageTitle("categories/[c].html", null)).toBe("One page per category");
   expect(pageTitle("book-authors/[a].html", null)).toBe(
-    "One page per book author",
+    "Pages in Book authors",
   );
   expect(pageTitle("blog/[slug]/index.html", null)).toBe("Pages in Blog");
   expect(pageTitle("news/[slug].html", null)).toBe("Pages in News");

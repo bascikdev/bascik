@@ -13,9 +13,9 @@
  * - A template: when it is the site's one `[slug]` template and the site
  *   keeps articles (`content/posts`), "Blog posts", wherever its folder is
  *   (his decision above); else what it makes. In a folder named in the
- *   plural, when its singular is certain (`singular`), one page per one
- *   of them: "One page per tag" for tags/[tag], "One page per category"
- *   for categories/[c]. In another folder, "Pages in <folder>" ("Pages in
+ *   plural whose singular is listed (SINGULAR, a fixed map; nothing is
+ *   guessed from a word's ending), one page per one of them: "One page
+ *   per tag" for tags/[tag], "One page per category" for categories/[c]. In another folder, "Pages in <folder>" ("Pages in
  *   Shop": the folder does not say what each page is). At the site's root, "One page per item". Never
  *   the dynamic part's own name (slug, id, tag): that is a developer's
  *   word, for Advanced.
@@ -72,49 +72,41 @@ const plain = (name: string): string => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
-/** Words ending "ies" whose one is "-y" (cookies, movies and series are
- * not): only these are made singular. */
-const IES_TO_Y = new Set([
-  "activities",
-  "categories",
-  "cities",
-  "communities",
-  "companies",
-  "countries",
-  "entries",
-  "families",
-  "galleries",
-  "libraries",
-  "properties",
-  "stories",
-  "studies",
-]);
-/** Ends like a plural, but the singular is not what the rules make. */
-const NOT_PLURAL = new Set(["caches", "news", "niches"]);
-
 /**
- * The singular of a folder's name, only when it is certain; else null and
- * the template is "Pages in <folder>". The rules, in order:
- * - Not plural: NOT_PLURAL, and words ending "ics" (physics).
- * - "ies": only the IES_TO_Y words, "y" for "ies".
- * - "sses", "ches", "shes", "xes": the "es" goes (classes, branches, boxes).
- * - "es" after b, c, d, f, g, k, l, m, n, p, r or t: the "s" goes
- *   (articles, pages, notes). Not after s, u, z, o or v (statuses,
- *   quizzes, heroes, lives).
- * - "s" after any other consonant but n (tags, books, days): the "s"
- *   goes. Not after a vowel, s or n (atlas, kudos, bonus, glass, lens).
- * O(1) per word.
+ * The folder words whose singular is known: a template in one of these
+ * folders is "One page per <singular>". Any other folder is "Pages in
+ * <folder>": English plurals are too irregular to guess (pants, glasses,
+ * news, series), so nothing is made from a word's ending.
  */
-export function singular(word: string): string | null {
-  if (NOT_PLURAL.has(word) || word.endsWith("ics")) return null;
-  if (word.endsWith("ies")) {
-    return IES_TO_Y.has(word) ? `${word.slice(0, -3)}y` : null;
-  }
-  if (/(ss|ch|sh|x)es$/.test(word)) return word.slice(0, -2);
-  if (/[bcdfgklmnprt]es$/.test(word)) return word.slice(0, -1);
-  if (/[^aeiousn]s$/.test(word)) return word.slice(0, -1);
-  return null;
-}
+const SINGULAR: ReadonlyMap<string, string> = new Map([
+  ["articles", "article"],
+  ["authors", "author"],
+  ["books", "book"],
+  ["categories", "category"],
+  ["classes", "class"],
+  ["collections", "collection"],
+  ["courses", "course"],
+  ["episodes", "episode"],
+  ["events", "event"],
+  ["guides", "guide"],
+  ["items", "item"],
+  ["lessons", "lesson"],
+  ["locations", "location"],
+  ["menus", "menu"],
+  ["people", "person"],
+  ["posts", "post"],
+  ["products", "product"],
+  ["projects", "project"],
+  ["recipes", "recipe"],
+  ["services", "service"],
+  ["stories", "story"],
+  ["tags", "tag"],
+  ["topics", "topic"],
+]);
+
+/** A folder word's singular from SINGULAR, or null. O(1). */
+export const singular = (word: string): string | null =>
+  SINGULAR.get(word) ?? null;
 
 /** A page's plain name (the rules above). */
 export function pageTitle(
