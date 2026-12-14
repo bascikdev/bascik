@@ -106,7 +106,7 @@ Each exec entry in `pipeline.exec` accepts:
 | `phase`             | `'pre' \| 'post' \| 'parallel'` | `'pre'`         | When the script executes relative to page transpilation                                                                                                                                                                 |
 | `watch`             | `string \| string[]`            | `[]`            | File or directory globs that trigger script re-execution during dev mode                                                                                                                                                |
 | `cwd`               | `string`                        | `process.cwd()` | Working directory the script starts in; `script` still resolves from the project root. A missing folder is a startup warning (none inside `directory.out`, which the build creates) and an error when the script starts |
-| `env`               | `Record<string, string>`        | `{}`            | Custom environment variables merged with `process.env`                                                                                                                                                                  |
+| `env`               | `Record<string, string>`        | `{}`            | Custom environment variables merged with `process.env`, applied last, so a key here replaces the same key from `process.env` and from Bascik's own `BASCIK_*` variables (see below)                                     |
 | `args`              | `string[]`                      | `[]`            | Command-line arguments passed as `process.argv`                                                                                                                                                                         |
 | `timeout`           | `number`                        | `60000`         | Maximum run time in milliseconds, in every phase including `parallel`; `0` means no limit. See [Timeouts and stopping](#timeouts-and-stopping)                                                                          |
 
@@ -122,6 +122,8 @@ Each exec entry in `pipeline.exec` accepts:
   watch: ['vendor/src/**'],
 }
 ```
+
+Every exec script gets `BASCIK_BUILD`, `BASCIK_PAGES_DIR`, `BASCIK_OUT_DIR`, `BASCIK_BASE` and, when a site URL is set, `BASCIK_SITE_URL` (see [Environment Variables](/environment-variables)). An entry's `env` is applied after them, so `env: { BASCIK_OUT_DIR: "public" }` gives the script `public`, without a warning, while Bascik itself still writes to `directory.out`. Set a key of your own instead unless you mean to replace Bascik's value for that script.
 
 ### Timeouts and stopping
 
