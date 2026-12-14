@@ -711,7 +711,7 @@ const maskPreservedSubtreesOnce = (html: string): string => {
   return cursor === 0 ? html : result + html.slice(cursor);
 };
 
-const maskPreservedSubtrees = (html: string): string => {
+export const maskPreservedSubtrees = (html: string): string => {
   let result = html;
   let previous = "";
   while (previous !== result) {

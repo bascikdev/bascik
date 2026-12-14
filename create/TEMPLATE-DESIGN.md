@@ -18,6 +18,13 @@ Use the repository-only [UI guidance](../.github/skills/bascik-ui/SKILL.md) to s
 - A `<select>` stays a native element and draws its own arrow: `appearance: none`, about `3rem` of right padding, an inline SVG chevron as `background-image` at `right 1rem center` with `background-size: 1rem`, and `text-overflow: ellipsis`, with `min-width: 0` when its parent is a flex or grid item so a long option truncates. The browser's arrow ignores padding and sits against the border. Keep the chevron in a `--select-chevron` token in `styles.css`, stroked in the template's text color, with one value per theme because a data URI cannot read a custom property or `light-dark()`.
 - Inline `src/pages/css/styles.css` with Bascik's `assets.inlineStyles` and omit its stylesheet link. Navigation has no resting underline; keep prose links identifiable.
 
+## Header row
+
+- A site header is one row at every width from 320 to 1920 px: the brand, the links or the menu button, and the controls share one line, with no wrapping, overlap or horizontal scroll at any width, between breakpoints included. A second row of links or a theme button that drops below the brand is a defect, never a phone layout.
+- When the links do not fit beside the brand, they collapse behind the menu button described below. A template may decide that with a breakpoint measured from its own default links, as the templates do at 640px; the starter site's shared header, which people extend, decides it by measuring (see "Starter site header").
+- Controls in the bar are at least 44px square, including the menu button and the theme button, which share one height. The current link takes the template's accent token, so changing the token changes the header.
+- Browser tests check the header at 320 to 1920 px in 20 px steps, by measured boxes rather than by eye.
+
 ## Phone-width navigation
 
 Every template uses the Bascik docs site's phone navigation, unchanged from one template to the next. Do not redesign it per template; a template only supplies its own colors, type, and breakpoint.
@@ -30,6 +37,17 @@ Every template uses the Bascik docs site's phone navigation, unchanged from one 
 - Escape closes the menu and returns focus to the menu button. Leaving phone width closes it.
 - Without JavaScript there is no menu button or theme switch, and the links stay visible as ordinary links.
 - A template whose links live in a sidebar component (docs, dashboard) prints the same links into the header's menu at build time and does not display the sidebar at phone width once its script has run.
+
+## Starter site header
+
+The starter site in `examples/starter-site` uses the `site-header` and `theme-toggle` example components. They follow "Header row" and "Phone-width navigation" with these differences, because the header is copied into projects that change its links and slot:
+
+- Collapse is decided by content, not a breakpoint. With the menu button hidden the links lay out in the bar; if they overflow the space beside the brand, the script shows the menu button. It measures again whenever the bar's width or the controls' size changes, and after the menu closes. The four default links and the site name "Example Site" stay in the bar from 461px up; more links or a longer name collapse at a wider width with no CSS change. The brand never shrinks while the links are in the bar; collapsed, it truncates with an ellipsis only when it alone does not fit beside the menu button (about 25 characters of the default type at 320px).
+- The open menu is the `<nav>` itself as a `popover`, opened by the menu button's `popovertarget`. The browser provides Escape, light dismiss and the Tab order after the button; the script sets `aria-expanded`, returns focus to the button after Escape or a chosen link, closes the menu when focus leaves it or the width changes, and locks the page's scroll with the scrollbar's width as padding, so nothing shifts. The menu button is the last thing in the bar.
+- The header's slot (the theme toggle) sits after the links inside the `<nav>`, so it collapses with them and is the menu's last row, below a rule. The theme toggle is one control that changes form with its container: an icon button in the bar, and a full-width row with its label inside a container query container at least 15rem wide, which the open menu is. There is no second, menu-only theme button to keep in sync.
+- The theme toggle names its action and the theme it switches to: "Switch to dark theme" with a moon icon in light theme, "Switch to light theme" with a sun icon in dark theme, and the visible label `Dark` or `Light` in the menu. Because the name states the action, it has no `aria-pressed`. It keeps `theme-init`, the `theme` storage key and `data-theme` on `<html>` unchanged.
+- Without JavaScript there is no menu button and no theme toggle; links that do not fit scroll sideways inside the `<nav>`, in the same one-row bar, and each is reachable with Tab.
+- `docs/e2e/site-header.spec.ts` holds these rules: every width from 320 to 1920 px loaded and resized, keyboard, the open menu, 44px targets, the accent token, axe in both themes, no JavaScript, and a copy with two more links.
 
 ## Template directions
 

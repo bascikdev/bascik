@@ -33,7 +33,7 @@ In this repository the site lists `../components` as a second component folder t
 
 Every page is a short shell: `<site-head />` in `<head>`, then `<site-header><theme-toggle /></site-header>`, a `<main id="main">`, and `<site-footer />`. Keep it that way as the site grows: give each new section with its own job (a hero, a pricing table, a signup form) a component and put its tag in `<main>`, so a page reads like a list of tags.
 
-`site-head` is the site's own component: it holds the stylesheet, favicon, and `theme-init`. The header and footer are the [Site Header](https://bascik.dev/example-components/site-header) and [Site Footer](https://bascik.dev/example-components/site-footer) example components. Edit their navigation in `links.ts` next to each component; the header marks the current page at build time. The theme toggle goes in the header's slot.
+`site-head` is the site's own component: it holds the stylesheet, favicon, and `theme-init`. The header and footer are the [Site Header](https://bascik.dev/example-components/site-header) and [Site Footer](https://bascik.dev/example-components/site-footer) example components. Edit their navigation in `links.ts` next to each component; the header marks the current page at build time and stays one row at every width, moving its links and the theme toggle behind a menu button when they do not fit. The theme toggle goes in the header's slot.
 
 Modules live with their users: `links.ts` sits in each component's folder because only that component reads it, and `src/lib/` holds only what several pages share (`seo.ts` and `posts.ts`, which the feed reads too). Add a module the same way: beside its one component or page, or in `src/lib/` once a second one needs it.
 

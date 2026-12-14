@@ -48,6 +48,7 @@ import {
 import { getScriptType, JAVASCRIPT_SCRIPT_TYPES } from "./script-types.ts";
 import { stampScriptLines, withScriptLine } from "./script-source-lines.ts";
 import { withElementSources } from "./dev-element-sources.ts";
+import { newSourceHashes, recordSourceHash } from "./source-hashes.ts";
 import { stampDirectiveSources } from "./directive-source.ts";
 import {
   BUILD_ATTR_NAME,
@@ -275,6 +276,29 @@ let componentListCache: ComponentList | null = null;
 /** Counts invalidations, so a load that began before the last one is not cached. */
 let componentListInvalidations = 0;
 const componentCompatFingerprints = new Map<string, string>();
+
+/** The load `sharedComponentList` started, and the invalidation count it started at. */
+let sharedListLoad: {
+  invalidations: number;
+  promise: Promise<ComponentList>;
+} | null = null;
+
+/**
+ * The component list, loaded at most once per component change: the cached
+ * list when there is one, otherwise one load shared by every caller until the
+ * next invalidation. A load that failed stays failed (the same rejection) until
+ * a component changes, so it is not run, and its warnings printed, again on
+ * every call. For readers outside a rebuild, such as the dev route graph.
+ */
+export const sharedComponentList = (): Promise<ComponentList> => {
+  if (componentListCache) return Promise.resolve(componentListCache);
+  if (sharedListLoad?.invalidations !== componentListInvalidations)
+    sharedListLoad = {
+      invalidations: componentListInvalidations,
+      promise: listComponents(),
+    };
+  return sharedListLoad.promise;
+};
 
 export const invalidateComponentListCache = () => {
   componentListCache = null;
@@ -1182,6 +1206,7 @@ export const listComponents = async (
       let companionScripts:
         Awaited<ReturnType<typeof getComponentScripts>> | undefined;
       const importedStylesheets = new Set<string>();
+      const sourceHashes = newSourceHashes();
       const recordImportedStylesheets = () => {
         for (const path of importedStylesheets) {
           const importers =
@@ -1199,6 +1224,7 @@ export const listComponents = async (
               fileName,
               componentCssFileNames,
               importedStylesheets,
+              sourceHashes,
             ),
             // The HTML tells which scripts are browser companions and which are
             // directive `src=` modules; the other components' names keep the
@@ -1207,6 +1233,7 @@ export const listComponents = async (
               getComponentScripts(fileName, componentScriptFileNames, {
                 html: decodeSource(buffer),
                 componentFileNames: componentHtmlFileNames,
+                sourceHashes,
               }),
             ),
           ]);
@@ -1220,6 +1247,7 @@ export const listComponents = async (
         return {};
       }
       forgetUnreadableSourceFile(fileName);
+      recordSourceHash(sourceHashes, fileName, fileContentBuffer);
 
       const rawContent = decodeSource(fileContentBuffer);
       if (!rawContent.trim()) {
@@ -1405,6 +1433,7 @@ export const listComponents = async (
       if (combinedCss) {
         component.cssFileContent = combinedCss;
       }
+      if (sourceHashes) component.sourceHashes = sourceHashes;
       return component;
     }),
   );

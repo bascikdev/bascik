@@ -61,6 +61,18 @@ function assertValidHtml5(html: string, label: string): void {
   expect(errors, `HTML5 parse errors in ${label}`).toEqual([]);
 }
 
+/**
+ * Fails when `bascik --check` skipped its per-file checks. They come from `@bascik/language-server`, which this
+ * workspace resolves from `lsp/dist`, so a check that expects a per-file warning, or expects none, means nothing
+ * until that is built. `yarn pkg:integration` builds it first; a direct `vitest` run needs `yarn lsp:build`.
+ */
+function expectPerFileChecksRan(output: string): void {
+  expect(
+    output,
+    "the per-file checks did not run: build the language server with `yarn lsp:build`",
+  ).not.toMatch(/per-file checks skipped/);
+}
+
 describe("Real-world archetype torture suite & migration-tutorials example sites", () => {
   it("Archetype 1: Blog / Technical Documentation Site (Markdown, code blocks with literal directives, regex tokens $1/$&)", () => {
     const dir = createTempSite({
@@ -645,6 +657,7 @@ describe("Real-world archetype torture suite & migration-tutorials example sites
       const checkRes = runBascikCli(dir, ["--check"]);
       const checkOutput = checkRes.stdout + checkRes.stderr;
       expect(checkRes.status, checkOutput).toBe(0);
+      expectPerFileChecksRan(checkOutput);
       expect(checkOutput).toMatch(
         /word-board\.html:5:12 - warning: \(shared-name-group\) name="hint-group" is on 2 <details>, and <word-board> is used 2 times on src\/pages\/index\.html/,
       );
@@ -678,6 +691,7 @@ describe("Real-world archetype torture suite & migration-tutorials example sites
       const checkRes = runBascikCli(dir, ["--check"]);
       const checkOutput = checkRes.stdout + checkRes.stderr;
       expect(checkRes.status, checkOutput).toBe(0);
+      expectPerFileChecksRan(checkOutput);
       expect(checkOutput).not.toContain("shared-name-group");
 
       const html = readFileSync(join(dir, "dist/index.html"), "utf8");
@@ -984,6 +998,7 @@ describe("Real-world archetype torture suite & migration-tutorials example sites
       // 1. Before --fix, --check reports 3 missing-prop-prefix warnings. They come from the language server, the
       //    one place that rule lives, so they are listed per file under their rule id.
       const initialLint = runBascikCli(dir, ["--check"]);
+      expectPerFileChecksRan(initialLint.stdout);
       expect(initialLint.stdout).toContain("Per-file checks");
       expect(initialLint.stdout.match(/\(missing-prop-prefix\)/g)).toHaveLength(
         3,

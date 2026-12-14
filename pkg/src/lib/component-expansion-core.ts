@@ -85,6 +85,12 @@ export interface ComponentInstanceState {
   ordinalMap: Map<string, number>;
   /** Every instance id minted so far, so a minter can resolve collisions. */
   issuedIds: Set<string>;
+  /**
+   * Components met with an empty template. They render nothing and are not
+   * used instances, but the page still depends on their files: the dev
+   * server must rebuild it when the file gets markup.
+   */
+  emptyComponentNames?: Set<string>;
 }
 
 /**
@@ -856,6 +862,8 @@ export const expandComponents = (
       // renders nothing: the usage and what it wraps are removed, and the
       // search goes on to the rest of the page. It is not a used instance:
       // with no markup there is nothing for its CSS or scripts to apply to.
+      // The name is kept so the page is rebuilt when the file gets markup.
+      opts.instanceState.emptyComponentNames?.add(component.name);
       spliceInstance(component, "");
       substitutions++;
       continue;

@@ -16,7 +16,8 @@ A site footer: secondary links and a copyright line. The links live in links.ts 
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3, 1rem);
-    max-width: var(--content-width, 70rem);
+    /* The content width plus the side padding, so the row's edges line up with a .container above it. */
+    max-width: calc(var(--content-width, 70rem) + 2 * var(--space-3, 1rem));
     margin-inline: auto;
     padding: var(--space-4, 1.5rem) var(--space-3, 1rem);
   }

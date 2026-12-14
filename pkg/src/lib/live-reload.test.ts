@@ -169,6 +169,53 @@ describe("LIVE_RELOAD_SCRIPT", () => {
     expect(reloadCalls).toBe(1);
   });
 
+  it("reloads on connect only when the static assets changed after the page began loading", () => {
+    const run = (pageAgeMs: number, message: string): number => {
+      let reloads = 0;
+      const instances: any[] = [];
+      class MockEventSource {
+        static CLOSED = 2;
+        readyState = 1;
+        onmessage: ((e: any) => void) | null = null;
+        onerror: (() => void) | null = null;
+        addEventListener = vi.fn();
+        constructor() {
+          instances.push(this);
+        }
+        close() {}
+      }
+      const scriptCode = LIVE_RELOAD_SCRIPT.replace(
+        `<script ${LIVE_RELOAD_SCRIPT_ATTR}>`,
+        "",
+      ).replace("</script>", "");
+      new Function(
+        "window",
+        "document",
+        "EventSource",
+        "performance",
+        scriptCode,
+      )(
+        {
+          location: { reload: () => reloads++ },
+          addEventListener: () => {},
+        },
+        { visibilityState: "visible", addEventListener: () => {} },
+        MockEventSource,
+        { now: () => pageAgeMs },
+      );
+      instances[0].onmessage({ data: "connected" });
+      instances[0].onmessage({ data: message });
+      return reloads;
+    };
+    // Loading for 500 ms; the change landed 400 ms ago, after it began.
+    expect(run(500, "assets 400")).toBe(1);
+    // The change landed 600 ms ago, before this page began loading.
+    expect(run(500, "assets 600")).toBe(0);
+    expect(run(500, "assets 500")).toBe(0);
+    expect(run(500, "assets")).toBe(0);
+    expect(run(500, "assets nope")).toBe(0);
+  });
+
   // F082: the offline banner promises to reconnect when the server
   // restarts; a tab that stays focused and visible must keep trying.
   it("keeps retrying slowly after the fast retries, so a focused tab reconnects after a restart", () => {
