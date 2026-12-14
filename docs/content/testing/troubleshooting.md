@@ -647,9 +647,9 @@ The terminal line `[bascik] API route handler error in <file> (<method>):` carri
 
 ## Exec scripts and watch paths
 
-### `exec "scripts/gen.ts" timed out after 30000ms` or `exited with code 1`
+### `exec "scripts/gen.ts" timed out after 60000ms` or `exited with code 1`
 
-A `pipeline.exec` script failed or overran. The script's own output is printed above the message. Fix the script, or raise its `timeout`. See [Exec Scripts](/exec-scripts).
+A `pipeline.exec` script failed or overran its `timeout` (60,000 ms unless the entry sets one; the message names the limit that applied). The script's own output is printed above the message. Fix the script, or raise its `timeout`. See [Exec Scripts](/exec-scripts).
 
 ### My `parallel` exec script's output is missing from the build
 
