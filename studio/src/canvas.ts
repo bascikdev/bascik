@@ -14,9 +14,22 @@
  * only the frames someone opened, from the navigator, View, or an agent's
  * open_page. A project opened for the first time shows Home alone (no Home:
  * the first page in R1 order, page-order.ts). A page added later gets no
- * frame of its own. A `studio.json` written before this rule (version 1, a
- * frame for every page) is kept as it is: a person's arrangement is never
- * dropped. Files written now carry `"version": 2`.
+ * frame of its own.
+ *
+ * Who placed a frame (R2a; Collin, 14 Dec 2026, of a canvas saved before
+ * R2: "weird that you have Not found as the first one ... the index should
+ * be the first one"): a frame the person moved or resized (by dragging,
+ * the arrow keys, or an agent's move_frame) carries `"moved": true`, and
+ * the studio never moves it again. A frame without it the studio placed.
+ * A `studio.json` from before version 3 does not say: when the canvas
+ * first loads it, once, frames the studio placed (canvas-upgrade.ts says
+ * how that is told, from the old layout's own places) are trimmed to
+ * Home's (no Home: the opening page's) and laid out again from the top
+ * left (after the person's frames, where that spot is theirs); frames the person placed stay exactly where they are, marked
+ * moved. Which pages the person opened an old file cannot say (the old
+ * studio gave every page a frame), so Home alone stays of those. The file
+ * is written back once, as version 3; a version 3 file is never upgraded
+ * again.
  */
 import { existsSync } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
@@ -27,7 +40,13 @@ import {
   temporaryName,
   type Project,
 } from "./project.ts";
-import { isTemplate, routeMatches, routeOf } from "./page-order.ts";
+import { placedByOldLayout } from "./canvas-upgrade.ts";
+import {
+  comparePages,
+  isTemplate,
+  routeMatches,
+  routeOf,
+} from "./page-order.ts";
 import { saved, textBefore } from "./saves.ts";
 
 export interface Frame {
@@ -44,7 +63,14 @@ export interface Frame {
   y: number;
   width: number;
   height: number;
+  /** True once the person moved or resized it (R2a); absent when the
+      studio placed it. */
+  moved?: true;
 }
+
+/** The version `studio.json` is written as: 3 since frames say who placed
+    them (R2a). */
+export const CANVAS_VERSION = 3;
 
 export const DEFAULT_SIZE = { width: 1280, height: 800 };
 export const MIN_SIZE = 200;
@@ -112,6 +138,12 @@ function checkFrame(value: unknown): Frame {
     );
   }
   const { id, page, x, y, width, height } = frame;
+  if (frame.moved !== undefined && typeof frame.moved !== "boolean") {
+    throw new Error(
+      `studio.json holds a frame the studio cannot read: ${JSON.stringify(value)}. Fix or remove it.`,
+    );
+  }
+  const moved = frame.moved === true ? { moved: true as const } : {};
   if (frame.route !== undefined) {
     if (
       typeof frame.route !== "string" ||
@@ -123,15 +155,21 @@ function checkFrame(value: unknown): Frame {
         `studio.json holds a frame the studio cannot read: ${JSON.stringify(value)}. Fix or remove it.`,
       );
     }
-    return { id, page, route: frame.route, x, y, width, height };
+    return { id, page, route: frame.route, x, y, width, height, ...moved };
   }
-  return { id, page, x, y, width, height };
+  return { id, page, x, y, width, height, ...moved };
 }
 
-/** The frames as the file has them. No file is an empty canvas. */
-async function readFrames(project: Project): Promise<Frame[]> {
+/**
+ * The frames as the file has them, and whether the file is from before
+ * version 3 (so needs the R2a upgrade). No file is an empty canvas, with
+ * nothing to upgrade.
+ */
+async function readFrames(
+  project: Project,
+): Promise<{ frames: Frame[]; old: boolean }> {
   const file = canvasFile(project);
-  if (!existsSync(file)) return [];
+  if (!existsSync(file)) return { frames: [], old: false };
   let parsed: unknown;
   try {
     parsed = JSON.parse(await readFile(file, "utf8"));
@@ -142,7 +180,11 @@ async function readFrames(project: Project): Promise<Frame[]> {
   if (!Array.isArray(frames)) {
     throw new Error('studio.json must be {"frames": [...]}.');
   }
-  return frames.map(checkFrame);
+  const version = (parsed as { version?: unknown }).version;
+  return {
+    frames: frames.map(checkFrame),
+    old: typeof version !== "number" || version < CANVAS_VERSION,
+  };
 }
 
 /** The article preview's frame number (studio-articles). Canvas frames are
@@ -218,12 +260,49 @@ export function reconcile(frames: Frame[], pages: string[]): Frame[] {
   return [{ id: nextId(frames), page: first, ...placeNew([], DEFAULT_SIZE) }];
 }
 
-/** The frames in the file, brought in step with the pages there are. */
+/**
+ * R2a for a file from before version 3 (the module's comment states it).
+ * `pages` in R1 order. Ids are kept, so "frame f6" still names the same
+ * frame. The studio's frames come first, Home's in R1 order; the person's
+ * follow in the file's order. O(frames squared), from placedByOldLayout
+ * and placeNew; a canvas holds at most MAX_FRAMES.
+ */
+export function upgradeFrames(
+  frames: readonly Frame[],
+  pages: readonly string[],
+): Frame[] {
+  const byStudio = placedByOldLayout(frames);
+  const persons: Frame[] = frames
+    .filter((_, i) => !byStudio[i])
+    .map((frame) => ({ ...frame, moved: true }));
+  const home = openingPage(pages);
+  const studios = frames
+    .filter((frame, i) => byStudio[i] && frame.page === home)
+    .sort((a, b) => comparePages(a.page, b.page));
+  const laid: Frame[] = [];
+  for (const frame of studios) {
+    const size = { width: frame.width, height: frame.height };
+    // From the top left, as a new canvas lays them; where that would sit on
+    // (or within GAP beside) a frame of the person's, after theirs instead.
+    const free = { ...frame, ...placeNew(laid, size) };
+    laid.push(
+      persons.some((theirs) => overlap(free, theirs))
+        ? { ...frame, ...placeNew([...persons, ...laid], size) }
+        : free,
+    );
+  }
+  return [...laid, ...persons];
+}
+
+/** The frames in the file, upgraded (R2a) and brought in step with the
+    pages there are. `old` is true when the file needs writing as version 3. */
 async function current(
   project: Project,
-): Promise<{ saved: Frame[]; frames: Frame[] }> {
-  const saved = await readFrames(project);
-  return { saved, frames: reconcile(saved, await listSitePages(project)) };
+): Promise<{ saved: Frame[]; frames: Frame[]; old: boolean }> {
+  const { frames: saved, old } = await readFrames(project);
+  const pages = await listSitePages(project);
+  const upgraded = old ? upgradeFrames(saved, pages) : saved;
+  return { saved, frames: reconcile(upgraded, pages), old };
 }
 
 /**
@@ -235,9 +314,9 @@ async function current(
  * one.) A canvas with nothing new is only read.
  */
 export async function loadCanvas(project: Project): Promise<Frame[]> {
-  const { saved, frames } = await current(project);
+  const { saved, frames, old } = await current(project);
   const known = new Set(saved.map((frame) => frame.id));
-  if (frames.every((frame) => known.has(frame.id))) return frames;
+  if (!old && frames.every((frame) => known.has(frame.id))) return frames;
   return update(project, (now) => ({ frames: now, result: now }));
 }
 
@@ -252,7 +331,8 @@ function update<Result>(
     const { frames, result } = change((await current(project)).frames);
     const file = canvasFile(project);
     const before = await textBefore(file);
-    const after = JSON.stringify({ version: 2, frames }, null, 2) + "\n";
+    const after =
+      JSON.stringify({ version: CANVAS_VERSION, frames }, null, 2) + "\n";
     if (after === before) return result;
     const temporary = temporaryName(file);
     await writeFile(temporary, after);
@@ -415,7 +495,8 @@ export function closeOtherPages(project: Project, id: string): Promise<number> {
   });
 }
 
-/** Move or resize a frame. Values left out stay as they are. */
+/** Move or resize a frame. Values left out stay as they are. The frame is
+    then the person's (R2a): the studio never places it again. */
 export function placeFrame(
   project: Project,
   id: string,
@@ -426,7 +507,10 @@ export function placeFrame(
   return update(project, (frames) => {
     const frame = find(frames, id);
     for (const key of ["x", "y", "width", "height"] as const) {
-      if (place[key] !== undefined) frame[key] = place[key];
+      if (place[key] !== undefined) {
+        frame[key] = place[key];
+        frame.moved = true;
+      }
     }
     return { frames, result: frame };
   });

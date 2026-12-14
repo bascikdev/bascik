@@ -24,6 +24,7 @@ import { choose } from "./menu.ts";
 const HERE = import.meta.dirname;
 const SHOP_PORT = PORT + 20;
 const BIG_PORT = PORT + 22;
+const OLD_PORT = PORT + 24;
 
 interface Studio {
   base: string;
@@ -126,11 +127,11 @@ test.describe("the bookshop", () => {
     // The tags folder holds only its template: no "Tags" row above it.
     await expect(rows(page).getByText("Tags", { exact: true })).toHaveCount(0);
     await expect(row(page, "Events")).toContainText("Live");
-    // studio.json now keeps Home alone, as version 2.
+    // studio.json now keeps Home alone, as version 3.
     const saved = JSON.parse(
       readFileSync(join(shop!.project, "studio.json"), "utf8"),
     );
-    expect(saved.version).toBe(2);
+    expect(saved.version).toBe(3);
     expect(saved.frames.map((frame: { page: string }) => frame.page)).toEqual([
       "index.html",
     ]);
@@ -573,5 +574,78 @@ test.describe("a site of 1,200 pages", () => {
       "25–48 of 1,213",
     );
     await expect(frames(page)).toHaveCount(1);
+  });
+});
+
+// R2a (src/canvas.ts): a studio.json saved before the studio said who placed
+// a frame, as the old studio laid it out: a frame for every page in its old
+// alphabetical order, Not found first, three to a row. The person had
+// dragged Events away; that frame must stay where they put it.
+test.describe("an old canvas", () => {
+  let old: Studio | undefined;
+  const pages = [
+    "404.html",
+    "about.html",
+    "events.html",
+    "index.html",
+    "journal/index.html",
+    "shelves/fiction.html",
+  ];
+  const events = {
+    id: "f3",
+    page: "events.html",
+    x: 600,
+    y: 4000,
+    width: 1280,
+    height: 800,
+  };
+  test.beforeAll(async () => {
+    test.setTimeout(120_000);
+    old = await start(OLD_PORT, (project) => {
+      cpSync(join(HERE, "navigator-fixture"), project, { recursive: true });
+      const frames = pages.map((page, i) => ({
+        id: `f${i + 1}`,
+        page,
+        x: (i % 3) * 1360,
+        y: Math.floor(i / 3) * 960,
+        width: 1280,
+        height: 800,
+      }));
+      frames[2] = events;
+      writeFileSync(
+        join(project, "studio.json"),
+        JSON.stringify({ version: 2, frames }),
+      );
+    });
+  });
+  test.afterAll(async () => stop(old));
+
+  test("opens on Home first, without Not found, and the frame the person moved stays put", async ({
+    page,
+  }) => {
+    await open(page, old!);
+    await expect(frames(page)).toHaveCount(2);
+    await expect(frames(page).first().locator("iframe")).toHaveAttribute(
+      "title",
+      "index.html",
+    );
+    await expect(
+      page.locator('[data-testid="studio-frame"] iframe[title="404.html"]'),
+    ).toHaveCount(0);
+    // The file is written once, as version 3: Home laid out again, Events
+    // exactly where the person left it and marked as theirs.
+    const saved = JSON.parse(
+      readFileSync(join(old!.project, "studio.json"), "utf8"),
+    );
+    expect(saved.version).toBe(3);
+    expect(saved.frames).toEqual([
+      { id: "f4", page: "index.html", x: 0, y: 0, width: 1280, height: 800 },
+      { ...events, moved: true },
+    ]);
+    // Reloading changes nothing.
+    const text = readFileSync(join(old!.project, "studio.json"), "utf8");
+    await page.reload();
+    await expect(frames(page)).toHaveCount(2);
+    expect(readFileSync(join(old!.project, "studio.json"), "utf8")).toBe(text);
   });
 });

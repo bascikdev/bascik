@@ -70,7 +70,7 @@ Every change is written to your file, at that element, and nothing else in the f
 
 What is selected is also what your agent means by "this": the `get_selection` tool gives it the element's file, line, text, props and source, and inside a component its scoped style.
 
-Where the frames sit is kept in `studio.json` at the project's root. Commit it with the pages it arranges. A page without a frame gets one, and a frame whose page is gone is left out.
+Where the frames sit is kept in `studio.json` at the project's root. Commit it with the pages it arranges. The canvas holds the pages someone opened (a new project opens on Home alone), and a frame whose page is gone is left out. A frame you moved or resized is marked `"moved": true` and the studio never moves it. A `studio.json` from before version 3 does not say who placed a frame: the first time the studio loads it, frames still exactly where the old layout put them are trimmed to Home's and laid out again, and every frame you moved or resized stays where it is. The file is written back once, as version 3.
 
 ## Articles
 

@@ -8,15 +8,17 @@ export const PORT = Number(process.env.STUDIO_E2E_PORT ?? 4800);
 export const PROJECT_PORT = PORT + 1;
 
 /**
- * An existing project, from before a canvas opened on Home alone
- * (src/canvas.ts, R2): its studio.json (version 1) frames Home and About,
- * and the studio keeps those frames. A page a spec writes is opened with
- * openPages (e2e/menu.ts), as the navigator opens it.
+ * An existing project where the person opened Home and About (src/canvas.ts,
+ * R2): its studio.json (version 3) frames both, and the studio keeps those
+ * frames. A page a spec writes is opened with openPages (e2e/menu.ts), as
+ * the navigator opens it. (A file from before version 3 is upgraded, R2a:
+ * e2e/navigator.spec.ts, "an old canvas".)
  */
 export function existingCanvas(project: string): void {
   writeFileSync(
     join(project, "studio.json"),
     JSON.stringify({
+      version: 3,
       frames: [
         { id: "f1", page: "index.html", x: 0, y: 0, width: 1280, height: 800 },
         {

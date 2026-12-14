@@ -13,8 +13,10 @@ import {
   placeFrame,
   reconcile,
   removeFrame,
+  upgradeFrames,
   type Frame,
 } from "./canvas.ts";
+import { placedByOldLayout } from "./canvas-upgrade.ts";
 import { testProject } from "./test-project.ts";
 
 const frame = (id: string, page: string, x = 0): Frame => ({
@@ -26,7 +28,7 @@ const frame = (id: string, page: string, x = 0): Frame => ({
   height: 800,
 });
 
-test("a new project opens on Home alone, and the file says version 2", async () => {
+test("a new project opens on Home alone, and the file says version 3", async () => {
   const project = testProject({
     "src/pages/404.html": "",
     "src/pages/about.html": "",
@@ -36,7 +38,7 @@ test("a new project opens on Home alone, and the file says version 2", async () 
   const file = JSON.parse(
     readFileSync(join(project.root, "studio.json"), "utf8"),
   );
-  expect(file.version).toBe(2);
+  expect(file.version).toBe(3);
   expect(file.frames).toHaveLength(1);
 });
 
@@ -58,20 +60,146 @@ test("a page added later gets no frame, and the frames keep their ids", async ()
   expect(await loadCanvas(project)).toEqual(before);
 });
 
-test("a studio.json from before (a frame for every page, no version) is kept as it is", async () => {
-  const project = testProject({
-    "src/pages/index.html": "",
-    "src/pages/about.html": "",
-  });
-  const old = JSON.stringify({
-    frames: [frame("f1", "about.html"), frame("f2", "index.html", 1360)],
-  });
-  writeFileSync(join(project.root, "studio.json"), old);
-  expect(await loadCanvas(project)).toEqual([
-    frame("f1", "about.html"),
-    frame("f2", "index.html", 1360),
+/** Six pages, as the old studio laid them: a frame each, in its old
+    alphabetical order (Not found first), three to a row. */
+const OLD_PAGES = [
+  "404.html",
+  "about.html",
+  "blog/index.html",
+  "contact.html",
+  "index.html",
+  "shop.html",
+];
+const oldLayout = (): Frame[] =>
+  OLD_PAGES.map((page, i) => ({
+    ...frame(`f${i + 1}`, page, (i % 3) * 1360),
+    y: Math.floor(i / 3) * 960,
+  }));
+const oldProject = (frames: unknown[], version?: number) => {
+  const project = testProject(
+    Object.fromEntries(OLD_PAGES.map((page) => [`src/pages/${page}`, ""])),
+  );
+  writeFileSync(
+    join(project.root, "studio.json"),
+    JSON.stringify(version === undefined ? { frames } : { version, frames }),
+  );
+  return project;
+};
+const fileOf = (project: { root: string }) =>
+  readFileSync(join(project.root, "studio.json"), "utf8");
+
+test("the frozen old layout recognizes its own places, and nothing moved or resized", () => {
+  expect(placedByOldLayout(oldLayout())).toEqual(OLD_PAGES.map(() => true));
+  const layout = oldLayout();
+  layout[1] = { ...layout[1]!, x: 1400 }; // moved
+  layout[3] = { ...layout[3]!, width: 1000 }; // resized in place
+  expect(placedByOldLayout(layout)).toEqual([
+    true,
+    false,
+    true,
+    false,
+    true,
+    true,
   ]);
-  expect(readFileSync(join(project.root, "studio.json"), "utf8")).toBe(old);
+  // A phone frame the old studio added after the six sits at the end.
+  expect(
+    placedByOldLayout([
+      ...oldLayout(),
+      { ...frame("f7", "index.html"), y: 1920, width: 375, height: 812 },
+    ]).at(-1),
+  ).toBe(true);
+});
+
+test("R2a: an old canvas the studio laid out opens on Home alone, at the top left", async () => {
+  const project = oldProject(oldLayout());
+  expect(await loadCanvas(project)).toEqual([frame("f5", "index.html")]);
+  const file = JSON.parse(fileOf(project));
+  expect(file.version).toBe(3);
+  expect(file.frames).toEqual([frame("f5", "index.html")]);
+});
+
+test("R2a: a frame the person moved or resized stays exactly where it is, marked moved; the rest are laid again", async () => {
+  const layout = oldLayout();
+  // The person dragged About far below, and made Contact narrower in place.
+  layout[1] = { ...layout[1]!, x: 200, y: 5000 };
+  layout[3] = { ...layout[3]!, width: 900 };
+  const project = oldProject(layout, 2);
+  const canvas = await loadCanvas(project);
+  expect(canvas[0]).toMatchObject({ id: "f5", page: "index.html" });
+  expect(canvas.slice(1)).toEqual([
+    { ...layout[1], moved: true },
+    { ...layout[3], moved: true },
+  ]);
+  // Home goes where placeNew puts it beside the person's frames, never on one.
+  const home = canvas[0]!;
+  for (const other of canvas.slice(1)) {
+    const apart =
+      home.x + home.width <= other.x ||
+      other.x + other.width <= home.x ||
+      home.y + home.height <= other.y ||
+      other.y + other.height <= home.y;
+    expect(apart).toBe(true);
+  }
+  expect(canvas.map((each) => each.page)).not.toContain("404.html");
+});
+
+test("R2a: a version 3 file is never upgraded, so the pages the person opened stay", async () => {
+  const opened = [
+    frame("f1", "index.html"),
+    frame("f2", "404.html", 1360),
+    { ...frame("f3", "about.html", 2720), moved: true as const },
+  ];
+  const project = oldProject(opened, 3);
+  const text = fileOf(project);
+  expect(await loadCanvas(project)).toEqual(opened);
+  expect(fileOf(project)).toBe(text);
+});
+
+test("R2a: the upgrade is written once; loading again changes nothing", async () => {
+  const layout = oldLayout();
+  layout[0] = { ...layout[0]!, x: -3000 };
+  const project = oldProject(layout);
+  const first = await loadCanvas(project);
+  const text = fileOf(project);
+  expect(await loadCanvas(project)).toEqual(first);
+  expect(fileOf(project)).toBe(text);
+  // The person's Not found frame stays; Home is laid beside it.
+  expect(first.map((each) => [each.id, each.moved])).toEqual([
+    ["f5", undefined],
+    ["f1", true],
+  ]);
+});
+
+test("R2a: Home goes to the top left, or after the person's frames when that spot is theirs", () => {
+  const layout = oldLayout();
+  expect(upgradeFrames(layout, OLD_PAGES)[0]).toMatchObject({ x: 0, y: 0 });
+  // The person put About over the top left.
+  layout[1] = { ...layout[1]!, x: 40, y: 40, width: 900 };
+  expect(upgradeFrames(layout, OLD_PAGES)).toEqual([
+    { ...frame("f5", "index.html", 1020), y: 40 },
+    { ...layout[1], moved: true },
+  ]);
+});
+
+test("R2a: upgradeFrames, with no Home, keeps the opening page; with nothing the studio placed, keeps all", () => {
+  expect(
+    upgradeFrames(oldLayout(), ["about.html", "404.html"]).map(
+      (each) => each.page,
+    ),
+  ).toEqual(["about.html"]);
+  const theirs = [frame("f1", "about.html", 77)];
+  expect(upgradeFrames(theirs, OLD_PAGES)).toEqual([
+    { ...theirs[0], moved: true },
+  ]);
+});
+
+test("moving or resizing a frame marks it the person's", async () => {
+  const project = testProject({ "src/pages/index.html": "" });
+  await loadCanvas(project);
+  expect(await placeFrame(project, "f1", { width: 900 })).toMatchObject({
+    moved: true,
+  });
+  expect(JSON.parse(fileOf(project)).frames[0].moved).toBe(true);
 });
 
 test("openPage adds a frame once; opening it again gives the same frame", async () => {
@@ -165,6 +293,7 @@ test("a copy's frame is put beside its source, past what is already there", asyn
   writeFileSync(
     join(project.root, "studio.json"),
     JSON.stringify({
+      version: 3,
       frames: [
         frame("f1", "a.html", 0),
         frame("f2", "b.html", 1360),
