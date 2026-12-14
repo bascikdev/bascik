@@ -12,11 +12,18 @@
  *   us"; a folder's index is the folder's name).
  * - A template: when it is the site's one `[slug]` template and the site
  *   keeps articles (`content/posts`), "Blog posts", wherever its folder is
- *   (his decision above); else "Pages in <its folder>" ("Pages in Tags"),
- *   or "More pages" at the site's root. Never the dynamic part's own name
- *   (slug, id, tag): that is a developer's word, for Advanced.
+ *   (his decision above); else what it makes. In a folder named in the
+ *   plural (a final "s", not "ss", "us", "is" or the word "news"), one
+ *   page per one of them: "One page per tag" for tags/[tag], "One page
+ *   per category" for categories/[c] ("ies" becomes "y"). In another
+ *   folder, "Pages in <folder>" ("Pages in Shop": the folder does not say
+ *   what each page is). At the site's root, "One page per item". Never
+ *   the dynamic part's own name (slug, id, tag): that is a developer's
+ *   word, for Advanced.
  * - A folder with pages but no page of its own gets a row of its own,
- *   which opens nothing, so the tree has no gap.
+ *   which opens nothing, so the tree has no gap; except a folder holding
+ *   only one template, which its template's row stands for ("One page per
+ *   tag" already says the folder).
  */
 import { readFile } from "node:fs/promises";
 import { loadCanvas } from "./canvas.ts";
@@ -66,6 +73,14 @@ const plain = (name: string): string => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
+/** "categories" → "category", "tags" → "tag"; null when not plural. */
+const singular = (word: string): string | null =>
+  word === "news" || !/[^su]s$/.test(word) || word.endsWith("is")
+    ? null
+    : word.endsWith("ies")
+      ? `${word.slice(0, -3)}y`
+      : word.slice(0, -1);
+
 /** A page's plain name (the rules above). */
 export function pageTitle(
   page: string,
@@ -84,7 +99,9 @@ export function pageTitle(
         segments.findIndex((segment) => segment.startsWith("[")),
       )
       .at(-1);
-    return folder ? `Pages in ${plain(folder)}` : "More pages";
+    if (!folder) return "One page per item";
+    const one = singular(folder.replace(/[-_]+/g, " ").toLowerCase());
+    return one ? `One page per ${one}` : `Pages in ${plain(folder)}`;
   }
   return plain(segments.at(-1)!);
 }
@@ -123,6 +140,16 @@ export async function pageRows(project: Project): Promise<{
       .filter((page) => routeOf(page).endsWith("/"))
       .map((page) => routeOf(page)),
   );
+  // How many pages each folder holds, at any depth: a folder holding only
+  // one template directly gets no row (the rules above). O(pages · depth).
+  const inFolder = new Map<string, number>();
+  for (const page of pages) {
+    const segments = segmentsOf(routeOf(page));
+    for (let depth = 0; depth < segments.length - 1; depth++) {
+      const folder = `/${segments.slice(0, depth + 1).join("/")}/`;
+      inFolder.set(folder, (inFolder.get(folder) ?? 0) + 1);
+    }
+  }
   const shownFolders = new Set<string>();
   const rows: PageRow[] = [];
   for (const page of pages) {
@@ -131,7 +158,13 @@ export async function pageRows(project: Project): Promise<{
     // The folders this page is in, each needing a row before it.
     // `/blog/` and `/about` are top level (0), `/blog/tags/` is 1 deep.
     const inside = Math.max(0, segments.length - 1);
-    for (let depth = 0; depth < inside; depth++) {
+    const own = `/${segments.slice(0, inside).join("/")}/`;
+    const standsFor =
+      isTemplate(page) &&
+      inside > 0 &&
+      !ownFolders.has(own) &&
+      inFolder.get(own) === 1;
+    for (let depth = 0; depth < inside - (standsFor ? 1 : 0); depth++) {
       const folder = `/${segments.slice(0, depth + 1).join("/")}/`;
       if (ownFolders.has(folder) || shownFolders.has(folder)) continue;
       shownFolders.add(folder);
@@ -164,7 +197,8 @@ export async function pageRows(project: Project): Promise<{
             : isTemplate(page)
               ? "template"
               : "page",
-      depth: route === "/" || isErrorPage(page) ? 0 : inside,
+      depth:
+        route === "/" || isErrorPage(page) ? 0 : inside - (standsFor ? 1 : 0),
       live: liveKinds(source),
       ...(isTemplate(page)
         ? {

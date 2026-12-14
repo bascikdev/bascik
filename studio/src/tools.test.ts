@@ -629,7 +629,7 @@ test("the navigator's tools: list_pages, list_routes, open_page, with their guar
   expect(tree.rows.map((row: { name: string }) => row.name)).toEqual([
     "Home",
     "About",
-    "Journal",
+    // journal/ holds only the template, so its row stands for the folder.
     "Pages in Journal",
     "Page not found",
   ]);

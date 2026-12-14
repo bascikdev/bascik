@@ -119,15 +119,15 @@ test("the tree: Home first, a folder row where a folder has no page, plain names
     ["About", "page", 0, "/about"],
     ["Events", "page", 0, "/events"],
     ["Journal", "page", 0, "/journal/"],
-    ["Tags", "folder", 1, "/journal/tags/"],
-    ["Pages in Tags", "template", 2, "/journal/tags/[tag]/"],
+    ["One page per tag", "template", 1, "/journal/tags/[tag]/"],
     ["Blog posts", "template", 1, "/journal/[slug]/"],
     ["Shelves", "folder", 0, "/shelves/"],
     ["Fiction", "page", 1, "/shelves/fiction"],
     ["Page not found", "error", 0, "/404"],
   ]);
-  // /journal/tags/ and /shelves/ have no page of their own: each gets a
-  // folder row, which opens nothing.
+  // /shelves/ has no page of its own: it gets a folder row, which opens
+  // nothing. /journal/tags/ holds only its template, whose row stands for
+  // it: no "Tags" row above "One page per tag".
   expect(tree.rows.find((row) => row.name === "Events")!.live).toEqual([
     "server",
   ]);
@@ -218,13 +218,12 @@ test("routes page 50 at a time: 0, 1 and 1000 posts", async () => {
 test("paging and a folder: the tree in parts", async () => {
   const project = testProject(SHOP);
   const part = await pageTree(project, { offset: 2, limit: 2 });
-  expect(part.total).toBe(10);
+  expect(part.total).toBe(9);
   expect(part.rows.map((row) => row.name)).toEqual(["Events", "Journal"]);
   const journal = await pageTree(project, { folder: "/journal/" });
   expect(journal.rows.map((row) => row.name)).toEqual([
     "Journal",
-    "Tags",
-    "Pages in Tags",
+    "One page per tag",
     "Blog posts",
   ]);
   expect(
@@ -274,16 +273,26 @@ test("plain names: articles' template, other templates, the root's", () => {
   expect(
     pageTitle("journal/[slug]/index.html", "journal/[slug]/index.html"),
   ).toBe("Blog posts");
+  // A plural folder says what each page is; another folder does not.
+  expect(pageTitle("tags/[tag]/index.html", null)).toBe("One page per tag");
+  expect(pageTitle("categories/[c].html", null)).toBe("One page per category");
+  expect(pageTitle("book-authors/[a].html", null)).toBe(
+    "One page per book author",
+  );
   expect(pageTitle("blog/[slug]/index.html", null)).toBe("Pages in Blog");
+  expect(pageTitle("news/[slug].html", null)).toBe("Pages in News");
+  expect(pageTitle("press/[slug].html", null)).toBe("Pages in Press");
+  expect(pageTitle("campus/[slug].html", null)).toBe("Pages in Campus");
   expect(pageTitle("shop/[...path].html", null)).toBe("Pages in Shop");
   expect(pageTitle("shop/[id]/reviews/[n].html", null)).toBe("Pages in Shop");
-  expect(pageTitle("[id].html", null)).toBe("More pages");
+  expect(pageTitle("[id].html", null)).toBe("One page per item");
   // Never a dynamic part's own name, a developer's word, in Simple.
   for (const page of [
     "blog/[slug]/index.html",
     "shop/[id].html",
     "[...path].html",
-    "tags/[tag]/index.html",
+    // The word comes from the folder, never the dynamic part.
+    "topics/[tag]/index.html",
   ]) {
     expect(pageTitle(page, null)).not.toMatch(
       /slug|\bid\b|path|\btag\b|param/i,

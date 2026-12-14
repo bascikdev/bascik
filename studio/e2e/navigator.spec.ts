@@ -122,7 +122,9 @@ test.describe("the bookshop", () => {
     await expect(rows(page).first()).toContainText("Home");
     await expect(rows(page).last()).toContainText("Page not found");
     await expect(row(page, "Blog posts")).toContainText("6 posts");
-    await expect(row(page, "Pages in Tags")).toContainText("7 pages");
+    await expect(row(page, "One page per tag")).toContainText("7 pages");
+    // The tags folder holds only its template: no "Tags" row above it.
+    await expect(rows(page).getByText("Tags", { exact: true })).toHaveCount(0);
     await expect(row(page, "Events")).toContainText("Live");
     // studio.json now keeps Home alone, as version 2.
     const saved = JSON.parse(
@@ -318,7 +320,7 @@ test.describe("the bookshop", () => {
     const cards = page.getByTestId("studio-all-pages-card");
     await expect(cards).toHaveCount(8);
     await expect(page.getByTestId("studio-all-pages-note")).toHaveText(
-      "1–10 of 10",
+      "1–9 of 9",
     );
     // A real picture of Home: the image loaded, at a quarter of 1280 × 800.
     const home = cards.filter({ hasText: "Home" }).locator("img");
