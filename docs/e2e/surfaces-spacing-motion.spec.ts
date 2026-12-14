@@ -348,3 +348,28 @@ test("inline code moves to the next line whole instead of splitting at a hyphen"
     }
   }
 });
+
+test("callouts stop at the reading measure, like the prose around them", async ({
+  page,
+}) => {
+  for (const width of [1440, 5120]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/components");
+    const measure = await page.evaluate(() => {
+      const probe = document.createElement("div");
+      probe.style.width = "var(--measure)";
+      document.getElementById("main-content")!.append(probe);
+      const px = probe.getBoundingClientRect().width;
+      probe.remove();
+      return px;
+    });
+    const widths = await page
+      .locator("#main-content > .callout")
+      .evaluateAll((callouts) =>
+        callouts.map((callout) => callout.getBoundingClientRect().width),
+      );
+    expect(widths.length).toBeGreaterThan(0);
+    for (const calloutWidth of widths)
+      expect(calloutWidth, `at ${width}`).toBeLessThanOrEqual(measure + 1);
+  }
+});

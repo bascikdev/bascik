@@ -484,14 +484,16 @@ p {
    measure. Only the content's direct children qualify, and only unclassed ones: paragraphs inside components, cards,
    and callouts keep their own colors and widths, the section label keeps its accent, a styled list such as
    .steps keeps the full column for its code blocks, and a paragraph that holds an image or video keeps the full
-   column for it. */
+   column for it. A callout box stops at the measure too, so its lines are no longer than the prose around it (no
+   callout holds a code block or a table). */
 .docs-content > p:not([class]),
 .docs-content > :is(ul, ol):not([class]) :is(li, li > p) {
   color: var(--text-body);
 }
 
 .docs-content > p:not([class], :has(img, picture, video)),
-.docs-content > :is(ul, ol):not([class]) {
+.docs-content > :is(ul, ol):not([class]),
+.docs-content > .callout {
   max-width: var(--measure);
 }
 
