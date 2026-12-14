@@ -109,32 +109,42 @@ export async function loadBundle(
       `${source} is not a supported examples bundle (version ${bundle.version}). Update the skills.`,
     );
   }
-  if (!Array.isArray(bundle.examples) || !bundle.examples.every(isExample))
-    throw wrong("its examples are not in the form this script reads");
+  if (!Array.isArray(bundle.examples))
+    throw wrong("it is JSON, but its examples are not a list");
+  for (const example of bundle.examples) {
+    const problem = exampleProblem(example);
+    if (problem)
+      throw wrong(
+        `its examples are not in the form this script reads (${problem})`,
+      );
+  }
   return bundle;
 }
 
-/** True for one entry of the bundle's `examples`: every field the script reads, with the type it reads it as. */
-function isExample(example) {
+/**
+ * What is wrong with one entry of the bundle's `examples`, or null: every field the script reads must have the type
+ * it reads it as. The answer names the example, so a reader can find it in the file.
+ */
+function exampleProblem(example) {
   const text = (value) => typeof value === "string";
-  return (
-    example !== null &&
-    typeof example === "object" &&
-    text(example.name) &&
-    (example.kind === "component" || example.kind === "site") &&
-    text(example.description) &&
-    text(example.docs) &&
-    Array.isArray(example.files) &&
-    example.files.every(
-      (file) =>
-        file !== null &&
-        typeof file === "object" &&
-        text(file.path) &&
-        text(file.content) &&
-        Array.isArray(file.uses) &&
-        file.uses.every(text),
-    )
-  );
+  if (example === null || typeof example !== "object" || !text(example.name))
+    return "an example has no name";
+  const name = example.name;
+  if (example.kind !== "component" && example.kind !== "site")
+    return `${name} is neither a component nor a site`;
+  if (!text(example.description)) return `${name} has no description`;
+  if (!text(example.docs)) return `${name} has no docs page`;
+  if (!Array.isArray(example.files)) return `${name} has no list of files`;
+  const fileOk = (file) =>
+    file !== null &&
+    typeof file === "object" &&
+    text(file.path) &&
+    text(file.content) &&
+    Array.isArray(file.uses) &&
+    file.uses.every(text);
+  if (!example.files.every(fileOk))
+    return `a file of ${name} lacks its path, content or uses`;
+  return null;
 }
 
 /**

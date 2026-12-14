@@ -259,7 +259,7 @@ Import it from any server script using the `@/` import root alias (see [Script I
 </script>
 ```
 
-> **Live reload of helpers.** In development, editing a helper (or a helper of a helper) under the import root reloads it and every `src=` server script or API route that imports it on the next request.
+> **Live reload of helpers.** In development, editing a helper (or a helper of a helper) anywhere in the project, or in a folder outside it that is the import root, a component root or listed in `pipeline.watchPaths`, reloads it and every `src=` server script or API route that imports it on the next request.
 >
 > Inline `data-bascik-server` scripts are different: the edited helper is picked up when the page that contains the script recompiles (an edit to that page, or a rebuild triggered by one of its build-time dependencies), not on the next request by itself.
 >

@@ -121,12 +121,13 @@ Most specific and most ephemeral wins. The config file is checked into git and s
 
 The flags that override specific config keys:
 
-| Flag                  | Env var                 | Config key      |
-| --------------------- | ----------------------- | --------------- |
-| `--port <n>`          | `BASCIK_SERVER_PORT`    | `http.port`     |
-| `--host <name>`       | `BASCIK_SERVER_HOST`    | `http.hostname` |
-| `--log-level <level>` | `BASCIK_LOG_LEVEL`      | `logging.level` |
-| `--quiet`, `-q`       | `BASCIK_LOG_LEVEL=warn` | `logging.level` |
+| Flag                     | Env var                 | Config key          |
+| ------------------------ | ----------------------- | ------------------- |
+| `--port <n>`             | `BASCIK_SERVER_PORT`    | `http.port`         |
+| `--host <name>`          | `BASCIK_SERVER_HOST`    | `http.hostname`     |
+| `--allowed-hosts <list>` | `BASCIK_ALLOWED_HOSTS`  | `http.allowedHosts` |
+| `--log-level <level>`    | `BASCIK_LOG_LEVEL`      | `logging.level`     |
+| `--quiet`, `-q`          | `BASCIK_LOG_LEVEL=warn` | `logging.level`     |
 
 Each channel gets the config key's rule.
 
@@ -304,6 +305,7 @@ export default defineConfig({
   },
   sourcePositions: false,
   sourceHashes: false,
+  originMarkers: false,
   devScripts: [],
 });
 ```
@@ -422,6 +424,48 @@ Each hash is made from the same bytes the compile went on to use, never from a s
 Only the dev server (`bascik`) records source hashes. `bascik --build` and `bascik --server` never do, whatever the config says, so a published site does not carry your file names.
 
 The default is `false`: the attribute adds about 130 bytes for each file to every page, and nothing in the page reads it. With the attribute removed, the HTML is the same as without the setting.
+
+### `originMarkers`
+
+For tools that show what a page is made of, such as a visual editor that tells a component from text written in the page, or an agent that names the script behind a list. Set `originMarkers` to `true` and the dev server records on each element that a component, a slot or a script produced what produced it:
+
+```ts
+originMarkers: true,
+```
+
+```html
+<!-- src/pages/index.html: <book-card><p>Shipping Small Changes</p></book-card>, then a build script on line 7 -->
+<article
+  data-bascik-origin="component src/components/book-card.html:1"
+  data-testid="book-card"
+>
+  <p data-bascik-origin="slot book-card">Shipping Small Changes</p>
+</article>
+<ul data-bascik-origin="build src/pages/index.html:7">
+  <li data-bascik-origin="build src/pages/index.html:7">Reading Old Code</li>
+</ul>
+```
+
+The value is a kind, a space, and where it came from:
+
+| Value                      | The element was                                                                |
+| -------------------------- | ------------------------------------------------------------------------------ |
+| `component <file>:<line>`  | written in a component's file, on that line                                    |
+| `slot <component>`         | written in the page between a component's tags, and placed in its default slot |
+| `slot <component> <slot>`  | the same, placed in the named slot                                             |
+| `build <file>:<line>`      | printed by a `data-bascik-build` script                                        |
+| `build-once <file>:<line>` | printed by a `data-bascik-build-once` script                                   |
+| `server <file>:<line>`     | printed by a `data-bascik-server` script, on this request                      |
+| `stream <file>:<line>`     | printed by a `data-bascik-stream` script, on this request                      |
+
+- A file is named from the project folder, with `/`. For a script, the line is the one its opening tag ends on, where its body starts: the `<script` line unless the tag spans several lines. To read a value, take the kind up to the first space, and for every kind but `slot`, the line after the last `:`.
+- Every element a component, a slot or a script produced carries one, not only the outermost, so an element without one was written in the page itself, outside any component's tags. Text has no element, so output that is only text gets none.
+- Each element names what wrote it. A component used in a build script's output is the component's, and what the script put between its tags stays the script's. Content written in the page inside two components' tags names the innermost one whose slot it fills. Content the page put in a component's slot, which that component's file passes on into a component it uses, keeps naming the component the page used.
+- `<html>`, `<head>`, `<body>`, `<title>`, `<meta>`, `<link>`, `<base>`, `<script>`, `<style>` and `<noscript>` get none, as with `sourcePositions`. A `data-bascik-routes` script prints no markup, so nothing names it.
+- A server script that yields is marked once its chunks are joined, as they are rendered. A stream script that yields is marked chunk by chunk as each is sent: a tag split across two chunks gets no marker, and once a chunk ends inside a tag, a comment, `<script>`, `<style>`, `<textarea>` or other raw text, `<template>`, or SVG or MathML, nothing later from that script is marked, so a marker never lands inside an attribute value, a string or a comment. A script whose file and line were not recorded on its tag when its file was read (none Bascik reads itself) gets no marker rather than a line measured in transformed HTML.
+- The marker is the element's first attribute. Do not write `data-bascik-origin` yourself (the linter reports it as unknown): where Bascik marks an element, the browser keeps Bascik's, the first of the two; elsewhere yours is left as written. One you write first on an element in a page is moved one space off the tag name, so content you put in a component's slot names the slot, never the value you typed.
+
+Only the dev server (`bascik`) records origins. `bascik --build`, `bascik dev --target` and `bascik --server` never do, whatever the config says, so the published site is byte for byte the same with the setting on or off. The default is `false`: markers add 22 bytes plus the value to every element they name (36 for `slot book-card`, 63 for `component src/components/book-card.html:3`), they change the dev page's DOM (a selector such as `[data-bascik-origin]`, `element.dataset` and `element.attributes` see them), and nothing in the page reads them. With them removed, the HTML is the same as without the setting.
 
 ### `devScripts`
 
@@ -1197,6 +1241,13 @@ export const dev = defineConfig({
   http: { allowedHosts: ["local", "my-app.ngrok.app"] },
 });
 ```
+
+To set the list for one run without editing the config, for example when a tool runs the server for you behind your own proxy, pass `--allowed-hosts local,preview.example.com` or set `BASCIK_ALLOWED_HOSTS=local,preview.example.com`:
+
+- Either takes the same entries as the list, separated by commas.
+- It replaces `allowedHosts` from the config, and the flag beats the variable, so keep `local` in it if `localhost` should still answer.
+- An invalid entry stops the server before it listens and names the entry; an empty variable counts as unset.
+- The flag applies to the dev server and `bascik --server` only.
 
 A list does not include the default's IP addresses: add them as entries, or use `"*"` to answer any host.
 

@@ -32,6 +32,42 @@ export interface SseManagerOptions {
   clock?: FrameworkClock;
 }
 
+/**
+ * When the dev server last took in a changed static asset (a stylesheet,
+ * script or image under the pages folder), on this process's monotonic clock,
+ * or null when none has changed since it started.
+ *
+ * Rule: a page reloads when it connects after a static asset change that
+ * landed after the page began to load. The `reload` sent at the change only
+ * reaches pages connected at that moment; a page whose stylesheet request was
+ * answered before the copy landed, but whose connection opened after that
+ * reload went out, heard nothing and kept the old CSS. So every connection is
+ * told how long ago the last change landed (`assets <ms>`), and a page that
+ * has been loading for longer than that reloads.
+ *
+ * Recorded when `asset-changed` is emitted, which is after the new bytes are
+ * in the output folder: recording late only makes a page that loaded just
+ * after the copy reload once more, never leaves a stale page.
+ */
+let lastStaticAssetChangeAt: number | null = null;
+
+export const recordStaticAssetChange = (now = performance.now()): void => {
+  lastStaticAssetChangeAt = now;
+};
+
+/** Whole milliseconds since the last static asset change, rounded down, or null. */
+export const staticAssetChangeAgeMs = (
+  now = performance.now(),
+): number | null =>
+  lastStaticAssetChangeAt === null
+    ? null
+    : Math.max(0, Math.floor(now - lastStaticAssetChangeAt));
+
+/** For tests: forget the last static asset change. */
+export const resetStaticAssetChangeForTesting = (): void => {
+  lastStaticAssetChangeAt = null;
+};
+
 export class SseManager {
   private heartbeatIntervalMs: number;
   private maxConnections: number;
@@ -41,6 +77,13 @@ export class SseManager {
   private generation = 0;
   private clock: FrameworkClock;
   private destroyed = false;
+  /**
+   * This manager's own id, sent with every connected message. A page that
+   * reconnects to the same manager, with its page's version unchanged, has
+   * missed nothing and does not reload; a new id means the server started
+   * again, so the page reloads.
+   */
+  public readonly boot = crypto.randomUUID().replaceAll("-", "");
   private buildErrorListener: (errPayload: SseBuildError) => void;
 
   constructor(options: SseManagerOptions = {}) {
@@ -118,7 +161,14 @@ export class SseManager {
     this.clients.set(client.id, client);
 
     // Send initial connected payload
-    this.send(client, `data: connected${version ? ` ${version}` : ""}\n\n`);
+    this.send(
+      client,
+      `data: connected${version ? ` ${version}` : ""} boot=${this.boot}\n\n`,
+    );
+    // Then how long ago the static assets last changed, so a page that began
+    // loading before that change reloads (see recordStaticAssetChange).
+    const assetAge = staticAssetChangeAgeMs();
+    if (assetAge !== null) this.send(client, `data: assets ${assetAge}\n\n`);
 
     return client;
   }
