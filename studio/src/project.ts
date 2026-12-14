@@ -23,6 +23,9 @@ import {
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { saved, textBefore } from "./saves.ts";
+import { routeOf, sortPages, TEMPLATE_NAME, isTemplate } from "./page-order.ts";
+
+export { routeOf };
 
 export interface Project {
   /** The project's folder, absolute and with links resolved. */
@@ -193,13 +196,6 @@ export function pageFile(project: Project, page: string): string {
   return insideOrThrow(project.pagesDir, join(project.pagesDir, page));
 }
 
-/** The URL a page is served at: `index.html` is its folder. */
-export function routeOf(page: string): string {
-  const path = page.replace(/\.html$/, "");
-  if (path === "index") return "/";
-  return path.endsWith("/index") ? `/${path.slice(0, -5)}` : `/${path}`;
-}
-
 /** Every `.html` file under `dir`, as paths relative to it, sorted. */
 async function htmlFiles(dir: string): Promise<string[]> {
   if (!existsSync(dir)) return [];
@@ -215,10 +211,49 @@ async function htmlFiles(dir: string): Promise<string[]> {
     .sort();
 }
 
-/** The project's pages. A file whose name is not a page name is left out. */
+/**
+ * The project's pages, Home first, error pages last (page-order.ts, R1). A
+ * file whose name is not a page name is left out, and so is a dynamic
+ * route template (listTemplates).
+ */
 export async function listPages(project: Project): Promise<string[]> {
   const files = await htmlFiles(project.pagesDir);
-  return files.filter((file) => PAGE_NAME.test(file));
+  return sortPages(files.filter((file) => PAGE_NAME.test(file)));
+}
+
+/**
+ * The project's dynamic route templates (`blog/[slug]/index.html`): one
+ * file that Bascik makes many pages from. In R1 order.
+ */
+export async function listTemplates(project: Project): Promise<string[]> {
+  const files = await htmlFiles(project.pagesDir);
+  return sortPages(
+    files.filter((file) => isTemplate(file) && TEMPLATE_NAME.test(file)),
+  );
+}
+
+/** Pages and templates together, in R1 order: what the navigator lists. */
+export async function listSitePages(project: Project): Promise<string[]> {
+  const files = await htmlFiles(project.pagesDir);
+  return sortPages(
+    files.filter(
+      (file) =>
+        PAGE_NAME.test(file) || (isTemplate(file) && TEMPLATE_NAME.test(file)),
+    ),
+  );
+}
+
+/**
+ * The file of a page or a template, for reading and framing: names as
+ * TEMPLATE_NAME admits them, inside the pages folder. Writes keep pageFile.
+ */
+export function sitePageFile(project: Project, page: string): string {
+  if (!PAGE_NAME.test(page) && !TEMPLATE_NAME.test(page)) {
+    throw new Error(
+      `"${page}" is not a page of this site. Give its path under src/pages, such as about.html or blog/[slug]/index.html.`,
+    );
+  }
+  return insideOrThrow(project.pagesDir, join(project.pagesDir, page));
 }
 
 function checkSource(source: string): void {
@@ -646,3 +681,163 @@ export async function writeSourceFileIfUnchanged(
 /** Where a running canvas writes down the address of the project's dev server. */
 export const serverFile = (project: Project): string =>
   join(project.root, ".bascik", "studio", "server.json");
+
+/**
+ * The code editor's and read_file/write_file's reach over the whole project
+ * (Collin, 14 Dec 2026: "all the code has to be able to be there ... the
+ * whole code editor"): any text file under the project's folder, by its
+ * path from that folder (`src/pages/index.html`, `bascik.config.ts`,
+ * `scripts/feed.ts`, `content/posts/hello.md`), and the files of component
+ * roots outside it (`../components/site-header/links.ts`). Refused, and
+ * why:
+ * - a name or folder starting with `.` (`.env`, which holds secrets;
+ *   `.git`; `.bascik`, the tools' own state);
+ * - `node_modules` (installed code, not the site's) and `dist` (build
+ *   output, written again by every build);
+ * - an absolute path, a backslash, `..` past a component root's prefix, a
+ *   link that leads outside, a file that is not text (by extension);
+ * - more than 1 MiB.
+ */
+const PROJECT_TEXT_FILE =
+  /\.(html|css|ts|mts|cts|js|mjs|cjs|json|jsonc|md|txt|svg|xml|yml|yaml|toml)$/;
+const DENIED_FOLDERS = new Set(["node_modules", "dist"]);
+
+export function projectFile(
+  project: Project,
+  path: string,
+): { file: string; shown: string } {
+  if (path.startsWith("../")) return sourceFile(project, path);
+  const parts = path.split("/");
+  const refuse = (why: string): never => {
+    throw new Error(`"${path}" is not a file the studio can reach: ${why}`);
+  };
+  if (path === "" || path.startsWith("/") || path.includes("\\")) {
+    refuse(
+      "give its path from the project's folder, such as src/pages/index.html.",
+    );
+  }
+  if (parts.some((part) => part === "" || part === "." || part === "..")) {
+    refuse("give its path from the project's folder, without . or .. parts.");
+  }
+  if (parts.some((part) => part.startsWith("."))) {
+    refuse(
+      "files and folders starting with . (such as .env) are left out; they hold secrets and tools' own state.",
+    );
+  }
+  if (DENIED_FOLDERS.has(parts[0]!)) {
+    refuse(
+      `${parts[0]} is not the site's own code (installed packages or build output).`,
+    );
+  }
+  if (!PROJECT_TEXT_FILE.test(path)) {
+    refuse(
+      "only text files (pages, styles, scripts, config, Markdown, JSON, SVG) are reached.",
+    );
+  }
+  try {
+    return {
+      file: insideOrThrow(project.root, join(project.root, ...parts)),
+      shown: path,
+    };
+  } catch {
+    return refuse("it leads outside the project's folder through a link.");
+  }
+}
+
+/** Read a project file (projectFile's reach). */
+export async function readProjectFile(
+  project: Project,
+  path: string,
+): Promise<string> {
+  const { file, shown } = projectFile(project, path);
+  if (!existsSync(file)) throw new Error(`There is no file ${shown}.`);
+  if ((await stat(file)).size > MAX_SOURCE_BYTES) {
+    throw new Error(`${shown} is larger than 1 MiB.`);
+  }
+  return readFile(file, "utf8");
+}
+
+/**
+ * Write a project file whole, making it and its folders when they are not
+ * there (projectFile's reach). Returns whether it was made, and the name.
+ */
+export async function writeProjectFile(
+  project: Project,
+  path: string,
+  source: string,
+): Promise<{ shown: string; created: boolean }> {
+  const { file, shown } = projectFile(project, path);
+  const created = !existsSync(file);
+  await writeWhole(file, source);
+  return { shown, created };
+}
+
+/**
+ * Replace a project file only when it still holds `before` (what the editor
+ * opened), as writeSourceFileIfUnchanged does for `src`.
+ */
+export async function writeProjectFileIfUnchanged(
+  project: Project,
+  path: string,
+  before: string,
+  after: string,
+): Promise<string> {
+  const { file, shown } = projectFile(project, path);
+  if (!existsSync(file)) throw new Error(`There is no file ${shown}.`);
+  await writeIfUnchanged(
+    file,
+    before,
+    after,
+    `${shown} changed since you opened it. Copy your changes, close it and open it again.`,
+  );
+  return shown;
+}
+
+/**
+ * Every file projectFile reaches under the project's folder, by path from
+ * it, sorted; then the files of component roots outside it, as listFiles
+ * names them. At most MAX_FILES. O(files).
+ */
+export async function listProjectFiles(project: Project): Promise<string[]> {
+  const found: string[] = [];
+  const walk = async (dir: string, prefix: string): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true });
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
+      if (found.length >= MAX_FILES) return;
+      if (entry.name.startsWith(".")) continue;
+      const path = prefix + entry.name;
+      if (entry.isDirectory()) {
+        if (prefix === "" && DENIED_FOLDERS.has(entry.name)) continue;
+        await walk(join(dir, entry.name), `${path}/`);
+      } else if (entry.isFile() && PROJECT_TEXT_FILE.test(entry.name)) {
+        found.push(path);
+      }
+    }
+  };
+  await walk(project.root, "");
+  const outside = (await listFiles(project)).filter((file) =>
+    file.startsWith("../"),
+  );
+  return [...found, ...outside].slice(0, MAX_FILES);
+}
+
+/**
+ * A path as read_file and edit_file took it before the project-wide reach
+ * (from `src`: `pages/css/styles.css`), or as they take it now (from the
+ * project's folder: `src/pages/css/styles.css`, `bascik.config.ts`). The
+ * rule: a path starting with `/` (refused by the reach) or `../`, or whose first part is a file or folder
+ * at the project's root, is from the project's folder; any other is from
+ * `src`.
+ */
+export function fromProjectOrSrc(project: Project, path: string): string {
+  const first = path.split("/")[0]!;
+  if (
+    path.startsWith("/") ||
+    path.startsWith("../") ||
+    (first !== "" && existsSync(join(project.root, first)))
+  ) {
+    return path;
+  }
+  return `src/${path}`;
+}

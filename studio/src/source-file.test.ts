@@ -80,3 +80,30 @@ describe("the source editor's files", () => {
     await expect(openSource(site, "/etc/hosts")).rejects.toThrow();
   });
 });
+
+describe("the editor reaches the whole project", () => {
+  it("opens the config, a script and an article; refuses .env, node_modules and dist", async () => {
+    const { root, project: site } = project();
+    writeFileSync(join(root, "bascik.config.ts"), "export default {};\n");
+    mkdirSync(join(root, "scripts"));
+    writeFileSync(join(root, "scripts", "feed.ts"), "// feed\n");
+    writeFileSync(join(root, ".env"), "BASCIK_SITE_URL=https://example.test\n");
+    expect((await openSource(site, "bascik.config.ts")).text).toBe(
+      "export default {};\n",
+    );
+    const script = await openSource(site, "scripts/feed.ts");
+    await saveSource(site, "scripts/feed.ts", "// feed 2\n", script.version);
+    expect(readFileSync(join(root, "scripts/feed.ts"), "utf8")).toBe(
+      "// feed 2\n",
+    );
+    await expect(openSource(site, ".env")).rejects.toThrow(/secrets/);
+    await expect(openSource(site, "node_modules/x/index.js")).rejects.toThrow(
+      /not the site's own code/,
+    );
+    await expect(openSource(site, "dist/index.html")).rejects.toThrow(
+      /not the site's own code/,
+    );
+    await expect(openSource(site, "src/../.env")).rejects.toThrow(/\.\./);
+    await expect(openSource(site, "photo.png")).rejects.toThrow(/text files/);
+  });
+});

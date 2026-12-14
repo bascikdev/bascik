@@ -105,8 +105,9 @@ test("an agent builds a page from a new component and sees its frame", async () 
     }),
   ).toMatch(/^Created books\.html, served at \/books, in frame f\d+\./);
   expect(JSON.parse(await run("list_frames"))).toEqual([
-    expect.objectContaining({ id: "f1", page: "books.html", route: "/books" }),
-    expect.objectContaining({ id: "f2", page: "index.html", route: "/" }),
+    // Home, which the canvas opens on, then the page the agent wrote.
+    expect.objectContaining({ id: "f1", page: "index.html", route: "/" }),
+    expect.objectContaining({ id: "f2", page: "books.html", route: "/books" }),
   ]);
   const phone = JSON.parse(
     await run("add_frame", { page: "books.html", width: 375 }),
@@ -281,15 +282,14 @@ test("an agent reaches the files beside a shared component outside src, and noth
   const allowed =
     "It reaches text files in src (give the path from src, such as pages/css/styles.css) and ../components/ (give the path as list_components shows it, such as ../components/site-header/links.ts).";
   // Past the root with .., beside the root, and an absolute path.
-  for (const path of [
-    "../components/../secret.ts",
-    "../secret.ts",
-    "/etc/hosts",
-  ]) {
+  for (const path of ["../components/../secret.ts", "../secret.ts"]) {
     await expect(run("read_file", { path })).rejects.toThrow(
       `"${path}" is not a text file the studio can reach. ${allowed}`,
     );
   }
+  await expect(run("read_file", { path: "/etc/hosts" })).rejects.toThrow(
+    `"/etc/hosts" is not a file the studio can reach: give its path from the project's folder`,
+  );
   // A link inside the component folder that leads out of it.
   symlinkSync(
     join(project.root, "..", "secret.ts"),
@@ -615,5 +615,94 @@ test("render_page's reply stays under Copilot CLI's 20 KB tool output, quotes an
   expect(JSON.parse(renderedReply(404, "<p>Gone</p>"))).toEqual({
     status: 404,
     html: "<p>Gone</p>",
+  });
+});
+
+test("the navigator's tools: list_pages, list_routes, open_page, with their guards", async () => {
+  const { project, run } = setup({
+    "src/pages/about.html": "<h1>About</h1>",
+    "src/pages/journal/[slug]/index.html": "<article></article>",
+    "src/pages/404.html": "<h1>Not here</h1>",
+    "dist/journal/the-winter-list/index.html": "",
+  });
+  const tree = JSON.parse(await run("list_pages"));
+  expect(tree.rows.map((row: { name: string }) => row.name)).toEqual([
+    "Home",
+    "About",
+    "Journal",
+    "Slug pages",
+    "Page not found",
+  ]);
+  expect(
+    JSON.parse(await run("list_pages", { limit: 1, offset: 1 })).rows,
+  ).toHaveLength(1);
+  const routes = JSON.parse(
+    await run("list_routes", { template: "journal/[slug]/index.html" }),
+  );
+  expect(routes).toMatchObject({
+    total: 1,
+    routes: [{ url: "/journal/the-winter-list/", name: "The winter list" }],
+  });
+  expect(
+    await run("open_page", {
+      page: "journal/[slug]/index.html",
+      route: "/journal/the-winter-list/",
+    }),
+  ).toMatch(
+    /^Opened journal\/\[slug\]\/index\.html at \/journal\/the-winter-list\/ in frame f2\./,
+  );
+  expect(
+    JSON.parse(
+      readFileSync(join(project.root, ".bascik/studio/opened.json"), "utf8"),
+    ),
+  ).toMatchObject({ frame: "f2" });
+  expect(await run("open_page", { page: "index.html" })).toMatch(
+    /^Showed index\.html at \/ in frame f1\./,
+  );
+  await expect(run("open_page", { page: "../x.html" })).rejects.toThrow(
+    /not a page of this site/,
+  );
+  await expect(run("list_routes", { template: "about.html" })).rejects.toThrow(
+    /not one of this site's dynamic routes/,
+  );
+});
+
+test("write_file creates and replaces files in the project's reach, and refuses the rest", async () => {
+  const { project, run } = setup();
+  expect(
+    await run("write_file", { path: "scripts/llms-txt.ts", source: "// a" }),
+  ).toMatch(/^Created scripts\/llms-txt\.ts\./);
+  expect(
+    await run("write_file", { path: "scripts/llms-txt.ts", source: "// b" }),
+  ).toMatch(/^Replaced scripts\/llms-txt\.ts\./);
+  expect(readFileSync(join(project.root, "scripts/llms-txt.ts"), "utf8")).toBe(
+    "// b",
+  );
+  expect(await run("read_file", { path: "scripts/llms-txt.ts" })).toBe("// b");
+  for (const path of [".env", "node_modules/a.js", "dist/a.html", "../x.ts"]) {
+    await expect(
+      run("write_file", { path, source: "x" }),
+      path,
+    ).rejects.toThrow(/not a (text )?file the studio can reach/);
+  }
+  const files = JSON.parse(await run("list_files", { all: true }));
+  expect(files).toContain("scripts/llms-txt.ts");
+  expect(files).toContain("src/pages/index.html");
+});
+
+test("explain_block says what made the selected block", async () => {
+  const { project, run } = setup({
+    "src/pages/about.html":
+      '<main>\n  <section>\n    <script data-bascik-stream>export default async () => "";</script>\n  </section>\n</main>',
+  });
+  await expect(run("explain_block")).rejects.toThrow(/No element is selected/);
+  const at = "src/pages/about.html:2:3";
+  const { version } = await describeElement(project, at);
+  await saveSelection(project, { frame: "f1", at, version });
+  expect(JSON.parse(await run("explain_block"))).toMatchObject({
+    kind: "stream",
+    plain: "Part of this arrives after the page appears.",
+    file: "src/pages/about.html",
+    scripts: [{ kind: "stream", line: 3 }],
   });
 });

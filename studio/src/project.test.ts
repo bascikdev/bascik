@@ -15,6 +15,12 @@ import { rmSync } from "node:fs";
 import {
   configuredComponentRoots,
   deletePage,
+  fromProjectOrSrc,
+  listProjectFiles,
+  listSitePages,
+  listTemplates,
+  readProjectFile,
+  writeProjectFile,
   listComponents,
   listPages,
   MAX_SOURCE_BYTES,
@@ -33,17 +39,97 @@ test("a folder with no src/pages is not a project", () => {
   );
 });
 
-test("pages are listed sorted, without dynamic routes or other files", async () => {
+test("pages are listed Home first (R1), without dynamic routes or other files", async () => {
   const project = testProject({
+    "src/pages/404.html": "missing",
     "src/pages/index.html": "home",
     "src/pages/blog/first-post.html": "post",
     "src/pages/blog/[slug].html": "template",
     "src/pages/style.css": "body{}",
   });
   expect(await listPages(project)).toEqual([
-    "blog/first-post.html",
     "index.html",
+    "blog/first-post.html",
+    "404.html",
   ]);
+  expect(await listTemplates(project)).toEqual(["blog/[slug].html"]);
+  expect(await listSitePages(project)).toEqual([
+    "index.html",
+    "blog/first-post.html",
+    "blog/[slug].html",
+    "404.html",
+  ]);
+});
+
+test("the project-wide reach: config, scripts and articles in; secrets, packages, build output and links out", async () => {
+  const project = testProject({
+    "bascik.config.ts": "export default {};",
+    "scripts/feed.ts": "// feed",
+    "content/posts/hello.md": "# Hello",
+    ".env": "SECRET=1",
+    "node_modules/x/index.js": "",
+    "dist/index.html": "",
+    "src/pages/index.html": "home",
+    "src/pages/logo.png": "",
+  });
+  expect(await listProjectFiles(project)).toEqual([
+    "bascik.config.ts",
+    "content/posts/hello.md",
+    "scripts/feed.ts",
+    "src/pages/index.html",
+  ]);
+  expect(await readProjectFile(project, "scripts/feed.ts")).toBe("// feed");
+  expect(
+    await writeProjectFile(project, "scripts/llms-txt.ts", "// llms"),
+  ).toEqual({ shown: "scripts/llms-txt.ts", created: true });
+  expect(
+    await writeProjectFile(project, "scripts/llms-txt.ts", "// llms 2"),
+  ).toEqual({ shown: "scripts/llms-txt.ts", created: false });
+  for (const [path, why] of [
+    [".env", /secrets/],
+    ["src/.env", /secrets/],
+    ["node_modules/x/index.js", /not the site's own code/],
+    ["dist/index.html", /not the site's own code/],
+    ["/etc/hosts", /from the project's folder/],
+    ["src/../../x.ts", /without \. or \.\./],
+    ["src\\pages\\index.html", /from the project's folder/],
+    ["src/pages/logo.png", /text files/],
+  ] as const) {
+    await expect(readProjectFile(project, path), path).rejects.toThrow(why);
+    await expect(writeProjectFile(project, path, "x"), path).rejects.toThrow(
+      why,
+    );
+  }
+  await expect(
+    writeProjectFile(
+      project,
+      "scripts/big.ts",
+      "x".repeat(MAX_SOURCE_BYTES + 1),
+    ),
+  ).rejects.toThrow(/larger than 1 MiB/);
+  symlinkSync(tmpdir(), join(project.root, "outside"));
+  await expect(writeProjectFile(project, "outside/x.ts", "x")).rejects.toThrow(
+    /outside the project's folder/,
+  );
+});
+
+test("read_file's paths: from the project's folder when the first part is at its root, else from src", () => {
+  const project = testProject({
+    "bascik.config.ts": "",
+    "src/pages/css/styles.css": "",
+  });
+  expect(fromProjectOrSrc(project, "pages/css/styles.css")).toBe(
+    "src/pages/css/styles.css",
+  );
+  expect(fromProjectOrSrc(project, "src/pages/css/styles.css")).toBe(
+    "src/pages/css/styles.css",
+  );
+  expect(fromProjectOrSrc(project, "bascik.config.ts")).toBe(
+    "bascik.config.ts",
+  );
+  expect(fromProjectOrSrc(project, "../components/a/a.html")).toBe(
+    "../components/a/a.html",
+  );
 });
 
 test.each([

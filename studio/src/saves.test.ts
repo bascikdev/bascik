@@ -66,8 +66,10 @@ test("the save hook hears every write once, with before and after, the tool and 
   // each time with what it held before.
   const canvas = events.filter((event) => event.file === "studio.json");
   expect(canvas.length).toBeGreaterThan(0);
+  // The first write may be the canvas opening on Home (R2); the last
+  // holds the new page's frame.
+  expect(canvas.at(-1)!.after).toContain('"new.html"');
   for (const [i, event] of canvas.entries()) {
-    expect(event.after).toContain('"new.html"');
     expect(event.before).toBe(i === 0 ? null : canvas[i - 1].after);
   }
 });

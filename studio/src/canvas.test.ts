@@ -6,6 +6,9 @@ import {
   PREVIEW_FRAME,
   addFrame,
   loadCanvas,
+  closeOtherPages,
+  frameRoute,
+  openPage,
   placeBeside,
   placeFrame,
   reconcile,
@@ -23,32 +26,133 @@ const frame = (id: string, page: string, x = 0): Frame => ({
   height: 800,
 });
 
-test("every page gets a frame, in a row, and the frames are saved", async () => {
+test("a new project opens on Home alone, and the file says version 2", async () => {
   const project = testProject({
-    "src/pages/index.html": "",
+    "src/pages/404.html": "",
     "src/pages/about.html": "",
+    "src/pages/index.html": "",
   });
-  expect(await loadCanvas(project)).toEqual([
-    frame("f1", "about.html", 0),
-    frame("f2", "index.html", 1360),
-  ]);
-  expect(
-    JSON.parse(readFileSync(join(project.root, "studio.json"), "utf8")).frames,
-  ).toHaveLength(2);
+  expect(await loadCanvas(project)).toEqual([frame("f1", "index.html", 0)]);
+  const file = JSON.parse(
+    readFileSync(join(project.root, "studio.json"), "utf8"),
+  );
+  expect(file.version).toBe(2);
+  expect(file.frames).toHaveLength(1);
 });
 
-test("a frame keeps its id when a page that sorts before it is added", async () => {
+test("with no Home, the canvas opens on the first page in R1 order, never a template", () => {
+  expect(
+    reconcile([], ["about.html", "blog/[slug]/index.html", "404.html"]),
+  ).toEqual([frame("f1", "about.html")]);
+  expect(reconcile([], ["blog/[slug]/index.html"])).toEqual([]);
+  expect(reconcile([], [])).toEqual([]);
+});
+
+test("a page added later gets no frame, and the frames keep their ids", async () => {
   const project = testProject({
     "src/pages/index.html": "",
     "src/pages/contact.html": "",
   });
   const before = await loadCanvas(project);
   writeFileSync(join(project.root, "src/pages/about.html"), "");
-  const after = await loadCanvas(project);
-  for (const frame of before) {
-    expect(after.find((each) => each.id === frame.id)).toEqual(frame);
-  }
-  expect(after.find((each) => each.page === "about.html")?.id).toBe("f3");
+  expect(await loadCanvas(project)).toEqual(before);
+});
+
+test("a studio.json from before (a frame for every page, no version) is kept as it is", async () => {
+  const project = testProject({
+    "src/pages/index.html": "",
+    "src/pages/about.html": "",
+  });
+  const old = JSON.stringify({
+    frames: [frame("f1", "about.html"), frame("f2", "index.html", 1360)],
+  });
+  writeFileSync(join(project.root, "studio.json"), old);
+  expect(await loadCanvas(project)).toEqual([
+    frame("f1", "about.html"),
+    frame("f2", "index.html", 1360),
+  ]);
+  expect(readFileSync(join(project.root, "studio.json"), "utf8")).toBe(old);
+});
+
+test("openPage adds a frame once; opening it again gives the same frame", async () => {
+  const project = testProject({
+    "src/pages/index.html": "",
+    "src/pages/about.html": "",
+  });
+  await loadCanvas(project);
+  const first = await openPage(project, "about.html");
+  expect(first).toEqual({
+    frame: frame("f2", "about.html", 1360),
+    opened: true,
+  });
+  expect(await openPage(project, "about.html")).toEqual({
+    frame: first.frame,
+    opened: false,
+  });
+  await expect(openPage(project, "gone.html")).rejects.toThrow(
+    "There is no page gone.html.",
+  );
+  await expect(openPage(project, "../x.html")).rejects.toThrow(
+    /is not a page of this site/,
+  );
+  await expect(openPage(project, "about.html", "/elsewhere")).rejects.toThrow(
+    "about.html is served at /about, not /elsewhere.",
+  );
+});
+
+test("a template's frame shows one of its pages, by route", async () => {
+  const project = testProject({
+    "src/pages/index.html": "",
+    "src/pages/blog/[slug]/index.html": "",
+  });
+  const { frame: post } = await openPage(
+    project,
+    "blog/[slug]/index.html",
+    "/blog/hello-world/",
+  );
+  expect(post).toMatchObject({
+    page: "blog/[slug]/index.html",
+    route: "/blog/hello-world/",
+  });
+  expect(frameRoute(post)).toBe("/blog/hello-world/");
+  await expect(openPage(project, "blog/[slug]/index.html")).rejects.toThrow(
+    /makes many pages/,
+  );
+  await expect(
+    openPage(project, "blog/[slug]/index.html", "/shop/hello/"),
+  ).rejects.toThrow(/is not one of the pages/);
+  // Another post is another frame; the same post is the same frame.
+  const other = await openPage(project, "blog/[slug]/index.html", "/blog/b/");
+  expect(other.opened).toBe(true);
+  expect(
+    (await openPage(project, "blog/[slug]/index.html", "/blog/hello-world/"))
+      .opened,
+  ).toBe(false);
+  // A frame whose route its template can no longer make is left out.
+  expect(
+    reconcile(
+      [
+        frame("f1", "index.html"),
+        { ...frame("f2", "blog/[slug]/index.html"), route: "/x/" },
+      ],
+      ["index.html", "blog/[slug]/index.html"],
+    ),
+  ).toEqual([frame("f1", "index.html")]);
+});
+
+test("Close other pages keeps only what the chosen frame shows", async () => {
+  const project = testProject({
+    "src/pages/index.html": "",
+    "src/pages/about.html": "",
+  });
+  await loadCanvas(project);
+  await openPage(project, "about.html");
+  await addFrame(project, "about.html", { width: 375 });
+  expect(await closeOtherPages(project, "f2")).toBe(1);
+  expect((await loadCanvas(project)).map((each) => each.page)).toEqual([
+    "about.html",
+    "about.html",
+  ]);
 });
 
 test("a copy's frame is put beside its source, past what is already there", async () => {
@@ -58,7 +162,17 @@ test("a copy's frame is put beside its source, past what is already there", asyn
     "src/pages/c.html": "",
     "src/pages/z.html": "",
   });
-  await loadCanvas(project);
+  writeFileSync(
+    join(project.root, "studio.json"),
+    JSON.stringify({
+      frames: [
+        frame("f1", "a.html", 0),
+        frame("f2", "b.html", 1360),
+        frame("f3", "c.html", 2720),
+        { ...frame("f4", "z.html"), y: 960 },
+      ],
+    }),
+  );
   // z is on the second row; beside a is b, then c, then free space.
   const placed = await placeBeside(project, "z.html", "a.html");
   expect([placed.x, placed.y]).toEqual([4080, 0]);
@@ -66,15 +180,26 @@ test("a copy's frame is put beside its source, past what is already there", asyn
   expect([beside.x, beside.y]).toEqual([5440, 0]);
 });
 
-test("a frame whose page is gone is left out and its id is not given again", () => {
+test("a copy of a page with no frame gets one, beside its source", async () => {
+  const project = testProject({
+    "src/pages/index.html": "",
+    "src/pages/drafts/index-1.html": "",
+  });
+  await loadCanvas(project);
+  const placed = await placeBeside(
+    project,
+    "drafts/index-1.html",
+    "index.html",
+  );
+  expect(placed).toMatchObject({ id: "f2", x: 1360, y: 0 });
+});
+
+test("a frame whose page is gone is left out, and a new page gets none", () => {
   const kept = reconcile(
     [frame("f1", "index.html"), frame("f2", "gone.html", 1360)],
     ["index.html", "new.html"],
   );
-  expect(kept).toEqual([
-    frame("f1", "index.html"),
-    frame("f3", "new.html", 1360),
-  ]);
+  expect(kept).toEqual([frame("f1", "index.html")]);
 });
 
 test("a frame is added, placed and removed, and the file keeps it", async () => {
@@ -150,12 +275,16 @@ test.each([
   },
 );
 
-test("a fourth page starts a second row, so frames stay readable", () => {
-  const frames = reconcile(
-    [],
-    ["a.html", "b.html", "c.html", "d.html", "e.html"],
+test("a fourth frame starts a second row, so frames stay readable", async () => {
+  const project = testProject(
+    Object.fromEntries(
+      ["a", "b", "c", "d", "e"].map((name) => [`src/pages/${name}.html`, ""]),
+    ),
   );
-  expect(frames.map(({ x, y }) => [x, y])).toEqual([
+  await loadCanvas(project);
+  for (const name of ["b", "c", "d", "e"])
+    await openPage(project, `${name}.html`);
+  expect((await loadCanvas(project)).map(({ x, y }) => [x, y])).toEqual([
     [0, 0],
     [1360, 0],
     [2720, 0],
