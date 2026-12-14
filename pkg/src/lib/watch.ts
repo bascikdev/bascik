@@ -688,10 +688,10 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
   }
 
   // Every watcher has finished its first scan before the boot compile reads
-  // a file. On macOS, Node runs all of a process's folder watches through one
-  // FSEvents stream and restarts it whenever a watch is added: a change made
-  // during a restart is never reported. Adding every watch first, before the
-  // boot compile and before the dev server says it is ready, keeps those
+  // a file. Also a precaution: on macOS, Node runs a process's folder watches
+  // through one FSEvents stream and restarts it whenever a watch is added,
+  // and a change made during a restart may be lost (not proven). Adding every
+  // watch first, before the dev server says it is ready, keeps those
   // restarts out of the time in which anyone edits.
   await Promise.all(scansDone);
   await bootCompile();

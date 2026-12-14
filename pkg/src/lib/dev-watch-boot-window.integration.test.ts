@@ -9,10 +9,11 @@
  * be created only after the boot compile, and no watcher's first scan was
  * awaited except the pages watcher's. A component written while the boot
  * compile ran had no watcher; a file written before a watcher's first scan
- * reached it was taken as already there; and on macOS every watch added
- * restarts the process's one FSEvents stream, so a change made during a
- * restart was reported by no watcher. No rebuild followed, while the same
- * bytes written a second later were picked up.
+ * reached it was taken as already there. No rebuild followed, while the
+ * same bytes written a second later were picked up. (On macOS, adding a
+ * watch also restarts the process's one FSEvents stream; whether a change
+ * made during a restart can be lost is not settled, so no watcher is added
+ * after startup either.)
  *
  * Rule: every watcher is added, and has finished its first scan, before the
  * boot compile; an edit made during the boot compile is folded into one

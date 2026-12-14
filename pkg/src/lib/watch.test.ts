@@ -2015,6 +2015,36 @@ describe("watchFiles – chokidar 6 contract", () => {
     await expect(watchFiles()).rejects.toBe(failure);
   });
 
+  it("logs an error from another watcher before its first scan ends, and still boots once that scan ends", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failure = new Error("EMFILE: too many open files, watch");
+    let created = 0;
+    mockWatch.mockImplementation(() => {
+      // The third watcher is the components watcher. Chokidar 6 still emits
+      // `ready` after an error during the first scan.
+      const fails = ++created === 3;
+      const handlers = new Map<string, (...args: any[]) => any>();
+      const watcher = {
+        on: vi.fn((event: string, handler: (...args: any[]) => any) => {
+          handlers.set(event, handler);
+          if (event === "ready")
+            queueMicrotask(() => {
+              if (fails) handlers.get("error")?.(failure);
+              handler();
+            });
+          return watcher;
+        }),
+      };
+      return watcher;
+    });
+    try {
+      await expect(watchFiles()).resolves.toBeUndefined();
+      expect(errorSpy).toHaveBeenCalledWith("[bascik] watch error:", failure);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
   it("passes chokidar 6 option validation and uses no deprecated alias", async () => {
     const { FSWatcher } =
       await vi.importActual<typeof import("chokidar")>("chokidar");
