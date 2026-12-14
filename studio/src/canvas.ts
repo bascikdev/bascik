@@ -20,18 +20,15 @@
  * R2: "weird that you have Not found as the first one ... the index should
  * be the first one"): a frame the person moved or resized (by dragging,
  * the arrow keys, or an agent's move_frame) carries `"moved": true`, and
- * the studio never moves it again. A frame without it the studio placed.
- * A `studio.json` from before version 3 does not say: when the canvas
- * first loads it, once, frames the studio placed (canvas-upgrade.ts says
- * how that is told, from the old layout's own places) are trimmed to
- * Home's (no Home: the opening page's) and laid out again from the top
- * left (after the person's frames, where that spot is theirs); frames the person placed stay exactly where they are, marked
- * moved. Which pages the person opened a version 1 file cannot say (the
- * old studio gave every page a frame), so Home alone stays of those; a
- * version 2 file that frames only some pages was written under R2, and
- * keeps them all (upgradeFrames says how the two are told apart). The file
- * is written back once, as version 3; a version 3 file is never upgraded
- * again.
+ * the studio never moves it again. A `studio.json` from before version 3
+ * does not say, so it is upgraded once, when the canvas loads, by this
+ * rule, which never removes a frame:
+ * 1. If EVERY frame sits exactly where the old layout put it
+ *    (canvas-upgrade.ts), the canvas is the studio's: the same frames, ids
+ *    and sizes are laid out again in R1 order (Home first, 404/500 last).
+ * 2. If any frame does not, nothing changes: the layout is the person's.
+ * 3. Either way the file is written back once, as version 3, and a
+ *    version 3 file is never upgraded again.
  */
 import { existsSync } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
@@ -42,7 +39,7 @@ import {
   temporaryName,
   type Project,
 } from "./project.ts";
-import { placedByOldLayout } from "./canvas-upgrade.ts";
+import { laidOutByOldStudio } from "./canvas-upgrade.ts";
 import {
   comparePages,
   isTemplate,
@@ -169,7 +166,7 @@ function checkFrame(value: unknown): Frame {
  */
 async function readFrames(
   project: Project,
-): Promise<{ frames: Frame[]; old: boolean; version?: number }> {
+): Promise<{ frames: Frame[]; old: boolean }> {
   const file = canvasFile(project);
   if (!existsSync(file)) return { frames: [], old: false };
   let parsed: unknown;
@@ -183,11 +180,9 @@ async function readFrames(
     throw new Error('studio.json must be {"frames": [...]}.');
   }
   const version = (parsed as { version?: unknown }).version;
-  const known = typeof version === "number" ? version : undefined;
   return {
     frames: frames.map(checkFrame),
-    old: known === undefined || known < CANVAS_VERSION,
-    version: known,
+    old: typeof version !== "number" || version < CANVAS_VERSION,
   };
 }
 
@@ -265,53 +260,23 @@ export function reconcile(frames: Frame[], pages: string[]): Frame[] {
 }
 
 /**
- * R2a for a file from before version 3 (the module's comment states it).
- * `pages` in R1 order; `version` the file's (undefined for version 1).
- * Ids are kept, so "frame f6" still names the same frame. The studio's
- * frames come first, Home's in R1 order; the person's follow in the
- * file's order. O(frames squared), from placedByOldLayout and placeNew; a
- * canvas holds at most MAX_FRAMES.
+ * R2a for a file from before version 3 (the module's comment states it):
+ * every frame where the old layout put it, so the same frames laid out
+ * again in R1 order from the top left; else the frames as they are.
+ * Never removes a frame. O(frames squared), from laidOutByOldStudio and
+ * placeNew; a canvas holds at most MAX_FRAMES.
  */
-export function upgradeFrames(
-  frames: readonly Frame[],
-  pages: readonly string[],
-  version?: number,
-): Frame[] {
-  const byStudio = placedByOldLayout(frames);
-  const persons: Frame[] = frames
-    .filter((_, i) => !byStudio[i])
-    .map((frame) => ({ ...frame, moved: true }));
-  // A version 2 file that frames only some pages was written under R2, so
-  // its frames are pages someone opened: all kept where they are, the
-  // person's marked. Version 1, or a version 2 file still framing every
-  // page (one the old studio laid out, rewritten by a change since), had
-  // a frame for every page whether opened or not: trimmed to Home.
-  const framed = new Set(frames.map((frame) => frame.page));
-  const everyPage = pages
-    .filter((page) => !isTemplate(page))
-    .every((page) => framed.has(page));
-  if (version === 2 && !everyPage) {
-    return frames.map((frame, i) =>
-      byStudio[i] ? frame : { ...frame, moved: true },
-    );
-  }
-  const home = openingPage(pages);
-  const studios = frames
-    .filter((frame, i) => byStudio[i] && frame.page === home)
-    .sort((a, b) => comparePages(a.page, b.page));
+export function upgradeFrames(frames: readonly Frame[]): Frame[] {
+  if (!laidOutByOldStudio(frames)) return [...frames];
+  const ordered = [...frames].sort((a, b) => comparePages(a.page, b.page));
   const laid: Frame[] = [];
-  for (const frame of studios) {
-    const size = { width: frame.width, height: frame.height };
-    // From the top left, as a new canvas lays them; where that would sit on
-    // (or within GAP beside) a frame of the person's, after theirs instead.
-    const free = { ...frame, ...placeNew(laid, size) };
-    laid.push(
-      persons.some((theirs) => overlap(free, theirs))
-        ? { ...frame, ...placeNew([...persons, ...laid], size) }
-        : free,
-    );
+  for (const frame of ordered) {
+    laid.push({
+      ...frame,
+      ...placeNew(laid, { width: frame.width, height: frame.height }),
+    });
   }
-  return [...laid, ...persons];
+  return laid;
 }
 
 /** The frames in the file, upgraded (R2a) and brought in step with the
@@ -319,10 +284,13 @@ export function upgradeFrames(
 async function current(
   project: Project,
 ): Promise<{ saved: Frame[]; frames: Frame[]; old: boolean }> {
-  const { frames: saved, old, version } = await readFrames(project);
-  const pages = await listSitePages(project);
-  const upgraded = old ? upgradeFrames(saved, pages, version) : saved;
-  return { saved, frames: reconcile(upgraded, pages), old };
+  const { frames: saved, old } = await readFrames(project);
+  const upgraded = old ? upgradeFrames(saved) : saved;
+  return {
+    saved,
+    frames: reconcile(upgraded, await listSitePages(project)),
+    old,
+  };
 }
 
 /**

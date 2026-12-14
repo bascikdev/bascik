@@ -578,9 +578,10 @@ test.describe("a site of 1,200 pages", () => {
 });
 
 // R2a (src/canvas.ts): a studio.json saved before the studio said who placed
-// a frame, as the old studio laid it out: a frame for every page in its old
-// alphabetical order, Not found first, three to a row. The person had
-// dragged Events away; that frame must stay where they put it.
+// a frame, exactly as the old studio laid it out: a frame for every page in
+// its old alphabetical order, Not found first, three to a row. Every frame
+// is where the old layout put it, so the studio lays the same frames out
+// again: Home first, Not found last, nothing removed.
 test.describe("an old canvas", () => {
   let old: Studio | undefined;
   const pages = [
@@ -591,14 +592,6 @@ test.describe("an old canvas", () => {
     "journal/index.html",
     "shelves/fiction.html",
   ];
-  const events = {
-    id: "f3",
-    page: "events.html",
-    x: 600,
-    y: 4000,
-    width: 1280,
-    height: 800,
-  };
   test.beforeAll(async () => {
     test.setTimeout(120_000);
     old = await start(OLD_PORT, (project) => {
@@ -611,7 +604,6 @@ test.describe("an old canvas", () => {
         width: 1280,
         height: 800,
       }));
-      frames[2] = events;
       writeFileSync(
         join(project, "studio.json"),
         JSON.stringify({ version: 2, frames }),
@@ -620,32 +612,44 @@ test.describe("an old canvas", () => {
   });
   test.afterAll(async () => stop(old));
 
-  test("opens on Home first, without Not found, and the frame the person moved stays put", async ({
+  test("opens with Home first and Not found last, every frame kept", async ({
     page,
   }) => {
     await open(page, old!);
-    await expect(frames(page)).toHaveCount(2);
+    await expect(frames(page)).toHaveCount(6);
     await expect(frames(page).first().locator("iframe")).toHaveAttribute(
       "title",
       "index.html",
     );
-    await expect(
-      page.locator('[data-testid="studio-frame"] iframe[title="404.html"]'),
-    ).toHaveCount(0);
-    // The file is written once, as version 3: Home laid out again, Events
-    // exactly where the person left it and marked as theirs.
+    await expect(frames(page).last().locator("iframe")).toHaveAttribute(
+      "title",
+      "404.html",
+    );
+    // Written once, as version 3: the same ids, Home at the top left.
     const saved = JSON.parse(
       readFileSync(join(old!.project, "studio.json"), "utf8"),
     );
     expect(saved.version).toBe(3);
-    expect(saved.frames).toEqual([
-      { id: "f4", page: "index.html", x: 0, y: 0, width: 1280, height: 800 },
-      { ...events, moved: true },
+    expect(saved.frames.map((frame: { page: string }) => frame.page)).toEqual([
+      "index.html",
+      "about.html",
+      "events.html",
+      "journal/index.html",
+      "shelves/fiction.html",
+      "404.html",
     ]);
+    expect(saved.frames[0]).toEqual({
+      id: "f4",
+      page: "index.html",
+      x: 0,
+      y: 0,
+      width: 1280,
+      height: 800,
+    });
     // Reloading changes nothing.
     const text = readFileSync(join(old!.project, "studio.json"), "utf8");
     await page.reload();
-    await expect(frames(page)).toHaveCount(2);
+    await expect(frames(page)).toHaveCount(6);
     expect(readFileSync(join(old!.project, "studio.json"), "utf8")).toBe(text);
   });
 });
