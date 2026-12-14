@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer, type AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { onFreePort, waitForOwnPort } from "./free-port.test-helper.ts";
 
 const PKG_ENTRY = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -59,14 +59,6 @@ const createFixture = async (): Promise<void> => {
   }
 };
 
-const freePort = async (): Promise<number> => {
-  const probe = createServer();
-  await new Promise<void>((done) => probe.listen(0, done));
-  const { port } = probe.address() as AddressInfo;
-  await new Promise<void>((done) => probe.close(() => done()));
-  return port;
-};
-
 const run = (args: string[], env: Record<string, string>): ChildProcess => {
   output = "";
   child = spawn(process.execPath, [PKG_ENTRY, ...args], {
@@ -102,6 +94,26 @@ const stop = async (): Promise<void> => {
     }, 3000).unref();
   });
 };
+
+/**
+ * Starts the server on a free port and returns the port once the server has
+ * printed that it owns it; a port another program took first is replaced
+ * (see free-port.test-helper.ts).
+ */
+const start = (args: string[], env: Record<string, string>): Promise<number> =>
+  onFreePort(async (port) => {
+    const server = run(args, { ...env, BASCIK_SERVER_PORT: String(port) });
+    try {
+      await waitForOwnPort(port, {
+        output: () => output,
+        exited: () => server.exitCode !== null,
+      });
+    } catch (error) {
+      await stop();
+      throw error;
+    }
+    return port;
+  });
 
 /** What one request for a page tells a tool, read the way a tool without a DOM reads it. */
 interface Served {
@@ -190,9 +202,7 @@ describe("sourceHashes on real servers", () => {
     "lists each source file of a page with the hash of what is on disk, with workers=%s and minify.html=%s",
     async (workers, minify) => {
       await createFixture();
-      const port = await freePort();
-      run([], {
-        BASCIK_SERVER_PORT: String(port),
+      const port = await start([], {
         FIXTURE_SOURCE_HASHES: "1",
         FIXTURE_WORKERS: workers,
         FIXTURE_MINIFY: minify,
@@ -231,9 +241,7 @@ describe("sourceHashes on real servers", () => {
     "tells a compile made before a write from one made after it, with workers=%s",
     async (workers) => {
       await createFixture();
-      const port = await freePort();
-      run([], {
-        BASCIK_SERVER_PORT: String(port),
+      const port = await start([], {
         FIXTURE_SOURCE_HASHES: "1",
         FIXTURE_WORKERS: workers,
       });
@@ -304,21 +312,18 @@ describe("sourceHashes on real servers", () => {
 
   it("adds nothing but its attribute, and nothing when it is off", async () => {
     await createFixture();
-    const port = await freePort();
-    run([], {
-      BASCIK_SERVER_PORT: String(port),
+    const offPort = await start([], {
       FIXTURE_SOURCE_HASHES: "0",
       FIXTURE_WORKERS: "0",
     });
-    const off = await page(port);
+    const off = await page(offPort);
     await stop();
     expect(off.html).not.toContain("data-bascik-source-hashes");
-    run([], {
-      BASCIK_SERVER_PORT: String(port),
+    const onPort = await start([], {
       FIXTURE_SOURCE_HASHES: "1",
       FIXTURE_WORKERS: "0",
     });
-    const on = await page(port);
+    const on = await page(onPort);
     expect(on.html.replace(/ data-bascik-source-hashes="[^"]*"/, "")).toBe(
       off.html,
     );
@@ -336,12 +341,7 @@ describe("sourceHashes on real servers", () => {
     expect(built).toContain("Shipping Small Changes");
     expect(built).not.toContain("data-bascik-source-hashes");
     expect(built).not.toContain(sha256(FILES[CARD]));
-    const port = await freePort();
-    run(["--server"], {
-      ...env,
-      BASCIK_SERVER: "1",
-      BASCIK_SERVER_PORT: String(port),
-    });
+    const port = await start(["--server"], { ...env, BASCIK_SERVER: "1" });
     expect((await page(port)).html).toBe(built);
   }, 90_000);
 });

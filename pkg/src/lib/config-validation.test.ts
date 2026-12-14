@@ -990,6 +990,13 @@ describe("error action enums", () => {
     }
   });
 
+  it("takes only true or false for originMarkers", () => {
+    expect(validateConfigShape({ originMarkers: true })).toEqual([]);
+    const errors = validateConfigShape({ originMarkers: "on" as any });
+    expect(errors).toHaveLength(1);
+    expect(errors[0].key).toBe("originMarkers");
+  });
+
   it("takes only true or false for sourceHashes", () => {
     expect(validateConfigShape({ sourceHashes: true })).toEqual([]);
     const errors = validateConfigShape({ sourceHashes: "sha256" as any });
