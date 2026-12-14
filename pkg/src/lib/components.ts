@@ -48,6 +48,7 @@ import {
 import { getScriptType, JAVASCRIPT_SCRIPT_TYPES } from "./script-types.ts";
 import { stampScriptLines, withScriptLine } from "./script-source-lines.ts";
 import { withElementSources } from "./dev-element-sources.ts";
+import { withComponentOrigins } from "./dev-origin-markers.ts";
 import { newSourceHashes, recordSourceHash } from "./source-hashes.ts";
 import { stampDirectiveSources } from "./directive-source.ts";
 import {
@@ -1273,8 +1274,14 @@ export const listComponents = async (
       // scripts, and minification below all move scripts around. Directive
       // scripts first, because the browser-script stamp adds characters that
       // would shift columns on a shared line. Neither stamp adds newlines.
-      const stampedContent = withElementSources(
-        stampScriptLines(stampDirectiveSources(rawContent, fileName)),
+      // Origin markers after positions, so each is its element's first
+      // attribute (element-origin.ts).
+      const stampedContent = withComponentOrigins(
+        withElementSources(
+          stampScriptLines(stampDirectiveSources(rawContent, fileName)),
+          rawContent,
+          fileName,
+        ),
         rawContent,
         fileName,
       );

@@ -120,6 +120,15 @@ curl http://localhost:3000/__bascik/graph.json
 - **Under `base`**, the path is `<base>__bascik/graph.json`, as `/bascik-live-reload` is. It is checked against [`http.allowedHosts`](/configuration#http) like every other dev response.
 - **Development only.** `bascik --server` answers `404`, and a [serverless bundle](/cli#serverless-bundles-target) has no such route.
 
+## Information for Editors and Agents
+
+A tool that drives the dev server, such as a visual editor or a coding agent, can ask it to record what it knows about each page in the page itself. Each setting is off by default, applies only to the dev server, and leaves `bascik --build` and `bascik --server` output unchanged:
+
+- [`sourcePositions`](/configuration#sourcepositions): the file, line and column each element was written at.
+- [`originMarkers`](/configuration#originmarkers): what produced each element: a component, a slot, or a build, server or stream script, with its file and line. Server and stream script output is marked on each request.
+- [`sourceHashes`](/configuration#sourcehashes): the source files a page was compiled from, with the hash of each.
+- [`devScripts`](/configuration#devscripts): the tool's own scripts, loaded on every page.
+
 ## This Website's Build: A Real-World Example
 
 The figures below describe **this docs website, the one you are reading now**, not a typical project. The median page figure is how long one page takes to transpile in a warm production build on one worker without competition from other pages. The dev Markdown-edit figure is different: it measures a save of this site's getting-started content through to the updated page on disk, including watching and rebuilding but **not** the browser reload. Neither figure is the whole-site build time. A page open in your browser is prioritized when many pages need compiling; a one-page edit needs only its affected page unless shared inputs invalidate more.

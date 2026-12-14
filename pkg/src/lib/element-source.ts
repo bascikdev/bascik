@@ -28,7 +28,7 @@ export const USAGE_SOURCE_ATTRIBUTE = "data-bascik-used-at";
  * the build reads and rewrites by tag, and elements whose start tag other
  * stamps own (`script`) or that are never rendered as written (`style`).
  */
-const UNSTAMPED = new Set([
+export const UNSTAMPED = new Set([
   "html",
   "head",
   "body",
@@ -42,9 +42,20 @@ const UNSTAMPED = new Set([
 ]);
 
 /** The start tags that get a position, in order: the index of each `<`. */
-const stampedTagStarts = (html: string): number[] => {
+export const stampedTagStarts = (html: string): number[] =>
+  scanStampedTags(html).starts;
+
+/**
+ * `stampedTagStarts`, and whether `html` ends in ordinary content: not
+ * inside a tag, comment, raw text element, `<template>` or SVG/MathML, and
+ * not past where the scan lost the browser's parse. Text that follows
+ * `html` is read from a fresh state only when this is true.
+ */
+export const scanStampedTags = (
+  html: string,
+): { starts: number[]; endsInContent: boolean } => {
   const starts: number[] = [];
-  scanHtml(html, {
+  const result = scanHtml(html, {
     token: (token) => {
       if (
         token.kind === "tag" &&
@@ -56,7 +67,11 @@ const stampedTagStarts = (html: string): number[] => {
       }
     },
   });
-  return starts;
+  return {
+    starts,
+    endsInContent:
+      result.insertionPoint === html.length && result.stoppedAt === html.length,
+  };
 };
 
 const inAttribute = (value: string): string =>
@@ -82,10 +97,29 @@ export const stampElementSources = (
   raw: string,
   file: string,
 ): string => {
+  const prefix = ` ${ELEMENT_SOURCE_ATTRIBUTE}="${inAttribute(file)}:`;
+  return stampStartTags(
+    stamped,
+    raw,
+    (line, column) => `${prefix}${line}:${column}"`,
+  );
+};
+
+/**
+ * Adds `attribute(line, column)` right after the tag name of every start tag
+ * that gets a position (`stampedTagStarts`), with the line and column of
+ * its `<` in `raw`: the shared pass behind `stampElementSources` and the
+ * dev origin markers (element-origin.ts). `stamped` must hold the same tags
+ * as `raw`; when it does not, it is returned unchanged.
+ */
+export const stampStartTags = (
+  stamped: string,
+  raw: string,
+  attribute: (line: number, column: number) => string,
+): string => {
   const rawStarts = stampedTagStarts(raw);
   const starts = raw === stamped ? rawStarts : stampedTagStarts(stamped);
   if (starts.length !== rawStarts.length || starts.length === 0) return stamped;
-  const prefix = ` ${ELEMENT_SOURCE_ATTRIBUTE}="${inAttribute(file)}:`;
   let result = "";
   let cursor = 0;
   let line = 1;
@@ -98,13 +132,25 @@ export const stampElementSources = (
       lineStart = newline + 1;
       newline = raw.indexOf("\n", lineStart);
     }
-    // Just past the tag name, which ends at whitespace, `/` or `>`.
-    let nameEnd = starts[index] + 1;
-    while (!/[\s/>]/.test(stamped[nameEnd])) nameEnd++;
-    result += `${stamped.slice(cursor, nameEnd)}${prefix}${line}:${rawStart - lineStart + 1}"`;
+    const nameEnd = tagNameEnd(stamped, starts[index]);
+    result += `${stamped.slice(cursor, nameEnd)}${attribute(line, rawStart - lineStart + 1)}`;
     cursor = nameEnd;
   }
   return result + stamped.slice(cursor);
+};
+
+/**
+ * Just past the name of the tag whose `<` is at `start`, where the browser
+ * ends it: at HTML whitespace (tab, newline, form feed, carriage return,
+ * space), `/` or `>`. Not at JavaScript's other `\s` spaces: in
+ * `<script\vdata-bascik-build>` the name runs on past the `\v`, and an
+ * attribute written there would make the tag a script.
+ */
+export const tagNameEnd = (html: string, start: number): number => {
+  let nameEnd = start + 1;
+  while (nameEnd < html.length && !/[\t\n\f\r />]/.test(html[nameEnd]))
+    nameEnd++;
+  return nameEnd;
 };
 
 /**
