@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { noteChange } from "./changes.ts";
 import { loadCanvas, openPage } from "./canvas.ts";
-import { liveKinds, pageTitle, pageTree } from "./navigator.ts";
+import { liveKinds, pageTitle, pageTree, singular } from "./navigator.ts";
 import {
   BUILD_REREAD_MS,
   buildSite,
@@ -265,6 +265,50 @@ test("a change to pages with no frame opens the first of them, once", async () =
   ]);
 });
 
+test("a folder's singular only when it is certain; else none", () => {
+  const made: Record<string, string | null> = {
+    tags: "tag",
+    books: "book",
+    days: "day",
+    authors: "author",
+    articles: "article",
+    pages: "page",
+    notes: "note",
+    categories: "category",
+    stories: "story",
+    classes: "class",
+    branches: "branch",
+    boxes: "box",
+    watches: "watch",
+    addresses: "address",
+    glasses: "glass",
+    wishes: "wish",
+    "book authors": "book author",
+    // Not certain, or not plural: no singular.
+    heroes: null,
+    series: null,
+    species: null,
+    cookies: null,
+    movies: null,
+    atlas: null,
+    canvas: null,
+    lens: null,
+    kudos: null,
+    news: null,
+    caches: null,
+    physics: null,
+    statuses: null,
+    quizzes: null,
+    lives: null,
+    bonus: null,
+    press: null,
+    shop: null,
+  };
+  for (const [word, one] of Object.entries(made)) {
+    expect(singular(word), word).toBe(one);
+  }
+});
+
 test("plain names: articles' template, other templates, the root's", () => {
   expect(pageTitle("blog/[slug]/index.html", "blog/[slug]/index.html")).toBe(
     "Blog posts",
@@ -283,6 +327,8 @@ test("plain names: articles' template, other templates, the root's", () => {
   expect(pageTitle("news/[slug].html", null)).toBe("Pages in News");
   expect(pageTitle("press/[slug].html", null)).toBe("Pages in Press");
   expect(pageTitle("campus/[slug].html", null)).toBe("Pages in Campus");
+  expect(pageTitle("classes/[slug].html", null)).toBe("One page per class");
+  expect(pageTitle("heroes/[slug].html", null)).toBe("Pages in Heroes");
   expect(pageTitle("shop/[...path].html", null)).toBe("Pages in Shop");
   expect(pageTitle("shop/[id]/reviews/[n].html", null)).toBe("Pages in Shop");
   expect(pageTitle("[id].html", null)).toBe("One page per item");
