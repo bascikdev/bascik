@@ -138,7 +138,7 @@ export async function loadCatalog(
         : await loadBundle(source);
   } catch (error) {
     throw new Error(
-      `The examples could not be read from ${shown}: ${(error as Error).message}. Nothing was written. Try again when it can be reached; until then, build the part from the project's own components (list_components).`,
+      `The examples could not be read from ${shown}: ${(error as Error).message.replace(/\.$/, "")}. Nothing was written. Try again when it can be reached; until then, build the part from the project's own components (list_components).`,
     );
   }
   const wrong = malformed(bundle);
