@@ -56,11 +56,9 @@ Attribute inheritance is root-only. To send a prop to an attribute on a non-root
 
 Bascik copies an inherited attribute exactly as written, with one exception. An attribute that becomes a URL only because of the root's tag gets the same URL check that `html` and URL prop bindings use (see [Security](/scripts/security#what-bascik-guarantees)).
 
-That means `data` on an `<object>` root, and `to`, `from`, `by` and `values` on an SVG animation root such as `<animate>`. There:
+That means `data` on an `<object>` root, and `to`, `from`, `by` and `values` on an SVG animation root such as `<animate>`. Values that are script URLs such as `javascript:` become `about:invalid` there. So does any `data:` URL (`data:image/...` included), because an `<object>` can load any page, and Bascik prints a warning that names the component file.
 
-- Values that are script URLs such as `javascript:` become `about:invalid`.
-- So does any `data:` URL (`data:image/...` included), because an `<object>` can load any page, and Bascik prints a warning that names the component file.
-- Every other URL, such as `https:` or a relative path, is kept as written.
+Every other URL, such as `https:` or a relative path, is kept as written.
 
 To inherit such a value as written, for example a `data:application/pdf` URL you control, turn the check off with [`security.blockScriptUrls: false`](/configuration#security); it then applies to every URL binding, so do it only when no visitor can choose the URL.
 
