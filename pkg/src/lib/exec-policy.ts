@@ -1,4 +1,6 @@
 import { BascikConfig } from "./config.ts";
+import { stripColors } from "./colors.ts";
+import { emitEvent } from "./event-stream.ts";
 import { eventEmitter, runShutdownHandlers } from "./events.ts";
 import { isExitInProgress } from "./exit-stoppers.ts";
 
@@ -37,8 +39,17 @@ export const reportToleratedExecFailure = (error: unknown): void => {
       `  Continuing because pipeline.onExecError is 'warn'. Set it to 'error' to stop on exec failures.`,
   );
   if (!BascikConfig.isBuild) {
+    // The dev server's `build-error` listener turns this into an `error` event.
     eventEmitter.emit("build-error", {
+      code: "exec",
       message: `exec failed: ${messageOf(error)}`,
+    });
+  } else {
+    // A build has no overlay; the tolerated failure is still an `error` event.
+    emitEvent({
+      kind: "error",
+      code: "exec",
+      message: stripColors(messageOf(error)),
     });
   }
 };

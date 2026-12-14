@@ -44,6 +44,7 @@ import {
   PageProcessingError,
 } from "./page-diagnostics.ts";
 import { locateBuildError } from "./build-error.ts";
+import { elapsedMs, emitEvent, eventsRecorded } from "./event-stream.ts";
 import {
   clearBootFailure,
   getBootFailure,
@@ -177,6 +178,9 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
     }
   };
   const chokidar = await loadChokidar();
+  // A change made while the boot compile runs is recorded and handled by the
+  // one rebuild after it: its `rebuild` event waits for that (see `rebuilt`).
+  heldRebuilds = [];
   const watchers: FSWatcher[] = [];
   // Chokidar 6 reports scan and watch failures (an unreadable folder, EMFILE)
   // as `error` events, and an `error` event without a listener throws, which
@@ -324,6 +328,7 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
           persistent: !BascikConfig.isBuild,
         })
         .on("add", async (path) => {
+          const startedAt = performance.now();
           try {
             if (isUnpublishedScriptSource(path)) {
               await onPageScriptSource(path);
@@ -340,9 +345,12 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
             }
           } catch (err) {
             onWatchError(err);
+          } finally {
+            rebuilt(path, startedAt);
           }
         })
         .on("change", async (path) => {
+          const startedAt = performance.now();
           try {
             if (isUnpublishedScriptSource(path)) {
               await onPageScriptSource(path);
@@ -361,9 +369,12 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
             }
           } catch (err) {
             onWatchError(err);
+          } finally {
+            rebuilt(path, startedAt);
           }
         })
         .on("unlink", (path) => {
+          const startedAt = performance.now();
           const operation = isUnpublishedScriptSource(path)
             ? onPageScriptSource(path)
             : isInlineStylesheet(path)
@@ -371,7 +382,9 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
               : deleteDistFile(path).then(() =>
                   processPagesImportingStylesheet(path),
                 );
-          operation.catch(onWatchError);
+          void operation
+            .catch(onWatchError)
+            .finally(() => rebuilt(path, startedAt));
         })
         .on("unlinkDir", handleUnlinkDir)
         .on("addDir", () => {
@@ -414,7 +427,10 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
             // A page replaced by delete and create (an editor, a checkout)
             // arrives as unlink then add: its old content may be memoized.
             if (pagesWatcherReady) clearBuildScriptCaches(path);
-            if (initialScanDone) void rebuildAllPages();
+            if (initialScanDone) {
+              const startedAt = performance.now();
+              void rebuildAllPages().finally(() => rebuilt(path, startedAt));
+            }
             // Before `ready` an add is the initial scan, which the boot
             // compile already covers.
             else if (pagesWatcherReady) rebuildAfterBoot = true;
@@ -424,15 +440,20 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
             // content into its cache key through the build-script content
             // memo, so the edited page's memoized content must go first.
             clearBuildScriptCaches(path);
-            pageProcessing(path).catch(onWatchError);
+            const startedAt = performance.now();
+            void pageProcessing(path)
+              .catch(onWatchError)
+              .finally(() => rebuilt(path, startedAt));
           })
           .on("unlink", (path: string, _stats?: Stats) => {
             clearBuildScriptCaches(path);
             const bootRunning = !initialScanDone;
             if (bootRunning) pagesRemovedDuringBoot.add(path);
-            removePage(path)
+            const startedAt = performance.now();
+            void removePage(path)
               .then(() => (bootRunning ? undefined : rebuildAllPages()))
-              .catch(onWatchError);
+              .catch(onWatchError)
+              .finally(() => rebuilt(path, startedAt));
           })
           .on("unlinkDir", (path: string, _stats?: Stats) =>
             handleUnlinkDir(path),
@@ -472,16 +493,20 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
         })
         // If you add a component, how will we know what pages to update unless we go and look
         .on("add", async (path) => {
+          const startedAt = performance.now();
           invalidateRuntimeModule(path);
           try {
             clearBuildScriptCaches(path);
             await rebuildAllPagesOnceBooted();
           } catch (err) {
             onWatchError(err);
+          } finally {
+            rebuilt(path, startedAt);
           }
         })
         // For changes and deletion of components we can be selective
         .on("change", async (path) => {
+          const startedAt = performance.now();
           invalidateRuntimeModule(path);
           try {
             clearBuildScriptCaches(path);
@@ -490,9 +515,12 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
             else await selectivelyProcessPages(path);
           } catch (err) {
             onWatchError(err);
+          } finally {
+            rebuilt(path, startedAt);
           }
         })
         .on("unlink", async (path) => {
+          const startedAt = performance.now();
           invalidateRuntimeModule(path);
           try {
             clearBuildScriptCaches(path);
@@ -501,6 +529,8 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
             else await selectivelyProcessPages(path);
           } catch (err) {
             onWatchError(err);
+          } finally {
+            rebuilt(path, startedAt);
           }
         }),
     );
@@ -537,6 +567,7 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
       // only the files a pattern matches.
       const onWatchPathEvent = async (path: string) => {
         if (!execWatchCoversPath(watchPaths, path)) return;
+        const startedAt = performance.now();
         try {
           // A helper here may be imported at request time (an API route, a
           // src= server script): those reload too, not only the pages.
@@ -552,6 +583,8 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
           eventEmitter.emit("watch-path-processed", { path });
         } catch (err) {
           onWatchError(err);
+        } finally {
+          rebuilt(path, startedAt);
         }
       };
       const watchPathRoots = [...new Set(watchPaths.map(sourceWatchRoot))];
@@ -789,6 +822,38 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
   // and a change made during a restart may be lost (not proven). Adding every
   // watch first, before the dev server says it is ready, keeps those
   // restarts out of the time in which anyone edits.
-  await Promise.all(scansDone);
-  await bootCompile();
+  try {
+    await Promise.all(scansDone);
+    await bootCompile();
+  } finally {
+    const held = heldRebuilds ?? [];
+    heldRebuilds = null;
+    for (const { path, startedAt } of held) rebuilt(path, startedAt);
+  }
+};
+
+/**
+ * `rebuild` events of changes made while `watchFiles` boots. Such a change is
+ * only recorded (the dependency graph does not know its pages yet) and its
+ * work is the one rebuild after the boot compile, so its event is sent when
+ * boot ends, not when its handler returns. Null once boot is over.
+ */
+let heldRebuilds: { path: string; startedAt: number }[] | null = null;
+
+/**
+ * Record a `rebuild` event (event-stream.ts): the work a change to `path`
+ * started has ended, `startedAt` (performance.now()) ago, whether or not it
+ * failed. A failure is its own `error` event.
+ */
+const rebuilt = (path: string, startedAt: number): void => {
+  if (!eventsRecorded()) return;
+  if (heldRebuilds !== null) {
+    heldRebuilds.push({ path, startedAt });
+    return;
+  }
+  emitEvent({
+    kind: "rebuild",
+    files: [relative(process.cwd(), path).replace(/\\/g, "/")],
+    ms: elapsedMs(startedAt),
+  });
 };

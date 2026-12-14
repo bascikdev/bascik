@@ -5,12 +5,15 @@ import {
   type IntervalHandle,
 } from "./clock.ts";
 import { eventEmitter } from "./events.ts";
+import type { ErrorEventCode } from "./event-stream.ts";
 
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 20_000;
 export const DEFAULT_MAX_SSE_CONNECTIONS = 200;
 
 export interface SseBuildError {
   message: string;
+  /** What failed, as the `error` event names it (event-stream.ts). */
+  code?: ErrorEventCode;
   file?: string;
   line?: number;
   column?: number;
