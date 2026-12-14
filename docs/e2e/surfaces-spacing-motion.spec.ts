@@ -97,14 +97,24 @@ for (const path of ["/components", "/how-to/surfaces-spacing-motion"]) {
   });
 }
 
+// The width of var(--measure) in pixels, read from the page so the test follows the token.
+function measureWidth(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.width = "var(--measure)";
+    document.getElementById("main-content")!.append(probe);
+    const px = probe.getBoundingClientRect().width;
+    probe.remove();
+    return px;
+  });
+}
+
 test("prose stops at the reading measure, while the section label, steps and images keep their own styles", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/getting-started");
-  const measure = await page.evaluate(
-    () => parseFloat(getComputedStyle(document.documentElement).fontSize) * 42,
-  );
+  const measure = await measureWidth(page);
   const prose = page.locator("#main-content > p:not([class])").first();
   expect((await prose.boundingBox())!.width).toBeLessThanOrEqual(measure + 1);
 
@@ -113,20 +123,77 @@ test("prose stops at the reading measure, while the section label, steps and ima
   const accent = await tokenColor(page, "--accent-fg");
   await expect(label).toHaveCSS("color", accent);
 
-  // A code block inside the styled steps list keeps the full column.
+  // A code block inside the styled steps list is shown, inside the column.
   const stepCode = page
     .locator(
       "#main-content > ol.steps code-block, #main-content > ol.steps [data-testid]",
     )
     .first();
-  const column = (await page.locator("#main-content").boundingBox())!.width;
   const stepsWidth = (await page
     .locator("#main-content > ol.steps")
     .first()
     .boundingBox())!.width;
-  expect(stepsWidth).toBeGreaterThan(measure + 1);
-  expect(stepsWidth).toBeLessThanOrEqual(column);
+  expect(stepsWidth).toBeLessThanOrEqual(measure + 1);
   await expect(stepCode).toBeVisible();
+});
+
+// Like Cloudflare's docs: the article is one column, as wide as its text, centered between the sidebar and "On this
+// page". Code blocks, tables and demos end where the text ends instead of running on toward the table of contents.
+test("every block in the article stops where the text stops, and the article is centered between the rails", async ({
+  page,
+}) => {
+  for (const path of ["/getting-started", "/components", "/configuration"]) {
+    for (const width of [1280, 1440, 1920, 2560, 3840]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(path);
+      const measure = await measureWidth(page);
+      const layout = await page.evaluate(() => {
+        const main = document.getElementById("main-content")!;
+        const style = getComputedStyle(main);
+        const box = main.getBoundingClientRect();
+        const textLeft = box.left + parseFloat(style.paddingLeft);
+        const textRight = box.right - parseFloat(style.paddingRight);
+        const blocks = [
+          ...main.querySelectorAll(
+            ":scope > *, pre, table, code-block, component-demo, .callout, img",
+          ),
+        ]
+          .map((element) => ({
+            name: `${element.tagName.toLowerCase()}.${element.className}`,
+            box: element.getBoundingClientRect(),
+          }))
+          .filter(({ box }) => box.width > 0);
+        const sidebar = document
+          .querySelector("[data-testid=docs-sidebar]")!
+          .getBoundingClientRect();
+        const toc = document
+          .querySelector("[data-testid=docs-toc]")!
+          .getBoundingClientRect();
+        return {
+          textLeft,
+          textRight,
+          railsMiddle: (sidebar.right + toc.left) / 2,
+          overruns: blocks
+            .filter(
+              ({ box }) => box.left < textLeft - 1 || box.right > textRight + 1,
+            )
+            .map(
+              ({ name, box }) =>
+                `${name} ${Math.round(box.left)}..${Math.round(box.right)}`,
+            ),
+        };
+      });
+      const where = `${path} at ${width}`;
+      expect(layout.overruns, where).toEqual([]);
+      expect(layout.textRight - layout.textLeft, where).toBeLessThanOrEqual(
+        measure + 1,
+      );
+      expect(
+        Math.abs((layout.textLeft + layout.textRight) / 2 - layout.railsMiddle),
+        where,
+      ).toBeLessThan(2);
+    }
+  }
 });
 
 test("the output info note opens from the keyboard and closes to nothing", async ({
@@ -355,14 +422,7 @@ test("callouts stop at the reading measure, like the prose around them", async (
   for (const width of [1440, 5120]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/components");
-    const measure = await page.evaluate(() => {
-      const probe = document.createElement("div");
-      probe.style.width = "var(--measure)";
-      document.getElementById("main-content")!.append(probe);
-      const px = probe.getBoundingClientRect().width;
-      probe.remove();
-      return px;
-    });
+    const measure = await measureWidth(page);
     const widths = await page
       .locator("#main-content > .callout")
       .evaluateAll((callouts) =>

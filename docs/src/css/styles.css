@@ -61,9 +61,10 @@
      raised panel is lighter than what it sits on in both themes. --hover is the fill a row or tab takes under
      the pointer; it is not a surface and stays visible on every surface. */
   --hover: rgba(255, 255, 255, 0.06);
-  /* Running text stops at about 75 characters a line (42rem at the body size); code, demos, and tables keep the
-     full column. */
-  --measure: 42rem;
+  /* The article column's width: running text, code, demos, and tables all stop here, so the column reads as one
+     block centered between the sidebar and "On this page" (Cloudflare's docs use the same 43.5rem; about 80
+     characters a line at the body size). */
+  --measure: 43.5rem;
   /* The sticky header's height (its 60px bar and 1px bottom border) and the space above the first line of each
      column. The sidebar and "On this page" columns stick at --header-height and start --column-top below it, the
      same as the content, so the three columns' first lines sit on one line. */
@@ -377,8 +378,8 @@ body {
   padding: 0 var(--gutter);
 }
 
-/* The sidebar and "On this page" rails keep to the screen edges; the article is centered between them and capped,
-   so code and demos get room while prose keeps to --measure. */
+/* The sidebar and "On this page" rails keep to the edges of the layout; the article is one --measure wide column
+   centered between them, so its first letter sits near the middle of the screen rather than against the sidebar. */
 .docs-layout {
   display: grid;
   grid-template-columns: clamp(232px, 16vw, 276px) minmax(0, 1fr) clamp(
@@ -393,8 +394,9 @@ body {
   grid-column: 2;
   justify-self: center;
   width: 100%;
-  max-width: 1176px;
-  padding: var(--column-top) clamp(24px, 3vw, 48px) 80px;
+  --article-gutter: clamp(24px, 3vw, 48px);
+  max-width: calc(var(--measure) + 2 * var(--article-gutter));
+  padding: var(--column-top) var(--article-gutter) 80px;
   min-width: 0;
   overflow-x: hidden;
 }
