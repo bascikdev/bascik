@@ -325,7 +325,6 @@ Fetch everything once, in a `pre` [Exec Script](/exec-scripts), rather than in e
 
 - follows the `X-WP-TotalPages` header (the API rejects `per_page` above 100 with a 400),
 - sanitizes each body,
-- downloads the media into `dist/`,
 - and writes one JSON file that the pages read.
 
 ```ts
@@ -355,6 +354,8 @@ await writeFile(
   JSON.stringify(snapshot),
 );
 ```
+
+This script does not download media. The sanitized bodies still point at the images on the WordPress site. To host them yourself, list them from `/wp-json/wp/v2/media` (each item has a `source_url`) and copy them into `dist/` in the same `pre` script or another [Exec Script](/exec-scripts).
 
 ```html
 <!-- src/pages/[year]/[month]/[day]/[slug]/index.html (Bascik - after; the routes script, in the page <head>) -->

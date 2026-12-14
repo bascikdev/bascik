@@ -303,15 +303,15 @@ src/pages/
 
 ## eleventy.config.js Plugins → Your Own Build Steps
 
-Bascik replaces only one plugin category natively: CSS and JS scoping. Each of the base blog's other plugins becomes a small build step you write with a general-purpose library:
+Bascik builds in three jobs of the base blog's setup: CSS and JS scoping, the sitemap and `robots.txt`, and the `base` path prefix. Each of the other plugins becomes a small build step you write with a general-purpose library:
 
-- **`sitemap.xml.njk`:** Built in. `bascik --build` writes `sitemap.xml` and `robots.txt` when a site URL is set. See [Sitemap & robots.txt](/sitemap).
+- **`sitemap.xml.njk`:** A template in the base blog, not a plugin. Built in. `bascik --build` writes `sitemap.xml` and `robots.txt` when a site URL is set. See [Sitemap & robots.txt](/sitemap).
 - **`@11ty/eleventy-plugin-rss`:** A `pipeline.exec` script with `phase: 'post'` that writes the feed to the output directory, using a library such as `feed`.
 - **`@11ty/eleventy-plugin-syntaxhighlight`:** Highlight code in your Markdown render step with `prismjs`.
 - **`IdAttributePlugin`, `<heading-anchors>`:** Add heading ids and anchor links in your Markdown renderer, or keep the web component and declare it in [`components.external`](/configuration#componentsexternal).
 - **`@11ty/eleventy-img`:** No built-in equivalent. Copy images with their `width` and `height`, or generate variants in your own exec script.
 - **`@11ty/eleventy-navigation`:** A navigation array beside the nav component (`site-nav/links.ts`) and a page-aware `<site-nav>` that sets `aria-current` from `BASCIK_PAGE_PATH`.
-- **`HtmlBasePlugin` and `pathPrefix`:** The [`base`](/configuration#base) option. Not exercised by the tutorial.
+- **`HtmlBasePlugin` and `pathPrefix`:** Built in as the [`base`](/configuration#base) option. Not exercised by the tutorial.
 
 ## Before and After: Home Page
 
