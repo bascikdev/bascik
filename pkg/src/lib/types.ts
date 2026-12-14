@@ -575,6 +575,12 @@ export interface BascikConfigOptions {
    */
   sourceHashes: boolean;
   /**
+   * Dev server only: record on each element a component, a slot or a script
+   * produced what produced it, as `data-bascik-origin="<kind> <source>"`.
+   * Never applied in a build or by the production server.
+   */
+  originMarkers: boolean;
+  /**
    * Dev server only: script URLs added in order to compiled pages, except
    * error pages. HTTP(S) URLs or root-relative paths. Default `[]`.
    * Never added by a build or the production server.
@@ -684,6 +690,16 @@ export type UserConfig = {
    * by the production server.
    */
   sourceHashes?: boolean;
+  /**
+   * Dev server only: record on each element a component, a slot or a
+   * script produced what produced it, as
+   * `data-bascik-origin="<kind> <source>"` (`component
+   * src/components/book-card.html:3`, `slot book-card`, `build
+   * src/pages/blog.html:12`, `server src/pages/cart.html:40`), for tools that
+   * show what a page is made of. Default `false`. Never applied in a build
+   * or by the production server.
+   */
+  originMarkers?: boolean;
   /**
    * Dev server only: script URLs added in order to compiled pages, except
    * error pages. HTTP(S) URLs or root-relative paths. Default `[]`.

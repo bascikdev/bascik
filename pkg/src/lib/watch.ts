@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import type { Stats } from "node:fs";
 import { relative, resolve } from "node:path";
 import { isSameOrInside } from "./path-containment.ts";
@@ -31,6 +31,7 @@ import { CONFIG_FILE_NAMES, findConfigFile } from "./config-file-names.ts";
 import { eventEmitter, registerShutdownHandler } from "./events.ts";
 import { apiRouteRegistry } from "./server-api.ts";
 import { scriptRegistry } from "./script-registry.ts";
+import { moduleGraph } from "./module-graph.ts";
 import { getImportRoot } from "./import-root.ts";
 import { watchSourceCycles } from "./watch-source.ts";
 import { createSourceWatchIgnore, sourceWatchRoot } from "./watch-root.ts";
@@ -165,6 +166,15 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
         ? `[bascik] module invalidated: ${changed} (reloads ${dependents.join(", ")})`
         : `[bascik] module invalidated: ${changed}`,
     );
+  };
+  /** A folder's realpath, as the module graph records its files (macOS
+      puts /tmp under /private/tmp), or the path itself when it is missing. */
+  const realpathOrSelf = (path: string): string => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return path;
+    }
   };
   const chokidar = await loadChokidar();
   const watchers: FSWatcher[] = [];
@@ -528,6 +538,9 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
       const onWatchPathEvent = async (path: string) => {
         if (!execWatchCoversPath(watchPaths, path)) return;
         try {
+          // A helper here may be imported at request time (an API route, a
+          // src= server script): those reload too, not only the pages.
+          invalidateRuntimeModule(path);
           clearBuildScriptCaches(path);
           // During the boot compile no page is known to read the file yet:
           // the one rebuild after the boot compile covers it.
@@ -611,6 +624,89 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
           }
         }),
     );
+  }
+
+  // Request-time helpers no other watcher covers: a module an API route or
+  // a server script imports from anywhere the dev module graph tracks (the
+  // project, the import root, a component root, a pipeline.watchPaths
+  // folder), such as a root-level lib/. Each is watched by itself once the
+  // graph first records it, so editing it reloads the routes that import it,
+  // as with a helper under the import root. O(1) per newly imported file.
+  if (!BascikConfig.isBuild) {
+    const apiRoot = resolve(
+      process.cwd(),
+      BascikConfig.directory?.api ?? "src/api",
+    );
+    const helperOut = resolve(process.cwd(), BascikConfig.directory.out);
+    // Folders another watcher owns, and generated output, which is never a
+    // source to watch.
+    const covered = [
+      helperOut,
+      privateDirFor(helperOut),
+      resolve(process.cwd(), BascikConfig.directory.pages),
+      ...BascikConfig.directory.components.map((root) =>
+        resolve(process.cwd(), root),
+      ),
+      importRoot,
+      apiRoot,
+      ...(BascikConfig.pipeline?.watchPaths ?? []).map((pattern) =>
+        resolve(process.cwd(), sourceWatchRoot(pattern)),
+      ),
+    ].map(realpathOrSelf);
+    // Chokidar starts watching an added file a moment later (it stats it
+    // first), and an edit in that moment would never be reported. So the
+    // file's modified time is noted when the graph first sees it, and the
+    // watcher's own "add" (it reports each file once it watches it) compares:
+    // a different time means the file was edited in between.
+    const seenAt = new Map<string, number>();
+    const modifiedAt = (path: string): number | undefined => {
+      try {
+        return statSync(path).mtimeMs;
+      } catch {
+        return undefined;
+      }
+    };
+    const helperWatcher = chokidar
+      .watch([], { ...watchOptions, ignoreInitial: false, persistent: true })
+      .on("add", (path) => {
+        const before = seenAt.get(path);
+        seenAt.delete(path);
+        if (before === undefined || modifiedAt(path) === before) return;
+        try {
+          invalidateRuntimeModule(path);
+        } catch (err) {
+          onWatchError(err);
+        }
+      })
+      .on("change", (path) => {
+        try {
+          invalidateRuntimeModule(path);
+        } catch (err) {
+          onWatchError(err);
+        }
+      })
+      .on("unlink", (path) => {
+        try {
+          invalidateRuntimeModule(path);
+        } catch (err) {
+          onWatchError(err);
+        }
+      });
+    w(helperWatcher);
+    const watchHelper = (key: string): void => {
+      if (!key.startsWith("file:")) return;
+      const url = new URL(key);
+      url.search = "";
+      url.hash = "";
+      const path = fileURLToPath(url);
+      if (covered.some((root) => isSameOrInside(path, root))) return;
+      const at = modifiedAt(path);
+      if (at !== undefined) seenAt.set(path, at);
+      helperWatcher.add(path);
+    };
+    for (const key of moduleGraph.keys()) watchHelper(key);
+    const stop = moduleGraph.onNewKey(watchHelper);
+    registerShutdownHandler(stop);
   }
 
   // Watch the API routes directory in dev mode, whether or not it exists

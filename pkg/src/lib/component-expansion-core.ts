@@ -62,6 +62,7 @@ import {
 } from "./component-tags.ts";
 import type { ComponentSearchState } from "./component-attribute-scan.ts";
 import { stampDirectiveSources } from "./directive-source.ts";
+import { markElementOrigins, slotMarkingFor } from "./element-origin.ts";
 import { USAGE_SOURCE_ATTRIBUTE, usageSource } from "./element-source.ts";
 import { scriptOpenerPrefixStart } from "./element-content-scan.ts";
 import { SEAM_SEPARATOR } from "./html-scanner.ts";
@@ -165,6 +166,13 @@ export interface ExpandOptions {
   finalizeInstance?: (html: string) => string;
   /** Merge non-bascik usage-tag attributes onto the instance root element. */
   inheritAttributes: boolean;
+  /**
+   * Dev `originMarkers`: mark each element of slot content with the slot it
+   * fills (element-origin.ts). Component templates are marked when their
+   * files are read, so the loop has nothing else to mark. A request-time
+   * renderer leaves it off: script output it renders is already marked.
+   */
+  originMarkers?: boolean;
   instanceState: ComponentInstanceState;
   /**
    * Runaway-recursion tripwires: a component that (transitively) contains
@@ -1034,10 +1042,22 @@ export const expandComponents = (
               componentNames,
             )
           : component.innerContent;
-        const defaultSlotContent = extractDefaultSlotContent(
+        let defaultSlotContent = extractDefaultSlotContent(
           usageContent,
           componentNames,
         );
+        // Dev `originMarkers`: slot content names the slot it fills, before
+        // it is forwarded into a nested usage or placed in the template. A
+        // usage the page did not write keeps every marker (`slotMarkingFor`).
+        const slotMarking = opts.originMarkers
+          ? slotMarkingFor(usage.content)
+          : undefined;
+        if (slotMarking && hasTemplateSlot && defaultSlotContent)
+          defaultSlotContent = markElementOrigins(
+            defaultSlotContent,
+            `slot ${usage.name}`,
+            slotMarking,
+          );
         while (childSearchFrom < slotTemplate.length) {
           const child = getFirstComponent(
             slotTemplate,
@@ -1090,6 +1110,14 @@ export const expandComponents = (
           usageContent,
           componentNames,
         );
+        if (slotMarking && hasTemplateSlot) {
+          for (const [name, content] of Object.entries(namedSlots))
+            namedSlots[name] = markElementOrigins(
+              content,
+              `slot ${usage.name} ${name}`,
+              slotMarking,
+            );
+        }
         slotTemplate = replaceNamedSlots(
           slotTemplate,
           namedSlots,

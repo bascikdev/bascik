@@ -20,6 +20,20 @@ import type { BascikComponent } from "./types.ts";
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const cliPath = resolve(repoRoot, "pkg/src/index.ts");
 
+/**
+ * Per-file checks (`shared-name-group`, `missing-prop-prefix`) come from the
+ * language server, which the temp sites load from the workspace's
+ * `lsp/dist`. Without that build `--check` only prints "per-file checks
+ * skipped" and the test would fail on a missing warning, so it stops here
+ * with the command to run instead (CI runs `yarn lsp:build` first).
+ */
+function expectLanguageServerBuilt(): void {
+  expect(
+    existsSync(join(repoRoot, "lsp/dist/index.js")),
+    "lsp/dist/index.js is missing: run `yarn lsp:build` before these tests",
+  ).toBe(true);
+}
+
 function createTempSite(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "bascik-archetype-"));
   // Symlink workspace node_modules so @bascik/bascik and marked resolve cleanly
@@ -647,6 +661,7 @@ describe("Real-world archetype torture suite & migration-tutorials example sites
     });
 
   it("Archetype 9: Sverdle / Interactive Word-Game & Form-State App (Exclusive <details name>, <output for>, table headers, TypeScript companion script)", () => {
+    expectLanguageServerBuilt();
     const dir = wordGameSite(`export default {};\n`);
 
     try {
@@ -978,6 +993,7 @@ describe("Real-world archetype torture suite & migration-tutorials example sites
   });
 
   it("Archetype 14: CLI --check --fix Auto-Repair Torture Chamber (Auto-fixing missing-prop-prefix across multiple components and pages)", () => {
+    expectLanguageServerBuilt();
     const dir = createTempSite({
       "bascik.config.ts": `export default {};\n`,
       "src/components/hero-banner/hero-banner.html": [

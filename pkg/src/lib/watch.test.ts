@@ -64,7 +64,11 @@ const {
   const mockClearBuildScriptCaches = vi.fn();
   const mockGetImportRoot = vi.fn().mockReturnValue("/project/src");
   const mockExistsSync = vi.fn().mockReturnValue(true);
-  const makeWatcher = () => {
+  // `add` is optional so a test's own watcher stub may leave it out.
+  const makeWatcher = (): {
+    on: ReturnType<typeof vi.fn>;
+    add?: ReturnType<typeof vi.fn>;
+  } => {
     const w = {
       on: vi.fn(function (
         this: { on: ReturnType<typeof vi.fn> },
@@ -76,6 +80,7 @@ const {
         }
         return this;
       }),
+      add: vi.fn(),
     };
     watchers.push(w);
     return w;
@@ -188,8 +193,16 @@ vi.mock("./build-scripts.js", () => ({
   clearBuildScriptCaches: mockClearBuildScriptCaches,
 }));
 
+// A file's modified time, for the helper watcher (no file by default).
+const mockStatSync = vi.hoisted(() =>
+  vi.fn((_path: string): { mtimeMs: number } => {
+    throw new Error("ENOENT");
+  }),
+);
 vi.mock("node:fs", () => ({
   existsSync: mockExistsSync,
+  statSync: mockStatSync,
+  realpathSync: (path: string) => path,
 }));
 
 // The pages folder is there unless a test says otherwise; its removal is
@@ -305,12 +318,13 @@ const getHandler = (
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Default dev-mode watcher count: pages assets, pages html, components,
-// import root, api (installed even before the api folder exists, F079).
+// import root, request-time helpers outside every source folder, api
+// (installed even before the api folder exists, F079).
 // Extra watchers (watchPaths, config) are opt-in and asserted separately.
-const DEV_WATCHER_COUNT = 5;
+const DEV_WATCHER_COUNT = 6;
 
 describe("watchFiles – watcher setup", () => {
-  it("calls chokidar.watch five times in dev mode with default config", async () => {
+  it("calls chokidar.watch six times in dev mode with default config", async () => {
     await watchFiles();
     expect(mockWatch).toHaveBeenCalledTimes(DEV_WATCHER_COUNT);
   });
@@ -384,6 +398,88 @@ describe("watchFiles – watcher setup", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 // Import root watcher (watcher 3, dev-only, dependency-gated)
 // ─────────────────────────────────────────────────────────────────────────────
+
+describe("watchFiles – request-time helpers outside every source folder", () => {
+  // The helper watcher is the one chokidar.watch starts with no paths; it
+  // is given each helper the dev module graph records, one file at a time.
+  // Absolute on this machine, as the dev server makes them: on Windows,
+  // resolve("/project/x") is "D:\\project\\x".
+  const abs = (path: string): string => resolve(path);
+  const helperWatcherIndex = (): number =>
+    mockWatch.mock.calls.findIndex(
+      (c) => Array.isArray(c[0]) && c[0].length === 0,
+    );
+
+  afterEach(async () => {
+    const { moduleGraph } = await import("./module-graph.ts");
+    moduleGraph.clear();
+  });
+
+  it("watches a helper the graph records outside the source folders, and not one inside them or in the output", async () => {
+    const { moduleGraph } = await import("./module-graph.ts");
+    const { pathToFileURL } = await import("node:url");
+    const before = pathToFileURL(abs("/project/lib/before.ts")).href;
+    moduleGraph.track(before);
+    await watchFiles();
+    const index = helperWatcherIndex();
+    expect(index).toBeGreaterThanOrEqual(0);
+    const add = mockWatch.mock.results[index]!.value.add as ReturnType<
+      typeof vi.fn
+    >;
+    // A helper already imported before the watchers started is watched too.
+    expect(add).toHaveBeenCalledWith(abs("/project/lib/before.ts"));
+
+    moduleGraph.recordEdge(
+      pathToFileURL(abs("/shared/helper.ts")).href,
+      pathToFileURL(abs("/project/src/api/route.ts")).href,
+    );
+    moduleGraph.track(pathToFileURL(abs("/project/src/lib/inside.ts")).href);
+    moduleGraph.track(pathToFileURL(abs("/project/src/pages/page.ts")).href);
+    moduleGraph.track(
+      pathToFileURL(resolve(process.cwd(), "dist/out.js")).href,
+    );
+    expect(add.mock.calls.map((c) => c[0])).toEqual([
+      abs("/project/lib/before.ts"),
+      abs("/shared/helper.ts"),
+    ]);
+  });
+
+  it("reloads a helper edited between its first import and the moment its watch starts, and not one left as it was", async () => {
+    const { moduleGraph } = await import("./module-graph.ts");
+    const { pathToFileURL } = await import("node:url");
+    await watchFiles();
+    const index = helperWatcherIndex();
+    mockScriptRegistryInvalidate.mockReturnValue(false);
+    // Seen by the graph at modified time 1, then edited (2) before the
+    // watcher reports that it watches the file.
+    mockStatSync.mockReturnValue({ mtimeMs: 1 });
+    moduleGraph.track(pathToFileURL(abs("/shared/edited.ts")).href);
+    mockStatSync.mockReturnValue({ mtimeMs: 2 });
+    getHandler(index, "add")?.(abs("/shared/edited.ts"));
+    // Seen and watched with no edit between.
+    mockStatSync.mockReturnValue({ mtimeMs: 5 });
+    moduleGraph.track(pathToFileURL(abs("/shared/kept.ts")).href);
+    getHandler(index, "add")?.(abs("/shared/kept.ts"));
+    // An add the graph never asked for (a file that appears) reloads nothing.
+    getHandler(index, "add")?.(abs("/shared/other.ts"));
+    expect(mockScriptRegistryInvalidate.mock.calls).toEqual([
+      [abs("/shared/edited.ts")],
+    ]);
+    mockStatSync.mockReset();
+  });
+
+  it("reloads the modules that import a watched helper when it changes or is deleted", async () => {
+    await watchFiles();
+    const index = helperWatcherIndex();
+    mockScriptRegistryInvalidate.mockReturnValue(false);
+    getHandler(index, "change")?.(abs("/shared/helper.ts"));
+    getHandler(index, "unlink")?.(abs("/shared/helper.ts"));
+    expect(mockScriptRegistryInvalidate.mock.calls).toEqual([
+      [abs("/shared/helper.ts")],
+      [abs("/shared/helper.ts")],
+    ]);
+  });
+});
 
 describe("watchFiles – import root watcher (watcher 3)", () => {
   beforeEach(async () => {
@@ -491,8 +587,8 @@ describe("watchFiles – import root watcher (watcher 3)", () => {
     mockWatch.mockClear();
     mockExistsSync.mockReturnValue(false);
     await watchFiles();
-    // pages assets, pages html, components, api: no import-root watcher.
-    expect(mockWatch).toHaveBeenCalledTimes(4);
+    // pages assets, pages html, components, helpers, api: no import-root watcher.
+    expect(mockWatch).toHaveBeenCalledTimes(5);
     expect(
       mockWatch.mock.calls.some(
         (c) => Array.isArray(c[0]) && c[0].includes(mockGetImportRoot()),
@@ -1448,7 +1544,7 @@ describe("watchFiles – extra watch paths (watcher 3)", () => {
     (BascikConfig as any).pipeline = { watchPaths: [] };
   });
 
-  it("creates a fifth watcher when watch paths are set", () => {
+  it("creates one more watcher when watch paths are set", () => {
     expect(mockWatch).toHaveBeenCalledTimes(DEV_WATCHER_COUNT + 1);
   });
 
@@ -1961,8 +2057,9 @@ describe("watchFiles – chokidar 6 contract", () => {
   it("registers an error listener on every dev watcher", async () => {
     await withEveryWatcher(async () => {
       await watchFiles();
-      // pages assets, pages html, components, watchPaths, import root, api, config
-      expect(mockWatch).toHaveBeenCalledTimes(7);
+      // pages assets, pages html, components, watchPaths, import root,
+      // helpers, api, config
+      expect(mockWatch).toHaveBeenCalledTimes(8);
       for (let i = 0; i < mockWatch.mock.calls.length; i++) {
         expect(
           getHandler(i, "error"),

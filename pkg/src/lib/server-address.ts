@@ -109,3 +109,40 @@ export const parsePort = (raw: string | undefined): number | undefined => {
   const port = Number(value);
   return port >= 1 && port <= 65535 ? port : undefined;
 };
+
+/** What an `http.allowedHosts` entry may be, in words, for error messages. */
+export const ALLOWED_HOST_ENTRY_EXPECTATION =
+  'a hostname without scheme or port, such as "frontdesk.lan", "*.example.com", "local" or "*" (any host)';
+
+/**
+ * The one rule for an `http.allowedHosts` entry, shared by the config
+ * validator, the `--allowed-hosts` flag and `BASCIK_ALLOWED_HOSTS`:
+ * `"local"`, `"*"`, a DNS name (optionally `*.`-prefixed for subdomains), or
+ * an IPv6 address with or without brackets.
+ */
+export const isValidAllowedHostEntry = (entry: unknown): entry is string =>
+  typeof entry === "string" &&
+  (entry === "local" ||
+    entry === "*" ||
+    /^(\*\.)?[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*\.?$/.test(entry) ||
+    (/^\[?[0-9a-fA-F:.]+\]?$/.test(entry) &&
+      (entry.match(/:/g)?.length ?? 0) >= 2));
+
+/**
+ * Parses the comma-separated list taken by `--allowed-hosts` and
+ * `BASCIK_ALLOWED_HOSTS` (`"local,preview.example.com"`). Entries are
+ * trimmed and empty entries dropped, so `"a, b,"` is `["a", "b"]`. Returns
+ * the entries, or the first invalid entry so the caller can name it with
+ * its own source (flag or variable). An empty list is `{ hosts: [] }`; the
+ * caller decides whether that means "unset".
+ */
+export const parseAllowedHostsList = (
+  raw: string,
+): { hosts: string[] } | { invalid: string } => {
+  const hosts = raw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+  const invalid = hosts.find((entry) => !isValidAllowedHostEntry(entry));
+  return invalid === undefined ? { hosts } : { invalid };
+};

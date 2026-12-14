@@ -57,13 +57,14 @@ If a Windows environment does not allow symlink creation, Bascik warns once and 
 
 ## CLI Flags
 
-| Flag                | Description                  | Default                              |
-| :------------------ | :--------------------------- | :----------------------------------- |
-| `--port <number>`   | Port to listen on            | `8080`                               |
-| `--host <name>`     | Interface to bind            | `localhost`                          |
-| `--config <path>`   | Path to explicit config file | `bascik.config.js`, `.mjs`, or `.ts` |
-| `--env-file <path>` | Custom environment file path | `./.env`                             |
-| `--site-url <url>`  | Override canonical site URL  | `process.env.BASCIK_SITE_URL`        |
+| Flag                     | Description                                                     | Default                              |
+| :----------------------- | :-------------------------------------------------------------- | :----------------------------------- |
+| `--port <number>`        | Port to listen on                                               | `8080`                               |
+| `--host <name>`          | Interface to bind                                               | `localhost`                          |
+| `--allowed-hosts <list>` | Hosts to answer, comma-separated (replaces `http.allowedHosts`) | local names and IP addresses         |
+| `--config <path>`        | Path to explicit config file                                    | `bascik.config.js`, `.mjs`, or `.ts` |
+| `--env-file <path>`      | Custom environment file path                                    | `./.env`                             |
+| `--site-url <url>`       | Override canonical site URL                                     | `process.env.BASCIK_SITE_URL`        |
 
 ```sh
 # Start dev server on custom port
@@ -120,6 +121,15 @@ curl http://localhost:3000/__bascik/graph.json
 - **When it answers 503.** While the site first builds, the endpoint answers `503` with `Retry-After: 1`: until each template has run its routes script, the graph would list fewer pages than the site has. If the first build fails, it answers with what it knows. After a component edit that rebuilt no page, the first request loads the component list (and prints its warnings) once; the next requests reuse it. A component list that cannot load (two files for one tag name) is reported in the graph's `errors`, as `bascik --graph` reports it, and is not tried again until a component changes. A pages directory that cannot be read is a `500` with the reason as JSON.
 - **Under `base`**, the path is `<base>__bascik/graph.json`, as `/bascik-live-reload` is. It is checked against [`http.allowedHosts`](/configuration#http) like every other dev response.
 - **Development only.** `bascik --server` answers `404`, and a [serverless bundle](/cli#serverless-bundles-target) has no such route.
+
+## Information for Editors and Agents
+
+A tool that drives the dev server, such as a visual editor or a coding agent, can ask it to record what it knows about each page in the page itself. Each setting is off by default, applies only to the dev server, and leaves `bascik --build` and `bascik --server` output unchanged:
+
+- [`sourcePositions`](/configuration#sourcepositions): the file, line and column each element was written at.
+- [`originMarkers`](/configuration#originmarkers): what produced each element: a component, a slot, or a build, server or stream script, with its file and line. Server and stream script output is marked on each request.
+- [`sourceHashes`](/configuration#sourcehashes): the source files a page was compiled from, with the hash of each.
+- [`devScripts`](/configuration#devscripts): the tool's own scripts, loaded on every page.
 
 ## This Website's Build: A Real-World Example
 

@@ -23,6 +23,7 @@ import {
   normalizeScopableOption,
   deepMerge,
   readServerHostEnv,
+  readAllowedHostsEnv,
   readServerPortEnv,
 } from "./config.ts";
 
@@ -798,5 +799,53 @@ describe("readServerPortEnv", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe("readAllowedHostsEnv (BASCIK_ALLOWED_HOSTS)", () => {
+  it("reads a comma-separated list; unset, empty or only commas is unset", () => {
+    expect(readAllowedHostsEnv("local,preview.example.test")).toEqual([
+      "local",
+      "preview.example.test",
+    ]);
+    expect(readAllowedHostsEnv(undefined)).toBeUndefined();
+    expect(readAllowedHostsEnv("")).toBeUndefined();
+    expect(readAllowedHostsEnv(" , ")).toBeUndefined();
+  });
+
+  it("is fatal on an invalid entry, naming the variable and the entry", () => {
+    expect(() => readAllowedHostsEnv("local,https://x.example.test")).toThrow(
+      /invalid BASCIK_ALLOWED_HOSTS .*"https:\/\/x\.example\.test" is not a hostname without scheme or port/,
+    );
+  });
+});
+
+describe("initBascikConfig allowedHosts override", () => {
+  it("replaces http.allowedHosts from the config file and keeps other http keys", () => {
+    const { BascikConfig: cfg } = initBascikConfig(
+      { http: { allowedHosts: ["frontdesk.lan"], port: 3000 } },
+      {},
+      { allowedHosts: ["local", "preview.example.test"] },
+    );
+    expect(cfg.http.allowedHosts).toEqual(["local", "preview.example.test"]);
+    expect(cfg.http.port).toBe(3000);
+  });
+
+  it("beats a mode override too", () => {
+    const { BascikConfig: cfg } = initBascikConfig(
+      {},
+      { server: { http: { allowedHosts: "*" } } },
+      { isProdServer: true, allowedHosts: ["app.example.test"] },
+    );
+    expect(cfg.http.allowedHosts).toEqual(["app.example.test"]);
+  });
+
+  it("leaves the configured list alone when no override is passed", () => {
+    const { BascikConfig: cfg } = initBascikConfig(
+      { http: { allowedHosts: "local" } },
+      {},
+      {},
+    );
+    expect(cfg.http.allowedHosts).toBe("local");
   });
 });

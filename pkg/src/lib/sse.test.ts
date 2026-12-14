@@ -59,7 +59,7 @@ describe("SseManager", () => {
 
     const client = sseManager.addClient(mockRes);
     expect(client).toBeDefined();
-    expect(writes).toContain("data: connected\n\n");
+    expect(writes).toContain(`data: connected boot=${sseManager.boot}\n\n`);
   });
 
   it("tells a connecting page how long ago the static assets last changed, after connected", () => {
@@ -68,12 +68,16 @@ describe("SseManager", () => {
       const before = makeMockRes();
       sseManager.addClient(before.mockRes, "/", "7");
       // No change since the server started: nothing to compare.
-      expect(before.writes).toEqual(["data: connected 7\n\n"]);
+      expect(before.writes).toEqual([
+        `data: connected 7 boot=${sseManager.boot}\n\n`,
+      ]);
 
       recordStaticAssetChange(performance.now() - 250);
       const after = makeMockRes();
       sseManager.addClient(after.mockRes, "/", "7");
-      expect(after.writes[0]).toBe("data: connected 7\n\n");
+      expect(after.writes[0]).toBe(
+        `data: connected 7 boot=${sseManager.boot}\n\n`,
+      );
       const age = Number(/^data: assets (\d+)\n\n$/.exec(after.writes[1])?.[1]);
       expect(age).toBeGreaterThanOrEqual(250);
       expect(age).toBeLessThan(5000);
