@@ -1127,7 +1127,7 @@ export const createRequestHandler = () => {
 
       // ── Event stream SSE (event-stream.ts) ───────────────────────────────
       // Dev only, behind the host guard like every route. A `hello`, the
-      // backlog, then each new event. A client that disconnects or falls more
+      // backlog (after a `Last-Event-ID`, only what is newer), then each new event. A client that disconnects or falls more
       // than EVENT_CLIENT_BUFFER_LIMIT_BYTES behind is dropped without error.
       if (pathname === EVENT_STREAM_PATH) {
         if (BascikConfig.isProdServer) {
@@ -1163,7 +1163,11 @@ export const createRequestHandler = () => {
         }
         responseStatus = 200;
         res.respond(200, eventStreamHeaders);
-        attachEventStreamClient(res);
+        const lastEventId = req.headers["last-event-id"];
+        attachEventStreamClient(
+          res,
+          typeof lastEventId === "string" ? lastEventId : undefined,
+        );
         return;
       }
 

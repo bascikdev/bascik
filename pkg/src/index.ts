@@ -17,7 +17,9 @@ import { stripColors } from "./lib/colors.ts";
 import {
   EVENT_SCHEMA_VERSION,
   EVENTS_ENV_VAR,
+  elapsedMs,
   emitErrorEvents,
+  emitEvent,
   forwardBuildErrorsAsEvents,
   moveHumanOutputToStderr,
   startEventBacklog,
@@ -274,6 +276,13 @@ export const runCli = async (
     // falls through
     case "build":
     default: {
+      const startedAt = performance.now();
+      // `--build` ends its events with `done`, so a reader knows it finished
+      // and how; the dev server's `ready` and `error` events say that instead.
+      const sendDone = (ok: boolean): void => {
+        if (decision.action === "build")
+          emitEvent({ kind: "done", ok, ms: elapsedMs(startedAt) });
+      };
       const { runTranspile } = await import("./transpile.ts");
       // A build has no server, and a dev boot has none yet: until one takes
       // the signals over, a SIGINT, SIGTERM or SIGHUP stops the pipeline.exec
@@ -295,10 +304,12 @@ export const runCli = async (
           });
         }
         await runTranspile({ exitOnError: options.exitOnFinish !== false });
+        sendDone(true);
         return { action: decision.action, exitCode: 0 };
       } catch (err) {
         // Every failure that ended the build or the dev boot, as events.
         emitErrorEvents(err);
+        sendDone(false);
         if (options.exitOnFinish !== false) {
           // A signal is already ending the process, and stopping the exec
           // children is what failed the build: that exit keeps its signal.

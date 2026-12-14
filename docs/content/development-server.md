@@ -111,6 +111,7 @@ An editor or tool that drives the dev server can follow what it does: when it is
 
 - **A file or stdout:** `bascik --events .bascik/events.ndjson` appends one JSON object per line, and `--events -` writes them to stdout. `bascik --build --events ...` reports a build the same way. The flag's rules are in [CLI](/cli#machine-readable-events-events).
 - **Server-sent events:** `GET /__bascik/events` streams each event as `data: <json>`, with or without `--events`. A new connection first gets the `hello` event, then the latest `ready` event (kept even after newer events pushed it out), then the most recent 500 events, oldest first, so a tool that connects late still sees where the site is served and the latest failures. Then it gets each new event as it happens.
+- **No event twice:** every SSE event but `hello` has an `id:` (`<run>-<number>`). A client that reconnects with the last id it saw in `Last-Event-ID`, as a browser's `EventSource` does by itself, gets only newer events. The run part changes each time the dev server starts, so an id from before a restart replays everything kept.
 
 ```sh
 curl -N http://localhost:8080/__bascik/events
@@ -118,16 +119,19 @@ curl -N http://localhost:8080/__bascik/events
 
 Every event has `kind` and `time` (an ISO 8601 timestamp). The kinds:
 
-| `kind`    | Fields                                              | When                                                                                                                                                                |
-| --------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`   | `version`, `bascik`, `mode`                         | First, on every run and every connection. `version` is the event format's version (now `1`), `bascik` the installed Bascik version, `mode` `"dev"` or `"build"`     |
-| `ready`   | `url`                                               | The dev server has compiled the site and serves it at `url`, the port it really bound (Bascik moves to a free port when the configured one is taken)                |
-| `rebuild` | `files`, `ms`                                       | The work a change started has ended, failed or not. `files` are the changed files, relative to the project folder; `more` counts the files left out of a long list  |
-| `script`  | `type`, `file`, `ms`, `ok`                          | A script ran. `type` is `build`, `build-once`, `routes`, `server` or `stream`; `ok` is `false` when it threw or timed out                                           |
-| `error`   | `code`, `message`, and `file` and `line` when known | Something failed. `code` is one of `build-script`, `routes-script`, `server-script`, `component-syntax`, `component-css-syntax`, `page`, `exec`, `watch` or `other` |
-| `exec`    | `name`, `ms`, `exitCode`                            | A `pipeline.exec` script ended. `exitCode` is `null` when it could not start or was stopped for running too long                                                    |
+| `kind`    | Fields                                                        | When                                                                                                                                                                |
+| --------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`   | `version`, `bascik`, `mode`                                   | First, on every run and every connection. `version` is the event format's version (now `1`), `bascik` the installed Bascik version, `mode` `"dev"` or `"build"`     |
+| `ready`   | `url`                                                         | The dev server has compiled the site and serves it at `url`, the port it really bound (Bascik moves to a free port when the configured one is taken)                |
+| `rebuild` | `files`, `ms`, and `more` when the list was shortened         | The work a change started has ended, failed or not. `files` are the changed files, relative to the project folder; `more` counts the files left out of a long list  |
+| `script`  | `type`, `file`, `ms`, `ok`                                    | A script ran. `type` is `build`, `build-once`, `routes`, `server` or `stream`; `ok` is `false` when it threw or timed out                                           |
+| `error`   | `code`, `message`, and `file`, `line` and `column` when known | Something failed. `code` is one of `build-script`, `routes-script`, `server-script`, `component-syntax`, `component-css-syntax`, `page`, `exec`, `watch` or `other` |
+| `exec`    | `name`, `ms`, `exitCode`                                      | A `pipeline.exec` script ended. `exitCode` is `null` when it could not start or was stopped for running too long                                                    |
+| `done`    | `ok`, `ms`                                                    | `bascik --build` only, last: the build ended, and `ok` says whether it succeeded                                                                                    |
 
-Branch on `kind` and `code`; `message` is for people and its wording may change. A field may be added to an event in a later release without a new `version`; a changed or removed field gets a new `version`. In dev, an `error` event goes out for every failure the [browser error overlay](#browser-error-overlay) shows, and for a failure that stops the server from starting, including a `pipeline.exec` script that fails before the server starts. `bascik --build` sends an `error` event for each failure that ends the build, and with `pipeline.onExecError: "warn"` also for each exec script failure it carries on past.
+Branch on `kind` and `code`; `message` is for people and its wording may change. A field may be added to an event in a later release without a new `version`; a changed or removed field gets a new `version`. In dev, an `error` event goes out for every failure the [browser error overlay](#browser-error-overlay) shows, and for a failure that stops the server from starting, including a `pipeline.exec` script that fails before the server starts. A server or stream script that fails while answering a request sends an `error` event with code `server-script`, at the line in your file the failure names, besides its `script` event with `ok: false`. `bascik --build` sends an `error` event for each failure that ends the build, and with `pipeline.onExecError: "warn"` also for each exec script failure it carries on past.
+
+A `rebuild` event does not say whether the work succeeded: it says the work ended. A save that failed has sent its `error` events by then, and the next `rebuild` without an `error` for the same file means the file builds again. In a build, `done` says how it ended.
 
 What is left out, and why:
 
@@ -136,11 +140,10 @@ What is left out, and why:
 
 Limits:
 
-- An event takes at most **2 KiB** of JSON. A longer one is shortened: a long `message`, `file` or `url` is cut and ends in `… (truncated)`, and a long `files` list keeps its first entries.
-
+- An event takes at most **2 KiB** of JSON. A longer one is shortened: a long `message`, `file`, `url` or `name` is cut and ends in `… (truncated)`, and a long `files` list keeps its first entries.
 - The server keeps the most recent **500 events** for new connections; older ones are dropped.
 - At most **20 connections** at once. One more gets `503`.
-- A connection that stops reading is closed once **1 MiB** of events waits for it, so a stuck tool cannot hold the server's memory. Reconnect to get the recent events again.
+- A connection that stops reading is closed once more than **1 MiB** of new events waits for it, beyond what its replay left waiting (at most about 1 MB), so a stuck tool cannot hold the server's memory. Reconnect with `Last-Event-ID` to get what it missed, while the server still keeps it.
 - The endpoint answers only on the dev server and only to the hosts the dev server accepts. `bascik --server` answers `404`.
 
 ## This Website's Build: A Real-World Example

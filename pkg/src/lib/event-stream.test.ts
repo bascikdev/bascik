@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -307,11 +307,21 @@ describe("openEventSink", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("refuses a file in a folder that does not exist, naming the folder", () => {
+  it("creates a missing folder, as --log does", async () => {
+    const sink = openEventSink(".bascik/runs/events.ndjson", "--events", dir);
+    sink.write("{}\n");
+    sink.close();
+    expect(
+      await readFile(join(dir, ".bascik/runs/events.ndjson"), "utf8"),
+    ).toBe("{}\n");
+  });
+
+  it("refuses a path through a file, naming the folder it cannot create", async () => {
+    await writeFile(join(dir, "notes.txt"), "a file");
     expect(() =>
-      openEventSink("missing/events.ndjson", "--events", dir),
+      openEventSink("notes.txt/events.ndjson", "--events", dir),
     ).toThrow(
-      `[bascik] error: --events "missing/events.ndjson": the folder ${join(dir, "missing")} does not exist.`,
+      `[bascik] error: --events "notes.txt/events.ndjson": cannot create the folder ${join(dir, "notes.txt")}, because a file is in the way.`,
     );
   });
 
@@ -339,7 +349,7 @@ describe("openEventSink", () => {
 });
 
 describe("the event bus", () => {
-  it("records nothing, and costs nothing, when no sink or backlog is set", () => {
+  it("records nothing, and returns at once, when no sink or backlog is set", () => {
     expect(eventsRecorded()).toBe(false);
     emitEvent({ kind: "ready", url: "http://localhost:3000" });
     expect(eventBacklog()).toEqual([]);
@@ -413,9 +423,10 @@ describe("the event bus", () => {
   it("opens the target through startEventSink and fails before writing for a bad one", async () => {
     const dir = await mkdtemp(join(tmpdir(), "bascik-events-"));
     try {
-      expect(() =>
-        startEventSink("nowhere/events.ndjson", "--events", HELLO, dir),
-      ).toThrow("does not exist");
+      await mkdir(join(dir, "taken"));
+      expect(() => startEventSink("taken", "--events", HELLO, dir)).toThrow(
+        "is a folder",
+      );
       expect(eventsRecorded()).toBe(false);
       startEventSink("events.ndjson", "--events", HELLO, dir);
       emitEvent({ kind: "ready", url: "http://localhost:3000" });
@@ -510,6 +521,7 @@ describe("error events", () => {
         message: scriptError.message,
         file: "src/components/book-card.html",
         line: 4,
+        column: 2,
       },
     ]);
   });
@@ -625,11 +637,21 @@ const fakeResponse = () => {
     on: (event: string, cb: () => void) => emitter.on(event, cb),
     off: (event: string, cb: () => void) => emitter.off(event, cb),
   } as unknown as BascikResponse;
+  const dataOf = (frame: string): string | undefined =>
+    frame
+      .split("\n")
+      .find((line) => line.startsWith("data: "))
+      ?.slice(6);
   const events = () =>
     state.frames
-      .filter((frame) => frame.startsWith("data: "))
-      .map((frame) => JSON.parse(frame.slice(6)) as BascikEvent);
-  return { res, state, emitter, events };
+      .map(dataOf)
+      .filter((data) => data !== undefined)
+      .map((data) => JSON.parse(data) as BascikEvent);
+  const ids = () =>
+    state.frames
+      .map((frame) => /^id: (.+)$/m.exec(frame)?.[1])
+      .filter((id) => id !== undefined);
+  return { res, state, emitter, events, ids };
 };
 
 describe("SSE clients", () => {
@@ -702,14 +724,21 @@ describe("SSE clients", () => {
     expect(client.state.writableLength).toBeLessThanOrEqual(
       EVENT_CLIENT_BUFFER_LIMIT_BYTES,
     );
-    client.state.neverDrains = false;
-    client.state.writableLength = 0;
+    // The client is still reading its replay when new events arrive: they
+    // are allowed on top of what the replay left waiting.
+    for (let i = 0; i < 10; i++)
+      emitEvent({ kind: "error", code: "page", message: "f".repeat(2500) });
+    expect(eventStreamClientCount()).toBe(1);
     emitEvent({ kind: "rebuild", files: ["src/pages/index.html"], ms: 2 });
     const kinds = client.events().map((e) => e.kind);
     expect(kinds[0]).toBe("hello");
     expect(kinds.at(-1)).toBe("rebuild");
-    // hello, the ready the ring dropped, the 500 kept, the live rebuild.
-    expect(kinds).toHaveLength(1 + 1 + EVENT_BACKLOG_LIMIT + 1);
+    // hello, the ready the ring dropped, the 500 kept, the 11 live.
+    expect(kinds).toHaveLength(1 + 1 + EVENT_BACKLOG_LIMIT + 11);
+    // A client that stays stuck is dropped once the limit is passed.
+    for (let i = 0; i < 5000 && eventStreamClientCount() > 0; i++)
+      emitEvent({ kind: "error", code: "page", message: "g".repeat(2500) });
+    expect(eventStreamClientCount()).toBe(0);
   });
 
   it("sends the latest ready after hello even once the ring dropped it", () => {
@@ -723,6 +752,36 @@ describe("SSE clients", () => {
       "hello",
       "ready",
       "rebuild",
+      "rebuild",
+      "rebuild",
+    ]);
+  });
+
+  it("numbers each frame, and after a Last-Event-ID of this run sends only what is newer", () => {
+    startEventBacklog(HELLO);
+    emitEvent({ kind: "ready", url: "http://localhost:4000" });
+    emitEvent({ kind: "rebuild", files: ["a.html"], ms: 1 });
+    const first = fakeResponse();
+    attachEventStreamClient(first.res);
+    const [readyId, rebuildId] = first.ids();
+    expect(readyId).toMatch(/^[0-9a-f]{8}-\d+$/);
+    expect(rebuildId).not.toBe(readyId);
+    emitEvent({ kind: "rebuild", files: ["b.html"], ms: 1 });
+
+    const again = fakeResponse();
+    attachEventStreamClient(again.res, rebuildId);
+    expect(again.events().map((e) => e.kind === "rebuild" && e.files)).toEqual([
+      false,
+      ["b.html"],
+    ]);
+    expect(again.events()[0].kind).toBe("hello");
+
+    // An id from another run (the server restarted) replays everything kept.
+    const restarted = fakeResponse();
+    attachEventStreamClient(restarted.res, "00000000-1");
+    expect(restarted.events().map((e) => e.kind)).toEqual([
+      "hello",
+      "ready",
       "rebuild",
       "rebuild",
     ]);

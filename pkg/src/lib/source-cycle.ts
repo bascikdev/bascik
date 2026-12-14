@@ -1,10 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { EventEmitter } from "node:events";
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import type { ExecEntry } from "./types.ts";
 import { execWatchCoversPath } from "./exec.ts";
 import { locateBuildError } from "./build-error.ts";
-import { errorCodeOf } from "./event-stream.ts";
+import {
+  elapsedMs,
+  emitEvent,
+  errorCodeOf,
+  eventsRecorded,
+} from "./event-stream.ts";
 import { isExitInProgress } from "./exit-stoppers.ts";
 import { isHeldPublicationCurrent } from "./compilation-events.ts";
 import {
@@ -90,6 +95,7 @@ export const createSourceCycle = (options: {
   };
   const flush = async () => {
     const paths = [...new Set([...failed, ...pending])];
+    const startedAt = performance.now();
     pending.clear();
     failed.clear();
     const matching = options.entries.filter((entry) => {
@@ -165,6 +171,15 @@ export const createSourceCycle = (options: {
       if (!hadError && !isExitInProgress()) report(error);
     } finally {
       options.emitter.removeListener("build-error", onError);
+      // A `rebuild` event for every cycle, failed or not (event-stream.ts).
+      if (eventsRecorded())
+        emitEvent({
+          kind: "rebuild",
+          files: paths.map((path) =>
+            relative(process.cwd(), path).replace(/\\/g, "/"),
+          ),
+          ms: elapsedMs(startedAt),
+        });
     }
   };
   return {

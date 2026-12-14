@@ -35,7 +35,8 @@
  *     backlog again. At most {@link MAX_EVENT_STREAM_CLIENTS} clients.
  */
 
-import { closeSync, openSync, writeSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import {
   BuildScriptError,
@@ -135,8 +136,11 @@ export type BascikEventBody =
       message: string;
       file?: string;
       line?: number;
+      column?: number;
     }
-  | { kind: "exec"; name: string; ms: number; exitCode: number | null };
+  | { kind: "exec"; name: string; ms: number; exitCode: number | null }
+  /** `--build` only: the last event, whether the build succeeded or not. */
+  | { kind: "done"; ok: boolean; ms: number };
 
 export type BascikEvent = { time: string } & BascikEventBody;
 
@@ -150,8 +154,8 @@ export const serializeEvent = (event: BascikEvent): string =>
   `${JSON.stringify(event)}\n`;
 
 /** One SSE frame carrying the same object. */
-export const eventFrame = (event: BascikEvent): string =>
-  `data: ${JSON.stringify(event)}\n\n`;
+export const eventFrame = (event: BascikEvent, id?: string): string =>
+  `${id === undefined ? "" : `id: ${id}\n`}data: ${JSON.stringify(event)}\n\n`;
 
 /** Whole milliseconds, never negative. */
 export const elapsedMs = (startedAt: number): number =>
@@ -304,7 +308,8 @@ const openFailureMessage = (
   switch (error.code) {
     case "ENOENT":
     case "ENOTDIR":
-      return `${prefix}: the folder ${dirname(path)} does not exist. Create it first, or name a file in an existing folder.`;
+    case "EEXIST":
+      return `${prefix}: cannot create the folder ${dirname(path)}, because a file is in the way. Name a path whose folders are folders.`;
     case "EISDIR":
       return `${prefix} is a folder. Name a file, such as ${target.replace(/[\\/]+$/, "")}/events.ndjson.`;
     case "EACCES":
@@ -317,7 +322,8 @@ const openFailureMessage = (
 
 /**
  * Open the events target, or throw a message that names it. `-` is stdout.
- * A file is opened for appending, so a second run adds to it; each run starts
+ * Its folder is created when missing. A file is opened for appending, so a
+ * second run adds to it; each run starts
  * with its own `hello`. `source` names where the target came from
  * (`--events` or `BASCIK_EVENTS`).
  */
@@ -332,6 +338,8 @@ export const openEventSink = (
   const path = resolve(cwd, target);
   let fd: number;
   try {
+    // A missing folder is created, as `--log` creates its own.
+    mkdirSync(dirname(path), { recursive: true });
     fd = openSync(path, "a");
   } catch (error) {
     throw new Error(
@@ -358,6 +366,24 @@ let helloBody: Extract<BascikEventBody, { kind: "hello" }> | null = null;
 /** The latest `ready`, kept beside the backlog so a late client always gets it. */
 let lastReady: BascikEvent | null = null;
 const subscribers = new Set<(event: BascikEvent) => void>();
+/**
+ * Each recorded event's place in this run, for the SSE `id:` field
+ * (`<run>-<n>`). A client that reconnects sends the last id it saw as
+ * `Last-Event-ID` and gets only newer events; `run` changes with every dev
+ * server start, so an id from an earlier run replays everything kept.
+ */
+const runId = randomUUID().slice(0, 8);
+let eventCount = 0;
+const eventNumbers = new WeakMap<BascikEvent, number>();
+const sseId = (event: BascikEvent): string | undefined => {
+  const n = eventNumbers.get(event);
+  return n === undefined ? undefined : `${runId}-${n}`;
+};
+/** The event number in a `Last-Event-ID` of this run, or -1 for none or another run's. */
+const lastSeenNumber = (lastEventId: string | undefined): number => {
+  const match = /^([0-9a-f]{8})-(\d+)$/.exec(lastEventId?.trim() ?? "");
+  return match && match[1] === runId ? Number(match[2]) : -1;
+};
 let warn: (message: string) => void = (message) => console.warn(message);
 
 /** Whether this thread records events (a sink, the dev backlog, or a relay to the main thread). */
@@ -386,13 +412,14 @@ const writeToSink = (event: BascikEvent): void => {
 
 const deliver = (event: BascikEvent): void => {
   if (event.kind === "ready") lastReady = event;
+  eventNumbers.set(event, ++eventCount);
   writeToSink(event);
   backlog?.push(event);
   for (const subscriber of subscribers) subscriber(event);
 };
 
 /**
- * Record one event. Free when nothing records: no sink, no dev backlog, no
+ * Record one event. Returns at once when nothing records: no sink, no dev backlog, no
  * relay (`bascik --server`, a build without `--events`).
  */
 export const emitEvent = (body: BascikEventBody): void => {
@@ -576,13 +603,16 @@ export const errorEventsOf = (
       ),
       ...(file !== undefined ? { file } : {}),
       ...(located?.line !== undefined ? { line: located.line } : {}),
+      ...(located?.column !== undefined ? { column: located.column } : {}),
     });
   };
   visit(error);
   return out;
 };
 
-/** Record every failure in `error` as an `error` event. */
+/** The emitters {@link forwardBuildErrorsAsEvents} already listens to. */
+const forwardedEmitters = new WeakSet<object>();
+
 /**
  * The dev server: every failure the browser overlay is told about (a
  * `build-error` on the event bus) is an `error` event too. Installed before
@@ -590,7 +620,6 @@ export const errorEventsOf = (
  * emitter. A failure without a `code` gets the one its message's header names
  * (see {@link errorCodeOf}).
  */
-const forwardedEmitters = new WeakSet<object>();
 export const forwardBuildErrorsAsEvents = (emitter: {
   on(
     name: "build-error",
@@ -599,6 +628,7 @@ export const forwardBuildErrorsAsEvents = (emitter: {
       code?: ErrorEventCode;
       file?: string;
       line?: number;
+      column?: number;
     }) => void,
   ): unknown;
 }): void => {
@@ -611,10 +641,12 @@ export const forwardBuildErrorsAsEvents = (emitter: {
       message: stripColors(failure.message),
       ...(failure.file !== undefined ? { file: failure.file } : {}),
       ...(failure.line !== undefined ? { line: failure.line } : {}),
+      ...(failure.column !== undefined ? { column: failure.column } : {}),
     }),
   );
 };
 
+/** Record every failure in `error` as an `error` event. */
 export const emitErrorEvents = (error: unknown): void => {
   if (!eventsRecorded()) return;
   for (const body of errorEventsOf(error)) emitEvent(body);
@@ -657,6 +689,8 @@ export const timeScript = async <T>(
 interface EventStreamClient {
   res: BascikResponse;
   unsubscribe: () => void;
+  /** Bytes the replay left waiting when it ended; allowed on top of the live limit. */
+  replayBytes: number;
 }
 
 const clients = new Set<EventStreamClient>();
@@ -683,7 +717,8 @@ const bufferedBytes = (res: BascikResponse): number =>
  * Write one frame. A client that is gone (ECONNRESET, EPIPE, a destroyed
  * stream) is closed and forgotten; nothing is thrown. For a live frame
  * (`checkBuffer`), so is a client with more than
- * {@link EVENT_CLIENT_BUFFER_LIMIT_BYTES} waiting: it has stopped reading.
+ * {@link EVENT_CLIENT_BUFFER_LIMIT_BYTES} waiting beyond what its replay
+ * left waiting (at most about 1 MB): it has stopped reading.
  * The replay on connect is not checked, because it is bounded by
  * construction (the hello, the ready and at most {@link EVENT_BACKLOG_LIMIT}
  * events of at most {@link EVENT_MAX_BYTES} each).
@@ -705,7 +740,8 @@ const sendToClient = (
   }
   if (
     checkBuffer &&
-    bufferedBytes(client.res) > EVENT_CLIENT_BUFFER_LIMIT_BYTES
+    bufferedBytes(client.res) >
+      EVENT_CLIENT_BUFFER_LIMIT_BYTES + client.replayBytes
   )
     closeClient(client);
 };
@@ -720,11 +756,23 @@ export const eventStreamClientCount = (): number => clients.size;
 /**
  * Serve one SSE client whose 200 and headers are already sent: a `hello`,
  * the latest `ready` (when the ring no longer holds it), the backlog oldest
- * first, then every new event as it happens. The caller
- * checks {@link eventStreamAtCapacity} before committing the 200.
+ * first, then every new event as it happens. A `lastEventId` of this run
+ * (the `Last-Event-ID` a reconnecting client sends) leaves out every event it
+ * already had. The caller checks {@link eventStreamAtCapacity} before
+ * committing the 200.
  */
-export const attachEventStreamClient = (res: BascikResponse): void => {
-  const client: EventStreamClient = { res, unsubscribe: () => {} };
+export const attachEventStreamClient = (
+  res: BascikResponse,
+  lastEventId?: string,
+): void => {
+  const client: EventStreamClient = {
+    res,
+    unsubscribe: () => {},
+    replayBytes: 0,
+  };
+  const seen = lastSeenNumber(lastEventId);
+  const isNew = (event: BascikEvent): boolean =>
+    (eventNumbers.get(event) ?? 0) > seen;
   clients.add(client);
   res.on("close", () => closeClient(client));
   if (helloBody)
@@ -734,15 +782,19 @@ export const attachEventStreamClient = (res: BascikResponse): void => {
       false,
     );
   const kept = eventBacklog();
-  if (lastReady && !kept.includes(lastReady))
-    sendToClient(client, eventFrame(lastReady), false);
+  if (lastReady && !kept.includes(lastReady) && isNew(lastReady))
+    sendToClient(client, eventFrame(lastReady, sseId(lastReady)), false);
   for (const event of kept) {
     if (!clients.has(client)) return;
-    sendToClient(client, eventFrame(event), false);
+    if (isNew(event))
+      sendToClient(client, eventFrame(event, sseId(event)), false);
   }
   if (!clients.has(client)) return;
+  // What the replay left waiting is allowed on top of the live limit, so a
+  // client still reading a large replay is not dropped by the next event.
+  client.replayBytes = bufferedBytes(res);
   client.unsubscribe = subscribeEvents((event) =>
-    sendToClient(client, eventFrame(event)),
+    sendToClient(client, eventFrame(event, sseId(event))),
   );
   if (!heartbeat) {
     heartbeat = setInterval(() => {

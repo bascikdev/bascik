@@ -282,10 +282,10 @@ With `-`, stdout carries only events and everything Bascik prints for people goe
 Rules:
 
 - **Dev server and `--build` only.** `--events` with `--server`, `--check`, `bascik add`, or adapter development (`--target` without `--build`) is an error. `bascik --server` and adapter development ignore a `BASCIK_EVENTS` in their environment with a warning; the other commands do not read it.
-- **The file is appended to.** Each run starts with a `hello` line, so one file can hold several runs. The folder must exist.
-- **A path that cannot be opened stops the command before any work**, with a message that names the problem, such as a missing folder or a path that is a folder.
+- **The file is appended to.** Each run starts with a `hello` line, so one file can hold several runs, and a missing folder is created, as for `--log`. A `--build` run ends with a `done` line that says whether the build succeeded.
+- **A path that cannot be opened stops the command before any work**, with a message that names the problem, such as a path that is a folder or a folder that cannot be created because a file is in the way.
 - **A write that fails later** (a full disk, a closed pipe) prints one warning, stops writing events, and lets the build or the dev server carry on. Events are written synchronously, so none is lost when the process exits. A reader of `-` that stops reading without closing the pipe holds Bascik up for about one second, once; that write then counts as failed.
-- `pipeline.exec` scripts do not inherit `BASCIK_EVENTS`, so a script that runs Bascik again does not write into the same stream.
+- `pipeline.exec` scripts and build scripts do not inherit `BASCIK_EVENTS`, so a script that runs Bascik again does not write into the same stream.
 
 The dev server also serves the same events to a browser or tool at `GET /__bascik/events`, with or without `--events`. Every event, its fields, and that endpoint are described in [Development Server](/development-server#machine-readable-events).
 

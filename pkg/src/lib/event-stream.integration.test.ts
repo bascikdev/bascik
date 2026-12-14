@@ -73,7 +73,8 @@ const createProject = async (): Promise<void> => {
     // and exits with the code the test asks for.
     "scripts/prepare-books.mjs": `import { writeFileSync } from "node:fs";
 console.log("preparing the book list");
-writeFileSync("prepared.txt", "yes");
+// Records the BASCIK_EVENTS it was given: exec children get none.
+writeFileSync("prepared.txt", String(process.env.BASCIK_EVENTS));
 process.exit(Number(process.env.PREPARE_EXIT ?? 0));
 `,
     "src/pages/index.html": page(
@@ -176,8 +177,10 @@ const connect = async (
         while ((end = buffer.indexOf("\n\n")) !== -1) {
           const frame = buffer.slice(0, end);
           buffer = buffer.slice(end + 2);
-          if (frame.startsWith("data: "))
-            events.push(JSON.parse(frame.slice(6)) as BascikEvent);
+          const data = frame
+            .split("\n")
+            .find((line) => line.startsWith("data: "));
+          if (data) events.push(JSON.parse(data.slice(6)) as BascikEvent);
         }
       });
       res.on("error", () => {});
@@ -298,10 +301,11 @@ describe("bascik --build --events", () => {
 
   it("fails at startup, before any work, for a target it cannot open", async () => {
     await createProject();
-    const missing = run(["--build", "--events", "logs/events.ndjson"]);
-    expect(await missing.exit).toBe(1);
-    expect(missing.stderr()).toContain(
-      '[bascik] error: --events "logs/events.ndjson": the folder',
+    await writeFile(join(root, "notes.txt"), "a file");
+    const blocked = run(["--build", "--events", "notes.txt/events.ndjson"]);
+    expect(await blocked.exit).toBe(1);
+    expect(blocked.stderr()).toContain(
+      '[bascik] error: --events "notes.txt/events.ndjson": cannot create the folder',
     );
     await mkdir(join(root, "logs"));
     const folder = run(["--build"], { BASCIK_EVENTS: "logs" });
@@ -312,11 +316,29 @@ describe("bascik --build --events", () => {
     expect(existsSync(join(root, "prepared.txt"))).toBe(false);
   }, 60_000);
 
+  it("creates the documented .bascik folder, lets the flag beat the variable, and keeps both from exec children", async () => {
+    await createProject();
+    const result = run(["--build", "--events", ".bascik/events.ndjson"], {
+      BASCIK_EVENTS: "from-env.ndjson",
+    });
+    expect(await result.exit).toBe(0);
+    const events = await readEvents(join(root, ".bascik/events.ndjson"));
+    expect(events[0].kind).toBe("hello");
+    expect(events.at(-1)).toMatchObject({ kind: "done", ok: true });
+    expect(existsSync(join(root, "from-env.ndjson"))).toBe(false);
+    expect(await readFile(join(root, "prepared.txt"), "utf8")).toBe(
+      "undefined",
+    );
+  }, 60_000);
+
   it("serves no event stream from bascik --server (404)", async () => {
     await createProject();
     expect(await run(["--build"]).exit).toBe(0);
     const port = await freePort();
-    const server = run(["--server", "--port", String(port)]);
+    // BASCIK_EVENTS does not apply to --server: a warning, and no file.
+    const server = run(["--server", "--port", String(port)], {
+      BASCIK_EVENTS: "server-events.ndjson",
+    });
     const url = `http://localhost:${port}`;
     await waitFor(
       async () =>
@@ -324,11 +346,143 @@ describe("bascik --build --events", () => {
       "the production server",
     );
     expect(await status(`${url}/__bascik/events`)).toBe(404);
+    expect(server.stderr()).toContain(
+      "[bascik] warning: BASCIK_EVENTS is ignored by bascik --server",
+    );
+    expect(existsSync(join(root, "server-events.ndjson"))).toBe(false);
     await stop(server.child);
   }, 60_000);
 });
 
 describe("dev server events", () => {
+  it("reports request-time server and stream scripts, and a server script that fails, with its file and line", async () => {
+    await createProject();
+    await write({
+      "src/pages/shelf.html": page(
+        "Shelf",
+        '<p><script data-bascik-server>export default () => "<b>Dune</b>";</script></p>',
+      ),
+      "src/pages/feed.html": page(
+        "Feed",
+        '<p><script data-bascik-stream>export default async () => "<i>Emma</i>";</script></p>',
+      ),
+      "src/pages/broken.html": `<!doctype html><html lang="en"><head><title>Broken</title></head><body>
+<p><script data-bascik-server>
+export default () => { throw new Error("the shelf is missing"); };
+</script></p>
+</body></html>`,
+    });
+    const port = await freePort();
+    const file = join(root, "events.ndjson");
+    const dev = run(["--port", String(port), "--events", file]);
+    const url = `http://localhost:${port}`;
+    await waitFor(
+      () => (/Server running at/.test(dev.stdout()) ? true : undefined),
+      "the dev server",
+    );
+    await waitFor(
+      async () =>
+        (await readEvents(file)).some((e) => e.kind === "ready")
+          ? true
+          : undefined,
+      "the ready event",
+    );
+    expect(await status(`${url}/shelf`)).toBe(200);
+    expect(await status(`${url}/feed`)).toBe(200);
+    expect(await status(`${url}/broken`)).toBe(500);
+    const events = await waitFor(async () => {
+      const written = await readEvents(file);
+      return written.filter((e) => e.kind === "script").length >= 3 &&
+        written.some((e) => e.kind === "error")
+        ? written
+        : undefined;
+    }, "the script and error events");
+    const scripts = events.filter((e) => e.kind === "script");
+    expect(scripts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "server",
+          file: "src/pages/shelf.html",
+          ok: true,
+        }),
+        expect.objectContaining({
+          type: "stream",
+          file: "src/pages/feed.html",
+          ok: true,
+        }),
+        expect.objectContaining({
+          type: "server",
+          file: "src/pages/broken.html",
+          ok: false,
+        }),
+      ]),
+    );
+    expect(events.filter((e) => e.kind === "error")).toEqual([
+      expect.objectContaining({
+        code: "server-script",
+        file: "src/pages/broken.html",
+        line: 3,
+        message: expect.stringContaining("the shelf is missing"),
+      }),
+    ]);
+
+    // The route itself: HEAD gets headers only, and one client past the
+    // cap of 20 gets 503.
+    const head = await new Promise<IncomingMessage>((done, fail) => {
+      const req = request(
+        `${url}/__bascik/events`,
+        { method: "HEAD" },
+        (res) => {
+          res.resume();
+          done(res);
+        },
+      );
+      req.on("error", fail);
+      req.end();
+    });
+    expect(head.statusCode).toBe(200);
+    expect(head.headers["content-type"]).toBe("text/event-stream");
+    for (let i = 0; i < 20; i++) await connect(url);
+    expect(await status(`${url}/__bascik/events`)).toBe(503);
+  }, 120_000);
+
+  it("reports a rebuild for a file an exec entry watches", async () => {
+    await createProject();
+    await write({
+      "bascik.config.mjs": `export default {
+  generate: { sitemap: false, robots: false },
+  pipeline: {
+    exec: [{ script: "scripts/prepare-books.mjs", watch: ["content/"] }],
+  },
+};
+`,
+      "content/books.json": "[]",
+    });
+    const port = await freePort();
+    const file = join(root, "events.ndjson");
+    const dev = run(["--port", String(port), "--events", file]);
+    await waitFor(
+      () => (/Server running at/.test(dev.stdout()) ? true : undefined),
+      "the dev server",
+    );
+    await waitFor(
+      async () =>
+        (await readEvents(file)).some((e) => e.kind === "ready")
+          ? true
+          : undefined,
+      "the ready event",
+    );
+    await writeFile(join(root, "content/books.json"), '["Dune"]');
+    const rebuild = await waitFor(
+      async () =>
+        (await readEvents(file)).find(
+          (e) => e.kind === "rebuild" && e.files.includes("content/books.json"),
+        ),
+      "a rebuild for content/books.json",
+    );
+    expect(rebuild).toMatchObject({ kind: "rebuild" });
+  }, 120_000);
+
   it("reports ready with the port it really bound, and streams rebuild and script events over SSE", async () => {
     await createProject();
     // Hold the asked-for port so the dev server falls back to the next one.

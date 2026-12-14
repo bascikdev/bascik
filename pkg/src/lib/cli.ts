@@ -656,7 +656,7 @@ Options:
                      directory.pages (repeatable; only with --build)
   --target <name>    Run an adapter's local runtime with watch and live reload.
                      With --build, emit a deployment bundle under dist/.bascik/<name>/.
-  --events <path>    Append machine-readable events (NDJSON) to a file; "-"
+  --events <path|->  Append machine-readable events (NDJSON) to a file; "-"
                      writes them to stdout and moves all other output to
                      stderr (dev server and --build; overrides BASCIK_EVENTS)
   --port <n>         Override the server port

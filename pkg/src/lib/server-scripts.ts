@@ -36,6 +36,7 @@ import {
 } from "./directive-source.ts";
 import { ServerScriptError } from "./build-error.ts";
 import { elapsedMs, emitEvent, eventsRecorded } from "./event-stream.ts";
+import { stripColors } from "./colors.ts";
 import {
   serverScriptPagePath,
   serverSidecarRegistry,
@@ -528,7 +529,7 @@ export const runServerScriptJobOutput = async (
   filePath?: string,
   signal?: AbortSignal,
 ): Promise<ScriptJobOutput> => {
-  const failure = { failed: false };
+  const failure: ServerScriptFailure = { failed: false };
   const invoke = () =>
     invokeServerScriptJob(
       job,
@@ -548,7 +549,9 @@ export const runServerScriptJobOutput = async (
   const file = containingFile
     ? relative(process.cwd(), containingFile).replace(/\\/g, "/")
     : new URL(request.url).pathname;
-  const report = (): void =>
+  // A failure is also an `error` event, as a compile failure is: its file
+  // and line are where the description first names this script's file.
+  const report = (thrown?: unknown): void => {
     emitEvent({
       kind: "script",
       type: job.mode,
@@ -556,12 +559,25 @@ export const runServerScriptJobOutput = async (
       ms: elapsedMs(startedAt),
       ok: !failure.failed,
     });
+    if (!failure.failed) return;
+    emitEvent({
+      kind: "error",
+      code: "server-script",
+      message: stripColors(
+        failure.message ??
+          (thrown instanceof Error ? thrown.message : String(thrown)),
+      ),
+      file: failure.file ?? file,
+      ...(failure.line !== undefined ? { line: failure.line } : {}),
+      ...(failure.column !== undefined ? { column: failure.column } : {}),
+    });
+  };
   let output: ScriptJobOutput;
   try {
     output = await invoke();
   } catch (error) {
     failure.failed = true;
-    report();
+    report(error);
     throw error;
   }
   if (typeof output === "string") {
@@ -569,25 +585,36 @@ export const runServerScriptJobOutput = async (
     return output;
   }
   const chunks = output;
+  let thrown: unknown;
   return (async function* () {
     try {
       yield* chunks;
     } catch (error) {
       failure.failed = true;
+      thrown = error;
       throw error;
     } finally {
-      report();
+      report(thrown);
     }
   })();
 };
 
-/** {@link runServerScriptJobOutput} without its event; `failure.failed` is set when the script fails. */
+/** What a failed server script said, for its `error` event. */
+interface ServerScriptFailure {
+  failed: boolean;
+  message?: string;
+  file?: string;
+  line?: number;
+  column?: number;
+}
+
+/** {@link runServerScriptJobOutput} without its events; `failure` is filled in when the script fails. */
 const invokeServerScriptJob = async (
   job: ScriptJob,
   request: Request,
   context: ServerScriptContext,
   timeoutMs: number,
-  failure: { failed: boolean },
+  failure: ServerScriptFailure,
   filePath?: string,
   signal?: AbortSignal,
 ): Promise<ScriptJobOutput> => {
@@ -735,6 +762,25 @@ const invokeServerScriptJob = async (
   // script that yields has each value and each failed pull settled the same
   // way. What is Node's own is named here.
   const startsAt = `${originalSourcePath}:${lineOffset}:${columnOffset + 1}`;
+  // What the failure said, and the first place in this file it names, for
+  // the `error` event (event-stream.ts).
+  const noteFailure = (description: string): string => {
+    failure.failed = true;
+    failure.message = description;
+    failure.file = originalSourcePath;
+    const at = description.indexOf(`${originalSourcePath}:`);
+    const place =
+      at === -1
+        ? null
+        : /^(\d+):(\d+)/.exec(
+            description.slice(at + originalSourcePath.length + 1),
+          );
+    if (place) {
+      failure.line = Number(place[1]);
+      failure.column = Number(place[2]);
+    }
+    return description;
+  };
   const ownerLine = job.sourceLine ?? job.startLine;
   return scriptJobOutput(invoked, {
     onServerScriptError: BascikConfig.scripts?.onServerScriptError ?? "error",
@@ -775,7 +821,6 @@ const invokeServerScriptJob = async (
       );
     },
     describeFailure: (err, result) => {
-      failure.failed = true;
       // Columns after a rewritten import on the same line are put back first, in module coordinates.
       const moduleReferences = runsFromFile
         ? [moduleFilePath!, pathToFileURL(moduleFilePath!).href]
@@ -805,10 +850,10 @@ const invokeServerScriptJob = async (
         // `export default`: Node's text names the module, which for an inline
         // script is a URL-encoded data: URL. Name where the script starts and
         // what it needs instead (audit 159 finding 134).
-        return (
+        return noteFailure(
           `The server script that starts at ${startsAt} has no default export. ` +
-          "Export a function that returns the markup, for example " +
-          '`export default () => "<p>Hello</p>";` (see /scripts/server).'
+            "Export a function that returns the markup, for example " +
+            '`export default () => "<p>Hello</p>";` (see /scripts/server).',
         );
       }
       // A thrown string, `null` or an empty rejection has no stack to map
@@ -819,8 +864,10 @@ const invokeServerScriptJob = async (
           isWrappedNonErrorThrow(err)) &&
         !cleanedMsg.includes(`${originalSourcePath}:`)
       )
-        return `${cleanedMsg}\n    in the script that starts at ${startsAt}`;
-      return cleanedMsg;
+        return noteFailure(
+          `${cleanedMsg}\n    in the script that starts at ${startsAt}`,
+        );
+      return noteFailure(cleanedMsg);
     },
   });
 };
