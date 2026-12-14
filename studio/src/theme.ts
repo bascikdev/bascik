@@ -31,7 +31,9 @@
  * - Every file in the folder is served at `/api/theme/<path>`, so the
  *   stylesheet's `url("fonts/x.woff2")` works; only the types in TYPES,
  *   only inside the folder (its real path, so a link cannot lead out), and
- *   at most MAX_BYTES each.
+ *   at most MAX_BYTES each. `/api/theme/logo.svg` always answers a logo:
+ *   the theme's, else a redirect to the studio's own, so the page's icon
+ *   (`<link rel="icon">`) loads with or without a theme.
  * - With no theme the studio is Bascik Studio: its own logo and look.
  */
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";

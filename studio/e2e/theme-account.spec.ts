@@ -112,6 +112,14 @@ test.afterAll(async () => {
   if (base) rmSync(base, { recursive: true, force: true });
 });
 
+test("a theme without a logo: the page's icon leads to the studio's own logo", async () => {
+  const response = await fetch(`${STUDIO}/api/theme/logo.svg`, {
+    redirect: "manual",
+  });
+  expect(response.status).toBe(302);
+  expect(response.headers.get("location")).toBe("/logo.svg");
+});
+
 async function open(page: Page, width: number): Promise<void> {
   await page.setViewportSize({ width, height: 800 });
   await page
