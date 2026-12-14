@@ -236,7 +236,13 @@ When an `id` declaration is scoped, Bascik rewrites references that resolve to t
 
 ## Request-Time Component Rendering
 
-A `data-bascik-server` or `data-bascik-stream` script can return component tags, and Bascik renders them per request with the compiler's own expansion loop. The build records every component in `.bascik/dist/components.json` when the site has any server or stream script; a static-only site gets no manifest and no change. The worked example is in [Returning component tags](/scripts#returning-component-tags), and the [pass-through demo](/testing/troubleshooting#a-component-tag-in-script-output-reaches-the-browser-as-written) shows a misspelled tag and an escaped tag sent as written. The ✕ rows are the reasons `bascik --check` prints under "Components a server or stream script cannot return"; a component with one of them is left unexpanded, never rendered wrong.
+A `data-bascik-server` or `data-bascik-stream` script can return component tags, and Bascik renders them per request with the compiler's own expansion loop.
+
+The build records every component in `.bascik/dist/components.json` when the site has any server or stream script; a static-only site gets no manifest and no change.
+
+The worked example is in [Returning component tags](/scripts#returning-component-tags), and the [pass-through demo](/testing/troubleshooting#a-component-tag-in-script-output-reaches-the-browser-as-written) shows a misspelled tag and an escaped tag sent as written.
+
+The ✕ rows are the reasons `bascik --check` prints under "Components a server or stream script cannot return"; a component with one of them is left unexpanded, never rendered wrong.
 
 > **See it live on Cloudflare Workers.** The [book catalog](https://cloudflare-adapter.bascik.dev/catalog) renders the `<book-card>` tags a server script returns, including a card with its own server script, and the [streamed catalog](https://cloudflare-adapter.bascik.dev/catalog-stream) streams them in batches.
 
@@ -416,7 +422,14 @@ The unsupported JS patterns above all involve **dynamic attribute manipulation**
 
 ### JS-only class discovery
 
-Class names that only appear in JavaScript (never in a `class="…"` HTML attribute) are automatically discovered and added to the scope map before the JS rewrite runs. This covers all class-referencing patterns: `classList.*` arguments, `.className` tokens in `querySelector` / `querySelectorAll` / `closest` / `matches` selector strings, `el.className = "…"` assignments, and `el.setAttribute("class", "…")` values. CSS-only classes (only in the `.css` file, never in HTML or JS) are scoped in CSS only, which is fine since nothing in JS needs to reference them.
+Class names that only appear in JavaScript (never in a `class="…"` HTML attribute) are automatically discovered and added to the scope map before the JS rewrite runs. This covers all class-referencing patterns:
+
+- `classList.*` arguments
+- `.className` tokens in `querySelector` / `querySelectorAll` / `closest` / `matches` selector strings
+- `el.className = "…"` assignments
+- `el.setAttribute("class", "…")` values
+
+CSS-only classes (only in the `.css` file, never in HTML or JS) are scoped in CSS only, which is fine since nothing in JS needs to reference them.
 
 The exception is `innerHTML` / `insertAdjacentHTML` string scanning, which only recognizes classes that appear in the HTML template.
 
@@ -445,7 +458,11 @@ const panel = document.getElementById("panel"); // rewritten with instance hash
 
 ### `name` ships as written
 
-`name` is not scoped by default, so `new FormData(form)`, `form.elements.email` and a form post all use the names you wrote, and radios with one name and no `<form>` of their own are one group across every component instance on the page. Give a component that holds a whole radio group its own `<form>`, or a name through a prop. With `scoping.attributes.name` on, names become per-instance values like `bascik__comp__a1b2c3__username`, and `FormData` keys change with them. See [Component Best Practices](/component-best-practices#name-form-controls-and-groups).
+`name` is not scoped by default, so `new FormData(form)`, `form.elements.email` and a form post all use the names you wrote, and radios with one name and no `<form>` of their own are one group across every component instance on the page.
+
+Give a component that holds a whole radio group its own `<form>`, or a name through a prop.
+
+With `scoping.attributes.name` on, names become per-instance values like `bascik__comp__a1b2c3__username`, and `FormData` keys change with them. See [Component Best Practices](/component-best-practices#name-form-controls-and-groups).
 
 ---
 

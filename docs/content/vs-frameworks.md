@@ -14,7 +14,10 @@ Bascik does use a small set of build instructions such as `data-bascik-slot`, `d
 
 ## HTMX and Alpine.js
 
-[HTMX](https://htmx.org) (~14 KB) and [Alpine.js](https://alpinejs.dev) (~16 KB) both take an attribute-based approach to adding behavior to HTML. HTMX focuses on server-driven partial updates: you add attributes like `hx-get`, `hx-post`, `hx-target`, and `hx-swap`, and HTMX intercepts events, fires requests to your server, and swaps portions of the page with the response. Alpine focuses on client-side interactivity: `x-data` defines state, and directives like `x-bind`, `x-show`, and `@click` wire that state to the DOM.
+[HTMX](https://htmx.org) (~14 KB) and [Alpine.js](https://alpinejs.dev) (~16 KB) both take an attribute-based approach to adding behavior to HTML:
+
+- **HTMX** focuses on server-driven partial updates. You add attributes like `hx-get`, `hx-post`, `hx-target`, and `hx-swap`, and HTMX intercepts events, fires requests to your server, and swaps portions of the page with the response.
+- **Alpine** focuses on client-side interactivity. `x-data` defines state, and directives like `x-bind`, `x-show`, and `@click` wire that state to the DOM.
 
 Both are compatible with Bascik. Bascik resolves components at build time and produces vanilla HTML; HTMX and Alpine run in the browser on whatever Bascik produced. There is no conflict, and no coordination required between them.
 
@@ -42,9 +45,17 @@ Bascik's component model lives entirely at build time. There is no runtime equiv
 
 [Svelte](https://svelte.dev) is the framework whose single-file component format looks most like Bascik's. A `.svelte` file is `<script>` + markup + `<style>`, scoped styles are the default, and the compiler strips the framework syntax. The resemblance stops at the output.
 
-Svelte compiles components to JavaScript that manages reactive state and DOM updates in the browser. In SvelteKit, each page is rendered to HTML on the server (or prerendered at build time), then hydrated in the browser, and a client-side router takes over later navigations. By default, then, a page needs that compiled output to become interactive, and a page with reactive state ships JS for the reactivity system plus JS for the application logic itself.
+Svelte compiles components to JavaScript that manages reactive state and DOM updates in the browser. In SvelteKit, each page is rendered to HTML on the server (or prerendered at build time), then hydrated in the browser, and a client-side router takes over later navigations.
 
-SvelteKit lets you turn this off per page with `export const csr = false`. A page with CSR disabled ships no JavaScript, but the `<script>` tags in its Svelte components are removed, forms cannot be progressively enhanced, and links become full-page navigations. At that point you are writing Svelte templates to produce static HTML, which is what Bascik does with vanilla HTML files, with component `<script>` blocks that still run, scoped per instance.
+By default, then, a page needs that compiled output to become interactive, and a page with reactive state ships JS for the reactivity system plus JS for the application logic itself.
+
+SvelteKit lets you turn this off per page with `export const csr = false`. A page with CSR disabled ships no JavaScript, but:
+
+- The `<script>` tags in its Svelte components are removed.
+- Forms cannot be progressively enhanced.
+- Links become full-page navigations.
+
+At that point you are writing Svelte templates to produce static HTML, which is what Bascik does with vanilla HTML files, with component `<script>` blocks that still run, scoped per instance.
 
 Bascik's output for an equivalent component is a static HTML file with no JavaScript added by Bascik. There is nothing to hydrate, no reactive tree to initialize, no framework-managed DOM.
 
@@ -73,7 +84,11 @@ Next.js is a React meta-framework that adds routing, server-side rendering, stat
 
 Many teams reach for Next.js because it is familiar and well-supported. The tradeoff is that every page ships 80+ KB or more of React runtime regardless of whether the page uses any client-side reactivity. Its conventions also gradually pull projects toward client-side patterns even for pages that could remain simple HTML, and auditing what actually reaches the browser gets harder over time.
 
-For many projects, that is simply more client framework than needed. Bascik gives you a streamlined, high-performance alternative. You write vanilla HTML, CSS, and JavaScript. Components are reused at build time. The output is a dist folder of clean files you can open and verify file by file. There is no client runtime to load, nothing to hydrate, letting you write the standard HTML, CSS, and JavaScript you already know. Google's Core Web Vitals (LCP, INP, CLS) are directly affected by JavaScript that blocks rendering; Bascik's output has none of that overhead.
+For many projects, that is simply more client framework than needed. Bascik gives you a streamlined, high-performance alternative.
+
+You write vanilla HTML, CSS, and JavaScript. Components are reused at build time. The output is a dist folder of clean files you can open and verify file by file.
+
+There is no client runtime to load, nothing to hydrate, letting you write the standard HTML, CSS, and JavaScript you already know. Google's Core Web Vitals (LCP, INP, CLS) are directly affected by JavaScript that blocks rendering; Bascik's output has none of that overhead.
 
 **What Bascik offers for these projects:**
 
@@ -85,7 +100,9 @@ For many projects, that is simply more client framework than needed. Bascik give
 
 Traditional static site builders such as [Hugo](https://gohugo.io), [Eleventy](https://www.11ty.dev), and [Jekyll](https://jekyllrb.com) focus on content pipelines: Markdown collections, templates, front matter, taxonomies, and data-driven page generation.
 
-Bascik overlaps with them at the output level, all of these tools can ship plain static HTML, but the authoring model is different. Bascik stays close to hand-written HTML pages and reusable HTML components. It does not require a separate template language, collection system, or front matter format just to reuse a header, card, or footer.
+Bascik overlaps with them at the output level: all of these tools can ship vanilla static HTML.
+
+The authoring model is different. Bascik stays close to hand-written HTML pages and reusable HTML components. It does not require a separate template language, collection system, or front matter format just to reuse a header, card, or footer.
 
 ## The Key Difference
 
@@ -114,8 +131,14 @@ Bascik supports this same unified edge deployment model via deployment adapters 
 1. **CDN static assets:** pure static HTML pages, CSS, and client-side assets served directly by Cloudflare's edge cache with zero compute invocation;
 2. **Edge worker scripts:** pages containing `<script data-bascik-server>` or `<script data-bascik-stream>` compile their HTML templates and request-time code directly into a single worker bundle that executes at the edge.
 
-The crucial difference lies in the client footprint. Frameworks like Next.js or SvelteKit require client-side runtimes to hydrate components, manage routing, and handle DOM reconciliations. Bascik streams clean, final HTML from the edge worker directly to the browser. Visitors receive live dynamic data and progressive rendering with zero client hydration overhead.
+The crucial difference lies in the client footprint.
 
-A vast range of websites and web applications do not require a client framework runtime in the browser. Knowing what each tool is optimized for is the best basis for choosing. Bascik provides component reuse and predictable build output, without a runtime or a new programming model to adopt. You write vanilla HTML, CSS, and JavaScript, get the organizational benefits you would expect from a framework, and ship a dist folder you can fully audit. For the parts of a project that do need client-side behavior, Bascik composes cleanly with HTMX or Alpine.
+Frameworks like Next.js or SvelteKit require client-side runtimes to hydrate components, manage routing, and handle DOM reconciliations. Bascik streams clean, final HTML from the edge worker directly to the browser. Visitors receive live dynamic data and progressive rendering with zero client hydration overhead.
+
+A vast range of websites and web applications do not require a client framework runtime in the browser. Knowing what each tool is optimized for is the best basis for choosing.
+
+Bascik provides component reuse and predictable build output, without a runtime or a new programming model to adopt. You write vanilla HTML, CSS, and JavaScript, get the organizational benefits you would expect from a framework, and ship a dist folder you can fully audit.
+
+For the parts of a project that do need client-side behavior, Bascik composes cleanly with HTMX or Alpine.
 
 > **Combining tools.** A common pattern is Bascik for layout components (nav, footer, hero sections) and HTMX or Alpine for specific interactive elements. Each tool does what it is best at, and neither one intrudes on the other's domain.

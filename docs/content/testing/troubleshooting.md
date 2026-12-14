@@ -45,7 +45,11 @@ The adapter or template name is misspelled or missing. The message lists the val
 
 ### `A 'viewport' meta element was not specified` or `Documents must have <title> element`
 
-webhint, axe, or another editor linter read the source page, which has no charset, viewport, or `<title>` because a head component and a build script add them at build time. Open the built page in `dist/`: if the tags are there, the warning is false, and adding them to the source page would put two in the built page. Third-party linters are opt-in, and `npm create bascik` and `bascik init` leave their config files alone. See [Editor Linters Read Source](/testing/linting#editor-linters-read-source) for every such warning and copyable settings.
+webhint, axe, or another editor linter read the source page, which has no charset, viewport, or `<title>` because a head component and a build script add them at build time.
+
+Open the built page in `dist/`: if the tags are there, the warning is false, and adding them to the source page would put two in the built page.
+
+Third-party linters are opt-in, and `npm create bascik` and `bascik init` leave their config files alone. See [Editor Linters Read Source](/testing/linting#editor-linters-read-source) for every such warning and copyable settings.
 
 ## Configuration
 
@@ -73,7 +77,11 @@ Check for a `bascik.config.js` or `bascik.config.mjs` in the same directory. Bas
 
 Two other things to rule out: only the project root is searched (a config in a subdirectory or parent directory is never picked up), and only the `.js`, `.mjs`, and `.ts` extensions are discovered (`.cjs`, `.mts`, and `.cts` files are not). See [Config file discovery](/configuration#config-file-discovery).
 
-If the file is found but an edit is not taking effect, the dev server is still running with the old configuration. It prints `[bascik] Config file changed: ... Restart the server to apply configuration changes.` and does not hot-reload configuration on purpose: Bascik deep-freezes the resolved configuration at boot so worker threads, routers, and watchers all see the same values, and reloading it in place could leave them out of sync. The hint watches all three root filenames, `bascik.config.js`, `bascik.config.mjs`, and `bascik.config.ts`, plus the file passed with `--config`, so editing an unused root config file prints it too. See [Config Changes Need a Restart](/configuration#config-changes-need-a-restart).
+If the file is found but an edit is not taking effect, the dev server is still running with the old configuration.
+
+It prints `[bascik] Config file changed: ... Restart the server to apply configuration changes.` and does not hot-reload configuration on purpose: Bascik deep-freezes the resolved configuration at boot so worker threads, routers, and watchers all see the same values, and reloading it in place could leave them out of sync.
+
+The hint watches all three root filenames, `bascik.config.js`, `bascik.config.mjs`, and `bascik.config.ts`, plus the file passed with `--config`, so editing an unused root config file prints it too. See [Config Changes Need a Restart](/configuration#config-changes-need-a-restart).
 
 ### `` `siteUrl` is not a bascik.config option ``
 
@@ -91,29 +99,53 @@ A hyphenated tag has no matching file in your component directories (`src/compon
 
 - **A typo in the tag or the filename.** Tag names come from the filename, lowercased, without the extension: `site-nav.html` is `<site-nav>`.
 - **The component file does not exist yet.** Create it; the dev server picks it up without a restart.
-- **The tag belongs to a third-party custom element** such as `<model-viewer>` or `<ion-icon>`. Declare it in [`components.external`](/configuration#componentsexternal), by exact name or with a wildcard, so neither the build warning nor `--check` reports it: `components: { external: ['model-viewer', 'ion-icon', 'vendor-*'] }`. Only the tags you list are silenced, so a misspelled tag still warns. `scoping.preserve` and `data-bascik-preserve` do not silence it: they only control attribute scoping.
+- **The tag belongs to a third-party custom element** such as `<model-viewer>` or `<ion-icon>`. Declare it in [`components.external`](/configuration#componentsexternal), by exact name or with a wildcard, so neither the build warning nor `--check` reports it: `components: { external: ['model-viewer', 'ion-icon', 'vendor-*'] }`.
+
+  Only the tags you list are silenced, so a misspelled tag still warns. `scoping.preserve` and `data-bascik-preserve` do not silence it: they only control attribute scoping.
 
 Run `bascik --check` for the full list. It reports these tags as warnings (exit code 0); with `--strict`, warnings fail the check. See [Third-Party Web Components](/how-to/third-party-web-components).
 
 ### `bascik --check` lists my third-party web components
 
-Same cause as the previous entry: Bascik has no allowlist of custom element names, so `bascik --check` lists every hyphenated tag without a component file under "Components with no matching file". The tags still pass through to the output unchanged for the browser or the element's library to handle, and the exit code and `--strict` behavior are as described above. Declare the ones you use in [`components.external`](/configuration#componentsexternal) to remove them from the report. See [Third-Party Web Components](/how-to/third-party-web-components).
+Same cause as the previous entry: Bascik has no allowlist of custom element names, so `bascik --check` lists every hyphenated tag without a component file under "Components with no matching file".
+
+The tags still pass through to the output unchanged for the browser or the element's library to handle, and the exit code and `--strict` behavior are as described above.
+
+Declare the ones you use in [`components.external`](/configuration#componentsexternal) to remove them from the report. See [Third-Party Web Components](/how-to/third-party-web-components).
 
 ### `warning: Component "nav" has the same name as a native HTML element.`
 
-The full message is `warning: Component "nav" has the same name as a native HTML element. This may cause unexpected behavior — consider a hyphenated name like "my-nav".` Bascik prints it when the dev server starts or a build runs, and still loads the component. The VS Code extension does not flag native names; only the CLI does. A file such as `nav.html` or `div.html` then replaces every `<nav>` or `<div>` on your pages with the component, most likely breaking the site. Rename it to a hyphenated name like `site-nav.html`: a hyphen is how browsers and Bascik tell a custom element from a built-in one. The sibling warning `Component "card" is not hyphenated.` means the same thing one step earlier: custom elements need a hyphen. See [Component Naming and Hyphens](/components#component-naming-and-hyphens).
+The full message is `warning: Component "nav" has the same name as a native HTML element. This may cause unexpected behavior — consider a hyphenated name like "my-nav".`
+
+Bascik prints it when the dev server starts or a build runs, and still loads the component. The VS Code extension does not flag native names; only the CLI does.
+
+A file such as `nav.html` or `div.html` then replaces every `<nav>` or `<div>` on your pages with the component, most likely breaking the site. Rename it to a hyphenated name like `site-nav.html`: a hyphen is how browsers and Bascik tell a custom element from a built-in one.
+
+The sibling warning `Component "card" is not hyphenated.` means the same thing one step earlier: custom elements need a hyphen. See [Component Naming and Hyphens](/components#component-naming-and-hyphens).
 
 ### `warning: Component "stub-card" (src/components/stub-card.html) is empty`
 
-The full message ends `so every <stub-card> renders nothing until the file has markup.` Bascik prints it when the dev server starts or a build runs, for a component file that is empty or holds only whitespace, which is usually a file just created in the editor. Each usage of the tag, and whatever it wraps, is removed from the output; the rest of the page builds as usual. Add the component's markup, or delete the file if the tag belongs to a third-party web component (see [`components.external`](/configuration#componentsexternal)).
+The full message ends `so every <stub-card> renders nothing until the file has markup.`
+
+Bascik prints it when the dev server starts or a build runs, for a component file that is empty or holds only whitespace, which is usually a file just created in the editor.
+
+Each usage of the tag, and whatever it wraps, is removed from the output; the rest of the page builds as usual.
+
+Add the component's markup, or delete the file if the tag belongs to a third-party web component (see [`components.external`](/configuration#componentsexternal)).
 
 ### Two component files define the same tag name
 
-The build fails with `error: two component files both define the tag <card>`, both file paths, and the note that "Component names come from the filename, so neither subfolders nor the roots listed in directory.components create separate namespaces." The tag is the filename up to its first dot, lowercased: `marketing/card.html` and `admin/card.html` are both `<card>`, and so are `card.html` and `card.v2.html`. Rename one, for example `marketing-card.html`. See [Subfolder Layout](/components#subfolder-layout).
+The build fails with `error: two component files both define the tag <card>`, both file paths, and the note that "Component names come from the filename, so neither subfolders nor the roots listed in directory.components create separate namespaces."
+
+The tag is the filename up to its first dot, lowercased: `marketing/card.html` and `admin/card.html` are both `<card>`, and so are `card.html` and `card.v2.html`. Rename one, for example `marketing-card.html`. See [Subfolder Layout](/components#subfolder-layout).
 
 ### `components directory "..." does not exist`
 
-A directory listed in `directory.components` is missing or is a file. A missing default `src/components/` is fine and means "no components yet"; any other listed path must exist, because a typo there would otherwise silently drop every component in it. Create the directory or fix the entry. See [`directory`](/configuration#directory).
+A directory listed in `directory.components` is missing or is a file.
+
+A missing default `src/components/` is fine and means "no components yet"; any other listed path must exist, because a typo there would otherwise silently drop every component in it.
+
+Create the directory or fix the entry. See [`directory`](/configuration#directory).
 
 ### My component tag is unclosed and the layout is wrong
 
@@ -125,7 +157,9 @@ A page needs a `<body>` with content to produce output. In dev the page is skipp
 
 ### `Transpilation failed for component <site-nav> during css-scoping`
 
-A component's CSS or JavaScript could not be parsed during scoping. The message names the page, the line and column of the usage, and the component file. Fix the syntax error it quotes; the error line under it comes from the parser. See [Transpilation and build errors](/cli#transpilation-and-build-errors).
+A component's CSS or JavaScript could not be parsed during scoping. The message names the page, the line and column of the usage, and the component file.
+
+Fix the syntax error it quotes; the error line under it comes from the parser. See [Transpilation and build errors](/cli#transpilation-and-build-errors).
 
 ### Runaway component expansion
 
@@ -137,49 +171,98 @@ An inline `<script>` in a component contains type annotations. Mark it `<script 
 
 ### My edit to a component does not show up
 
-The dev server watches component `.html` files and companion `.css` and script files, and rebuilds every page that uses the component. A build-script helper or data file outside `directory.pages` and `directory.components` (for example in `src/lib/`) rebuilds pages only when it is listed in `pipeline.watchPaths`: see [Editing a data file does not rebuild](#editing-a-data-file-does-not-rebuild). If the stale part is build-script output, the script cache is answering from an earlier run: see [Build script output is stale](#build-script-output-is-stale) below. If nothing reloads at all, see [Live reload stopped working](#live-reload-stopped-working).
+The dev server watches component `.html` files and companion `.css` and script files, and rebuilds every page that uses the component.
+
+A build-script helper or data file outside `directory.pages` and `directory.components` (for example in `src/lib/`) rebuilds pages only when it is listed in `pipeline.watchPaths`: see [Editing a data file does not rebuild](#editing-a-data-file-does-not-rebuild).
+
+If the stale part is build-script output, the script cache is answering from an earlier run: see [Build script output is stale](#build-script-output-is-stale) below. If nothing reloads at all, see [Live reload stopped working](#live-reload-stopped-working).
 
 ## Props, slots, and scoping
 
 ### My prop shows up as escaped text
 
-Props are text. Bascik HTML-escapes them when it injects them, so markup from a CMS, a database, or an API cannot become an element or a script. To pass rich HTML or a nested component, use a default or named [slot](/slots) instead. Slot content stays markup and takes part in component scoping. See [Props](/props#define-and-pass-props).
+Props are text. Bascik HTML-escapes them when it injects them, so markup from a CMS, a database, or an API cannot become an element or a script.
+
+To pass rich HTML or a nested component, use a default or named [slot](/slots) instead. Slot content stays markup and takes part in component scoping. See [Props](/props#define-and-pass-props).
 
 ### `<link-card> (components/link-card/link-card.html): data-bascik-attr-href="url" received a script URL such as javascript:, so href is set to about:invalid.`
 
-A prop bound to a URL attribute (`href`, `src`, `srcset`, `action`, `formaction`, `poster`, SVG animation values, and the like) carried a script URL such as `javascript:`, so the link points nowhere. The same message says `received a data: URL` when the value was a `data:` URL that is not an image, and `inherited attribute data received ...` when the value reached the root through [attribute inheritance](/attribute-inheritance#attributes-that-become-urls-on-the-root). [Security](/scripts/security#what-bascik-guarantees) lists every scheme the check blocks. An image slot such as `<img src>` keeps a `data:image/...` URL. Any `http:` or `https:` URL, another site's included, is kept. The value comes from the usage tag: a page at build time, or a server or stream script at request time, where it is often a visitor's input. Pass a relative or `https:` URL, or check it in the script with `safeUrl(value)` from `@bascik/bascik/html` before returning the tag. See [Put a Prop in an Attribute](/props#put-a-prop-in-an-attribute).
+A prop bound to a URL attribute (`href`, `src`, `srcset`, `action`, `formaction`, `poster`, SVG animation values, and the like) carried a script URL such as `javascript:`, so the link points nowhere.
+
+The same message says `received a data: URL` when the value was a `data:` URL that is not an image, and `inherited attribute data received ...` when the value reached the root through [attribute inheritance](/attribute-inheritance#attributes-that-become-urls-on-the-root).
+
+[Security](/scripts/security#what-bascik-guarantees) lists every scheme the check blocks. An image slot such as `<img src>` keeps a `data:image/...` URL. Any `http:` or `https:` URL, another site's included, is kept.
+
+The value comes from the usage tag: a page at build time, or a server or stream script at request time, where it is often a visitor's input. Pass a relative or `https:` URL, or check it in the script with `safeUrl(value)` from `@bascik/bascik/html` before returning the tag. See [Put a Prop in an Attribute](/props#put-a-prop-in-an-attribute).
 
 ### `<my-card> (components/my-card/my-card.html): Ignoring data-bascik-attr-onclick="action": an event handler's value is code, so a prop is never bound to one.`
 
-The template binds a prop to an `on*` event handler. Bascik never does that, at build time or at request time: escaping cannot stop a value from running as code. The related messages are `Ignoring data-bascik-attr-srcdoc="..."` (an `srcdoc` is a whole document), `Ignoring data-bascik-attr-content="...": a <meta http-equiv> value acts on the page`, `Ignoring data-bascik-attr-attributeName="...": a prop never chooses which attribute an SVG animation sets`, and `Ignoring data-bascik-attr-style="...": the value runs script or imports CSS` (a bound `style` with `expression(`, `@import`, a `javascript:` URL, and the like). Bind a `data-*` attribute instead (`data-bascik-attr-data-action="action"`) and act on it from the component's script, bind `src` to a URL instead of `srcdoc`, or style a bound `data-*` attribute from a scoped class.
+The template binds a prop to an `on*` event handler. Bascik never does that, at build time or at request time: escaping cannot stop a value from running as code. The related messages are:
+
+- `Ignoring data-bascik-attr-srcdoc="..."` (an `srcdoc` is a whole document);
+- `Ignoring data-bascik-attr-content="...": a <meta http-equiv> value acts on the page`;
+- `Ignoring data-bascik-attr-attributeName="...": a prop never chooses which attribute an SVG animation sets`;
+- and `Ignoring data-bascik-attr-style="...": the value runs script or imports CSS` (a bound `style` with `expression(`, `@import`, a `javascript:` URL, and the like).
+
+The fixes:
+
+- Bind a `data-*` attribute instead (`data-bascik-attr-data-action="action"`) and act on it from the component's script.
+- Bind `src` to a URL instead of `srcdoc`.
+- Or style a bound `data-*` attribute from a scoped class.
 
 ### `<my-card> (components/my-card/my-card.html): Ignoring data-bascik-prop-config on a <script>: a prop is never written into script or style text.`
 
-The template puts a prop receiver on a `<script>` or `<style>` element. The element keeps the text the template gives it, and the marker is removed. Bind the value to a `data-*` attribute instead (`data-bascik-attr-data-config="config"`) and read it in the script from the element's `dataset`. The [Copy Button](/example-components/copy-button) example does this with its `text` prop.
+The template puts a prop receiver on a `<script>` or `<style>` element. The element keeps the text the template gives it, and the marker is removed.
+
+Bind the value to a `data-*` attribute instead (`data-bascik-attr-data-config="config"`) and read it in the script from the element's `dataset`. The [Copy Button](/example-components/copy-button) example does this with its `text` prop.
 
 ### `Component <my-card> does not declare prop "titles"`
 
-The usage passes `data-bascik-prop-titles` but the component reads `data-bascik-prop-title`. The linter reports the mismatch on the usage; the build leaves the fallback text in place. The companion messages are `Component <my-card> does not declare slot "..."` for a misspelled `data-bascik-slot`, `data-bascik-attr-href references prop "link", but no <my-card> usage supplies data-bascik-prop-link` for a binding nothing feeds, and `Pass it with the data-bascik-prop-title prefix instead of "title"` when the prefix was forgotten. See [Props](/props) and [Slots](/slots).
+The usage passes `data-bascik-prop-titles` but the component reads `data-bascik-prop-title`. The linter reports the mismatch on the usage; the build leaves the fallback text in place. The companion messages are:
+
+- `Component <my-card> does not declare slot "..."` for a misspelled `data-bascik-slot`;
+- `data-bascik-attr-href references prop "link", but no <my-card> usage supplies data-bascik-prop-link` for a binding nothing feeds;
+- and `Pass it with the data-bascik-prop-title prefix instead of "title"` when the prefix was forgotten.
+
+See [Props](/props) and [Slots](/slots).
 
 ### `data-bascik-build is only valid on <script> tags`
 
-A directive attribute landed on a `<div>` or another element, where it does nothing. Move it to the `<script>` tag. The same rule covers `data-bascik-server`, `data-bascik-stream`, `data-bascik-routes`, and `data-bascik-build-once`. An unknown `data-bascik-*` name (a typo such as `data-bascik-porp-title`) is reported by the linter and `bascik --check` as an unknown attribute.
+A directive attribute landed on a `<div>` or another element, where it does nothing. Move it to the `<script>` tag.
+
+The same rule covers `data-bascik-server`, `data-bascik-stream`, `data-bascik-routes`, and `data-bascik-build-once`. An unknown `data-bascik-*` name (a typo such as `data-bascik-porp-title`) is reported by the linter and `bascik --check` as an unknown attribute.
 
 ### `<label for>` stopped matching its input
 
-Bascik rewrites `<label for>` automatically when the matching `id` is declared in the same component. The label and control receive the same per-instance scoped identifier, including when identifier minification is enabled. A reference to an ID in another component is left unchanged because Bascik cannot choose that component's instance at build time; the linter reports it as `ID reference "email" is not declared in this component and will be left unscoped.` Keep the label and control together or target a literal page-shell ID. See [HTML ID references](/scoped-javascript#html-id-references).
+Bascik rewrites `<label for>` automatically when the matching `id` is declared in the same component. The label and control receive the same per-instance scoped identifier, including when identifier minification is enabled.
+
+A reference to an ID in another component is left unchanged because Bascik cannot choose that component's instance at build time; the linter reports it as `ID reference "email" is not declared in this component and will be left unscoped.`
+
+Keep the label and control together or target a literal page-shell ID. See [HTML ID references](/scoped-javascript#html-id-references).
 
 ### Form field names are hashed
 
-`name` ships as written by default. Hashed names mean the project sets `scoping.attributes.name: true`: add `data-bascik-preserve="name"` to a form that posts to a service expecting literal keys, or turn the option off. `Unknown data-bascik-preserve token "..."` means the token was not one of `id`, `name`, or `class`. See [Component Best Practices](/component-best-practices#name-form-controls-and-groups) and [Preserve Scoping](/preserve).
+`name` ships as written by default.
+
+Hashed names mean the project sets `scoping.attributes.name: true`: add `data-bascik-preserve="name"` to a form that posts to a service expecting literal keys, or turn the option off.
+
+`Unknown data-bascik-preserve token "..."` means the token was not one of `id`, `name`, or `class`. See [Component Best Practices](/component-best-practices#name-form-controls-and-groups) and [Preserve Scoping](/preserve).
 
 ### Radios in two copies of a component act as one group
 
-Choosing a radio in one copy clears the choice in another because `name` ships as written: radios with one name and no form owner are one group across the page. Wrap the radios in the component's own `<form>`, or bind the name to a prop (`data-bascik-attr-name="group"`, and a different `data-bascik-prop-group` on each usage). The linter reports this as `shared-name-group` on the component file. See [Component Best Practices](/component-best-practices#radio-groups-per-component-instance).
+Choosing a radio in one copy clears the choice in another because `name` ships as written: radios with one name and no form owner are one group across the page.
+
+Wrap the radios in the component's own `<form>`, or bind the name to a prop (`data-bascik-attr-name="group"`, and a different `data-bascik-prop-group` on each usage). The linter reports this as `shared-name-group` on the component file. See [Component Best Practices](/component-best-practices#radio-groups-per-component-instance).
 
 ### An exclusive `<details name>` accordion does not close the other items
 
-`name` ships as written, so `<details name="faq">` groups every item on the page with that name, including items rendered by separate component instances. If the items still open independently, check that they share the same `name` value in the page's HTML (a project with `scoping.attributes.name: true` renames it per instance). To give each instance its own group instead, bind the name to a prop and leave out the literal `name`: `<details data-bascik-attr-name="group">` and `data-bascik-prop-group="shipping"` on the instance. A literal `name` next to the binding builds the same output but warns `Attribute binding conflict` for every instance. An instance without the prop gets plain `<details>`, so its items open independently.
+`name` ships as written, so `<details name="faq">` groups every item on the page with that name, including items rendered by separate component instances.
+
+If the items still open independently, check that they share the same `name` value in the page's HTML (a project with `scoping.attributes.name: true` renames it per instance).
+
+To give each instance its own group instead, bind the name to a prop and leave out the literal `name`: `<details data-bascik-attr-name="group">` and `data-bascik-prop-group="shipping"` on the instance.
+
+A literal `name` next to the binding builds the same output but warns `Attribute binding conflict` for every instance. An instance without the prop gets plain `<details>`, so its items open independently.
 
 ### A third-party widget cannot find its mount element by ID
 
@@ -187,7 +270,9 @@ The ID was scoped: inside a component, Bascik rewrites `id` per instance, so a s
 
 ### An inline SVG gradient, mask, or filter is not showing
 
-Declare the gradient ID and its CSS `url(#id)` reference in the same component. Bascik rewrites the fragment to the instance-scoped ID and automatically emits per-instance CSS for that component. Cross-document fragments such as `url(sprite.svg#icon)` are intentionally untouched. For an SVG ID graph owned by another tool, use [Preserve Scoping](/preserve). See [CSS fragment references](/scoped-styles#css-fragment-references).
+Declare the gradient ID and its CSS `url(#id)` reference in the same component. Bascik rewrites the fragment to the instance-scoped ID and automatically emits per-instance CSS for that component.
+
+Cross-document fragments such as `url(sprite.svg#icon)` are intentionally untouched. For an SVG ID graph owned by another tool, use [Preserve Scoping](/preserve). See [CSS fragment references](/scoped-styles#css-fragment-references).
 
 ### The linter says my CSS or JavaScript cannot be scoped
 
@@ -195,13 +280,17 @@ Rules such as `js-dynamic-id-lookup` or `css-id-attribute-selector` flag pattern
 
 ### The same `<script>` appears once per component instance
 
-By design: each instance carries its own copy of the component's scripts, so every instance gets its behavior without a runtime framework, a registry, or a bundling step. Inline classic scripts are wrapped in an IIFE so their variables stay out of the global scope, and from the second instance on each copy's `//# sourceURL` ends in `?instance=N`, so browser devtools list the copies separately. See [Multiple Instances](/scoped-javascript#multiple-instances).
+By design: each instance carries its own copy of the component's scripts, so every instance gets its behavior without a runtime framework, a registry, or a bundling step.
+
+Inline classic scripts are wrapped in an IIFE so their variables stay out of the global scope, and from the second instance on each copy's `//# sourceURL` ends in `?instance=N`, so browser devtools list the copies separately. See [Multiple Instances](/scoped-javascript#multiple-instances).
 
 ## Build scripts
 
 ### `[bascik] build script error in "src/pages/index.html" at (line 12, column 5)`
 
-The script threw. The stack below the message is remapped to your source file, so the first frame is the line to fix. By default the page fails (in dev, with the overlay; in `bascik --build`, the build exits nonzero). `scripts.onBuildScriptError: 'warn'` logs and emits an empty string instead. See [Error Handling & Stack Remapping](/scripts/build#error-handling-stack-remapping).
+The script threw. The stack below the message is remapped to your source file, so the first frame is the line to fix.
+
+By default the page fails (in dev, with the overlay; in `bascik --build`, the build exits nonzero). `scripts.onBuildScriptError: 'warn'` logs and emits an empty string instead. See [Error Handling & Stack Remapping](/scripts/build#error-handling-stack-remapping).
 
 ### Nothing appears where my build script is
 
@@ -216,11 +305,21 @@ The build script ran for 60 seconds and was stopped. The message follows the scr
 Directive script (data-bascik-build) timed out after 60000ms
 ```
 
-The limit is fixed at 60 seconds for build and routes scripts (a routes script reports `data-bascik-routes`). `scripts.timeout` does not change it: that setting bounds server and stream scripts at request time. The failure follows `scripts.onBuildScriptError`, like a script that throws. Move slow work such as a remote fetch into a `pipeline.exec` step, which has its own `timeout`, and have it write a file the script reads. See [Exec Scripts](/exec-scripts).
+The limit is fixed at 60 seconds for build and routes scripts (a routes script reports `data-bascik-routes`).
+
+`scripts.timeout` does not change it: that setting bounds server and stream scripts at request time. The failure follows `scripts.onBuildScriptError`, like a script that throws.
+
+Move slow work such as a remote fetch into a `pipeline.exec` step, which has its own `timeout`, and have it write a file the script reads. See [Exec Scripts](/exec-scripts).
 
 ### Build script output is stale
 
-The build script cache keys on the script body and its statically scanned local dependencies. It cannot detect runtime dependencies such as network API calls, `readdir` directory reads, or computed file paths, so a script whose output depends on a remote API is served from cache with stale data across builds. Configure `scripts.cache.exclude` in `bascik.config.ts` to exclude that script from caching. If the stale data comes from an environment variable, declare the variable in `scripts.cache.environment` so its value becomes part of the cache key; the warning `build script reads process.env.X but "X" is not declared in scripts.cache.environment` names any you missed. See [Invalidation Limits & Cache Exclusions](/scripts/build#invalidation-limits-cache-exclusions) for the full cache key and invalidation limits.
+The build script cache keys on the script body and its statically scanned local dependencies.
+
+It cannot detect runtime dependencies such as network API calls, `readdir` directory reads, or computed file paths, so a script whose output depends on a remote API is served from cache with stale data across builds.
+
+Configure `scripts.cache.exclude` in `bascik.config.ts` to exclude that script from caching.
+
+If the stale data comes from an environment variable, declare the variable in `scripts.cache.environment` so its value becomes part of the cache key; the warning `build script reads process.env.X but "X" is not declared in scripts.cache.environment` names any you missed. See [Invalidation Limits & Cache Exclusions](/scripts/build#invalidation-limits-cache-exclusions) for the full cache key and invalidation limits.
 
 ### `<script> tag has both data-bascik-build and data-bascik-server`
 
@@ -228,7 +327,9 @@ One script cannot run at build time and at request time. Remove one directive; s
 
 ### `build script output ... contained <script data-bascik-build>. Printed directive scripts never run; they were removed.`
 
-HTML returned by a build script is expanded like page markup, but a directive script inside it is removed rather than executed. The same goes for a printed server-script placeholder, `<script type="text/bascik-server">`. Write directives in source files, and sanitize HTML that comes from a CMS or an API before printing it. See [Printing Untrusted HTML](/scripts/build#printing-untrusted-html).
+HTML returned by a build script is expanded like page markup, but a directive script inside it is removed rather than executed. The same goes for a printed server-script placeholder, `<script type="text/bascik-server">`.
+
+Write directives in source files, and sanitize HTML that comes from a CMS or an API before printing it. See [Printing Untrusted HTML](/scripts/build#printing-untrusted-html).
 
 ### `build script output ... left a <script> open tag that a later pass could finish or turn into a directive script, so its < was written as &lt;`
 
@@ -238,7 +339,14 @@ A build script printed a `<script` open tag that a later step could finish or re
 - An apostrophe in an unquoted value opens a quote that runs past the tag's end, as in `<script src=/a.js data-author=O'Brien>`. Quote the value: `data-author="O'Brien"`.
 - An attribute value holds markup, as in `data-note="a<b"`, or the tag's attributes run across other markup (`<script x=a'b></script>…'>`). Markup is a `<` followed by a letter, `/` or `!`, even inside quotes, so `onload="if(a<b)init()"` counts. Write `<` in attribute values as `&lt;`, or put a space after it (`a < b`).
 
-Any other `<`, such as one followed by a space, is kept as written. Script tag text inside a printed script's code is kept too, unless it is one of the tags above: then, in a JavaScript, JSON or TypeScript script, it is written `<\u0073cript`, with no warning, which means the same in a string, a template literal, a regular expression or code (`s.replace(/<\u0073cript/gi, ""); el.innerHTML = "<b>hi</b>"`), and in a `<style>` it is written `<\73 cript`, which means the same in CSS. Print each `<script>` element whole, from its `<script` to its `</script>`, in one build script's output, and sanitize HTML from a CMS or an API before printing it.
+Any other `<`, such as one followed by a space, is kept as written.
+
+Script tag text inside a printed script's code is kept too, unless it is one of the tags above. Then:
+
+- In a JavaScript, JSON or TypeScript script, it is written `<\u0073cript`, with no warning, which means the same in a string, a template literal, a regular expression or code (`s.replace(/<\u0073cript/gi, ""); el.innerHTML = "<b>hi</b>"`).
+- In a `<style>` it is written `<\73 cript`, which means the same in CSS.
+
+Print each `<script>` element whole, from its `<script` to its `</script>`, in one build script's output, and sanitize HTML from a CMS or an API before printing it.
 
 ### `minifying the HTML of "…" would have turned text into a directive script … so it is left unminified`
 
@@ -247,21 +355,35 @@ The same warning names the inline scripts or inline styles when their minifier i
 - HTML a build script printed from a CMS or an API. Sanitize it before printing it.
 - Directive text in the page's own code, such as `"<script data-bascik-server>"` in a string in a client script that the HTML minifier moves to the end of the page. Write its `<` as `\x3c`.
 
-Comments the HTML minifier drops never cause it: in a minified build, a server script you commented out goes with its comment, and a comment that only mentions `<script data-bascik-server>` does not change the script after it. On the dev server and with `minify.html: false`, nothing drops the comment, and Bascik still reads directive text inside it, so delete a server script you disabled rather than commenting it out, and leave the tag name out of a comment that describes one.
+Comments the HTML minifier drops never cause it: in a minified build, a server script you commented out goes with its comment, and a comment that only mentions `<script data-bascik-server>` does not change the script after it.
+
+On the dev server and with `minify.html: false`, nothing drops the comment, and Bascik still reads directive text inside it, so delete a server script you disabled rather than commenting it out, and leave the tag name out of a comment that describes one.
 
 ### `compile TypeScript: a compiled or bundled <script> turned text into a directive script`
 
-A `<script type="text/typescript">` block, or a `.ts` file a `<script src>` names (one a build script printed, or your own), compiled into code that holds directive text: bundling its imports joins strings and decodes escapes, so `'<' + 'script data-bascik-server>'` becomes `"<script data-bascik-server>"`. The page fails instead of staging that text as a server script. Sanitize printed HTML. In your own code, build such text at run time, as in `["<", "script data-bascik-server>"].join("")`, which the bundler does not join; an escape such as `\x3c` does not help there, because the bundler decodes it.
+A `<script type="text/typescript">` block, or a `.ts` file a `<script src>` names (one a build script printed, or your own), compiled into code that holds directive text: bundling its imports joins strings and decodes escapes, so `'<' + 'script data-bascik-server>'` becomes `"<script data-bascik-server>"`.
+
+The page fails instead of staging that text as a server script. Sanitize printed HTML.
+
+In your own code, build such text at run time, as in `["<", "script data-bascik-server>"].join("")`, which the bundler does not join; an escape such as `\x3c` does not help there, because the bundler decodes it.
 
 ### A build script reads the wrong `process.env` values
 
-Build scripts receive `BASCIK_SITE_URL`, `BASCIK_BASE`, and the page-context variables; your own `.env` values are loaded from the project root. A variable that changes the output must also be listed in `scripts.cache.environment`, or the cached output from the previous value is reused. See [Environment Variables](/scripts/build#environment-variables).
+Build scripts receive `BASCIK_SITE_URL`, `BASCIK_BASE`, and the page-context variables; your own `.env` values are loaded from the project root.
+
+A variable that changes the output must also be listed in `scripts.cache.environment`, or the cached output from the previous value is reused. See [Environment Variables](/scripts/build#environment-variables).
 
 ## Server and stream scripts
 
 ### `Server script placeholder "…" names a server script of "…", not of "…"`
 
-A page in `dist/` holds the placeholder of another page's server script (`<script type="text/bascik-server" data-bascik-server-id="…">`), or the same placeholder twice (`appears more than once`). A page runs only the server scripts its own build staged, so `bascik --server` refuses to start, and an adapter build (`--target`) fails with the same reason. The page's HTML was copied or edited from another page, by hand or by a `pipeline.exec` step, or a build script printed the placeholder with [`security.stripDirectiveScripts: false`](/configuration#security). Remove the placeholder from the page, or run `bascik --build` again if `dist/` is out of date.
+A page in `dist/` holds the placeholder of another page's server script (`<script type="text/bascik-server" data-bascik-server-id="…">`), or the same placeholder twice (`appears more than once`).
+
+A page runs only the server scripts its own build staged, so `bascik --server` refuses to start, and an adapter build (`--target`) fails with the same reason.
+
+The page's HTML was copied or edited from another page, by hand or by a `pipeline.exec` step, or a build script printed the placeholder with [`security.stripDirectiveScripts: false`](/configuration#security).
+
+Remove the placeholder from the page, or run `bascik --build` again if `dist/` is out of date.
 
 ### The server script section is empty on my static host
 
@@ -273,7 +395,20 @@ Like build scripts, server scripts export a default function; it receives the re
 
 ### `[bascik] server script error at "/pricing":`
 
-The handler threw during a request. Under the default `scripts.onServerScriptError: 'error'` the response is a 500; `'warn'` logs and renders an empty section; `'ignore'` renders the empty section silently. The stack is remapped to the component or page file. A script that throws something other than an `Error` (`throw "not found"`, `throw null`, `Promise.reject()`) has no stack, so the report says `The script threw the string "not found", not an Error, so it has no stack trace` and names the file and line where the script starts. The linter's [`throw-non-error`](/tools/linter#throw-non-error) rule marks a literal value thrown or rejected in your code (`throw "not found"`, `Promise.reject()`) in the editor and in `bascik --check`, before the script runs. It reads the code alone, so it cannot mark a value thrown through a variable (`const reason = "not found"; throw reason`) or rejected by a dependency; for those, find where the value is created. Throw an `Error` there: it carries the stack that names the line, a `message`, and a `cause` for the error it wraps, and it is what `catch` blocks, loggers and error trackers expect. See [Rules and Behavior](/scripts/server#rules-and-behavior).
+The handler threw during a request. - Under the default `scripts.onServerScriptError: 'error'` the response is a 500;
+
+- `'warn'` logs and renders an empty section;
+- `'ignore'` renders the empty section silently.
+
+The stack is remapped to the component or page file.
+
+A script that throws something other than an `Error` (`throw "not found"`, `throw null`, `Promise.reject()`) has no stack, so the report says `The script threw the string "not found", not an Error, so it has no stack trace` and names the file and line where the script starts.
+
+The linter's [`throw-non-error`](/tools/linter#throw-non-error) rule marks a literal value thrown or rejected in your code (`throw "not found"`, `Promise.reject()`) in the editor and in `bascik --check`, before the script runs.
+
+It reads the code alone, so it cannot mark a value thrown through a variable (`const reason = "not found"; throw reason`) or rejected by a dependency; for those, find where the value is created.
+
+Throw an `Error` there: it carries the stack that names the line, a `message`, and a `cause` for the error it wraps, and it is what `catch` blocks, loggers and error trackers expect. See [Rules and Behavior](/scripts/server#rules-and-behavior).
 
 ### `Script execution timed out` on a request
 
@@ -281,15 +416,32 @@ The handler exceeded `scripts.timeout`. Pass the `signal` the handler receives t
 
 ### My script returned at the deadline but the page still failed with a timeout
 
-Once `scripts.timeout` passes, the result is a timeout even if the script settles afterwards. A script that answers the `abort` event by returning a value, even synchronously inside the listener, is still a timeout, handled by `scripts.onServerScriptError`: under `'error'` a server script gives a 500 and a stream script, whose response has already started, an empty slot with a logged error (see [Error Policy](/scripts/stream#error-policy)); `'warn'` and `'ignore'` give an empty section. API routes follow the same rule with `http.apiTimeout` and a `504`. Return before the deadline, or raise the limit if the work genuinely needs it. Use the `signal` to stop work, not to produce a last-moment result. See [Timeouts and Cancellation](/scripts/server#timeouts-and-cancellation-abortsignal).
+Once `scripts.timeout` passes, the result is a timeout even if the script settles afterwards.
+
+A script that answers the `abort` event by returning a value, even synchronously inside the listener, is still a timeout, handled by `scripts.onServerScriptError`:
+
+- under `'error'` a server script gives a 500 and a stream script, whose response has already started, an empty slot with a logged error (see [Error Policy](/scripts/stream#error-policy));
+- `'warn'` and `'ignore'` give an empty section.
+
+API routes follow the same rule with `http.apiTimeout` and a `504`. Return before the deadline, or raise the limit if the work genuinely needs it.
+
+Use the `signal` to stop work, not to produce a last-moment result. See [Timeouts and Cancellation](/scripts/server#timeouts-and-cancellation-abortsignal).
 
 ### `Server script placeholder "..." could not be resolved from sidecar`
 
-`dist/` was produced by a different build than `.bascik/dist/server-scripts.json`, usually a targeted `--only` build on top of an older full build, a hand-edited `dist/`, or a `dist/` built by an older Bascik version. The related messages are `is marked stream in the HTML but server in the sidecar (stale sidecar)`, `uses schema N, expected M`, and `production startup validation failed`. Run a full `bascik --build` with the installed version and start the server again.
+`dist/` was produced by a different build than `.bascik/dist/server-scripts.json`, usually a targeted `--only` build on top of an older full build, a hand-edited `dist/`, or a `dist/` built by an older Bascik version.
+
+The related messages are `is marked stream in the HTML but server in the sidecar (stale sidecar)`, `uses schema N, expected M`, and `production startup validation failed`.
+
+Run a full `bascik --build` with the installed version and start the server again.
 
 ### `--server: .bascik/dist/server-scripts.json has server-script entries but .bascik/dist/components.json is missing`
 
-Same family: a build that has server or stream scripts also writes a component manifest, used to render component tags those scripts return, and this `dist/` predates it or lost it. The related messages are `component manifest at ... uses schema N, but this runtime understands schema 1`, `component manifest at ... is malformed`, for `--target` builds, `the sidecar has server-script entries but .bascik/dist/components.json is missing`, and, at request time, `component script "<id>" is not listed in .bascik/dist/components.json`. Each means `dist/` and `.bascik/dist/` were not written by one full build of the installed version. Run `bascik --build` again. See [What is the `.bascik/` folder?](/faq#what-is-the-bascik-folder).
+Same family: a build that has server or stream scripts also writes a component manifest, used to render component tags those scripts return, and this `dist/` predates it or lost it.
+
+The related messages are `component manifest at ... uses schema N, but this runtime understands schema 1`, `component manifest at ... is malformed`, for `--target` builds, `the sidecar has server-script entries but .bascik/dist/components.json is missing`, and, at request time, `component script "<id>" is not listed in .bascik/dist/components.json`.
+
+Each means `dist/` and `.bascik/dist/` were not written by one full build of the installed version. Run `bascik --build` again. See [What is the `.bascik/` folder?](/faq#what-is-the-bascik-folder).
 
 ### A component tag in script output reaches the browser as written
 
@@ -311,9 +463,27 @@ Here `src/components/bad-card/bad-card.html` binds a prop onto `class` on line 2
 <div class="w"><span data-bascik-attr-class="variant">x</span></div>
 ```
 
-The first is a typo or a missing component file: fix the tag name, or list a third-party element in [`components.external`](/configuration#componentsexternal) to silence it. The second is a component that cannot be rendered at request time; the next entry lists the reasons. A third message, `is left unexpanded: the scoped names computed for instance ... collide with each other`, means the instance's generated ids or names clashed; it is rare, and renaming the colliding ids in the component clears it. The production server and the Cloudflare Worker log none of these. A misspelled tag shows only in the dev server log: `bascik --check` reads the build's component manifest, so it lists unsupported components but never sees the tags a script returns at request time. A site whose components are all unsupported, or that has none, gets no dev log either; use `bascik --check` for the unsupported ones. Also make sure the tag is markup: an escaped tag (`&lt;book-card&gt;`) or one inside a comment, `<script>`, `<style>`, `<textarea>`, or attribute value is text by design. A custom deployment adapter that does not declare `components: true` serves every tag as written and says so at build time. See [Returning component tags](/scripts#returning-component-tags).
+The first is a typo or a missing component file: fix the tag name, or list a third-party element in [`components.external`](/configuration#componentsexternal) to silence it.
 
-The demo below is the safe fallback in action. The help page's server script returns a misspelled `<bok-card>` and a code sample that shows a `<book-card>` tag. The sample tag is escaped (`&lt;book-card ...&gt;`), so it is text; a raw `<book-card>` inside `<pre>` would be markup and would render. The Output is the body `bascik --server` sent for `GET /help`, byte for byte: both tags arrive as written, with no `<style>` and no request-time ids, in the same site where the [search page](/scripts/server#render-a-card-per-search-result) renders `<book-card>`.
+The second is a component that cannot be rendered at request time; the next entry lists the reasons.
+
+A third message, `is left unexpanded: the scoped names computed for instance ... collide with each other`, means the instance's generated ids or names clashed; it is rare, and renaming the colliding ids in the component clears it.
+
+> **Where these show.** The production server and the Cloudflare Worker log none of these.
+
+A misspelled tag shows only in the dev server log: `bascik --check` reads the build's component manifest, so it lists unsupported components but never sees the tags a script returns at request time.
+
+A site whose components are all unsupported, or that has none, gets no dev log either; use `bascik --check` for the unsupported ones.
+
+Also make sure the tag is markup: an escaped tag (`&lt;book-card&gt;`) or one inside a comment, `<script>`, `<style>`, `<textarea>`, or attribute value is text by design.
+
+A custom deployment adapter that does not declare `components: true` serves every tag as written and says so at build time. See [Returning component tags](/scripts#returning-component-tags).
+
+The demo below is the safe fallback in action.
+
+The help page's server script returns a misspelled `<bok-card>` and a code sample that shows a `<book-card>` tag. The sample tag is escaped (`&lt;book-card ...&gt;`), so it is text; a raw `<book-card>` inside `<pre>` would be markup and would render.
+
+The Output is the body `bascik --server` sent for `GET /help`, byte for byte: both tags arrive as written, with no `<style>` and no request-time ids, in the same site where the [search page](/scripts/server#render-a-card-per-search-result) renders `<book-card>`.
 
 <!-- demo:rtc-passthrough-source-usage -->
 
@@ -376,15 +546,39 @@ A page that uses the component in its own markup still renders it at build time;
 - `attr-src-on-directive-script`: a directive script's `src` is bound with `data-bascik-attr-src`. Give it a fixed `src`.
 - `scoping-template-unavailable`: the component's scoping or build-script output cannot be recorded as a template; the detail after the reason says why (an `@import`, a split name, printed prop or slot markup). Move that part into the template or a global stylesheet.
 
-The table in [Request-Time Component Rendering](/compatibility#request-time-component-rendering) has the full trigger for each reason. A neighboring section, `Components without stable CSP hashes at request time`, appears only with `generate.cspHashes: true` and lists components whose request-time CSS or scripts a hash-only policy cannot cover; see [Content Security Policy](/how-to/content-security-policy#server-and-stream-scripts).
+The table in [Request-Time Component Rendering](/compatibility#request-time-component-rendering) has the full trigger for each reason.
+
+A neighboring section, `Components without stable CSP hashes at request time`, appears only with `generate.cspHashes: true` and lists components whose request-time CSS or scripts a hash-only policy cannot cover; see [Content Security Policy](/how-to/content-security-policy#server-and-stream-scripts).
 
 ### `server-script output at "/search" expands to more than 1000 component instances (...); the limit is 1000 instances per script output.`
 
-A request-time render budget was exceeded. The related messages are `rendered to N characters, over the 4 MiB (4194304 characters) limit per script output`, `grew past N characters while expanding components ..., over the 4 MiB (4194304 characters) limit per script output` (the usual one for a large overrun), `is N characters before rendering, over twice the 4 MiB (4194304 characters) limit per script output, and has component tags in it, so it is refused before they are expanded`, `would run more than 64 nested component scripts in one response`, and `nests component scripts deeper than 4 levels`. Each names the route, and all but the refused-before-rendering one name the component file (`RequestRenderError`). The log is the usual `[bascik] server script error at "/search":` line followed by the message. The failure follows `scripts.onServerScriptError` like a script that throws: under `'error'` (the default) a server script's response is a 500 and a stream script's slot is empty with the error logged, `'warn'` logs it and leaves the slot empty, and `'ignore'` leaves the slot empty without a log. Return fewer results per request (paginate with `?page=`), or render a long list with fewer components per item. Each message ends by naming the [`scripts.renderLimits`](/configuration#scriptsrenderlimits) key to raise if the output is expected. A component whose script returns itself, directly or through another component, hits the depth limit. See the budgets in [Returning component tags](/scripts#returning-component-tags).
+A request-time render budget was exceeded. The related messages are:
+
+- `rendered to N characters, over the 4 MiB (4194304 characters) limit per script output`;
+- `grew past N characters while expanding components ..., over the 4 MiB (4194304 characters) limit per script output` (the usual one for a large overrun);
+- `is N characters before rendering, over twice the 4 MiB (4194304 characters) limit per script output, and has component tags in it, so it is refused before they are expanded`;
+- `would run more than 64 nested component scripts in one response`;
+- and `nests component scripts deeper than 4 levels`.
+
+Each names the route, and all but the refused-before-rendering one name the component file (`RequestRenderError`). The log is the usual `[bascik] server script error at "/search":` line followed by the message. The failure follows `scripts.onServerScriptError` like a script that throws:
+
+- under `'error'` (the default) a server script's response is a 500 and a stream script's slot is empty with the error logged;
+- `'warn'` logs it and leaves the slot empty;
+- and `'ignore'` leaves the slot empty without a log.
+
+Return fewer results per request (paginate with `?page=`), or render a long list with fewer components per item. Each message ends by naming the [`scripts.renderLimits`](/configuration#scriptsrenderlimits) key to raise if the output is expected.
+
+A component whose script returns itself, directly or through another component, hits the depth limit. See the budgets in [Returning component tags](/scripts#returning-component-tags).
 
 ### `server-script output at "/search" made the renderer rescan more than N characters while expanding components (...)`
 
-The full message ends `over the limit of 16 times the output's N characters plus 33554432. Component tags in it are cut off mid-tag, left unclosed, or nested many levels deep around long content, which usually means text reached the output unescaped.` Component tags in the output were nested hundreds of levels deep around long text, or left unclosed ahead of a closing tag of the same name (`<my-card>` repeated, with one `</my-card>` at the end), so each nested tag made the renderer read the whole output, or everything inside it, again. This is the shape a visitor's unescaped `<` produces, and the budget stops it before it costs seconds per request. It is a `RequestRenderError` and follows `scripts.onServerScriptError` like the budgets above. Escape every value you put into the output (see [Escaping and injection](/scripts/server#escaping-and-injection)) and close every component tag you return. Pages that write their tags whole never come near the limit. See [Security](/scripts#security).
+The full message ends `over the limit of 16 times the output's N characters plus 33554432. Component tags in it are cut off mid-tag, left unclosed, or nested many levels deep around long content, which usually means text reached the output unescaped.`
+
+Component tags in the output were nested hundreds of levels deep around long text, or left unclosed ahead of a closing tag of the same name (`<my-card>` repeated, with one `</my-card>` at the end), so each nested tag made the renderer read the whole output, or everything inside it, again.
+
+This is the shape a visitor's unescaped `<` produces, and the budget stops it before it costs seconds per request. It is a `RequestRenderError` and follows `scripts.onServerScriptError` like the budgets above.
+
+Escape every value you put into the output (see [Escaping and injection](/scripts/server#escaping-and-injection)) and close every component tag you return. Pages that write their tags whole never come near the limit. See [Security](/scripts#security).
 
 ### `Rendering <echo-card> (components/echo-card/echo-card.html) from server-script output at "/echo" failed during slot resolution: Invalid string length`
 
@@ -395,9 +589,17 @@ Rendering one instance of a component the script returned threw. The full log li
 Rendering <echo-card> (components/echo-card/echo-card.html) from server-script output at "/echo" failed during slot resolution: Invalid string length
 ```
 
-The file is `src/components/echo-card/echo-card.html`, named the way `bascik --check` and the build's own diagnostics name it: relative to its component root. The build records that form in `.bascik/dist/components.json`, so `bascik`, `bascik --server`, and the Cloudflare Worker print the same path in this message, in the budget messages above, and in the dev log entries for returned tags.
+The file is `src/components/echo-card/echo-card.html`, named the way `bascik --check` and the build's own diagnostics name it: relative to its component root.
 
-The stage is one of `prop injection`, `slot resolution`, `attribute scoping`, `attribute inheritance`, or `substitution`, and the text after the colon is the underlying error. Each stage is string work on the component's template and the values on the tag, so the error you can cause is the JavaScript engine's string limit: `Invalid string length` means the instance would be longer than a string can be (about 536 million characters in V8, which Node and Cloudflare Workers both use). Here `echo-card.html` has 80 default slot markers, and the script passed 8 MB of slot content, so the copies outgrow the limit while the instance is built, before the output budgets measure the result. Pass less content to a component that repeats a slot or prop, or repeat it fewer times. Any other error text is a Bascik bug: report it with the tag the script returned.
+The build records that form in `.bascik/dist/components.json`, so `bascik`, `bascik --server`, and the Cloudflare Worker print the same path in this message, in the budget messages above, and in the dev log entries for returned tags.
+
+The stage is one of `prop injection`, `slot resolution`, `attribute scoping`, `attribute inheritance`, or `substitution`, and the text after the colon is the underlying error.
+
+Each stage is string work on the component's template and the values on the tag, so the error you can cause is the JavaScript engine's string limit: `Invalid string length` means the instance would be longer than a string can be (about 536 million characters in V8, which Node and Cloudflare Workers both use).
+
+Here `echo-card.html` has 80 default slot markers, and the script passed 8 MB of slot content, so the copies outgrow the limit while the instance is built, before the output budgets measure the result.
+
+Pass less content to a component that repeats a slot or prop, or repeat it fewer times. Any other error text is a Bascik bug: report it with the tag the script returned.
 
 To reproduce, put the same tag in a page's own markup and run `bascik --build`. The build reports the same stage, followed by the engine's stack trace (shortened here), leaves that instance out of the page and finishes:
 
@@ -410,15 +612,34 @@ To reproduce, put the same tag in a page's own markup and run `bascik --build`. 
     ...
 ```
 
-Slot resolution, attribute inheritance, and substitution run the same code in both places. Prop injection does not: the build applies `data-bascik-attr-*` props before scoping and the request renderer after it, so a `prop injection` failure can appear at request time only. Like the budgets above, the failure follows `scripts.onServerScriptError`. See [Returning component tags](/scripts#returning-component-tags).
+Slot resolution, attribute inheritance, and substitution run the same code in both places.
+
+Prop injection does not: the build applies `data-bascik-attr-*` props before scoping and the request renderer after it, so a `prop injection` failure can appear at request time only.
+
+Like the budgets above, the failure follows `scripts.onServerScriptError`. See [Returning component tags](/scripts#returning-component-tags).
 
 ### One slow server script delays every request
 
-Server scripts and API routes run in-process, in the same process as the server, and JavaScript runs on one thread (in Node.js for the built-in server, in the Worker isolate on Cloudflare). Synchronous work in a handler (a CPU loop, heavy regex matching, a large synchronous parse) blocks the event loop while it runs, so every concurrent request waits. `scripts.timeout` (and `http.apiTimeout` for API routes) cannot interrupt synchronous code; it only cancels asynchronous work. Use asynchronous APIs and `await` them, pass the `signal` the handler receives to `fetch()` and database clients so the work is canceled at the deadline or when the client disconnects, and move CPU-heavy work to a worker thread. See [Timeouts and Cancellation](/scripts/server#timeouts-and-cancellation-abortsignal).
+Server scripts and API routes run in-process, in the same process as the server, and JavaScript runs on one thread (in Node.js for the built-in server, in the Worker isolate on Cloudflare).
+
+Synchronous work in a handler (a CPU loop, heavy regex matching, a large synchronous parse) blocks the event loop while it runs, so every concurrent request waits.
+
+`scripts.timeout` (and `http.apiTimeout` for API routes) cannot interrupt synchronous code; it only cancels asynchronous work. - Use asynchronous APIs and `await` them.
+
+- Pass the `signal` the handler receives to `fetch()` and database clients so the work is canceled at the deadline or when the client disconnects.
+- Move CPU-heavy work to a worker thread.
+
+See [Timeouts and Cancellation](/scripts/server#timeouts-and-cancellation-abortsignal).
 
 ## Server script safety
 
-These messages come from `html` and the other helpers in `@bascik/bascik/html`, and from the linter. An `html` error is thrown inside your call, so it reaches the page like any other script error: a 500 under `scripts.onServerScriptError: 'error'` (an empty slot for a stream script), with the message and your file and line in the log. In development the browser shows only a plain `500 Internal Server Error` page; the message is in the terminal that runs `bascik`. Each message starts with `html: hole N in html` and the template's static text with every hole shown as `${…}`; the hole number counts the template's `${...}` from 1. See [HTML Helpers](/html-helpers#errors) and [Security](/scripts/security).
+These messages come from `html` and the other helpers in `@bascik/bascik/html`, and from the linter.
+
+An `html` error is thrown inside your call, so it reaches the page like any other script error: a 500 under `scripts.onServerScriptError: 'error'` (an empty slot for a stream script), with the message and your file and line in the log.
+
+In development the browser shows only a plain `500 Internal Server Error` page; the message is in the terminal that runs `bascik`.
+
+Each message starts with `html: hole N in html` and the template's static text with every hole shown as `${…}`; the hole number counts the template's `${...}` from 1. See [HTML Helpers](/html-helpers#errors) and [Security](/scripts/security).
 
 ### ``html: hole 2 in html`<a class=${…}>` is an unquoted attribute value (class).``
 
@@ -446,7 +667,11 @@ A value never chooses which element to write. Choose between fixed `html` fragme
 
 ### ``html: hole 1 in html`<input ${…}>` is where an attribute name goes, inside <input>.``
 
-A value never chooses which attributes an element has. Write each attribute in the template with a quoted value, or choose between fixed `html` fragments in code. Boolean attributes such as `selected`, `checked` and `disabled` are the usual case: write the tag twice in a small helper and pick one in code, as shown in [Boolean attributes](/html-helpers#boolean-attributes). Do not write `checked="${isChecked}"`: a `false` value renders `checked=""`, which is still checked.
+A value never chooses which attributes an element has. Write each attribute in the template with a quoted value, or choose between fixed `html` fragments in code.
+
+Boolean attributes such as `selected`, `checked` and `disabled` are the usual case: write the tag twice in a small helper and pick one in code, as shown in [Boolean attributes](/html-helpers#boolean-attributes).
+
+> **Pitfall.** Do not write `checked="${isChecked}"`: a `false` value renders `checked=""`, which is still checked.
 
 ### ``html: hole 1 in html`<!-- ${…} -->` is inside an HTML comment (or a <!...> declaration).``
 
@@ -490,7 +715,9 @@ The same problem with no hole after the script: the fragment could leave the pag
 
 ### ``html: the template html`<a href="${…}` ends inside the href attribute of <a> (the quote is not closed).``
 
-An `html` fragment must end outside any tag, comment, `<script>`, `<style>`, `<textarea>`, `<title>`, `<svg>` or `<math>`, so it can be nested safely. Close the quote, the tag or the element in the same template. An ordinary unclosed element such as `<div>` is fine. The message names where the template ends, for example `ends inside <svg> (the </svg> end tag is missing)`: inside `<svg>` and `<math>` the browser parses the rest of the page differently, so close them in the template that opens them.
+An `html` fragment must end outside any tag, comment, `<script>`, `<style>`, `<textarea>`, `<title>`, `<svg>` or `<math>`, so it can be nested safely. Close the quote, the tag or the element in the same template.
+
+An ordinary unclosed element such as `<div>` is fine. The message names where the template ends, for example `ends inside <svg> (the </svg> end tag is missing)`: inside `<svg>` and `<math>` the browser parses the rest of the page differently, so close them in the template that opens them.
 
 ### ``html: hole 2 in html`<p>${…}</p>` received a Promise. Await the value before putting it in the template.``
 
@@ -518,11 +745,19 @@ Inside `<svg>` and `<math>`, the browser reads the text of a `<script>` or `<sty
 
 ### ``html: hole 1 in html`<noscript>${…}</noscript>` received an html`...` or raw() value that contains </noscript, which ends the <noscript> early.``
 
-`<noscript>`, `<xmp>`, `<iframe>`, `<noembed>` and `<noframes>` end at the first `</noscript` (or their own end tag), even inside what looks like a quoted attribute. The nested value contains that end tag, so the browser would close the element there and read the rest of the value as markup, where its holes were checked as attribute text and not as links or event handlers. Remove the end tag from the value (often a `title` or `alt` that quotes markup), or put the value outside the element.
+`<noscript>`, `<xmp>`, `<iframe>`, `<noembed>` and `<noframes>` end at the first `</noscript` (or their own end tag), even inside what looks like a quoted attribute.
+
+The nested value contains that end tag, so the browser would close the element there and read the rest of the value as markup, where its holes were checked as attribute text and not as links or event handlers.
+
+Remove the end tag from the value (often a `title` or `alt` that quotes markup), or put the value outside the element.
 
 ### ``html: hole 1 in html`<p>${…}</p>` received an object that cannot be converted to text (its toString or valueOf is missing, or threw a TypeError).``
 
-The value is an object where a string was expected. Visitor data does this: a JSON body such as `{"name": {"toString": "x"}}`, or a query-string parser that turns `?name[toString]=x` into an object or returns null-prototype objects. Check the field's type in code (`typeof body.name === "string"`) and pass a string. The original `TypeError` is the error's `cause`.
+The value is an object where a string was expected.
+
+Visitor data does this: a JSON body such as `{"name": {"toString": "x"}}`, or a query-string parser that turns `?name[toString]=x` into an object or returns null-prototype objects.
+
+Check the field's type in code (`typeof body.name === "string"`) and pass a string. The original `TypeError` is the error's `cause`.
 
 ### ``html: hole 1 in html`<ul>${…}</ul>` received an array nested more than 1000 levels deep, or an array that contains itself.``
 
@@ -554,7 +789,9 @@ Each `origins` entry is a scheme, a host and an optional port, with no path. The
 
 ### `server-script-unescaped-markup`: This markup template interpolates a value without html
 
-The linter found a template literal with tags in a directive script (server, stream, build or routes) or in a module one imports, and a value in it that is not a literal, a number, a nested `html` value, or a call to `html`, `raw`, `esc`, `safeUrl` or `json`. Wrap the template in `html` (the editor's quick fix does it), or list your own escaper in `diagnostics.escapeFunctions`. See the [Linter](/tools/linter#server-script-unescaped-markup).
+The linter found a template literal with tags in a directive script (server, stream, build or routes) or in a module one imports, and a value in it that is not a literal, a number, a nested `html` value, or a call to `html`, `raw`, `esc`, `safeUrl` or `json`.
+
+Wrap the template in `html` (the editor's quick fix does it), or list your own escaper in `diagnostics.escapeFunctions`. See the [Linter](/tools/linter#server-script-unescaped-markup).
 
 When the value is a call to a hand-written escaper (`${escape(q)}`), the message says so and the editor offers no quick fix, because `html` would escape the escaper's output again. Wrap the template in `html` and pass the value as it is (`${q}`), then delete the escaper.
 
@@ -564,15 +801,27 @@ A hole where a tag or attribute name goes (`<h${level}>`) cannot be wrapped in `
 
 ### `hand-written-html-escaper`: NAME() is a hand-written HTML escaper
 
-The linter found a function that turns `&` and `<` into entities with a `.replace()` or `.split().join()` chain, a lookup object or `Map`, or a `switch`. Build the markup with `html` from `@bascik/bascik/html`, or call `esc()` for a plain string; for a one-return escaper, the editor's quick fix makes it call `esc()`. An escaper that is for XML on purpose, such as an RSS feed's, needs a comment on its own lines right above it, or inside it, that says so. See the [Linter](/tools/linter#hand-written-html-escaper).
+The linter found a function that turns `&` and `<` into entities with a `.replace()` or `.split().join()` chain, a lookup object or `Map`, or a `switch`.
+
+Build the markup with `html` from `@bascik/bascik/html`, or call `esc()` for a plain string; for a one-return escaper, the editor's quick fix makes it call `esc()`.
+
+An escaper that is for XML on purpose, such as an RSS feed's, needs a comment on its own lines right above it, or inside it, that says so. See the [Linter](/tools/linter#hand-written-html-escaper).
 
 ### `throw-non-error`: Throw an Error, not a string
 
-The linter found a `throw`, a `Promise.reject()` or a Promise executor's `reject()` whose value can never be an `Error`, in a script that runs in Node. Only an `Error` carries a stack trace, so when such a value is thrown Bascik's report can name only the line where the script starts. Throw `new Error("...")` with the same text (the editor's quick fix wraps a string for you), or a class that extends `Error`. See the [Linter](/tools/linter#throw-non-error).
+The linter found a `throw`, a `Promise.reject()` or a Promise executor's `reject()` whose value can never be an `Error`, in a script that runs in Node.
+
+Only an `Error` carries a stack trace, so when such a value is thrown Bascik's report can name only the line where the script starts.
+
+Throw `new Error("...")` with the same text (the editor's quick fix wraps a string for you), or a class that extends `Error`. See the [Linter](/tools/linter#throw-non-error).
 
 ### `analysis-failed`: Bascik could not analyze this file
 
-The language server hit an error while reading the file. The file gets this one warning and no other Bascik diagnostics; every other file is still checked. Deep nesting does not cause it: templates nested tens of thousands deep are read like any other. It is a bug in Bascik, so please report it with the file, or the smallest part of it that still shows the warning.
+The language server hit an error while reading the file. The file gets this one warning and no other Bascik diagnostics; every other file is still checked.
+
+Deep nesting does not cause it: templates nested tens of thousands deep are read like any other.
+
+It is a bug in Bascik, so please report it with the file, or the smallest part of it that still shows the warning.
 
 ### `html-escaped-twice`: esc() inside html`...` escapes twice
 
@@ -599,17 +848,32 @@ The linter reports both shapes: `html-joined-string` for the join and `html-esca
 
 `[object Promise]` in the middle of markup means an `async` value reached a plain template literal unawaited, as in `` `<ul>${loadItems()}</ul>` ``; await it. Inside `html` the same value is an error instead, and a script that returns an array holding a Promise is refused with the message in the next entry.
 
-Commas between cards mean an array became a string with `String(array)`. A script that returns the array itself gets its items joined with no separator, so the commas come from a plain template literal around the array (`` `<ul>${cards}</ul>` ``) or a `.join(",")`. Return the array, or `` html`<ul>${cards}</ul>` ``. Releases before the return-value rule printed a returned array with commas too; update `@bascik/bascik` if a returned array still shows them.
+Commas between cards mean an array became a string with `String(array)`.
+
+A script that returns the array itself gets its items joined with no separator, so the commas come from a plain template literal around the array (`` `<ul>${cards}</ul>` ``) or a `.join(",")`. Return the array, or `` html`<ul>${cards}</ul>` ``.
+
+Releases before the return-value rule printed a returned array with commas too; update `@bascik/bascik` if a returned array still shows them.
 
 ### `The server script in src/pages/shop.html:12 returned an array holding a Promise at [0], which is not markup.`
 
-A server or stream script returned a value that `String()` would print as `[object ...]`: a plain object or `Map` (`returned an object ([object Object])`), a `Response` (`returned a Response`; that belongs in an [API route](/api-routes)), a caught `Error` (`returned an Error (TypeError)`; throw it instead, so `scripts.onServerScriptError` handles it), a function, a symbol, or an array holding a Promise, which an `async` callback in `.map` makes. Return markup instead: a string, an `html` value or an array of them, and for an async `.map`, `return await Promise.all(items.map(async (item) => ...))`. In dev the message is a server script error under `scripts.onServerScriptError`; in production the slot is empty and the message is logged once per script. See [Return Values](/scripts/server#return-values).
+A server or stream script returned a value that `String()` would print as `[object ...]`:
+
+- a plain object or `Map` (`returned an object ([object Object])`);
+- a `Response` (`returned a Response`; that belongs in an [API route](/api-routes));
+- a caught `Error` (`returned an Error (TypeError)`; throw it instead, so `scripts.onServerScriptError` handles it);
+- a function, a symbol, or an array holding a Promise, which an `async` callback in `.map` makes.
+
+Return markup instead: a string, an `html` value or an array of them, and for an async `.map`, `return await Promise.all(items.map(async (item) => ...))`.
+
+In dev the message is a server script error under `scripts.onServerScriptError`; in production the slot is empty and the message is logged once per script. See [Return Values](/scripts/server#return-values).
 
 ## Dynamic routes
 
 ### `Bracket filename "blog/[slug].html" has no <script data-bascik-routes> tag. Skipping template.`
 
-A page whose filename has bracket parameters needs exactly one routes script that returns the parameter list. Add it, or rename the file if the brackets were a mistake. The reverse message, `<script data-bascik-routes> found in "about.html" which has no bracket parameters`, means the script is on a page with nothing to expand. See [data-bascik-routes](/scripts/dynamic-routes#data-bascik-routes).
+A page whose filename has bracket parameters needs exactly one routes script that returns the parameter list. Add it, or rename the file if the brackets were a mistake.
+
+The reverse message, `<script data-bascik-routes> found in "about.html" which has no bracket parameters`, means the script is on a page with nothing to expand. See [data-bascik-routes](/scripts/dynamic-routes#data-bascik-routes).
 
 ### `routes template "..." produced 0 routes.`
 
@@ -617,7 +881,9 @@ The routes script returned an empty array, so no pages were written. Usually the
 
 ### A generated route returns 404
 
-Dynamic route parameters must be URL-safe tokens. Characters like `#`, `%`, `&`, `'`, `+`, spaces, leading dots, and Windows device names are disallowed. Also ensure your template's routes script returned an array containing valid `params` objects matching the bracket names in the filename. See [Route Object Format](/scripts/dynamic-routes#route-object-format).
+Dynamic route parameters must be URL-safe tokens. Characters like `#`, `%`, `&`, `'`, `+`, spaces, leading dots, and Windows device names are disallowed.
+
+Also ensure your template's routes script returned an array containing valid `params` objects matching the bracket names in the filename. See [Route Object Format](/scripts/dynamic-routes#route-object-format).
 
 ### `[bascik] routes script error`
 
@@ -631,7 +897,9 @@ Handlers live under `src/api/` and are served only by `bascik --server` (or an a
 
 ### 405 Method Not Allowed
 
-The file exports no handler for that method and no default export, or the export is not uppercase. The linter reports `API route method export "get" must be uppercase ("GET")` and `API route file does not export any recognized HTTP method handler`. See [Method Exports and Automatic Allow Headers](/api-routes#method-exports-and-automatic-allow-headers).
+The file exports no handler for that method and no default export, or the export is not uppercase.
+
+The linter reports `API route method export "get" must be uppercase ("GET")` and `API route file does not export any recognized HTTP method handler`. See [Method Exports and Automatic Allow Headers](/api-routes#method-exports-and-automatic-allow-headers).
 
 ### 413 Payload Too Large
 
@@ -639,7 +907,11 @@ The request body exceeded `http.maxBodySize` (1 MB by default). Bascik answers w
 
 ### 504 Gateway Timeout
 
-API route execution is guarded by `http.apiTimeout` (default: 10,000 ms). If your handler does not return a `Response` before this timeout elapses, Bascik aborts the request and responds with `504 Gateway Timeout`, and the terminal shows `API route handler timed out in <file> (<method>) after <ms>ms`. Handlers receive a cooperative `AbortSignal` in their context to cancel long-running database queries or external fetch requests; raise the limit only if the work genuinely needs it. See [Timeouts and Cooperative Cancellation](/api-routes#timeouts-and-cooperative-cancellation).
+API route execution is guarded by `http.apiTimeout` (default: 10,000 ms).
+
+If your handler does not return a `Response` before this timeout elapses, Bascik aborts the request and responds with `504 Gateway Timeout`, and the terminal shows `API route handler timed out in <file> (<method>) after <ms>ms`.
+
+Handlers receive a cooperative `AbortSignal` in their context to cancel long-running database queries or external fetch requests; raise the limit only if the work genuinely needs it. See [Timeouts and Cooperative Cancellation](/api-routes#timeouts-and-cooperative-cancellation).
 
 ### 500 from an API route
 
@@ -653,7 +925,9 @@ A `pipeline.exec` script failed or overran. The script's own output is printed a
 
 ### My `parallel` exec script's output is missing from the build
 
-`parallel` lifecycle scripts start alongside page compilation, and `bascik --build` joins them only before it reports success, so pages may compile before a `parallel` script has written anything. If transpilation requires generated content from a script, configure that script with `phase: 'pre'` to guarantee it finishes before page compilation starts. See [Exec Scripts](/exec-scripts).
+`parallel` lifecycle scripts start alongside page compilation, and `bascik --build` joins them only before it reports success, so pages may compile before a `parallel` script has written anything.
+
+If transpilation requires generated content from a script, configure that script with `phase: 'pre'` to guarantee it finishes before page compilation starts. See [Exec Scripts](/exec-scripts).
 
 ### `exec script "..." is located inside source directories`
 
@@ -671,11 +945,23 @@ Another process holds the port. In development Bascik moves to the next free por
 
 ### Live reload stopped working
 
-Bascik sends a comment heartbeat every 20 seconds so a corporate proxy or VPN does not close the connection as idle. A build error does not stop reloads: the in-browser overlay shows the error location until you save a fix. If the page still does not reload, make sure the tab is on the dev server's origin and not a cached copy, and restart the server if the config changed. See [Live Reload via Server-Sent Events](/development-server#live-reload-via-server-sent-events-sse).
+Bascik sends a comment heartbeat every 20 seconds so a corporate proxy or VPN does not close the connection as idle.
+
+A build error does not stop reloads: the in-browser overlay shows the error location until you save a fix.
+
+If the page still does not reload, make sure the tab is on the dev server's origin and not a cached copy, and restart the server if the config changed. See [Live Reload via Server-Sent Events](/development-server#live-reload-via-server-sent-events-sse).
 
 ### The browser rejects the dev TLS certificate
 
-With `http.tls.enabled: true` and no `keyFile`/`certFile`, Bascik generates a certificate. If `mkcert` is installed, it issues a locally trusted one (covering `localhost`, `127.0.0.1`, and `::1`) once mkcert's local CA is installed with `mkcert -install`. Otherwise Bascik falls back to an openssl self-signed certificate. It carries the SubjectAltName (SAN) entries modern browsers require (`localhost`, `*.localhost`, `127.0.0.1`, `::1`), which prevents a name-mismatch error, but browsers still warn because nothing trusts it. Bascik reuses an existing `bascik-privkey.pem` and `bascik-cert.pem` instead of regenerating, so after installing mkcert, delete those two files and restart to get a trusted certificate. An expired or not-yet-valid generated certificate is the exception: the console prints `SSL: the generated certificate ... expired on ...; generating a new one.` and Bascik replaces it. See [HTTP/2 & TLS Support](/production-server#http2-tls-support).
+With `http.tls.enabled: true` and no `keyFile`/`certFile`, Bascik generates a certificate.
+
+If `mkcert` is installed, it issues a locally trusted one (covering `localhost`, `127.0.0.1`, and `::1`) once mkcert's local CA is installed with `mkcert -install`.
+
+Otherwise Bascik falls back to an openssl self-signed certificate. It carries the SubjectAltName (SAN) entries modern browsers require (`localhost`, `*.localhost`, `127.0.0.1`, `::1`), which prevents a name-mismatch error, but browsers still warn because nothing trusts it.
+
+Bascik reuses an existing `bascik-privkey.pem` and `bascik-cert.pem` instead of regenerating, so after installing mkcert, delete those two files and restart to get a trusted certificate.
+
+An expired or not-yet-valid generated certificate is the exception: the console prints `SSL: the generated certificate ... expired on ...; generating a new one.` and Bascik replaces it. See [HTTP/2 & TLS Support](/production-server#http2-tls-support).
 
 ### `could not create static-asset symlinks; copying assets instead.`
 
@@ -683,7 +969,13 @@ With `http.tls.enabled: true` and no `keyFile`/`certFile`, Bascik generates a ce
 
 ### A deleted page is still served
 
-Bascik cleans `directory.out` at the start of every dev and build run, before pre-phase lifecycle scripts execute, so a page, renamed asset, or removed dynamic route from an earlier run does not remain in the new output. A targeted `--only` build is the exception: it keeps pages it did not rebuild, and a deleted source page stays until the next full build. `bascik --server` is intentionally read-only: it starts the production runtime from output previously generated by `bascik --build`, so it neither builds nor cleans files. For local development, plain `bascik` transpiles, serves, watches, and reloads the site in one command.
+Bascik cleans `directory.out` at the start of every dev and build run, before pre-phase lifecycle scripts execute, so a page, renamed asset, or removed dynamic route from an earlier run does not remain in the new output.
+
+A targeted `--only` build is the exception: it keeps pages it did not rebuild, and a deleted source page stays until the next full build.
+
+`bascik --server` is intentionally read-only: it starts the production runtime from output previously generated by `bascik --build`, so it neither builds nor cleans files.
+
+For local development, plain `bascik` transpiles, serves, watches, and reloads the site in one command.
 
 If stale output remains, confirm that the command is running from the expected project root and that `directory.out` points to the directory you are inspecting.
 
@@ -695,15 +987,23 @@ If stale output remains, confirm that the command is running from the expected p
 
 ### `Port 8080 is already in use. Under --server, specify a free port with --port or http.port.`
 
-Under `bascik --server`, encountering `EADDRINUSE` fails fast with an explicit error rather than silently incrementing to another port. This ensures traffic intended for your configured port is not routed to an unmonitored port. Free the port, or choose another with `--port` or `http.port`. In local development mode (`bascik`), auto-incrementing remains active.
+Under `bascik --server`, encountering `EADDRINUSE` fails fast with an explicit error rather than silently incrementing to another port. This ensures traffic intended for your configured port is not routed to an unmonitored port.
+
+Free the port, or choose another with `--port` or `http.port`. In local development mode (`bascik`), auto-incrementing remains active.
 
 ### The server exited with `Fatal uncaught exception` or `Fatal unhandled promise rejection`
 
-If `bascik --server` exited unexpectedly, check the process log for `[bascik] Fatal uncaught exception:` or `[bascik] Fatal unhandled promise rejection:`. Bascik captures unhandled errors and deliberately terminates with code `1` rather than continuing in an unsafe memory state. Ensure your deployment environment has a process supervisor configured to restart the server on failure. See [Do I need a process supervisor?](/faq#do-i-need-a-process-supervisor).
+If `bascik --server` exited unexpectedly, check the process log for `[bascik] Fatal uncaught exception:` or `[bascik] Fatal unhandled promise rejection:`.
+
+Bascik captures unhandled errors and deliberately terminates with code `1` rather than continuing in an unsafe memory state.
+
+Ensure your deployment environment has a process supervisor configured to restart the server on failure. See [Do I need a process supervisor?](/faq#do-i-need-a-process-supervisor).
 
 ### The rate limit blocks every user
 
-If `bascik --server` runs behind a CDN or load balancer without `http.trustProxy: true`, all incoming connections share the CDN's socket IP address. One active user will exhaust the rate limit budget for all users. Enable `trustProxy: true` under `http` or `export const server` in `bascik.config.ts` so client IPs are resolved from the trusted reverse proxy headers. See [`http`](/configuration#http).
+If `bascik --server` runs behind a CDN or load balancer without `http.trustProxy: true`, all incoming connections share the CDN's socket IP address. One active user will exhaust the rate limit budget for all users.
+
+Enable `trustProxy: true` under `http` or `export const server` in `bascik.config.ts` so client IPs are resolved from the trusted reverse proxy headers. See [`http`](/configuration#http).
 
 ### Deploys drop requests
 
@@ -711,7 +1011,11 @@ Point the orchestrator's readiness probe at `GET /_health`. On `SIGTERM` the ser
 
 ### Requests are missing from the logs
 
-Bascik logs static asset and page requests when its request handler returns, with the HTTP status and the time taken. A buffered page or asset logs as soon as its body is handed to the network, so its time does not include a slow client's download; a streamed response logs when the stream ends, so a stream still in flight has no line yet. `/_health` probes are never logged. Set `logging.requests: false` if you prefer to suppress request logs, and check that setting first if requests you expect never appear. See [`logging`](/configuration#logging).
+Bascik logs static asset and page requests when its request handler returns, with the HTTP status and the time taken.
+
+A buffered page or asset logs as soon as its body is handed to the network, so its time does not include a slow client's download; a streamed response logs when the stream ends, so a stream still in flight has no line yet.
+
+`/_health` probes are never logged. Set `logging.requests: false` if you prefer to suppress request logs, and check that setting first if requests you expect never appear. See [`logging`](/configuration#logging).
 
 ## Build output and deployment
 
@@ -727,11 +1031,17 @@ Bascik checks the source tree (`src/pages/robots.txt` or `src/pages/sitemap.xml`
 
 With `base: '/docs/'` the site is served only below `/docs/`, matching a static subdirectory host, so a request without the prefix returns 404. See [Subdirectory deploys](/deployment#subdirectory-deploys).
 
-A `fetch('/api/x')` in client code fails under `base` because Bascik cannot safely infer URLs assembled or used inside JavaScript, so it does not rewrite them. Emit `process.env.BASCIK_BASE` into a data attribute from a build script, read that value from the DOM, and prefix the request path in client code. This keeps the deployment value build-time and adds no Bascik runtime. See [`BASCIK_BASE`](/environment-variables#bascik_base) for an illustrative pattern.
+A `fetch('/api/x')` in client code fails under `base` because Bascik cannot safely infer URLs assembled or used inside JavaScript, so it does not rewrite them.
+
+Emit `process.env.BASCIK_BASE` into a data attribute from a build script, read that value from the DOM, and prefix the request path in client code. This keeps the deployment value build-time and adds no Bascik runtime. See [`BASCIK_BASE`](/environment-variables#bascik_base) for an illustrative pattern.
 
 ### Part of the page disappeared after minification
 
-The HTML minifier reads the page the way a browser does, so a literal `<!--` inside JavaScript, JSON-LD, or `<textarea>` is not a comment and cannot consume the rest of the document, and `<pre>` content is kept as written. Scripts nested inside a container also remain in that container. If output still disappears, check for an unclosed ordinary HTML comment outside those raw-text regions and compare with `minify.html: false`, which disables page and component HTML minification. See [`minify` (BYOMinifier)](/configuration#minify-byominifier).
+The HTML minifier reads the page the way a browser does, so a literal `<!--` inside JavaScript, JSON-LD, or `<textarea>` is not a comment and cannot consume the rest of the document, and `<pre>` content is kept as written.
+
+Scripts nested inside a container also remain in that container.
+
+If output still disappears, check for an unclosed ordinary HTML comment outside those raw-text regions and compare with `minify.html: false`, which disables page and component HTML minification. See [`minify` (BYOMinifier)](/configuration#minify-byominifier).
 
 ### `HTML minification failed for "..."` or `CSS minification failed for ...`
 
@@ -739,12 +1049,24 @@ A `minify.html`, `minify.css`, or `minify.js` function you supplied threw. In de
 
 ### Browser assets re-download after every deploy
 
-Bascik uses deterministic SHA-256 content hashes for static and page ETags, computed once and cached in memory, not file modification times, which differ across CI checkouts and server replicas. Assets above 2 MiB are streamed with a weak validator built from size, modification time, and inode instead. Identical bytes produce identical ETags across separate server instances and deploys. If assets still re-download, a CDN or proxy in front of the server is stripping or rewriting the headers. See [In-Memory Caching & ETags](/production-server#in-memory-caching-etags).
+Bascik uses deterministic SHA-256 content hashes for static and page ETags, computed once and cached in memory, not file modification times, which differ across CI checkouts and server replicas.
+
+Assets above 2 MiB are streamed with a weak validator built from size, modification time, and inode instead. Identical bytes produce identical ETags across separate server instances and deploys.
+
+If assets still re-download, a CDN or proxy in front of the server is stripping or rewriting the headers. See [In-Memory Caching & ETags](/production-server#in-memory-caching-etags).
 
 ### Inline scripts are blocked by my Content Security Policy
 
-Bascik inlines component scripts and styles and sends no CSP header unless you set `contentSecurityPolicy` in `bascik.config.ts`, which sends your directives with each route's inline script and style hashes added, on `bascik --server`, the dev server, and Cloudflare. For another host, turn on `generate.cspHashes: true` and feed `.bascik/dist/csp-hashes.json` to the host or CDN that sets the header, or put the policy in a `<meta>` tag. See [Content Security Policy](/how-to/content-security-policy).
+Bascik inlines component scripts and styles and sends no CSP header unless you set `contentSecurityPolicy` in `bascik.config.ts`, which sends your directives with each route's inline script and style hashes added, on `bascik --server`, the dev server, and Cloudflare.
+
+For another host, turn on `generate.cspHashes: true` and feed `.bascik/dist/csp-hashes.json` to the host or CDN that sets the header, or put the policy in a `<meta>` tag. See [Content Security Policy](/how-to/content-security-policy).
 
 ### Cloudflare: `"node:fs" (imported by ...) is not available in the Cloudflare Workers runtime`
 
-A server script or API route imports a Node module the Workers runtime does not provide. The message lists the supported `node:*` modules; replace the import with a Web standard API or a pure JavaScript package. When it names a date from your `wrangler.jsonc` (`for compatibility date 2024-10-01 (wrangler.jsonc)`), the module exists from a later date on: the next line names it, so raise `compatibility_date` there (or in the `env.<name>` section it names), or add the module's flag. `authored file "..." collides with a generated control file` means a file in `src/pages/` has the same name as a file the adapter writes (such as `_routes.json`); rename it. On the Workers variant the message reads `would never be served`: the Worker answers 404 for `_routes.json` and `_worker.js` on every target. See [Cloudflare Adapter](/deployment/cloudflare).
+A server script or API route imports a Node module the Workers runtime does not provide.
+
+The message lists the supported `node:*` modules; replace the import with a Web standard API or a pure JavaScript package.
+
+When it names a date from your `wrangler.jsonc` (`for compatibility date 2024-10-01 (wrangler.jsonc)`), the module exists from a later date on: the next line names it, so raise `compatibility_date` there (or in the `env.<name>` section it names), or add the module's flag.
+
+`authored file "..." collides with a generated control file` means a file in `src/pages/` has the same name as a file the adapter writes (such as `_routes.json`); rename it. On the Workers variant the message reads `would never be served`: the Worker answers 404 for `_routes.json` and `_worker.js` on every target. See [Cloudflare Adapter](/deployment/cloudflare).

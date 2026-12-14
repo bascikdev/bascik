@@ -454,17 +454,45 @@ All three can live in a single file. Follow the component convention order: plac
 
 ## Companion CSS and Script Files
 
-Choosing between inline `<style>` or `<script>` blocks and companion `.css` or `.ts`/`.mts`/`.js`/`.mjs` files is a matter of personal preference.
+Inline `<style>` and `<script>` blocks or companion `.css`, `.ts`, `.mts`, `.js`, and `.mjs` files: which you use is a matter of personal preference.
 
-For inline component blocks, keep `<style>` above the component markup and `<script>` below the markup. This convention is checked as an advisory warning (`component-structure-order`) by the [linter](/tools/linter), in your editor and in `bascik --check`.
+### Inline Blocks
 
-Components do not need literal HTML markup. A component can consist entirely of a `<script data-bascik-build>` block that returns its markup, optionally with a `<style>` block. When there is no literal markup, the ordering warning does not apply.
+Keep `<style>` above the component markup and `<script>` below it. The [linter](/tools/linter) checks this as an advisory warning (`component-structure-order`), in your editor and in `bascik --check`.
 
-Create a `.css` file or companion script files alongside the `.html` file if you prefer to keep your styles or JavaScript separate. A companion `.css` file with the same base name (`feature-card.css` beside `feature-card.html`) is merged automatically. Companion script files explicitly referenced via `<script src="counter.ts"></script>` are resolved, inlined, and scoped at build time. Browsers ignore inline content in a `<script>` that has `src`, so Bascik drops any such content when it inlines the companion and prints a warning. A directive script with `src=` (`data-bascik-build`, `data-bascik-server`, and the others) is never inlined: Bascik runs that file as a Node.js module, so a `scripts.typescript` function compiles it with `runtime: "server"` only. A `.ts` or `.mts` companion has its erasable TypeScript stripped automatically before scoping, with no configuration; see [TypeScript in Component Scripts](/scoped-javascript#typescript-in-component-scripts).
+A component does not need literal HTML markup. It can be just a `<script data-bascik-build>` block that returns its markup, optionally with a `<style>` block. With no literal markup, the ordering warning does not apply.
 
-> **Directory Isolation Rule:** Path resolution for companion files is strictly scoped to the component's directory or base filename. A component inside `src/components/demo-counter/` can only reference script or style files located inside its own folder. It cannot access files across other component directories. In a flat folder, a component's companions are the scripts named after it: `card.ts` and extras such as `card-extra.ts` or `card.utils.ts`. A script named after another component (`card-header.ts` beside `card-header.html`) belongs to that component, unless `card` references it with `<script src>`. A `card-header` component in its own folder owns only the scripts in that folder, so a flat `card-header.ts` stays with `card`.
->
-> Only a relative `src` names a companion: `nav-bar.js`, `./nav-bar.js`, or `lib/helper.js`, resolved against the component's folder (a bare file name matches a companion anywhere in that folder). A URL such as `https://cdn.example.com/widgets/nav-bar.js` or `//cdn.example.com/nav-bar.js`, or a root-absolute path such as `/vendor/nav-bar.js`, is left as written for the browser to load, even when its file name matches a companion, so a wrapper component can share its name with the library it loads.
+### Companion Files
+
+Put a `.css` file or script files beside the `.html` file to keep your styles or JavaScript separate:
+
+- **CSS:** a `.css` file with the same base name (`feature-card.css` beside `feature-card.html`) is merged automatically.
+- **Scripts:** a script file you reference with `<script src="counter.ts"></script>` is resolved, inlined, and scoped at build time.
+- **TypeScript:** a `.ts` or `.mts` companion has its erasable TypeScript stripped automatically before scoping, with no configuration. See [TypeScript in Component Scripts](/scoped-javascript#typescript-in-component-scripts).
+
+> **Inline content beside `src` is dropped.** Browsers ignore inline content in a `<script>` that has `src`, so Bascik drops it when it inlines the companion, and prints a warning.
+
+> **A directive script with `src=` is never inlined.** For a directive script with `src=` (`data-bascik-build`, `data-bascik-server`, and the others), Bascik runs that file as a Node.js module. So a `scripts.typescript` function compiles it with `runtime: "server"` only.
+
+### Directory Isolation Rule
+
+Path resolution for companion files is strictly scoped to the component's directory or base filename.
+
+- **Per-component folder:** a component inside `src/components/demo-counter/` can only reference script or style files inside its own folder. It cannot access files in other component directories.
+- **Flat folder:** a component's companions are the scripts named after it: `card.ts`, and extras such as `card-extra.ts` or `card.utils.ts`.
+- **Another component's script:** a script named after another component (`card-header.ts` beside `card-header.html`) belongs to that component, unless `card` references it with `<script src>`.
+- **Folder ownership:** a `card-header` component in its own folder owns only the scripts in that folder, so a flat `card-header.ts` stays with `card`.
+
+### Which `src` Values Name a Companion
+
+- **Only a relative `src` names a companion:** `nav-bar.js`, `./nav-bar.js`, or `lib/helper.js`, resolved against the component's folder. A bare file name matches a companion anywhere in that folder.
+- **A URL or root-absolute path is left as written** for the browser to load: `https://cdn.example.com/widgets/nav-bar.js`, `//cdn.example.com/nav-bar.js`, or `/vendor/nav-bar.js`.
+
+A URL or root-absolute path stays as written even when its file name matches a companion. So a wrapper component can share its name with the library it loads.
+
+### Example: A Card with Companion CSS
+
+`feature-card.html` holds the markup and `feature-card.css` the rules. The card's text comes from props.
 
 <!-- demo:source-usage-card -->
 
@@ -485,7 +513,13 @@ Create a `.css` file or companion script files alongside the `.html` file if you
 </article>
 ```
 
-The directive family also includes `data-bascik-attr-{attribute}="{propName}"` for sending a prop value to an attribute on an element inside the component, and `data-bascik-preserve` for keeping selected `id`, `name` (when name scoping is on), or `class` values literal. Use content props for text, attribute props for values such as `href`, `src`, and `aria-label`, slots for consumer-authored markup, and [Preserve Scoping](/preserve) only when an external system must bypass normal scoping.
+The `data-bascik-*` directive family covers props and scoping:
+
+- `data-bascik-prop-{name}` fills an element's content. Use it for text.
+- `data-bascik-attr-{attribute}="{propName}"` sends a prop value to an attribute on an element inside the component. Use it for values such as `href`, `src`, and `aria-label`.
+- `data-bascik-preserve` keeps selected `id`, `name` (when name scoping is on), or `class` values literal. Use [Preserve Scoping](/preserve) only when an external system must bypass normal scoping.
+
+For consumer-authored markup, use slots.
 
 <!-- demo:source-css-card -->
 
@@ -588,23 +622,53 @@ You can choose any of these arrangements at any time. There is **no functionalit
 
 ## Component Naming and Hyphens
 
-Under the **WHATWG HTML standard (§4.13.1.2)**, custom elements must contain at least one hyphen (such as `<site-nav>`, `<hello-card>`, or `<my-button>`).
+Name every component with a hyphen: `<site-nav>`, `<hello-card>`, `<my-button>`. Under the **WHATWG HTML standard (§4.13.1.2)**, custom elements must contain at least one hyphen, and a hyphen means a name never collides with native HTML tags or future web standards.
 
-Naming your components with hyphens ensures they never collide with native HTML tags or future web standards. Bascik validates component names when the dev server starts or a build runs, and the official Bascik VS Code Extension flags non-hyphenated names in your editor:
+Choose concise lowercase names that describe the component's job, without repeating the application's name: `not-found` rather than `shop-not-found`. Use hyphens between words, never underscores.
 
-- If a component shares the name of a native HTML element (such as `header.html` or `dialog.html`), the CLI warns `Component "header" has the same name as a native HTML element.` but still loads the component, which then replaces every `<header>` on your pages and most likely breaks the site. The editor does not flag native names; only the CLI does.
-- If a component filename is not hyphenated (such as `card.html`), Bascik compiles it for backward compatibility, but issues a warning recommending a hyphenated name like `my-card.html` or `site-card.html`.
-- A filename no tag can spell, such as `my widget.html` or `2col.html`, can never be used, because `<my widget>` is read as `<my>` with a `widget` attribute. A name must start with a lowercase ASCII letter and hold only letters, digits, `-`, `.`, and `_`. Bascik warns with the file and a name to rename it to, such as `my-widget.html`.
-- Use hyphens, not underscores, between words. An underscore is legal, but `#btn {}` in `site-nav_x.html` and `#x_btn {}` in `site-nav.html` both compile to the class `b_id_site-nav_x_btn`, so each rule would style the other component's element. The build stops on that with an error naming both rules and their lines (rename the id or the component), and the editor and `bascik --check` warn on any component name with an underscore (`component-name-underscore`).
-- If a component file is empty (such as one just created in the editor), the CLI warns `Component "stub-card" (src/components/stub-card.html) is empty, so every <stub-card> renders nothing until the file has markup.` Each `<stub-card>` usage, and whatever it wraps, is removed from the output, and every other component on the page still expands.
+Bascik checks component names when the dev server starts or a build runs. The official Bascik VS Code Extension flags non-hyphenated names in your editor.
 
-Choose concise lowercase names that describe a component's job, without repeating the application's name: `not-found` rather than `shop-not-found`. Use hyphens between words, never underscores.
+### Unhyphenated Names
 
-Bascik components are expanded before the browser sees them, not registered as browser custom elements. A non-native single word such as `navigation` works, although the CLI and editor still recommend a hyphenated name for future compatibility. Never shorten a name to a native element: `nav`, `head`, and `footer` would replace those elements throughout the site. Use `navigation`, `page-head`, and `site-footer` instead. Browser custom elements that remain in the built output must follow the WHATWG hyphen requirement.
+If a component filename is not hyphenated (such as `card.html`), Bascik compiles it for backward compatibility, but issues a warning recommending a hyphenated name like `my-card.html` or `site-card.html`.
+
+### Native Element Names
+
+If a component shares the name of a native HTML element (such as `header.html` or `dialog.html`), the CLI warns `Component "header" has the same name as a native HTML element.`
+
+It still loads the component, which then replaces every `<header>` on your pages and most likely breaks the site.
+
+> **Only the CLI checks this.** The editor does not flag native names.
+
+Never shorten a name to a native element: `nav`, `head`, and `footer` would replace those elements throughout the site. Use `navigation`, `page-head`, and `site-footer` instead.
 
 Native names include SVG and MathML elements (`path`, `circle`, `mi`, `mrow`) and obsolete HTML elements (`blink`, `isindex`, `keygen`). The public skill's component-creation helper rejects these names too; reserve them for native markup.
 
-Component names match complete tag names only. A component named `card` claims `<card>`, but it never claims a longer tag such as `<card-header>`.
+### Names No Tag Can Spell
+
+A filename such as `my widget.html` or `2col.html` can never be used, because `<my widget>` is read as `<my>` with a `widget` attribute.
+
+A name must start with a lowercase ASCII letter and hold only letters, digits, `-`, `.`, and `_`. Bascik warns with the file and a name to rename it to, such as `my-widget.html`.
+
+### Hyphens, Not Underscores
+
+An underscore is legal, but it can make two components' generated class names collide. `#btn {}` in `site-nav_x.html` and `#x_btn {}` in `site-nav.html` both compile to the class `b_id_site-nav_x_btn`, so each rule would style the other component's element.
+
+The build stops on that with an error naming both rules and their lines; rename the id or the component. The editor and `bascik --check` warn on any component name with an underscore (`component-name-underscore`).
+
+### Empty Component Files
+
+If a component file is empty (such as one just created in the editor), the CLI warns `Component "stub-card" (src/components/stub-card.html) is empty, so every <stub-card> renders nothing until the file has markup.`
+
+Each `<stub-card>` usage, and whatever it wraps, is removed from the output. Every other component on the page still expands.
+
+### Single-Word Names and Matching
+
+Bascik components are expanded before the browser sees them, not registered as browser custom elements. So a non-native single word such as `navigation` works, although the CLI and editor still recommend a hyphenated name for future compatibility.
+
+Browser custom elements that remain in the built output must follow the WHATWG hyphen requirement.
+
+Component names match complete tag names only. A component named `card` claims `<card>`, but never a longer tag such as `<card-header>`.
 
 ## Void / Self-Closing Component Tags
 
@@ -622,11 +686,19 @@ When utilizing your components inside pages or other components, choose self-clo
 </hello-card>
 ```
 
-If a component does not declare a `data-bascik-slot` to accept inner children, always prefer self-closing/void syntax (`<site-nav />`, `<site-footer />`) to keep page markup clean, concise, and readable. A space before `/>` is optional, so `<site-nav />` and `<site-nav/>` compile identically, including when nested inside another instance of the same component. Paired and self-closing forms compile to the exact same output. Children passed to a component with no `data-bascik-slot` are dropped, and the build prints a warning naming the component and the file the usage is in. A native `<slot>` element is not a Bascik slot: outside a `<template>` it stays in the output as written, and the build warns about it.
+If a component does not declare a `data-bascik-slot` to accept inner children, always prefer self-closing/void syntax (`<site-nav />`, `<site-footer />`). It keeps page markup clean, concise, and readable.
+
+- A space before `/>` is optional: `<site-nav />` and `<site-nav/>` compile identically, including when nested inside another instance of the same component.
+- Paired and self-closing forms compile to the exact same output.
+- Children passed to a component with no `data-bascik-slot` are dropped, and the build prints a warning naming the component and the file the usage is in.
+
+> **A native `<slot>` is not a Bascik slot.** Outside a `<template>` it stays in the output as written, and the build warns about it.
 
 ## Pick the Root Element
 
-A component's root element is the element that replaces its tag in the output, and the one that attributes from the usage tag land on. Make it the element for the component's job, not a `<div>` around it: a `<site-nav>` renders a `<nav>`, a `<site-footer>` a `<footer>`, a `<customer-review>` an `<article>`, and a `<signup-form>` a `<form>`.
+A component's root element is the element that replaces its tag in the output, and the one that attributes from the usage tag land on.
+
+Make it the element for the component's job, not a `<div>` around it: a `<site-nav>` renders a `<nav>`, a `<site-footer>` a `<footer>`, a `<customer-review>` an `<article>`, and a `<signup-form>` a `<form>`.
 
 ```html
 <!-- src/components/site-nav/site-nav.html -->
@@ -744,7 +816,9 @@ You can include multiple `<style>` blocks in a single component file. For exampl
 </style>
 ```
 
-At build time, Bascik extracts every `<style>` block from the component file, combines them with any companion `.css` file, applies class and selector scoping, and injects the resulting CSS into the document `<head>`. A page that leaves out `<head>` (HTML allows it) gets one, written right before `<body>` where the browser would imply it, so its component styles still ship.
+At build time, Bascik extracts every `<style>` block from the component file, combines them with any companion `.css` file, applies class and selector scoping, and injects the resulting CSS into the document `<head>`.
+
+A page that leaves out `<head>` (HTML allows it) gets one, written right before `<body>` where the browser would imply it, so its component styles still ship.
 
 > **Readability & Maintainability:** While Bascik supports multiple `<style>` tags in a single component file, using multiple `<style>` tags (or mixing an inline `<style>` tag with a companion `.css` file) is not recommended for readability and maintainability. Choose a single stylesheet pattern per component.
 
@@ -754,11 +828,18 @@ Component templates can also contain multiple `<script>` tags. Bascik handles ea
 
 - **Client scripts:** Standard JavaScript blocks (without `data-bascik-server` or `data-bascik-build`) are each wrapped in an isolated IIFE `(function() { ... })();`. You can include multiple client scripts in a component template, and each receives its own scope so local variables do not bleed into other blocks.
 - **Build scripts (`<script data-bascik-build>`):** Executed during build or dev time in Node.js for each component use, with that page's context. Returned HTML replaces the tag, and component tags in it are expanded at build time; see [Returning component tags](/scripts#returning-component-tags).
-- **Build-once scripts (`<script data-bascik-build-once>`):** Executed once when the component is registered, without page or route context. The same returned HTML is reused at every component use, then scoped and expanded normally. Their output is cached like other build script output. See [`data-bascik-build-once`](/scripts/build#data-bascik-build-once).
+- **Build-once scripts (`<script data-bascik-build-once>`):** Executed once when the component is registered, without page or route context. The same returned HTML is reused at every component use, then scoped and expanded normally.
+
+  Their output is cached like other build script output. See [`data-bascik-build-once`](/scripts/build#data-bascik-build-once).
+
 - **Server and stream scripts (`<script data-bascik-server>`, `<script data-bascik-stream>`):** Executed on the server at request time (Node.js or a Cloudflare Worker). They are not wrapped in browser IIFEs, and the component tags they return render at request time; see [Returning component tags](/scripts#returning-component-tags).
 - **Data scripts (e.g., `type="application/ld+json"`):** Preserved intact without IIFE wrapping or JavaScript minification.
 
-> **Clean Code Recommendation:** Using separate `<script>` tags for distinct, unrelated concerns within a component (for example, a modal controller vs. an analytics handler) is recommended for code readability and maintainability. Because Bascik wraps each client script in its own IIFE, local variables stay safely isolated without polluting a single monolithic script block. Avoid splitting closely related code for no reason, but use separate `<script>` tags whenever a component handles multiple independent interactive features.
+> **Clean Code Recommendation:** Use separate `<script>` tags for distinct, unrelated concerns within a component (for example, a modal controller vs. an analytics handler), for code readability and maintainability.
+>
+> Because Bascik wraps each client script in its own IIFE, local variables stay safely isolated without polluting a single monolithic script block.
+>
+> Avoid splitting closely related code for no reason, but use separate `<script>` tags whenever a component handles multiple independent interactive features.
 
 ## Page Shells vs. Component Templates (Landmarks & Skip Links)
 
@@ -838,7 +919,9 @@ Do not add `data-bascik-preserve="id"` to the skip link to "keep it working". A 
 
 ### Third-Party Custom Elements
 
-A hyphenated tag that is not a Bascik component, such as a library's `<heading-anchors>` or `<model-viewer>`, is passed to the browser unchanged. By default each page prints an `Unresolved component tag` warning for it. Declare the tag in [`components.external`](/configuration#componentsexternal) to remove the warning and the `bascik --check` finding. Typos are still reported.
+A hyphenated tag that is not a Bascik component, such as a library's `<heading-anchors>` or `<model-viewer>`, is passed to the browser unchanged.
+
+By default each page prints an `Unresolved component tag` warning for it. Declare the tag in [`components.external`](/configuration#componentsexternal) to remove the warning and the `bascik --check` finding. Typos are still reported.
 
 ## Example Components
 

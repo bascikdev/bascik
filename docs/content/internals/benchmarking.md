@@ -64,7 +64,18 @@ yarn workspace @bascik/bascik profile:summary \
 
 Functions are identified by full URL, line, and column. Recursive frames count once per inclusive sample, and negative sampler deltas are clamped to zero. Totals include idle and GC samples; they are not end-to-end build durations. Locations are those recorded in the profile, without source-map remapping. The command does not modify the capture. Both utilities have unit tests in the normal package suite.
 
-`profile:matrix` checks configuration interactions instead of speed. It builds the fixture in `pkg/bench/config-matrix-fixture/` under about 70 configurations (every combination of the four minifiers, `pipeline.workers`, the `generate` outputs, base paths, the security toggles, directory overrides, and pairs of the risky ones), loads each build in Chromium, and compares it with the default build: rendered text, computed styles, boxes, which element each ID reference resolves to, the effect of each client script, and console errors. Variants that must not change output at all, such as `pipeline.workers: true`, are compared byte for byte. Run `yarn pkg:build` first; `pkg/bench/README.md` documents the options and how to add a variant.
+`profile:matrix` checks configuration interactions instead of speed. It builds the fixture in `pkg/bench/config-matrix-fixture/` under about 70 configurations: every combination of the four minifiers, `pipeline.workers`, the `generate` outputs, base paths, the security toggles, directory overrides, and pairs of the risky ones.
+
+It loads each build in Chromium and compares it with the default build:
+
+- rendered text
+- computed styles
+- boxes
+- which element each ID reference resolves to
+- the effect of each client script
+- console errors
+
+Variants that must not change output at all, such as `pipeline.workers: true`, are compared byte for byte. Run `yarn pkg:build` first; `pkg/bench/README.md` documents the options and how to add a variant.
 
 ## Private Report Directories
 
@@ -224,6 +235,16 @@ yarn workspace @bascik/bascik profile:workload \
 
 Every capture validates response bytes, streamed HTML completion, edit publication, and profiler output integrity before marking the run complete. Process groups are owned and settled with bounded termination deadlines so a timed-out or interrupted profiler never leaves orphan servers or workers behind.
 
-The `cpu` tool profiles the main subject through `profile-main.ts`, an `--import` preload, instead of native `--cpu-prof`. Native `--cpu-prof` samples from bootstrap, and on Node 24/macOS a sampled thread that takes OpenSSL's provider-store lock for the first time can block on it forever: `import "node:http"` reaches `crypto.getCiphers()` through undici, http2, and tls, and about 5% of 200 concurrent processes stalled there, which a loaded test run reported as `capture deadline exceeded`. The preload warms that state, the default and system CA stores, and the builtins unsampled (`profile-warmup.ts`), starts the inspector profiler at the native 1 ms interval, and writes the profile at exit under the native main-thread name (`CPU.<date>.<time>.<pid>.0.001.cpuprofile`). `profile-isolate.ts` warms the same state before it samples a page worker or script child. The profile leaves out only the warm-up.
+The `cpu` tool profiles the main subject through `profile-main.ts`, an `--import` preload, instead of native `--cpu-prof`.
+
+> **Why not `--cpu-prof`.** Native `--cpu-prof` samples from bootstrap, and on Node 24/macOS a sampled thread that takes OpenSSL's provider-store lock for the first time can block on it forever. `import "node:http"` reaches `crypto.getCiphers()` through undici, http2, and tls, and about 5% of 200 concurrent processes stalled there, which a loaded test run reported as `capture deadline exceeded`.
+
+The preload:
+
+1. warms that state, the default and system CA stores, and the builtins unsampled (`profile-warmup.ts`);
+2. starts the inspector profiler at the native 1 ms interval;
+3. writes the profile at exit under the native main-thread name (`CPU.<date>.<time>.<pid>.0.001.cpuprofile`).
+
+`profile-isolate.ts` warms the same state before it samples a page worker or script child. The profile leaves out only the warm-up.
 
 The subject imports the code under test relative to the harness, so a capture from an older checkout also runs that checkout's harness, which may still sample from bootstrap. To compare against an older commit, copy the current `pkg/bench` into a detached worktree of that commit and capture from there. Each `manifest.json` records `harnessHashes`, a digest of every bench module the runner reaches (imports, spawned subjects and `--import` preloads); two captures are comparable only when those match.

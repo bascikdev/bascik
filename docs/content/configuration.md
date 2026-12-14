@@ -1,10 +1,14 @@
 # Configuration
 
-Bascik needs **no config file** to start building. You do not need one of any kind: running `bascik` starts the dev server right away, resolving components, scoping CSS and JS, and managing routing using sensible defaults. The one setting a production build cannot guess is your site's URL: `bascik --build` writes `sitemap.xml` and `robots.txt`, so it exits with an error until `BASCIK_SITE_URL` is set (see [The site URL](#the-site-url) below) or you turn off `generate.sitemap` and `generate.robots`.
+Bascik needs **no config file** to start building. You do not need one of any kind: running `bascik` starts the dev server right away, resolving components, scoping CSS and JS, and managing routing using sensible defaults.
+
+The one setting a production build cannot guess is your site's URL: `bascik --build` writes `sitemap.xml` and `robots.txt`, so it exits with an error until `BASCIK_SITE_URL` is set (see [The site URL](#the-site-url) below) or you turn off `generate.sitemap` and `generate.robots`.
 
 However, Bascik is also **highly configurable** for both development and production. Rather than forcing a single architectural opinion on your project, Bascik is designed to put control directly in your hands. Whenever a technical choice involves trade-offs, Bascik exposes fine-grained preferences so you can tailor the build pipeline to your exact workflow.
 
-To override any default behaviors, create a `bascik.config.ts` file in your project root. Import `defineConfig` for full autocomplete and type checking on every option. Your editor will surface valid values, flag typos, and show inline docs as you type. A plain `bascik.config.js` or `bascik.config.mjs` also works and takes precedence if more than one config file exists.
+To override any default behaviors, create a `bascik.config.ts` file in your project root.
+
+Import `defineConfig` for full autocomplete and type checking on every option. Your editor will surface valid values, flag typos, and show inline docs as you type. A plain `bascik.config.js` or `bascik.config.mjs` also works and takes precedence if more than one config file exists.
 
 ## Config File Discovery
 
@@ -15,25 +19,42 @@ Bascik looks for its config in the project root only, in this order:
 3. `bascik.config.mjs`
 4. `bascik.config.ts`
 
-Bascik loads the first file it finds and ignores the rest, so a `bascik.config.js` or `bascik.config.mjs` wins over `bascik.config.ts`, and `bascik.config.js` wins over `bascik.config.mjs`. This is deliberate because many JavaScript-first projects keep a `.js` config alongside TypeScript files. If your `.ts` file appears to be ignored, check for a stray `.js` or `.mjs` file next to it. The Bascik language server and VS Code extension read the same names in the same order, so the editor and the CLI agree on which file is the config.
+Bascik loads the first file it finds and ignores the rest, so a `bascik.config.js` or `bascik.config.mjs` wins over `bascik.config.ts`, and `bascik.config.js` wins over `bascik.config.mjs`. This is deliberate because many JavaScript-first projects keep a `.js` config alongside TypeScript files.
+
+> **Stray files.** If your `.ts` file appears to be ignored, check for a stray `.js` or `.mjs` file next to it.
+
+The Bascik language server and VS Code extension read the same names in the same order, so the editor and the CLI agree on which file is the config.
 
 Only these three filenames are discovered: no `.cjs`, `.mts`, or `.cts` variants, no `config/` subdirectory, and no parent-directory search.
 
-Bascik reads the file's `export default` object and the mode exports `dev`, `build` and `server` (see [Mode Overrides](#mode-overrides-dev-build-server)). Each one it finds must be a plain object: `export default () => ({ ... })` or `export const build = "prod"` is an error naming the export, not a config that is quietly ignored. A file whose only exports are names Bascik does not read, such as `export const config = defineConfig({ ... })`, is an error too, and a file that exports nothing prints a warning, since the built-in defaults then apply. Other named exports next to `export default` are fine.
+Bascik reads the file's `export default` object and the mode exports `dev`, `build` and `server` (see [Mode Overrides](#mode-overrides-dev-build-server)).
 
-TypeScript configs work through Node's native type stripping, which supports erasable syntax only (type annotations, interfaces, `import type`). Non-erasable constructs such as `enum` or constructor parameter properties fail at load time with a Node error. Keep the config file to plain JavaScript plus type annotations.
+- Each one it finds must be a plain object: `export default () => ({ ... })` or `export const build = "prod"` is an error naming the export, not a config that is quietly ignored.
+- A file whose only exports are names Bascik does not read, such as `export const config = defineConfig({ ... })`, is an error too.
+- A file that exports nothing prints a warning, since the built-in defaults then apply.
+- Other named exports next to `export default` are fine.
+
+TypeScript configs work through Node's native type stripping, which supports erasable syntax only (type annotations, interfaces, `import type`).
+
+Non-erasable constructs such as `enum` or constructor parameter properties fail at load time with a Node error. Keep the config file to plain JavaScript plus type annotations.
 
 A config may use top-level `await`, for example to read a file before exporting its settings. Every awaited promise must settle: a config, or a module it imports, that awaits a promise that never resolves or rejects stops Bascik with `[bascik] error: bascik.config.js never finished loading` and exit code 1.
 
 ### Config Changes Need a Restart
 
-The dev server does not hot-reload configuration. Bascik deep-freezes the resolved configuration at boot so worker threads, routers, and watchers all see the same values, and reloading it in place could leave them out of sync. When you edit a root config file, the dev server keeps its boot configuration and prints:
+The dev server does not hot-reload configuration.
+
+Bascik deep-freezes the resolved configuration at boot so worker threads, routers, and watchers all see the same values, and reloading it in place could leave them out of sync. When you edit a root config file, the dev server keeps its boot configuration and prints:
 
 ```text
 [bascik] Config file changed: bascik.config.ts. Restart the server to apply configuration changes.
 ```
 
-The hint watches the three root filenames `bascik.config.js`, `bascik.config.mjs`, and `bascik.config.ts`, plus the file passed with `--config` when there is one (such as `config/site.config.ts`). It watches all three root names whichever one was loaded, so editing an unused root config file prints the hint too. No hint prints during `--build`. Restart the server to apply any config change. If a restart does not help either, see [My config changes have no effect](/testing/troubleshooting#my-config-changes-have-no-effect).
+The hint watches the three root filenames `bascik.config.js`, `bascik.config.mjs`, and `bascik.config.ts`, plus the file passed with `--config` when there is one (such as `config/site.config.ts`).
+
+It watches all three root names whichever one was loaded, so editing an unused root config file prints the hint too. No hint prints during `--build`.
+
+Restart the server to apply any config change. If a restart does not help either, see [My config changes have no effect](/testing/troubleshooting#my-config-changes-have-no-effect).
 
 ## Configuration Validation
 
@@ -60,7 +81,18 @@ Configuration errors in bascik.config.ts
 5 configuration errors
 ```
 
-Unknown keys are rejected with a "did you mean" suggestion when there is a near miss, so a typo like `minfy:`, `directroy:` or `security.blockScriptUrl` fails loudly instead of being silently ignored. Values are checked against their type as well: a setting that takes `true` or `false` rejects the string `"false"`, a section such as `generate` must be an object literal (a `Map`, `Date`, or class instance is rejected, because its settings would be ignored), a path setting such as `directory.out` or `scripts.importRoot` must not be blank, and `scripts.cache` and each `pipeline.exec` entry's `watch`, `cwd`, `env`, `args`, and `timeout` must have the documented shape. Referenced paths (`directory.pages`, `pipeline.watchPaths`, `pipeline.exec[].script`, `assets.inlineStyles`, and TLS key/cert files when TLS is enabled) are checked for existence at startup. A missing `pipeline.exec[].cwd` is only a warning, since an earlier step may create it, and a `cwd` inside `directory.out` (a `post` script that runs in `dist/`) is not reported at all. The `base` option is normalized to a leading and trailing slash, so `docs`, `/docs`, and `/docs/` are all accepted. Use a literal path prefix without a query, fragment, percent escape, backslash, or `.` and `..` segments; full URLs are rejected too.
+Unknown keys are rejected with a "did you mean" suggestion when there is a near miss, so a typo like `minfy:`, `directroy:` or `security.blockScriptUrl` fails loudly instead of being silently ignored.
+
+Values are checked against their type as well:
+
+- A setting that takes `true` or `false` rejects the string `"false"`.
+- A section such as `generate` must be an object literal (a `Map`, `Date`, or class instance is rejected, because its settings would be ignored).
+- A path setting such as `directory.out` or `scripts.importRoot` must not be blank.
+- `scripts.cache` and each `pipeline.exec` entry's `watch`, `cwd`, `env`, `args`, and `timeout` must have the documented shape.
+
+Referenced paths (`directory.pages`, `pipeline.watchPaths`, `pipeline.exec[].script`, `assets.inlineStyles`, and TLS key/cert files when TLS is enabled) are checked for existence at startup. A missing `pipeline.exec[].cwd` is only a warning, since an earlier step may create it, and a `cwd` inside `directory.out` (a `post` script that runs in `dist/`) is not reported at all.
+
+The `base` option is normalized to a leading and trailing slash, so `docs`, `/docs`, and `/docs/` are all accepted. Use a literal path prefix without a query, fragment, percent escape, backslash, or `.` and `..` segments; full URLs are rejected too.
 
 ## Create a Config Only for a Non-Default Requirement
 
@@ -96,13 +128,37 @@ The flags that override specific config keys:
 | `--log-level <level>` | `BASCIK_LOG_LEVEL`      | `logging.level` |
 | `--quiet`, `-q`       | `BASCIK_LOG_LEVEL=warn` | `logging.level` |
 
-Each channel gets the config key's rule. `--port` and `BASCIK_SERVER_PORT` take whole digits from 1 to 65535: a bad `--port` is an error, and a bad `BASCIK_SERVER_PORT` such as `8080abc` is ignored with a warning, so the configured port applies instead of part of the value. When `BASCIK_SERVER_PORT` is unset, the server reads `PORT`, the variable many hosting platforms set, by the same rule. `--host` and `BASCIK_SERVER_HOST` take a hostname like `localhost` or `0.0.0.0`, as `http.hostname` does: a URL such as `http://0.0.0.0`, a path, or a host with a port such as `localhost:3000` is an error naming the flag or variable. Pass the port on its own, with `--port`, `BASCIK_SERVER_PORT` or `http.port`. An IPv6 address is written bare, as Node's `server.listen` takes it: `::` binds every interface, `::1` is the loopback, and a link-local address carries its interface as a zone (`fe80::1%en0`). The bracketed form `[::1]` belongs in URLs, so it is an error that says to drop the brackets; the server prints its URL with them (`http://[::1]:8080`). A port below 1024 needs administrator privileges on most systems, so `bascik --server --port 80` as a normal user stops with `[bascik] error: permission denied to listen on localhost:80 (EACCES)`: use a port of 1024 or higher behind a reverse proxy or your host's port mapping. A `--host` that is not an address of this computer stops with `[bascik] error: cannot listen on ...`.
+Each channel gets the config key's rule.
+
+### Port Values
+
+`--port` and `BASCIK_SERVER_PORT` take whole digits from 1 to 65535: a bad `--port` is an error, and a bad `BASCIK_SERVER_PORT` such as `8080abc` is ignored with a warning, so the configured port applies instead of part of the value.
+
+When `BASCIK_SERVER_PORT` is unset, the server reads `PORT`, the variable many hosting platforms set, by the same rule.
+
+> **Privileged ports.** A port below 1024 needs administrator privileges on most systems, so `bascik --server --port 80` as a normal user stops with `[bascik] error: permission denied to listen on localhost:80 (EACCES)`: use a port of 1024 or higher behind a reverse proxy or your host's port mapping.
+
+### Host Values
+
+`--host` and `BASCIK_SERVER_HOST` take a hostname like `localhost` or `0.0.0.0`, as `http.hostname` does: a URL such as `http://0.0.0.0`, a path, or a host with a port such as `localhost:3000` is an error naming the flag or variable. Pass the port on its own, with `--port`, `BASCIK_SERVER_PORT` or `http.port`.
+
+An IPv6 address is written bare, as Node's `server.listen` takes it: `::` binds every interface, `::1` is the loopback, and a link-local address carries its interface as a zone (`fe80::1%en0`).
+
+The bracketed form `[::1]` belongs in URLs, so it is an error that says to drop the brackets; the server prints its URL with them (`http://[::1]:8080`).
+
+A `--host` that is not an address of this computer stops with `[bascik] error: cannot listen on ...`.
+
+### Settings Without a Config Key
 
 One setting has a flag and an environment variable but no config key: `--no-pin`, or `BASCIK_PIN_SERVER_URL=0`, turns off [pinning the server address](/developer-experience#what-you-see-in-the-terminal). It describes your own terminal, and the config file is shared by everyone on the project.
 
-One setting has an environment variable only: `BASCIK_MAX_CHILD_PROCESSES=<n>` caps how many build-script child processes (`data-bascik-build` and `data-bascik-routes`) run at once. By default the cap comes from the CPU count and the memory available on the machine, and with `pipeline.workers` on it is shared across the page worker threads. Set it when that estimate is wrong for a particular machine or CI runner. It describes the machine the build runs on, not the project, which is why it has no config key.
+One setting has an environment variable only: `BASCIK_MAX_CHILD_PROCESSES=<n>` caps how many build-script child processes (`data-bascik-build` and `data-bascik-routes`) run at once.
+
+By default the cap comes from the CPU count and the memory available on the machine, and with `pipeline.workers` on it is shared across the page worker threads. Set it when that estimate is wrong for a particular machine or CI runner. It describes the machine the build runs on, not the project, which is why it has no config key.
 
 See [Command Line Interface](/cli#cli-reference) for the full flag reference.
+
+### How Other Tools Do It
 
 This mirrors the tools you already know:
 
@@ -260,7 +316,10 @@ Here are just a few ways Bascik puts architectural choices back in your hands:
 - **Custom Minification (`minify`):** Toggle HTML, CSS, and JS minifiers independently, or plug in your own custom async minifiers (like esbuild or terser). TypeScript in referenced `.ts` companions and `type="text/typescript"` blocks is stripped automatically before minification, so no minifier configuration is needed for it.
 - **Granular Attribute Scoping (`scoping.attributes`):** Control exactly which attributes (classes, IDs, or name attributes) are scoped. If you are using Tailwind CSS, you can disable class scoping entirely while keeping ID scoping active.
 - **Exec Failure Behavior (`pipeline.onExecError`):** Choose whether a failing `pipeline.exec` script stops the run (`'error'`) or is reported while it continues (`'warn'`). Defaults to `'warn'` in dev and `'error'` for `--build`.
-- **Parallel Builds (`pipeline.workers`):** Optimize build speeds on larger sites by opting into a multi-core CPU worker pool, or stick to main-thread processing for smaller projects. `true` starts up to one worker per CPU core (never more than there are pages); a positive integer such as `4` turns the pool on with at most that many workers, which leaves cores free on a shared CI machine. Defaults to `false` to avoid worker startup overhead on small sites; in dev mode, Bascik advises enabling it when single-threaded transpilation of at least 20 page jobs takes 2.0s or longer on 4+ CPU cores.
+- **Parallel Builds (`pipeline.workers`):** Optimize build speeds on larger sites by opting into a multi-core CPU worker pool, or stick to main-thread processing for smaller projects.
+  - `true` starts up to one worker per CPU core (never more than there are pages).
+  - A positive integer such as `4` turns the pool on with at most that many workers, which leaves cores free on a shared CI machine.
+  - Defaults to `false` to avoid worker startup overhead on small sites; in dev mode, Bascik advises enabling it when single-threaded transpilation of at least 20 page jobs takes 2.0s or longer on 4+ CPU cores.
 - **Error Behavior (`scripts`):** Control error handling separately for `onBuildScriptError`, `onRoutesScriptError`, and `onServerScriptError` (`'error'`, `'warn'`, or `'ignore'`).
 - **Environment Overrides (`dev`, `build`, `server`):** Easily define mode-specific overrides while keeping development logs detailed and verbose.
 
@@ -303,11 +362,17 @@ sourcePositions: true,
 - `data-bascik-used-at` is on a component's root element only: the position of the tag that used the component. When that tag is itself the root of another component, it is the position of the outermost tag, the one in the page.
 - `<html>`, `<head>`, `<body>`, `<title>`, `<meta>`, `<link>`, `<base>`, `<script>`, `<style>` and `<noscript>` get no position. Neither does markup a build script prints, which was not written in a file.
 
-Only the dev server (`bascik`) records positions. `bascik --build` never does, whatever the config says, so a published site does not carry your file names; `bascik dev --target` builds the same way, so it has none either. The default is `false`: positions add an attribute to every element, and nothing in the page reads them. With them removed, the HTML is the same as without the setting.
+Only the dev server (`bascik`) records positions. `bascik --build` never does, whatever the config says, so a published site does not carry your file names; `bascik dev --target` builds the same way, so it has none either.
+
+The default is `false`: positions add an attribute to every element, and nothing in the page reads them. With them removed, the HTML is the same as without the setting.
 
 ### `sourceHashes`
 
-For tools that write a source file and then look at the rebuilt page, such as a visual editor that checks a page after each change. A page's version (`data-bascik-live-reload-version`) says the page was compiled again, not which change the compile holds: a compile of the same page that began just before the tool's write looks the same. Set `sourceHashes` to `true` and the dev server records on each compiled page which source files it was compiled from, each with the SHA-256 of the bytes the compiler read:
+For tools that write a source file and then look at the rebuilt page, such as a visual editor that checks a page after each change.
+
+A page's version (`data-bascik-live-reload-version`) says the page was compiled again, not which change the compile holds: a compile of the same page that began just before the tool's write looks the same.
+
+Set `sourceHashes` to `true` and the dev server records on each compiled page which source files it was compiled from, each with the SHA-256 of the bytes the compiler read:
 
 ```ts
 sourceHashes: true,
@@ -321,7 +386,9 @@ sourceHashes: true,
 >
 ```
 
-The value is a JSON object on the live-reload script, at the end of the body: each key is a file, named from the project folder with `/`, and each value is the lowercase hex SHA-256 of that file's bytes. In the HTML as sent, the value is in double quotes and HTML-escaped (`"` is written `&quot;`, `&` is `&amp;`); the example shows it unescaped. A reader without a DOM unescapes it before parsing. Read it from the page:
+The value is a JSON object on the live-reload script, at the end of the body: each key is a file, named from the project folder with `/`, and each value is the lowercase hex SHA-256 of that file's bytes.
+
+> **Escaping.** In the HTML as sent, the value is in double quotes and HTML-escaped (`"` is written `&quot;`, `&` is `&amp;`); the example shows it unescaped. A reader without a DOM unescapes it before parsing. Read it from the page:
 
 ```ts
 const script = document.querySelector("script[data-bascik-source-hashes]");
@@ -345,11 +412,16 @@ const pageHoldsTheWrite = hashes[file] === written;
 
 - **Equal** means the page was compiled from exactly those bytes. One request for the page answers it; there is nothing to compare with an earlier request and no wait for the page to settle.
 - **Not equal** means the page was compiled from other bytes: a compile from before the write, or from someone's later write to the same file. Keep requesting until your time limit, then treat the page as not checked.
-- **A file that is not listed** has no answer. Listed are the page's own file (for a [dynamic route](/scripts/dynamic-routes), its template) and, for every component expanded into the page, nested ones included, the component's `.html` file, its companion stylesheet and its companion scripts. Not listed are files reached another way: a stylesheet pulled in by `@import`, a module a script imports, a file a build script reads, `assets.inlineStyles` stylesheets, and components that a server script's output names. For those, fall back to the page's version.
+- **A file that is not listed** has no answer. For those, fall back to the page's version.
+
+- **Listed:** the page's own file (for a [dynamic route](/scripts/dynamic-routes), its template) and, for every component expanded into the page, nested ones included, the component's `.html` file, its companion stylesheet and its companion scripts.
+- **Not listed:** files reached another way: a stylesheet pulled in by `@import`, a module a script imports, a file a build script reads, `assets.inlineStyles` stylesheets, and components that a server script's output names.
 
 Each hash is made from the same bytes the compile went on to use, never from a second look at the file, so a page cannot list a write it does not hold. A list of files with hashes, rather than one time or one hash for the whole page, is what makes this hold for a page built from many components: the newest file's time says nothing about the others.
 
-Only the dev server (`bascik`) records source hashes. `bascik --build` and `bascik --server` never do, whatever the config says, so a published site does not carry your file names. The default is `false`: the attribute adds about 130 bytes for each file to every page, and nothing in the page reads it. With the attribute removed, the HTML is the same as without the setting.
+Only the dev server (`bascik`) records source hashes. `bascik --build` and `bascik --server` never do, whatever the config says, so a published site does not carry your file names.
+
+The default is `false`: the attribute adds about 130 bytes for each file to every page, and nothing in the page reads it. With the attribute removed, the HTML is the same as without the setting.
 
 ### `devScripts`
 
@@ -359,11 +431,21 @@ Load a tool's scripts on every compiled dev page without editing your page or co
 devScripts: ["http://localhost:4321/studio.js", "/dev-tools.js"],
 ```
 
-Each entry must be an absolute `http://` or `https://` URL, or a root-relative path starting with `/`. Protocol-relative URLs (`//example.com/tool.js`), relative paths, other schemes, double quotes, `<`, `>`, whitespace, control characters, and backslashes are rejected. A root-relative path follows your configured `base`, like other page URLs.
+Each entry must be an absolute `http://` or `https://` URL, or a root-relative path starting with `/`.
 
-The dev server adds a script tag marked `data-bascik-dev-script` for each entry, in order, at the end of the body after live reload. Every compiled page gets them, including your custom `src/pages/404.html` and `src/pages/500.html` pages, so a visual editor can frame and edit those pages too. The "Building site" placeholder gets no dev scripts. Neither `bascik --build` nor `bascik --server` adds them, whatever the config says. The default is `[]`, which leaves the page unchanged.
+Protocol-relative URLs (`//example.com/tool.js`), relative paths, other schemes, double quotes, `<`, `>`, whitespace, control characters, and backslashes are rejected. A root-relative path follows your configured `base`, like other page URLs.
 
-With `contentSecurityPolicy` configured, the dev header adds each script's origin, or `'self'` for a root-relative path, to `script-src` and to `script-src-elem` when present. A missing `script-src` inherits `default-src`; a policy that does not restrict scripts stays unrestricted. Production policies are unchanged. Other restrictions still apply: `'strict-dynamic'` ignores origin allowlists, and a separate CSP meta tag or an HTTPS page loading an HTTP script can still block the URL. Configure your development policy and script URL accordingly.
+The dev server adds a script tag marked `data-bascik-dev-script` for each entry, in order, at the end of the body after live reload.
+
+- **Every compiled page gets them**, including your custom `src/pages/404.html` and `src/pages/500.html` pages, so a visual editor can frame and edit those pages too.
+- **The "Building site" placeholder** gets no dev scripts.
+- **Neither `bascik --build` nor `bascik --server`** adds them, whatever the config says.
+
+The default is `[]`, which leaves the page unchanged.
+
+With `contentSecurityPolicy` configured, the dev header adds each script's origin, or `'self'` for a root-relative path, to `script-src` and to `script-src-elem` when present. A missing `script-src` inherits `default-src`; a policy that does not restrict scripts stays unrestricted. Production policies are unchanged.
+
+> **Other restrictions still apply.** `'strict-dynamic'` ignores origin allowlists, and a separate CSP meta tag or an HTTPS page loading an HTTP script can still block the URL. Configure your development policy and script URL accordingly.
 
 ### `directory`
 
@@ -378,7 +460,9 @@ directory: {
 }
 ```
 
-`directory.components` accepts one directory or an array of directories. Every listed root is scanned recursively for components, watched in dev mode, and known to `bascik --check`. Roots may point outside the project root, which is how several sites in one repository share a components directory:
+`directory.components` accepts one directory or an array of directories.
+
+Every listed root is scanned recursively for components, watched in dev mode, and known to `bascik --check`. Roots may point outside the project root, which is how several sites in one repository share a components directory:
 
 ```ts
 directory: {
@@ -395,7 +479,17 @@ Rules that apply across all roots:
 - **A listed root must exist.** A missing root fails the build and `bascik --check` with a message that names it, since a missing root is usually a typo. Only the default, `src/components`, may be absent: the project then has no components.
 - **Symlinks inside a root are followed.** A symlinked directory or file under a components root is discovered and watched like any other; a dangling link or a link cycle prints one warning and is skipped.
 
-`directory.out` is emptied at the start of every build and dev session, so it must be a folder of its own inside the project. A value that is the project root, resolves outside it, or holds a source folder (`directory.pages`, a `directory.components` root, `directory.api`, or `scripts.importRoot`) is a config error that names the folder it would delete, and so is an output directory inside the pages, components, or API folder, where the build output would be read back as source. `out: "src"` with the default layout is rejected before anything is deleted, and so is `out: "SRC"` on a case-insensitive file system such as the macOS and Windows defaults, where it names the same folder; `out: "build"` or `out: "src/dist"` is fine. Bascik also refuses to clean a `directory.out` that is a symbolic link and names the link and its target; point `directory.out` at a real directory.
+> **`directory.out` is emptied** at the start of every build and dev session, so it must be a folder of its own inside the project.
+
+These values are a config error that names the folder it would delete:
+
+- the project root, or a path that resolves outside it
+- a folder that holds a source folder (`directory.pages`, a `directory.components` root, `directory.api`, or `scripts.importRoot`)
+- an output directory inside the pages, components, or API folder, where the build output would be read back as source
+
+`out: "src"` with the default layout is rejected before anything is deleted, and so is `out: "SRC"` on a case-insensitive file system such as the macOS and Windows defaults, where it names the same folder; `out: "build"` or `out: "src/dist"` is fine.
+
+Bascik also refuses to clean a `directory.out` that is a symbolic link and names the link and its target; point `directory.out` at a real directory.
 
 `directory.pages` is the publish tree. Place images, fonts, downloads, standalone browser JavaScript, CSS, and other public assets beside pages or in subdirectories such as `src/pages/assets/`. Eligible files copy to `directory.out` with their relative paths preserved, while CSS and JavaScript are processed by the configured minifiers. In development, `assets.symlink: true` can link unchanged assets instead.
 
@@ -431,13 +525,24 @@ export default defineConfig({
 });
 ```
 
-By default, any hyphenated tag with no component file prints `Unresolved component tag` during every transpile and appears under "Components with no matching file" in `bascik --check`. Declaring a tag here removes it from both. Typos such as `<my-crd>` are still reported, so keep the list to tags you own on purpose. The hyphenated SVG and MathML element names that HTML reserves for itself (`annotation-xml`, `color-profile`, `font-face`, `font-face-src`, `font-face-uri`, `font-face-format`, `font-face-name`, `missing-glyph`) are never reported and need no entry.
+By default, any hyphenated tag with no component file prints `Unresolved component tag` during every transpile and appears under "Components with no matching file" in `bascik --check`. Declaring a tag here removes it from both.
 
-This option changes diagnostics only. A declared tag is passed to the browser unchanged. If a real component file has the same name, the component still expands. It does not stop `id`, `name`, or `class` scoping inside the element; use [`scoping.preserve`](#scopingpreserve) for that. The two options are independent, and most external elements need only `components.external`.
+Typos such as `<my-crd>` are still reported, so keep the list to tags you own on purpose.
+
+The hyphenated SVG and MathML element names that HTML reserves for itself (`annotation-xml`, `color-profile`, `font-face`, `font-face-src`, `font-face-uri`, `font-face-format`, `font-face-name`, `missing-glyph`) are never reported and need no entry.
+
+This option changes diagnostics only:
+
+- A declared tag is passed to the browser unchanged.
+- If a real component file has the same name, the component still expands.
+
+> **Not a scoping switch.** It does not stop `id`, `name`, or `class` scoping inside the element; use [`scoping.preserve`](#scopingpreserve) for that. The two options are independent, and most external elements need only `components.external`.
 
 ### `components.runtime`
 
-Folders or globs, relative to the project root, of component files that no source file writes as a tag because they are written at request time, for example by a model that answers with generative UI, or by a server script that builds the tag name in code. `bascik --check` lists every other component that no page, component, or script uses under "Unused components", and `--check --strict` fails on that list; components that match an entry here are left out of it.
+Folders or globs, relative to the project root, of component files that no source file writes as a tag because they are written at request time, for example by a model that answers with generative UI, or by a server script that builds the tag name in code.
+
+`bascik --check` lists every other component that no page, component, or script uses under "Unused components", and `--check --strict` fails on that list; components that match an entry here are left out of it.
 
 ```ts
 export default defineConfig({
@@ -447,7 +552,10 @@ export default defineConfig({
 });
 ```
 
-An entry without glob characters names a folder and covers every component below it. Other entries are [`path.matchesGlob`](https://nodejs.org/api/path.html#pathmatchesglobpath-pattern) patterns matched against the component file's path, such as `src/components/catalog/**` or `src/components/**/*-card.html`. This option changes `bascik --check` only: the components build, expand, and render as before.
+- **An entry without glob characters** names a folder and covers every component below it.
+- **Other entries** are [`path.matchesGlob`](https://nodejs.org/api/path.html#pathmatchesglobpath-pattern) patterns matched against the component file's path, such as `src/components/catalog/**` or `src/components/**/*-card.html`.
+
+This option changes `bascik --check` only: the components build, expand, and render as before.
 
 ### `components.expansionLimits`
 
@@ -458,7 +566,9 @@ A runaway guard for component expansion when pages are built and compiled in dev
 | `maxInstances`  | `10000`            | Component instances expanded on one page. |
 | `maxPageLength` | `52428800` (50 Mi) | Characters in one page's expanded HTML.   |
 
-Both are positive whole numbers. A page that really has more than 10,000 component instances can raise `maxInstances`; a recursive component should be fixed instead. Partial objects keep the other default. This setting applies when pages are built, so set it in the default or `build` export; in the `server` export it has no effect and Bascik warns.
+Both are positive whole numbers. A page that really has more than 10,000 component instances can raise `maxInstances`; a recursive component should be fixed instead. Partial objects keep the other default.
+
+This setting applies when pages are built, so set it in the default or `build` export; in the `server` export it has no effect and Bascik warns.
 
 ```ts
 components: {
@@ -498,9 +608,27 @@ Control which HTML attribute types are scoped independently. Useful if you're us
 
 ### `scoping.attributes.name`
 
-Defaults to `false`: every `name` attribute ships as written, on every element, at build time and at request time, on Node and on the Cloudflare Worker. A `name` is a contract with the rest of the page, not a private identifier: it is the key a form field is submitted under, the group of a set of radios or an exclusive `<details>` accordion, the target of a link or form for an `<iframe>`, and the map an `<img usemap>` uses. See [Component Best Practices](/component-best-practices#name-form-controls-and-groups).
+Defaults to `false`: every `name` attribute ships as written, on every element, at build time and at request time, on Node and on the Cloudflare Worker.
 
-Set it to `true` to scope `name` per component instance, which was the default before. Every `name` except `<meta name>` is then rewritten to `bascik__<component>__<instance>__<name>`, `usemap="#x"` follows a `<map name="x">` in the same component, `getElementsByName("x")` in a component script is rewritten to match, and `data-bascik-preserve="name"` keeps one element or subtree literal. Turn it on only when a site has many components that each hold a whole radio group or accordion and you would rather opt the few page-wide names out than give each component its own `<form>` or a name prop. Field names a server reads then need `data-bascik-preserve="name"`, and a `data-bascik-attr-name` or `data-bascik-attr-usemap` binding is then left for the build to render, so a component with one is not rendered at request time (`attr-binding-to-scoped-attribute`).
+A `name` is a contract with the rest of the page, not a private identifier. It is:
+
+- the key a form field is submitted under,
+- the group of a set of radios or an exclusive `<details>` accordion,
+- the target of a link or form for an `<iframe>`, and
+- the map an `<img usemap>` uses.
+
+See [Component Best Practices](/component-best-practices#name-form-controls-and-groups).
+
+Set it to `true` to scope `name` per component instance, which was the default before. Then:
+
+- Every `name` except `<meta name>` is rewritten to `bascik__<component>__<instance>__<name>`.
+- `usemap="#x"` follows a `<map name="x">` in the same component.
+- `getElementsByName("x")` in a component script is rewritten to match.
+- `data-bascik-preserve="name"` keeps one element or subtree literal.
+
+Turn it on only when a site has many components that each hold a whole radio group or accordion and you would rather opt the few page-wide names out than give each component its own `<form>` or a name prop.
+
+> **Costs.** Field names a server reads then need `data-bascik-preserve="name"`, and a `data-bascik-attr-name` or `data-bascik-attr-usemap` binding is then left for the build to render, so a component with one is not rendered at request time (`attr-binding-to-scoped-attribute`).
 
 ```ts
 export default defineConfig({
@@ -512,7 +640,9 @@ export default defineConfig({
 
 When `true` (default), all instances of the same component share the same scoped class names so the compiled `<style>` block is emitted only once per component type, regardless of how many times the component appears on the page.
 
-When `false`, every instance gets its own unique per-instance class names (the same scheme used for `id` scoping). This means a `querySelector('.myClass')` inside a component script will naturally target only elements inside that specific instance, but each instance emits its own `<style>` block.
+When `false`, every instance gets its own unique per-instance class names (the same scheme used for `id` scoping).
+
+This means a `querySelector('.myClass')` inside a component script will naturally target only elements inside that specific instance, but each instance emits its own `<style>` block.
 
 ### `scoping.preserve`
 
@@ -520,7 +650,13 @@ An array of HTML element names whose `id`, `name`, and `class` attributes, conte
 
 Defaults to `['code']`.
 
-Entries can be exact tag names or wildcard patterns. A `*` matches any run of tag-name characters, so `preserve: ['vendor-*']` preserves every tag whose name starts with `vendor-`, `['*-widget']` matches a suffix, and `['*']` preserves every tag. Wildcards use the exact same semantics as exact names.
+Entries can be exact tag names or wildcard patterns. A `*` matches any run of tag-name characters:
+
+- `preserve: ['vendor-*']` preserves every tag whose name starts with `vendor-`.
+- `['*-widget']` matches a suffix.
+- `['*']` preserves every tag.
+
+Wildcards use the exact same semantics as exact names.
 
 ```ts
 export default defineConfig({
@@ -532,17 +668,27 @@ export default defineConfig({
 
 Multiple tags are safe to preserve together. For example, `preserve: ['pre', 'code']` keeps each element's own content intact even when inline component styles trigger overlapping compiler passes.
 
-For one element rather than every matching tag, use `data-bascik-preserve` or a space-separated subset such as `data-bascik-preserve="name"`. Preserve scopes inherit through descendants and nesting only widens. Preserving an `id` also stops Bascik from rewriting references inside the preserved region, so a link and its target must be both preserved or both scoped. Preserve does not silence unresolved-tag warnings; use [`components.external`](#componentsexternal) for that. A preserved element keeps its literal `class` and `id`, so a component rule or class query that only preserved elements answer never matches; Bascik warns with `css-preserved-target` or `js-preserved-target`. Put such rules in a global stylesheet. See [Preserve Scoping](/preserve).
+For one element rather than every matching tag, use `data-bascik-preserve` or a space-separated subset such as `data-bascik-preserve="name"`. Preserve scopes inherit through descendants and nesting only widens.
+
+- **References:** preserving an `id` also stops Bascik from rewriting references inside the preserved region, so a link and its target must be both preserved or both scoped.
+- **Warnings:** preserve does not silence unresolved-tag warnings; use [`components.external`](#componentsexternal) for that.
+- **Component rules:** a preserved element keeps its literal `class` and `id`, so a component rule or class query that only preserved elements answer never matches; Bascik warns with `css-preserved-target` or `js-preserved-target`. Put such rules in a global stylesheet.
+
+See [Preserve Scoping](/preserve).
 
 ### `minify` (BYOMinifier)
 
 Configure minification toggles for HTML, CSS, and JS outputs. All three default to `false` in dev mode and `true` during `bascik --build` and `bascik --server`.
 
-`minify: true` or `minify: false` sets all four (`html`, `css`, `js`, `identifiers`) at once. It is shorthand for that object, so a mode export can refine it: `export default { minify: false }` with `export const build = { minify: { identifiers: true } }` builds with only identifier minification on.
+`minify: true` or `minify: false` sets all four (`html`, `css`, `js`, `identifiers`) at once.
+
+It is shorthand for that object, so a mode export can refine it: `export default { minify: false }` with `export const build = { minify: { identifiers: true } }` builds with only identifier minification on.
 
 `minify.html: false` disables HTML minification for both page templates and component templates. Component whitespace and script placement remain as authored when it is off.
 
-Bascik supports **BYOMinifier (Bring Your Own Minifier)**: both `css` and `js` accept custom async-capable minifier or transformer functions. Plug in PostCSS with Autoprefixer, LightningCSS, esbuild, or terser. A `minify.js` function always receives valid JavaScript: browser TypeScript on the supported paths (`.ts` companions, `type="text/typescript"` blocks) is stripped before this hook runs, and Bascik holds back its `//# sourceURL` directive and re-attaches it on its own line after the function returns.
+Bascik supports **BYOMinifier (Bring Your Own Minifier)**: both `css` and `js` accept custom async-capable minifier or transformer functions. Plug in PostCSS with Autoprefixer, LightningCSS, esbuild, or terser.
+
+A `minify.js` function always receives valid JavaScript: browser TypeScript on the supported paths (`.ts` companions, `type="text/typescript"` blocks) is stripped before this hook runs, and Bascik holds back its `//# sourceURL` directive and re-attaches it on its own line after the function returns.
 
 ```ts
 // bascik.config.ts
@@ -583,11 +729,19 @@ assets: {
 }
 ```
 
-A stylesheet listed in `assets.inlineStyles` (every `.css` file under `directory.pages` with `inlineStyles: true`) is inlined into each page's `<head>` and not copied to `directory.out`. Remove any `<link rel="stylesheet">` to it: the build warns about one it finds, naming the page and the link, and `bascik --check` reports it.
+A stylesheet listed in `assets.inlineStyles` (every `.css` file under `directory.pages` with `inlineStyles: true`) is inlined into each page's `<head>` and not copied to `directory.out`.
 
-`assets.exclude` patterns match paths relative to `directory.pages` and provide project-specific exclusions. They do not weaken the built-in deny-list, which always applies. Keep tests and source-only helpers outside `directory.pages`. To copy a separate external asset tree, use a `pipeline.exec` script that writes intentionally selected files to `directory.out`.
+> **Links.** Remove any `<link rel="stylesheet">` to it: the build warns about one it finds, naming the page and the link, and `bascik --check` reports it.
 
-Set `assets.symlink` to `true` to use relative links for unchanged development assets, including images, SVGs, PDFs, fonts, media, JSON, and XML. Bascik still copies assets it transforms, such as minified CSS or JavaScript and rewritten web manifests. Every production build, including a targeted `--only` build, writes regular files. If Windows denies symlink creation, Bascik warns once and falls back to copying.
+`assets.exclude` patterns match paths relative to `directory.pages` and provide project-specific exclusions. They do not weaken the built-in deny-list, which always applies.
+
+Keep tests and source-only helpers outside `directory.pages`. To copy a separate external asset tree, use a `pipeline.exec` script that writes intentionally selected files to `directory.out`.
+
+Set `assets.symlink` to `true` to use relative links for unchanged development assets, including images, SVGs, PDFs, fonts, media, JSON, and XML.
+
+- Bascik still copies assets it transforms, such as minified CSS or JavaScript and rewritten web manifests.
+- Every production build, including a targeted `--only` build, writes regular files.
+- If Windows denies symlink creation, Bascik warns once and falls back to copying.
 
 ### `generate`
 
@@ -603,7 +757,11 @@ generate: {
 }
 ```
 
-When `generate.manifest` is enabled (default `false`), Bascik records every emitted file in `directory.out` and writes `.bascik/dist/manifest.json`. The manifest contains the Bascik version and an inventory of all emitted files with forward-slash output-relative paths, SHA-256 content hashes, and byte sizes, sorted byte-wise by path. The manifest lists the files in `dist/`, what a deploy publishes; it lives in the private build folder beside `dist/`, so it is never deployed or served (see [What is the `.bascik/` folder?](/faq#what-is-the-bascik-folder)).
+When `generate.manifest` is enabled (default `false`), Bascik records every emitted file in `directory.out` and writes `.bascik/dist/manifest.json`.
+
+The manifest contains the Bascik version and an inventory of all emitted files with forward-slash output-relative paths, SHA-256 content hashes, and byte sizes, sorted byte-wise by path.
+
+The manifest lists the files in `dist/`, what a deploy publishes; it lives in the private build folder beside `dist/`, so it is never deployed or served (see [What is the `.bascik/` folder?](/faq#what-is-the-bascik-folder)).
 
 ### `pipeline`
 
@@ -628,9 +786,24 @@ pipeline: {
 }
 ```
 
-`pipeline.onExecError` sets what a failing exec script does. With `'error'`, a build stops and exits 1 and a dev session exits 1. With `'warn'`, the failure is reported and the run continues. The default is `'warn'` for the dev server (a typo in a script should not end your session) and `'error'` for `--build` (a failed script must not produce a build that looks successful). See [When a script fails](/exec-scripts#when-a-script-fails).
+`pipeline.onExecError` sets what a failing exec script does:
 
-`pipeline.exec[].watch` selects scripts after matching source edits. Pages, components, `pipeline.watchPaths`, and exec inputs share one phase-ordered rebuild when exec watches are configured: pre completes before compilation, parallel starts alongside it, and post starts after compilation and disk writes finish. Only matching scripts rerun; exec-only inputs can rebuild associated pages without duplicate `pipeline.watchPaths`. Completion never starts another compile. Write generated artifacts only to `dist/`, never sources or watched paths, and never watch generated outputs. There is no `outputs` option. Build helpers under `scripts.importRoot` and external `assets.inlineStyles` need a source watch. See [Exec Scripts](/exec-scripts).
+- **`'error'`:** a build stops and exits 1 and a dev session exits 1.
+- **`'warn'`:** the failure is reported and the run continues.
+
+The default is `'warn'` for the dev server (a typo in a script should not end your session) and `'error'` for `--build` (a failed script must not produce a build that looks successful). See [When a script fails](/exec-scripts#when-a-script-fails).
+
+`pipeline.exec[].watch` selects scripts after matching source edits. Pages, components, `pipeline.watchPaths`, and exec inputs share one phase-ordered rebuild when exec watches are configured:
+
+1. pre completes before compilation,
+2. parallel starts alongside it, and
+3. post starts after compilation and disk writes finish.
+
+Only matching scripts rerun; exec-only inputs can rebuild associated pages without duplicate `pipeline.watchPaths`. Completion never starts another compile.
+
+> **Output rule.** Write generated artifacts only to `dist/`, never sources or watched paths, and never watch generated outputs. There is no `outputs` option.
+
+Build helpers under `scripts.importRoot` and external `assets.inlineStyles` need a source watch. See [Exec Scripts](/exec-scripts).
 
 ### `scripts`
 
@@ -654,19 +827,40 @@ scripts: {
 }
 ```
 
-`scripts.cache.include` and `scripts.cache.exclude` are matched against project-root-relative script source paths. For example, `src/pages/live/**` excludes scripts in that directory whether the compiler supplies a relative or absolute source path. A `**/src/pages/live/**` pattern remains supported for projects that already use that form.
+`scripts.cache.include` and `scripts.cache.exclude` are matched against project-root-relative script source paths.
+
+For example, `src/pages/live/**` excludes scripts in that directory whether the compiler supplies a relative or absolute source path. A `**/src/pages/live/**` pattern remains supported for projects that already use that form.
 
 ### `scripts.typescript`
 
-Selects the compiler for TypeScript in scripts: a component's `.ts`/`.mts` companion, a page's own `<script src="name.ts">`, an inline `<script type="text/typescript">`, and a build, routes, server, or stream script whose `src=` names a `.ts`/`.mts` file or whose tag is marked `type="text/typescript"`. Browser scripts are compiled before scoping and before `minify.js`, in dev and build alike, on the main thread and in worker threads.
+Selects the compiler for TypeScript in scripts:
+
+- a component's `.ts`/`.mts` companion,
+- a page's own `<script src="name.ts">`,
+- an inline `<script type="text/typescript">`, and
+- a build, routes, server, or stream script whose `src=` names a `.ts`/`.mts` file or whose tag is marked `type="text/typescript"`.
+
+Browser scripts are compiled before scoping and before `minify.js`, in dev and build alike, on the main thread and in worker threads.
 
 - `true` (default): Node's built-in strip-only mode (Node 24.21+). Erasable syntax only; line structure is preserved so `//# sourceURL` line numbers match the source. No dependencies.
 - `false`: Bascik does not transform browser TypeScript. Marked blocks, `.ts` companions, and a page's `<script src="name.ts">` are emitted exactly as authored, `type` attribute included. Use this when another tool has already compiled the output that Bascik reads. Build, routes, server, and stream scripts written in TypeScript are still stripped, since nothing else compiles them before they run.
-- A function `(code, { sourcePath, kind, runtime }) => string | Promise<string>`: bring your own compiler. `kind` is `'companion'` (then `sourcePath` is the `.ts` file) or `'inline'` (then `sourcePath` is the `.html` file containing the block). `runtime` is `'browser'` for a browser script and `'server'` for a build, routes, server, or stream script, which runs as an ES module: keep its `import` and `export`. The function must return plain JavaScript; a throw or non-JavaScript result fails the build with the source path. Use this for non-erasable syntax (`enum`, parameter properties, decorators), for downleveling to an older browser target, or to run the same compiler you use elsewhere.
+- A function `(code, { sourcePath, kind, runtime }) => string | Promise<string>`: bring your own compiler.
+  - `kind` is `'companion'` (then `sourcePath` is the `.ts` file) or `'inline'` (then `sourcePath` is the `.html` file containing the block).
+  - `runtime` is `'browser'` for a browser script and `'server'` for a build, routes, server, or stream script, which runs as an ES module: keep its `import` and `export`.
+  - The function must return plain JavaScript; a throw or non-JavaScript result fails the build with the source path.
+  - Use this for non-erasable syntax (`enum`, parameter properties, decorators), for downleveling to an older browser target, or to run the same compiler you use elsewhere.
 
-A server or stream script's `src=` `.ts` module is imported by Node, which strips its types itself, unless this option is a function: then its compiled text runs in its place. API route files and the modules a script imports are always loaded by Node directly; pass Node flags such as `--experimental-transform-types` through `NODE_OPTIONS` if those files need more than erasable syntax. The Cloudflare adapter bundles server and stream scripts with esbuild, which compiles a `.ts` module by its extension. The unmarked-`<script>` TypeScript diagnostic is independent of this setting and always runs.
+A server or stream script's `src=` `.ts` module is imported by Node, which strips its types itself, unless this option is a function: then its compiled text runs in its place.
 
-Bascik bundles a browser script's relative and `@/` imports after this compiler runs, compiling each imported `.ts` file with it too (`kind: "companion"`); see [Importing TypeScript Modules](/scoped-javascript#importing-typescript-modules). Regardless of which compiler runs, if the resulting JavaScript still contains a static `import`/`export` declaration (of a URL or a package) and the target `<script>` tag isn't `type="module"`, the build fails fast rather than emitting a classic-script IIFE that would throw a SyntaxError in the browser. Mark the tag `type="module"`, or import only local files. See [TypeScript in Component Scripts](/scoped-javascript#typescript-in-component-scripts). A `type="module"` `.ts` script that still imports a `.ts` URL fails the build too, since a browser cannot run it.
+API route files and the modules a script imports are always loaded by Node directly; pass Node flags such as `--experimental-transform-types` through `NODE_OPTIONS` if those files need more than erasable syntax.
+
+The Cloudflare adapter bundles server and stream scripts with esbuild, which compiles a `.ts` module by its extension. The unmarked-`<script>` TypeScript diagnostic is independent of this setting and always runs.
+
+Bascik bundles a browser script's relative and `@/` imports after this compiler runs, compiling each imported `.ts` file with it too (`kind: "companion"`); see [Importing TypeScript Modules](/scoped-javascript#importing-typescript-modules).
+
+> **Leftover static URL or package imports need `type="module"`.** Regardless of which compiler runs, if the resulting JavaScript still contains a static `import`/`export` declaration (of a URL or a package) and the target `<script>` tag isn't `type="module"`, the build fails fast rather than emitting a classic-script IIFE that would throw a SyntaxError in the browser. Mark the tag `type="module"`, or import only local files. See [TypeScript in Component Scripts](/scoped-javascript#typescript-in-component-scripts).
+
+> **`.ts` URLs.** A `type="module"` `.ts` script that still imports a `.ts` URL fails the build too, since a browser cannot run it.
 
 The demo below sets esbuild as the compiler, so a page can use an `enum`, which Node's strip-only mode rejects. Install esbuild in the project first (`npm install --save-dev esbuild`).
 
@@ -735,12 +929,25 @@ The Output is the page's `<body>` from `bascik --build` with this config: esbuil
 
 Controls error handling for both `data-bascik-server` and `data-bascik-stream` scripts (`'error'`, `'warn'`, or `'ignore'`).
 
-- For a `data-bascik-server` script under `'error'`, execution halts and the server responds with an HTTP 500. Under `'warn'`, the error is logged to stderr and the tag is replaced with an empty string. Under `'ignore'`, the tag is replaced with an empty string silently.
-- For a `data-bascik-stream` script, response headers are already committed before stream output begins, so `'error'` cannot produce an HTTP 500. Instead, it logs the error to stderr and shows the dev overlay during development, emits an empty string for the script slot, and completes the document stream. Under `'warn'`, it logs to stderr without the dev overlay. Under `'ignore'`, the slot emits an empty string silently.
+For a `data-bascik-server` script:
+
+- **`'error'`:** execution halts and the server responds with an HTTP 500.
+- **`'warn'`:** the error is logged to stderr and the tag is replaced with an empty string.
+- **`'ignore'`:** the tag is replaced with an empty string silently.
+
+For a `data-bascik-stream` script, response headers are already committed before stream output begins, so `'error'` cannot produce an HTTP 500:
+
+- **`'error'`:** it logs the error to stderr and shows the dev overlay during development, emits an empty string for the script slot, and completes the document stream.
+- **`'warn'`:** it logs to stderr without the dev overlay.
+- **`'ignore'`:** the slot emits an empty string silently.
 
 ### `scripts.importRoot`
 
-The directory that `@/` import specifiers (and `src="…"` values) resolve against inside `data-bascik-build`, `data-bascik-server`, and `data-bascik-routes` scripts, and in the imports Bascik [bundles into a TypeScript browser script](/scoped-javascript#importing-typescript-modules). A bare leading `/` is not an alias and is rejected with an error that points at `@/` or `./`. Default `'src'`, relative to the project root. With the default, `import { x } from '@/lib/x.ts'` means `src/lib/x.ts` from any page or component, so you can paste the same import into any file regardless of its nesting depth. See [Script Imports](/scripts/imports#import-root-aliases) for the alias rules.
+The directory that `@/` import specifiers (and `src="…"` values) resolve against inside `data-bascik-build`, `data-bascik-server`, and `data-bascik-routes` scripts, and in the imports Bascik [bundles into a TypeScript browser script](/scoped-javascript#importing-typescript-modules).
+
+Default `'src'`, relative to the project root. A bare leading `/` is not an alias and is rejected with an error that points at `@/` or `./`.
+
+With the default, `import { x } from '@/lib/x.ts'` means `src/lib/x.ts` from any page or component, so you can paste the same import into any file regardless of its nesting depth. See [Script Imports](/scripts/imports#import-root-aliases) for the alias rules.
 
 Pages, components, and the import root are **three independent directories**. Bascik never derives one from another and none of them need to share a parent, which is what makes a monorepo layout work:
 
@@ -752,15 +959,28 @@ export default defineConfig({
 });
 ```
 
-Unlike `directory.out`, the import root is read-only, so a value that resolves outside the project root is accepted. It must not be a folder that contains the project, such as `..` or `/`: dev would watch every file under it, and `@/` would reach anything on the disk. It must be a non-empty string; if the directory does not exist Bascik prints a warning at startup rather than an error, because a project with no shared helpers is valid. The import root directory is watched automatically in dev mode with `directory.pages` and `directory.components` excluded when nested inside it. See [Monorepos](/how-to/monorepos).
+Unlike `directory.out`, the import root is read-only, so a value that resolves outside the project root is accepted.
+
+- It must not be a folder that contains the project, such as `..` or `/`: dev would watch every file under it, and `@/` would reach anything on the disk.
+- It must be a non-empty string; if the directory does not exist Bascik prints a warning at startup rather than an error, because a project with no shared helpers is valid.
+
+The import root directory is watched automatically in dev mode with `directory.pages` and `directory.components` excluded when nested inside it. See [Monorepos](/how-to/monorepos).
 
 ### `scripts.stripAnsi`
 
-Default `true`. Removes ANSI terminal color codes (`\u001b[31m` and the like) from what server, stream and component scripts return, before it reaches the page. A library that colors its output for a terminal would otherwise put invisible control characters in your HTML. This is tidy-up, not a security protection, so it lives here and not under `security`. Set it to `false` to send the output exactly as the script returned it. It does not change what scripts log to the terminal, and build script output is never changed by it.
+Default `true`. Removes ANSI terminal color codes (`\u001b[31m` and the like) from what server, stream and component scripts return, before it reaches the page.
+
+A library that colors its output for a terminal would otherwise put invisible control characters in your HTML.
+
+This is tidy-up, not a security protection, so it lives here and not under `security`. Set it to `false` to send the output exactly as the script returned it. It does not change what scripts log to the terminal, and build script output is never changed by it.
 
 ### `scripts.renderLimits`
 
-Limits on what one server or stream script's output may render when it returns component tags (see [Returning component tags](/scripts#returning-component-tags)). They stop a runaway or hostile output, such as unescaped visitor text full of tags, from tying up the server. Past a limit, the script fails with a message that names the setting and the configured number, and the failure follows `scripts.onServerScriptError` like a script that throws.
+Limits on what one server or stream script's output may render when it returns component tags (see [Returning component tags](/scripts#returning-component-tags)).
+
+They stop a runaway or hostile output, such as unescaped visitor text full of tags, from tying up the server.
+
+Past a limit, the script fails with a message that names the setting and the configured number, and the failure follows `scripts.onServerScriptError` like a script that throws.
 
 | Key                | Default            | What it bounds                                                                                          |
 | ------------------ | ------------------ | ------------------------------------------------------------------------------------------------------- |
@@ -771,7 +991,11 @@ Limits on what one server or stream script's output may render when it returns c
 | `rescanFactor`     | `16`               | Characters the renderer may read again per character of output (for tags left unclosed or nested deep). |
 | `rescanBase`       | `33554432` (32 Mi) | Characters the renderer may read again on top of `rescanFactor` times the output's length.              |
 
-Each is a positive whole number, and a partial object keeps the other defaults. These are server settings, so the `server` export can set them for `bascik --server`; the dev server reads the default and `dev` exports. The Cloudflare Worker has no config of its own and uses the values from the build. Raise a limit only for output you expect; paginating a long list is usually the better fix.
+Each is a positive whole number, and a partial object keeps the other defaults.
+
+These are server settings, so the `server` export can set them for `bascik --server`; the dev server reads the default and `dev` exports. The Cloudflare Worker has no config of its own and uses the values from the build.
+
+Raise a limit only for output you expect; paginating a long list is usually the better fix.
 
 ```ts
 export const server = defineConfig({
@@ -781,7 +1005,9 @@ export const server = defineConfig({
 
 ### `onUnhandledRejection`
 
-What the dev server and `bascik --server` do when a promise rejects and nothing handles it. The default, `"exit"`, prints the error and ends the process with exit code `1`, so a supervisor (systemd, Docker, a process manager) restarts it with clean state.
+What the dev server and `bascik --server` do when a promise rejects and nothing handles it.
+
+The default, `"exit"`, prints the error and ends the process with exit code `1`, so a supervisor (systemd, Docker, a process manager) restarts it with clean state.
 
 A long-running app that holds state in the process, such as open sessions or child processes, may prefer to keep serving:
 
@@ -807,7 +1033,9 @@ Two cases always exit, whatever the setting: `bascik --build`, because a build t
 
 ### `hooks`
 
-The app's own start-up and shutdown, for state that lives in the server process: a database connection, a child process, a cache to flush to disk. The dev server and `bascik --server` call them; `bascik --build` never does, and neither do the page workers, which load the config too.
+The app's own start-up and shutdown, for state that lives in the server process: a database connection, a child process, a cache to flush to disk.
+
+The dev server and `bascik --server` call them; `bascik --build` never does, and neither do the page workers, which load the config too.
 
 ```ts
 import { defineConfig } from "@bascik/bascik/config";
@@ -829,9 +1057,13 @@ export default defineConfig({
 ```
 
 - `start({ mode })` runs once, before the server binds its port, and is awaited, so the first request finds the state ready. `mode` is `"dev"` or `"server"`. If it throws, the server does not start.
-- `shutdown()` runs once on a graceful shutdown (`Ctrl+C`, `SIGTERM`), after the last in-flight request has finished, so a flush sees every write. It is awaited within [`http.timeouts.drain`](#http): if it throws, or is still running when the drain window ends, the process exits with code `1`. A crash does not run it.
+- `shutdown()` runs once on a graceful shutdown (`Ctrl+C`, `SIGTERM`), after the last in-flight request has finished, so a flush sees every write.
+  - It is awaited within [`http.timeouts.drain`](#http): if it throws, or is still running when the drain window ends, the process exits with code `1`.
+  - A crash does not run it.
 
-To share the state with API routes and server scripts, keep it in a module they import. Use `export const server = { hooks: { ... } }` to set hooks for `bascik --server` only (see [Mode Overrides](#mode-overrides-dev-build-server)).
+To share the state with API routes and server scripts, keep it in a module they import.
+
+Use `export const server = { hooks: { ... } }` to set hooks for `bascik --server` only (see [Mode Overrides](#mode-overrides-dev-build-server)).
 
 ### `http`
 
@@ -864,16 +1096,32 @@ http: {
 }
 ```
 
-`timeouts` bounds how long a client may take, so a slow or stalled client cannot hold a connection open. Each value is a positive whole number of milliseconds (`drain` may be any positive number), and a partial object keeps the other defaults. The dev server and `bascik --server` both apply them.
+#### Timeouts
 
-- `request` is the time to receive the whole request, headers and body, measured from its first byte. A client still sending when it passes gets `408 Request Timeout` and the connection closes. It covers receiving the request only: once the request is in, a response may take as long as it needs, so streaming responses, stream scripts and the dev server's live-reload events are never cut off by it. Raise it if you raise `maxBodySize` for uploads from slow connections: at the defaults, a 1 MB body has 30 seconds to arrive.
-- `headers` is the time to receive the request line and headers, which stops a client that opens a connection and then trickles its headers (slowloris). It must not be more than `request`, because the headers are part of the request. Left unset, it is 10000 or `request`, whichever is lower, so lowering only `request` works. A config that sets `headers` higher than `request` fails at startup with an error naming both values, for each of the dev server and `bascik --server` that would run with that pair.
+`timeouts` bounds how long a client may take, so a slow or stalled client cannot hold a connection open.
+
+Each value is a positive whole number of milliseconds (`drain` may be any positive number), and a partial object keeps the other defaults. The dev server and `bascik --server` both apply them.
+
+- `request` is the time to receive the whole request, headers and body, measured from its first byte. A client still sending when it passes gets `408 Request Timeout` and the connection closes.
+  - It covers receiving the request only: once the request is in, a response may take as long as it needs, so streaming responses, stream scripts and the dev server's live-reload events are never cut off by it.
+  - Raise it if you raise `maxBodySize` for uploads from slow connections: at the defaults, a 1 MB body has 30 seconds to arrive.
+- `headers` is the time to receive the request line and headers, which stops a client that opens a connection and then trickles its headers (slowloris).
+  - It must not be more than `request`, because the headers are part of the request. Left unset, it is 10000 or `request`, whichever is lower, so lowering only `request` works.
+  - A config that sets `headers` higher than `request` fails at startup with an error naming both values, for each of the dev server and `bascik --server` that would run with that pair.
 - `keepAlive` is how long a connection waits, idle between responses, for its next request before the server closes it. It never applies while a response is being sent.
 - `drain` is how long in-flight requests get to finish on shutdown (see [Production Server](/production-server)).
 
-`maxBodySize` is a whole number of bytes; a request body over it gets `413 Payload Too Large`, and `0` turns the limit off. `apiTimeout` is a number of milliseconds up to 2147483647, the longest delay a timer can wait; `0` turns it off. It also covers the time a handler spends reading the request body; if the body is still arriving when it expires, the client gets `408 Request Timeout` instead of `504 Gateway Timeout`. `httpCache` is `true` or `false`. Any other value, such as `maxBodySize: "1mb"`, is a config error, so a typo can never leave API routes without a body limit.
+#### API Route Limits
 
-`apiRoutes` gives single API routes their own `maxBodySize` and `apiTimeout`, for example a larger body for an upload route or no timeout for one that streams. Key each entry by the route as it maps to a URL, without `base`, as in the [route table](/api-routes#file-based-routing); a route with no entry keeps the values above:
+- **`maxBodySize`** is a whole number of bytes; a request body over it gets `413 Payload Too Large`, and `0` turns the limit off.
+- **`apiTimeout`** is a number of milliseconds up to 2147483647, the longest delay a timer can wait; `0` turns it off. It also covers the time a handler spends reading the request body; if the body is still arriving when it expires, the client gets `408 Request Timeout` instead of `504 Gateway Timeout`.
+- **`httpCache`** is `true` or `false`.
+
+Any other value, such as `maxBodySize: "1mb"`, is a config error, so a typo can never leave API routes without a body limit.
+
+`apiRoutes` gives single API routes their own `maxBodySize` and `apiTimeout`, for example a larger body for an upload route or no timeout for one that streams.
+
+Key each entry by the route as it maps to a URL, without `base`, as in the [route table](/api-routes#file-based-routing); a route with no entry keeps the values above:
 
 ```ts
 export default defineConfig({
@@ -886,13 +1134,24 @@ export default defineConfig({
 });
 ```
 
-Each value is checked like its global counterpart, and a key must start with `/api/`. The limits are set in the config rather than in the route module because Bascik applies them before it loads the module: the body limit is enforced as the body arrives, and the timeout also covers loading the module. They apply to the dev server and `bascik --server`; the serverless adapters use the global `apiTimeout` for every route.
+Each value is checked like its global counterpart, and a key must start with `/api/`.
 
-`allowedHosts` names the hosts the server answers for. A server on `localhost` is still reachable from any web page through DNS rebinding: a page on a name the attacker controls, which resolves to `127.0.0.1`, can read and call your local app, and the browser sends that name as `Host`. A request for a host that is not allowed gets `403 Forbidden`, for pages, assets, API routes and live reload alike.
+The limits are set in the config rather than in the route module because Bascik applies them before it loads the module: the body limit is enforced as the body arrives, and the timeout also covers loading the module.
+
+They apply to the dev server and `bascik --server`; the serverless adapters use the global `apiTimeout` for every route.
+
+#### Allowed Hosts
+
+`allowedHosts` names the hosts the server answers for.
+
+A server on `localhost` is still reachable from any web page through DNS rebinding: a page on a name the attacker controls, which resolves to `127.0.0.1`, can read and call your local app, and the browser sends that name as `Host`.
+
+A request for a host that is not allowed gets `403 Forbidden`, for pages, assets, API routes and live reload alike.
 
 Unset, the two servers differ:
 
-- The dev server (`bascik`, what `npm run dev` runs) answers `localhost`, `*.localhost`, `127.0.0.0/8` and `::1`, any IP address, the machine's own name and `<name>.local`, and the name `http.hostname` or `--host` binds it to. Any other name gets `403`. An IP address cannot be rebound, so a phone on your network still opens `http://192.168.1.20:8080`. The first time a name is refused, the terminal prints it with the config that allows it.
+- The dev server (`bascik`, what `npm run dev` runs) answers `localhost`, `*.localhost`, `127.0.0.0/8` and `::1`, any IP address, the machine's own name and `<name>.local`, and the name `http.hostname` or `--host` binds it to.
+  - Any other name gets `403`. An IP address cannot be rebound, so a phone on your network still opens `http://192.168.1.20:8080`. The first time a name is refused, the terminal prints it with the config that allows it.
 - `bascik --server` answers any `Host`, because a production server often listens on `127.0.0.1` behind a reverse proxy that passes the public name. Set `allowedHosts` there to turn the check on.
 
 Set a value and it replaces the default on both servers:
@@ -909,9 +1168,29 @@ export default defineConfig({
 });
 ```
 
-A list entry is a hostname without scheme or port (the port is never checked), `*.example.com` for any subdomain of `example.com` (not the name itself), an IP address, `"local"`, or `"*"` for any host. With a value set, a `POST`, `PUT`, `PATCH`, or `DELETE` that carries an `Origin` header must also come from an allowed host, so a page on another site cannot make your app act for it; `Origin: null` is refused, and a request without `Origin` (curl, another server) is judged by its `Host` alone. A request with no `Host` is refused. The dev server's default checks `Origin` the same way, and allows an IP address as `Origin` only when it is the address the request was sent to. `"*"`, alone or in a list, checks neither `Host` nor `Origin`. Behind a proxy with `trustProxy: true`, the host checked is `X-Forwarded-Host` when the proxy sends one. `/_health` probes are exempt, so a probe that addresses the server by IP still works.
+A list entry is one of:
 
-To open the dev server through a tunnel such as ngrok, or by a name your network gives it, add that name to the list, and keep `"local"` so `localhost` still works. A `dev` export (see [Mode Overrides](#mode-overrides-dev-build-server)) leaves `bascik --server` as it was:
+- a hostname without scheme or port (the port is never checked),
+- `*.example.com` for any subdomain of `example.com` (not the name itself),
+- an IP address,
+- `"local"`, or
+- `"*"` for any host.
+
+With a value set, a `POST`, `PUT`, `PATCH`, or `DELETE` that carries an `Origin` header must also come from an allowed host, so a page on another site cannot make your app act for it.
+
+- `Origin: null` is refused.
+- A request without `Origin` (curl, another server) is judged by its `Host` alone.
+- A request with no `Host` is refused.
+
+The dev server's default checks `Origin` the same way, and allows an IP address as `Origin` only when it is the address the request was sent to.
+
+- `"*"`, alone or in a list, checks neither `Host` nor `Origin`.
+- Behind a proxy with `trustProxy: true`, the host checked is `X-Forwarded-Host` when the proxy sends one.
+- `/_health` probes are exempt, so a probe that addresses the server by IP still works.
+
+To open the dev server through a tunnel such as ngrok, or by a name your network gives it, add that name to the list, and keep `"local"` so `localhost` still works.
+
+A `dev` export (see [Mode Overrides](#mode-overrides-dev-build-server)) leaves `bascik --server` as it was:
 
 ```ts
 export const dev = defineConfig({
@@ -919,11 +1198,24 @@ export const dev = defineConfig({
 });
 ```
 
-A list does not include the default's IP addresses: add them as entries, or use `"*"` to answer any host. The dev server and `bascik --server` apply the option. `bascik --target cloudflare` and `--target netlify` run the platform's own local runtime behind a proxy that does not check hosts, and on a serverless host the platform's routing decides which hosts reach the function.
+A list does not include the default's IP addresses: add them as entries, or use `"*"` to answer any host.
 
-With `tls.enabled`, `request` and `headers` apply to clients that negotiate HTTP/1.1. HTTP/2 has no per-request equivalent in Node, so for an HTTP/2 connection only `keepAlive` applies: once it has had no open request for that long, the server closes it with a `GOAWAY` and the browser opens a new one for its next request. A request still open, such as a live-reload event stream, keeps the connection open however quiet it is.
+The dev server and `bascik --server` apply the option. `bascik --target cloudflare` and `--target netlify` run the platform's own local runtime behind a proxy that does not check hosts, and on a serverless host the platform's routing decides which hosts reach the function.
 
-`cacheControl` sets the `Cache-Control` header on static files when `httpCache` is on (the default under `bascik --server`). A string applies to every file; an object maps a file extension, with or without the dot, to its value, and files whose extension is not listed get `public, max-age=3600`. Keys match regardless of letter case, so `".PNG"` applies to `photo.png`; when two keys differ only in case, the one in the extension's exact case wins. Each key is one extension such as `".css"`: a glob like `"*.css"` or a path would never match, so it is a config error.
+#### Timeouts Over HTTP/2
+
+With `tls.enabled`, `request` and `headers` apply to clients that negotiate HTTP/1.1.
+
+HTTP/2 has no per-request equivalent in Node, so for an HTTP/2 connection only `keepAlive` applies: once it has had no open request for that long, the server closes it with a `GOAWAY` and the browser opens a new one for its next request. A request still open, such as a live-reload event stream, keeps the connection open however quiet it is.
+
+#### Cache-Control and Compression
+
+`cacheControl` sets the `Cache-Control` header on static files when `httpCache` is on (the default under `bascik --server`).
+
+- **A string** applies to every file.
+- **An object** maps a file extension, with or without the dot, to its value, and files whose extension is not listed get `public, max-age=3600`.
+
+Keys match regardless of letter case, so `".PNG"` applies to `photo.png`; when two keys differ only in case, the one in the extension's exact case wins. Each key is one extension such as `".css"`: a glob like `"*.css"` or a path would never match, so it is a config error.
 
 ```ts
 http: {
@@ -934,7 +1226,11 @@ http: {
 }
 ```
 
-`compression` negotiates Brotli or gzip on demand for compressible static assets up to 2 MiB. `precompress` is a build-time option: when `true`, `bascik --build` writes `<asset>.br`, `<asset>.gz`, and matching `.bmeta` provenance files next to each compressible asset of at least 512 bytes, so `bascik --server` serves them without compressing on demand. It is off by default because it adds two max-quality codec passes per asset to the build and roughly doubles the on-disk size of compressible assets. Both options must be booleans.
+`compression` negotiates Brotli or gzip on demand for compressible static assets up to 2 MiB.
+
+`precompress` is a build-time option: when `true`, `bascik --build` writes `<asset>.br`, `<asset>.gz`, and matching `.bmeta` provenance files next to each compressible asset of at least 512 bytes, so `bascik --server` serves them without compressing on demand.
+
+It is off by default because it adds two max-quality codec passes per asset to the build and roughly doubles the on-disk size of compressible assets. Both options must be booleans.
 
 ### `logging`
 
@@ -951,9 +1247,16 @@ logging: {
 }
 ```
 
-At `info`, the default, Bascik prints a line for each page it transpiles, each asset it copies, links, or deletes, each request the server answers, each exec script that starts and finishes, and each file it generates, such as `sitemap.xml`. At `warn`, which is what `bascik --quiet` selects, those lines are hidden and only warnings and errors remain. Most people who want less output want this, and it is the one setting you can flip for a single run without editing the config.
+- **At `info`**, the default, Bascik prints a line for each page it transpiles, each asset it copies, links, or deletes, each request the server answers, each exec script that starts and finishes, and each file it generates, such as `sitemap.xml`.
+- **At `warn`**, which is what `bascik --quiet` selects, those lines are hidden and only warnings and errors remain.
 
-A few lines print at every level, because they say the work is done and where to find it: `✓ N pages transpiled in 18ms`, `✓ Build complete` or `✓ All tasks completed`, and `Server running at`. The notice printed when you press `Ctrl+C` does too. Output from your own scripts is also never filtered, because it is not Bascik's to hide. A quiet dev server therefore prints those lines at boot, says nothing while you edit, and speaks again only for a warning, an error, or shutdown.
+Most people who want less output want this, and it is the one setting you can flip for a single run without editing the config.
+
+A few lines print at every level, because they say the work is done and where to find it: `✓ N pages transpiled in 18ms`, `✓ Build complete` or `✓ All tasks completed`, and `Server running at`. The notice printed when you press `Ctrl+C` does too.
+
+Output from your own scripts is also never filtered, because it is not Bascik's to hide.
+
+A quiet dev server therefore prints those lines at boot, says nothing while you edit, and speaks again only for a warning, an error, or shutdown.
 
 ```sh
 bascik --quiet                      # dev server, boot summary only
@@ -961,7 +1264,9 @@ bascik --build -q                   # build, summary only
 BASCIK_LOG_LEVEL=warn bascik        # the same, from the environment
 ```
 
-A request line shows the method, the path, the status, and the time taken. The query string is never printed: `GET /api/events?token=abc` is logged as `GET /api/events?… 200 1.2ms`, so a token in the URL stays out of the terminal and out of any log file the output is sent to.
+A request line shows the method, the path, the status, and the time taken.
+
+The query string is never printed: `GET /api/events?token=abc` is logged as `GET /api/events?… 200 1.2ms`, so a token in the URL stays out of the terminal and out of any log file the output is sent to.
 
 Use `requests`, `copies`, `deletes`, and `transpiles` to keep one kind of line while hiding another. For example, `export const server = { logging: { requests: false } }` quiets a deployed server's access log without touching any start script.
 
@@ -983,7 +1288,17 @@ contentSecurityPolicy: {
 }
 ```
 
-`directives` maps each directive to its sources, written as in a header, with keywords such as `'self'` and `'none'` in single quotes. With `hashes` on, Bascik appends each route's inline script hashes to `script-src` and style hashes to `style-src` from `.bascik/dist/csp-hashes.json`, so setting the option turns on `generate.cspHashes`. A directive you wrote is only extended (a lone `'none'` is replaced by the hashes), and `script-src-elem` and `style-src-elem` get the hashes too when you write them. A missing `script-src` or `style-src` is created from your `default-src` sources plus the hashes, so `default-src 'none'` yields a directive with only the hashes; with no `default-src` either, none is created. Bascik never adds a source you did not write. `hashes: { scripts: true, styles: false }` hashes one kind only, and a directive that lists `'unsafe-inline'` gets no hashes, because a hash would turn `'unsafe-inline'` off; either keeps inline `style="..."` attributes working under `style-src 'self' 'unsafe-inline'`. The hashes come from the build, never from a response body. The dev server, `bascik --server` and the Cloudflare Worker send the header; on Cloudflare, static pages get exact-path rules in the generated `public/_headers`. See [Content Security Policy](/how-to/content-security-policy) for a recipe per host.
+`directives` maps each directive to its sources, written as in a header, with keywords such as `'self'` and `'none'` in single quotes.
+
+With `hashes` on, Bascik appends each route's inline script hashes to `script-src` and style hashes to `style-src` from `.bascik/dist/csp-hashes.json`, so setting the option turns on `generate.cspHashes`.
+
+- A directive you wrote is only extended (a lone `'none'` is replaced by the hashes), and `script-src-elem` and `style-src-elem` get the hashes too when you write them.
+- A missing `script-src` or `style-src` is created from your `default-src` sources plus the hashes, so `default-src 'none'` yields a directive with only the hashes; with no `default-src` either, none is created.
+- Bascik never adds a source you did not write.
+
+`hashes: { scripts: true, styles: false }` hashes one kind only, and a directive that lists `'unsafe-inline'` gets no hashes, because a hash would turn `'unsafe-inline'` off; either keeps inline `style="..."` attributes working under `style-src 'self' 'unsafe-inline'`.
+
+The hashes come from the build, never from a response body. The dev server, `bascik --server` and the Cloudflare Worker send the header; on Cloudflare, static pages get exact-path rules in the generated `public/_headers`. See [Content Security Policy](/how-to/content-security-policy) for a recipe per host.
 
 The option is validated at startup with the location of each problem:
 
@@ -994,7 +1309,9 @@ The option is validated at startup with the location of each problem:
 
 ### `security`
 
-Bascik changes what you wrote only to protect it, and every such change has a switch here. Each one is on by default, so a site whose author has never heard of it is protected, and an author who knows better can turn one off by name. There is no master switch: `security: false` is an error.
+Bascik changes what you wrote only to protect it, and every such change has a switch here.
+
+Each one is on by default, so a site whose author has never heard of it is protected, and an author who knows better can turn one off by name. There is no master switch: `security: false` is an error.
 
 **The default rule.** A protection is on by default when it cannot break a correct site and needs no setup. It is off by default when the right setting depends on the site and needs setup. That is why everything below is on, while `contentSecurityPolicy`, `http.trustProxy` and `generate.cspHashes` are off until you configure them: a content security policy has to list the sites your pages load from, and `trustProxy` is only right behind a proxy you control.
 
@@ -1028,7 +1345,12 @@ See [Turning protections off](/scripts/security#turning-protections-off) for whe
 | `cross-origin-opener-policy`   | `same-origin-allow-popups`        | A page from another site that opens yours, or that yours opens, cannot reach into your page's window. Popups you open, such as a payment or sign-in window, still work. |
 | `cross-origin-resource-policy` | `cross-origin`                    | Other sites can load your images, scripts and styles, as from a CDN. This is the open setting; `same-origin` would allow only your own site.                            |
 
-`false` sends none of them. An object changes single headers and keeps the rest: a string replaces the value, and `false` removes the header. Names are matched without regard to case.
+`false` sends none of them. An object changes single headers and keeps the rest:
+
+- a string replaces the value, and
+- `false` removes the header.
+
+Names are matched without regard to case.
 
 ```ts
 security: {
@@ -1042,13 +1364,23 @@ security: {
 }
 ```
 
-Only these five names are accepted. `strict-transport-security` is set with [`security.hsts`](#securityhsts) and `content-security-policy` with [`contentSecurityPolicy`](#contentsecuritypolicy); any other header is sent from your host or an API route. A value must be a non-empty string of printable ASCII or Latin-1 characters, without line breaks or control characters (a dash or curly quote pasted from a document is refused, because no host can send it), and each header may be named once. An API route's own headers still win over these.
+Only these five names are accepted. `strict-transport-security` is set with [`security.hsts`](#securityhsts) and `content-security-policy` with [`contentSecurityPolicy`](#contentsecuritypolicy); any other header is sent from your host or an API route.
+
+A value must be a non-empty string of printable ASCII or Latin-1 characters, without line breaks or control characters (a dash or curly quote pasted from a document is refused, because no host can send it), and each header may be named once.
+
+An API route's own headers still win over these.
 
 ### `security.hsts`
 
 **Changed default.** Bascik used to send `max-age=31536000; includeSubDomains`. It now sends `max-age=31536000` without `includeSubDomains`, because `includeSubDomains` forces every subdomain of your site onto HTTPS for a year, including ones Bascik does not serve and that may not have a certificate. Browsers that already received the old header keep it until it expires.
 
-The header is sent only over HTTPS: on a TLS server (`http.tls.enabled` with `bascik --server`), on a request whose scheme is `https`, or under `http.trustProxy` when the proxy says `x-forwarded-proto: https`. The Cloudflare Worker sends it on `https://` requests it answers. Static files on Cloudflare are served by the platform without the Worker, so the build writes the header into the site-wide rule of the generated `public/_headers`, which sends it on every response; a browser ignores HSTS over plain HTTP. See [Security settings on Cloudflare](/deployment/cloudflare#security-settings-on-cloudflare).
+The header is sent only over HTTPS:
+
+- on a TLS server (`http.tls.enabled` with `bascik --server`),
+- on a request whose scheme is `https`, or
+- under `http.trustProxy` when the proxy says `x-forwarded-proto: https`.
+
+The Cloudflare Worker sends it on `https://` requests it answers. Static files on Cloudflare are served by the platform without the Worker, so the build writes the header into the site-wide rule of the generated `public/_headers`, which sends it on every response; a browser ignores HSTS over plain HTTP. See [Security settings on Cloudflare](/deployment/cloudflare#security-settings-on-cloudflare).
 
 ```ts
 security: {
@@ -1064,7 +1396,12 @@ security: {
 | `hsts: { maxAge: 0 }`                                                | `max-age=0`                                    |
 | `hsts: { maxAge: 63072000, includeSubDomains: true, preload: true }` | `max-age=63072000; includeSubDomains; preload` |
 
-`maxAge` is a whole number of seconds, 0 or more (31536000 is one year). Opt in to `includeSubDomains: true` only when every subdomain serves HTTPS. `maxAge: 0` sends `max-age=0`, which tells browsers to drop a policy they remembered, for example the old `includeSubDomains` one. `preload` asks to be on the browsers' built-in HTTPS list; the list requires `includeSubDomains` and a `maxAge` of at least one year, and Bascik warns when either is missing. Getting off that list takes months, so add it last.
+- **`maxAge`** is a whole number of seconds, 0 or more (31536000 is one year).
+- **`includeSubDomains: true`:** opt in only when every subdomain serves HTTPS.
+- **`maxAge: 0`** sends `max-age=0`, which tells browsers to drop a policy they remembered, for example the old `includeSubDomains` one.
+- **`preload`** asks to be on the browsers' built-in HTTPS list; the list requires `includeSubDomains` and a `maxAge` of at least one year, and Bascik warns when either is missing.
+
+> **Removal is slow.** Getting off that list takes months, so add it last.
 
 ## Mode Overrides (`dev`, `build`, `server`)
 

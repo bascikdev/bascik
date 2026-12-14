@@ -2,7 +2,10 @@
 
 Bascik's linter checks Bascik syntax. Third-party standards and accessibility linters are optional:
 
-1. **Bascik Linter (`@bascik/language-server`)**: Validates component tags, undeclared props, slots, mutually exclusive script directives, and CSS/JS scoping rules in your editor, and from the command line through [`bascik --check`](/cli#static-analysis-with-bascik-check), which is what `npm run lint` runs in a scaffolded project. `bascik --check` adds the project-wide checks, so one CI step covers both. See the [Linter](/tools/linter) guide.
+1. **Bascik Linter (`@bascik/language-server`)**: Validates component tags, undeclared props, slots, mutually exclusive script directives, and CSS/JS scoping rules.
+   - It runs in your editor, and from the command line through [`bascik --check`](/cli#static-analysis-with-bascik-check), which is what `npm run lint` runs in a scaffolded project.
+   - `bascik --check` adds the project-wide checks, so one CI step covers both.
+   - See the [Linter](/tools/linter) guide.
 2. **Optional Web Standards & Accessibility Linter (`webhint`)**: Audits HTML for W3C web standards, cross-browser compatibility, and accessibility, in the editor through the [webhint VS Code extension](https://marketplace.visualstudio.com/items?itemName=webhint.vscode-webhint) and on the built site through the `hint` CLI (`npx hint`).
 
 Neither `npm create bascik` nor `bascik init` installs third-party linters, adds them as dependencies, or creates or modifies their config files. If you choose one, copy the relevant settings below and adapt them to your project.
@@ -18,7 +21,11 @@ Editor linters such as webhint, the axe Accessibility Linter, html-validate, HTM
 - **Props fill in attributes and text.** `<img data-bascik-attr-alt="alt">` gets its `alt` from the prop, and `<h1 data-bascik-prop-heading>` gets its text from it, so a linter sees an image with no `alt` and an empty heading.
 - **Components are fragments in Bascik syntax.** A component file has no doctype, and a page writes component tags self-closed (`<site-head />`), which strict HTML linters reject.
 
-These warnings are false for a Bascik project. Do not "fix" one by adding a second charset, viewport, or `<title>` to a source page: the built page would then have two. Open the built page in `dist/` first. If the tag is there, the warning is false; if it is missing there too, fix the head component or build script.
+These warnings are false for a Bascik project.
+
+> **Do not "fix" a false warning.** Adding a second charset, viewport, or `<title>` to a source page leaves the built page with two.
+
+Open the built page in `dist/` first. If the tag is there, the warning is false; if it is missing there too, fix the head component or build script.
 
 Everything else a linter reports is real. A `<button>` with no `type`, an `<html>` with no `lang`, and an `<img>` with a literal `src` and no `alt` are wrong in `dist/` too. Two exceptions below are wider than the false warning, because the linter has no narrower setting:
 
@@ -103,7 +110,12 @@ npx bascik --build
 npx hint -c .hintrc.dist.json $(find dist -name '*.html')
 ```
 
-`bascik --check` covers Bascik syntax (component tags, props, slots, and scoping) and parses every built page against the WHATWG HTML spec. The optional `hint` command with `.hintrc.dist.json` checks the built pages with every hint on. Pass it files, not the `dist` folder: given a folder, webhint skips some hints, including `axe/text-alternatives`. If `directory.out` in `bascik.config` is not `dist`, use that folder in `find`. Lighthouse on the served build (`bascik --server`) checks the same head tags and accessibility rules in a browser.
+- **`bascik --check`** covers Bascik syntax (component tags, props, slots, and scoping) and parses every built page against the WHATWG HTML spec.
+- **The optional `hint` command** with `.hintrc.dist.json` checks the built pages with every hint on.
+
+> **Pass `hint` files, not the `dist` folder.** Given a folder, webhint skips some hints, including `axe/text-alternatives`. If `directory.out` in `bascik.config` is not `dist`, use that folder in `find`.
+
+Lighthouse on the served build (`bascik --server`) checks the same head tags and accessibility rules in a browser.
 
 Neither webhint config checks links: the `development` config has no hint for a broken link between local files. The `bascik` skill's `check-links.mjs` checks them.
 
@@ -141,9 +153,13 @@ and in `src/.htmlvalidate.json`:
 }
 ```
 
-`no-self-closing` has no option for custom elements, so it is off in `src/`. The `elements` entry makes `src` optional on `<img>` only, so `element-required-attributes` still reports an `<html>` with no `lang`; it no longer reports an `<img>` with no `src` at all, which the root config still does on `dist/` (`npx html-validate "dist/**/*.html"`). `wcag/h37` counts `data-bascik-attr-alt` as an `alt` and still reports a literal `<img>` with neither.
+- `no-self-closing` has no option for custom elements, so it is off in `src/`.
+- The `elements` entry makes `src` optional on `<img>` only, so `element-required-attributes` still reports an `<html>` with no `lang`; it no longer reports an `<img>` with no `src` at all, which the root config still does on `dist/` (`npx html-validate "dist/**/*.html"`).
+- `wcag/h37` counts `data-bascik-attr-alt` as an `alt` and still reports a literal `<img>` with neither.
 
-HTMLHint, in `src/.htmlhintrc`. The HTMLHint VS Code extension reads the nearest one, and the `htmlhint` CLI finds it too when run as `npx htmlhint "src/**/*.html"`, so `--config` is needed only for a file kept somewhere else. HTMLHint does not merge a config file with its defaults: it runs only the rules the file lists, so a file with just the two exceptions turns every check off. List the default rules and set the two to `false`:
+HTMLHint, in `src/.htmlhintrc`. The HTMLHint VS Code extension reads the nearest one, and the `htmlhint` CLI finds it too when run as `npx htmlhint "src/**/*.html"`, so `--config` is needed only for a file kept somewhere else.
+
+HTMLHint does not merge a config file with its defaults: it runs only the rules the file lists, so a file with just the two exceptions turns every check off. List the default rules and set the two to `false`:
 
 ```json
 {
