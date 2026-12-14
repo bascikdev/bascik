@@ -351,6 +351,129 @@ describe("add-example", () => {
     }
   });
 
+  describe("a source that does not hold the examples bundle", () => {
+    const dirs: string[] = [];
+    afterAll(() => {
+      for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+    const signInPage =
+      "<!doctype html>\n<html><head><title>Sign in</title></head><body><form></form></body></html>\n";
+    const fileWith = (name: string, content: string) => {
+      const dir = mkdtempSync(join(tmpdir(), "bascik-bundle-"));
+      dirs.push(dir);
+      const file = join(dir, name);
+      writeFileSync(file, content);
+      return file;
+    };
+    const messageOf = async (source: string): Promise<string> => {
+      const error = await loadBundle(source).then(
+        () => undefined,
+        (reason: Error) => reason,
+      );
+      expect(error, `${source} should be rejected`).toBeInstanceOf(Error);
+      return error!.message;
+    };
+
+    it("misuse: an HTML file names the file and says it is a web page, without the parser's message", async () => {
+      const file = fileWith("page.html", signInPage);
+      const message = await messageOf(file);
+      expect(message).toContain(file);
+      expect(message).toContain("does not hold the examples bundle");
+      expect(message).toContain("HTML page");
+      expect(message).not.toMatch(/Unexpected token|is not valid JSON/);
+    });
+
+    it("misuse: a URL that answers 200 with a sign-in page names the URL", async () => {
+      const url = "https://docs.example.test/assets/examples.json";
+      vi.stubGlobal("fetch", async () => new Response(signInPage));
+      const message = await messageOf(url);
+      expect(message).toContain(url);
+      expect(message).toContain("does not hold the examples bundle");
+      expect(message).toContain("HTML page");
+      expect(message).not.toMatch(/Unexpected token|is not valid JSON/);
+    });
+
+    it.each([
+      ["an empty file", "", "it is empty"],
+      ["plain text", "Not Found", "it is not JSON"],
+      ["cut-off JSON", '{"version":1,"examples":[', "it is not JSON"],
+    ])(
+      "misuse: %s names the file and says what it holds",
+      async (_label, content, reason) => {
+        const file = fileWith("examples.json", content);
+        const message = await messageOf(file);
+        expect(message).toContain(file);
+        expect(message).toContain(
+          `does not hold the examples bundle: ${reason}.`,
+        );
+        expect(message).not.toMatch(/Unexpected|is not valid JSON/);
+      },
+    );
+
+    it.each([
+      ["null", "null"],
+      ["a string", '"book-card"'],
+      ["an array", '[{"name":"book-card"}]'],
+      ["another JSON file", '{"name":"bookshop","dependencies":{}}'],
+      ["a version with no examples list", '{"version":1}'],
+      ["examples that are not a list", '{"version":1,"examples":{}}'],
+      ["an entry that is not an example", '{"version":1,"examples":[7]}'],
+      [
+        "an example with no files",
+        '{"version":1,"examples":[{"name":"book-card","kind":"component"}]}',
+      ],
+    ])(
+      "misuse: %s is JSON but not a bundle, and the message says so",
+      async (_label, content) => {
+        const file = fileWith("examples.json", content);
+        const message = await messageOf(file);
+        expect(message).toContain(file);
+        expect(message).toContain("does not hold the examples bundle");
+        expect(message).not.toMatch(/version undefined|Update the skills/);
+      },
+    );
+
+    it("a newer bundle version still says to update the skills, naming the version", async () => {
+      const file = fileWith(
+        "examples.json",
+        JSON.stringify({ version: 2, examples: [] }),
+      );
+      const message = await messageOf(file);
+      expect(message).toContain(file);
+      expect(message).toContain("version 2");
+      expect(message).toContain("Update the skills");
+    });
+
+    it("misuse: the CLI prints one line naming the source and exits 1", () => {
+      const file = fileWith("page.html", signInPage);
+      const result = spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL(
+              "../../skills/bascik/scripts/add-example.mjs",
+              import.meta.url,
+            ),
+          ),
+          "--list",
+          "--source",
+          file,
+        ],
+        { encoding: "utf8" },
+      );
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr.trim().split("\n")).toHaveLength(1);
+      expect(result.stderr).toContain(
+        `add-example: ${file} does not hold the examples bundle`,
+      );
+      expect(result.stderr).not.toContain("Unexpected token");
+    });
+  });
+
   describe("the CLI with a site whose component already exists elsewhere", () => {
     const header = `<header data-testid="site-header"><a href="/">Milk frother</a></header>\n`;
     const siteBundle = {

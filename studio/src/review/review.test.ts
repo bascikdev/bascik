@@ -1,8 +1,12 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { createRequire } from "node:module";
 import { expect, test } from "vitest";
 import { INSTALL_COMMAND } from "./browser.ts";
 import {
+  isStudioScript,
   label,
+  loadFailedMessage,
   MAX_FINDINGS,
   navigatedMessage,
   report,
@@ -218,3 +222,73 @@ test("a page that navigates while it is reviewed gets a stated message, not Play
   );
   expect(navigatedMessage(new Error("Timeout"), "http://x")).toBeNull();
 });
+
+test("the studio's canvas script from another origin is skipped; the page's own file of that name is not", () => {
+  const page = "http://127.0.0.1:4801/about";
+  expect(
+    isStudioScript(new URL("https://studio.example/in-frame.js"), page),
+  ).toBe(true);
+  expect(
+    isStudioScript(new URL("http://127.0.0.1:4801/in-frame.js"), page),
+  ).toBe(false);
+  expect(isStudioScript(new URL("https://studio.example/other.js"), page)).toBe(
+    false,
+  );
+});
+
+test("a page that does not load says why: the dev server down, or the request it waited for", () => {
+  const url = "http://127.0.0.1:4801/";
+  expect(
+    loadFailedMessage(
+      new Error(
+        "page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:4801/",
+      ),
+      url,
+      [url],
+    ),
+  ).toBe(
+    "The project's dev server did not answer at http://127.0.0.1:4801/. Start the canvas with bascik-studio, then try again. (page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:4801/)",
+  );
+  // A hosted studio with no internet (Build Bascik, 2026-12-13): the page
+  // answered, and a script from an address it could not reach held its load.
+  expect(
+    loadFailedMessage(
+      new Error("page.goto: Timeout 15000ms exceeded.\nCall log: ..."),
+      url,
+      [url, "https://fonts.example/a.woff2"],
+    ),
+  ).toBe(
+    "http://127.0.0.1:4801/ did not finish loading in 15 s, so nothing was measured. It was still waiting for: https://fonts.example/a.woff2. A request the studio's machine cannot reach holds the page's load event; load it from the project, or review where that address answers.",
+  );
+  expect(
+    loadFailedMessage(new Error("page.goto: Timeout 15000ms exceeded."), url, [
+      url,
+    ]),
+  ).toMatch(/did not finish loading in 15 s.*too slow/);
+});
+
+test("a page whose canvas script is at an address that never answers is still reviewed", async () => {
+  // The hosted studio's dev server adds <script src="https://studio-…/in-frame.js">
+  // to every page; inside its container that address never answers. Here a
+  // server that accepts and never replies stands in for it.
+  const hang = createServer(() => {});
+  await new Promise<void>((done) => hang.listen(0, "127.0.0.1", done));
+  const hangPort = (hang.address() as AddressInfo).port;
+  const html = `<!doctype html><html lang="en"><head><title>Home</title><script src="http://localhost:${hangPort}/in-frame.js"></script></head><body><main><h1>Home</h1></main></body></html>`;
+  const site = createServer((_, response) => {
+    response.writeHead(200, { "content-type": "text/html" }).end(html);
+  });
+  await new Promise<void>((done) => site.listen(0, "127.0.0.1", done));
+  const siteUrl = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+  const project = testProject({ "src/pages/index.html": html });
+  try {
+    const review = await reviewPage(project, "index.html", siteUrl, {
+      screenshots: false,
+    });
+    expect(review.summary).toMatch(/at \d+ widths/);
+  } finally {
+    hang.closeAllConnections();
+    hang.close();
+    site.close();
+  }
+}, 60_000);

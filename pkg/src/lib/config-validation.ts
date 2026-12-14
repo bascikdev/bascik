@@ -203,6 +203,7 @@ const KNOWN_KEYS: Record<string, unknown> = {
   },
   base: null,
   sourcePositions: null,
+  sourceHashes: null,
   devScripts: null,
   contentSecurityPolicy: {
     directives: null,
@@ -958,6 +959,10 @@ export const validateConfigShape = (
     typeof raw.sourcePositions !== "boolean"
   ) {
     push("sourcePositions", raw.sourcePositions, "expected true or false");
+  }
+
+  if (raw.sourceHashes !== undefined && typeof raw.sourceHashes !== "boolean") {
+    push("sourceHashes", raw.sourceHashes, "expected true or false");
   }
 
   if (raw.devScripts !== undefined) {
