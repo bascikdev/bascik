@@ -359,6 +359,19 @@ describe("add-example", () => {
     afterEach(() => {
       vi.unstubAllGlobals();
     });
+    const goodExample = {
+      name: "book-card",
+      kind: "component",
+      description: "A book with its author and rating.",
+      docs: "/example-components/book-card",
+      files: [
+        {
+          path: "book-card/book-card.html",
+          content: "<article></article>",
+          uses: [],
+        },
+      ],
+    };
     const signInPage =
       "<!doctype html>\n<html><head><title>Sign in</title></head><body><form></form></body></html>\n";
     const fileWith = (name: string, content: string) => {
@@ -433,6 +446,48 @@ describe("add-example", () => {
         expect(message).toContain(file);
         expect(message).toContain("does not hold the examples bundle");
         expect(message).not.toMatch(/version undefined|Update the skills/);
+      },
+    );
+
+    it.each([
+      ["an entry that is not an example", [7], "an example has no name"],
+      [
+        "an unknown kind",
+        [{ ...goodExample, kind: "widget" }],
+        "book-card is neither a component nor a site",
+      ],
+      [
+        "no description",
+        [{ ...goodExample, description: undefined }],
+        "book-card has no description",
+      ],
+      [
+        "no docs page",
+        [{ ...goodExample, docs: undefined }],
+        "book-card has no docs page",
+      ],
+      [
+        "files that are not a list",
+        [{ ...goodExample, files: "book-card.html" }],
+        "book-card has no list of files",
+      ],
+      [
+        "a file with no content",
+        [{ ...goodExample, files: [{ path: "book-card.html", uses: [] }] }],
+        "a file of book-card lacks its path, content or uses",
+      ],
+    ])(
+      "misuse: %s names the example and what it lacks",
+      async (_label, examples, reason) => {
+        const file = fileWith(
+          "examples.json",
+          JSON.stringify({ version: 1, examples }),
+        );
+        const message = await messageOf(file);
+        expect(message).toContain(file);
+        expect(message).toContain(
+          `its examples are not in the form this script reads (${reason})`,
+        );
       },
     );
 
