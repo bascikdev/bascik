@@ -7,8 +7,8 @@
  * folder and then sends `reload` to every connected tab. A page whose
  * stylesheet request was answered before the copy landed, but whose
  * live-reload connection opened after the reload went out, heard nothing and
- * kept the old CSS until the next change. A live color control that rewrites
- * a stylesheet while frames reload hits this window every few edits.
+ * kept the old CSS until the next change. A tool that rewrites a stylesheet
+ * on every keystroke, while pages reload, hits this window often.
  *
  * Real `bascik` dev server child process, real chokidar, real Chromium.
  */
@@ -26,8 +26,8 @@ const PKG_ENTRY = resolve(
   "../index.ts",
 );
 
-// Its own port range, clear of the other dev-server integration tests.
-const PORT = 9820 + (process.pid % 40);
+// Its own port range: no other test uses 24400-24439.
+const PORT = 24400 + (process.pid % 40);
 const BASE = `http://localhost:${PORT}`;
 
 const PAGE = `<!doctype html>
@@ -70,7 +70,7 @@ const waitForOutput = (pattern: RegExp, timeoutMs = 30_000): Promise<void> =>
 
 /**
  * An SSE subscriber with no page of its own: it hears every reload. Resolves
- * `reloaded()` with the next reload after the call.
+ * `nextReload()` with the next reload after the call.
  */
 const subscribe = async (): Promise<{
   nextReload: () => Promise<void>;
@@ -199,6 +199,30 @@ describe("dev server: a page loading while a static stylesheet changes", () => {
       expect(await settledColor(page, colorFor(edit), 5000)).toBe(
         colorFor(edit),
       );
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
+  it("a page opened after the stylesheet change loads once and does not reload again", async () => {
+    const subscriber = await subscribe();
+    try {
+      const reloaded = subscriber.nextReload();
+      edit++;
+      await writeFile(stylesheetPath, stylesheetFor(edit));
+      await reloaded;
+    } finally {
+      subscriber.close();
+    }
+    const page = await browser!.newPage();
+    try {
+      let loads = 0;
+      page.on("load", () => loads++);
+      await page.goto(`${BASE}/`);
+      // Long enough for the connection, its messages and any reload.
+      await page.waitForTimeout(1500);
+      expect(await titleColor(page)).toBe(colorFor(edit));
+      expect(loads).toBe(1);
     } finally {
       await page.close();
     }
