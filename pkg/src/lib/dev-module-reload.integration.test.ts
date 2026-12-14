@@ -374,6 +374,88 @@ describe("live development module invalidation (real dev server)", () => {
   }, 30000);
 });
 
+// An API route's helper outside the folders the dev server always watches
+// (pages, components, scripts.importRoot, src/api): in the project, as a
+// root-level lib/, and in a shared folder beside it that the config lists in
+// pipeline.watchPaths. The docs promise the route reloads with either.
+describe("helpers outside the import root reload their API routes (real dev server)", () => {
+  let parent: string;
+  let root: string;
+  let server: DevServer;
+
+  beforeAll(async () => {
+    parent = await mkdtemp(join(tmpdir(), "bascik-helper-roots-"));
+    root = join(parent, "site");
+    await writeAt(
+      root,
+      "bascik.config.js",
+      `module.exports = {
+  directory: { components: ["src/components"] },
+  pipeline: { workers: false, watchPaths: ["../shared"] },
+  logging: { level: "info", requests: false },
+  generate: { sitemap: false, robots: false },
+  minify: { identifiers: false },
+};`,
+    );
+    await mkdir(join(root, "src/components"), { recursive: true });
+    await writeAt(root, "lib/root-helper.ts", helperModule("ROOT-OLD"));
+    await writeAt(
+      parent,
+      "shared/shared-helper.ts",
+      helperModule("SHARED-OLD"),
+    );
+    await writeAt(
+      root,
+      "src/api/helpers.ts",
+      `import { helperValue as fromRoot } from "../../lib/root-helper.ts";
+import { helperValue as fromShared } from "../../../shared/shared-helper.ts";
+export const GET = async () => Response.json({ root: fromRoot(), shared: fromShared() });
+`,
+    );
+    await writeAt(
+      root,
+      "src/pages/index.html",
+      `<!DOCTYPE html><html><head><title>helpers</title></head><body><p>page</p></body></html>`,
+    );
+    server = await startDevServer(root);
+  }, 60000);
+
+  afterAll(async () => {
+    await server?.close();
+    await rm(parent, { recursive: true, force: true }).catch(() => {});
+  });
+
+  const values = async () =>
+    JSON.parse((await fetchText(`${server.base}/api/helpers`)).body) as {
+      root: string;
+      shared: string;
+    };
+
+  it("reloads the route when a helper in a root-level lib/ changes", async () => {
+    expect((await values()).root).toBe("ROOT-OLD");
+    const changed = server.waitForLog(
+      /module invalidated: lib\/root-helper\.ts \(reloads src\/api\/helpers\.ts\)/,
+    );
+    await writeAt(root, "lib/root-helper.ts", helperModule("ROOT-NEW"));
+    await changed;
+    expect((await values()).root).toBe("ROOT-NEW");
+  }, 30000);
+
+  it("reloads the route when a helper in a pipeline.watchPaths folder outside the project changes", async () => {
+    expect((await values()).shared).toBe("SHARED-OLD");
+    const changed = server.waitForLog(
+      /module invalidated: \.\.\/shared\/shared-helper\.ts \(reloads src\/api\/helpers\.ts\)/,
+    );
+    await writeAt(
+      parent,
+      "shared/shared-helper.ts",
+      helperModule("SHARED-NEW"),
+    );
+    await changed;
+    expect((await values()).shared).toBe("SHARED-NEW");
+  }, 30000);
+});
+
 describe("production server module reuse (real --server)", () => {
   let root: string;
   let child: ChildProcess | undefined;

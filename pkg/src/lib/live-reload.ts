@@ -58,8 +58,11 @@ export const stripLiveReloadScript = (html: string): string => {
  * script. A page can load its old version and miss the reload for the new
  * one: the rebuild finishes, and its reload goes out, before the page's own
  * connection opens. So the server sends the stored page's version when a
- * page connects (`connected <version>`), and a page whose version differs
- * reloads.
+ * page connects (`connected <version> boot=<id>`), and a page whose version
+ * differs reloads. On a reconnect the page reloads unless the server's id
+ * (`boot`, one per live-reload manager, so new after a restart) is the one
+ * it first connected to and its version is the stored one: then it missed
+ * nothing, and a dropped stream (a proxy's idle timeout) changes nothing.
  */
 export const LIVE_RELOAD_VERSION_ATTR = "data-bascik-live-reload-version";
 
@@ -104,6 +107,7 @@ export const getLiveReloadScript = (
 <script ${LIVE_RELOAD_SCRIPT_ATTR}${version ? ` ${LIVE_RELOAD_VERSION_ATTR}="${version}"` : ""}${attributes}>
   (function() {
     var wasConnected = false;
+    var firstBoot = '';
     var source = null;
     var retryCount = 0;
     var maxRetries = 5;
@@ -254,11 +258,26 @@ export const getLiveReloadScript = (
         } else if (msg === 'connected' || msg.indexOf('connected ') === 0) {
           retryCount = 0;
           removeBanner();
-          var storedVersion = msg.split(' ')[1] || '';
-          if (wasConnected || (pageVersion && storedVersion && storedVersion !== pageVersion)) {
+          // "connected [version] [boot=id]": the stored version of this page
+          // and the server's own id.
+          var storedVersion = '';
+          var boot = '';
+          var words = msg.split(' ');
+          for (var w = 1; w < words.length; w++) {
+            if (words[w].indexOf('boot=') === 0) boot = words[w].slice(5);
+            else if (words[w]) storedVersion = words[w];
+          }
+          var changed = !!(pageVersion && storedVersion && storedVersion !== pageVersion);
+          // A reconnect reloads unless it is the same server and this page is
+          // known to be its stored version: a proxy that drops an idle
+          // stream must not reload a page that did not change.
+          var missedNothing = wasConnected && boot !== '' && boot === firstBoot &&
+            pageVersion !== '' && storedVersion === pageVersion;
+          if (changed || (wasConnected && !missedNothing)) {
             closeErrorOverlay();
             window.location.reload();
           }
+          if (!wasConnected) firstBoot = boot;
           wasConnected = true;
         } else if (msg.indexOf('assets ') === 0) {
           // The static assets last changed this many milliseconds ago. A page that has been loading for longer

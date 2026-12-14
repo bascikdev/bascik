@@ -21,7 +21,12 @@
  */
 
 import { LOG_LEVELS, QUIET_LOG_LEVEL } from "./log-level.ts";
-import { hostnameExpectation, isPlausibleHostname } from "./server-address.ts";
+import {
+  ALLOWED_HOST_ENTRY_EXPECTATION,
+  hostnameExpectation,
+  isPlausibleHostname,
+  parseAllowedHostsList,
+} from "./server-address.ts";
 
 export type CliAction =
   | "init"
@@ -42,6 +47,8 @@ export interface CliFlags {
   log?: string;
   port?: number;
   host?: string;
+  /** `--allowed-hosts a,b`: replaces `http.allowedHosts` for this run. */
+  allowedHosts?: string[];
   /** From `--log-level`, or `warn` when `--quiet` was passed. */
   logLevel?: string;
   /** `--no-pin`: do not pin the server URL to the top row of the dev terminal. */
@@ -123,6 +130,7 @@ const VALUE_FLAGS = new Set([
   "--config",
   "--port",
   "--host",
+  "--allowed-hosts",
   "--log-level",
   "--site-url",
   "--env-file",
@@ -166,6 +174,7 @@ const SUGGESTION_CANDIDATES = [
   "--config",
   "--port",
   "--host",
+  "--allowed-hosts",
   "--log-level",
   "--site-url",
   "--env-file",
@@ -341,6 +350,25 @@ const parseCliArgs = (
         }
         flags.host = value;
         break;
+      case "--allowed-hosts": {
+        // The same rule as an http.allowedHosts entry, checked here so a bad
+        // value stops the run before the server starts.
+        const parsed = parseAllowedHostsList(value);
+        if ("invalid" in parsed) {
+          valueErrors.push(
+            `Error: --allowed-hosts expects a comma-separated list of hostnames; ${JSON.stringify(parsed.invalid)} is not ${ALLOWED_HOST_ENTRY_EXPECTATION} (received ${JSON.stringify(value)}).`,
+          );
+          return;
+        }
+        if (parsed.hosts.length === 0) {
+          valueErrors.push(
+            `Error: --allowed-hosts expects at least one hostname (received ${JSON.stringify(value)}).`,
+          );
+          return;
+        }
+        flags.allowedHosts = parsed.hosts;
+        break;
+      }
       case "--log-level":
         if (!CLI_LOG_LEVELS.includes(value)) {
           valueErrors.push(
@@ -606,6 +634,16 @@ const parseCliArgs = (
     return error("Error: --no-pin only applies to the dev server.");
   }
 
+  if (
+    flags.allowedHosts !== undefined &&
+    action !== "dev" &&
+    action !== "server"
+  ) {
+    return error(
+      "Error: --allowed-hosts only applies to the dev server and --server.",
+    );
+  }
+
   if (flags.log !== undefined && action !== "build") {
     return error("Error: --log only applies to --build.");
   }
@@ -669,6 +707,10 @@ Options:
                      (overrides BASCIK_SERVER_PORT and http.port)
   --host <name>      Override the server hostname
                      (overrides BASCIK_SERVER_HOST and http.hostname)
+  --allowed-hosts <list>
+                     Answer only these hosts, comma-separated, such as
+                     local,preview.example.com (dev and --server; replaces
+                     http.allowedHosts; overrides BASCIK_ALLOWED_HOSTS)
   --log-level <lvl>  Override logging.level: silent, error, warn, info, debug
                      (overrides BASCIK_LOG_LEVEL and logging.level)
   --quiet, -q        Same as --log-level warn: hide per-page, copy, request, and

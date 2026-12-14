@@ -77,6 +77,13 @@ export class SseManager {
   private generation = 0;
   private clock: FrameworkClock;
   private destroyed = false;
+  /**
+   * This manager's own id, sent with every connected message. A page that
+   * reconnects to the same manager, with its page's version unchanged, has
+   * missed nothing and does not reload; a new id means the server started
+   * again, so the page reloads.
+   */
+  public readonly boot = crypto.randomUUID().replaceAll("-", "");
   private buildErrorListener: (errPayload: SseBuildError) => void;
 
   constructor(options: SseManagerOptions = {}) {
@@ -154,7 +161,10 @@ export class SseManager {
     this.clients.set(client.id, client);
 
     // Send initial connected payload
-    this.send(client, `data: connected${version ? ` ${version}` : ""}\n\n`);
+    this.send(
+      client,
+      `data: connected${version ? ` ${version}` : ""} boot=${this.boot}\n\n`,
+    );
     // Then how long ago the static assets last changed, so a page that began
     // loading before that change reloads (see recordStaticAssetChange).
     const assetAge = staticAssetChangeAgeMs();
