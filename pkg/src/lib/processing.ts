@@ -79,6 +79,7 @@ import {
   listComponents,
 } from "./components.ts";
 import { withElementSources } from "./dev-element-sources.ts";
+import { withPageOrigins } from "./dev-origin-markers.ts";
 import {
   newSourceHashes,
   recordSourceHash,
@@ -158,6 +159,11 @@ import {
 } from "./page-diagnostics.ts";
 import { resolveInlineStylesHtml } from "./page-minification.ts";
 import { decodeSource } from "./source-text.ts";
+import {
+  templateRoutesFromError,
+  templateRoutesFromResult,
+  type TemplateRoutes,
+} from "./template-routes.ts";
 import {
   transpilePage,
   writeTranspiledPage,
@@ -338,13 +344,68 @@ const withRequestRenderedPages = (pages: string[]): string[] => [
 
 export const templateToGeneratedRelativePaths = pagePathMap<Set<string>>();
 
+/**
+ * For the route graph (`GET /__bascik/graph.json`), so the graph never runs
+ * a script again: each template's routes-script outcome from the expansion
+ * of its newest claim. One entry per template file (the params of its pages,
+ * as many as `templateToGeneratedRelativePaths` holds paths); never written
+ * by a build.
+ */
+export const templateRoutesForGraph = pagePathMap<TemplateRoutes>();
+
+/**
+ * Records an expansion's outcome only while the job that expanded the
+ * template is still its newest claim: a save, rebuild or delete claimed
+ * since then owns the record (`removePage` drops it), so an older expansion
+ * that finishes later never writes over a newer one or brings a deleted
+ * template back. An expansion with no claim records nothing.
+ */
+const recordTemplateRoutes = (
+  pagePath: string,
+  generation: number | undefined,
+  routes: TemplateRoutes,
+) => {
+  if (
+    !BascikConfig.isBuild &&
+    generation !== undefined &&
+    isCurrentGeneration(pagePath, generation)
+  )
+    templateRoutesForGraph.set(pagePath, routes);
+};
+
+/**
+ * One template's routes, run now, for `bascik --graph`: the page file read as
+ * the dev server and the build read it, and its routes script run once. A
+ * failure is the template's `error`, never thrown.
+ */
+export const runTemplateRoutes = async (
+  pagePath: string,
+): Promise<TemplateRoutes> => {
+  try {
+    const source = decodeSource(await readFile(pagePath));
+    const rawHtml = withElementSources(
+      stampDirectiveSources(source, pagePath),
+      source,
+      pagePath,
+    );
+    return templateRoutesFromResult(
+      await executeRoutesScript(rawHtml, pagePath),
+    );
+  } catch (error) {
+    return templateRoutesFromError(error);
+  }
+};
+
 export const clearTemplateRoutesCache = (): void => {
   templateToGeneratedRelativePaths.clear();
+  templateRoutesForGraph.clear();
 };
 
 export const expandPageToJobs = async (
   pagePath: string,
   scriptStats?: BuildScriptStats,
+  /** The generation the caller claimed for the page; see `recordTemplateRoutes`. */
+  generation?: number,
 ): Promise<PageJob[]> => {
   if (!isDynamicPagePath(pagePath)) {
     return [
@@ -362,10 +423,12 @@ export const expandPageToJobs = async (
     const bytes = await readFile(pagePath);
     recordSourceHash(pageSourceHashes, pagePath, bytes);
     const source = decodeSource(bytes);
-    rawHtml = withElementSources(
-      stampDirectiveSources(source, pagePath),
-      source,
-      pagePath,
+    rawHtml = withPageOrigins(
+      withElementSources(
+        stampDirectiveSources(source, pagePath),
+        source,
+        pagePath,
+      ),
     );
   } catch (err) {
     // As in `transpilePage`: a build fails on a page it cannot read.
@@ -373,10 +436,18 @@ export const expandPageToJobs = async (
     console.warn(
       `[bascik] warning: Could not read page file "${pagePath}": ${(err as Error).message}`,
     );
+    recordTemplateRoutes(pagePath, generation, templateRoutesFromError(err));
     return [];
   }
 
-  const result = await executeRoutesScript(rawHtml, pagePath);
+  let result: Awaited<ReturnType<typeof executeRoutesScript>>;
+  try {
+    result = await executeRoutesScript(rawHtml, pagePath);
+  } catch (err) {
+    recordTemplateRoutes(pagePath, generation, templateRoutesFromError(err));
+    throw err;
+  }
+  recordTemplateRoutes(pagePath, generation, templateRoutesFromResult(result));
   if (!result.routes || result.routes.length === 0) {
     const prevGenerated = templateToGeneratedRelativePaths.get(pagePath);
     if (prevGenerated) {
@@ -700,7 +771,11 @@ export const processPageBatch = async (
   for (const input of pageInputs) {
     if (typeof input === "string") {
       try {
-        const expanded = await expandPageToJobs(input);
+        const expanded = await expandPageToJobs(
+          input,
+          undefined,
+          pagesClaimed.get(input),
+        );
         for (const job of expanded) {
           const conflict = claimOutputPath(pathToSource, job);
           if (conflict) throw conflict;
@@ -1259,7 +1334,11 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
     jobBatches = await Promise.all(
       pageList.map(async (pagePath) => {
         try {
-          return await expandPageToJobs(pagePath, scriptStats);
+          return await expandPageToJobs(
+            pagePath,
+            scriptStats,
+            generations.get(pagePath),
+          );
         } catch (error) {
           expansionErrors.push(
             normalizePageError(pagePath, error, "expand routes"),
@@ -1578,7 +1657,7 @@ export const pageProcessing = (
           return undefined;
         }
 
-        const jobs = await expandPageToJobs(pagePath);
+        const jobs = await expandPageToJobs(pagePath, undefined, generation);
         if (jobs.length === 0) {
           resolveAvailable(undefined);
           return undefined;
@@ -1624,6 +1703,7 @@ export const removePage = async (absolutePagePath: string): Promise<void> => {
   // Memory
   if (!BascikConfig.isBuild) {
     mem.removePage(absolutePagePath);
+    templateRoutesForGraph.delete(absolutePagePath);
   }
 
   // dist/ is cleared on the page's queue, after the writes already queued for

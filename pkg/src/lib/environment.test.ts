@@ -271,6 +271,19 @@ describe("bootEnvironment", () => {
     );
   });
 
+  it("writes --allowed-hosts into BASCIK_ALLOWED_HOSTS, over an existing value", async () => {
+    const dir = await makeDir();
+    const saved = process.env.BASCIK_ALLOWED_HOSTS;
+    process.env.BASCIK_ALLOWED_HOSTS = "env.example.test";
+    try {
+      bootEnvironment(["--allowed-hosts", "local, flag.example.test"], dir);
+      expect(process.env.BASCIK_ALLOWED_HOSTS).toBe("local,flag.example.test");
+    } finally {
+      if (saved === undefined) delete process.env.BASCIK_ALLOWED_HOSTS;
+      else process.env.BASCIK_ALLOWED_HOSTS = saved;
+    }
+  });
+
   it("writes --port, --host, and --log-level into the environment so workers inherit them", async () => {
     const dir = await makeDir();
     const saved = {

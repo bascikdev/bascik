@@ -15,10 +15,10 @@
  * override earlier ones, and a missing explicit path is an error (mirroring
  * Node's `--env-file` versus `--env-file-if-exists` distinction).
  *
- * Server and logging flag overrides (`--port`, `--host`, `--log-level`,
- * `--quiet`, `--no-pin`) are also applied here, written into the environment
- * (BASCIK_SERVER_PORT, BASCIK_SERVER_HOST, BASCIK_LOG_LEVEL,
- * BASCIK_PIN_SERVER_URL) so worker threads, which do not inherit
+ * Server and logging flag overrides (`--port`, `--host`, `--allowed-hosts`,
+ * `--log-level`, `--quiet`, `--no-pin`) are also applied here, written into
+ * the environment (BASCIK_SERVER_PORT, BASCIK_SERVER_HOST,
+ * BASCIK_ALLOWED_HOSTS, BASCIK_LOG_LEVEL, BASCIK_PIN_SERVER_URL) so worker threads, which do not inherit
  * `process.argv`, see the same effective settings.
  */
 
@@ -149,6 +149,9 @@ export const bootEnvironment = (
   }
   if (flags.host !== undefined) {
     process.env.BASCIK_SERVER_HOST = flags.host;
+  }
+  if (flags.allowedHosts !== undefined) {
+    process.env.BASCIK_ALLOWED_HOSTS = flags.allowedHosts.join(",");
   }
   if (flags.logLevel !== undefined) {
     process.env.BASCIK_LOG_LEVEL = flags.logLevel;

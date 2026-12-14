@@ -15,6 +15,7 @@ import {
   expectLinearTime,
   expectLinearTimeAsync,
   LINEAR_TIME_TIMEOUT_MS,
+  machineKey,
   measureCostRatio,
   COST_MIN_SAMPLE_MS,
   measureGrowth,
@@ -510,6 +511,40 @@ describe("cost ratios", () => {
     expect(() => expectCostRatio(at(2.9), calibrated, "cap")).not.toThrow();
     expect(() => expectCostRatio(at(3.1), calibrated, "cap")).toThrow(
       /^cap: 31\.00 ms against 10\.00 ms of reference work, 1 runs per sample, ratio 3\.10 against 3\.00/,
+    );
+  });
+
+  it("uses this machine's calibration when it has one, and only this machine's", () => {
+    const mode = coverageEnabled() ? "coverage" : "plain";
+    const at = (ratio: number) => ({
+      runMs: ratio * 10,
+      referenceMs: 10,
+      ratio,
+      runs: 1,
+    });
+    const here = { plain: 1.5, coverage: 1.5 };
+    const calibrated = {
+      plain: 0.1,
+      coverage: 0.1,
+      machines: {
+        [machineKey()]: here,
+        "other-machine": { plain: 100, coverage: 100 },
+      },
+    };
+    expect(() => expectCostRatio(at(2.9), calibrated, "cap")).not.toThrow();
+    expect(() => expectCostRatio(at(3.1), calibrated, "cap")).toThrow(
+      new RegExp(
+        `against 3\\.00 \\(twice the ${mode} calibration for ${machineKey()}\\)`,
+      ),
+    );
+    // Another machine's entry is ignored: the shared calibration applies.
+    const elsewhere = {
+      plain: 1.5,
+      coverage: 1.5,
+      machines: { "other-machine": { plain: 100, coverage: 100 } },
+    };
+    expect(() => expectCostRatio(at(3.1), elsewhere, "cap")).toThrow(
+      new RegExp(`against 3\\.00 \\(twice the ${mode} calibration\\):`),
     );
   });
 

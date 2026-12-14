@@ -124,7 +124,7 @@
 
 .nav-list a[aria-current]::after {
   position: absolute;
-  inset: auto var(--space-2, 0.5rem) 0.25rem;
+  inset: auto var(--space-2, 0.5rem) var(--space-1, 0.25rem);
   height: 2px;
   border-radius: 1px;
   background: currentColor;
