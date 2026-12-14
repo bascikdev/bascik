@@ -1047,8 +1047,8 @@ export const MUTATIONS: readonly Mutation[] = [
     file: "processing.ts",
     edits: [
       [
-        "  // Memory\n  if (!BascikConfig.isBuild) {\n    mem.removePage(absolutePagePath);\n  }\n",
-        "",
+        "  // Memory\n  if (!BascikConfig.isBuild) {\n    mem.removePage(absolutePagePath);\n    templateRoutesForGraph.delete(absolutePagePath);\n  }\n",
+        "  // Memory\n  if (!BascikConfig.isBuild) {\n    templateRoutesForGraph.delete(absolutePagePath);\n  }\n",
       ],
       [
         "  pageProcessingQueues.set(absolutePagePath, removal);\n  await removal;\n};",
