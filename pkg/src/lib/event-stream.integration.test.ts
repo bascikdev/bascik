@@ -250,6 +250,8 @@ describe("bascik --build --events", () => {
     expect(both.slice(0, firstRun.length)).toEqual(firstRun);
     const secondRun = both.slice(firstRun.length);
     expect(secondRun[0].kind).toBe("hello");
+    // A build that failed still ends with `done`, saying so.
+    expect(secondRun.at(-1)).toMatchObject({ kind: "done", ok: false });
     expect(secondRun).toContainEqual(
       expect.objectContaining({
         kind: "script",

@@ -131,7 +131,7 @@ Every event has `kind` and `time` (an ISO 8601 timestamp). The kinds:
 
 Branch on `kind` and `code`; `message` is for people and its wording may change. A field may be added to an event in a later release without a new `version`; a changed or removed field gets a new `version`. In dev, an `error` event goes out for every failure the [browser error overlay](#browser-error-overlay) shows, and for a failure that stops the server from starting, including a `pipeline.exec` script that fails before the server starts. A server or stream script that fails while answering a request sends an `error` event with code `server-script`, at the line in your file the failure names, besides its `script` event with `ok: false`. `bascik --build` sends an `error` event for each failure that ends the build, and with `pipeline.onExecError: "warn"` also for each exec script failure it carries on past.
 
-A `rebuild` event does not say whether the work succeeded: it says the work ended. A save that failed has sent its `error` events by then, and the next `rebuild` without an `error` for the same file means the file builds again. In a build, `done` says how it ended.
+A `rebuild` event says the work a change started has ended, not whether it succeeded. Its `error` events are sent before it, and they may name another file than the one changed: a component save can break the pages that use it. No event says that an earlier failure is fixed, so do not infer it from a quiet `rebuild`. In a build, `done` says how it ended.
 
 What is left out, and why:
 
