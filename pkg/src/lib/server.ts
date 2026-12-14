@@ -39,6 +39,7 @@ import {
 import { createResponseSink } from "./response-sink.ts";
 import { getBootPageHtml } from "./boot-page.ts";
 import { getBootFailure } from "./boot-failure.ts";
+import { devRouteGraphResponse, ROUTE_GRAPH_PATH } from "./route-graph-dev.ts";
 import {
   contentRange,
   ifRangeAllows,
@@ -872,6 +873,22 @@ export const createRequestHandler = () => {
         });
         res.end("Method Not Allowed");
         return;
+      }
+
+      // ── Route graph (dev only) ───────────────────────────────────────────
+      // Before the static asset lookup, which would answer a `.json` path.
+      // After the host guard, like every other dev response.
+      if (pathname === ROUTE_GRAPH_PATH) {
+        const graph = BascikConfig.isProdServer
+          ? {
+              status: 404,
+              headers: { "content-type": "text/plain; charset=utf-8" },
+              body: "Not Found",
+            }
+          : await devRouteGraphResponse();
+        responseStatus = graph.status;
+        res.respond(graph.status, { ...graph.headers, ...secHeaders });
+        return res.end(isHead ? undefined : graph.body);
       }
 
       // ── Static asset (has extension, not .html) ──────────────────────────

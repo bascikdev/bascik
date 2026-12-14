@@ -430,7 +430,9 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
     expect(stream.respond).toHaveBeenCalledWith(
       expect.objectContaining({ "content-type": "text/event-stream" }),
     );
-    expect(stream.write).toHaveBeenCalledWith("data: connected\n\n");
+    expect(stream.write).toHaveBeenCalledWith(
+      expect.stringMatching(/^data: connected boot=[0-9a-f]{32}\n\n$/),
+    );
   });
 
   it("sends reload when Referer header is absent (regression: was silently dropped)", async () => {
@@ -564,7 +566,9 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
         "https://localhost:8443/faq",
       ),
     );
-    expect(stream.write).toHaveBeenCalledWith("data: connected 41\n\n");
+    expect(stream.write).toHaveBeenCalledWith(
+      expect.stringMatching(/^data: connected 41 boot=[0-9a-f]{32}\n\n$/),
+    );
   });
 
   it("calls mem.trackOpenPage with the referer pathname when a connection opens", async () => {
@@ -761,7 +765,9 @@ describe("startHttp2Server – SSE connection cap", () => {
         "content-type": "text/event-stream",
       }),
     );
-    expect(accepted.write).toHaveBeenCalledWith("data: connected\n\n");
+    expect(accepted.write).toHaveBeenCalledWith(
+      expect.stringMatching(/^data: connected boot=[0-9a-f]{32}\n\n$/),
+    );
   });
 });
 

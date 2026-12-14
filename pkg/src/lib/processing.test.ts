@@ -2042,7 +2042,7 @@ describe("pageProcessing – live-reload script injection", () => {
     await pageProcessing(PAGE_PATH, {});
     const { pageContent } = (mem.storePage as ReturnType<typeof vi.fn>).mock
       .calls[0][0];
-    const checkIdx = pageContent.indexOf("if (wasConnected");
+    const checkIdx = pageContent.indexOf("wasConnected && !missedNothing");
     const assignIdx = pageContent.indexOf("wasConnected = true");
     expect(checkIdx).toBeGreaterThan(-1);
     expect(assignIdx).toBeGreaterThan(-1);

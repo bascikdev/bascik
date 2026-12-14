@@ -8,8 +8,10 @@ import { resolveCliAction } from "./cli.ts";
 import { LOG_LEVELS, shouldLog, type LogLevel } from "./log-level.ts";
 import { stderr as colorErr } from "./colors.ts";
 import {
+  ALLOWED_HOST_ENTRY_EXPECTATION,
   hostnameExpectation,
   isPlausibleHostname,
+  parseAllowedHostsList,
   parsePort,
 } from "./server-address.ts";
 import {
@@ -251,6 +253,7 @@ export const defaultConfig: Omit<
   base: "/",
   sourcePositions: false,
   sourceHashes: false,
+  originMarkers: false,
   devScripts: [],
   // Every protection that changes the author's output is on by default and
   // can be turned off by name (see docs/content/scripts/security.md).
@@ -430,7 +433,8 @@ const normalizeExec = (
  *
  * Layer order (lowest → highest precedence):
  *   defaultConfig → activeModeDefaultConfig → safeUserConfig → activeOverride
- *   → CLI flag / env var overrides (`flags.port`, `flags.host`, `flags.logLevel`)
+ *   → CLI flag / env var overrides (`flags.port`, `flags.host`,
+ *     `flags.allowedHosts`, `flags.logLevel`)
  *
  * Exported (pure) so tests can exercise the merge logic directly without
  * relying on module-cache manipulation of the argv/env-derived singleton.
@@ -445,6 +449,8 @@ export const initBascikConfig = (
     isProdServer?: boolean;
     port?: number;
     host?: string;
+    /** From `--allowed-hosts` or `BASCIK_ALLOWED_HOSTS`; replaces `http.allowedHosts`. */
+    allowedHosts?: string[];
     logLevel?: LogLevel;
     only?: string[];
     target?: BascikConfigOptions["target"];
@@ -576,11 +582,21 @@ export const initBascikConfig = (
 
   // CLI flag / env var overrides beat every config-file layer
   // (flag > env var > config file).
-  if (flags.port !== undefined || flags.host !== undefined) {
+  // A host list from the flag or variable replaces the configured one
+  // rather than adding to it, so a run can also narrow it; pass "local"
+  // in the list to keep the local names.
+  if (
+    flags.port !== undefined ||
+    flags.host !== undefined ||
+    flags.allowedHosts !== undefined
+  ) {
     merged.http = {
       ...merged.http,
       ...(flags.port !== undefined ? { port: flags.port } : {}),
       ...(flags.host !== undefined ? { hostname: flags.host } : {}),
+      ...(flags.allowedHosts !== undefined
+        ? { allowedHosts: flags.allowedHosts }
+        : {}),
     };
   }
   if (flags.logLevel !== undefined) {
@@ -689,6 +705,26 @@ export const readServerHostEnv = (
   return value;
 };
 
+/**
+ * `BASCIK_ALLOWED_HOSTS` (also written by `--allowed-hosts`): a
+ * comma-separated host list, by the `http.allowedHosts` entry rule. Unset,
+ * empty or only commas means "not set", so the config applies. An invalid
+ * entry is fatal, with the variable and the entry named: a host list that
+ * silently fell back to the config could answer hosts the caller meant to
+ * refuse, or refuse the one it meant to allow.
+ */
+export const readAllowedHostsEnv = (
+  raw: string | undefined,
+): string[] | undefined => {
+  if (raw === undefined) return undefined;
+  const parsed = parseAllowedHostsList(raw);
+  if ("invalid" in parsed)
+    throw new Error(
+      `[bascik] error: invalid BASCIK_ALLOWED_HOSTS ${JSON.stringify(raw)}: ${JSON.stringify(parsed.invalid)} is not ${ALLOWED_HOST_ENTRY_EXPECTATION}. Separate hosts with commas.`,
+    );
+  return parsed.hosts.length > 0 ? parsed.hosts : undefined;
+};
+
 // Flag values were written into the environment by ensureEnvironmentReady
 // above (worker threads do not inherit process.argv), so this one env read
 // covers both the flag and the plain env var, with the flag winning.
@@ -709,6 +745,7 @@ const envPort = readServerPortEnv(process.env.BASCIK_SERVER_PORT);
 if (!process.env.BASCIK_SERVER_PORT)
   readServerPortEnv(process.env.PORT, "PORT");
 const envHost = readServerHostEnv(process.env.BASCIK_SERVER_HOST);
+const envAllowedHosts = readAllowedHostsEnv(process.env.BASCIK_ALLOWED_HOSTS);
 // Configuration errors name the file that was loaded (bascik.config.mjs, a
 // --config path), not a bascik.config.ts that may not exist.
 const loadedConfigFile = findConfigFile(process.argv.slice(2)).path;
@@ -721,6 +758,7 @@ export const { BascikConfig } = initBascikConfig(
     isProdServer,
     port: envPort,
     host: envHost,
+    allowedHosts: envAllowedHosts,
     logLevel: envLogLevel as LogLevel | undefined,
     only: cliDecision.flags.only,
     target: cliDecision.flags.target,

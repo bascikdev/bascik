@@ -1,5 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { SseManager } from "./sse.ts";
+import {
+  SseManager,
+  recordStaticAssetChange,
+  resetStaticAssetChangeForTesting,
+  staticAssetChangeAgeMs,
+} from "./sse.ts";
 import { nativeClock } from "./clock.ts";
 import { eventEmitter } from "./events.ts";
 
@@ -54,7 +59,45 @@ describe("SseManager", () => {
 
     const client = sseManager.addClient(mockRes);
     expect(client).toBeDefined();
-    expect(writes).toContain("data: connected\n\n");
+    expect(writes).toContain(`data: connected boot=${sseManager.boot}\n\n`);
+  });
+
+  it("tells a connecting page how long ago the static assets last changed, after connected", () => {
+    resetStaticAssetChangeForTesting();
+    try {
+      const before = makeMockRes();
+      sseManager.addClient(before.mockRes, "/", "7");
+      // No change since the server started: nothing to compare.
+      expect(before.writes).toEqual([
+        `data: connected 7 boot=${sseManager.boot}\n\n`,
+      ]);
+
+      recordStaticAssetChange(performance.now() - 250);
+      const after = makeMockRes();
+      sseManager.addClient(after.mockRes, "/", "7");
+      expect(after.writes[0]).toBe(
+        `data: connected 7 boot=${sseManager.boot}\n\n`,
+      );
+      const age = Number(/^data: assets (\d+)\n\n$/.exec(after.writes[1])?.[1]);
+      expect(age).toBeGreaterThanOrEqual(250);
+      expect(age).toBeLessThan(5000);
+    } finally {
+      resetStaticAssetChangeForTesting();
+    }
+  });
+
+  it("rounds the static asset age down, never below zero", () => {
+    resetStaticAssetChangeForTesting();
+    try {
+      expect(staticAssetChangeAgeMs(10)).toBeNull();
+      recordStaticAssetChange(100);
+      expect(staticAssetChangeAgeMs(100.9)).toBe(0);
+      expect(staticAssetChangeAgeMs(142.7)).toBe(42);
+      // A clock read before the record (never expected) is not a negative age.
+      expect(staticAssetChangeAgeMs(90)).toBe(0);
+    } finally {
+      resetStaticAssetChangeForTesting();
+    }
   });
 
   it("fires comment heartbeat periodically on interval", () => {

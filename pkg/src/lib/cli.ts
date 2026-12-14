@@ -21,12 +21,18 @@
  */
 
 import { LOG_LEVELS, QUIET_LOG_LEVEL } from "./log-level.ts";
-import { hostnameExpectation, isPlausibleHostname } from "./server-address.ts";
+import {
+  ALLOWED_HOST_ENTRY_EXPECTATION,
+  hostnameExpectation,
+  isPlausibleHostname,
+  parseAllowedHostsList,
+} from "./server-address.ts";
 
 export type CliAction =
   | "init"
   | "add"
   | "check"
+  | "graph"
   | "server"
   | "build"
   | "dev"
@@ -41,6 +47,8 @@ export interface CliFlags {
   log?: string;
   port?: number;
   host?: string;
+  /** `--allowed-hosts a,b`: replaces `http.allowedHosts` for this run. */
+  allowedHosts?: string[];
   /** From `--log-level`, or `warn` when `--quiet` was passed. */
   logLevel?: string;
   /** `--no-pin`: do not pin the server URL to the top row of the dev terminal. */
@@ -100,6 +108,7 @@ const BOOLEAN_FLAGS = new Set([
   "--build",
   "--server",
   "--check",
+  "--graph",
   "--fix",
   "--typescript",
   "--strict",
@@ -123,6 +132,7 @@ const VALUE_FLAGS = new Set([
   "--config",
   "--port",
   "--host",
+  "--allowed-hosts",
   "--log-level",
   "--site-url",
   "--env-file",
@@ -151,6 +161,7 @@ const SUGGESTION_CANDIDATES = [
   "--build",
   "--server",
   "--check",
+  "--graph",
   "--fix",
   "--typescript",
   "--strict",
@@ -166,6 +177,7 @@ const SUGGESTION_CANDIDATES = [
   "--config",
   "--port",
   "--host",
+  "--allowed-hosts",
   "--log-level",
   "--site-url",
   "--env-file",
@@ -342,6 +354,25 @@ const parseCliArgs = (
         }
         flags.host = value;
         break;
+      case "--allowed-hosts": {
+        // The same rule as an http.allowedHosts entry, checked here so a bad
+        // value stops the run before the server starts.
+        const parsed = parseAllowedHostsList(value);
+        if ("invalid" in parsed) {
+          valueErrors.push(
+            `Error: --allowed-hosts expects a comma-separated list of hostnames; ${JSON.stringify(parsed.invalid)} is not ${ALLOWED_HOST_ENTRY_EXPECTATION} (received ${JSON.stringify(value)}).`,
+          );
+          return;
+        }
+        if (parsed.hosts.length === 0) {
+          valueErrors.push(
+            `Error: --allowed-hosts expects at least one hostname (received ${JSON.stringify(value)}).`,
+          );
+          return;
+        }
+        flags.allowedHosts = parsed.hosts;
+        break;
+      }
       case "--log-level":
         if (!CLI_LOG_LEVELS.includes(value)) {
           valueErrors.push(
@@ -518,6 +549,16 @@ const parseCliArgs = (
     );
   }
 
+  // `--graph` is its own action: it compiles no page and starts no server.
+  const modeFlags = ["--build", "--server", "--check", "--graph"].filter(
+    (flag) => present.has(flag),
+  );
+  if (present.has("--graph") && modeFlags.length > 1) {
+    return error(
+      `Error: --graph cannot be combined with ${modeFlags.filter((flag) => flag !== "--graph").join(", ")}. Run \`bascik --graph --json\` on its own.`,
+    );
+  }
+
   if (present.has("--build") && present.has("--server")) {
     return error(
       "Error: --build and --server cannot be used together. " +
@@ -559,18 +600,37 @@ const parseCliArgs = (
 
   const action: CliAction = present.has("--check")
     ? "check"
-    : present.has("--server")
-      ? "server"
-      : present.has("--build")
-        ? "build"
-        : "dev";
+    : present.has("--graph")
+      ? "graph"
+      : present.has("--server")
+        ? "server"
+        : present.has("--build")
+          ? "build"
+          : "dev";
+
+  // `--graph` starts no server, so a port or host would do nothing.
+  if (
+    action === "graph" &&
+    (flags.port !== undefined || flags.host !== undefined)
+  ) {
+    return error(
+      `Error: ${flags.port !== undefined ? "--port" : "--host"} does not apply to --graph: it starts no server. Read the graph from a running dev server at /__bascik/graph.json instead.`,
+    );
+  }
 
   if (flags.strict && action !== "check") {
     return error("Error: --strict only applies to --check.");
   }
 
-  if (flags.json && action !== "check") {
-    return error("Error: --json only applies to --check.");
+  if (flags.json && action !== "check" && action !== "graph") {
+    return error("Error: --json only applies to --check and --graph.");
+  }
+
+  // The graph is a document for tools; there is no human listing to print instead.
+  if (action === "graph" && !flags.json) {
+    return error(
+      "Error: --graph prints one JSON document and needs --json: `bascik --graph --json`.",
+    );
   }
 
   if (flags.fix && action !== "check") {
@@ -583,6 +643,16 @@ const parseCliArgs = (
 
   if (flags.noPin && action !== "dev") {
     return error("Error: --no-pin only applies to the dev server.");
+  }
+
+  if (
+    flags.allowedHosts !== undefined &&
+    action !== "dev" &&
+    action !== "server"
+  ) {
+    return error(
+      "Error: --allowed-hosts only applies to the dev server and --server.",
+    );
   }
 
   if (flags.log !== undefined && action !== "build") {
@@ -640,12 +710,16 @@ Options:
   --server           Serve the production build over HTTP/1.1
                      (HTTP/2 when http.tls.enabled is set)
   --check            Validate the project (pages, components, config)
+  --graph            Print the route graph (pages, generated pages, components,
+                     API routes, exec scripts) as one JSON document and exit
+                     (needs --json)
   --fix              Apply deterministic fixes during --check, such as adding a
                      missing data-bascik-prop- prefix, then report what remains
   --typescript       Also report TypeScript errors in type="text/typescript"
                      scripts during --check (needs typescript 5 or 6)
   --strict           Treat warnings as errors during --check (exits 1 on warnings)
-  --json             Emit structured JSON findings during --check
+  --json             Emit structured JSON findings during --check, or the
+                     route graph with --graph
   --force            Overwrite modified local components when running add
   --yes, -y          Skip prompts during add and init
   --no-skills        Do not install the Bascik agent skills during init
@@ -663,6 +737,10 @@ Options:
                      (overrides BASCIK_SERVER_PORT and http.port)
   --host <name>      Override the server hostname
                      (overrides BASCIK_SERVER_HOST and http.hostname)
+  --allowed-hosts <list>
+                     Answer only these hosts, comma-separated, such as
+                     local,preview.example.com (dev and --server; replaces
+                     http.allowedHosts; overrides BASCIK_ALLOWED_HOSTS)
   --log-level <lvl>  Override logging.level: silent, error, warn, info, debug
                      (overrides BASCIK_LOG_LEVEL and logging.level)
   --quiet, -q        Same as --log-level warn: hide per-page, copy, request, and

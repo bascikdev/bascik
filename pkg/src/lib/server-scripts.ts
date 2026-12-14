@@ -58,6 +58,12 @@ import {
 import { getImportRoot } from "./import-root.ts";
 import { installDataUrlResolveHook } from "./data-url-resolve-hook.ts";
 import { scriptJobOutput } from "./script-output-policy.ts";
+import { markScriptOutput } from "./element-origin.ts";
+import {
+  originMarkersOn,
+  scriptOrigin,
+  scriptOriginFromTag,
+} from "./dev-origin-markers.ts";
 import { isWrappedNonErrorThrow } from "./thrown-value.ts";
 import { createNodeRenderHost } from "./request-render-node.ts";
 import { prepareRenderer, wrapRunner } from "./request-render.ts";
@@ -782,7 +788,7 @@ const invokeServerScriptJob = async (
     return description;
   };
   const ownerLine = job.sourceLine ?? job.startLine;
-  return scriptJobOutput(invoked, {
+  const output = scriptJobOutput(invoked, {
     onServerScriptError: BascikConfig.scripts?.onServerScriptError ?? "error",
     // In development a value that is not markup is a server-script failure
     // like a throw (the 500 page, or the stream error log after commit). In
@@ -870,6 +876,24 @@ const invokeServerScriptJob = async (
       return noteFailure(cleanedMsg);
     },
   });
+  // Dev `originMarkers`: every element the script printed names it.
+  const origin = recordedScriptOrigin(job);
+  return origin ? markScriptOutput(output, origin, job.mode) : output;
+};
+
+/**
+ * `server <file>:<line>` or `stream <file>:<line>` for a job, when markers
+ * are on and where its script was written was recorded when its file was
+ * read: on its sidecar entry, or on an inline tag. A line measured later in
+ * transformed HTML is not where the author wrote it, so it names nothing.
+ */
+const recordedScriptOrigin = (job: ScriptJob): string | undefined => {
+  if (!originMarkersOn()) return undefined;
+  const entry = job.placeholderId
+    ? serverSidecarRegistry.getScript(job.placeholderId)
+    : undefined;
+  if (entry) return scriptOrigin(job.mode, entry.sourceFile, entry.sourceLine);
+  return scriptOriginFromTag(job.mode, job.openTag);
 };
 
 /**
