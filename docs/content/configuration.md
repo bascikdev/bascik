@@ -247,6 +247,7 @@ export default defineConfig({
     hideDotfiles: true,
   },
   sourcePositions: false,
+  sourceHashes: false,
   devScripts: [],
 });
 ```
@@ -303,6 +304,52 @@ sourcePositions: true,
 - `<html>`, `<head>`, `<body>`, `<title>`, `<meta>`, `<link>`, `<base>`, `<script>`, `<style>` and `<noscript>` get no position. Neither does markup a build script prints, which was not written in a file.
 
 Only the dev server (`bascik`) records positions. `bascik --build` never does, whatever the config says, so a published site does not carry your file names; `bascik dev --target` builds the same way, so it has none either. The default is `false`: positions add an attribute to every element, and nothing in the page reads them. With them removed, the HTML is the same as without the setting.
+
+### `sourceHashes`
+
+For tools that write a source file and then look at the rebuilt page, such as a visual editor that checks a page after each change. A page's version (`data-bascik-live-reload-version`) says the page was compiled again, not which change the compile holds: a compile of the same page that began just before the tool's write looks the same. Set `sourceHashes` to `true` and the dev server records on each compiled page which source files it was compiled from, each with the SHA-256 of the bytes the compiler read:
+
+```ts
+sourceHashes: true,
+```
+
+```html
+<script
+  data-bascik-live-reload
+  data-bascik-live-reload-version="12"
+  data-bascik-source-hashes='{"src/pages/index.html":"9f2c…","src/components/book-card/book-card.html":"4be1…","src/components/book-card/book-card.css":"d07a…"}'
+>
+```
+
+The value is a JSON object on the live-reload script, at the end of the body: each key is a file, named from the project folder with `/`, and each value is the lowercase hex SHA-256 of that file's bytes. In the HTML as sent, the value is in double quotes and HTML-escaped (`"` is written `&quot;`, `&` is `&amp;`); the example shows it unescaped. A reader without a DOM unescapes it before parsing. Read it from the page:
+
+```ts
+const script = document.querySelector("script[data-bascik-source-hashes]");
+const hashes: Record<string, string> = JSON.parse(
+  script?.getAttribute("data-bascik-source-hashes") ?? "{}",
+);
+```
+
+To know that a page holds a write, hash the bytes you wrote and compare:
+
+```ts
+import { createHash } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+
+const file = "src/components/book-card/book-card.html";
+await writeFile(file, bytes);
+const written = createHash("sha256").update(bytes).digest("hex");
+// Request the page until this is true, with a time limit:
+const pageHoldsTheWrite = hashes[file] === written;
+```
+
+- **Equal** means the page was compiled from exactly those bytes. One request for the page answers it; there is nothing to compare with an earlier request and no wait for the page to settle.
+- **Not equal** means the page was compiled from other bytes: a compile from before the write, or from someone's later write to the same file. Keep requesting until your time limit, then treat the page as not checked.
+- **A file that is not listed** has no answer. Listed are the page's own file (for a [dynamic route](/scripts/dynamic-routes), its template) and, for every component expanded into the page, nested ones included, the component's `.html` file, its companion stylesheet and its companion scripts. Not listed are files reached another way: a stylesheet pulled in by `@import`, a module a script imports, a file a build script reads, `assets.inlineStyles` stylesheets, and components that a server script's output names. For those, fall back to the page's version.
+
+Each hash is made from the same bytes the compile went on to use, never from a second look at the file, so a page cannot list a write it does not hold. A list of files with hashes, rather than one time or one hash for the whole page, is what makes this hold for a page built from many components: the newest file's time says nothing about the others.
+
+Only the dev server (`bascik`) records source hashes. `bascik --build` and `bascik --server` never do, whatever the config says, so a published site does not carry your file names. The default is `false`: the attribute adds about 130 bytes for each file to every page, and nothing in the page reads it. With the attribute removed, the HTML is the same as without the setting.
 
 ### `devScripts`
 

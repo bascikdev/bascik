@@ -101,8 +101,10 @@ export const liveReloadVersionOf = (html: string): string | null => {
 export const getLiveReloadScript = (
   url = "/bascik-live-reload",
   version?: string,
+  /** More attributes for the tag, already escaped, with a leading space. */
+  attributes = "",
 ) => `
-<script ${LIVE_RELOAD_SCRIPT_ATTR}${version ? ` ${LIVE_RELOAD_VERSION_ATTR}="${version}"` : ""}>
+<script ${LIVE_RELOAD_SCRIPT_ATTR}${version ? ` ${LIVE_RELOAD_VERSION_ATTR}="${version}"` : ""}${attributes}>
   (function() {
     var wasConnected = false;
     var firstBoot = '';

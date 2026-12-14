@@ -50,6 +50,7 @@ const elementOpenTags = (
   });
 import type { BascikComponent } from "./types.ts";
 import { decodeSource, stripBom } from "./source-text.ts";
+import { recordSourceHash, type SourceHashes } from "./source-hashes.ts";
 import {
   forgetUnreadableSourceFile,
   reportUnreadableSourceFile,
@@ -2003,6 +2004,8 @@ export const getComponentCss = async (
   htmlFileName: string,
   cssFileNames: string[],
   importDependencies?: Set<string>,
+  /** Receives the stylesheet's hash as read, when source hashes are recorded. */
+  sourceHashes?: SourceHashes,
 ): Promise<string | undefined> => {
   if (!htmlFileName || !Array.isArray(cssFileNames)) return;
   const cssFileName = cssFileNames.find(
@@ -2017,6 +2020,7 @@ export const getComponentCss = async (
     return;
   }
   forgetUnreadableSourceFile(cssFileName);
+  recordSourceHash(sourceHashes, cssFileName, source);
   try {
     const raw = removeCommentsFromCss(decodeSource(source));
     return await resolveCssImports(
