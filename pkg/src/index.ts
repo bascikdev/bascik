@@ -186,6 +186,48 @@ export const runCli = async (
       exit(exitCode);
       return { action: "check", exitCode };
     }
+    case "graph": {
+      // stdout carries the JSON document and nothing else. Everything else
+      // that would print there while the graph is collected (a console.log
+      // in the config, which the first import below evaluates, or in a
+      // routes script) goes to stderr. A failure that leaves no graph (the
+      // config does not load, the pages directory cannot be read) is printed
+      // on stderr and exits 1; every other failure is reported inside the
+      // document.
+      const stdoutWrite = process.stdout.write;
+      process.stdout.write = process.stderr.write.bind(
+        process.stderr,
+      ) as typeof process.stdout.write;
+      let json: string;
+      try {
+        const { collectRouteGraph } = await import("./lib/route-graph.ts");
+        const { runTemplateRoutes } = await import("./lib/processing.ts");
+        const { listComponents } = await import("./lib/components.ts");
+        const graph = await collectRouteGraph({
+          templateRoutes: runTemplateRoutes,
+          componentList: () => listComponents(),
+        });
+        json = JSON.stringify(graph, null, 2);
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : String(error));
+        exit(1);
+        return { action: "graph", exitCode: 1 };
+      } finally {
+        process.stdout.write = stdoutWrite;
+      }
+      if (options.logger) options.logger(json);
+      else
+        // A pipe takes the document in chunks, asynchronously on macOS:
+        // exiting before the write's callback would cut it off at the pipe
+        // buffer (64 KB to 128 KB).
+        await new Promise<void>((done, fail) =>
+          process.stdout.write(`${json}\n`, (error) =>
+            error ? fail(error) : done(),
+          ),
+        );
+      exit(0);
+      return { action: "graph", exitCode: 0 };
+    }
     case "server": {
       const { startProdServer } = await import("./lib/server-prod.ts");
       await startProdServer();

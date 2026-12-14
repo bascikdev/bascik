@@ -277,6 +277,16 @@ let componentListCache: ComponentList | null = null;
 let componentListInvalidations = 0;
 const componentCompatFingerprints = new Map<string, string>();
 
+/**
+ * The component list the last complete listing cached, or `null` while none
+ * is (a component edit has invalidated it and the rebuild has not listed the
+ * components again, or the last listing failed). Starts no load: for readers
+ * that must not run the component scripts and reprint the warnings a listing
+ * does, such as the dev route graph.
+ */
+export const cachedComponentList = (): ComponentList | null =>
+  componentListCache;
+
 export const invalidateComponentListCache = () => {
   componentListCache = null;
   componentListInvalidations++;

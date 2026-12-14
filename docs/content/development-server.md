@@ -104,6 +104,20 @@ The development server watches:
 - **`pipeline.watchPaths`:** Custom content directories or JSON data files trigger re-compilation according to your configured globs.
 - **The root config file (`bascik.config.js`, `.mjs`, or `.ts`):** An edit is not applied. The server prints `[bascik] Config file changed: <path>. Restart the server to apply configuration changes.` and keeps running with the configuration it booted with. See [My config changes have no effect](/testing/troubleshooting#my-config-changes-have-no-effect).
 
+## Route Graph Endpoint
+
+`GET /__bascik/graph.json` answers with the project's route graph: every page and its URL, the pages each `[slug]` template generates, the components each page uses, the API routes, and the `pipeline.exec` scripts. It is the document `bascik --graph --json` prints; its fields are described under [Route graph](/cli#route-graph-with-bascik-graph). A tool driving the dev server can read it after each save instead of compiling the site itself.
+
+```sh
+curl http://localhost:3000/__bascik/graph.json
+```
+
+- **Current after every save.** The graph is built again for each request (`Cache-Control: no-store`), from the files on disk. A template's pages are the ones its routes script returned when the dev server last expanded it for its newest save, rebuild or delete; the endpoint never runs a script itself. That record is made as the template expands, before its pages compile, so a generated page whose compile fails is still listed (its error is on the overlay). A template added since then has `"status": "pending"` until the dev server has expanded it.
+- **Cost.** Each request lists the pages directory, reads every page file (16 at a time), scans each page and component once against the component list the dev server already holds, then walks the components each page uses: in the order of pages × components, plus the generated pages. Measured on 1,501 page files, 50 components and a template that generates 3,000 pages (a 690 KB document): 0.11 to 0.31 seconds per request, median 0.18 seconds, over 12 requests with `curl` on an Apple M5 Max with Node 26 while other work ran on the machine.
+- **When it answers 503.** While the site first builds, the endpoint answers `503` with `Retry-After: 1`: until each template has run its routes script, the graph would list fewer pages than the site has. It answers the same while the dev server has no component list loaded (just after a component edit, or after a component that failed to load), because a graph request never loads the components itself. If the first build fails, it answers with what it knows. A pages directory that cannot be read is a `500` with the reason as JSON.
+- **Under `base`**, the path is `<base>__bascik/graph.json`, as `/bascik-live-reload` is. It is checked against [`http.allowedHosts`](/configuration#http) like every other dev response.
+- **Development only.** `bascik --server` answers `404`, and a [serverless bundle](/cli#serverless-bundles-target) has no such route.
+
 ## This Website's Build: A Real-World Example
 
 The figures below describe **this docs website, the one you are reading now**, not a typical project. The median page figure is how long one page takes to transpile in a warm production build on one worker without competition from other pages. The dev Markdown-edit figure is different: it measures a save of this site's getting-started content through to the updated page on disk, including watching and rebuilding but **not** the browser reload. Neither figure is the whole-site build time. A page open in your browser is prioritized when many pages need compiling; a one-page edit needs only its affected page unless shared inputs invalidate more.

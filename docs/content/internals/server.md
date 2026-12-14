@@ -164,6 +164,19 @@ The SSE system features:
 - **HEAD Handling:** Responds to `HEAD /bascik-live-reload` with headers only and terminates without holding an open stream.
 - **Production Guard:** Never injected into `--build` output, returns `404` on `--server`, and runtime-stripped in `server-prod.ts` as defense in depth. The injected `<script>` carries a `data-bascik-live-reload` attribute, and the production strip removes only elements whose own open tag carries that attribute. It never identifies the script by scanning page content for `/bascik-live-reload`, so ordinary client scripts, prose, and code samples that mention the SSE path are served unchanged. The strip finds script elements the way a browser parses the page, so markup that only looks like a live-reload script stays as it is, and removing a script never joins the text around it into new markup.
 
+### Route graph endpoint (`route-graph-dev.ts`, `route-graph.ts`)
+
+`GET /__bascik/graph.json` (below `base`) serves the [route graph](/cli#route-graph-with-bascik-graph), the document `bascik --graph --json` prints. `server.ts` matches the path after the host guard and the method guard (so `allowedHosts` applies and a `POST` gets `405`), and before the static asset lookup, which would otherwise answer a `.json` path. Under `--server` it answers `404`.
+
+Both callers build the document with `collectRouteGraph` in `route-graph.ts`; they differ in how a template's pages and the component list are known. `bascik --graph` runs each routes script once (`runTemplateRoutes` in `processing.ts`) and loads the components (`listComponents`). The dev server does neither for the graph:
+
+- **Template routes.** `expandPageToJobs` records each template's outcome as it expands it (`templateRoutesForGraph`, keyed like `templateToGeneratedRelativePaths`, never written by a build), including a script that threw and the entries `validateRouteList` and `dedupeRoutes` skipped. Each caller passes the generation it claimed for the page, and the record is written only while that generation is current: an older expansion that finishes after a newer save, rebuild or delete writes nothing, and `removePage` (which claims a new generation) drops the record. The record is made before the template's pages compile. A template with no record yet reports `"status": "pending"`. The record holds one params object per generated page, so its size is that of the route list the dev server already keeps.
+- **Component list.** `cachedComponentList()` in `components.ts` returns the list the last complete listing cached, without starting a load: a listing runs component build scripts, bundles browser scripts and prints its warnings again. While there is none (after an edit invalidated it, or a failed load), the endpoint answers `503` with `Retry-After: 1`.
+
+Nothing is cached: each request lists the pages directory, reads each page file (through `withOpenFileSlot`, 16 at a time), scans each page and component source for component tags once, and walks the component graph for each page, O(P·(C + E)) for P pages, C components and E component-to-component uses, plus O(I) for the I generated pages. Recomputing per request avoids an invalidation rule for every watcher, and the answer can never be older than the files on disk. On 1,501 page files, 50 components and a 3,000-page template (a 690 KB document) a request took 0.11 to 0.31 seconds (median 0.18, 12 requests, Apple M5 Max, Node 26, a loaded machine). While `mem.isBooting` (and no boot failure is recorded) it answers `503` with `Retry-After: 1`; a failure to list the pages directory is a `500` with a JSON `error`. `devRouteGraphResponse` never rejects.
+
+`bascik --graph` sends everything else that would reach stdout (a `console.log` in the config, which loads when `route-graph.ts` is first imported, or in a routes script) to stderr until the document is ready, then writes the document and waits for the write's callback before it exits: a pipe takes it in chunks, and exiting first would cut it at the pipe buffer.
+
 ### Open-page priority transpilation (`partitionByOpenPages`)
 
 When multiple pages must be re-transpiled at once (for example, when modifying a shared component used across many pages, editing an inlined stylesheet, or running `processAllPages()`), compiling every page sequentially before notifying the browser could introduce visible latency on large sites.
@@ -294,18 +307,19 @@ Production mode enforces a sliding-window rate limit per IP address (by default 
 
 ## Development vs Production Comparison
 
-| Capability                     | Development (`bascik`)               | Production (`bascik --server`)                     |
-| ------------------------------ | ------------------------------------ | -------------------------------------------------- |
-| Entry Module                   | `transpile.ts` via `server-dev.ts`   | `server-prod.ts`                                   |
-| Shared Core                    | `server.ts`                          | `server.ts`                                        |
-| Page Storage                   | `MemoryStore` in memory (`mem.ts`)   | `dist/` HTML loaded into `MemoryStore` at boot     |
-| Brotli Quality                 | `BROTLI_MIN_QUALITY = 1`             | `BROTLI_MAX_QUALITY = 11`                          |
-| HTTP Caching                   | Disabled (`http.httpCache: false`)   | Enabled (`http.httpCache: true` with ETags & 304s) |
-| Rate Limiting                  | Disabled                             | Active (500 req / 10s per IP)                      |
-| Live Reload SSE                | Injected & active                    | Stripped & inactive                                |
-| File Watchers                  | Active for assets, pages, components | Inactive                                           |
-| Boot Page                      | Active during initial build          | Disabled                                           |
-| `data-bascik-server` Execution | On-demand per request                | Per request                                        |
+| Capability                           | Development (`bascik`)               | Production (`bascik --server`)                     |
+| ------------------------------------ | ------------------------------------ | -------------------------------------------------- |
+| Entry Module                         | `transpile.ts` via `server-dev.ts`   | `server-prod.ts`                                   |
+| Shared Core                          | `server.ts`                          | `server.ts`                                        |
+| Page Storage                         | `MemoryStore` in memory (`mem.ts`)   | `dist/` HTML loaded into `MemoryStore` at boot     |
+| Brotli Quality                       | `BROTLI_MIN_QUALITY = 1`             | `BROTLI_MAX_QUALITY = 11`                          |
+| HTTP Caching                         | Disabled (`http.httpCache: false`)   | Enabled (`http.httpCache: true` with ETags & 304s) |
+| Rate Limiting                        | Disabled                             | Active (500 req / 10s per IP)                      |
+| Live Reload SSE                      | Injected & active                    | Stripped & inactive                                |
+| File Watchers                        | Active for assets, pages, components | Inactive                                           |
+| Boot Page                            | Active during initial build          | Disabled                                           |
+| Route Graph (`/__bascik/graph.json`) | Served                               | `404`                                              |
+| `data-bascik-server` Execution       | On-demand per request                | Per request                                        |
 
 ## Shared Security & Reliability
 
