@@ -1,4 +1,4 @@
-import { basename, resolve } from "node:path";
+import { basename, relative, resolve } from "node:path";
 import { isSameOrInside } from "./path-containment.ts";
 import { loadChokidar } from "./dev-watcher.ts";
 import { BascikConfig } from "./config.ts";
@@ -7,6 +7,7 @@ import { createSourceCycle } from "./source-cycle.ts";
 import { execWatchCoversPath, runScript } from "./exec.ts";
 import { getExecErrorAction, stopAfterExecFailure } from "./exec-policy.ts";
 import { withCompilationPublisher } from "./compilation-events.ts";
+import { elapsedMs, emitEvent, eventsRecorded } from "./event-stream.ts";
 import { clearBuildScriptCaches } from "./build-scripts.ts";
 import {
   componentsHaveBuildScripts,
@@ -75,154 +76,168 @@ export const watchSourceCycles = async (
     onExecFailure: (error) => {
       if (getExecErrorAction() === "error") stopAfterExecFailure(error);
     },
-    compile: async (paths, publish) =>
-      withCompilationPublisher(
-        publish,
-        async () => {
-          const batchChanges = new Map(
-            paths.map((path) => [path, changes.get(path) ?? "change"]),
-          );
-          for (const path of paths) changes.delete(path);
-          const pages = new Set<string>();
-          let all = false;
-          let staticAssetsInvalidated = false;
-          let shouldInvalidateComponents = false;
-          let shouldClearAllBuildCaches = entries.some((entry) => {
-            const patterns = entry.watch
-              ? Array.isArray(entry.watch)
-                ? entry.watch
-                : [entry.watch]
-              : [];
-            return (
-              (entry.phase ?? "pre") === "pre" &&
-              paths.some((path) => execWatchCoversPath(patterns, path))
+    // A `rebuild` event (event-stream.ts) for every batch, failed or not.
+    compile: async (paths, publish) => {
+      const startedAt = performance.now();
+      try {
+        return await withCompilationPublisher(
+          publish,
+          async () => {
+            const batchChanges = new Map(
+              paths.map((path) => [path, changes.get(path) ?? "change"]),
             );
-          });
-          for (const path of paths) {
-            const kind = batchChanges.get(path)!;
-            const inPages = isSameOrInside(path, pagesRoot);
-            const inComponents = componentRoots.some((root) =>
-              isSameOrInside(path, root),
-            );
-            const isDirectPageHtmlEdit =
-              inPages && path.endsWith(".html") && kind === "change";
-            if (inComponents || kind === "addDir" || kind === "unlinkDir") {
-              shouldInvalidateComponents = true;
-            } else if (
-              !isDirectPageHtmlEdit &&
-              componentsImportingStylesheet(path).length > 0
-            ) {
-              shouldInvalidateComponents = true;
-            }
-            if (isDirectPageHtmlEdit || inComponents) {
-              if (!shouldClearAllBuildCaches) clearBuildScriptCaches(path);
-            } else {
-              shouldClearAllBuildCaches = true;
-            }
-          }
-          // Invalidate input-content memoization once after pre writes. Script
-          // result caching remains enabled and rechecks the actual dependency bytes.
-          if (shouldClearAllBuildCaches) {
-            clearBuildScriptCaches();
-          }
-          if (shouldInvalidateComponents || shouldClearAllBuildCaches) {
-            invalidateComponentListCache();
-          }
-          // A page with a server-script plan renders component tags from its
-          // scripts' output with the manifest of the component list it was
-          // stored against (prompt 157, D6). When the list is invalidated by
-          // a component input, every such page is rebuilt with the next one,
-          // which re-stores it with the new manifest and reloads its open
-          // tabs: a component used only in script output, which no page
-          // depends on by name, still live-reloads. A cache clear (a watched
-          // input or asset) can change a component only through its build
-          // script, which may read that file and which only the manifest
-          // build ran, so it counts when some component has one; otherwise
-          // these pages stay as they are, like any page not depending on it.
-          if (
-            shouldInvalidateComponents ||
-            (shouldClearAllBuildCaches && componentsHaveBuildScripts())
-          ) {
-            for (const page of mem.pagesWithServerScriptPlan())
-              pages.add(resolve(page));
-          }
-          for (const path of paths) {
-            const kind = batchChanges.get(path)!;
-            invalidateRuntimeModule(path);
-            const inPages = isSameOrInside(path, pagesRoot);
-            const inComponents = componentRoots.some((root) =>
-              isSameOrInside(path, root),
-            );
-            const extra =
-              execWatchCoversPath(watchPaths, path) ||
-              execWatchCoversPath(execPatterns, path);
-            const dependents = mem.pagesDependentOnFile(path);
-            for (const page of dependents) pages.add(resolve(page));
-            // Component stylesheets inline their imports, so an imported file
-            // reaches the pages of every component that imports it.
-            for (const name of componentsImportingStylesheet(path)) {
-              for (const page of mem.pagesThisComponentIsUsedOn(name))
-                pages.add(resolve(page));
-            }
-            if (kind === "unlinkDir") {
-              // The pages folder itself maps to the output root.
-              if (inPages && path !== pagesRoot) {
-                await deleteDistDir(path);
+            for (const path of paths) changes.delete(path);
+            const pages = new Set<string>();
+            let all = false;
+            let staticAssetsInvalidated = false;
+            let shouldInvalidateComponents = false;
+            let shouldClearAllBuildCaches = entries.some((entry) => {
+              const patterns = entry.watch
+                ? Array.isArray(entry.watch)
+                  ? entry.watch
+                  : [entry.watch]
+                : [];
+              return (
+                (entry.phase ?? "pre") === "pre" &&
+                paths.some((path) => execWatchCoversPath(patterns, path))
+              );
+            });
+            for (const path of paths) {
+              const kind = batchChanges.get(path)!;
+              const inPages = isSameOrInside(path, pagesRoot);
+              const inComponents = componentRoots.some((root) =>
+                isSameOrInside(path, root),
+              );
+              const isDirectPageHtmlEdit =
+                inPages && path.endsWith(".html") && kind === "change";
+              if (inComponents || kind === "addDir" || kind === "unlinkDir") {
+                shouldInvalidateComponents = true;
+              } else if (
+                !isDirectPageHtmlEdit &&
+                componentsImportingStylesheet(path).length > 0
+              ) {
+                shouldInvalidateComponents = true;
               }
-              all = true;
-            } else if (kind === "addDir" && inPages) {
-              // An editor or pipeline can replace a directory atomically. Its
-              // nested add events are not guaranteed on every filesystem, so
-              // rescan on recreation instead of relying on them for recovery.
-              staticAssetsInvalidated = true;
-              all = true;
-            } else if (inPages && path.endsWith(".html")) {
-              if (kind === "unlink") {
-                await removePage(path);
-                all = true;
-              } else if (kind === "add") all = true;
-              else pages.add(path);
-            } else if (inPages && isInlineStylesheet(path)) {
-              all = true;
-            } else if (inComponents) {
-              if (kind === "add") all = true;
-              // A page that failed during component expansion is in no component index (finding 40).
-              for (const page of mem.pagesWhoseLastBuildFailed())
-                pages.add(resolve(page));
-              for (const page of mem.pagesThisComponentIsUsedOn(
-                basename(path).split(".")[0].toLowerCase(),
-              ))
-                pages.add(resolve(page));
-            } else if (extra && dependents.length === 0) {
-              // External input or watched script with no known page dependencies:
-              // conservatively rebuild pages, but never rerun unmatched exec entries.
-              all = true;
+              if (isDirectPageHtmlEdit || inComponents) {
+                if (!shouldClearAllBuildCaches) clearBuildScriptCaches(path);
+              } else {
+                shouldClearAllBuildCaches = true;
+              }
             }
+            // Invalidate input-content memoization once after pre writes. Script
+            // result caching remains enabled and rechecks the actual dependency bytes.
+            if (shouldClearAllBuildCaches) {
+              clearBuildScriptCaches();
+            }
+            if (shouldInvalidateComponents || shouldClearAllBuildCaches) {
+              invalidateComponentListCache();
+            }
+            // A page with a server-script plan renders component tags from its
+            // scripts' output with the manifest of the component list it was
+            // stored against (prompt 157, D6). When the list is invalidated by
+            // a component input, every such page is rebuilt with the next one,
+            // which re-stores it with the new manifest and reloads its open
+            // tabs: a component used only in script output, which no page
+            // depends on by name, still live-reloads. A cache clear (a watched
+            // input or asset) can change a component only through its build
+            // script, which may read that file and which only the manifest
+            // build ran, so it counts when some component has one; otherwise
+            // these pages stay as they are, like any page not depending on it.
             if (
-              inPages &&
-              isStaticAssetPath(path) &&
-              !isInlineStylesheet(path) &&
-              kind !== "unlinkDir"
+              shouldInvalidateComponents ||
+              (shouldClearAllBuildCaches && componentsHaveBuildScripts())
             ) {
-              if (kind === "unlink") await deleteDistFile(path);
-              else await copyReplicatePath(path, BascikConfig.directory.out);
-              publish("asset-changed");
+              for (const page of mem.pagesWithServerScriptPlan())
+                pages.add(resolve(page));
             }
-          }
-          // Nothing to compile from a removed pages folder, and a compile
-          // that started before it went fails on it: the warning says so.
-          if (pagesRootRemoval.isMissing()) return;
-          try {
-            if (staticAssetsInvalidated) await copyStaticAssets();
-            if (all) await processAllPages();
-            else if (pages.size) await processPageBatch([...pages]);
-          } catch (error) {
+            for (const path of paths) {
+              const kind = batchChanges.get(path)!;
+              invalidateRuntimeModule(path);
+              const inPages = isSameOrInside(path, pagesRoot);
+              const inComponents = componentRoots.some((root) =>
+                isSameOrInside(path, root),
+              );
+              const extra =
+                execWatchCoversPath(watchPaths, path) ||
+                execWatchCoversPath(execPatterns, path);
+              const dependents = mem.pagesDependentOnFile(path);
+              for (const page of dependents) pages.add(resolve(page));
+              // Component stylesheets inline their imports, so an imported file
+              // reaches the pages of every component that imports it.
+              for (const name of componentsImportingStylesheet(path)) {
+                for (const page of mem.pagesThisComponentIsUsedOn(name))
+                  pages.add(resolve(page));
+              }
+              if (kind === "unlinkDir") {
+                // The pages folder itself maps to the output root.
+                if (inPages && path !== pagesRoot) {
+                  await deleteDistDir(path);
+                }
+                all = true;
+              } else if (kind === "addDir" && inPages) {
+                // An editor or pipeline can replace a directory atomically. Its
+                // nested add events are not guaranteed on every filesystem, so
+                // rescan on recreation instead of relying on them for recovery.
+                staticAssetsInvalidated = true;
+                all = true;
+              } else if (inPages && path.endsWith(".html")) {
+                if (kind === "unlink") {
+                  await removePage(path);
+                  all = true;
+                } else if (kind === "add") all = true;
+                else pages.add(path);
+              } else if (inPages && isInlineStylesheet(path)) {
+                all = true;
+              } else if (inComponents) {
+                if (kind === "add") all = true;
+                // A page that failed during component expansion is in no component index (finding 40).
+                for (const page of mem.pagesWhoseLastBuildFailed())
+                  pages.add(resolve(page));
+                for (const page of mem.pagesThisComponentIsUsedOn(
+                  basename(path).split(".")[0].toLowerCase(),
+                ))
+                  pages.add(resolve(page));
+              } else if (extra && dependents.length === 0) {
+                // External input or watched script with no known page dependencies:
+                // conservatively rebuild pages, but never rerun unmatched exec entries.
+                all = true;
+              }
+              if (
+                inPages &&
+                isStaticAssetPath(path) &&
+                !isInlineStylesheet(path) &&
+                kind !== "unlinkDir"
+              ) {
+                if (kind === "unlink") await deleteDistFile(path);
+                else await copyReplicatePath(path, BascikConfig.directory.out);
+                publish("asset-changed");
+              }
+            }
+            // Nothing to compile from a removed pages folder, and a compile
+            // that started before it went fails on it: the warning says so.
             if (pagesRootRemoval.isMissing()) return;
-            throw error;
-          }
-        },
-        { onPageErrors: "throw" },
-      ),
+            try {
+              if (staticAssetsInvalidated) await copyStaticAssets();
+              if (all) await processAllPages();
+              else if (pages.size) await processPageBatch([...pages]);
+            } catch (error) {
+              if (pagesRootRemoval.isMissing()) return;
+              throw error;
+            }
+          },
+          { onPageErrors: "throw" },
+        );
+      } finally {
+        if (eventsRecorded())
+          emitEvent({
+            kind: "rebuild",
+            files: paths.map((path) =>
+              relative(process.cwd(), path).replace(/\\/g, "/"),
+            ),
+            ms: elapsedMs(startedAt),
+          });
+      }
+    },
   });
   const onBoot = () => {
     booted = true;
@@ -307,6 +322,7 @@ export const watchSourceCycles = async (
       }
       eventEmitter.emit("build-error", {
         message: error instanceof Error ? error.message : String(error),
+        code: "watch",
       });
     });
   });

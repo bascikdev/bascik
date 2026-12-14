@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import type { ExecEntry } from "./types.ts";
 import { execWatchCoversPath } from "./exec.ts";
 import { locateBuildError } from "./build-error.ts";
+import { errorCodeOf } from "./event-stream.ts";
 import { isExitInProgress } from "./exit-stoppers.ts";
 import { isHeldPublicationCurrent } from "./compilation-events.ts";
 import {
@@ -58,6 +59,7 @@ export const createSourceCycle = (options: {
     // build script that threw, found through the wrappers the compile scope puts around it.
     const location = entry ? undefined : locateBuildError(error);
     options.emitter.emit("build-error", {
+      code: entry ? "exec" : errorCodeOf(error),
       message: error instanceof Error ? error.message : String(error),
       file: entry?.script,
       ...(location ?? {}),

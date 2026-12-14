@@ -150,6 +150,7 @@ bascik add <pkg> # copy components from an installed npm package into src/compon
 | `--yes`, `-y`         | Skip interactive confirmation during `bascik add`, and install the agent skills without asking during `bascik init`                                                                                                                                                                                                                                           |
 | `--no-skills`         | Do not ask about or install the agent skills during `bascik init`                                                                                                                                                                                                                                                                                             |
 | `--dry-run`           | List what `bascik add` would do without writing files to disk                                                                                                                                                                                                                                                                                                 |
+| `--events <path\|->`  | Append machine-readable events, one JSON object per line, to a file, or to stdout with `-`. Valid for the dev server and `--build`. The same as `BASCIK_EVENTS=<path\|->`. See [Machine-readable events](#machine-readable-events-events)                                                                                                                     |
 | `--port <n>`          | Override the server port (overrides `BASCIK_SERVER_PORT` and `http.port`); also sets the public adapter development proxy port                                                                                                                                                                                                                                |
 | `--host <name>`       | Override the server hostname (overrides `BASCIK_SERVER_HOST` and `http.hostname`); also sets the public adapter development proxy hostname                                                                                                                                                                                                                    |
 | `--log-level <level>` | Override `logging.level`: `silent`, `error`, `warn`, `info`, or `debug` (overrides `BASCIK_LOG_LEVEL`)                                                                                                                                                                                                                                                        |
@@ -265,6 +266,28 @@ bascik --build --log ./logs/build.log
 ### Terminal colors
 
 Build and dev output is colored when the terminal supports it: green for finished work, yellow for warnings, red for errors, and dim for labels and timings. Piped output and CI logs without a terminal stay plain. Set `NO_COLOR=1` to turn color off, or `FORCE_COLOR=1` to keep it when output is piped.
+
+## Machine-readable events (`--events`)
+
+An editor, a CI step, or any tool that drives Bascik can follow what it does without reading the terminal. `--events` appends one JSON object per line (NDJSON) to a file:
+
+```sh
+bascik --events .bascik/events.ndjson
+bascik --build --events .bascik/events.ndjson
+bascik --build --events - | my-tool   # events on stdout
+```
+
+With `-`, stdout carries only events and everything Bascik prints for people goes to stderr, including the output of `pipeline.exec` scripts, so the stream stays valid. The server address is not pinned to the terminal then, and that output is colored only when stdout is a terminal too, which a pipe is not: set `FORCE_COLOR=1` to keep color on stderr. `BASCIK_EVENTS=<path|->` does the same as the flag, and the flag wins when both are set.
+
+Rules:
+
+- **Dev server and `--build` only.** `--events` with `--server`, `--check`, `bascik add`, or adapter development (`--target` without `--build`) is an error. `bascik --server` and adapter development ignore a `BASCIK_EVENTS` in their environment with a warning; the other commands do not read it.
+- **The file is appended to.** Each run starts with a `hello` line, so one file can hold several runs. The folder must exist.
+- **A path that cannot be opened stops the command before any work**, with a message that names the problem, such as a missing folder or a path that is a folder.
+- **A write that fails later** (a full disk, a closed pipe) prints one warning, stops writing events, and lets the build or the dev server carry on. Events are written synchronously, so none is lost when the process exits. A reader of `-` that stops reading without closing the pipe holds Bascik up for about one second, once; that write then counts as failed.
+- `pipeline.exec` scripts do not inherit `BASCIK_EVENTS`, so a script that runs Bascik again does not write into the same stream.
+
+The dev server also serves the same events to a browser or tool at `GET /__bascik/events`, with or without `--events`. Every event, its fields, and that endpoint are described in [Development Server](/development-server#machine-readable-events).
 
 ## Targeted builds (`--only`)
 

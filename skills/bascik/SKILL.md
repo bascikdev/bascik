@@ -263,6 +263,7 @@ node <skill-dir>/scripts/search-docs.mjs "dynamic routes trailing slash"
 | Share components between projects                     | `/how-to/sharing-components`, `/how-to/publishing-components` |
 | Find answers to edge cases, fix a known problem       | `/faq`, `/testing/troubleshooting`                            |
 | Use the CLI and the dev server                        | `/cli`, `/development-server`                                 |
+| Follow a build or the dev server from a tool          | `/development-server#machine-readable-events`                 |
 
 The full page index is at https://bascik.dev/llms.txt.
 

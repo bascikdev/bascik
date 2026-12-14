@@ -164,6 +164,16 @@ The SSE system features:
 - **HEAD Handling:** Responds to `HEAD /bascik-live-reload` with headers only and terminates without holding an open stream.
 - **Production Guard:** Never injected into `--build` output, returns `404` on `--server`, and runtime-stripped in `server-prod.ts` as defense in depth. The injected `<script>` carries a `data-bascik-live-reload` attribute, and the production strip removes only elements whose own open tag carries that attribute. It never identifies the script by scanning page content for `/bascik-live-reload`, so ordinary client scripts, prose, and code samples that mention the SSE path are served unchanged. The strip finds script elements the way a browser parses the page, so markup that only looks like a live-reload script stays as it is, and removing a script never joins the text around it into new markup.
 
+### Machine-readable events (`event-stream.ts`)
+
+`--events <path|->` (or `BASCIK_EVENTS`) and the dev endpoint `GET /__bascik/events` carry the events described in [Development Server](/development-server#machine-readable-events). One module owns them:
+
+- **One writer per process.** `setupEventStream` in `index.ts` opens the target before any work (`openSync(path, "a")`; a target it cannot open stops the command with its reason) and writes `hello` first. `emitEvent` is a no-op when nothing records. Each event is written with `fs.writeSync`, so nothing is lost when the process exits right after a failure; a stdout pipe that answers `EAGAIN` is waited on in 1 ms steps for up to `EVENT_PIPE_STALL_LIMIT_MS` (1 s) without progress, then counts as a failed write. The wait blocks the event loop, so a reader that stops reading costs that one second once. `boundEvent` keeps every event within `EVENT_MAX_BYTES` (2 KiB of JSON) by halving the `files` list and then long strings, marking each cut. The first failed write prints one warning, closes the sink and stops writing; the build or dev server carries on.
+- **Page workers relay.** A page worker has no sink: when the main thread records events (`WorkerPool` adds `recordEvents` to the worker data), `installEventRelay` posts each event to the main thread as `{ "bascik:event": event }`, and `WorkerPool` hands it to `acceptRelayedEvent` before it looks at job results. The port is ordered, so a worker's events arrive before its page result.
+- **Stdout mode.** With `-`, `moveHumanOutputToStderr` points `process.stdout.write` at stderr (worker output is piped through it), `pipeline.exec` children get stderr as their stdout, and the server address is not pinned. Exec children never inherit `BASCIK_EVENTS`.
+- **Sources.** `timeScript` wraps build, build-once and routes script runs (`build-scripts.ts`, `routes.ts`); `runServerScriptJobOutput` times server and stream scripts, a stream when its body ends; `exec.ts` reports each exec entry once, whichever of exit, spawn error or timeout ends it; the watchers report `rebuild` when the work a change started settles (`watch.ts`, `watch-source.ts`); `transpile.ts` reports `ready` with the bound URL after boot. Every dev `build-error` on the event bus, the one the browser overlay shows, carries a stable `code` and becomes an `error` event through `forwardBuildErrorsAsEvents`, installed by `setupEventStream` before the first exec phase so a pre-phase failure is not missed (a failure without a `code` takes the one its message header names); a build with `onExecError: "warn"` records a tolerated exec failure directly (`exec-policy.ts`); `errorEventsOf` turns a failure that ends a build or boot into one `error` event per located cause.
+- **Backlog and clients.** The dev server keeps a fixed ring of `EVENT_BACKLOG_LIMIT` (500) events, O(1) per event. `attachEventStreamClient` writes `hello`, the latest `ready` when the ring no longer holds it, and the backlog, then each new event. The replay is not checked against the buffer limit: it is at most 502 events of 2 KiB, about 1 MB, by construction. The route sits behind the host guard, answers `404` on `--server`, `503` past `MAX_EVENT_STREAM_CLIENTS` (20), and headers only for `HEAD`. A client is dropped when its socket is destroyed, a write throws (`ECONNRESET`, `EPIPE`), or, after a live event, more than `EVENT_CLIENT_BUFFER_LIMIT_BYTES` (1 MiB) waits in its buffer; a close removes its subscription. One shared, unref'd heartbeat (`: ping` every 20 s) runs while a client is connected, and shutdown closes every client. The endpoint is not written to the access log.
+
 ### Open-page priority transpilation (`partitionByOpenPages`)
 
 When multiple pages must be re-transpiled at once (for example, when modifying a shared component used across many pages, editing an inlined stylesheet, or running `processAllPages()`), compiling every page sequentially before notifying the browser could introduce visible latency on large sites.
@@ -294,18 +304,19 @@ Production mode enforces a sliding-window rate limit per IP address (by default 
 
 ## Development vs Production Comparison
 
-| Capability                     | Development (`bascik`)               | Production (`bascik --server`)                     |
-| ------------------------------ | ------------------------------------ | -------------------------------------------------- |
-| Entry Module                   | `transpile.ts` via `server-dev.ts`   | `server-prod.ts`                                   |
-| Shared Core                    | `server.ts`                          | `server.ts`                                        |
-| Page Storage                   | `MemoryStore` in memory (`mem.ts`)   | `dist/` HTML loaded into `MemoryStore` at boot     |
-| Brotli Quality                 | `BROTLI_MIN_QUALITY = 1`             | `BROTLI_MAX_QUALITY = 11`                          |
-| HTTP Caching                   | Disabled (`http.httpCache: false`)   | Enabled (`http.httpCache: true` with ETags & 304s) |
-| Rate Limiting                  | Disabled                             | Active (500 req / 10s per IP)                      |
-| Live Reload SSE                | Injected & active                    | Stripped & inactive                                |
-| File Watchers                  | Active for assets, pages, components | Inactive                                           |
-| Boot Page                      | Active during initial build          | Disabled                                           |
-| `data-bascik-server` Execution | On-demand per request                | Per request                                        |
+| Capability                        | Development (`bascik`)               | Production (`bascik --server`)                     |
+| --------------------------------- | ------------------------------------ | -------------------------------------------------- |
+| Entry Module                      | `transpile.ts` via `server-dev.ts`   | `server-prod.ts`                                   |
+| Shared Core                       | `server.ts`                          | `server.ts`                                        |
+| Page Storage                      | `MemoryStore` in memory (`mem.ts`)   | `dist/` HTML loaded into `MemoryStore` at boot     |
+| Brotli Quality                    | `BROTLI_MIN_QUALITY = 1`             | `BROTLI_MAX_QUALITY = 11`                          |
+| HTTP Caching                      | Disabled (`http.httpCache: false`)   | Enabled (`http.httpCache: true` with ETags & 304s) |
+| Rate Limiting                     | Disabled                             | Active (500 req / 10s per IP)                      |
+| Live Reload SSE                   | Injected & active                    | Stripped & inactive                                |
+| Event Stream (`/__bascik/events`) | Active                               | `404`                                              |
+| File Watchers                     | Active for assets, pages, components | Inactive                                           |
+| Boot Page                         | Active during initial build          | Disabled                                           |
+| `data-bascik-server` Execution    | On-demand per request                | Per request                                        |
 
 ## Shared Security & Reliability
 

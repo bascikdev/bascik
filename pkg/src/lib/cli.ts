@@ -46,6 +46,8 @@ export interface CliFlags {
   /** `--no-pin`: do not pin the server URL to the top row of the dev terminal. */
   noPin?: boolean;
   siteUrl?: string;
+  /** `--events <path|->`: where machine-readable events go (`-` is stdout). */
+  events?: string;
   envFiles: string[];
   only?: string[];
   /** Serverless deployment target for `--build` (prompt 131, 142). */
@@ -126,6 +128,7 @@ const VALUE_FLAGS = new Set([
   "--env-file",
   "--only",
   "--target",
+  "--events",
 ]);
 
 /** `--log` is the one flag whose value is optional. */
@@ -168,6 +171,7 @@ const SUGGESTION_CANDIDATES = [
   "--env-file",
   "--only",
   "--target",
+  "--events",
   "--log",
 ];
 
@@ -360,6 +364,9 @@ const parseCliArgs = (
       case "--target":
         flags.target = value;
         break;
+      case "--events":
+        flags.events = value;
+        break;
       case "--log":
         flags.log = value || DEFAULT_LOG_PATH;
         break;
@@ -400,7 +407,11 @@ const parseCliArgs = (
       present.add(arg);
       if (VALUE_FLAGS.has(arg)) {
         const next = filtered[i + 1];
-        if (next !== undefined && !next.startsWith("-")) {
+        // `--events -` names stdout: the one value that starts with a dash.
+        if (
+          next !== undefined &&
+          (!next.startsWith("-") || (arg === "--events" && next === "-"))
+        ) {
           assignValue(arg, next);
           i++;
         } else {
@@ -578,6 +589,22 @@ const parseCliArgs = (
     return error("Error: --log only applies to --build.");
   }
 
+  if (flags.events !== undefined && action !== "build" && action !== "dev") {
+    return error("Error: --events only applies to the dev server and --build.");
+  }
+
+  // Adapter dev mode runs another server and rebuilds with child builds; it
+  // writes no events, so the flag is refused rather than doing nothing.
+  if (
+    flags.events !== undefined &&
+    action === "dev" &&
+    flags.target !== undefined
+  ) {
+    return error(
+      "Error: --events does not apply to adapter dev mode (--target without --build).",
+    );
+  }
+
   if (flags.only !== undefined && action !== "build") {
     return error("Error: --only only applies to --build.");
   }
@@ -629,6 +656,9 @@ Options:
                      directory.pages (repeatable; only with --build)
   --target <name>    Run an adapter's local runtime with watch and live reload.
                      With --build, emit a deployment bundle under dist/.bascik/<name>/.
+  --events <path>    Append machine-readable events (NDJSON) to a file; "-"
+                     writes them to stdout and moves all other output to
+                     stderr (dev server and --build; overrides BASCIK_EVENTS)
   --port <n>         Override the server port
                      (overrides BASCIK_SERVER_PORT and http.port)
   --host <name>      Override the server hostname

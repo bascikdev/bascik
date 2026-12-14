@@ -592,6 +592,8 @@ describe("source observer errors (chokidar 6)", () => {
     expect(() =>
       watcher.emit("error", new Error("EMFILE: too many open files")),
     ).not.toThrow();
-    expect(reported).toEqual([{ message: "EMFILE: too many open files" }]);
+    expect(reported).toEqual([
+      { code: "watch", message: "EMFILE: too many open files" },
+    ]);
   });
 });

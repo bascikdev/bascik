@@ -27,6 +27,7 @@ import {
   withCompilationPublisher,
 } from "./lib/compilation-events.ts";
 import { eventEmitter } from "./lib/events.ts";
+import { emitEvent } from "./lib/event-stream.ts";
 import {
   assertProductionBuildState,
   writeBuildState,
@@ -384,6 +385,8 @@ export const runTranspile = async (
     }
     await manifestCollector.writeManifest(version);
     await dev.finishBoot();
+    // The address actually bound (after any port fallback), once pages serve.
+    if (url) emitEvent({ kind: "ready", url });
     const totalElapsed = performance.now() - overallStart;
     console.log(
       `${colorOut.green("✓ All tasks completed")} in ${colorOut.bold(formatDuration(totalElapsed))}`,

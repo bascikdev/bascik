@@ -3433,6 +3433,7 @@ describe("component load failures (a component build script that throws)", () =>
     expect(errors).toHaveLength(1);
     expect(errors[0][1]).toEqual({
       message: expect.stringContaining("Strin is not defined"),
+      code: "build-script",
       file: "components/site-footer.html",
       line: 37,
       column: 16,
@@ -3473,6 +3474,7 @@ describe("component load failures (a component build script that throws)", () =>
     expect(errors).toHaveLength(1);
     expect(errors[0][1]).toEqual({
       message: expect.stringContaining("two component files"),
+      code: "other",
     });
   });
 
@@ -3503,6 +3505,7 @@ describe("component load failures (a component build script that throws)", () =>
       expect(errors).toHaveLength(1);
       expect(errors[0][1]).toEqual({
         message: expect.stringContaining("boom"),
+        code: "build-script",
         file: "src/pages/index.html",
         line: 13,
         column: 5,
@@ -3783,6 +3786,7 @@ describe("dev component manifest (prompt 157)", () => {
       expect(errors).toHaveLength(1);
       expect(errors[0][1]).toEqual({
         message: expect.stringContaining("Strin is not defined"),
+        code: "build-script",
         file: brokenFile,
         line: 1,
         column: 2,

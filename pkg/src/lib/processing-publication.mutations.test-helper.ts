@@ -712,7 +712,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "mirror-held-reload-unchecked",
     guard:
-      "the end of boot sends only the held reloads that are still current (transpile.ts:369-370), applied to the check's mirror",
+      "the end of boot sends only the held reloads that are still current (transpile.ts:370-371), applied to the check's mirror",
     file: "mirror",
     edits: [],
     kind: "guard",
@@ -763,7 +763,7 @@ export const MUTATIONS: readonly Mutation[] = [
     ],
     kind: "survives",
     caughtBy: [],
-    why: 'every path into processing.ts here is relative ("src/pages/..."): chokidar watches the relative directory.pages (watch.ts:433-438) and listPages joins it (file-system.ts:553), so both forms never meet; processing-build.test.ts covers aliases',
+    why: 'every path into processing.ts here is relative ("src/pages/..."): chokidar watches the relative directory.pages (watch.ts:451-456) and listPages joins it (file-system.ts:553), so both forms never meet; processing-build.test.ts covers aliases',
   },
   {
     id: "component-edit-no-invalidate",
@@ -1038,7 +1038,7 @@ export const MUTATIONS: readonly Mutation[] = [
     edits: [["  pageProcessingQueues.set(absolutePagePath, removal);\n", ""]],
     kind: "survives",
     caughtBy: [],
-    why: "a write queued after a delete comes from a job that claimed after it, so it read the page again: here only a re-create's full rebuild. If the removal lands after that write, the delete's own trailing full rebuild (watch.ts:411-413) writes the page again, so dist/ settles the same; DistDeletedStaysDeleted does not apply once the page exists again, and memory and dist/ disagree only for a moment",
+    why: "a write queued after a delete comes from a job that claimed after it, so it read the page again: here only a re-create's full rebuild. If the removal lands after that write, the delete's own trailing full rebuild (watch.ts:427-431) writes the page again, so dist/ settles the same; DistDeletedStaysDeleted does not apply once the page exists again, and memory and dist/ disagree only for a moment",
   },
   {
     id: "delete-memory-late",
@@ -1089,7 +1089,7 @@ export const MUTATIONS: readonly Mutation[] = [
     ],
     kind: "survives",
     caughtBy: [],
-    why: "templateToGeneratedRelativePaths is read only by removePage (processing.ts:1619-1620, 1629-1630), the zero-routes cleanup in expandPageToJobs (368-374) and route pruning (412-419). Keeping a deleted template's entry only lets a later removePage of it (the end of boot's, watch.ts:374) remove dist/post.html again, behind the writes already queued for the page; removePage waits for those writes, so none of them is left behind either way and no rule or count changes. With one route that never changes, pruning finds nothing to remove",
+    why: "templateToGeneratedRelativePaths is read only by removePage (processing.ts:1619-1620, 1629-1630), the zero-routes cleanup in expandPageToJobs (368-374) and route pruning (412-419). Keeping a deleted template's entry only lets a later removePage of it (the end of boot's, watch.ts:384) remove dist/post.html again, behind the writes already queued for the page; removePage waits for those writes, so none of them is left behind either way and no rule or count changes. With one route that never changes, pruning finds nothing to remove",
   },
   {
     id: "delete-reads-routes-after-wait",
@@ -1263,7 +1263,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "watch-end-of-boot-removal",
     guard:
-      "the end of boot removes the pages deleted during boot (watch.ts:374), seen by the check's mirror excerpts",
+      "the end of boot removes the pages deleted during boot (watch.ts:384), seen by the check's mirror excerpts",
     file: "watch.ts",
     edits: [
       [
@@ -1278,7 +1278,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "mirror-end-of-boot-removal",
     guard:
-      "the end of boot removes pages deleted during boot (watch.ts:372-377), applied to the check's mirror",
+      "the end of boot removes pages deleted during boot (watch.ts:382-387), applied to the check's mirror",
     file: "mirror",
     edits: [],
     kind: "survives",

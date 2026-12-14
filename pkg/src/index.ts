@@ -5,7 +5,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { format } from "node:util";
-import { CLI_USAGE, resolveCliAction } from "./lib/cli.ts";
+import { CLI_USAGE, resolveCliAction, type CliDecision } from "./lib/cli.ts";
 import { readVersion } from "./lib/version.ts";
 import { installProcessCrashHandlers } from "./lib/crash-net.ts";
 import {
@@ -14,6 +14,16 @@ import {
   isExitInProgress,
 } from "./lib/exit-stoppers.ts";
 import { stripColors } from "./lib/colors.ts";
+import {
+  EVENT_SCHEMA_VERSION,
+  EVENTS_ENV_VAR,
+  emitErrorEvents,
+  forwardBuildErrorsAsEvents,
+  moveHumanOutputToStderr,
+  startEventBacklog,
+  startEventSink,
+} from "./lib/event-stream.ts";
+import { PIN_SERVER_URL_ENV_VAR } from "./lib/pinned-banner.ts";
 
 export { readVersion, installProcessCrashHandlers };
 
@@ -59,6 +69,67 @@ export const setupBuildLogging = async (
   return absoluteLogPath;
 };
 
+/**
+ * Start the event stream for this run (`event-stream.ts`). `--events` wins
+ * over `BASCIK_EVENTS` (and a `.env` file, which the environment boot loads
+ * first). Rules:
+ * - dev server and `--build`: events go to the target; the dev server also
+ *   keeps its backlog for `/__bascik/events` with or without a target.
+ * - `--events -`: stdout carries only events; human output moves to stderr
+ *   and the server address is not pinned to the terminal.
+ * - `bascik --server` and adapter dev mode write no events: the flag is a
+ *   parse error there, and a `BASCIK_EVENTS` from the environment is warned
+ *   about once and removed, so the adapter's child builds do not inherit it.
+ * - a target that cannot be opened throws its message, before any work.
+ */
+export const setupEventStream = async (
+  decision: CliDecision,
+): Promise<void> => {
+  if (
+    decision.action !== "dev" &&
+    decision.action !== "build" &&
+    decision.action !== "server"
+  )
+    return;
+  // Only the commands that load the environment anyway read `.env` here.
+  const { ensureEnvironmentReady } = await import("./lib/environment.ts");
+  ensureEnvironmentReady();
+  const fromEnv = process.env[EVENTS_ENV_VAR] || undefined;
+  const isAdapterDev =
+    decision.action === "dev" && decision.flags.target !== undefined;
+  if (decision.action === "server" || isAdapterDev) {
+    if (fromEnv !== undefined) {
+      console.warn(
+        `[bascik] warning: ${EVENTS_ENV_VAR} is ignored by ${isAdapterDev ? "adapter dev mode (--target)" : "bascik --server"}: events are written by the dev server and --build only.`,
+      );
+      delete process.env[EVENTS_ENV_VAR];
+    }
+    return;
+  }
+  const target = decision.flags.events ?? fromEnv;
+  const hello = {
+    kind: "hello" as const,
+    version: EVENT_SCHEMA_VERSION,
+    bascik: await readVersion(),
+    mode: decision.action === "build" ? ("build" as const) : ("dev" as const),
+  };
+  if (target === "-") {
+    moveHumanOutputToStderr();
+    process.env[PIN_SERVER_URL_ENV_VAR] = "0";
+  }
+  if (target !== undefined)
+    startEventSink(
+      target,
+      decision.flags.events !== undefined ? "--events" : EVENTS_ENV_VAR,
+      hello,
+    );
+  if (decision.action === "dev") {
+    startEventBacklog(hello);
+    const { eventEmitter } = await import("./lib/events.ts");
+    forwardBuildErrorsAsEvents(eventEmitter);
+  }
+};
+
 export const runCli = async (
   args: string[] = process.argv.slice(2),
   options: {
@@ -83,6 +154,8 @@ export const runCli = async (
         `Pass ${decision.ignoredNodeFlags.length > 1 ? "them" : "it"} with NODE_OPTIONS="${ignored}" bascik ...`,
     );
   }
+
+  await setupEventStream(decision);
 
   if (decision.action === "build" && buildLogPath) {
     await setupBuildLogging(buildLogPath);
@@ -224,6 +297,8 @@ export const runCli = async (
         await runTranspile({ exitOnError: options.exitOnFinish !== false });
         return { action: decision.action, exitCode: 0 };
       } catch (err) {
+        // Every failure that ended the build or the dev boot, as events.
+        emitErrorEvents(err);
         if (options.exitOnFinish !== false) {
           // A signal is already ending the process, and stopping the exec
           // children is what failed the build: that exit keeps its signal.

@@ -1,6 +1,11 @@
 import type { Worker } from "node:worker_threads";
 import { avoidWasmWrapperRace } from "./wasm-code-gc.ts";
 import { startWorker } from "./worker-exec-argv.ts";
+import {
+  EVENT_RELAY_KEY,
+  acceptRelayedEvent,
+  eventsRecorded,
+} from "./event-stream.ts";
 
 /**
  * A task the worker itself reported as failed (`{ ok: false, error }`). A
@@ -277,7 +282,12 @@ export class WorkerPool<Task, Result> {
       // This thread's Node options, `--max-old-space-size` and loaders
       // included, minus `--input-type` (see worker-exec-argv.ts).
       worker = startWorker(this.#workerScript, {
-        workerData: this.#initData,
+        // An object gains `recordEvents`: a worker relays events
+        // (event-stream.ts) only when this thread records them.
+        workerData:
+          typeof this.#initData === "object" && this.#initData !== null
+            ? { ...this.#initData, recordEvents: eventsRecorded() }
+            : this.#initData,
         // Only passed when asked for. Omitting it keeps the default: a copy of this thread's environment.
         ...(this.#env ? { env: this.#env } : {}),
         // Appended to the worker's own process.argv, which starts without this thread's arguments.
@@ -311,6 +321,11 @@ export class WorkerPool<Task, Result> {
       // signal is exactly what its pending stop is waiting for.
       if (this.#readySignal && message?.[READY_MESSAGE_KEY] === true) {
         slot.markLoaded();
+        return;
+      }
+      // An event a page worker relayed (event-stream.ts), never a task result.
+      if (message?.[EVENT_RELAY_KEY] !== undefined) {
+        acceptRelayedEvent(message[EVENT_RELAY_KEY]);
         return;
       }
       this.#onMessage(slot, message);

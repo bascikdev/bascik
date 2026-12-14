@@ -35,6 +35,7 @@ import {
   trimmedStartPosition,
 } from "./directive-source.ts";
 import { ServerScriptError } from "./build-error.ts";
+import { elapsedMs, emitEvent, eventsRecorded } from "./event-stream.ts";
 import {
   serverScriptPagePath,
   serverSidecarRegistry,
@@ -527,6 +528,69 @@ export const runServerScriptJobOutput = async (
   filePath?: string,
   signal?: AbortSignal,
 ): Promise<ScriptJobOutput> => {
+  const failure = { failed: false };
+  const invoke = () =>
+    invokeServerScriptJob(
+      job,
+      request,
+      context,
+      timeoutMs,
+      failure,
+      filePath,
+      signal,
+    );
+  if (!eventsRecorded()) return invoke();
+  // A `script` event when the job settles: for a script that yields, when
+  // its last value is pulled (or the response stops pulling). `ok` is false
+  // when the script failed, whatever onServerScriptError made of it.
+  const startedAt = performance.now();
+  const containingFile = job.sourceFile ?? filePath;
+  const file = containingFile
+    ? relative(process.cwd(), containingFile).replace(/\\/g, "/")
+    : new URL(request.url).pathname;
+  const report = (): void =>
+    emitEvent({
+      kind: "script",
+      type: job.mode,
+      file,
+      ms: elapsedMs(startedAt),
+      ok: !failure.failed,
+    });
+  let output: ScriptJobOutput;
+  try {
+    output = await invoke();
+  } catch (error) {
+    failure.failed = true;
+    report();
+    throw error;
+  }
+  if (typeof output === "string") {
+    report();
+    return output;
+  }
+  const chunks = output;
+  return (async function* () {
+    try {
+      yield* chunks;
+    } catch (error) {
+      failure.failed = true;
+      throw error;
+    } finally {
+      report();
+    }
+  })();
+};
+
+/** {@link runServerScriptJobOutput} without its event; `failure.failed` is set when the script fails. */
+const invokeServerScriptJob = async (
+  job: ScriptJob,
+  request: Request,
+  context: ServerScriptContext,
+  timeoutMs: number,
+  failure: { failed: boolean },
+  filePath?: string,
+  signal?: AbortSignal,
+): Promise<ScriptJobOutput> => {
   const importRoot = getImportRoot();
   let codeToExecute = job.scriptContent.trim();
   let moduleFilePath: string | undefined;
@@ -711,6 +775,7 @@ export const runServerScriptJobOutput = async (
       );
     },
     describeFailure: (err, result) => {
+      failure.failed = true;
       // Columns after a rewritten import on the same line are put back first, in module coordinates.
       const moduleReferences = runsFromFile
         ? [moduleFilePath!, pathToFileURL(moduleFilePath!).href]

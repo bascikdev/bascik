@@ -570,6 +570,65 @@ describe("cli helper tests", () => {
     });
   });
 
+  describe("--events", () => {
+    it("takes a path for the dev server and --build", () => {
+      expect(resolveCliAction(["--events", "events.ndjson"]).flags.events).toBe(
+        "events.ndjson",
+      );
+      const build = resolveCliAction(["--build", "--events=out.ndjson"]);
+      expect(build.action).toBe("build");
+      expect(build.flags.events).toBe("out.ndjson");
+    });
+
+    it("takes - (stdout) in both forms, the one value that starts with a dash", () => {
+      expect(resolveCliAction(["--events", "-"]).flags.events).toBe("-");
+      expect(resolveCliAction(["--build", "--events=-"]).flags.events).toBe(
+        "-",
+      );
+      expect(resolveCliAction(["--events", "-", "--build"]).action).toBe(
+        "build",
+      );
+    });
+
+    it("refuses a missing value, also when the next token is another flag", () => {
+      expect(resolveCliAction(["--build", "--events"]).errorMessage).toBe(
+        "Error: --events requires a value.",
+      );
+      expect(resolveCliAction(["--events", "--build"]).errorMessage).toBe(
+        "Error: --events requires a value.",
+      );
+      expect(resolveCliAction(["--events="]).errorMessage).toBe(
+        "Error: --events requires a value.",
+      );
+    });
+
+    it("is refused where no events are written", () => {
+      for (const args of [
+        ["--server", "--events", "e.ndjson"],
+        ["--check", "--events", "e.ndjson"],
+      ])
+        expect(resolveCliAction(args).errorMessage).toBe(
+          "Error: --events only applies to the dev server and --build.",
+        );
+      expect(
+        resolveCliAction(["--target", "cloudflare", "--events", "e.ndjson"])
+          .errorMessage,
+      ).toBe(
+        "Error: --events does not apply to adapter dev mode (--target without --build).",
+      );
+      expect(
+        resolveCliAction(["--build", "--target", "cloudflare", "--events", "-"])
+          .action,
+      ).toBe("build");
+    });
+
+    it("suggests itself for a typo", () => {
+      expect(resolveCliAction(["--event", "x"]).errorMessage).toContain(
+        'Did you mean "--events"?',
+      );
+    });
+  });
+
   describe("--log gating", () => {
     it("resolves the default log path for a bare --log", () => {
       const decision = resolveCliAction(["--build", "--log"]);
