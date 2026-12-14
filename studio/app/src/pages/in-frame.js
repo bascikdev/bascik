@@ -514,9 +514,47 @@
       { passive: false, capture: true },
     );
   }
+  /**
+   * The menu bar's shortcuts (Undo, Redo, the copy, Delete) pressed in the
+   * page with Select on, not while words are typed on it and not in one of
+   * the page's own fields: the studio runs them by its own rules
+   * (lib/menu.ts, commandForKey), so they act on the selection as they do
+   * outside the frame.
+   */
+  function menuKey(event) {
+    if (!design || editing) return false;
+    const target = event.target;
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      (target instanceof HTMLElement && target.isContentEditable)
+    ) {
+      return false;
+    }
+    const mod = event.ctrlKey || event.metaKey;
+    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    const named = mod
+      ? key === "z" || key === "y" || key === "d"
+      : !event.shiftKey && (key === "Delete" || key === "Backspace");
+    if (!named || event.altKey) return false;
+    send({
+      type: "menu-key",
+      key: event.key,
+      metaKey: event.metaKey,
+      ctrlKey: event.ctrlKey,
+      shiftKey: event.shiftKey,
+      altKey: event.altKey,
+    });
+    return true;
+  }
   window.addEventListener(
     "keydown",
     (event) => {
+      if (menuKey(event)) {
+        event.preventDefault();
+        return;
+      }
       if (!event.ctrlKey && !event.metaKey) return;
       // Words being typed are kept first, as a click elsewhere would.
       if (event.key.toLowerCase() === "s") stopEditing(true);

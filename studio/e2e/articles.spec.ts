@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { choose } from "./menu.ts";
 
 // The articles panel: the project's Markdown articles (content/posts), read,
 // written and started from the side panel; src/posts.ts states the rules.
@@ -17,7 +18,7 @@ test.afterEach(() => {
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("studio-canvas-articles").click();
+  await choose(page, "site", "articles");
   await expect(page.getByTestId("studio-articles")).toBeVisible();
 });
 

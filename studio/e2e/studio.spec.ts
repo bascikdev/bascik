@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { PORT, PROJECT_PORT } from "../playwright.config.ts";
+import { choose, removeFrames, zoomOf } from "./menu.ts";
 
 const PROJECT = process.env.STUDIO_E2E_PROJECT!;
 
@@ -52,21 +53,6 @@ async function mcpCall(name: string, args: object): Promise<string> {
   return reply.result.content[0].text;
 }
 
-/**
- * Run a frame action from the toolbar, or from its More menu when the
- * toolbar has no room for it. The actions show once a frame is selected.
- */
-async function act(page: Page, id: string): Promise<void> {
-  const button = page.getByTestId(id);
-  await expect(button).not.toHaveAttribute("hidden", "");
-  if (await page.getByTestId("studio-canvas-bar").getByTestId(id).isVisible()) {
-    await button.click();
-    return;
-  }
-  await page.getByTestId("studio-canvas-more").click();
-  await page.getByTestId("studio-canvas-menu").getByTestId(id).click();
-}
-
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("studio-frame")).not.toHaveCount(0);
@@ -100,22 +86,27 @@ test("Simple words replace the developer's terms, and the choice is kept", async
   const title = frame.getByTestId("studio-frame-title");
   // No theme names a mode: the open studio speaks a developer's terms.
   await expect(html).toHaveAttribute("data-mode", "advanced");
-  await expect(page.getByTestId("studio-mode-advanced")).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  // With no account menu, Advanced mode is an item of View, checked.
+  await page.getByTestId("studio-menu-view").click();
+  await expect(
+    page.getByTestId("studio-menu-item-advanced-mode"),
+  ).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
   await expect(title).toContainText("index.html");
-  await expect(page.getByTestId("studio-canvas-mode")).toHaveText("Select", {
-    useInnerText: true,
-  });
+  await page.getByTestId("studio-menu-edit").click();
+  await expect(
+    page.getByTestId("studio-menu-item-click-to-edit"),
+  ).toContainText("Click to select");
+  await page.keyboard.press("Escape");
 
-  await page.getByTestId("studio-mode-simple").click();
+  await choose(page, "view", "advanced-mode");
   await expect(html).toHaveAttribute("data-mode", "simple");
   await expect(title).toContainText("Home");
-  await expect(page.getByTestId("studio-canvas-mode")).toHaveText(
-    "Click to edit",
-    { useInnerText: true },
-  );
+  await page.getByTestId("studio-menu-edit").click();
+  await expect(
+    page.getByTestId("studio-menu-item-click-to-edit"),
+  ).toContainText("Click to edit");
+  await page.keyboard.press("Escape");
   await frame.frameLocator("iframe").getByRole("heading", { level: 1 }).click();
   await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
     "Main heading",
@@ -126,7 +117,7 @@ test("Simple words replace the developer's terms, and the choice is kept", async
 
   await page.reload();
   await expect(html).toHaveAttribute("data-mode", "simple");
-  await page.getByTestId("studio-mode-advanced").click();
+  await choose(page, "view", "advanced-mode");
   await expect(title).toContainText("index.html");
 });
 
@@ -179,13 +170,7 @@ test("dragging a title moves the frame, and the place is kept", async ({
   const before = (await frames(page)).find((f) => f.page === "about.html")!;
   const title = frameOf(page, "about.html").getByTestId("studio-frame-title");
   const box = (await title.boundingBox())!;
-  const scale =
-    Number(
-      (await page.getByTestId("studio-canvas-fit").innerText()).replace(
-        "%",
-        "",
-      ),
-    ) / 100;
+  const scale = await zoomOf(page);
   await page.mouse.move(box.x + 10, box.y + box.height / 2);
   await page.mouse.down();
   await page.mouse.move(box.x + 70, box.y + box.height / 2 + 120, { steps: 5 });
@@ -212,11 +197,15 @@ test("the arrow keys move the frame that has the keyboard", async ({
     .toBe(before.y + 10);
 });
 
-test("Duplicate copies the selected page to a draft with its own frame", async ({
+test("Copy page as draft copies the selected page to a draft with its own frame", async ({
   page,
 }) => {
   await frameOf(page, "about.html").getByTestId("studio-frame-title").click();
-  await act(page, "studio-canvas-copy");
+  await page.getByTestId("studio-menu-site").click();
+  await expect(page.getByTestId("studio-menu-item-copy-page")).toHaveText(
+    /Copy about\.html as a draft/,
+  );
+  await choose(page, "site", "copy-page");
   const draft = frameOf(page, "drafts/about-1.html");
   await expect(draft).toHaveCount(1);
   await expect(
@@ -232,37 +221,70 @@ test("Duplicate copies the selected page to a draft with its own frame", async (
   await expect(draft).toHaveCount(0);
 });
 
-test("a phone frame is added for the selected page, resized and removed", async ({
+test("View as phone gives every page a phone frame and shows only those; all sizes shows every frame; a frame is resized and removed", async ({
   page,
 }) => {
-  // With no frame selected there is nothing to add a frame for: the frame
-  // actions are not shown at all, rather than shown and unusable.
-  await expect(page.getByTestId("studio-canvas-phone")).toBeHidden();
-  await frameOf(page, "index.html").getByTestId("studio-frame-title").click();
-  await act(page, "studio-canvas-phone");
-  // The full title is the title's accessible name; its text drops the size
-  // when the frame is drawn too narrow for it.
-  const phone = page.getByTestId("studio-frame").filter({
-    has: page.getByRole("button", { name: "index.html · 375 × 812" }),
-  });
-  await expect(phone).toHaveCount(1);
-  await expect(
-    phone.frameLocator("iframe").getByRole("heading", { level: 1 }),
-  ).toHaveText("Corner Bookshop");
+  // All sizes is where the studio starts: every frame shows.
+  await page.getByTestId("studio-menu-view").click();
+  await expect(page.getByTestId("studio-menu-item-view-all")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+  try {
+    await choose(page, "view", "view-phone");
+    // The full title is the title's accessible name; its text drops the
+    // size when the frame is drawn too narrow for it.
+    const phone = page.getByTestId("studio-frame").filter({
+      has: page.getByRole("button", { name: "index.html · 375 × 812" }),
+    });
+    await expect(phone).toHaveCount(1);
+    await expect(page.getByTestId("studio-frame")).toHaveCount(4);
+    await expect(
+      page.getByTestId("studio-frame").filter({ visible: true }),
+    ).toHaveCount(2);
+    await expect(
+      phone.frameLocator("iframe").getByRole("heading", { level: 1 }),
+    ).toHaveText("Corner Bookshop");
+    await page.getByTestId("studio-menu-view").click();
+    await expect(
+      page.getByTestId("studio-menu-item-view-phone"),
+    ).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("studio-menu-item-view-all")).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    await page.keyboard.press("Escape");
+    // Kept in the browser: a reload shows the phone frames still.
+    await page.reload();
+    await expect(
+      page.getByTestId("studio-frame").filter({ visible: true }),
+    ).toHaveCount(2);
+    await expect(phone).toBeVisible();
 
-  await phone.getByTestId("studio-frame-title").click();
-  const grip = (await phone.getByTestId("studio-frame-grip").boundingBox())!;
-  await page.mouse.move(grip.x + 4, grip.y + 4);
-  await page.mouse.down();
-  await page.mouse.move(grip.x + 44, grip.y + 4, { steps: 4 });
-  await page.mouse.up();
-  await expect
-    .poll(async () =>
-      (await frames(page)).filter((f) => f.width > 375 && f.width < 1280),
-    )
-    .toHaveLength(1);
+    await phone.getByTestId("studio-frame-title").click();
+    const grip = (await phone.getByTestId("studio-frame-grip").boundingBox())!;
+    await page.mouse.move(grip.x + 4, grip.y + 4);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + 44, grip.y + 4, { steps: 4 });
+    await page.mouse.up();
+    await expect
+      .poll(async () =>
+        (await frames(page)).filter((f) => f.width > 375 && f.width < 480),
+      )
+      .toHaveLength(1);
 
-  await act(page, "studio-canvas-remove");
+    await choose(page, "view", "remove-frame");
+    await expect(page.getByTestId("studio-frame")).toHaveCount(3);
+  } finally {
+    await removeFrames(
+      page,
+      (await frames(page)).filter((f) => f.width < 1024).map((f) => f.id),
+    );
+    await page.evaluate(() =>
+      localStorage.setItem("bascik-studio-view-size", "all"),
+    );
+  }
   await expect(page.getByTestId("studio-frame")).toHaveCount(2);
 });
 
@@ -270,7 +292,7 @@ test("a page's only frame cannot be removed, and the canvas says why", async ({
   page,
 }) => {
   await frameOf(page, "about.html").getByTestId("studio-frame-title").click();
-  await act(page, "studio-canvas-remove");
+  await choose(page, "view", "remove-frame");
   await expect(page.getByTestId("studio-canvas-status")).toContainText(
     "only frame of about.html",
   );

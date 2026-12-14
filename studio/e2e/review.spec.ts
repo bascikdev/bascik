@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addReviewPages, lineOf, removeReviewPages } from "./review-fixture.ts";
+import { choose } from "./menu.ts";
 
 // Review in the real studio: the canvas's Review action, the inspector's
 // findings, and the review_page tool over MCP, on a page broken on purpose
@@ -37,7 +38,7 @@ async function review(page: Page, name: string) {
     (response) => response.url().endsWith("/api/review"),
     { timeout: 60_000 },
   );
-  await page.getByTestId("studio-canvas-review").click();
+  await choose(page, "site", "check-widths");
   await expect(page.getByTestId("studio-review-summary")).toHaveText(
     `Reviewing ${name} at every width…`,
   );

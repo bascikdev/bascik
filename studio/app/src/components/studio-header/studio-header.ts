@@ -1,23 +1,31 @@
-// The studio's header: the brand and the host's links from the theme
-// (src/theme.ts checked them: each href is a path or an http(s) address).
-// The links collapse behind the menu button only when they do not fit:
-// measured, so a longer label or more links collapse sooner. The open menu
-// is a popover, so Escape, a click outside and the Tab order come from the
-// browser. With the theme unreadable the header keeps Bascik Studio's own
-// brand and shows no links: the canvas still works.
+// The studio's top bar: the brand, the menu bar, the host's links from
+// the theme (src/theme.ts checked them: each href is a path or an http(s)
+// address), the zoom readout and the panel button. With the theme
+// unreadable the header keeps Bascik Studio's own brand and shows no links:
+// the canvas still works.
 //
 // A theme with an account menu: the Simple/Advanced switch is a row of that
-// menu, not pills in the bar; the bar ends with the assistant's status (a
-// theme's `assistant`) and the person icon. On a phone (under PHONE px) or
-// when they do not fit, the bar is the brand and the menu button, and the
-// menu button opens the same account menu with the status and the links as
-// its first rows (UI rules 1 and 2).
+// menu, and the bar ends with the assistant's status (a theme's
+// `assistant`) and the person icon. Without one, Advanced mode is an item
+// of View. On a phone (under PHONE px) or when anything does not fit, the
+// bar is the brand and the menu button, and the menu button opens the
+// account menu's sheet with the menus as sections, then the status, the
+// links and the account rows (UI rules 1 and 2). Measured, so a longer
+// label or more links collapse sooner.
 import { namesOf, onAssistant, watchAssistant } from "../../lib/assistant.ts";
 import type { AssistantState } from "../../lib/assistant.ts";
 import { brand as readBrand, type Brand, type Link } from "../../lib/brand.ts";
+import {
+  commandForKey,
+  initialState,
+  type Command,
+  type KeyPress,
+  type MenuState,
+} from "../../lib/menu.ts";
 import { mode, setMode, storedMode } from "../../lib/words.ts";
+import { createMenubar } from "./menubar.ts";
 
-/** Under this width a header with an account menu always collapses. */
+/** Under this width the bar always collapses. */
 const PHONE = 640;
 
 const header = document.getElementById("header") as HTMLElement;
@@ -28,9 +36,8 @@ const label = document.getElementById("label") as HTMLElement;
 const nav = document.getElementById("nav") as HTMLElement;
 const list = document.getElementById("list") as HTMLElement;
 const button = document.getElementById("menu-button") as HTMLButtonElement;
-const modes = document.getElementById("mode") as HTMLElement;
-const simple = document.getElementById("mode-simple") as HTMLButtonElement;
-const advanced = document.getElementById("mode-advanced") as HTMLButtonElement;
+const zoom = document.getElementById("zoom") as HTMLButtonElement;
+const panel = document.getElementById("panel") as HTMLButtonElement;
 const chip = document.getElementById("chip") as HTMLAnchorElement;
 const chipText = document.getElementById("chip-text") as HTMLElement;
 const person = document.getElementById("account-button") as HTMLButtonElement;
@@ -50,15 +57,86 @@ let focusWasInMenu = false;
 /** True when the theme has an account menu. */
 let hasAccount = false;
 
-/** The popover the menu button opens: the account menu, else the nav. */
-const menu = (): HTMLElement => (hasAccount ? account : nav);
-const isOpen = (): boolean =>
-  nav.matches(":popover-open") || account.matches(":popover-open");
+/* ---- The menu bar (lib/menu.ts states its rules) ---- */
+
+const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** Send a command to whoever carries it out (the canvas, mostly). */
+function run(command: Command): void {
+  if (command === "advanced-mode") {
+    setMode(mode() === "advanced" ? "simple" : "advanced", true);
+    return;
+  }
+  document.dispatchEvent(
+    new CustomEvent("studio:command", { detail: { command } }),
+  );
+}
+
+const menubar = createMenubar(
+  {
+    bar: document.getElementById("menubar") as HTMLElement,
+    menus: document.getElementById("menus") as HTMLElement,
+    sheet: document.getElementById("sections") as HTMLElement,
+  },
+  initialState(mode(), mac),
+  run,
+  () => {
+    if (account.matches(":popover-open")) account.hidePopover();
+  },
+);
+
+/** The zoom readout and the panel button show the canvas's state. */
+function drawCanvasState(state: MenuState): void {
+  const percent = `${Math.round(state.zoom * 100)}%`;
+  zoom.textContent = percent;
+  zoom.setAttribute("aria-label", `Zoom ${percent}. Zoom to 100%`);
+  panel.setAttribute("aria-expanded", String(state.panelOpen));
+}
+
+document.addEventListener("studio:menu-state", (event) => {
+  const before = menubar.state();
+  menubar.setState((event as CustomEvent<Partial<MenuState>>).detail);
+  const now = menubar.state();
+  drawCanvasState(now);
+  // The readout's width follows its digits: measure the row again.
+  if (before.zoom !== now.zoom) fit();
+});
+document.dispatchEvent(new CustomEvent("studio:menu-ask"));
+zoom.addEventListener("click", () => run("zoom-100"));
+panel.addEventListener("click", () => run("panel"));
+
+/** True when focus is where typing goes: a field, or text being edited. */
+const typingHere = (element: Element | null): boolean =>
+  element instanceof HTMLInputElement ||
+  element instanceof HTMLTextAreaElement ||
+  element instanceof HTMLSelectElement ||
+  (element instanceof HTMLElement && element.isContentEditable) ||
+  element?.closest("dialog[open]") != null;
+
+/** Run the item a key press names (lib/menu.ts, commandForKey). */
+function shortcut(press: KeyPress): boolean {
+  const command = commandForKey(press, menubar.state());
+  if (command === null) return false;
+  run(command);
+  return true;
+}
+// A shortcut works anywhere in the studio but a text field, where the
+// keys are the field's own (Ctrl+Z undoes typing there).
+document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || typingHere(document.activeElement)) return;
+  if (shortcut(event)) event.preventDefault();
+});
+// A key pressed in a frame's page with Select on (in-frame.js sends it).
+document.addEventListener("studio:menu-key", (event) => {
+  shortcut((event as CustomEvent<KeyPress>).detail);
+});
+
+/** The popover the menu button opens: always the account menu's sheet. */
+const isOpen = (): boolean => account.matches(":popover-open");
 
 /**
- * Without an account menu: the links in the bar, then the menu button only
- * if they do not all show. With one: everything in the bar, unless the
- * window is a phone's or it does not fit; then the brand and the menu
+ * Everything in the bar, unless the window is a phone's or something does
+ * not fit (the row, or the host's links); then the brand and the menu
  * button.
  */
 const fit = (): void => {
@@ -67,74 +145,70 @@ const fit = (): void => {
   button.hidden = true;
   delete header.dataset.collapsed;
   label.hidden = label.textContent === "";
-  if (hasAccount) {
-    const tight =
-      innerWidth < PHONE ||
-      nav.scrollWidth > nav.clientWidth ||
-      bar.scrollWidth > bar.clientWidth;
-    if (tight) {
-      header.dataset.collapsed = "";
-      button.hidden = false;
-    }
-  } else if (nav.scrollWidth > nav.clientWidth) {
+  // scrollWidth rounds up and clientWidth down, so a box of a fractional
+  // width reads 1px over when nothing is: more than 1 is an overflow.
+  const tight =
+    innerWidth < PHONE ||
+    nav.scrollWidth > nav.clientWidth + 1 ||
+    bar.scrollWidth > bar.clientWidth + 1;
+  if (tight) {
+    menubar.close();
+    header.dataset.collapsed = "";
     button.hidden = false;
   }
   if (hadFocus && !button.hidden) button.focus();
 };
 
-/** Open a menu under the button that opens it, right edges lined up. */
-for (const popover of [nav, account]) {
-  popover.addEventListener("beforetoggle", (event): void => {
-    if ((event as ToggleEvent).newState === "open") {
-      const opener = button.hidden ? person : button;
-      const at = opener.getBoundingClientRect();
-      popover.style.top = `${at.bottom + 4}px`;
-      popover.style.right = `${document.documentElement.clientWidth - at.right}px`;
-    } else {
-      focusWasInMenu = popover.contains(document.activeElement);
-    }
-  });
-  popover.addEventListener("toggle", (event): void => {
-    const open = (event as ToggleEvent).newState === "open";
-    const opener = popover === account && button.hidden ? person : button;
-    opener.setAttribute("aria-expanded", String(open));
-    if (open) {
-      // The nav: its first link. The account menu: its first row that is
-      // drawn (the status and the bar's links are drawn only on a phone).
-      const rows = popover === nav ? "a" : "a, button";
-      [...popover.querySelectorAll<HTMLElement>(rows)]
-        .find((row) => row.getClientRects().length > 0)
-        ?.focus();
-      return;
-    }
-    popover.style.top = popover.style.right = "";
-    if (focusWasInMenu) opener.focus();
-    fit();
-  });
-  popover.addEventListener("focusout", (event): void => {
-    const next = event.relatedTarget as Node | null;
-    if (
-      popover.matches(":popover-open") &&
-      next &&
-      next !== button &&
-      next !== person &&
-      !popover.contains(next)
-    ) {
-      popover.hidePopover();
-    }
-  });
-}
+/** Open the sheet under the button that opens it, right edges lined up. */
+account.addEventListener("beforetoggle", (event): void => {
+  if ((event as ToggleEvent).newState === "open") {
+    const opener = button.hidden ? person : button;
+    const at = opener.getBoundingClientRect();
+    account.style.top = `${at.bottom + 4}px`;
+    account.style.right = `${document.documentElement.clientWidth - at.right}px`;
+  } else {
+    focusWasInMenu = account.contains(document.activeElement);
+  }
+});
+account.addEventListener("toggle", (event): void => {
+  const open = (event as ToggleEvent).newState === "open";
+  const opener = button.hidden ? person : button;
+  opener.setAttribute("aria-expanded", String(open));
+  if (open) {
+    // Its first row that is drawn (the menus, the status and the bar's
+    // links are drawn only while the bar is collapsed).
+    [...account.querySelectorAll<HTMLElement>("summary, a, button")]
+      .find((row) => row.getClientRects().length > 0)
+      ?.focus();
+    return;
+  }
+  account.style.top = account.style.right = "";
+  if (focusWasInMenu) opener.focus();
+  fit();
+});
+account.addEventListener("focusout", (event): void => {
+  const next = event.relatedTarget as Node | null;
+  if (
+    account.matches(":popover-open") &&
+    next &&
+    next !== button &&
+    next !== person &&
+    !account.contains(next)
+  ) {
+    account.hidePopover();
+  }
+});
 
 /* ---- Simple or Advanced words (lib/words.ts states the rules) ---- */
 
 const drawMode = (): void => {
-  simple.setAttribute("aria-pressed", String(mode() === "simple"));
-  advanced.setAttribute("aria-pressed", String(mode() === "advanced"));
   menuMode.setAttribute("aria-checked", String(mode() === "advanced"));
+  // The panel's name in the studio's words (View, Show panel / inspector).
+  panel.setAttribute("aria-label", mode() === "simple" ? "Panel" : "Inspector");
+  menubar.setState({ mode: mode() });
+  fit();
 };
 document.addEventListener("studio:mode", drawMode);
-simple.addEventListener("click", () => setMode("simple", true));
-advanced.addEventListener("click", () => setMode("advanced", true));
 menuMode.addEventListener("click", () =>
   setMode(mode() === "advanced" ? "simple" : "advanced", true),
 );
@@ -225,19 +299,19 @@ function draw(theme: Brand): void {
   list.replaceChildren(
     ...theme.links.map((link, i) => barLink(link, `studio-header-link-${i}`)),
   );
+  // The bar's links again, for the sheet on a phone.
+  menuLinks.replaceChildren(
+    ...theme.links.map((link, i) =>
+      menuRow(link, `studio-header-menu-link-${i}`),
+    ),
+  );
   if (theme.account) {
     hasAccount = true;
-    modes.hidden = true;
+    menubar.setState({ accountMenu: true });
+    menuMode.hidden = false;
     person.hidden = false;
     person.setAttribute("aria-label", theme.account.label);
-    button.popoverTargetElement = account;
-    button.setAttribute("aria-controls", account.id);
-    // The bar's links again, for the menu on a phone.
-    menuLinks.replaceChildren(
-      ...theme.links.map((link, i) =>
-        menuRow(link, `studio-header-menu-link-${i}`),
-      ),
-    );
+
     accountLinks.replaceChildren(
       ...theme.account.links.map((link, i) =>
         menuRow(link, `studio-header-account-link-${i}`),
@@ -258,7 +332,6 @@ function draw(theme: Brand): void {
 }
 
 new ResizeObserver((): void => {
-  if (nav.matches(":popover-open")) nav.hidePopover();
   if (account.matches(":popover-open")) account.hidePopover();
   fit();
 }).observe(bar);
