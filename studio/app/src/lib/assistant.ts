@@ -62,14 +62,14 @@ export const TIMEOUT_MS = 10_000;
 /** The newest read started; an answer to an older one is dropped. */
 let reads = 0;
 
-async function check(address: string): Promise<void> {
+async function check(address: string, timeout: number): Promise<void> {
   const read = ++reads;
   let next: AssistantState;
   try {
     const response = await fetch(address, {
       credentials: "include",
       headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeout),
     });
     next = stateOf(response.status, await response.json().catch(() => null));
   } catch {
@@ -81,9 +81,9 @@ async function check(address: string): Promise<void> {
 }
 
 /** Start reading the status address. The header calls it, once. */
-export function watchAssistant(address: string): void {
-  void check(address);
+export function watchAssistant(address: string, timeout = TIMEOUT_MS): void {
+  void check(address, timeout);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void check(address);
+    if (document.visibilityState === "visible") void check(address, timeout);
   });
 }

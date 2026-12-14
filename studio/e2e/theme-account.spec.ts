@@ -447,6 +447,21 @@ for (const scheme of ["light", "dark"] as const) {
       "studio-connect-connected",
       "studio-connect-example-0",
     ]);
+    // And the phone's menu, with the status as its first row.
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.getByTestId("studio-header-menu-button").click();
+    await expect(
+      page.getByTestId("studio-header-menu-assistant"),
+    ).toBeVisible();
+    found.push(
+      ...(await contrasts(page, [
+        "studio-header-menu-assistant",
+        "studio-header-account-link-0",
+        "studio-header-menu-mode",
+        "studio-header-account-last",
+      ])),
+    );
     for (const { id, least } of found) {
       expect(Number.isFinite(least), `${id} has text measured`).toBe(true);
       expect(least, `${id} in ${scheme}`).toBeGreaterThanOrEqual(4.5);
