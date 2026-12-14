@@ -440,9 +440,9 @@ test("the canvas says how to connect an agent, with a command that works, folded
   await expect(page.getByTestId("studio-connect-claude")).toHaveText(
     `claude mcp add bascik-studio -- ${command}`,
   );
-  // The design guidance hint is the design-intel README's command, verbatim.
-  await expect(page.getByTestId("studio-connect-design")).toHaveText(
-    "npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y",
+  // The only commands are the two that connect an agent.
+  await expect(page.getByTestId("studio-connect")).not.toContainText(
+    "skills add",
   );
   // The command, run as an agent's client runs it, is the studio's MCP server.
   const server = spawn("sh", ["-c", command], {

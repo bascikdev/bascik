@@ -13,10 +13,11 @@ import {
   restingOpen,
 } from "./narrow.ts";
 import {
-  fitView,
+  fitRows,
   fitWidth,
   MIN_READABLE,
   parseView,
+  rowSteps,
   zoomAt,
   type View,
 } from "./view.ts";
@@ -275,6 +276,8 @@ function drawView(): void {
   world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
   // A frame's title is drawn in the world, so it would shrink with it.
   world.style.fontSize = `${0.8125 / view.scale}rem`;
+  // The titles' height in the world follows the zoom, so the rows move.
+  if (view.scale !== placedAt) placeFrames();
   canvas.style.backgroundPosition = `${view.x}px ${view.y}px`;
   fitButton.textContent = `${Math.round(view.scale * 100)}%`;
   sessionStorage.setItem(VIEW_KEY, JSON.stringify(view));
@@ -284,14 +287,49 @@ function drawView(): void {
   drawOffer();
 }
 
+/** Draw a frame's size and place across; placeFrames sets its place down. */
 function drawFrame(frame: Frame, element: HTMLElement): void {
   element.style.left = `${frame.x}px`;
-  element.style.top = `${frame.y}px`;
   element.style.width = `${frame.width}px`;
   // The title sits above the page, so the page itself is `height` tall.
   part(element, "view").style.height = `${frame.height}px`;
   fitTitle(frame, element);
 }
+
+/** The title band's height on screen, in px, the same for every frame. */
+let band = 0;
+/** How many bands each frame is drawn below its place (view.ts, rowSteps). */
+let steps = new Map<string, number>();
+/** The zoom the frames were last placed at. */
+let placedAt = 0;
+
+/**
+ * Place every frame down the canvas: at its own place, pushed down by the
+ * title bands of the rows above it (view.ts, rowSteps), so a frame never
+ * overlaps another at any zoom. The band is measured from a drawn frame:
+ * its height less its page's. O(frames squared).
+ */
+function placeFrames(): void {
+  placedAt = view.scale;
+  const entries = [...shown.values()];
+  const first = entries[0];
+  if (first) {
+    band =
+      Math.max(0, first.element.offsetHeight - first.frame.height) * view.scale;
+  }
+  const counts = rowSteps(entries.map((entry) => entry.frame));
+  steps = new Map(entries.map((entry, i) => [entry.frame.id, counts[i]]));
+  for (const { frame, element } of entries) {
+    element.style.top = `${drawnTop(frame)}px`;
+  }
+}
+
+// A title's font arriving late changes the band's height: place again.
+void document.fonts.ready.then(placeFrames);
+
+/** Where a frame's title starts down the world, as drawn. */
+const drawnTop = (frame: Frame): number =>
+  frame.y + ((steps.get(frame.id) ?? 0) * band) / view.scale;
 
 /**
  * A frame's title is "name · W × H" when that fits the frame's drawn width;
@@ -354,7 +392,8 @@ const room = () => {
 function inView(frame: Frame): boolean {
   const area = room();
   const left = view.x + frame.x * view.scale;
-  const top = view.y + frame.y * view.scale;
+  // The page, under its title.
+  const top = view.y + drawnTop(frame) * view.scale + band;
   const width = frame.width * view.scale;
   const height = frame.height * view.scale;
   const across = Math.min(left + width, area.width) - Math.max(left, 0);
@@ -585,6 +624,7 @@ async function refresh(): Promise<void> {
     // Its page is gone, and the words typed in it with it.
     if (typing?.frame === id) setTyping(null);
   }
+  placeFrames();
   select(selected);
   drawSwitcher();
   if (fitOnLoad && shown.size > 0) {
@@ -617,7 +657,9 @@ function fit(): void {
 function fitOne(frame: Frame): void {
   const { top, width } = room();
   const fitted = fitWidth(frame, { width });
-  view = { ...fitted, y: fitted.y + top };
+  // Its title's top at the margin: pushed down its bands, on screen.
+  const pushed = (steps.get(frame.id) ?? 0) * band;
+  view = { ...fitted, y: fitted.y + top - pushed };
   focused = frame.id;
   drawView();
 }
@@ -701,14 +743,13 @@ function fitAll(): void {
 /** Fit the view to some frames, as fitAll does to every frame. */
 function fitTo(frames: Frame[]): void {
   const { top, width, height } = room();
-  const first = shown.values().next().value?.element;
-  const band = first
-    ? part(first, "view").getBoundingClientRect().top -
-      part(first, "title").getBoundingClientRect().top
-    : 0;
-  const fitted = fitView(frames, { width, height: height - band });
-  // A frame's place is its title's top, so the frames' boxes start there
-  // and the band adds to their height: room for it was kept out above.
+  // The titles and the rows they push down are kept in the room (view.ts).
+  const fitted = fitRows(
+    frames,
+    frames.map((frame) => steps.get(frame.id) ?? 0),
+    band,
+    { width, height },
+  );
   view = { ...fitted, y: fitted.y + top };
   drawView();
 }
@@ -764,6 +805,7 @@ function drag(event: PointerEvent, id: string, kind: "move" | "size"): void {
               height: Math.max(200, from.height + y),
             };
       drawFrame(entry.frame, entry.element);
+      placeFrames();
     },
     (moved) => {
       held = null;
@@ -792,6 +834,7 @@ function nudge(event: KeyboardEvent, id: string): void {
     y: entry.frame.y + delta[1],
   };
   drawFrame(entry.frame, entry.element);
+  placeFrames();
   void send("POST", "/api/frame", {
     id,
     x: entry.frame.x,

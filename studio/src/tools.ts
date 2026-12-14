@@ -105,7 +105,7 @@ export const STUDIO_INSTRUCTIONS = [
   "- Design for 360px first; it must hold from 360 up to very wide screens: cap content, keep backgrounds full width.",
   "- For a requested look, first set_tokens (accent, link, surface, text, font), so header, footer, links and buttons match.",
   "- Every change answers with a page's review findings: fix every finding at its source before saying it is done, and review_page the other pages it names. Shared component: fix the component (every page using it improves) and say which pages change. Never hide a finding with a one-page variant. Only outside the project (shared with other sites): say what is wrong and ask first. Look at the screenshots; check notChecked yourself or say so.",
-  "- Follow the person's installed design guidance or design skills. Add some with: npx skills add collin-thomas/design-intel -a universal -a claude-code --copy -y",
+  "- Follow the person's installed design guidance or design skills.",
   "- Say what you changed and in which file.",
 ].join("\n");
 

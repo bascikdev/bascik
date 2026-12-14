@@ -1,5 +1,5 @@
 <!-- @bascik
-The studio's header: the brand (logo, and its label while there is room) and the host's links. With no theme it is Bascik Studio's logo and no links; a theme (`--theme`, `src/theme.ts`) names the brand, where the logo leads (`home`), and links such as an account page or sign-out, so a host gives people their way around without the studio knowing about accounts. The bar is one row at every width: when the links do not fit beside the brand they move behind a menu button, whose menu opens under it (adapted from the `site-header` example component: measured, not set by breakpoints).
+The studio's header: the brand (logo, and its label while there is room) and the host's links. With no theme it is Bascik Studio's logo, no links, and the Simple/Advanced switch; a theme (`--theme`, `src/theme.ts`) names the brand, where the logo leads (`home`), and links, so a host gives people their way around without the studio knowing about accounts. A theme with an `account` puts one person icon button at the end of the bar, opening the account menu (the host's links, the Simple/Advanced switch as one row showing its state, and the host's last item, such as sign-out); the switch then leaves the bar. A theme with an `assistant` adds a small status link before it: a dot and "AI connected", "Connect AI", or "AI assistant" when the studio could not check (`lib/assistant.ts`, the same state as the panel's section). The bar is one row at every width: when the links do not fit beside the brand they move behind a menu button, whose menu opens under it (adapted from the `site-header` example component: measured, not set by breakpoints); with an account menu, a phone (under 640px) or a bar that does not fit shows only the brand and the menu button, and its menu holds the status, the links and the account menu's rows.
 
 Props and slots: none. Around it: the page's first row, above `<main>`. It reads `/api/theme/theme.json` once and sets the document's title to the brand's name.
 -->
@@ -102,7 +102,47 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
   .link:focus-visible {
     outline-offset: -2px;
   }
-  .menu-button {
+  /* The assistant's status: a small link, a dot and a word or two. */
+  .chip {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-2);
+    min-block-size: 2.75rem;
+    padding-inline: var(--space-2);
+    border-radius: var(--r-sm);
+    color: var(--text);
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .chip:hover {
+    background: var(--pressed);
+  }
+  .chip-mark {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem var(--space-2);
+    border: var(--line) solid var(--border-strong);
+    border-radius: 999px;
+    gap: var(--space-2);
+  }
+  .dot {
+    flex: none;
+    inline-size: 0.5rem;
+    block-size: 0.5rem;
+    border-radius: 50%;
+    background: var(--text-muted);
+  }
+  [data-state="connected"] .dot {
+    background: var(--ok);
+  }
+  /* Not connected: no dot, the words are the call. */
+  [data-state="none"] .dot {
+    display: none;
+  }
+  .menu-button,
+  .account-button {
     display: flex;
     flex: none;
     align-items: center;
@@ -117,8 +157,117 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
     color: var(--text);
     cursor: pointer;
   }
-  .menu-button:hover {
+  .menu-button:hover,
+  .account-button:hover,
+  .account-button[aria-expanded="true"] {
     background: var(--pressed);
+  }
+  .account-button {
+    margin-inline-start: 0;
+  }
+  .person {
+    display: block;
+    inline-size: 1.375rem;
+    block-size: 1.375rem;
+  }
+  /* The account menu: rows under the button that opened it, right edges
+     lined up; the script sets its top and right. On the panel's surface,
+     where muted text keeps 4.5:1 (style.css). */
+  .account:popover-open {
+    position: fixed;
+    inset: auto auto auto auto;
+    display: flex;
+    flex-direction: column;
+    inline-size: min(18rem, calc(100vw - 2 * var(--space-2)));
+    margin: 0;
+    padding: var(--space-1);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--float);
+  }
+  .account-list {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    inline-size: 100%;
+    min-block-size: 2.75rem;
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--text);
+    font-weight: 500;
+    text-align: start;
+    text-decoration: none;
+  }
+  .row:hover {
+    background: var(--pressed);
+  }
+  .row:focus-visible {
+    outline-offset: -2px;
+  }
+  .separator {
+    block-size: 1px;
+    margin: var(--space-1) 0;
+    border: 0;
+    background: var(--border-strong);
+    opacity: 0.4;
+  }
+  /* The words switch: its name and what it means, then a switch that
+     shows on or off. */
+  .switch-row {
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-block: var(--space-2);
+    white-space: normal;
+  }
+  .switch-words {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+  .switch-note {
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+    font-weight: 400;
+  }
+  .switch {
+    position: relative;
+    flex: none;
+    inline-size: 2.25rem;
+    block-size: 1.25rem;
+    border: var(--line) solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--field);
+  }
+  .switch::after {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-start: 0.1875rem;
+    inline-size: 0.8125rem;
+    block-size: 0.8125rem;
+    border-radius: 50%;
+    background: var(--border-strong);
+    content: "";
+    translate: 0 -50%;
+  }
+  [aria-checked="true"] > .switch {
+    border-color: var(--accent-line);
+    background: var(--accent);
+  }
+  [aria-checked="true"] > .switch::after {
+    inset-inline-start: auto;
+    inset-inline-end: 0.1875rem;
+    background: var(--on-accent);
   }
   /* Three bars that become a cross while the menu is open. */
   .menu-icon,
@@ -164,6 +313,17 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
         rotate 150ms ease-out;
     }
   }
+  /* With an account menu, collapsed: the brand and the menu button only. */
+  .header[data-collapsed] .bar > .nav,
+  .header[data-collapsed] .bar > .chip,
+  .header[data-collapsed] .bar > .account-button {
+    display: none;
+  }
+  /* The account menu's copy of the status and the bar's links shows only
+     while they are not in the bar. */
+  .header:not([data-collapsed]) .collapsed-only {
+    display: none;
+  }
   /* Collapsed: the links did not fit, so the nav leaves the bar. */
   .bar:has(> .menu-button:not([hidden])) .nav:not(:popover-open) {
     display: none;
@@ -198,7 +358,7 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
     padding-inline: var(--space-3);
   }
 </style>
-<header class="header" data-testid="studio-header">
+<header class="header" id="header" data-testid="studio-header">
   <div class="bar" id="bar">
     <a class="brand" id="brand" data-testid="studio-brand"
       ><img
@@ -224,6 +384,7 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
            the menu with them. -->
       <div
         class="mode"
+        id="mode"
         role="group"
         aria-label="Words the studio uses"
         data-testid="studio-mode"
@@ -251,6 +412,41 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
       </div>
       <ul class="list" id="list" data-testid="studio-header-links"></ul>
     </nav>
+    <a
+      class="chip"
+      id="chip"
+      hidden
+      data-state="unknown"
+      data-testid="studio-header-assistant"
+      ><span class="chip-mark"
+        ><span class="dot" aria-hidden="true"></span
+        ><span id="chip-text">AI assistant</span></span
+      ></a
+    >
+    <button
+      class="account-button"
+      id="account-button"
+      type="button"
+      popovertarget="account"
+      aria-controls="account"
+      aria-expanded="false"
+      aria-label="Account"
+      data-testid="studio-header-account-button"
+      hidden
+    >
+      <svg
+        class="person"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.75"
+        stroke-linecap="round"
+        aria-hidden="true"
+      >
+        <circle cx="12" cy="8.5" r="3.75" />
+        <path d="M4.75 20c.9-3.6 3.75-5.75 7.25-5.75s6.35 2.15 7.25 5.75" />
+      </svg>
+    </button>
     <button
       class="menu-button"
       id="menu-button"
@@ -264,6 +460,57 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
     >
       <span class="menu-icon"></span>
     </button>
+  </div>
+  <!-- The account menu (a theme's `account`): the person icon opens it;
+       on a phone the menu button does, and the status and the links are
+       its first rows. -->
+  <div
+    class="account"
+    id="account"
+    popover
+    data-testid="studio-header-account-menu"
+  >
+    <a
+      class="row collapsed-only"
+      id="menu-assistant"
+      hidden
+      data-state="unknown"
+      data-testid="studio-header-menu-assistant"
+      ><span class="dot" aria-hidden="true"></span
+      ><span id="menu-assistant-text">AI assistant</span></a
+    >
+    <ul
+      class="account-list collapsed-only"
+      id="menu-links"
+      data-testid="studio-header-menu-links"
+    ></ul>
+    <ul
+      class="account-list"
+      id="account-links"
+      data-testid="studio-header-account-links"
+    ></ul>
+    <button
+      type="button"
+      class="row switch-row"
+      id="menu-mode"
+      role="switch"
+      aria-checked="false"
+      data-testid="studio-header-menu-mode"
+    >
+      <span class="switch-words"
+        ><span>Advanced mode</span
+        ><span class="switch-note"
+          >Shows the developer's words and the code</span
+        ></span
+      ><span class="switch" aria-hidden="true"></span>
+    </button>
+    <hr class="separator" id="account-separator" hidden />
+    <a
+      class="row"
+      id="account-last"
+      hidden
+      data-testid="studio-header-account-last"
+    ></a>
   </div>
 </header>
 <script src="studio-header.ts"></script>

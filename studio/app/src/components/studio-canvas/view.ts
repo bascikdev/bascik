@@ -65,6 +65,61 @@ export function fitView(
 }
 
 /**
+ * How many title bands each box is drawn below its place, so no two frames
+ * overlap. A frame's title sits above its page at one size on screen, so in
+ * the world it is `band / scale` tall: taller than the gap between rows when
+ * the canvas is zoomed out. The rule: a box is pushed down one band more
+ * than the most any box wholly above it is pushed (above: its bottom at or
+ * over this box's top, wherever it is across), and not at all with none
+ * above. Boxes side by side on a row are pushed alike, so rows stay rows;
+ * the vertical order never changes. O(boxes squared); a canvas holds at
+ * most 100 frames.
+ */
+export function rowSteps(boxes: readonly Box[]): number[] {
+  const steps = boxes.map(() => 0);
+  const order = boxes.map((_, i) => i).sort((a, b) => boxes[a].y - boxes[b].y);
+  for (const i of order) {
+    for (const j of order) {
+      if (boxes[j].y >= boxes[i].y) break;
+      if (boxes[j].y + boxes[j].height <= boxes[i].y) {
+        steps[i] = Math.max(steps[i], steps[j] + 1);
+      }
+    }
+  }
+  return steps;
+}
+
+/**
+ * The view that shows every box with its title band (`band` px tall on
+ * screen, whatever the zoom), the boxes pushed down by `steps` bands
+ * (rowSteps), centered in the window with fitView's margin. The scale is
+ * chosen with the bands kept out of the room, so all of it fits.
+ */
+export function fitRows(
+  boxes: readonly Box[],
+  steps: readonly number[],
+  band: number,
+  window: { width: number; height: number },
+): View {
+  if (boxes.length === 0) return fitView(boxes, window);
+  const bands = Math.max(...steps) + 1;
+  const fitted = fitView(boxes, {
+    width: window.width,
+    height: window.height - bands * band,
+  });
+  const scale = fitted.scale;
+  const top = Math.min(
+    ...boxes.map((box, i) => box.y * scale + steps[i] * band),
+  );
+  const bottom = Math.max(
+    ...boxes.map(
+      (box, i) => (box.y + box.height) * scale + (steps[i] + 1) * band,
+    ),
+  );
+  return { scale, x: fitted.x, y: (window.height - (bottom - top)) / 2 - top };
+}
+
+/**
  * The smallest zoom a frame is fitted at: at 50% a page's 16px body text is
  * drawn 8 CSS px (16 device px on a 2x display), the smallest size its words
  * still read at; headings, buttons and layout read plainly. A 1280 frame

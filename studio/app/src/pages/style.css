@@ -50,6 +50,10 @@
      accent, so "on" never reads as the primary action. */
   --accent-soft: light-dark(#f2ffdd, #5a6949);
   --focus: var(--accent-line);
+  /* Something working, such as a connected assistant: a dot or a mark,
+     3:1 or more on --surface and --elevated, never the only sign (words
+     say it too). */
+  --ok: light-dark(#1a7f37, #4ac26b);
 
   /* Type: the docs' sans for every word of the interface, the docs' mono
      for code only (file paths, tag names, CSS values, commands). Three
