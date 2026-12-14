@@ -64,6 +64,11 @@
   /* Running text stops at about 75 characters a line (42rem at the body size); code, demos, and tables keep the
      full column. */
   --measure: 42rem;
+  /* The sticky header's height (its 60px bar and 1px bottom border) and the space above the first line of each
+     column. The sidebar and "On this page" columns stick at --header-height and start --column-top below it, the
+     same as the content, so the three columns' first lines sit on one line. */
+  --header-height: 61px;
+  --column-top: 38px;
   /* The curve and duration for a panel that opens or closes. Color and fill changes elsewhere run 0.15s with the
      browser's default ease, written where they are set. */
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
@@ -377,7 +382,7 @@ body {
 
 .docs-content {
   grid-column: 2;
-  padding: 38px 48px 80px;
+  padding: var(--column-top) 48px 80px;
   min-width: 0;
   overflow-x: hidden;
 }

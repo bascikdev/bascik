@@ -221,3 +221,27 @@ test("at 360 pixels a demo's file path ends in an ellipsis inside its header", a
     demoBox.x + demoBox.width,
   );
 });
+
+test("the sidebar, the content and the table of contents start on one line", async ({
+  page,
+}) => {
+  for (const width of [1024, 1440, 1920, 3840]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/getting-started");
+    const label = (await page
+      .locator("#main-content > p.section-label")
+      .boundingBox())!;
+    const heading = (await page
+      .getByTestId("docs-sidebar-heading")
+      .first()
+      .boundingBox())!;
+    expect(Math.abs(heading.y - label.y), `sidebar at ${width}`).toBeLessThan(
+      1,
+    );
+    const tocTitle = page.getByTestId("docs-toc-title");
+    if (await tocTitle.isVisible()) {
+      const toc = (await tocTitle.boundingBox())!;
+      expect(Math.abs(toc.y - label.y), `toc at ${width}`).toBeLessThan(1);
+    }
+  }
+});

@@ -8,10 +8,10 @@
   grid-column: 1;
   grid-row: 1;
   border-right: 1px solid var(--border);
-  padding: 32px 22px 32px 0;
+  padding: var(--column-top) 22px 32px 0;
   position: sticky;
-  top: 88px;
-  height: calc(100vh - 88px);
+  top: var(--header-height);
+  height: calc(100vh - var(--header-height));
   overflow-y: auto;
 }
 
@@ -95,11 +95,11 @@
   grid-column: 3;
   grid-row: 1;
   position: sticky;
-  top: 104px;
+  top: var(--header-height);
   align-self: start;
-  max-height: calc(100vh - 120px);
+  max-height: calc(100vh - var(--header-height));
   overflow-y: auto;
-  padding: 8px 0 28px 28px;
+  padding: var(--column-top) 0 28px 28px;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
