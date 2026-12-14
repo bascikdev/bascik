@@ -62,7 +62,7 @@ Set `scripts.importRoot` in `bascik.config.ts` to point the alias at a different
 How an edit to an alias-imported helper takes effect depends on the script kind:
 
 - **Build scripts:** A helper rebuilds the pages that depend on it only when its path is covered by `directory.*` or `pipeline.watchPaths`. A module in a component's folder or in the pages folder is covered already. The import-root watcher invalidates request-time modules but does not trigger compilation, so add build helper directories such as `src/lib/` to `pipeline.watchPaths`. See [Watch Paths](/watch-paths).
-- **Server scripts and API routes:** A helper imported at request time by a `src=` script or API route is reloaded on the next request, together with every module that imports it. See [Server Scripts](/scripts/server#shared-helper-modules) for the inline-script exception.
+- **Server scripts and API routes:** A helper imported at request time by a `src=` script or API route is reloaded on the next request, together with every module that imports it. That holds for a helper anywhere in the project (a root-level `lib/` included) and in a folder outside it that is the import root, a component root, or listed in `pipeline.watchPaths`; list a shared folder beside the project there. See [Server Scripts](/scripts/server#shared-helper-modules) for the inline-script exception.
 
 ## npm Packages
 

@@ -27,6 +27,8 @@ import { startServer } from "./server.ts";
 import { BascikConfig } from "./config.ts";
 import { installModuleGraphHook } from "./module-graph.ts";
 import { getImportRoot } from "./import-root.ts";
+import { sourceWatchRoot } from "./watch-root.ts";
+import { resolve } from "node:path";
 import { exitAfterStopping } from "./exit-stoppers.ts";
 import { recordStaticAssetChange } from "./sse.ts";
 
@@ -69,7 +71,18 @@ export const startDevServer = (
   // function itself refuses to install outside development.
   installModuleGraphHook({
     projectRoot: process.cwd(),
-    extraRoots: [getImportRoot()],
+    // Every folder the config names as source, wherever it lies: a shared
+    // components folder or a pipeline.watchPaths folder beside the project
+    // reloads the request-time modules that import from it.
+    extraRoots: [
+      getImportRoot(),
+      ...(BascikConfig.directory?.components ?? []).map((root) =>
+        resolve(process.cwd(), root),
+      ),
+      ...(BascikConfig.pipeline?.watchPaths ?? []).map((pattern) =>
+        resolve(process.cwd(), sourceWatchRoot(pattern)),
+      ),
+    ],
     isDev: !BascikConfig.isBuild && !BascikConfig.isProdServer,
   });
   // Installed before the watcher starts and before any live-reload
