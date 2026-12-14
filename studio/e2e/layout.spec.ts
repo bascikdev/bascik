@@ -172,11 +172,28 @@ async function audit(): Promise<string[]> {
     problems.push("header: its contents are cut off");
   }
   const items = [...bar.children].filter(shown);
-  const middle = (barBox.top + barBox.bottom) / 2;
+  // Equal room above and below each item (UI rule 6), inside the row's
+  // padding, and the row's buttons one height.
+  const inner = {
+    top: barBox.top + parseFloat(getComputedStyle(bar).paddingTop),
+    bottom: barBox.bottom - parseFloat(getComputedStyle(bar).paddingBottom),
+  };
+  const heights = items
+    .filter((item) => item.tagName === "BUTTON")
+    .map((item) => box(item).height);
+  if (heights.length > 1 && Math.max(...heights) - Math.min(...heights) > 0.5) {
+    problems.push(
+      `header: buttons of different heights (${heights.join(", ")})`,
+    );
+  }
   for (const item of items) {
     const b = box(item);
-    if (Math.abs((b.top + b.bottom) / 2 - middle) > 1) {
-      problems.push(`header: ${nameOf(item)} off the row's center line`);
+    const above = b.top - inner.top;
+    const below = inner.bottom - b.bottom;
+    if (Math.abs(above - below) > 1) {
+      problems.push(
+        `header: ${nameOf(item)} not centered (${above.toFixed(1)} above, ${below.toFixed(1)} below)`,
+      );
     }
     if (b.left < barBox.left - 0.5 || b.right > barBox.right + 0.5) {
       problems.push(`header: ${nameOf(item)} cut off`);

@@ -178,6 +178,12 @@ test("at 720 wide the changed frame fills the canvas: its width, at a readable z
     await expect.poll(() => mostlyInCanvas(page, "about.html")).toBe(true);
     // One 1280 frame across 720 - 2 × 16: 54%, never every frame (under 30%).
     expect(await zoom(page)).toBe(Math.round(((720 - 32) / 1280) * 100));
+    // The frame fitted is the changed one.
+    const about = await frameOf(page, "about.html").getAttribute("data-frame");
+    await expect(page.getByTestId("studio-canvas")).toHaveAttribute(
+      "data-focused",
+      about!,
+    );
   } finally {
     await restoreAbout();
   }
