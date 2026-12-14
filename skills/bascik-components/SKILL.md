@@ -1,6 +1,6 @@
 ---
 name: bascik-components
-description: Decide what becomes a Bascik component and write component CSS and TypeScript that keep working with several instances on a page. Use when a page is turning into a big block of HTML, when deciding whether to split a section, pass a prop, or use a slot; when writing or debugging a component's <style>, companion .css, or <script>; when a component works once but breaks with two instances; when compiled class or ID names look wrong; when adding tabs, dialogs, menus, toggles, forms, fetch calls, storage, or events between components without a framework; when setting up design tokens, dark mode, a theme toggle, or fonts; or when configuring deduplicateCss, preserve, data-bascik-preserve, or Tailwind. Includes a CSS token checker.
+description: Decide what becomes a Bascik component and write component CSS and TypeScript that keep working with several instances on a page. Use when a page is turning into a big block of HTML, when deciding whether to split a section, pass a prop, or use a slot; when writing or debugging a component's <style>, companion .css, or <script>; when a component works once but breaks with two instances; when compiled class or ID names look wrong; when adding tabs, dialogs, menus, toggles, forms, fetch calls, storage, or events between components without a framework; when setting up design tokens, dark mode, a theme toggle, or fonts; when layering surfaces, choosing text colors, line length, and spacing, or animating a panel that opens and closes; or when configuring deduplicateCss, preserve, data-bascik-preserve, or Tailwind. Includes a CSS token checker.
 license: MIT
 metadata:
   author: bascik
@@ -272,6 +272,9 @@ Production builds shorten these to hashes. Never hard-code a scoped name. Tests 
 
     A plain `max-width` with `margin-inline: auto` on an inner element does the same job. Hang decorations from the content column, not the screen edge, never size text or a drawing with an uncapped `vw` (use `clamp()`), and repeat a pattern or ribbon enough to pass the widest screen. In a row of two colored halves, each half's content stays inside the middle column.
 
+11. **Surfaces step toward the reader; text has three strengths.** A raised surface (card, popover, menu, code block) is lighter than the canvas it sits on in both themes, so in light mode panels are white on a tinted canvas, never gray on white. A hover fill is its own token, a translucent fill (dark in light mode, white in dark mode), never the raised color, which vanishes on a raised surface. Headings use the text color, running prose one step softer, and only metadata and navigation the muted color. Cap prose paragraphs and lists at about 42rem (75 characters); code, demos, and tables keep the full column. Read `/how-to/surfaces-spacing-motion`.
+12. **A panel opens without making the page jump.** Animate a one-row grid from `grid-template-rows: 0fr` to `1fr` with `visibility`, and put padding and borders on an element inside the clipping one (`min-height: 0; overflow: hidden`), or the closed panel leaves a strip. Fade and move an overlay with `@starting-style` and `transition-behavior: allow-discrete`. 150ms for colors and fills; 250ms with one shared easing token for opening and closing. Read `/how-to/surfaces-spacing-motion#open-and-close-without-a-jump`.
+
 ## Theming
 
 Global tokens use `light-dark()` with `color-scheme: light dark`, and `:root[data-theme="light|dark"]` pins the scheme. A head script applies the saved choice before first paint; a toggle button saves it. Copy both: `add-example.mjs theme-toggle theme-init`, and the token stylesheet with `add-example.mjs starter-site/src/pages/css/styles.css`.
@@ -315,6 +318,7 @@ Use the `bascik-images` skill for responsive assets, its WebP generator, image l
 | `name` on fields, radios, `<details>`, `<iframe>`, `<map>`               | `/component-best-practices#name-form-controls-and-groups`           |
 | Pick an interactivity pattern (fetch, storage, events, delegation, a11y) | `/how-to/interactivity`                                             |
 | Set up tokens, dark mode, fonts, Tailwind                                | `/how-to/theming`                                                   |
+| Layer surfaces, set text strengths, line length, spacing, and motion     | `/how-to/surfaces-spacing-motion`                                   |
 | Optimize images locally and wire responsive WebP into native HTML        | `/how-to/optimizing-images`                                         |
 | Style a child component's root from its parent                           | `/attribute-inheritance`                                            |
 | Use TypeScript in a component script                                     | `/scoped-javascript#typescript-in-component-scripts`                |

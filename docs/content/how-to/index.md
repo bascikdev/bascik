@@ -13,6 +13,7 @@ Each how-to guide solves one task on a real Bascik site, from rendering Markdown
 
 - [Interactivity](/how-to/interactivity): patterns from no code at all to fetch calls and storage.
 - [Theming](/how-to/theming): design tokens, light and dark themes, and a theme toggle.
+- [Surfaces, Spacing & Motion](/how-to/surfaces-spacing-motion): surface layers, text strengths, line length, spacing, and panels that open without a jump.
 - [JavaScript Libraries](/libraries): use CDN-delivered or bundled libraries alongside Bascik.
 - [Third-Party Web Components](/how-to/third-party-web-components): load a custom element from npm.
 - [Bundling npm Packages](/how-to/bundling-npm-packages): run any bundler in Bascik's lifecycle pipeline.
