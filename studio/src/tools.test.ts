@@ -706,3 +706,33 @@ test("explain_block says what made the selected block", async () => {
     scripts: [{ kind: "stream", line: 3 }],
   });
 });
+
+test("the instructions' essential rules are in their first 512 characters, which every client shows", async () => {
+  const { STUDIO_INSTRUCTIONS } = await import("./tools.ts");
+  const head = STUDIO_INSTRUCTIONS.slice(0, 512);
+  for (const rule of [
+    "plain words",
+    "open_page",
+    "Never write a style attribute",
+    "review findings",
+    "list_pages",
+  ]) {
+    expect(head, rule).toContain(rule);
+  }
+});
+
+test("every new tool's description says what to tell the person after", () => {
+  const { tools } = setup();
+  for (const name of [
+    "open_page",
+    "build_site",
+    "explain_block",
+    "write_file",
+    "edit_file",
+    "list_pages",
+  ]) {
+    expect(tools.find((tool) => tool.name === name)!.description, name).toMatch(
+      /[Tt]ell the person/,
+    );
+  }
+});

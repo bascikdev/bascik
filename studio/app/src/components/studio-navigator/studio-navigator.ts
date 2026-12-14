@@ -1,4 +1,4 @@
-import { humanize, pageName } from "../../lib/names.ts";
+import { humanize } from "../../lib/names.ts";
 import { mode, say } from "../../lib/words.ts";
 import type { MenuState } from "../../lib/menu.ts";
 
@@ -153,6 +153,11 @@ const chevron = (): Element =>
   (chevronTemplate.content.cloneNode(true) as DocumentFragment)
     .firstElementChild!;
 
+/** A row's indent: 0.875rem a level, after the row's own 0.25rem. */
+function indent(element: HTMLElement, depth: number): void {
+  element.style.paddingInlineStart = `${0.25 + depth * 0.875}rem`;
+}
+
 /* ---- Open or closed ---- */
 
 const drawer = () => innerWidth < OPEN_FROM;
@@ -179,6 +184,7 @@ document.addEventListener("studio:menu-ask", publish);
 document.addEventListener("studio:command", (event) => {
   const { command } = (event as CustomEvent<{ command: string }>).detail;
   if (command === "navigator") {
+    if (!isOpen) opener = document.activeElement as HTMLElement | null;
     setOpen(!isOpen, true);
     if (isOpen) focusTree();
   } else if (command === "all-pages") {
@@ -193,23 +199,30 @@ addEventListener("resize", () => {
   wasDrawer = drawer();
   setOpen(!wasDrawer && localStorage.getItem(OPEN_KEY) !== "closed", false);
 });
+/** Where the keyboard was when the drawer opened, to go back to. */
+let opener: HTMLElement | null = null;
 root.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && drawer() && !all.open) {
     setOpen(false, false);
-    document
-      .querySelector<HTMLElement>('[data-testid="studio-navigator-toggle"]')
-      ?.focus();
+    opener?.focus();
   }
 });
+/** True when an event came from the header (its buttons open and close this). */
+const fromHeader = (event: Event): boolean =>
+  event
+    .composedPath()
+    .some(
+      (target) =>
+        target instanceof HTMLElement &&
+        target.dataset.testid === "studio-header",
+    );
 // A press on the canvas closes the drawer: the person went back to it.
 document.addEventListener("pointerdown", (event) => {
   if (
     isOpen &&
     drawer() &&
     !root.contains(event.target as Node) &&
-    !(event.target as Element).closest?.(
-      '[data-testid="studio-navigator-toggle"], [data-testid="studio-header"]',
-    )
+    !fromHeader(event)
   ) {
     setOpen(false, false);
   }
@@ -381,7 +394,7 @@ function drawRow(row: Row): HTMLElement {
   const item = clone(rowTemplate);
   item.dataset.key = `${row.page}|${row.route}`;
   item.dataset.kind = row.kind;
-  item.style.setProperty("--depth", String(row.depth));
+  indent(item, row.depth);
   item.setAttribute("aria-level", String(row.depth + 1));
   const name = part<HTMLElement>(item, "name");
   const meta = part<HTMLElement>(item, "meta");
@@ -446,16 +459,9 @@ function drawRow(row: Row): HTMLElement {
   if (current === `${row.page}|${row.route}`) {
     item.setAttribute("aria-current", "page");
   }
-  item.addEventListener("click", (event) => {
-    if (
-      row.kind === "folder" ||
-      (row.kind === "template" &&
-        (event.target as Element).closest('[data-part="twisty"]'))
-    ) {
-      toggle(row);
-      return;
-    }
-    if (row.kind === "template") {
+  item.addEventListener("click", () => {
+    // A folder or a route opens and closes its list.
+    if (row.kind === "folder" || row.kind === "template") {
       toggle(row);
       return;
     }
@@ -477,7 +483,7 @@ function routeRows(row: Row, list: Routes | undefined): HTMLElement[] {
   const depth = row.depth + 1;
   if (!list || list.built === null) {
     const inline = clone(inlineTemplate);
-    inline.style.setProperty("--depth", String(row.depth));
+    indent(inline, row.depth + 1);
     part<HTMLElement>(inline, "text").textContent = building
       ? "Building the site…"
       : `Build the site to list its ${many}.`;
@@ -490,7 +496,7 @@ function routeRows(row: Row, list: Routes | undefined): HTMLElement[] {
   }
   if (list.total === 0) {
     const inline = clone(inlineTemplate);
-    inline.style.setProperty("--depth", String(row.depth));
+    indent(inline, row.depth + 1);
     part<HTMLElement>(inline, "text").textContent =
       `No ${many} yet in the last build.`;
     part<HTMLElement>(inline, "action").remove();
@@ -500,7 +506,7 @@ function routeRows(row: Row, list: Routes | undefined): HTMLElement[] {
     const item = clone(rowTemplate);
     item.dataset.key = `${row.page}|${route.url}`;
     item.dataset.kind = "route";
-    item.style.setProperty("--depth", String(depth));
+    indent(item, depth);
     item.setAttribute("aria-level", String(depth + 1));
     const name = part<HTMLElement>(item, "name");
     name.textContent = say(route.name, route.url);
@@ -518,7 +524,7 @@ function routeRows(row: Row, list: Routes | undefined): HTMLElement[] {
   });
   if (list.routes.length < list.total) {
     const inline = clone(inlineTemplate);
-    inline.style.setProperty("--depth", String(row.depth));
+    indent(inline, row.depth + 1);
     part<HTMLElement>(inline, "text").textContent =
       `${list.routes.length.toLocaleString("en-US")} of ${list.total.toLocaleString("en-US")} ${list.total === 1 ? one : many}`;
     const action = part<HTMLButtonElement>(inline, "action");
@@ -543,10 +549,8 @@ function toggle(row: Row): void {
   // The row keeps the keyboard through the redraw.
   const focusNow = document.activeElement as HTMLElement | null;
   if (focusNow?.dataset.key === undefined) {
-    tree
-      .querySelector<HTMLElement>(
-        `[data-key="${CSS.escape(`${row.page}|${row.route}`)}"]`,
-      )
+    treeRows()
+      .find((each) => each.dataset.key === `${row.page}|${row.route}`)
       ?.focus();
   }
   void load();
@@ -606,9 +610,11 @@ function openFile(file: string): void {
 }
 
 /* The tree's keyboard (see the rules at the top). */
-const treeRows = (): HTMLElement[] => [
-  ...tree.querySelectorAll<HTMLElement>('[role="treeitem"]'),
-];
+const treeRows = (): HTMLElement[] =>
+  [...tree.children].filter(
+    (child): child is HTMLElement =>
+      child instanceof HTMLElement && child.dataset.part === "row",
+  );
 function focusTree(): void {
   void Promise.resolve().then(() => {
     const rows = treeRows();
@@ -621,11 +627,9 @@ function moveTo(row: HTMLElement | undefined): void {
   row.focus();
 }
 tree.addEventListener("keydown", (event) => {
-  const row = (event.target as HTMLElement).closest<HTMLElement>(
-    '[role="treeitem"]',
-  );
-  if (!row) return;
   const rows = treeRows();
+  const row = rows.find((each) => each.contains(event.target as Node));
+  if (!row) return;
   const at = rows.indexOf(row);
   const level = Number(row.getAttribute("aria-level"));
   const expandedNow = row.getAttribute("aria-expanded");
@@ -676,7 +680,8 @@ interface Block {
   name: string;
   path: string;
   shared: boolean;
-  pages: string[];
+  /** The pages that use it, each with its plain name (src/navigator.ts). */
+  pages: { page: string; name: string }[];
 }
 
 async function loadBlocks(mine: number): Promise<void> {
@@ -744,10 +749,10 @@ function drawBlock(block: Block): HTMLElement {
       ),
     );
   }
-  for (const page of block.pages) {
+  for (const { page, name } of block.pages) {
     uses.append(
       link(
-        say(`On ${pageName(page)}`, `On ${page}`),
+        say(`On ${name}`, `On ${page}`),
         () => void openPage(page, undefined, `${page}|`),
         `Open ${page} on the canvas`,
       ),

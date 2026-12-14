@@ -37,7 +37,7 @@ interface Sized {
 const shows = (frame: { page: string; route?: string }): string =>
   frame.route === undefined || !frame.page.includes("[")
     ? frame.page
-    : `${frame.page}\u0000${frame.route}`;
+    : JSON.stringify([frame.page, frame.route]);
 
 /** The view kept in the browser, or "all" when none (or a bad one) is. */
 export function storedView(value: string | null): ViewSize {
@@ -71,7 +71,7 @@ export function missing(
   const wanted: Size[] =
     view === "all" ? ["desktop", "tablet", "phone"] : [view];
   const have = new Set(
-    frames.map((frame) => `${shows(frame)}\u0001${sizeOf(frame.width)}`),
+    frames.map((frame) => JSON.stringify([shows(frame), sizeOf(frame.width)])),
   );
   // One frame for each thing shown, in the frames' order.
   const firsts = new Map<string, Sized>();
@@ -80,7 +80,7 @@ export function missing(
   }
   return [...firsts.entries()].flatMap(([key, frame]) =>
     wanted
-      .filter((size) => !have.has(`${key}\u0001${size}`))
+      .filter((size) => !have.has(JSON.stringify([key, size])))
       .map((size) => ({
         page: frame.page,
         ...(key !== frame.page ? { route: frame.route } : {}),

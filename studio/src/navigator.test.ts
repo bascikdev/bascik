@@ -6,9 +6,13 @@ import { loadCanvas, openPage } from "./canvas.ts";
 import { liveKinds, pageTitle, pageTree } from "./navigator.ts";
 import {
   buildSite,
+  builtFileOf,
+  headingOf,
+  HEADING_BYTES,
   instanceName,
   lastBuild,
   listRoutes,
+  routeNames,
   urlOfBuiltFile,
 } from "./routes.ts";
 import { blockOrigin, scriptsIn, type OriginFacts } from "./origin.ts";
@@ -35,6 +39,53 @@ function built(root: string, folder: string, files: string[]): void {
     writeFileSync(join(root, folder, file), "<html></html>");
   }
 }
+
+test("a built page is named by its first heading, else by its address", async () => {
+  expect(headingOf("<h1 class=x>On <em>reading</em>\n aloud</h1>")).toBe(
+    "On reading aloud",
+  );
+  expect(headingOf("<h1>Tea &amp; toast &#8212; &#x2019;24 &bogus;</h1>")).toBe(
+    "Tea & toast \u2014 \u201924 &bogus;",
+  );
+  expect(headingOf("<h1>  </h1>")).toBeNull();
+  expect(headingOf("<h2>Not a heading one</h2>")).toBeNull();
+  expect(builtFileOf("/")).toBe("index.html");
+  expect(builtFileOf("/journal/a/")).toBe("journal/a/index.html");
+  expect(builtFileOf("/journal/a")).toBe("journal/a.html");
+  for (const url of ["/", "/journal/a/", "/journal/a"]) {
+    expect(urlOfBuiltFile(builtFileOf(url))).toBe(url);
+  }
+
+  const project = testProject(SHOP);
+  built(project.root, "dist", ["journal/the-winter-list/index.html"]);
+  const dir = join(project.root, "dist/journal");
+  mkdirSync(join(dir, "reading-aloud"), { recursive: true });
+  writeFileSync(
+    join(dir, "reading-aloud/index.html"),
+    "<header><h2>Larkspur Books</h2></header><h1>On reading aloud</h1>",
+  );
+  // A heading past the bytes read is not looked for: the address names it.
+  mkdirSync(join(dir, "long-read"), { recursive: true });
+  writeFileSync(
+    join(dir, "long-read/index.html"),
+    `<p>${"x".repeat(HEADING_BYTES)}</p><h1>Too far down</h1>`,
+  );
+  const names = await routeNames(project, [
+    "/journal/reading-aloud/",
+    "/journal/the-winter-list/",
+    "/journal/long-read/",
+    "/journal/gone/",
+  ]);
+  expect([...names]).toEqual([
+    ["/journal/reading-aloud/", "On reading aloud"],
+    ["/journal/the-winter-list/", "The winter list"],
+    ["/journal/long-read/", "Long read"],
+    ["/journal/gone/", "Gone"],
+  ]);
+  expect(
+    (await listRoutes(project, "journal/[slug]/index.html")).routes[1],
+  ).toEqual({ url: "/journal/reading-aloud/", name: "On reading aloud" });
+});
 
 test("the tree: Home first, a folder row where a folder has no page, plain names, error last", async () => {
   const project = testProject(SHOP);

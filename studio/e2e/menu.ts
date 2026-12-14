@@ -76,3 +76,17 @@ export async function removeFrames(page: Page, ids: string[]): Promise<void> {
     }
   }, ids);
 }
+
+/**
+ * Open pages on the canvas as the navigator does (POST /api/open): a page
+ * has a frame only once someone opens it (src/canvas.ts, R2). Each one
+ * already on the canvas keeps its frame.
+ */
+export async function openPages(page: Page, ...pages: string[]): Promise<void> {
+  for (const name of pages) {
+    const response = await page.request.post("/api/open", {
+      data: { page: name },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+  }
+}

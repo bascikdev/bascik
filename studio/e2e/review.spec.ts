@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addReviewPages, lineOf, removeReviewPages } from "./review-fixture.ts";
-import { choose } from "./menu.ts";
+import { choose, openPages } from "./menu.ts";
 
 // Review in the real studio: the canvas's Review action, the inspector's
 // findings, and the review_page tool over MCP, on a page broken on purpose
@@ -24,6 +24,8 @@ const frameOf = (page: Page, name: string) =>
 
 /** Select a page's frame and run Review on it; the review's JSON. */
 async function review(page: Page, name: string) {
+  // The page this spec writes is opened, as the navigator opens it.
+  await openPages(page, name);
   await page.goto("/");
   const title = frameOf(page, name).getByTestId("studio-frame-title");
   await expect(title).toBeVisible({ timeout: 15_000 });

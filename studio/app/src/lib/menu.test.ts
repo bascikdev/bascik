@@ -94,6 +94,35 @@ describe("the menus", () => {
     );
   });
 
+  test("View starts with the navigator, All pages and Close other pages", () => {
+    const view = (s: MenuState) =>
+      menus(s)[1]!
+        .items.slice(0, 4)
+        .map((each) => (each === "separator" ? each : each.command));
+    expect(view(state())).toEqual([
+      "navigator",
+      "all-pages",
+      "close-others",
+      "separator",
+    ]);
+    // The navigator is a checkbox that follows whether it is open.
+    expect(item(state(), "navigator")).toMatchObject({
+      kind: "checkbox",
+      checked: false,
+      label: "Show pages and blocks",
+    });
+    expect(
+      item(state({ navigatorOpen: true, mode: "advanced" }), "navigator"),
+    ).toMatchObject({ checked: true, label: "Show navigator" });
+    // Close other pages is off, and says why, with one page on the canvas.
+    expect(item(state({ pagesOnCanvas: 1 }), "close-others")).toMatchObject({
+      disabled: "Only one page is on the canvas.",
+    });
+    expect(item(state({ pagesOnCanvas: 2 }), "close-others")).toMatchObject({
+      disabled: "",
+    });
+  });
+
   test("the sizes are radio items, exactly one checked", () => {
     for (const view of ["desktop", "tablet", "phone", "all"] as const) {
       const radios = allItems(state({ view })).filter(
@@ -191,6 +220,13 @@ describe("shortcuts", () => {
     expect(commandForKey(press("z", { ctrlKey: true }), other)).toBe("undo");
     expect(commandForKey(press("y", { ctrlKey: true }), other)).toBe("redo");
     expect(commandForKey(press("y", { metaKey: true }), mac)).toBeNull();
+    expect(commandForKey(press("\\", { metaKey: true }), mac)).toBe(
+      "navigator",
+    );
+    expect(commandForKey(press("\\", { ctrlKey: true }), other)).toBe(
+      "navigator",
+    );
+    expect(commandForKey(press("\\"), mac)).toBeNull();
     expect(
       commandForKey(press("z", { metaKey: true, altKey: true }), mac),
     ).toBeNull();

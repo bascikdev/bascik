@@ -28,6 +28,8 @@ interface Frame {
   id: string;
   page: string;
   route: string;
+  /** A template's page's heading, from the last build (src/routes.ts). */
+  name?: string;
   x: number;
   y: number;
   width: number;
@@ -580,7 +582,9 @@ async function refresh(): Promise<void> {
       detail: {
         stamp: data.stamp ?? "",
         change: data.changed?.id ?? "",
-        pages: data.frames.map((frame) => frame.page).join("\u0000"),
+        pages: JSON.stringify(
+          data.frames.map((frame) => [frame.page, frame.route]),
+        ),
       },
     }),
   );
@@ -1845,8 +1849,8 @@ function sendState(): void {
     reviewing,
     frameSelected: selected !== null,
     pagesOnCanvas: new Set(
-      [...shown.values()].map(
-        ({ frame }) => `${frame.page}\u0000${frame.route}`,
+      [...shown.values()].map(({ frame }) =>
+        JSON.stringify([frame.page, frame.route]),
       ),
     ).size,
   };

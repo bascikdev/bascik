@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { choose } from "./menu.ts";
+import { choose, openPages } from "./menu.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addReviewPages, removeReviewPages } from "./review-fixture.ts";
@@ -125,12 +125,25 @@ async function audit(): Promise<string[]> {
     );
   }
   if (!open) {
-    // The whole window under the studio's header.
+    // The whole window under the studio's header, beside the navigator
+    // while it is a column (from 1312 wide; below that it is a drawer
+    // over the canvas, which keeps the whole window).
     const header = document
       .querySelector('[data-testid="studio-header"]')!
       .getBoundingClientRect();
+    const navigator = document.querySelector(
+      '[data-testid="studio-navigator"]',
+    );
+    const column =
+      navigator?.checkVisibility() &&
+      getComputedStyle(navigator).position !== "absolute"
+        ? box(navigator)
+        : null;
+    if (column && Math.abs(box(canvas).left - column.right) > 1) {
+      problems.push("canvas: not beside the navigator's column");
+    }
     if (
-      Math.abs(box(canvas).width - width) > 1 ||
+      Math.abs(box(canvas).width - (width - (column?.width ?? 0))) > 1 ||
       Math.abs(box(canvas).top - header.bottom) > 1 ||
       Math.abs(box(canvas).height - (innerHeight - header.bottom)) > 1
     ) {
@@ -698,6 +711,8 @@ test.describe.serial("the layout holds at every width from 360 to 7680", () => {
 
   test("a review's findings in the panel, one of them selected", async () => {
     addReviewPages(PROJECT);
+    // The page is opened, as the navigator opens it.
+    await openPages(page, "review-broken.html");
     const broken = page
       .getByTestId("studio-frame")
       .filter({ hasText: "review-broken.html" });

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseSource, walk } from "../src/source.ts";
-import { choose } from "./menu.ts";
+import { choose, openPages } from "./menu.ts";
 
 const PROJECT = process.env.STUDIO_E2E_PROJECT!;
 const SHELF = join(PROJECT, "src", "pages", "shelf.html");
@@ -78,6 +78,8 @@ const drawn = async (page: Page) => {
 test.beforeEach(async ({ page }) => {
   if (!existsSync(SHELF) || source() !== SHELF_HTML)
     writeFileSync(SHELF, SHELF_HTML);
+  // The page this spec writes is opened, as the navigator opens it.
+  await openPages(page, "shelf.html");
   await page.goto("/");
   await drawn(page);
 });

@@ -79,26 +79,26 @@ the studio's tokens from style.css.
     inline-size: var(--control);
     padding: 0;
   }
-  /* The tabs: one row, equal widths, the chosen one marked. */
+  /* The tabs: one row, equal widths, the chosen one marked. Each is a
+     white button with a clear edge (ui-rules 7: a gray fill reads as
+     disabled); the chosen one has the ink's edge, bold words and the
+     accent's line under them. */
   .tabs {
     display: flex;
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--r-sm);
-    background: var(--elevated);
+    gap: var(--space-1);
   }
   .tab {
     flex: 1 1 0;
     min-inline-size: 0;
     padding-inline: var(--space-1);
-    border-color: transparent;
-    background: transparent;
-    color: var(--text-muted);
-  }
-  .tab[aria-selected="true"] {
     border-color: var(--border-strong);
     background: var(--button);
     color: var(--text);
+  }
+  .tab[aria-selected="true"] {
+    border-color: var(--text);
+    box-shadow: inset 0 -2px 0 var(--accent-line);
+    font-weight: 600;
   }
   .find {
     flex: none;
@@ -140,8 +140,8 @@ the studio's tokens from style.css.
     align-items: center;
     gap: var(--space-1);
     min-block-size: var(--control);
-    padding-inline: calc(var(--space-1) + var(--depth, 0) * 0.875rem)
-      var(--space-1);
+    /* The start padding is the row's depth (studio-navigator.ts, indent). */
+    padding-inline: var(--space-1);
     border-radius: var(--r-sm);
     cursor: pointer;
   }
@@ -240,8 +240,7 @@ the studio's tokens from style.css.
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: var(--space-1) var(--space-1) var(--space-1)
-      calc(var(--space-1) + var(--depth, 0) * 0.875rem + 1.25rem);
+    padding: var(--space-1);
   }
   .inline > .note {
     flex: 1 1 auto;

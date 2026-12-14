@@ -1,7 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { canvasFrames, choose, removeFrames, zoomOf } from "./menu.ts";
+import {
+  canvasFrames,
+  choose,
+  openPages,
+  removeFrames,
+  zoomOf,
+} from "./menu.ts";
 
 // The menu bar (studio-header/menubar.ts, lib/menu.ts): Edit, View, Insert
 // and Site, used with the keyboard as the WAI-ARIA menubar pattern says;
@@ -43,6 +49,8 @@ const openMenu = async (page: Page, menu: string) => {
 
 test.beforeEach(async ({ page }) => {
   writeFileSync(LIST, LIST_HTML);
+  // The page this spec writes is opened, as the navigator opens it.
+  await openPages(page, "reading-list.html");
   await page.goto("/");
   await expect(list(page).locator("h1")).toHaveText("Reading list", {
     timeout: 15_000,

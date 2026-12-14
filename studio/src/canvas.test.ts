@@ -225,6 +225,18 @@ test("a frame is added, placed and removed, and the file keeps it", async () => 
   expect(await loadCanvas(project)).toEqual([frame("f1", "index.html")]);
 });
 
+test("an open page keeps its last frame, whatever else is open", async () => {
+  const project = testProject({
+    "src/pages/index.html": "",
+    "src/pages/about.html": "",
+  });
+  await addFrame(project, "about.html");
+  await expect(removeFrame(project, "f2")).rejects.toThrow(
+    "f2 is the only frame of about.html.",
+  );
+  expect(await loadCanvas(project)).toHaveLength(2);
+});
+
 test("changes made at once are all kept", async () => {
   const project = testProject({ "src/pages/index.html": "" });
   await Promise.all(

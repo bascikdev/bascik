@@ -66,21 +66,25 @@ export const pageName = (page: string): string => {
 
 /**
  * What a frame shows, by name: its page's, or for a frame of a dynamic
- * route template (blog/[slug]/index.html) the page it shows, from its
+ * route template (blog/[slug]/index.html) the page it shows: its heading
+ * from the last build when the studio sent one (`name`), else its
  * address's last part ("/blog/hello-world/" is "Hello world"). Advanced:
  * the file, and for a template's frame its address.
  */
 export const frameName = (frame: {
   page: string;
   route?: string;
+  name?: string;
 }): { plain: string; advanced: string } =>
   frame.page.includes("[") && frame.route && !frame.route.includes("[")
     ? {
-        plain: humanize(
-          decodeURIComponent(
-            frame.route.split("/").filter(Boolean).at(-1) ?? frame.route,
+        plain:
+          frame.name ??
+          humanize(
+            decodeURIComponent(
+              frame.route.split("/").filter(Boolean).at(-1) ?? frame.route,
+            ),
           ),
-        ),
         advanced: frame.route,
       }
     : { plain: pageName(frame.page), advanced: frame.page };

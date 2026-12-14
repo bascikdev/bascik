@@ -27,7 +27,7 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { routeOf, templateFor } from "./page-order.ts";
@@ -150,6 +150,95 @@ export const instanceName = (url: string): string => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
+/** The most of a built page read for its heading: its head and first part. */
+export const HEADING_BYTES = 32_768;
+
+const ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+};
+
+/**
+ * A built page's first `<h1>`, as plain words, or null when it has none:
+ * what the page calls itself ("On reading aloud"), which its URL's words
+ * ("Reading aloud") only guess at. Tags inside are dropped; the usual
+ * character references are read.
+ */
+export function headingOf(html: string): string | null {
+  const inner = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(html)?.[1];
+  if (inner === undefined) return null;
+  const words = inner
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (whole, name: string) => {
+      if (name[0] !== "#") return ENTITIES[name.toLowerCase()] ?? whole;
+      const code =
+        name[1] === "x" || name[1] === "X"
+          ? parseInt(name.slice(2), 16)
+          : parseInt(name.slice(1), 10);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+  return words || null;
+}
+
+/** The built file a URL is served from: the inverse of urlOfBuiltFile. */
+export const builtFileOf = (url: string): string =>
+  url === "/"
+    ? "index.html"
+    : url.endsWith("/")
+      ? `${url.slice(1)}index.html`
+      : `${url.slice(1)}.html`;
+
+/** Headings read, by build folder and its time, then URL. */
+const headings = new Map<string, Map<string, string | null>>();
+
+/**
+ * The names of built pages: each one's heading (headingOf), else its URL's
+ * words (instanceName). At most HEADING_BYTES are read from each file, and
+ * a heading is read once per build. O(urls).
+ */
+export async function routeNames(
+  project: Project,
+  urls: readonly string[],
+): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  const build = await lastBuild(project);
+  const key = build ? JSON.stringify([build.folder, build.at]) : "";
+  if (build && !headings.has(key)) {
+    headings.clear();
+    headings.set(key, new Map());
+  }
+  const known = headings.get(key);
+  for (const url of urls) {
+    let heading = known?.get(url);
+    if (build && known && heading === undefined) {
+      heading = null;
+      try {
+        const file = await open(
+          join(project.root, build.folder, builtFileOf(url)),
+        );
+        try {
+          const buffer = Buffer.alloc(HEADING_BYTES);
+          const { bytesRead } = await file.read(buffer, 0, HEADING_BYTES, 0);
+          heading = headingOf(buffer.toString("utf8", 0, bytesRead));
+        } finally {
+          await file.close();
+        }
+      } catch {
+        // A page removed since the build is named by its URL.
+      }
+      known.set(url, heading);
+    }
+    names.set(url, heading ?? instanceName(url));
+  }
+  return names;
+}
+
 export interface RouteList {
   template: string;
   /** Where the list came from; null when there is no build to read. */
@@ -190,14 +279,14 @@ export async function listRoutes(
     (url) => !own.has(url) && templateFor(templates, url) === template,
   );
   const { urls: _urls, ...built } = build;
+  const shown = mine.slice(offset, offset + limit);
+  const names = await routeNames(project, shown);
   return {
     template,
     built,
     total: mine.length,
     offset,
-    routes: mine
-      .slice(offset, offset + limit)
-      .map((url) => ({ url, name: instanceName(url) })),
+    routes: shown.map((url) => ({ url, name: names.get(url)! })),
   };
 }
 

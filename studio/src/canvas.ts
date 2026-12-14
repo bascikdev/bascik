@@ -433,15 +433,19 @@ export function placeFrame(
 }
 
 /**
- * Take a frame off the canvas. The page stays (the navigator opens it
- * again); the canvas's last frame stays, so the canvas is never blank.
+ * Take a frame off the canvas. The page stays; an open page's last frame
+ * cannot be removed, so what is open always shows (View > Close other
+ * pages takes whole pages off). A template's instances are told apart by
+ * their route.
  */
 export function removeFrame(project: Project, id: string): Promise<void> {
   return update(project, (frames) => {
     const frame = find(frames, id);
-    if (frames.length === 1) {
+    const same = (other: Frame) =>
+      other.page === frame.page && other.route === frame.route;
+    if (frames.filter(same).length === 1) {
       throw new Error(
-        `${id} is the only frame on the canvas, and the canvas keeps one. Open another page first.`,
+        `${id} is the only frame of ${frame.route ?? frame.page}. An open page keeps a frame; View > Close other pages takes pages off the canvas.`,
       );
     }
     return {
