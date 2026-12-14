@@ -264,8 +264,8 @@ export const MUTATIONS: readonly Mutation[] = [
         "    const result = await transpilePage(\n",
       ],
       [
-        "      { onceResolvedHtml: job.onceResolvedHtml },\n    );\n",
-        "      { onceResolvedHtml: job.onceResolvedHtml },\n    );\n    const generation = claimPage(job.pagePath);\n",
+        "        pageSourceHashes: job.pageSourceHashes,\n      },\n    );\n",
+        "        pageSourceHashes: job.pageSourceHashes,\n      },\n    );\n    const generation = claimPage(job.pagePath);\n",
       ],
     ],
     kind: "guard",

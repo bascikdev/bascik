@@ -178,11 +178,19 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
   const unreadableFolders = createUnreadableWatchFolders({
     onWatchedAgain: (folder) => onFolderWatchedAgain(folder),
   });
+  // Each watcher's first scan, done once it emits `ready`. Until then a file
+  // written in a folder it has not reached yet is taken as already there and
+  // never reported. `watchFiles` returns, and so the dev server says it is
+  // ready, only once every watcher has finished its first scan.
+  const scansDone: Promise<void>[] = [];
   const w = <T extends FSWatcher>(
     watcher: T,
     onError: (error: unknown) => void = onWatchError,
   ) => {
     watchers.push(watcher);
+    scansDone.push(
+      new Promise<void>((done) => watcher.on("ready", () => done())),
+    );
     watcher.on("error", (error: unknown) => {
       if (!unreadableFolders.handle(watcher, error)) onError(error);
     });
@@ -205,11 +213,15 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
     persistent: !BascikConfig.isBuild,
   };
   let compileInitialSources: (() => Promise<void>) | undefined;
+  // The boot compile runs last, once every watcher below is armed (see
+  // `scansDone` above, and the end of this function).
+  let bootCompile: () => Promise<void>;
 
   // When exec entries watch sources, one observer owns compilation and exec
   // selection. Independent observers would race and duplicate the same edit.
   if (BascikConfig.pipeline?.exec?.some((entry) => !!entry.watch)) {
-    await watchSourceCycles(invalidateRuntimeModule, options.bootCompile);
+    bootCompile = () =>
+      watchSourceCycles(invalidateRuntimeModule, options.bootCompile);
   } else {
     let initialScanDone = false;
     // `rm -rf src` (a folder above the pages folder), and putting it back,
@@ -430,28 +442,13 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
       );
     });
 
-    try {
-      if (compileInitialSources && options.bootCompile) {
-        await options.bootCompile(compileInitialSources);
-      } else if (compileInitialSources) {
-        await compileInitialSources();
-      }
-    } catch (error) {
-      // A component that does not compile used to end `bascik` with exit
-      // code 1, before the components watcher below existed, so fixing the
-      // file did nothing (audit 159 finding 43). The dev server stays up:
-      // the error is printed once, page requests get the boot page with the
-      // overlay, and the next component edit rebuilds every page. Any other
-      // boot failure (a missing pages directory) still ends the process.
-      if (!isComponentLoadFailure(error)) throw error;
-      recordBootFailure(error);
-      initialScanDone = true;
-    }
-
     // Transpile pages if components change. Every configured root is watched;
     // symlinks are followed here (and only here) so a linked shared directory
     // inside a root triggers rebuilds. Chokidar reports link paths, which is
-    // what selectivelyProcessPages expects.
+    // what selectivelyProcessPages expects. The watcher is armed before the
+    // boot compile, as the pages watcher is: a component written while the
+    // boot compile runs may have been read before the write, so it is
+    // recorded and handled by the one rebuild after the boot compile.
     w(
       chokidar
         .watch([...BascikConfig.directory.components], {
@@ -468,7 +465,7 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
           invalidateRuntimeModule(path);
           try {
             clearBuildScriptCaches(path);
-            await rebuildAllPages();
+            await rebuildAllPagesOnceBooted();
           } catch (err) {
             onWatchError(err);
           }
@@ -478,7 +475,8 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
           invalidateRuntimeModule(path);
           try {
             clearBuildScriptCaches(path);
-            if (getBootFailure()) await recoverFromBootFailure();
+            if (!initialScanDone) rebuildAfterBoot = true;
+            else if (getBootFailure()) await recoverFromBootFailure();
             else await selectivelyProcessPages(path);
           } catch (err) {
             onWatchError(err);
@@ -488,13 +486,39 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
           invalidateRuntimeModule(path);
           try {
             clearBuildScriptCaches(path);
-            if (getBootFailure()) await recoverFromBootFailure();
+            if (!initialScanDone) rebuildAfterBoot = true;
+            else if (getBootFailure()) await recoverFromBootFailure();
             else await selectivelyProcessPages(path);
           } catch (err) {
             onWatchError(err);
           }
         }),
     );
+
+    bootCompile = async (): Promise<void> => {
+      try {
+        if (compileInitialSources && options.bootCompile) {
+          await options.bootCompile(compileInitialSources);
+        } else if (compileInitialSources) {
+          await compileInitialSources();
+        }
+      } catch (error) {
+        // A component that does not compile used to end `bascik` with exit
+        // code 1, before the components watcher above existed, so fixing the
+        // file did nothing (audit 159 finding 43). The dev server stays up:
+        // the error is printed once, page requests get the boot page with the
+        // overlay, and the next component edit rebuilds every page. Any other
+        // boot failure (a missing pages directory) still ends the process.
+        if (!isComponentLoadFailure(error)) throw error;
+        recordBootFailure(error);
+        initialScanDone = true;
+        // A component saved while the failing boot compile ran may be the fix.
+        if (rebuildAfterBoot) {
+          rebuildAfterBoot = false;
+          await recoverFromBootFailure().catch(onWatchError);
+        }
+      }
+    };
 
     // Compilation watches are independent of exec.watch and exec completion.
     const watchPaths = BascikConfig.pipeline?.watchPaths ?? [];
@@ -505,6 +529,12 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
         if (!execWatchCoversPath(watchPaths, path)) return;
         try {
           clearBuildScriptCaches(path);
+          // During the boot compile no page is known to read the file yet:
+          // the one rebuild after the boot compile covers it.
+          if (!initialScanDone) {
+            rebuildAfterBoot = true;
+            return;
+          }
           await selectivelyProcessPagesForWatchPath(path);
           eventEmitter.emit("watch-path-processed", { path });
         } catch (err) {
@@ -656,4 +686,13 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
         }),
     );
   }
+
+  // Every watcher has finished its first scan before the boot compile reads
+  // a file. On macOS, Node runs all of a process's folder watches through one
+  // FSEvents stream and restarts it whenever a watch is added: a change made
+  // during a restart is never reported. Adding every watch first, before the
+  // boot compile and before the dev server says it is ready, keeps those
+  // restarts out of the time in which anyone edits.
+  await Promise.all(scansDone);
+  await bootCompile();
 };
