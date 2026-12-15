@@ -219,6 +219,32 @@ test("a variant's style needs a variant picked and defined", async () => {
   );
 });
 
+test("a style asked for one variant is refused when the tag picks another", async () => {
+  const { describe, read, project } = setup();
+  const first = await describe(0);
+  await changeElement(project, first.at, first.version, {
+    op: "new-variant",
+    name: "featured",
+    componentVersion: first.variant!.version,
+  });
+  const now = await describe(0);
+  const component = read(CARD_FILE);
+  const set = (variant: string) =>
+    changeElement(project, now.at, now.version, {
+      op: "variant-style",
+      variant,
+      property: "color",
+      value: "red",
+      componentVersion: now.variant!.version,
+    });
+  await expect(set("quiet")).rejects.toThrow(
+    'now picks the variant "featured", not "quiet"',
+  );
+  expect(read(CARD_FILE)).toBe(component);
+  await set("featured");
+  expect(read(CARD_FILE)).toContain("color: red;");
+});
+
 test("a component with no style block gets one for its first variant", async () => {
   const bare =
     '<article class="card">\n  <h2 data-bascik-prop-title>Untitled</h2>\n</article>\n';

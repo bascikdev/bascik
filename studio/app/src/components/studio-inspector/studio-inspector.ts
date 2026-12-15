@@ -195,6 +195,8 @@ function tell(words: string): void {
 interface Subject {
   at: string | null;
   version: string;
+  /** True once a Delete took it out of the file. */
+  removed?: boolean;
   /** The version of the component whose variants it picks from. */
   component?: string;
 }
@@ -244,10 +246,13 @@ function change(body: Change): Promise<boolean> {
 /** Send a change for an element, and tell the canvas its new mark. */
 async function send(target: Subject, body: Change): Promise<boolean> {
   const { at: from, version } = target;
-  // Gone: a second Delete has nothing left to do.
+  // Deleted: a second Delete has nothing left to do. Otherwise its place is
+  // not known (moved beside its twin), and the change is not made unsaid.
   if (from === null) {
-    if (body.op !== "remove")
-      tell("Select the element again, then try once more.");
+    if (!(target.removed && body.op === "remove"))
+      tell(
+        "The last change was not made. Select the element again, then try once more.",
+      );
     return false;
   }
   tell("");
@@ -285,7 +290,11 @@ async function send(target: Subject, body: Change): Promise<boolean> {
     // selected again while the change waited.
     for (const one of new Set([target, subject])) {
       if (one?.at === from && one.version === version)
-        Object.assign(one, { at, version: data.version });
+        Object.assign(one, {
+          at,
+          version: data.version,
+          removed: body.op === "remove",
+        });
     }
     document.dispatchEvent(
       new CustomEvent("studio:changed", {
@@ -294,11 +303,14 @@ async function send(target: Subject, body: Change): Promise<boolean> {
     );
     return true;
   } catch (error) {
-    return refused(
-      (error as Error).name === "TimeoutError"
-        ? "The studio's server took too long to answer. Look at the page to see whether the change was saved."
-        : "The studio's server is not answering. The change was not saved.",
+    if ((error as Error).name !== "TimeoutError")
+      return refused(
+        "The studio's server is not answering. The change was not saved.",
+      );
+    tell(
+      "The studio's server took too long to answer. Look at the page to see whether the change was saved.",
     );
+    return false;
   }
 }
 
@@ -346,7 +358,7 @@ function preview(
   previewing = detail !== null;
   document.dispatchEvent(
     new CustomEvent("studio:preview", {
-      detail: detail && { at: shown?.at, ...detail },
+      detail: detail && { at: subject?.at, ...detail },
     }),
   );
 }
@@ -685,6 +697,7 @@ function draw(details: Details, pick: Pick): void {
   if (subject?.at !== details.at || subject.version !== details.version)
     subject = { at: details.at, version: details.version };
   subject.component = details.variant?.version;
+  drawnPick = pick;
   // Simple words name it as a visitor sees it; advanced, by its tag.
   heading.textContent = say(
     elementName(details.tag, details.component !== null),
@@ -789,6 +802,7 @@ function draw(details: Details, pick: Pick): void {
       addStyleFields(picked.style, (property, value) =>
         change({
           op: "variant-style",
+          variant: picked.current,
           property,
           value,
         }),
@@ -890,6 +904,7 @@ align.addEventListener("click", (event) => {
   void (picked?.current && picked.style !== null && picked.problem === null
     ? change({
         op: "variant-style",
+        variant: picked.current,
         property: "text-align",
         value,
       })
@@ -907,6 +922,7 @@ const sayInsertable = (): void => {
 function hide(): void {
   shown = null;
   subject = null;
+  drawnPick = null;
   extract.hidden = true;
   insert.hidden = true;
   sayInsertable();
@@ -916,11 +932,20 @@ function hide(): void {
 
 /** The selection as the canvas last gave it, to read it again. */
 let lastPick: Pick | null = null;
+/** The selection the panel is drawn for. */
+let drawnPick: Pick | null = null;
 
 // The words changed (Simple or Advanced): the selection is drawn again in
 // them, from what was read; nothing is fetched.
 document.addEventListener("studio:mode", () => {
-  if (shown && lastPick && shown.at === lastPick.at) draw(shown, lastPick);
+  // Saved and not read again yet: the reading on its way draws it.
+  if (
+    shown &&
+    lastPick &&
+    shown.at === lastPick.at &&
+    shown.version === subject?.version
+  )
+    draw(shown, lastPick);
 });
 
 async function show(pick: Pick | null): Promise<void> {
@@ -928,8 +953,6 @@ async function show(pick: Pick | null): Promise<void> {
   // Another element, or none: a color being picked for the one before is
   // not saved, so the frames stop showing it.
   if (lastPick?.at !== pick?.at) clearPreview();
-  // The element's own new place (send) is not another selection.
-  if ((subject?.at ?? null) !== (pick?.at ?? null)) notice = "";
   lastPick = pick;
   if (pick === null) {
     hide();
@@ -970,7 +993,14 @@ async function show(pick: Pick | null): Promise<void> {
 }
 
 document.addEventListener("studio:pick", (event) => {
-  reading = show((event as CustomEvent<Pick | null>).detail);
+  const next = (event as CustomEvent<Pick | null>).detail;
+  // A selection the person made answers what was said; the same element in its
+  // new place (a change's answer, which gives its version) does not.
+  const same = next
+    ? next.version !== undefined && (!subject || subject.at === next.at)
+    : subject?.at === null;
+  if (!same) notice = "";
+  reading = show(next);
 });
 
 /** The site's tokens, read each time something is selected, or null. */
@@ -1076,7 +1106,9 @@ viewSource.addEventListener("click", () => {
 enterButton.addEventListener("click", () => {
   if (shown) {
     document.dispatchEvent(
-      new CustomEvent("studio:enter", { detail: { at: shown.at } }),
+      new CustomEvent("studio:enter", {
+        detail: { at: subject?.at ?? shown.at },
+      }),
     );
   }
 });
@@ -1093,7 +1125,13 @@ let reading: Promise<void> = Promise.resolve();
 document.addEventListener("studio:act", (event) => {
   const detail = (event as CustomEvent<Change>).detail;
   const at = lastPick?.at;
-  if (subject && subject.at === at) {
+  // The panel's own element: drawn for this selection, or given this place by
+  // its change. Another one can sit where it was, so the place is not enough.
+  if (
+    subject &&
+    subject.at === at &&
+    (lastPick === drawnPick || lastPick?.version === subject.version)
+  ) {
     void change(detail);
     return;
   }

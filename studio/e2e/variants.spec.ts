@@ -210,3 +210,36 @@ test("a component's style field offers tokens, and with none it says where it lo
     renameSync(`${STYLES}.off`, STYLES);
   }
 });
+
+test("a style set for one variant is not written to the one picked just before it", async ({
+  page,
+}) => {
+  const two = CARD_HTML.replace(
+    "</style>",
+    '  .card[data-variant="featured"] {\n    color: gray;\n  }\n  .card[data-variant="quiet"] {\n    color: gray;\n  }\n</style>',
+  );
+  writeFileSync(CARD, two);
+  const variant = page.getByTestId("studio-inspector-variant");
+  await expect(async () => {
+    await home(page).getByText("Ada Okafor").click();
+    await expect(variant.locator("option")).toHaveCount(4, { timeout: 2000 });
+  }).toPass({ timeout: 15_000 });
+  await variant.selectOption("featured");
+  await expect.poll(() => read(INDEX)).toContain('data-variant="featured"');
+  const center = page
+    .getByTestId("studio-inspector")
+    .locator('button[data-align="center"]');
+  await expect(center).toBeVisible();
+  await page.route("**/api/element*", async (route) => {
+    await new Promise((done) => setTimeout(done, 400));
+    await route.continue();
+  });
+  // Picked, and then a style before the panel shows the new one.
+  await variant.selectOption("quiet");
+  await center.click();
+  await expect(page.getByTestId("studio-inspector-note")).toContainText(
+    'now picks the variant "quiet", not "featured"',
+  );
+  expect(read(INDEX)).toContain('data-variant="quiet"');
+  expect(read(CARD)).toBe(two);
+});

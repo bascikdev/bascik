@@ -438,6 +438,8 @@ export type ElementChange =
   /** Set a property of the variant this tag picks, in the component. */
   | {
       op: "variant-style";
+      /** The variant it was asked for: refused when the tag picks another. */
+      variant?: string;
       property: string;
       value: string | null;
       componentVersion: string;
@@ -491,10 +493,12 @@ export function readChange(body: Record<string, unknown>): ElementChange {
     op === "variant-style" &&
     isText(body.property) &&
     textOrNull(body.value) &&
-    isText(body.componentVersion)
+    isText(body.componentVersion) &&
+    (body.variant === undefined || isText(body.variant))
   ) {
     return {
       op,
+      ...(body.variant === undefined ? {} : { variant: body.variant }),
       property: body.property,
       value: body.value,
       componentVersion: body.componentVersion,
@@ -647,6 +651,11 @@ async function variantChange(
       current === null
         ? `This ${tag} picks no variant. Pick or make one first.`
         : `${tag} has no variant "${current}". Make it with New variant first.`,
+    );
+  }
+  if (change.variant !== undefined && change.variant !== current) {
+    throw new Error(
+      `This ${tag} now picks the variant "${current}", not "${change.variant}". The change was not made.`,
     );
   }
   await writeChecked(
