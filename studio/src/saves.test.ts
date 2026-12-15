@@ -66,8 +66,16 @@ test("the save hook hears every write once, with before and after, the tool and 
   // each time with what it held before.
   const canvas = events.filter((event) => event.file === "studio.json");
   expect(canvas.length).toBeGreaterThan(0);
+  // The first write is the canvas opening on Home alone (R2,
+  // src/canvas.ts); every write after it holds the new page's frame.
+  expect(canvas.length).toBeGreaterThan(1);
+  const pagesIn = (text: string | null) =>
+    (JSON.parse(text ?? "{}").frames ?? []).map(
+      (frame: { page: string }) => frame.page,
+    );
+  expect(pagesIn(canvas[0].after)).toEqual(["index.html"]);
   for (const [i, event] of canvas.entries()) {
-    expect(event.after).toContain('"new.html"');
+    if (i > 0) expect(pagesIn(event.after)).toContain("new.html");
     expect(event.before).toBe(i === 0 ? null : canvas[i - 1].after);
   }
 });

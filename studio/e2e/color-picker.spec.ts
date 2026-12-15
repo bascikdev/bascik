@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { PROJECT_PORT } from "../playwright.config.ts";
-import { choose } from "./menu.ts";
+import { choose, openPages } from "./menu.ts";
 
 // The inspector's color picker: a swatch on a color row is the browser's own
 // color input. While a color is picked (the input's `input` events) every
@@ -133,6 +133,8 @@ test.beforeEach(async ({ page }) => {
       (await fetch(`http://localhost:${PROJECT_PORT}/css/styles.css`)).text(),
     )
     .toBe(STYLES_CSS);
+  // The page this spec writes is opened, as the navigator opens it.
+  await openPages(page, "palette.html");
   await page.goto("/");
   // The frames show the files as they are now, not as a test before left them.
   for (const name of ["palette.html", "index.html"]) {

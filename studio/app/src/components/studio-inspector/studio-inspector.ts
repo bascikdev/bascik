@@ -1,7 +1,7 @@
 import { pickedValue, pickerFor, tokenOf, type Swatch } from "./color.ts";
 import { ARROW, markFile, movesFor, type Place } from "../../lib/moves.ts";
 import { elementName, humanize, pageName, styleName } from "../../lib/names.ts";
-import { say } from "../../lib/words.ts";
+import { mode, say } from "../../lib/words.ts";
 
 interface Details {
   at: string;
@@ -19,6 +19,14 @@ interface Details {
   styleProblem: string | null;
   variant: Variant | null;
   component: { name: string; file: string; slots: string[] } | null;
+  /** What made it (src/origin.ts). */
+  origin?: {
+    kind: string;
+    plain: string;
+    advanced: string;
+    file: string;
+    line: number;
+  };
 }
 
 /** A component tag's variants, as the server reads them. */
@@ -607,6 +615,7 @@ function draw(details: Details, pick: Pick): void {
   line.textContent = `line ${details.line}`;
   where.replaceChildren(`${details.file}, `, line);
   shared.hidden = !details.shared;
+  drawOrigin(details);
 
   path.replaceChildren();
   for (const each of pick.path) {
@@ -957,6 +966,31 @@ for (const button of [moveBack, moveAhead]) {
     () => void change({ op: "step", by: Number(button.dataset.by) }),
   );
 }
+/* ---- What made this block (src/origin.ts) ---- */
+
+const origin = byId<HTMLElement>(document.getElementById("origin"));
+const originPlain = byId<HTMLElement>(document.getElementById("origin-plain"));
+const originAdvanced = byId<HTMLElement>(
+  document.getElementById("origin-advanced"),
+);
+const originOpen = byId<HTMLButtonElement>(
+  document.getElementById("origin-open"),
+);
+
+/** Only what the server knows is said; with no answer, nothing is. */
+function drawOrigin(details: Details): void {
+  origin.hidden = !details.origin;
+  if (!details.origin) return;
+  originPlain.textContent = details.origin.plain;
+  originAdvanced.textContent = details.origin.advanced;
+  originOpen.title = `Open ${details.origin.file} at line ${details.origin.line}`;
+}
+originOpen.addEventListener("click", () => {
+  if (shown?.origin) {
+    void openEditor({ file: shown.origin.file, line: shown.origin.line });
+  }
+});
+
 viewSource.addEventListener("click", () => {
   if (shown) void openEditor(markFile(shown.at));
 });
@@ -1017,6 +1051,41 @@ const editorClose = byId<HTMLButtonElement>(
   document.getElementById("editor-close"),
 );
 const editorKeys = byId<HTMLElement>(document.getElementById("editor-keys"));
+const editorRead = byId<HTMLElement>(document.getElementById("editor-read"));
+const editorLines = byId<HTMLElement>(document.getElementById("editor-lines"));
+
+/**
+ * Simple mode shows the code to read and says who changes it (Collin, 14
+ * Dec 2026: "their ChatGPT or Claude Code can do this for them ... we're
+ * displaying and showing them what's going on"); Advanced edits it, saved
+ * with Save or Ctrl/Cmd+S.
+ */
+function drawEditable(): void {
+  const readOnly = mode() !== "advanced";
+  editorText.readOnly = readOnly;
+  editorRead.hidden = !readOnly;
+  editorSave.hidden = readOnly;
+  editorKeys.hidden = readOnly;
+}
+document.addEventListener("studio:mode", drawEditable);
+drawEditable();
+
+/** The gutter's numbers, one per line of the text. O(lines). */
+let numbered = 0;
+function drawLines(): void {
+  const count = editorText.value.split("\n").length;
+  if (count !== numbered) {
+    numbered = count;
+    editorLines.textContent = Array.from(
+      { length: count },
+      (_, index) => index + 1,
+    ).join("\n");
+  }
+  editorLines.scrollTop = editorText.scrollTop;
+}
+editorText.addEventListener("scroll", () => {
+  editorLines.scrollTop = editorText.scrollTop;
+});
 editorKeys.textContent = /Mac|iPhone|iPad/.test(navigator.platform)
   ? "⌘S saves"
   : "Ctrl+S saves";
@@ -1060,22 +1129,37 @@ async function openEditor(where: {
       error?: string;
     };
     if (!response.ok || data.text === undefined || !data.version) {
-      note.textContent =
-        data.error ?? `The studio answered ${response.status}.`;
+      notOpened(
+        where.file,
+        data.error ?? `The studio answered ${response.status}.`,
+      );
       return;
     }
     open = { file: where.file, saved: data.text, version: data.version };
     editorText.value = data.text;
   } catch {
-    note.textContent =
-      "The studio's server is not answering. The file was not opened.";
+    notOpened(
+      where.file,
+      "The studio's server is not answering. The file was not opened.",
+    );
     return;
   }
   editorFile.textContent = where.file;
   editorLabel.textContent = `Source of ${where.file}`;
   editorNote.textContent = "";
   drawDirty();
+  drawEditable();
   showEditor();
+  drawLines();
+  // A whole file (line 0, from the navigator) opens at its start with
+  // nothing selected and the keyboard left where it was, so no key typed
+  // next replaces a line.
+  if (where.line <= 0) {
+    editorText.setSelectionRange(0, 0);
+    editorText.scrollTop = 0;
+    editorLines.scrollTop = 0;
+    return;
+  }
   // The element's line selected, so it is found at a glance, and scrolled
   // into view.
   const lines = editorText.value.split("\n");
@@ -1087,6 +1171,18 @@ async function openEditor(where: {
   editorText.setSelectionRange(start, end);
   const lineHeight = parseFloat(getComputedStyle(editorText).lineHeight) || 18;
   editorText.scrollTop = Math.max(0, (where.line - 4) * lineHeight);
+  editorLines.scrollTop = editorText.scrollTop;
+}
+
+/** A file that could not be opened: the editor says why, and holds nothing. */
+function notOpened(file: string, why: string): void {
+  open = null;
+  editorText.value = "";
+  editorFile.textContent = file;
+  editorNote.textContent = why;
+  drawDirty();
+  drawLines();
+  showEditor();
 }
 
 function showEditor(): void {
@@ -1102,7 +1198,7 @@ function closeEditor(): void {
 }
 
 async function saveEditor(): Promise<void> {
-  if (!open || !dirty()) return;
+  if (!open || !dirty() || editorText.readOnly) return;
   const text = editorText.value;
   editorNote.textContent = "Saving…";
   try {
@@ -1130,7 +1226,10 @@ async function saveEditor(): Promise<void> {
   }
 }
 
-editorText.addEventListener("input", drawDirty);
+editorText.addEventListener("input", () => {
+  drawDirty();
+  drawLines();
+});
 editorSave.addEventListener("click", () => void saveEditor());
 editorClose.addEventListener("click", () => {
   if (dirty() && !closeAsked) {
@@ -1179,7 +1278,7 @@ editorText.addEventListener("keydown", (event) => {
     escaped = true;
     return;
   }
-  if (event.key !== "Tab" || escaped || event.shiftKey) {
+  if (event.key !== "Tab" || escaped || event.shiftKey || editorText.readOnly) {
     escaped = false;
     return;
   }

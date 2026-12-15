@@ -264,7 +264,8 @@ svg {
    From 1024px up the inspector is a 22rem column beside the canvas (at most
    34.4% of the width); under 1024px it is a sheet under the canvas (its
    own height, at most 40% of the window's), so a desktop frame keeps the
-   window's whole width. The toolbar's Inspector button shows and hides it:
+   window's whole width. The navigator is a column at the left from 1312px
+   (288 + 1024) and a drawer over the canvas under that. The toolbar's Inspector button shows and hides it:
    the canvas script sets data-panel on the page. */
 body {
   display: flex;
@@ -272,15 +273,38 @@ body {
   block-size: 100dvh;
 }
 .studio {
+  position: relative;
   display: grid;
   flex: 1 1 0;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
   min-block-size: 0;
+}
+/* The navigator is a column from 1312px (studio-navigator.ts, OPEN_FROM);
+   under that it floats over the canvas as a drawer and takes no column. */
+.studio > nav {
+  grid-column: 1;
+  grid-row: 1;
+}
+.studio > section {
+  grid-column: 2;
+  grid-row: 1;
+}
+.studio > aside {
+  grid-column: 3;
+  grid-row: 1;
 }
 @media (max-width: 1023.98px) {
   .studio {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .studio > section,
+  .studio > aside {
+    grid-column: 1;
+  }
+  .studio > aside {
+    grid-row: 2;
   }
 }
 :root[data-panel="closed"] .studio > aside {

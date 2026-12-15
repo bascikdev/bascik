@@ -17,7 +17,7 @@ import {
 } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PORT } from "../playwright.config.ts";
+import { existingCanvas, PORT } from "../playwright.config.ts";
 
 // The studio hosted the way a developer would: behind a reverse proxy at
 // public names (studio.example.test, f<N>.frames.example.test, all mapped to
@@ -140,6 +140,7 @@ test.beforeAll(async () => {
     cpSync(join(HERE, folder), join(base, folder), { recursive: true });
   }
   project = join(base, "fixture");
+  existingCanvas(project);
   log = join(base, "saves.jsonl");
   // The host's own look (--theme): a made-up brand, where its logo leads,
   // and its links in the header.

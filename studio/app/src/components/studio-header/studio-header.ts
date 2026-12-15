@@ -38,6 +38,9 @@ const list = document.getElementById("list") as HTMLElement;
 const button = document.getElementById("menu-button") as HTMLButtonElement;
 const zoom = document.getElementById("zoom") as HTMLButtonElement;
 const panel = document.getElementById("panel") as HTMLButtonElement;
+const navigatorToggle = document.getElementById(
+  "navigator-toggle",
+) as HTMLButtonElement;
 const chip = document.getElementById("chip") as HTMLAnchorElement;
 const chipText = document.getElementById("chip-text") as HTMLElement;
 const person = document.getElementById("account-button") as HTMLButtonElement;
@@ -91,6 +94,7 @@ function drawCanvasState(state: MenuState): void {
   zoom.textContent = percent;
   zoom.setAttribute("aria-label", `Zoom ${percent}. Zoom to 100%`);
   panel.setAttribute("aria-expanded", String(state.panelOpen));
+  navigatorToggle.setAttribute("aria-expanded", String(state.navigatorOpen));
 }
 
 document.addEventListener("studio:menu-state", (event) => {
@@ -104,6 +108,7 @@ document.addEventListener("studio:menu-state", (event) => {
 document.dispatchEvent(new CustomEvent("studio:menu-ask"));
 zoom.addEventListener("click", () => run("zoom-100"));
 panel.addEventListener("click", () => run("panel"));
+navigatorToggle.addEventListener("click", () => run("navigator"));
 
 /** True when focus is where typing goes: a field, or text being edited. */
 const typingHere = (element: Element | null): boolean =>
@@ -205,6 +210,10 @@ const drawMode = (): void => {
   menuMode.setAttribute("aria-checked", String(mode() === "advanced"));
   // The panel's name in the studio's words (View, Show panel / inspector).
   panel.setAttribute("aria-label", mode() === "simple" ? "Panel" : "Inspector");
+  navigatorToggle.setAttribute(
+    "aria-label",
+    mode() === "simple" ? "Pages" : "Navigator",
+  );
   menubar.setState({ mode: mode() });
   fit();
 };

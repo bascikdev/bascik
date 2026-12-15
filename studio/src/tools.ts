@@ -17,7 +17,9 @@ import {
 import { declaredProps } from "./source.ts";
 import {
   addFrame,
+  frameRoute,
   loadCanvas,
+  openPage,
   placeBeside,
   placeFrame,
   removeFrame,
@@ -34,7 +36,9 @@ import {
 import { readTokens } from "./tokens.ts";
 import { setTokens } from "./set-tokens.ts";
 import { styleWarnings, withWarnings } from "./style-warnings.ts";
-import { told } from "./changes.ts";
+import { noteOpen, told } from "./changes.ts";
+import { pageTree } from "./navigator.ts";
+import { buildSite, listRoutes, PAGE_OF_ROUTES } from "./routes.ts";
 import { listPosts, newPost, readPost, savePost } from "./posts.ts";
 import {
   describeSelection,
@@ -46,6 +50,11 @@ import {
   deletePage,
   listComponents,
   listFiles,
+  listProjectFiles,
+  fromProjectOrSrc,
+  projectFile,
+  readProjectFile,
+  writeProjectFile,
   componentFile,
   pageExists,
   pageFile,
@@ -94,19 +103,23 @@ export interface Tool {
 
 /**
  * What every connected agent is told when it connects (the MCP
- * `instructions`): the studio's working rules. 250 words at most.
+ * `instructions`): the studio's working rules. 250 words at most, and the
+ * essential ones in the first 512 characters (a client may show or keep
+ * only the start; `tools.test.ts` checks both).
  */
 export const STUDIO_INSTRUCTIONS = [
-  "Bascik Studio: you build this Bascik project's pages on the person's canvas.",
-  "- First read list_components, list_tokens.",
-  "- A common part (form, header, navigation, footer, dialog, menu, tabs): list_examples, then add_example and adapt it. They are tested; never start from scratch.",
-  "- Build with the project's components, their variants and its tokens (var(--name)). Never write a style attribute: styles go in a component's scoped <style>; a look for one use is a variant.",
+  "Bascik Studio: you build this Bascik project's pages on the person's canvas. The person may not be a developer.",
+  "- After each change, tell them in plain words what changed, on which pages and in which file; open_page shows them the page.",
+  "- Build with the project's components, their variants and its tokens (var(--name)). Never write a style attribute.",
+  "- Every change answers with review findings: fix every finding at its source before saying it is done.",
+  "- First read list_components, list_tokens, list_pages.",
+  "- A common part (form, header, navigation, footer, dialog, menu, tabs): list_examples, then add_example and adapt it; never start from scratch.",
+  "- Styles go in a component's scoped <style>; a look for one use is a variant.",
   "- A page is a list of component tags: keep the site's own header, footer and head components; a new section is a new component. No pictures from other sites.",
   "- Design for 360px first; it must hold from 360 up to very wide screens: cap content, keep backgrounds full width.",
-  "- For a requested look, first set_tokens (accent, link, surface, text, font), so header, footer, links and buttons match.",
-  "- Every change answers with a page's review findings: fix every finding at its source before saying it is done, and review_page the other pages it names. Shared component: fix the component (every page using it improves) and say which pages change. Never hide a finding with a one-page variant. Only outside the project (shared with other sites): say what is wrong and ask first. Look at the screenshots; check notChecked yourself or say so.",
+  "- For a requested look, first set_tokens (accent, link, surface, text, font).",
+  "- review_page the other pages a change names. Shared component: fix the component (every page using it improves) and say which pages change. Never hide a finding with a one-page variant. Only outside the project (shared with other sites): say what is wrong and ask first. Look at the screenshots; check notChecked yourself or say so.",
   "- Follow the person's installed design guidance or design skills.",
-  "- Say what you changed and in which file.",
 ].join("\n");
 
 const PAGE = {
@@ -171,7 +184,7 @@ const json = (value: unknown): string => JSON.stringify(value, null, 2);
 
 const describeFrame = (frame: Frame) => ({
   ...frame,
-  route: routeOf(frame.page),
+  route: frameRoute(frame),
 });
 
 /** The integers of an input that are there, by name. */
@@ -362,9 +375,139 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "list_files",
       description:
-        "List the text files under the project's src folder (paths from src): pages, components, global stylesheets (often pages/css/), and shared scripts (lib/); then the files in component folders outside src, such as ../components/site-header/links.ts (paths from the project's folder). Read the global stylesheet before designing, for the site's colors, fonts and spacing tokens.",
+        "List the project's text files. Without all: the files under src (paths from src): pages, components, global stylesheets (often pages/css/), and shared scripts (lib/); then the files in component folders outside src, such as ../components/site-header/links.ts. With all: true, every file read_file and write_file reach, by path from the project's folder: also bascik.config.ts, scripts/ (build tasks), content/ (articles), src/api/ (form handlers). Files starting with \".\" (.env), node_modules and dist are never listed. Read the global stylesheet before designing, for the site's colors, fonts and spacing tokens.",
+      inputSchema: schema(
+        {
+          all: {
+            type: "boolean",
+            description:
+              "true: every reachable file in the project, from its folder.",
+          },
+        },
+        [],
+      ),
+      run: async (input) =>
+        json(
+          input.all === true
+            ? await listProjectFiles(project)
+            : await listFiles(project),
+        ),
+    },
+    {
+      name: "list_pages",
+      description:
+        "List the site's pages as the person's navigator shows them: Home first, then by web address, error pages last. Each row has page (its file under src/pages), route, name (the plain name the person sees, such as Home or Blog posts), kind (home, page, template, error, folder), depth, live (server or stream when it is made for each visitor), onCanvas and changed. A template (blog/[slug]/index.html) is one file that makes many pages: routes is how many the last build made (null when the site was never built; build_site builds it). Use list_routes for those pages. Paged: limit rows (default 100, at most 500) from offset; folder (such as /blog/) lists one folder. When you tell the person about pages, use the plain names.",
+      inputSchema: schema(
+        {
+          folder: {
+            type: "string",
+            description: "A web address folder, such as /blog/.",
+          },
+          offset: { type: "integer", description: "Default 0." },
+          limit: { type: "integer", description: "Default 100, at most 500." },
+          find: {
+            type: "string",
+            description:
+              "Words to find in a page's plain name, address or file, any case.",
+          },
+        },
+        [],
+      ),
+      run: async (input) =>
+        json(
+          await pageTree(project, {
+            folder: input.folder as string | undefined,
+            find: input.find as string | undefined,
+            ...numbers(input, ["offset", "limit"]),
+          }),
+        ),
+    },
+    {
+      name: "list_routes",
+      description:
+        "List the pages a dynamic route template makes (blog/[slug]/index.html makes /blog/hello-world/ and the rest), from the site's last build, sorted by address, at most 50 from offset. Each has url and a plain name. built says which build the list is from and when; null means the site was never built: call build_site, then list again. Open one on the person's canvas with open_page { page: the template, route: its url }. Tell the person the page's name, not its address, unless they asked for addresses.",
+      inputSchema: schema(
+        {
+          template: {
+            type: "string",
+            description:
+              "The template's file under src/pages, as list_pages gives it.",
+          },
+          offset: { type: "integer", description: "Default 0." },
+          limit: { type: "integer", description: "Default 50, at most 50." },
+        },
+        ["template"],
+      ),
+      run: async (input) =>
+        json(
+          await listRoutes(
+            project,
+            input.template as string,
+            typeof input.offset === "number" ? input.offset : 0,
+            typeof input.limit === "number" ? input.limit : PAGE_OF_ROUTES,
+          ),
+        ),
+    },
+    {
+      name: "open_page",
+      description:
+        "Show a page on the person's canvas: its frame comes into view, added first when the canvas does not show it yet (the canvas shows only the pages someone opened). For a template, give route: one of the pages it makes, from list_routes. Afterwards tell the person which page you opened, by its plain name.",
+      inputSchema: schema(
+        {
+          page: {
+            type: "string",
+            description:
+              "The page's file under src/pages, such as about.html or blog/[slug]/index.html.",
+          },
+          route: {
+            type: "string",
+            description:
+              "For a template only: the page's address, such as /blog/hello-world/.",
+          },
+        },
+        ["page"],
+      ),
+      run: async (input) => {
+        const { frame, opened } = await openPage(
+          project,
+          input.page as string,
+          input.route as string | undefined,
+        );
+        await noteOpen(project, frame.id);
+        return `${opened ? "Opened" : "Showed"} ${input.page} at ${frameRoute(frame)} in frame ${frame.id}.`;
+      },
+    },
+    {
+      name: "build_site",
+      description:
+        "Build the whole site the way publishing does (bascik --build), into the studio's own folder (.bascik/studio/build; the site's dist is not touched), so its dynamic pages (blog posts, tag pages) can be listed with list_routes and the person's navigator shows them. Takes seconds to a few minutes. Returns whether it worked, how long it took and, when it failed, the last lines it printed. Afterwards tell the person in plain words whether the site built, and if not, what failed.",
       inputSchema: schema({}),
-      run: async () => json(await listFiles(project)),
+      run: async () => {
+        const result = await buildSite(project);
+        return json({
+          ...result,
+          ...(result.ok ? {} : { note: "The build failed: read output." }),
+        });
+      },
+    },
+    {
+      name: "explain_block",
+      description:
+        "Say what made a block on a page, in plain words for the person (plain) and in a developer's (advanced): words written on the page, a reusable block and how many pages use it, the layout every blog post uses, or a part filled in when the site builds, made fresh for each visitor, or arriving after the page appears (with each script's line). Also gives the file and line to open. Without at, the person's selection. Only what the source says is stated. Tell the person the plain line, then what they can ask you to change.",
+      inputSchema: schema({ at: ELEMENT_AT }, []),
+      run: async (input) => {
+        let at = input.at as string | undefined;
+        if (!at) {
+          const selection = await loadSelection(project);
+          if (!selection?.at) {
+            throw new Error(
+              "No element is selected and no at was given. Ask the person to click one on the canvas.",
+            );
+          }
+          at = selection.at;
+        }
+        return json((await describeElement(project, at)).origin);
+      },
     },
     {
       name: "list_posts",
@@ -442,33 +585,37 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "read_file",
       description:
-        "Read a text file: under src by its path from src (pages/css/styles.css, lib/links.ts), or in a component folder outside src by its path as list_files shows it (../components/site-header/links.ts).",
+        "Read any text file of the project by its path from the project's folder: a page (src/pages/index.html), a stylesheet, a shared script (src/lib/posts.ts), a form handler (src/api/contact.ts), a build task (scripts/feed.ts), the config (bascik.config.ts), an article (content/posts/hello.md), or a file in a component folder outside the project as list_files shows it (../components/site-header/links.ts). A path from src (pages/css/styles.css) is still read from src when its first part is not at the project's root. .env, other files starting with \".\", node_modules and dist are not reached. Reading changes nothing: tell the person what you found in plain words, not the file's code, unless they asked for it.",
       inputSchema: schema({
         path: {
           type: "string",
           description:
-            "The path from src, or from the project's folder for a component folder outside src.",
+            "The path from the project's folder, such as src/pages/css/styles.css or bascik.config.ts.",
         },
       }),
-      run: (input) => readSourceFile(project, input.path as string),
+      run: (input) =>
+        readProjectFile(
+          project,
+          fromProjectOrSrc(project, input.path as string),
+        ),
     },
     {
       name: "edit_file",
       description:
-        "Change part of an existing text file that is not a page or component template, such as a stylesheet or a component's list of navigation links (../components/site-header/links.ts): replace one piece with another. Paths as read_file takes them. `find` must match exactly one place. Use edit_page and edit_component for pages and components.",
+        "Change part of an existing text file that is not a page or component template, such as a stylesheet, the config or a component's list of navigation links (../components/site-header/links.ts): replace one piece with another. Paths as read_file takes them. `find` must match exactly one place. Use edit_page and edit_component for pages and components. Afterwards tell the person what changed, in plain words.",
       inputSchema: schema({
         path: {
           type: "string",
           description:
-            "The path from src, or from the project's folder for a component folder outside src.",
+            "The path from the project's folder, such as src/pages/css/styles.css.",
         },
         find: { type: "string", description: "The text to replace." },
         replace: { type: "string", description: "What to put there." },
       }),
       run: async (input) => {
-        const path = input.path as string;
-        const source = await readSourceFile(project, path);
-        const shown = await writeSourceFile(
+        const path = fromProjectOrSrc(project, input.path as string);
+        const source = await readProjectFile(project, path);
+        const { shown } = await writeProjectFile(
           project,
           path,
           replaceOnce(
@@ -478,7 +625,36 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
             path,
           ),
         );
-        return told(project, [shown], `Changed ${shown}.`);
+        return told(
+          project,
+          [projectFile(project, shown).file],
+          `Changed ${shown}.`,
+        );
+      },
+    },
+    {
+      name: "write_file",
+      description:
+        'Create a text file, or replace all of one, by its path from the project\'s folder: a build task (scripts/llms-txt.ts), a form handler (src/api/contact.ts), a dynamic route template (src/pages/blog/[slug]/index.html), a shared script, a stylesheet. Folders are made as needed. 1 MiB at most. .env, other files starting with ".", node_modules and dist are refused. For pages and components prefer write_page and write_component, which check more. Afterwards tell the person in plain words what the file does for their site.',
+      inputSchema: schema({
+        path: {
+          type: "string",
+          description:
+            "The path from the project's folder, such as scripts/feed.ts.",
+        },
+        source: { type: "string", description: "The whole file." },
+      }),
+      run: async (input) => {
+        const { shown, created } = await writeProjectFile(
+          project,
+          input.path as string,
+          input.source as string,
+        );
+        return told(
+          project,
+          [projectFile(project, shown).file],
+          `${created ? "Created" : "Replaced"} ${shown}.`,
+        );
       },
     },
     {
@@ -805,13 +981,12 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
         const page = input.page as string;
         const existed = pageExists(project, page);
         await writePage(project, page, input.html as string);
-        const frame = (await loadCanvas(project)).find(
-          (each) => each.page === page,
-        );
+        // The page the agent wrote is shown: its frame, or a new one.
+        const { frame } = await openPage(project, page);
         return told(
           project,
           [pageFile(project, page)],
-          `${existed ? "Replaced" : "Created"} ${page}, served at ${routeOf(page)}, in frame ${frame?.id}. Call render_page to check that it builds.`,
+          `${existed ? "Replaced" : "Created"} ${page}, served at ${routeOf(page)}, in frame ${frame.id}. Call render_page to check that it builds.`,
         );
       },
     },
@@ -912,10 +1087,15 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "add_frame",
       description:
-        "Add another frame for a page that exists, to see it at another size (375 wide for a phone, 768 for a tablet, 1440 for a desktop).",
+        "Add another frame for a page that exists, to see it at another size (375 wide for a phone, 768 for a tablet, 1440 for a desktop). For a template, route names which of its pages (list_routes). To show the person a page, use open_page.",
       inputSchema: schema(
         {
           page: PAGE,
+          route: {
+            type: "string",
+            description:
+              "For a template only: one of its pages, such as /blog/hello-world/.",
+          },
           width: { type: "integer", description: "Default 1280." },
           height: { type: "integer", description: "Default 800." },
         },
@@ -928,6 +1108,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
               project,
               input.page as string,
               numbers(input, ["width", "height"]),
+              input.route as string | undefined,
             ),
           ),
         ),
@@ -960,7 +1141,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "remove_frame",
       description:
-        "Take a frame off the canvas. The page stays, and a page's only frame cannot be removed.",
+        "Take a frame off the canvas. The page stays (open_page shows it again); the canvas's last frame stays, so it is never blank.",
       inputSchema: schema({ id: FRAME_ID }),
       run: async (input) => {
         await removeFrame(project, input.id as string);

@@ -17,6 +17,9 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { pagesUsing } from "./review/scope.ts";
 import { pagesLinking } from "./tokens.ts";
 import { temporaryName, type Project } from "./project.ts";
+import { loadCanvas, openPage } from "./canvas.ts";
+import { sortPages } from "./page-order.ts";
+import { loadSelection } from "./selection.ts";
 
 export interface Change {
   /** Different for every change: the canvas acts once per id. */
@@ -69,6 +72,7 @@ export async function noteChange(
 ): Promise<void> {
   const pages = await pagesOf(project, files);
   if (pages.length === 0) return;
+  await openIfNoneShown(project, pages);
   const change: Change = {
     id: `${Date.now()}-${process.pid}-${count++}`,
     at: new Date().toISOString(),
@@ -79,6 +83,24 @@ export async function noteChange(
   const temporary = temporaryName(file);
   await writeFile(temporary, JSON.stringify(change));
   await rename(temporary, file);
+}
+
+/**
+ * Under R2 (src/canvas.ts) most pages have no frame, so a change could
+ * land out of sight. The rule: when no frame shows any changed page and
+ * the person has nothing selected, the first changed page in R1 order
+ * (src/page-order.ts) is opened (its frame added and saved).
+ * Never more than one frame per change.
+ */
+async function openIfNoneShown(
+  project: Project,
+  pages: readonly string[],
+): Promise<void> {
+  const shown = new Set((await loadCanvas(project)).map((frame) => frame.page));
+  if (pages.some((page) => shown.has(page))) return;
+  const selection = await loadSelection(project).catch(() => null);
+  if (selection?.at) return;
+  await openPage(project, sortPages(pages)[0]!);
 }
 
 /** The last change, or null when there is none or it cannot be read. */
@@ -110,5 +132,44 @@ export async function told(
     return answer;
   } catch (error) {
     return `${answer}\n(The canvas was not told, so it will not bring the frame into view: ${(error as Error).message})`;
+  }
+}
+
+/**
+ * A request to show the person a frame (open_page): the canvas fits its
+ * view to the frame once per id, as it shows a change once per id. Kept in
+ * `.bascik/studio/opened.json`, written whole.
+ */
+export interface OpenRequest {
+  id: string;
+  frame: string;
+}
+
+const openFile = (project: Project): string =>
+  join(project.root, ".bascik", "studio", "opened.json");
+
+export async function noteOpen(project: Project, frame: string): Promise<void> {
+  const request: OpenRequest = {
+    id: `${Date.now()}-${process.pid}-${count++}`,
+    frame,
+  };
+  const file = openFile(project);
+  await mkdir(dirname(file), { recursive: true });
+  const temporary = temporaryName(file);
+  await writeFile(temporary, JSON.stringify(request));
+  await rename(temporary, file);
+}
+
+/** The last open request, or null when there is none or it cannot be read. */
+export async function lastOpen(project: Project): Promise<OpenRequest | null> {
+  const file = openFile(project);
+  if (!existsSync(file)) return null;
+  try {
+    const request = JSON.parse(await readFile(file, "utf8")) as OpenRequest;
+    return typeof request.id === "string" && typeof request.frame === "string"
+      ? request
+      : null;
+  } catch {
+    return null;
   }
 }

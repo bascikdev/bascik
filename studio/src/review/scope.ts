@@ -22,8 +22,8 @@ import { readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import {
   listComponents,
-  listPages,
-  pageFile,
+  listSitePages,
+  sitePageFile,
   type Project,
 } from "../project.ts";
 
@@ -52,9 +52,13 @@ export async function pagesUsing(
   }
   const result = new Map<string, Set<string>>();
   for (const name of uses.keys()) result.set(name, new Set());
-  for (const page of await listPages(project)) {
+  // Dynamic route templates count as pages: a block in blog/[slug] is on
+  // every post.
+  for (const page of await listSitePages(project)) {
     const seen = new Set<string>();
-    const stack = [...tagsIn(await readFile(pageFile(project, page), "utf8"))];
+    const stack = [
+      ...tagsIn(await readFile(sitePageFile(project, page), "utf8")),
+    ];
     while (stack.length > 0) {
       const name = stack.pop()!;
       if (seen.has(name) || !uses.has(name)) continue;

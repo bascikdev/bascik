@@ -5,6 +5,12 @@ import { isSameOrInside } from "./path-containment.ts";
 import { BascikConfig } from "./config.ts";
 import { eventEmitter } from "./events.ts";
 import {
+  EVENTS_ENV_VAR,
+  elapsedMs,
+  emitEvent,
+  eventsUseStdout,
+} from "./event-stream.ts";
+import {
   isExitInProgress,
   registerExitStopper,
   type ExitStopper,
@@ -568,8 +574,11 @@ const spawnScript = (
     );
   }
 
+  // An exec script that runs another `bascik` must not write into this run's
+  // event stream: BASCIK_EVENTS is not passed on (an entry's own env may set it).
+  const { [EVENTS_ENV_VAR]: _events, ...inheritedEnv } = process.env;
   const childEnv: Record<string, string> = {
-    ...process.env,
+    ...(inheritedEnv as Record<string, string>),
     BASCIK_BUILD: BascikConfig.isBuild ? "1" : "0",
     BASCIK_PAGES_DIR: pagesDir,
     BASCIK_OUT_DIR: resolve(
@@ -582,8 +591,10 @@ const spawnScript = (
   };
 
   return new Promise((resolvePromise, rejectPromise) => {
+    // With `--events -` stdout carries only events, so the script's stdout
+    // goes to stderr with the rest of the human output.
     const child = spawn(process.execPath, [resolvedScript, ...args], {
-      stdio: "inherit",
+      stdio: eventsUseStdout() ? ["inherit", 2, "inherit"] : "inherit",
       cwd,
       env: childEnv,
     });
@@ -599,6 +610,19 @@ const spawnScript = (
     };
     const timeoutError = (): Error =>
       new Error(`[bascik] exec "${scriptPath}" timed out after ${timeoutMs}ms`);
+    // One `exec` event per run, however it ends: the exit code, or null for
+    // a signal, a timeout or a child that never started.
+    let execEventSent = false;
+    const sendExecEvent = (exitCode: number | null): void => {
+      if (execEventSent) return;
+      execEventSent = true;
+      emitEvent({
+        kind: "exec",
+        name: scriptPath,
+        ms: elapsedMs(start),
+        exitCode,
+      });
+    };
 
     activeChildren.add(child);
     childRecords.set(child, record);
@@ -643,6 +667,7 @@ const spawnScript = (
             record.escalationTimer = null;
             if (record.settled) return;
             record.settled = true;
+            sendExecEvent(null);
             rejectPromise(timeoutError());
           }, KILL_GRACE_MS);
           if (typeof (record.escalationTimer as any)?.unref === "function") {
@@ -660,6 +685,7 @@ const spawnScript = (
       cleanupRecord();
       if (record.settled) return;
       record.settled = true;
+      sendExecEvent(record.timedOut ? null : code);
       if (record.timedOut) {
         killLeftovers(
           record.descendants,
@@ -691,6 +717,7 @@ const spawnScript = (
       cleanupRecord();
       if (record.settled) return;
       record.settled = true;
+      sendExecEvent(null);
       // Node reports a missing working directory as `spawn <node> ENOENT`,
       // which blames the Node binary. Name the directory instead.
       if (err?.code === "ENOENT" && entryObj.cwd && !existsSync(cwd)) {

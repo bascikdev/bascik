@@ -38,6 +38,7 @@ import {
   serverFile,
   type Project,
 } from "./project.ts";
+import { bascikBin } from "./routes.ts";
 import { STUDIO_INSTRUCTIONS, studioTools } from "./tools.ts";
 import { readTheme, type Theme } from "./theme.ts";
 
@@ -66,15 +67,6 @@ Hosting options (each also an environment variable; see the README,
   --mcp-http             serve MCP over HTTP at /mcp (BASCIK_STUDIO_MCP_HTTP=1)
   --theme <folder>       the studio's own look: theme.json, theme.css, logo.svg
                          (BASCIK_STUDIO_THEME; see the README, "Themes")`;
-
-/** The Bascik CLI this package depends on: `bin/bascik.js` in its folder. */
-function bascikBin(): string {
-  let dir = dirname(
-    fileURLToPath(import.meta.resolve("@bascik/bascik/config")),
-  );
-  while (!existsSync(join(dir, "package.json"))) dir = dirname(dir);
-  return join(dir, "bin", "bascik.js");
-}
 
 function portNumber(value: string, flag: string): number {
   const port = Number(value);

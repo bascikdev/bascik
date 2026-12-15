@@ -20,9 +20,14 @@ import {
   variantSelector,
   variantsOf,
 } from "./css.ts";
+import { blockOrigin, type BlockOrigin } from "./origin.ts";
+import { pagesUsing } from "./review/scope.ts";
+import { articleTemplate, routeCounts } from "./routes.ts";
+import { isTemplate } from "./page-order.ts";
 import {
   componentFile,
   editableRoot,
+  listSitePages,
   inheritsAttributes,
   listComponents,
   readComponent,
@@ -170,6 +175,8 @@ export interface ElementDetails {
   variant: VariantDetails | null;
   /** Its source, cut short when long. */
   source: string;
+  /** What made it, in plain words and a developer's (origin.ts). */
+  origin: BlockOrigin;
 }
 
 export interface VariantDetails {
@@ -221,7 +228,49 @@ export async function describeElement(
     variant: await variantOf(project, element),
     source:
       source.length > MAX_SNIPPET ? `${source.slice(0, MAX_SNIPPET)}…` : source,
+    origin: await originOf(project, located, source),
   };
+}
+
+/**
+ * What made the element (origin.ts states the rules). Where components are
+ * used is read only when the answer needs it: O(size of the site) then.
+ */
+async function originOf(
+  project: Project,
+  located: Located,
+  source: string,
+): Promise<BlockOrigin> {
+  const { mark, html, element, kind } = located;
+  const component = await componentOf(project, element.tag);
+  let using: Map<string, Set<string>> | null = null;
+  if (component || kind === "component") using = await pagesUsing(project);
+  const page =
+    kind === "page" && mark.file.startsWith("src/pages/")
+      ? mark.file.slice("src/pages/".length)
+      : null;
+  let routes: number | null = null;
+  let articles = false;
+  if (page && isTemplate(page)) {
+    const all = await listSitePages(project);
+    articles = articleTemplate(project, all) === page;
+    const counted = await routeCounts(project, all.filter(isTemplate));
+    routes = counted.built ? (counted.counts.get(page) ?? 0) : null;
+  }
+  return blockOrigin({
+    file: mark.file,
+    line: html.slice(0, element.start).split("\n").length,
+    tag: element.tag,
+    source,
+    kind,
+    component: component
+      ? { name: component.name, file: component.file }
+      : null,
+    usedOn: (name) => using?.get(name)?.size ?? 0,
+    page,
+    articles,
+    routes,
+  });
 }
 
 /** The slots a component's template declares, in order, once each. */

@@ -2,7 +2,7 @@ import { frameUrl } from "./frame-url.ts";
 import { notReadyNote, reloadDelay } from "./ready.ts";
 import { zoomKey } from "./zoom.ts";
 import { ARROW, markFile, movesFor } from "../../lib/moves.ts";
-import { deviceName, humanize, pageName } from "../../lib/names.ts";
+import { deviceName, frameName, humanize, pageName } from "../../lib/names.ts";
 import { mode as wordsMode, say as words } from "../../lib/words.ts";
 import type { Command, MenuState, ViewSize } from "../../lib/menu.ts";
 import { missing, SIZES, storedView, visible, VIEW_SIZE_KEY } from "./sizes.ts";
@@ -28,6 +28,8 @@ interface Frame {
   id: string;
   page: string;
   route: string;
+  /** A template's page's heading, from the last build (src/routes.ts). */
+  name?: string;
   x: number;
   y: number;
   width: number;
@@ -289,7 +291,8 @@ function fitTitle(frame: Frame, element: HTMLElement): void {
   const title = part(element, "title");
   const changed = element.dataset.changed !== undefined ? "changed · " : "";
   // Simple words: "Home · Phone"; advanced: "index.html · 375 × 812".
-  const name = words(pageName(frame.page), frame.page);
+  const named = frameName(frame);
+  const name = words(named.plain, named.advanced);
   const size = words(
     deviceName(frame.width),
     `${frame.width} × ${frame.height}`,
@@ -511,6 +514,9 @@ async function refresh(): Promise<void> {
     maxFrames: number;
     frames: Frame[];
     changed?: { id: string; pages: string[] } | null;
+    opened?: { id: string; frame: string } | null;
+    stamp?: string;
+    built?: string;
     history?: { undo: string | null; redo: string | null };
     error?: string;
   };
@@ -570,7 +576,91 @@ async function refresh(): Promise<void> {
     fit();
   }
   showChange(data.changed ?? null);
+  showOpened(data.opened ?? null);
+  // The navigator reads the site again when any of these is new.
+  document.dispatchEvent(
+    new CustomEvent("studio:canvas-read", {
+      detail: {
+        stamp: data.stamp ?? "",
+        built: data.built ?? "",
+        change: data.changed?.id ?? "",
+        pages: JSON.stringify(
+          data.frames.map((frame) => [frame.page, frame.route]),
+        ),
+      },
+    }),
+  );
   if (data.history) setHistory(data.history);
+}
+
+/* ---- A page opened from the navigator, All pages or an agent ---- */
+
+/** The last open_page an agent asked for; undefined until the first read. */
+let lastOpenedId: string | null | undefined;
+
+/**
+ * Bring a frame into view, fitted by its width (fitOne), at the view's
+ * size: when the view shows one size and the frame is another, the frame
+ * at the view's size is added first (setView does that for every page).
+ */
+async function showFrame(id: string): Promise<void> {
+  let entry = shown.get(id);
+  if (!entry) {
+    await refresh();
+    entry = shown.get(id);
+  }
+  if (!entry) return;
+  if (entry.element.hidden) {
+    await setView(viewSize);
+    const same = [...shown.values()].find(
+      (each) =>
+        !each.element.hidden &&
+        each.frame.page === entry!.frame.page &&
+        each.frame.route === entry!.frame.route,
+    );
+    if (same) entry = same;
+  }
+  focused = entry.frame.id;
+  fitOne(entry.frame);
+  // Fitted again once its title's band is measured.
+  requestAnimationFrame(() => {
+    const now = shown.get(entry!.frame.id);
+    if (now && focused === now.frame.id) fitOne(now.frame);
+  });
+}
+
+/**
+ * An agent's open_page: the frame it opened comes into view, unless the
+ * person is busy (dragging, or working in another frame), as for a change.
+ * One from before the canvas was opened is not shown.
+ */
+function showOpened(opened: { id: string; frame: string } | null): void {
+  if (lastOpenedId === undefined) {
+    lastOpenedId = opened?.id ?? null;
+    return;
+  }
+  if (opened === null || opened.id === lastOpenedId) return;
+  lastOpenedId = opened.id;
+  const busy =
+    held !== null ||
+    canvas.classList.contains("dragging") ||
+    (selected !== null && selected !== opened.frame);
+  if (!busy) void showFrame(opened.frame);
+}
+document.addEventListener("studio:show-frame", (event) => {
+  void showFrame((event as CustomEvent<{ id: string }>).detail.id);
+});
+
+/**
+ * View > Close other pages: the canvas keeps only the page the selected
+ * frame shows (else the one in view), so a canvas grown by opening pages
+ * is one page again. src/canvas.ts, closeOtherPages, states what stays.
+ */
+async function closeOthers(): Promise<void> {
+  const keep = selectedFrame() ?? pageFrame();
+  if (!keep) return;
+  await send("POST", "/api/open", { closeOthers: keep.id });
+  fit();
 }
 
 /** The frames shown at the view's size (sizes.ts). A function
@@ -1303,6 +1393,17 @@ function openSource(at: string): void {
   );
 }
 
+// A file opened from the navigator (a page, a block, a setting): the
+// panel opens for it, as the person asked, and stays open.
+document.addEventListener("studio:open-file", (event) => {
+  openPanel();
+  const { file, line } = (event as CustomEvent<{ file: string; line?: number }>)
+    .detail;
+  document.dispatchEvent(
+    new CustomEvent("studio:source", { detail: { file, line: line ?? 0 } }),
+  );
+});
+
 /** Select a component's own root, inside the frame, as a double click would. */
 function enter(at: string): void {
   if (!picked) return;
@@ -1610,7 +1711,7 @@ async function setView(next: ViewSize): Promise<void> {
   localStorage.setItem(VIEW_SIZE_KEY, next);
   publish();
   const all = [...shown.values()].map((entry) => entry.frame);
-  for (const { page, size } of missing(all, next)) {
+  for (const { page, route, size } of missing(all, next)) {
     if (shown.size >= maxFrames) {
       say(
         "change",
@@ -1618,7 +1719,11 @@ async function setView(next: ViewSize): Promise<void> {
       );
       break;
     }
-    const added = await send("PUT", "/api/frame", { page, ...SIZES[size] });
+    const added = await send("PUT", "/api/frame", {
+      page,
+      ...(route ? { route } : {}),
+      ...SIZES[size],
+    });
     if (added === null) break;
   }
   showSizes();
@@ -1760,6 +1865,11 @@ function sendState(): void {
     content,
     reviewing,
     frameSelected: selected !== null,
+    pagesOnCanvas: new Set(
+      [...shown.values()].map(({ frame }) =>
+        JSON.stringify([frame.page, frame.route]),
+      ),
+    ).size,
   };
   document.dispatchEvent(
     new CustomEvent("studio:menu-state", { detail: state }),
@@ -1812,6 +1922,10 @@ const COMMANDS: Record<Command, () => void> = {
   "check-widths": () => void checkWidths(),
   "copy-page": () => void copyPage(),
   articles: openArticles,
+  "close-others": () => void closeOthers(),
+  // The navigator carries these out itself (studio-navigator.ts).
+  navigator: () => undefined,
+  "all-pages": () => undefined,
 };
 document.addEventListener("studio:command", (event) => {
   const { command } = (event as CustomEvent<{ command: Command }>).detail;

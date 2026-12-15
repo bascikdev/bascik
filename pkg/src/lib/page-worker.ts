@@ -1,4 +1,5 @@
 import { parentPort, workerData } from "node:worker_threads";
+import { EVENT_RELAY_KEY, installEventRelay } from "./event-stream.ts";
 import { transpilePage, type PageJob } from "./processing.ts";
 import type { ComponentList, TranspilePageResult } from "./types.ts";
 import { setChildWorkerCount } from "./script-runner.ts";
@@ -227,6 +228,12 @@ export const createPageWorkerListener = (
 if (parentPort && workerData) {
   const data = workerData as Partial<CompileInputs>;
   const port = parentPort;
+  // Events (event-stream.ts) are written by the main thread only. The port
+  // is ordered, so they arrive before the result of the page that made them.
+  if ((workerData as { recordEvents?: boolean }).recordEvents)
+    installEventRelay((event) =>
+      port.postMessage({ [EVENT_RELAY_KEY]: event }),
+    );
   port.on(
     "message",
     createPageWorkerListener(

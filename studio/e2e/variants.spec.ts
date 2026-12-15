@@ -21,11 +21,23 @@ const title = (page: Page, author: string) =>
 /** The fixture's --color-accent. */
 const ACCENT = "rgb(42, 96, 0)";
 
+/** Written back only when changed: a write with the same text still makes
+ * the dev server build and the frame reload, and a click in the old page
+ * just before that reload selects nothing ("That could not be selected"). */
+const restore = (file: string, text: string) => {
+  if (read(file) !== text) writeFileSync(file, text);
+};
+
 test.beforeEach(async ({ page }) => {
-  writeFileSync(INDEX, INDEX_HTML);
-  writeFileSync(CARD, CARD_HTML);
+  restore(INDEX, INDEX_HTML);
+  restore(CARD, CARD_HTML);
   await page.goto("/");
   await expect(home(page).getByTestId("book-card")).toHaveCount(2);
+  // Its page said it is ready: until then the frame takes no pointer (the
+  // canvas under it gets a click), so a click before it selects nothing.
+  await expect(
+    page.getByTestId("studio-frame").filter({ hasText: "index.html" }),
+  ).not.toHaveAttribute("data-waiting");
 });
 test.afterAll(() => {
   writeFileSync(INDEX, INDEX_HTML);

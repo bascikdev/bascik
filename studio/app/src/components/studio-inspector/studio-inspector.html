@@ -461,13 +461,64 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
     flex: 1 1 auto;
     inline-size: 100%;
     padding: var(--space-2);
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
     font: var(--text-xs) / 1.55 var(--mono);
     tab-size: 2;
     resize: none;
   }
+  /* One focus ring around the whole field, line numbers included, as the
+     style rows' combo draws it; not the text's own, which cut across the
+     line numbers' box. */
+  .editor-field {
+    border-radius: var(--r-sm);
+  }
+  .editor-field:has(> textarea:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .editor-field > textarea:focus-visible {
+    outline: none;
+  }
+  .editor-field > textarea[readonly] {
+    background: var(--surface);
+  }
+  /* The gutter: the text's line numbers in the same face and line height,
+     right-aligned, on the panel's fill beside the field's edge. */
+  .gutter {
+    flex: none;
+    min-inline-size: 3ch;
+    margin: 0;
+    padding: calc(var(--space-2) + var(--line)) var(--space-2);
+    overflow: hidden;
+    border: var(--line) solid var(--border-strong);
+    border-inline-end: 0;
+    border-start-start-radius: var(--r-sm);
+    border-end-start-radius: var(--r-sm);
+    background: var(--elevated);
+    color: var(--text-muted);
+    font: var(--text-xs) / 1.55 var(--mono);
+    text-align: end;
+    user-select: none;
+  }
+  .editor-read {
+    margin: 0;
+    padding: var(--space-2);
+    border-radius: var(--r-sm);
+    background: var(--elevated);
+  }
+  .origin {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .origin-line {
+    margin: 0;
+  }
   .editor-actions {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: var(--space-2);
   }
   .editor-actions > .where {
@@ -627,8 +678,23 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
       >
     </div>
     <p class="where file" id="editor-file" data-testid="studio-source-file"></p>
+    <p
+      class="editor-read"
+      id="editor-read"
+      data-testid="studio-source-read-only"
+    >
+      Shown to read. Ask your AI assistant to change this file, or turn on
+      Advanced mode to edit it here.
+    </p>
     <label class="editor-field">
       <span class="visually-hidden" id="editor-label">Source</span>
+      <!-- Line numbers: one per line of the text, scrolled with it. -->
+      <pre
+        class="gutter"
+        id="editor-lines"
+        aria-hidden="true"
+        data-testid="studio-source-lines"
+      ></pre>
       <textarea
         class="code"
         id="editor-text"
@@ -742,6 +808,46 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
         >
       </p>
     </header>
+    <!-- What made this block (src/origin.ts states the rules): one plain
+         line; in Advanced the developer's line, the file and its line,
+         and the button that opens it. -->
+    <section
+      class="origin"
+      id="origin"
+      aria-label="What made this"
+      data-testid="studio-inspector-origin"
+    >
+      <p
+        class="origin-line"
+        id="origin-plain"
+        data-words="simple"
+        data-testid="studio-inspector-origin-plain"
+      ></p>
+      <p
+        class="origin-line"
+        id="origin-advanced"
+        data-words="advanced"
+        data-testid="studio-inspector-origin-advanced"
+      ></p>
+      <div class="buttons" data-row>
+        <button
+          type="button"
+          id="origin-open"
+          data-testid="studio-inspector-origin-open"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M5.5 4 2 8l3.5 4M10.5 4 14 8l-3.5 4"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+          <span data-words="simple">See its code</span
+          ><span data-words="advanced">Open in code editor</span>
+        </button>
+      </div>
+    </section>
     <ol
       class="path"
       id="path"

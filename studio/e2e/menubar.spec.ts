@@ -1,7 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { canvasFrames, choose, removeFrames, zoomOf } from "./menu.ts";
+import {
+  canvasFrames,
+  choose,
+  openPages,
+  removeFrames,
+  zoomOf,
+} from "./menu.ts";
 
 // The menu bar (studio-header/menubar.ts, lib/menu.ts): Edit, View, Insert
 // and Site, used with the keyboard as the WAI-ARIA menubar pattern says;
@@ -42,11 +48,23 @@ const openMenu = async (page: Page, menu: string) => {
 };
 
 test.beforeEach(async ({ page }) => {
-  writeFileSync(LIST, LIST_HTML);
+  // Written back only when changed: a write with the same text still makes
+  // the dev server build and the frame reload, and a click in the old page
+  // just before that reload selects nothing.
+  if (!existsSync(LIST) || readFileSync(LIST, "utf8") !== LIST_HTML) {
+    writeFileSync(LIST, LIST_HTML);
+  }
+  // The page this spec writes is opened, as the navigator opens it.
+  await openPages(page, "reading-list.html");
   await page.goto("/");
   await expect(list(page).locator("h1")).toHaveText("Reading list", {
     timeout: 15_000,
   });
+  // Its page said it is ready: until then the frame takes no pointer (the
+  // canvas under it gets a click), so a click before it selects nothing.
+  await expect(
+    page.getByTestId("studio-frame").filter({ hasText: "reading-list.html" }),
+  ).not.toHaveAttribute("data-waiting");
 });
 
 test.afterAll(() => {
