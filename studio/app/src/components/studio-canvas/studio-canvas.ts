@@ -1620,12 +1620,19 @@ async function change(
 }
 
 document.addEventListener("studio:changed", (event) => {
-  const { from, at, version } = (
-    event as CustomEvent<{ from: string; at: string | null; version: string }>
+  const { from, was, at, version } = (
+    event as CustomEvent<{
+      from: string;
+      was: string;
+      at: string | null;
+      version: string;
+    }>
   ).detail;
   // The answer to a change of an element that is no longer the selected
-  // one (the person clicked another meanwhile) does not take the selection.
+  // one (the person clicked another meanwhile) does not take the selection,
+  // also when the other one now sits where the changed one was.
   if (picked?.at !== from) return;
+  if (picked.version !== undefined && picked.version !== was) return;
   pick(at === null ? null : { ...picked, at, version, path: [] });
 });
 document.addEventListener("studio:described", (event) => {

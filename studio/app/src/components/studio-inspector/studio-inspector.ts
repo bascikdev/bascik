@@ -152,7 +152,8 @@ const note = byId<HTMLElement>(document.getElementById("note"));
 heading.tabIndex = -1;
 empty.tabIndex = -1;
 
-/** The element shown, as the server last described it. */
+/** The element the panel is drawn for, as the server last described it. It
+    stays while the next one is read, as its controls do. */
 let shown: Details | null = null;
 /** Counts selections, so an answer for an earlier one is dropped. */
 let turn = 0;
@@ -175,20 +176,39 @@ const part = <T extends HTMLElement>(element: HTMLElement, name: string): T =>
   byId<T>(element.querySelector<HTMLElement>(`[data-part="${name}"]`));
 
 /**
- * What a save hook said about the last change (it was saved; its backup or
- * history may be missing), shown once the element is read again.
+ * What the last change has to say: why it was not made, or what a save hook
+ * said (it was saved; its backup or history may be missing). It stays through
+ * the readings that follow, until the next change or another selection.
  */
-let saveWarning = "";
+let notice = "";
+function tell(words: string): void {
+  notice = words;
+  note.textContent = words;
+}
+
+/**
+ * The element the panel's controls change. Every change keeps the subject it
+ * was made for, and the server's answer moves the subject to the element's
+ * new place and version, so a change that waited is made to that element and
+ * never to the one selected since. `at` is null once the element is gone.
+ */
+interface Subject {
+  at: string | null;
+  version: string;
+  /** The version of the component whose variants it picks from. */
+  component?: string;
+}
+let subject: Subject | null = null;
+
+/** A change as `/api/element` takes it (src/element.ts checks it). */
+type Change = { op?: string } & Record<string, unknown>;
+
+/** How long a reading may take, and a change (a save hook has 10 s a file). */
+const READ_MS = 10_000;
+const CHANGE_MS = 60_000;
 
 /** The change being sent, which the next one waits for. */
 let changing: Promise<unknown> = Promise.resolve();
-/**
- * Counts the elements a person selected. A change's own answer moves the
- * selection to the same element's new place, and is not counted.
- */
-let chosen = 0;
-/** True while the canvas is told where the changed element now is. */
-let following = false;
 
 /**
  * Wait until the selection is read. A redrawn frame asks for another
@@ -203,40 +223,53 @@ async function selectionRead(): Promise<void> {
 }
 
 /**
- * Change the shown element, one change at a time. A change asked for while
- * the one before is being saved, or its element read again in its new
- * place, waits for that: a quick second click is never dropped. When the
- * person selected another element meanwhile it is not made, and says so.
- * True when the change was saved.
+ * Change the panel's element, one change at a time: the next waits until the
+ * one before is saved and read again, so a quick second click is never
+ * dropped. True when the change was saved.
  */
-function change(body: object): Promise<boolean> {
-  const meant = chosen;
+function change(body: Change): Promise<boolean> {
+  const target = subject;
+  if (!target) {
+    tell("Select an element first, then try once more.");
+    return Promise.resolve(false);
+  }
   const sent = changing.then(async () => {
-    if (!shown) await selectionRead();
-    if (meant === chosen) return send(body);
     await selectionRead();
-    note.textContent =
-      "The last change was not made: another element was selected first.";
-    return false;
+    return send(target, body);
   });
-  changing = sent;
+  changing = sent.catch(() => false);
   return sent;
 }
 
-/** Send a change for the shown element, and tell the canvas its new mark. */
-async function send(body: object): Promise<boolean> {
-  if (!shown) {
-    note.textContent =
-      "The selection is still being read. Try again in a moment.";
+/** Send a change for an element, and tell the canvas its new mark. */
+async function send(target: Subject, body: Change): Promise<boolean> {
+  const { at: from, version } = target;
+  // Gone: a second Delete has nothing left to do.
+  if (from === null) {
+    if (body.op !== "remove")
+      tell("Select the element again, then try once more.");
     return false;
   }
-  const from = shown.at;
-  note.textContent = "";
+  tell("");
+  const refused = (why: string): false => {
+    tell(
+      target === subject
+        ? why
+        : `The change to the element selected before was not made. ${why}`,
+    );
+    return false;
+  };
   try {
     const response = await fetch("/api/element", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ at: from, version: shown.version, ...body }),
+      body: JSON.stringify({
+        at: from,
+        version,
+        componentVersion: target.component,
+        ...body,
+      }),
+      signal: AbortSignal.timeout(CHANGE_MS),
     });
     const data = (await response.json()) as {
       at?: string | null;
@@ -244,25 +277,28 @@ async function send(body: object): Promise<boolean> {
       error?: string;
       warnings?: string[];
     };
-    if (!response.ok) {
-      note.textContent =
-        data.error ?? `The studio answered ${response.status}.`;
-      return false;
+    if (!response.ok)
+      return refused(data.error ?? `The studio answered ${response.status}.`);
+    tell(data.warnings?.join(" ") ?? "");
+    const at = data.at ?? null;
+    // The same place in the same version is the same element, also when it was
+    // selected again while the change waited.
+    for (const one of new Set([target, subject])) {
+      if (one?.at === from && one.version === version)
+        Object.assign(one, { at, version: data.version });
     }
-    saveWarning = data.warnings?.join(" ") ?? "";
-    note.textContent = saveWarning;
-    following = true;
     document.dispatchEvent(
       new CustomEvent("studio:changed", {
-        detail: { from, at: data.at ?? null, version: data.version },
+        detail: { from, was: version, at, version: data.version },
       }),
     );
-    following = false;
     return true;
-  } catch {
-    note.textContent =
-      "The studio's server is not answering. The change was not saved.";
-    return false;
+  } catch (error) {
+    return refused(
+      (error as Error).name === "TimeoutError"
+        ? "The studio's server took too long to answer. Look at the page to see whether the change was saved."
+        : "The studio's server is not answering. The change was not saved.",
+    );
   }
 }
 
@@ -274,7 +310,7 @@ async function send(body: object): Promise<boolean> {
  * rows show the token as it is now.
  */
 async function changeToken(token: Token, value: string): Promise<boolean> {
-  note.textContent = "";
+  tell("");
   try {
     const response = await fetch("/api/tokens", {
       method: "POST",
@@ -286,16 +322,14 @@ async function changeToken(token: Token, value: string): Promise<boolean> {
       warnings?: string[];
     };
     if (!response.ok) {
-      note.textContent =
-        data.error ?? `The studio answered ${response.status}.`;
+      tell(data.error ?? `The studio answered ${response.status}.`);
       return false;
     }
-    saveWarning = data.warnings?.join(" ") ?? "";
-    void show(lastPick);
+    tell(data.warnings?.join(" ") ?? "");
+    reading = show(lastPick);
     return true;
   } catch {
-    note.textContent =
-      "The studio's server is not answering. The change was not saved.";
+    tell("The studio's server is not answering. The change was not saved.");
     return false;
   }
 }
@@ -648,6 +682,9 @@ function drawVariant(details: Details): void {
 
 function draw(details: Details, pick: Pick): void {
   shown = details;
+  if (subject?.at !== details.at || subject.version !== details.version)
+    subject = { at: details.at, version: details.version };
+  subject.component = details.variant?.version;
   // Simple words name it as a visitor sees it; advanced, by its tag.
   heading.textContent = say(
     elementName(details.tag, details.component !== null),
@@ -754,7 +791,6 @@ function draw(details: Details, pick: Pick): void {
           op: "variant-style",
           property,
           value,
-          componentVersion: picked.version,
         }),
       );
     }
@@ -856,7 +892,6 @@ align.addEventListener("click", (event) => {
         op: "variant-style",
         property: "text-align",
         value,
-        componentVersion: picked.version,
       })
     : change({ op: "style", property: "text-align", value }));
 });
@@ -871,6 +906,7 @@ const sayInsertable = (): void => {
 
 function hide(): void {
   shown = null;
+  subject = null;
   extract.hidden = true;
   insert.hidden = true;
   sayInsertable();
@@ -891,24 +927,20 @@ async function show(pick: Pick | null): Promise<void> {
   const mine = ++turn;
   // Another element, or none: a color being picked for the one before is
   // not saved, so the frames stop showing it.
-  if (lastPick?.at !== pick?.at) {
-    clearPreview();
-    if (!following) chosen++;
-  }
+  if (lastPick?.at !== pick?.at) clearPreview();
+  // The element's own new place (send) is not another selection.
+  if ((subject?.at ?? null) !== (pick?.at ?? null)) notice = "";
   lastPick = pick;
-  // The same element read again (its frame redrew) stays the one a change
-  // is made to until the new reading arrives; a change made with the old
-  // file version is refused by the server, never lost here.
-  if (shown?.at !== pick?.at) shown = null;
   if (pick === null) {
     hide();
-    note.textContent = "";
+    note.textContent = notice;
     return;
   }
   try {
     const [response, read] = await Promise.all([
       fetch(
         `/api/element?${new URLSearchParams({ at: pick.at, ...(pick.version ? { version: pick.version } : {}) })}`,
+        { signal: AbortSignal.timeout(READ_MS) },
       ),
       readTokens(),
     ]);
@@ -923,8 +955,7 @@ async function show(pick: Pick | null): Promise<void> {
       note.textContent = data.error ?? "That could not be selected.";
       return;
     }
-    note.textContent = saveWarning;
-    saveWarning = "";
+    note.textContent = notice;
     draw(data, pick);
     document.dispatchEvent(
       new CustomEvent("studio:described", {
@@ -945,7 +976,9 @@ document.addEventListener("studio:pick", (event) => {
 /** The site's tokens, read each time something is selected, or null. */
 async function readTokens(): Promise<Tokens | null> {
   try {
-    const response = await fetch("/api/tokens");
+    const response = await fetch("/api/tokens", {
+      signal: AbortSignal.timeout(READ_MS),
+    });
     return response.ok ? ((await response.json()) as Tokens) : null;
   } catch {
     return null;
@@ -966,7 +999,6 @@ newVariant.addEventListener("submit", (event) => {
   void change({
     op: "new-variant",
     name: newVariantName.value,
-    componentVersion: shown.variant.version,
   });
 });
 newVariantCancel.addEventListener("click", () => {
@@ -1056,10 +1088,20 @@ componentSource.addEventListener("click", () => {
 /** The reading of the selection in progress, which an action waits for. */
 let reading: Promise<void> = Promise.resolve();
 
-// The canvas's context menu acts on the selected element once it is read.
+// The canvas's context menu and keys act on the element selected when they
+// were used, once it is read, and not on one selected while it was read.
 document.addEventListener("studio:act", (event) => {
-  const detail = (event as CustomEvent<object>).detail;
-  void reading.then(() => change(detail));
+  const detail = (event as CustomEvent<Change>).detail;
+  const at = lastPick?.at;
+  if (subject && subject.at === at) {
+    void change(detail);
+    return;
+  }
+  void selectionRead().then(() => {
+    if (subject?.at === at) void change(detail);
+    else if (subject)
+      tell("The change was not made: another element was selected first.");
+  });
 });
 // Insert, Block below this: the list of blocks to add, with the keyboard.
 document.addEventListener("studio:focus-insert", () => {
