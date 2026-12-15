@@ -42,6 +42,22 @@ const shelf = (page: Page) =>
 const shelfFrame = (page: Page) =>
   page.getByTestId("studio-frame").filter({ hasText: "shelf.html" });
 
+/**
+ * Click an element in the frame until the inspector shows it. Every save
+ * reloads the frame, and its page is drawn a few milliseconds before the
+ * studio's script runs in it (dev scripts load last): a click in that moment
+ * selects nothing, so it is made again, as a person would.
+ */
+const selectCard = async (page: Page, author: string, title: string) => {
+  await expect(async () => {
+    await shelf(page).getByText(author).first().click();
+    await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+      title,
+      { timeout: 2000 },
+    );
+  }).toPass({ timeout: 15_000 });
+};
+
 /** Wait until the frame shows the file as it is now, not as it was. */
 const drawn = async (page: Page) => {
   await expect(shelf(page).locator("main")).toHaveAttribute(
@@ -523,10 +539,252 @@ test("a component is added after the selection, and its props are offered with t
   expect(source()).toContain("      <book-card />\n");
 });
 
+/** A slow server: each change and each reading of an element takes a while. */
+const slow = async (page: Page) => {
+  const asked: string[] = [];
+  await page.route("**/api/element*", async (route) => {
+    asked.push(route.request().method());
+    await new Promise((done) => setTimeout(done, 400));
+    await route.continue();
+  });
+  return asked;
+};
+
+/** Hold every change, or every reading, of an element until released. */
+const hold = async (page: Page, method: "POST" | "GET") => {
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route("**/api/element*", async (route) => {
+    if (route.request().method() === method) await held;
+    await route.continue();
+  });
+  return () => release();
+};
+
+const GRACE = card("Refactoring the Monolith", "Grace Lin") + "\n";
+const ADA = card("Practical Type Systems", "Ada Okafor") + "\n";
+const SAM = card("Shipping Small Changes", "Sam Rivera") + "\n";
+const without = (line: string) => SHELF_HTML.replace(line, "");
+
+test("a quick second move is made too, during the save and during the reading after it", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  const asked = await slow(page);
+  const ahead = page.getByTestId("studio-inspector-move-ahead");
+  // Clicked while the first move is being saved.
+  await ahead.click();
+  await ahead.click();
+  await expect
+    .poll(source)
+    .toBe(SHELF_HTML.replace(GRACE + ADA + SAM, ADA + SAM + GRACE));
+  await expect(ahead).toBeDisabled();
+  // Clicked while the moved element is being read again.
+  const back = page.getByTestId("studio-inspector-move-back");
+  asked.length = 0;
+  await back.click();
+  await expect.poll(() => asked.join(" ")).toContain("POST GET");
+  await back.click();
+  await expect.poll(source).toBe(SHELF_HTML);
+});
+
+test("a quick second change of an element that stays in place is made too", async ({
+  page,
+}) => {
+  await selectCard(page, "Sam Rivera", "Shipping Small Changes");
+  await slow(page);
+  const duplicate = page.getByTestId("studio-inspector-duplicate");
+  await duplicate.click();
+  await duplicate.click();
+  await expect.poll(source).toBe(SHELF_HTML.replace(SAM, SAM + SAM + SAM));
+  // Typed words are saved by the click on Duplicate, which then waits.
+  await drawn(page);
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  await page.getByTestId("studio-inspector-title").fill("A New Title");
+  await duplicate.click();
+  const renamed = card("A New Title", "Grace Lin") + "\n";
+  await expect
+    .poll(source)
+    .toBe(
+      SHELF_HTML.replace(SAM, SAM + SAM + SAM).replace(
+        GRACE,
+        renamed + renamed,
+      ),
+    );
+});
+
+test("a double click on Delete deletes one element and says nothing is wrong", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  const asked = await slow(page);
+  const remove = page.getByTestId("studio-inspector-remove");
+  await remove.click();
+  await remove.click();
+  await expect.poll(source).toBe(without(GRACE));
+  await expect(page.getByTestId("studio-inspector")).toBeHidden();
+  // Long enough for a second one to be sent and answered.
+  await page.waitForTimeout(1500);
+  expect(asked.filter((method) => method === "POST")).toHaveLength(1);
+  await expect(page.getByTestId("studio-inspector-note")).toHaveText("");
+  expect(source()).toBe(without(GRACE));
+});
+
+test("a change still waiting when another element is selected is made to its own element", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  const release = await hold(page, "POST");
+  await page.getByTestId("studio-inspector-move-ahead").click();
+  await page.getByTestId("studio-inspector-remove").click();
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
+  release();
+  await expect.poll(source).toBe(without(GRACE));
+});
+
+test("a button used while the next element is being read changes the one the panel shows", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  const release = await hold(page, "GET");
+  const asked = page.waitForRequest(/\/api\/element\?/);
+  await shelf(page).getByText("Sam Rivera").click();
+  await asked;
+  await page.getByTestId("studio-inspector-remove").click();
+  release();
+  await expect.poll(source).toBe(without(GRACE));
+});
+
+test("Delete from the menu is not made to an element selected while the first was read", async ({
+  page,
+}) => {
+  await drawn(page);
+  const release = await hold(page, "GET");
+  await shelf(page).getByText("Grace Lin").click({ button: "right" });
+  await page
+    .getByTestId("studio-context-menu")
+    .getByRole("menuitem", { name: "Delete" })
+    .click();
+  await shelf(page).getByText("Sam Rivera").click();
+  release();
+  await expect(page.getByTestId("studio-inspector-note")).toHaveText(
+    "The change was not made: another element was selected first.",
+  );
+  await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+    "Shipping Small Changes",
+  );
+  expect(source()).toBe(SHELF_HTML);
+});
+
+/** Move the Grace Lin card down, and hold the answer until released: the
+ * Ada Okafor card is then drawn where the moved one was. */
+const moveWithLateAnswer = async (page: Page) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let first = true;
+  await page.route("**/api/element", async (route) => {
+    const response = await route.fetch();
+    if (first) {
+      first = false;
+      await held;
+    }
+    await route.fulfill({ response });
+  });
+  await page.getByTestId("studio-inspector-move-ahead").click();
+  await expect.poll(source).toBe(SHELF_HTML.replace(GRACE + ADA, ADA + GRACE));
+  await drawn(page);
+  return () => release();
+};
+
+test("a late answer does not take the selection from the element now in that place", async ({
+  page,
+}) => {
+  const release = await moveWithLateAnswer(page);
+  await selectCard(page, "Ada Okafor", "Practical Type Systems");
+  const answered = page.waitForResponse(
+    (response) => response.request().method() === "POST",
+  );
+  release();
+  await answered;
+  // Long enough for the panel to be drawn for another element.
+  await page.waitForTimeout(700);
+  await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+    "Practical Type Systems",
+  );
+  await page.getByTestId("studio-inspector-remove").click();
+  await expect.poll(source).toBe(without(ADA));
+});
+
+test("the Delete key never deletes the element that was in that place before", async ({
+  page,
+}) => {
+  const release = await moveWithLateAnswer(page);
+  const read = await hold(page, "GET");
+  const asked = page.waitForRequest(/\/api\/element\?/);
+  await expect(async () => {
+    await shelf(page).getByText("Ada Okafor").click();
+    await asked;
+  }).toPass({ timeout: 10_000 });
+  await page.keyboard.press("Delete");
+  release();
+  read();
+  await page.waitForTimeout(1500);
+  // Ada's was asked for; the moved card is never the one that goes.
+  expect(source()).toContain("Grace Lin");
+  expect([
+    without(ADA),
+    SHELF_HTML.replace(GRACE + ADA, ADA + GRACE),
+  ]).toContain(source());
+});
+
+test("Delete right after a twin was moved says why it was not made", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  await page.getByTestId("studio-inspector-duplicate").click();
+  await expect(shelf(page).getByTestId("book-card")).toHaveCount(4);
+  await drawn(page);
+  // The second of the two, which then moves past another card.
+  const where = page.getByTestId("studio-inspector-where");
+  await expect(async () => {
+    await shelf(page).getByText("Grace Lin").nth(1).click();
+    await expect(where).toHaveText("src/pages/shelf.html, line 12", {
+      timeout: 2000,
+    });
+  }).toPass({ timeout: 15_000 });
+  await slow(page);
+  await page.getByTestId("studio-inspector-move-ahead").click();
+  await page.getByTestId("studio-inspector-remove").click();
+  // Which of the two it now is cannot be told, so none is deleted.
+  await expect(page.getByTestId("studio-inspector-note")).toHaveText(
+    "The last change was not made. Select the element again, then try once more.",
+  );
+  expect(source()).toBe(SHELF_HTML.replace(GRACE + ADA, GRACE + ADA + GRACE));
+});
+
+test("why a change was not made stays until the element is selected again", async ({
+  page,
+}) => {
+  await selectCard(page, "Sam Rivera", "Shipping Small Changes");
+  const note = page.getByTestId("studio-inspector-note");
+  await page.route("**/api/element", (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: "The file changed. Select the element again." },
+    }),
+  );
+  await page.getByTestId("studio-inspector-duplicate").click();
+  await expect(note).toHaveText("The file changed. Select the element again.");
+  await shelf(page).getByText("Sam Rivera").click();
+  await expect(note).toHaveText("");
+});
+
 test("Move up, Move down, Duplicate and Delete change the order in the file, and say where the element goes", async ({
   page,
 }) => {
-  await shelf(page).getByText("Grace Lin").click();
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
   const back = page.getByTestId("studio-inspector-move-back");
   const ahead = page.getByTestId("studio-inspector-move-ahead");
   // The cards sit in a column, so the moves read up and down.
@@ -548,20 +806,26 @@ test("Move up, Move down, Duplicate and Delete change the order in the file, and
   await expect.poll(source).toBe(SHELF_HTML);
 
   // The heading is the first element in <main>: Move up is off, and says why.
+  // Clicked again when the moves' reload took the click (see selectCard).
   await drawn(page);
-  await shelf(page).getByRole("heading", { level: 1 }).click();
-  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
+  await expect(async () => {
+    await shelf(page).getByRole("heading", { level: 1 }).click();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<h1>",
+      { timeout: 2000 },
+    );
+  }).toPass({ timeout: 15_000 });
   await expect(back).toBeDisabled();
   await expect(back).toHaveAttribute("title", "It is already the first.");
   await expect(ahead).toBeEnabled();
   expect(source()).toBe(SHELF_HTML);
 
-  await shelf(page).getByText("Sam Rivera").click();
+  await selectCard(page, "Sam Rivera", "Shipping Small Changes");
   await expect(ahead).toBeDisabled();
   await page.getByTestId("studio-inspector-duplicate").click();
   await expect(shelf(page).getByTestId("book-card")).toHaveCount(4);
   await drawn(page);
-  await shelf(page).getByText("Sam Rivera").first().click();
+  await selectCard(page, "Sam Rivera", "Shipping Small Changes");
   await expect(
     page.getByTestId("studio-inspector-remove"),
   ).toHaveAccessibleName("Delete");

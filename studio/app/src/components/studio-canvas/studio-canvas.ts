@@ -5,6 +5,13 @@ import { ARROW, markFile, movesFor } from "../../lib/moves.ts";
 import { deviceName, frameName, humanize, pageName } from "../../lib/names.ts";
 import { mode as wordsMode, say as words } from "../../lib/words.ts";
 import type { Command, MenuState, ViewSize } from "../../lib/menu.ts";
+import {
+  oneAtATime,
+  READ_LIMIT_MS,
+  readWithin,
+  REFRESH_MS,
+  repeatAfterEach,
+} from "./reads.ts";
 import { missing, SIZES, storedView, visible, VIEW_SIZE_KEY } from "./sizes.ts";
 import {
   focusFrame,
@@ -56,7 +63,6 @@ interface Place {
   last: boolean;
 }
 
-const REFRESH_MS = 1500;
 /** True while a state for the menu bar is waiting to be sent (publish). */
 let publishing = false;
 const VIEW_KEY = "bascik-studio-view";
@@ -507,8 +513,16 @@ function loadAgainUntilReady(id: string, tries = 0): void {
   }, delay);
 }
 
-/** Read the canvas and make the page match it. O(frames). */
-async function refresh(): Promise<void> {
+/**
+ * Read the canvas and make the page match it, one read at a time
+ * (reads.ts states the rules). O(frames).
+ */
+const refresh = oneAtATime(readCanvas);
+
+/** True while reads fail, so a run of failures is logged once. */
+let readFailing = false;
+
+async function readCanvas(): Promise<void> {
   let data: {
     frameOrigin: string;
     maxFrames: number;
@@ -521,19 +535,24 @@ async function refresh(): Promise<void> {
     error?: string;
   };
   try {
-    const response = await fetch("/api/canvas");
-    data = await response.json();
+    const response = await readWithin("/api/canvas", READ_LIMIT_MS);
+    data = JSON.parse(response.body);
     if (!response.ok) {
       say("read", data.error ?? `The studio answered ${response.status}.`);
       return;
     }
-  } catch {
+  } catch (error) {
+    if (!readFailing) {
+      console.warn("studio-canvas: reading the canvas failed:", error);
+    }
+    readFailing = true;
     say(
       "read",
       "The studio's server is not answering. Is bascik-studio still running?",
     );
     return;
   }
+  readFailing = false;
   say("read", stuck());
   frameOrigin = data.frameOrigin;
   maxFrames = data.maxFrames;
@@ -1601,12 +1620,19 @@ async function change(
 }
 
 document.addEventListener("studio:changed", (event) => {
-  const { from, at, version } = (
-    event as CustomEvent<{ from: string; at: string | null; version: string }>
+  const { from, was, at, version } = (
+    event as CustomEvent<{
+      from: string;
+      was: string;
+      at: string | null;
+      version: string;
+    }>
   ).detail;
   // The answer to a change of an element that is no longer the selected
-  // one (the person clicked another meanwhile) does not take the selection.
+  // one (the person clicked another meanwhile) does not take the selection,
+  // also when the other one now sits where the changed one was.
   if (picked?.at !== from) return;
+  if (picked.version !== undefined && picked.version !== was) return;
   pick(at === null ? null : { ...picked, at, version, path: [] });
 });
 document.addEventListener("studio:described", (event) => {
@@ -1935,6 +1961,4 @@ document.addEventListener("studio:command", (event) => {
 drawView();
 publish();
 void refresh();
-setInterval(() => {
-  if (!document.hidden) void refresh();
-}, REFRESH_MS);
+repeatAfterEach(refresh, REFRESH_MS, () => !document.hidden);

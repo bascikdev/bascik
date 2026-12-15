@@ -32,6 +32,11 @@
  *   stylesheet's `url("fonts/x.woff2")` works; only the types in TYPES,
  *   only inside the folder (its real path, so a link cannot lead out), and
  *   at most MAX_BYTES each.
+ * - The page's icon (`<link rel="icon">`) is `/api/theme/icon.svg`, which
+ *   always answers: the theme's `icon.svg` (optional; square, as a browser
+ *   draws an icon in a square), else its `logo.svg`, else the studio's own
+ *   square icon (STUDIO_ICON), so a browser never asks for a missing
+ *   `favicon.ico`, with or without a theme.
  * - With no theme the studio is Bascik Studio: its own logo and look.
  */
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -95,6 +100,9 @@ export interface Brand {
   account: Account | null;
   assistant: Assistant | null;
 }
+
+/** The studio's own square icon, for the browser tab. */
+export const STUDIO_ICON = "/icon.svg";
 
 export const DEFAULT_BRAND: Brand = {
   name: "Bascik Studio",
