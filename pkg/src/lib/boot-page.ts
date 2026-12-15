@@ -8,6 +8,7 @@ import { getLiveReloadScript } from "./live-reload.ts";
  * the build completes or when the user focuses the tab. The message is a
  * status message in the page's <main>, and the spinner stops for visitors
  * who ask for reduced motion.
+ * Its empty icon keeps the browser from asking for /favicon.ico, which would log a 404 while the site builds.
  * Only live reload is injected here, never devScripts: tools need a compiled page.
  */
 
@@ -20,6 +21,7 @@ export const getBootPageHtml = (
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Building site\u2026</title>
+<link rel="icon" href="data:,">
 <style>
 body{display:flex;align-items:center;justify-content:center;height:100vh;margin:0;
 font-family:system-ui,sans-serif;background:#0f0f0f;color:#ccc}
