@@ -306,6 +306,7 @@ export const watchSourceCycles = async (
         return;
       }
       eventEmitter.emit("build-error", {
+        code: "watch",
         message: error instanceof Error ? error.message : String(error),
       });
     });

@@ -18,6 +18,7 @@ import type { BindingPolicy } from "./component-props.ts";
 
 import { BascikConfig } from "./config.ts";
 import { deriveInstanceId } from "./names.ts";
+import { originMarkersOn } from "./dev-origin-markers.ts";
 import type {
   BascikComponent,
   ComponentList,
@@ -117,6 +118,7 @@ export const recursivelyTranspile = (
         injectAttrProps: "before-scope",
         numberSourceUrls: true,
         inheritAttributes: Boolean(BascikConfig.scoping?.inheritAttributes),
+        originMarkers: originMarkersOn(),
         instanceState: state,
         limits: buildExpansionLimits(),
         bindings: buildBindingPolicy(),

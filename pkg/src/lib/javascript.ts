@@ -205,6 +205,7 @@ import {
 } from "./id-references.ts";
 import type { BascikComponent } from "./types.ts";
 import { decodeSource } from "./source-text.ts";
+import { recordSourceHash, type SourceHashes } from "./source-hashes.ts";
 import {
   forgetUnreadableSourceFile,
   reportUnreadableSourceFile,
@@ -1272,6 +1273,8 @@ export interface ComponentScriptsOptions {
    * unless this one references it.
    */
   componentFileNames?: readonly string[];
+  /** Receives each companion script's hash as read, when source hashes are recorded. */
+  sourceHashes?: SourceHashes;
 }
 
 /** Basenames of the `src=` values of `html`'s browser and directive scripts. */
@@ -1382,7 +1385,9 @@ export const getComponentScripts = async (
   for (const scriptPath of matchingScriptFiles) {
     let code: string;
     try {
-      code = decodeSource(await withOpenFileSlot(() => readFile(scriptPath)));
+      const bytes = await withOpenFileSlot(() => readFile(scriptPath));
+      recordSourceHash(options.sourceHashes, scriptPath, bytes);
+      code = decodeSource(bytes);
     } catch (err) {
       reportUnreadableSourceFile("component script", scriptPath, err);
       continue;

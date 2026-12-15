@@ -1,4 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  _resetEventStreamForTesting,
+  startEventBacklog,
+} from "./event-stream.ts";
 import { WorkerPool, WorkerTaskError } from "./worker-pool.ts";
 import { resetWorkerExecArgvForTests } from "./worker-exec-argv.ts";
 
@@ -86,9 +90,28 @@ describe("WorkerPool", () => {
     makePool(3);
     expect(WorkerMock).toHaveBeenCalledTimes(3);
     expect(WorkerMock).toHaveBeenCalledWith("/fake/worker.js", {
-      workerData: { init: true },
+      // Nothing records events in this test, so workers are told not to relay.
+      workerData: { init: true, recordEvents: false },
       execArgv: expect.any(Array),
     });
+  });
+
+  it("tells workers to relay events when this thread records them", () => {
+    startEventBacklog({
+      kind: "hello",
+      version: 1,
+      bascik: "0.0.0",
+      mode: "dev",
+    });
+    try {
+      makePool(1);
+      expect(WorkerMock).toHaveBeenCalledWith("/fake/worker.js", {
+        workerData: { init: true, recordEvents: true },
+        execArgv: expect.any(Array),
+      });
+    } finally {
+      _resetEventStreamForTesting();
+    }
   });
 
   it("gives workers the environment it was handed, and leaves the default alone when it was not", () => {

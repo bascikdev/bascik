@@ -16,6 +16,7 @@ import { getProjectPath, getRelativePath } from "./file-system.ts";
 import { findComponentRoot } from "./component-roots.ts";
 import { getHttpPath } from "./paths.ts";
 import { echoScriptOutput, runDirectiveHandler } from "./script-runner.ts";
+import { timeScript } from "./event-stream.ts";
 import {
   LeadingSlashSpecifierError,
   resolveScriptSrcPath,
@@ -318,6 +319,18 @@ export const dedupeRoutes = (
 export interface ExecuteRoutesResult {
   routes: RouteEntry[] | null;
   cleanedHtml: string;
+  /**
+   * The entries the script returned that were skipped, each with its reason
+   * (a missing or invalid param, a duplicate output path), as the warnings
+   * printed for them say.
+   */
+  rejected?: string[];
+  /**
+   * Why a template produced no routes when it could not run its script and
+   * `scripts.onRoutesScriptError` let the run go on (`warn`, `ignore`), or
+   * when it has no routes script. With `error`, the failure is thrown.
+   */
+  failure?: string;
 }
 
 /**
@@ -358,7 +371,11 @@ export const executeRoutesScript = async (
       console.warn(
         `[bascik] warning: Bracket filename "${getRelativePath(filePath, "pages")}" has no <script data-bascik-routes> tag. Skipping template.`,
       );
-      return { routes: [], cleanedHtml: html };
+      return {
+        routes: [],
+        cleanedHtml: html,
+        failure: "The page has no <script data-bascik-routes> tag.",
+      };
     }
     return { routes: null, cleanedHtml: html };
   }
@@ -477,7 +494,11 @@ export const executeRoutesScript = async (
             srcPath,
             err,
           );
-        return { routes: [], cleanedHtml };
+        return {
+          routes: [],
+          cleanedHtml,
+          failure: `Cannot read routes script src "${srcPath}" (${getProjectPath(resolvedPath)}): ${err instanceof Error ? err.message : String(err)}`,
+        };
       }
     }
   }
@@ -558,10 +579,8 @@ export const executeRoutesScript = async (
   let handlerResult: unknown = [];
   try {
     await writeFile(tmpPath, preparedScript + sourceUrlComment, "utf8");
-    const { result, stdout, stderr } = await runDirectiveHandler<unknown[]>(
-      tmpPath,
-      "routes",
-      { extraEnv },
+    const { result, stdout, stderr } = await timeScript("routes", relPath, () =>
+      runDirectiveHandler<unknown[]>(tmpPath, "routes", { extraEnv }),
     );
     echoScriptOutput({ stdout, stderr });
     handlerResult = result;
@@ -585,7 +604,7 @@ export const executeRoutesScript = async (
     } else if (behavior === "warn") {
       console.warn(`${errorMsg}:\n${cleanedMsg}`);
     }
-    return { routes: [], cleanedHtml };
+    return { routes: [], cleanedHtml, failure: `${errorMsg}:\n${cleanedMsg}` };
   } finally {
     await unlink(tmpPath).catch(() => {});
   }
@@ -606,7 +625,7 @@ export const executeRoutesScript = async (
     } else if (behavior === "warn") {
       console.warn(`${errorMsg}:\n${parseError}`);
     }
-    return { routes: [], cleanedHtml };
+    return { routes: [], cleanedHtml, failure: `${errorMsg}:\n${parseError}` };
   }
 
   for (const w of parseWarnings) {
@@ -627,5 +646,9 @@ export const executeRoutesScript = async (
     );
   }
 
-  return { routes: dedupedRoutes, cleanedHtml };
+  return {
+    routes: dedupedRoutes,
+    cleanedHtml,
+    rejected: [...parseWarnings, ...dedupeWarnings],
+  };
 };

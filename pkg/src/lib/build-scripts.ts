@@ -64,6 +64,7 @@ import { getSiteUrl } from "./environment.ts";
 import { cleanStackTrace, remapRewrittenColumns } from "./stack-trace.ts";
 import { computePagePath } from "./routes.ts";
 import { echoScriptOutput, runDirectiveHandler } from "./script-runner.ts";
+import { timeScript } from "./event-stream.ts";
 import {
   LeadingSlashSpecifierError,
   classifySpecifier,
@@ -93,6 +94,8 @@ import {
   type OutputScope,
 } from "./output-scope.ts";
 import { removeOutputDirectives } from "./output-directives.ts";
+import { markElementOrigins } from "./element-origin.ts";
+import { originMarkersOn, scriptOriginFromTag } from "./dev-origin-markers.ts";
 import { scriptOpenerPrefixStart } from "./element-content-scan.ts";
 import { SEAM_SEPARATOR } from "./html-scanner.ts";
 import { readVersion } from "./version.ts";
@@ -1232,10 +1235,14 @@ export const executeBuildScripts = async (
             "utf8",
           );
           if (stats) stats.ran++;
-          const { result, stdout, stderr, readsPageContext } =
-            await runDirectiveHandler<string>(task.tmpPath, "build", {
-              extraEnv: taskEnv,
-            });
+          const { result, stdout, stderr, readsPageContext } = await timeScript(
+            options?.once ? "build-once" : "build",
+            task.location?.sourceFile ?? task.moduleSourcePath,
+            () =>
+              runDirectiveHandler<string>(task.tmpPath, "build", {
+                extraEnv: taskEnv,
+              }),
+          );
           echoScriptOutput({ stdout, stderr });
           const output = result;
           if (task.cacheKey !== null)
@@ -1321,7 +1328,8 @@ export const executeBuildScripts = async (
   const removedDirectives = new Set<string>();
   let removedPlaceholders = 0;
   let escapedOpenTags = 0;
-  for (const { fullTag, index, output, outputScope } of tasks) {
+  const markOrigins = originMarkersOn();
+  for (const { fullTag, index, openTag, output, outputScope } of tasks) {
     // A component build script carries its component's scope so its output
     // matches the component's scoped CSS. Applied after caching, so the
     // cache stores the script's own stdout, and before directives are
@@ -1345,6 +1353,15 @@ export const executeBuildScripts = async (
     } = BascikConfig.security?.stripDirectiveScripts === false
       ? { html: scoped, removed: [] as string[] }
       : removeOutputDirectives(scoped);
+    // Dev `originMarkers`: every element of the output names this script,
+    // after the scope and the removal, so neither reads the markers. Only a
+    // script whose place was recorded when its file was read is named.
+    const origin = markOrigins
+      ? scriptOriginFromTag(options?.once ? "build-once" : "build", openTag)
+      : undefined;
+    const marked = origin
+      ? markElementOrigins(emitted, origin, "all")
+      : emitted;
     for (const name of removed) removedDirectives.add(name);
     removedPlaceholders += placeholders;
     escapedOpenTags += escaped;
@@ -1361,7 +1378,7 @@ export const executeBuildScripts = async (
     result =
       result.slice(0, index) +
       lead +
-      emitted +
+      marked +
       result.slice(index + fullTag.length);
   }
   const where = filePath ? ` in "${getRelativePath(filePath, "pages")}"` : "";

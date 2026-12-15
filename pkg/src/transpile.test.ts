@@ -714,6 +714,7 @@ describe("runTranspile", () => {
         ).resolves.toBeUndefined();
         expect(_mockWatchFiles).toHaveBeenCalled();
         expect(emitSpy).toHaveBeenCalledWith("build-error", {
+          code: "exec",
           message: "exec failed: exec pre failed",
         });
         expect(emitSpy).toHaveBeenCalledWith("boot-done");
@@ -737,6 +738,7 @@ describe("runTranspile", () => {
           runTranspile({ exitOnError: false }),
         ).resolves.toBeUndefined();
         expect(emitSpy).toHaveBeenCalledWith("build-error", {
+          code: "exec",
           message: "exec failed: exec post failed",
         });
         expect(emitSpy).toHaveBeenCalledWith("boot-done");

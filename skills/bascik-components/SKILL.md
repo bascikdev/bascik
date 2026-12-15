@@ -235,7 +235,7 @@ Production builds shorten these to hashes. Never hard-code a scoped name. Tests 
 6. **`html`, `body`, and `head` are never renamed:** `html[data-theme="dark"] .card {}` works.
 7. **Declare design tokens once in a global stylesheet; only read them in components** with `var(--token, fallback)`. A `:root {}` block in a component makes a private copy.
 8. **`@font-face` belongs in the global stylesheet**, never in a component.
-9. **A styled `<select>` draws its own arrow.** The browser's arrow ignores padding, so a select given only padding and a border shows it flush against the right border. Keep the native `<select>` and replace only the arrow:
+9. **A styled `<select>` draws its own arrow.** The browser's arrow ignores padding, so a select given only padding and a border shows it flush against the right border. Keep the native `<select>` and replace only the arrow. Copy the tested component and its tokens with `add-example.mjs select-field` and `add-example.mjs starter-site/src/pages/css/styles.css`, or write the rule:
 
    ```css
    select {
@@ -251,6 +251,26 @@ Production builds shorten these to hashes. Never hard-code a scoped name. Tests 
    ```
 
    `--select-chevron` is a global token holding an inline SVG chevron as a `url("data:image/svg+xml,...")`, stroked in the text color. A data URI cannot read `currentColor`, a custom property, or `light-dark()`, so declare the token once per theme: on `:root`, again inside `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {} }`, and again on `:root[data-theme="dark"]`. Write `background-image` after any `background` shorthand, which would reset it. Inside a flex or grid parent, add `min-width: 0; max-width: 100%` so a long option truncates instead of widening the select.
+
+10. **Cap content on wide screens; let backgrounds run edge to edge.** A page is used on 4K and ultrawide monitors and zoomed far out, so it must hold from 360px up to several thousand. A section with a full-width background keeps that background on its root and caps what is inside it, with one global token so every section lines up:
+
+    ```css
+    /* Global stylesheet: the side margin grows once the content reaches its cap. */
+    :root {
+      --content: 75rem;
+      --gutter: max(1.25rem, calc((100vw - var(--content)) / 2));
+    }
+    ```
+
+    ```css
+    /* Component: the color fills the screen, the words stay in the middle column. */
+    .band {
+      padding: 4rem var(--gutter);
+      background: var(--surface-alt);
+    }
+    ```
+
+    A plain `max-width` with `margin-inline: auto` on an inner element does the same job. Hang decorations from the content column, not the screen edge, never size text or a drawing with an uncapped `vw` (use `clamp()`), and repeat a pattern or ribbon enough to pass the widest screen. In a row of two colored halves, each half's content stays inside the middle column.
 
 ## Theming
 
@@ -279,7 +299,9 @@ Use the `bascik-images` skill for responsive assets, its WebP generator, image l
 | `copy-button`                | Prop bound to an attribute with `data-bascik-attr-*`, clipboard, `role="status"`     |
 | `filter-list`                | Slotted `<li>` items via a container, `pageshow` re-sync, `<search>` hidden until JS |
 | `contact-form`               | Literal field names, validation, JSON `fetch`, the API route behind it               |
-| `theme-toggle`, `theme-init` | Theme with no flash, `aria-pressed`, a `theme-change` event                          |
+| `select-field`               | Native `<select>` with a padded chevron from `--select-chevron`, long options cut    |
+| `theme-toggle`, `theme-init` | Theme with no flash, an action-named icon button, a `theme-change` event             |
+| `site-header`                | One-row header: links collapse into a `popover` menu when a measurement says so      |
 
 `node <skills-dir>/bascik/scripts/add-example.mjs <name>`. Each page at `https://bascik.dev/example-components/<name>` explains how it works and how to adapt it.
 

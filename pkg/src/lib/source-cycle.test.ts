@@ -82,6 +82,7 @@ describe("source-owned phase cycles", () => {
 
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatchObject({
+      code: "build-script",
       file: "components/x.html",
       line: 4,
       column: 7,
@@ -341,6 +342,8 @@ describe("source-owned phase cycles", () => {
     await cycle.idle();
     expect(failures).toEqual([["parallel.ts", "parallel failed"]]);
     expect(errors).toHaveLength(1);
+    // A failing exec script is an `exec` error event (event-stream.ts).
+    expect(errors[0]).toMatchObject({ code: "exec", file: "parallel.ts" });
     cycle.close();
     consoleSpy.mockRestore();
   });
@@ -517,7 +520,7 @@ describe("source-owned phase cycles", () => {
           await cycle.idle();
           expect(current.postStarted).toBe(false);
           expect(testErrorListener.mock.calls).toEqual([
-            [{ message: failure.message, file: undefined }],
+            [{ code: "other", message: failure.message, file: undefined }],
           ]);
           expect(emittedPublications).toEqual(expectedPublications);
         } else {
@@ -546,7 +549,7 @@ describe("source-owned phase cycles", () => {
       expect(parallelTasks).toHaveLength(101);
       expect(emittedPublications).toHaveLength(100);
       expect(testErrorListener.mock.calls).toEqual([
-        [{ message: failure.message, file: undefined }],
+        [{ code: "other", message: failure.message, file: undefined }],
       ]);
       expect(consoleSpy.mock.calls).toEqual([
         ["[bascik] source cycle error:", failure],

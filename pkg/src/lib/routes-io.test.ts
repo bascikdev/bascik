@@ -124,6 +124,9 @@ describe("executeRoutesScript", () => {
       "src/pages/blog/[slug].html",
     );
     expect(result.routes).toEqual([]);
+    expect(result.failure).toBe(
+      "The page has no <script data-bascik-routes> tag.",
+    );
     expect(result.cleanedHtml).toBe(html);
     expect(mockExecFile).not.toHaveBeenCalled();
     expect(warnSpy).toHaveBeenCalledWith(
@@ -159,6 +162,8 @@ describe("executeRoutesScript", () => {
       "src/pages/blog/[slug].html",
     );
     expect(result.routes).toEqual(routesData);
+    expect(result.rejected).toEqual([]);
+    expect(result.failure).toBeUndefined();
     expect(result.cleanedHtml).not.toContain("data-bascik-routes");
     expect(result.cleanedHtml).toContain("<body><h1>Posts</h1></body>");
     expect(mockExecFile).toHaveBeenCalledTimes(1);
@@ -294,6 +299,7 @@ describe("executeRoutesScript", () => {
       "src/pages/blog/[slug].html",
     );
     expect(result.routes).toEqual([]);
+    expect(result.failure).toMatch(/routes script error[\s\S]*Syntax error/);
     expect(warnSpy).toHaveBeenCalledWith(
       expect.stringContaining("routes script error"),
     );
@@ -311,6 +317,7 @@ describe("executeRoutesScript", () => {
       "src/pages/blog/[slug].html",
     );
     expect(result.routes).toEqual([]);
+    expect(result.failure).toContain("Routes script must return an array");
     expect(warnSpy).toHaveBeenCalledWith(
       expect.stringContaining("Routes script must return an array"),
     );
@@ -374,14 +381,15 @@ describe("executeRoutesScript", () => {
     (BascikConfig as any).scripts = { onRoutesScriptError: "ignore" };
     try {
       mockReadFile.mockRejectedValueOnce(new Error("File not found"));
-      expect(
-        (
-          await executeRoutesScript(
-            `<script data-bascik-routes src="./missing-routes.ts"></script>`,
-            "src/pages/blog/[slug].html",
-          )
-        ).routes,
-      ).toEqual([]);
+      const unread = await executeRoutesScript(
+        `<script data-bascik-routes src="./missing-routes.ts"></script>`,
+        "src/pages/blog/[slug].html",
+      );
+      expect(unread.routes).toEqual([]);
+      // Printed nothing, but the graph still learns why there are no routes.
+      expect(unread.failure).toMatch(
+        /Cannot read routes script src "\.\/missing-routes\.ts".*File not found/,
+      );
       resolveWith("Invalid String Output");
       expect(
         (
@@ -396,6 +404,30 @@ describe("executeRoutesScript", () => {
     } finally {
       warnSpy.mockRestore();
       errorSpy.mockRestore();
+    }
+  });
+
+  it("returns the entries it skipped, each with its reason", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      resolveWith([
+        { params: { slug: "dune" } },
+        { params: { slug: "bad/slug" } },
+        { params: { slug: "dune" } },
+      ]);
+      const result = await executeRoutesScript(
+        `<script data-bascik-routes>export default () => [];</script>`,
+        "src/pages/blog/[slug].html",
+      );
+      expect(result.routes).toEqual([{ params: { slug: "dune" } }]);
+      expect(result.rejected).toEqual([
+        expect.stringContaining(
+          'illegal path traversal characters in param "slug": "bad/slug"',
+        ),
+        expect.stringContaining("Duplicate route output path"),
+      ]);
+    } finally {
+      warnSpy.mockRestore();
     }
   });
 

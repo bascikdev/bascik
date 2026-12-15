@@ -21,6 +21,11 @@ vi.mock("./events.ts", () => ({
 }));
 
 import {
+  _resetEventStreamForTesting,
+  eventBacklog,
+  startEventBacklog,
+} from "./event-stream.ts";
+import {
   getExecErrorAction,
   reportToleratedExecFailure,
   stopAfterExecFailure,
@@ -95,7 +100,7 @@ describe("toleratingExecFailure", () => {
     ).resolves.toBe(false);
     expect(errors).toHaveBeenCalledOnce();
     expect(emitted).toEqual([
-      ["build-error", { message: "exec failed: boom" }],
+      ["build-error", { code: "exec", message: "exec failed: boom" }],
     ]);
   });
 
@@ -110,6 +115,32 @@ describe("toleratingExecFailure", () => {
     ).resolves.toBe(false);
     expect(errors).toHaveBeenCalledOnce();
     expect(emitted).toEqual([]);
+  });
+
+  it("records the failure a build tolerates as an exec error event", async () => {
+    config.isBuild = true;
+    config.pipeline = { onExecError: "warn" };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    startEventBacklog({
+      kind: "hello",
+      version: 1,
+      bascik: "0.0.0",
+      mode: "build",
+    });
+    try {
+      await toleratingExecFailure(async () => {
+        throw new Error("boom");
+      });
+      expect(eventBacklog()).toEqual([
+        expect.objectContaining({
+          kind: "error",
+          code: "exec",
+          message: "boom",
+        }),
+      ]);
+    } finally {
+      _resetEventStreamForTesting();
+    }
   });
 });
 
@@ -169,7 +200,10 @@ describe("reportToleratedExecFailure prefix", () => {
     expect(emitted).toEqual([
       [
         "build-error",
-        { message: 'exec failed: exec "scripts/x.ts" exited with code 1' },
+        {
+          code: "exec",
+          message: 'exec failed: exec "scripts/x.ts" exited with code 1',
+        },
       ],
     ]);
   });

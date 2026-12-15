@@ -1847,6 +1847,12 @@ describe("processPageBatch – open page priority & instant reloading", () => {
 });
 
 describe("pageProcessing – live-reload script injection", () => {
+  const compiledPage = async (path = PAGE_PATH): Promise<string> => {
+    const result = await transpilePage(path, {});
+    if (!result) throw new Error(`Page did not compile: ${path}`);
+    return String(result.distHtml);
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
     (BascikConfig as any).assets = { inlineStyles: false, exclude: [] };
@@ -1857,7 +1863,54 @@ describe("pageProcessing – live-reload script injection", () => {
 
   afterEach(() => {
     (BascikConfig as any).isBuild = false;
+    Object.assign(BascikConfig, { devScripts: [] });
   });
+
+  it("injects devScripts once each, in order, after live reload", async () => {
+    Object.assign(BascikConfig, {
+      devScripts: [
+        "http://localhost:4321/studio.js",
+        "/books.js?title=$&author=2",
+      ],
+    });
+    const html = await compiledPage();
+    expect(
+      html.match(/<script src="[^"]*" data-bascik-dev-script><\/script>/g),
+    ).toEqual([
+      '<script src="http://localhost:4321/studio.js" data-bascik-dev-script></script>',
+      '<script src="/books.js?title=$&amp;author=2" data-bascik-dev-script></script>',
+    ]);
+    expect(html.indexOf("data-bascik-dev-script")).toBeGreaterThan(
+      html.indexOf("data-bascik-live-reload"),
+    );
+  });
+
+  it("leaves the output unchanged with an empty devScripts list", async () => {
+    const plain = await compiledPage();
+    Object.assign(BascikConfig, { devScripts: [] });
+    const empty = await compiledPage();
+    expect(withoutPageVersion(empty)).toBe(withoutPageVersion(plain));
+    expect(empty).not.toContain("data-bascik-dev-script");
+  });
+
+  it("never injects devScripts in a build", async () => {
+    Object.assign(BascikConfig, { isBuild: true, devScripts: ["/studio.js"] });
+    const html = await compiledPage();
+    expect(html).not.toContain("data-bascik-dev-script");
+    expect(html).not.toContain("/studio.js");
+  });
+
+  it.each(["404", "500"])(
+    "injects devScripts on the custom /%s error page",
+    async (name) => {
+      Object.assign(BascikConfig, { devScripts: ["/studio.js"] });
+      const html = await compiledPage(`src/pages/${name}.html`);
+      expect(html).toContain("data-bascik-live-reload");
+      expect(html).toContain(
+        '<script src="/studio.js" data-bascik-dev-script></script>',
+      );
+    },
+  );
 
   it("injects the live-reload script in dev mode", async () => {
     await pageProcessing(PAGE_PATH, {});
@@ -1989,7 +2042,7 @@ describe("pageProcessing – live-reload script injection", () => {
     await pageProcessing(PAGE_PATH, {});
     const { pageContent } = (mem.storePage as ReturnType<typeof vi.fn>).mock
       .calls[0][0];
-    const checkIdx = pageContent.indexOf("if (wasConnected");
+    const checkIdx = pageContent.indexOf("wasConnected && !missedNothing");
     const assignIdx = pageContent.indexOf("wasConnected = true");
     expect(checkIdx).toBeGreaterThan(-1);
     expect(assignIdx).toBeGreaterThan(-1);
@@ -3380,6 +3433,7 @@ describe("component load failures (a component build script that throws)", () =>
     expect(errors).toHaveLength(1);
     expect(errors[0][1]).toEqual({
       message: expect.stringContaining("Strin is not defined"),
+      code: "build-script",
       file: "components/site-footer.html",
       line: 37,
       column: 16,
@@ -3420,6 +3474,7 @@ describe("component load failures (a component build script that throws)", () =>
     expect(errors).toHaveLength(1);
     expect(errors[0][1]).toEqual({
       message: expect.stringContaining("two component files"),
+      code: "other",
     });
   });
 
@@ -3450,6 +3505,7 @@ describe("component load failures (a component build script that throws)", () =>
       expect(errors).toHaveLength(1);
       expect(errors[0][1]).toEqual({
         message: expect.stringContaining("boom"),
+        code: "build-script",
         file: "src/pages/index.html",
         line: 13,
         column: 5,
@@ -3730,6 +3786,7 @@ describe("dev component manifest (prompt 157)", () => {
       expect(errors).toHaveLength(1);
       expect(errors[0][1]).toEqual({
         message: expect.stringContaining("Strin is not defined"),
+        code: "build-script",
         file: brokenFile,
         line: 1,
         column: 2,

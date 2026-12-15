@@ -24,13 +24,14 @@ The production server is read-only and designed for deployment:
 
 ## CLI Flags
 
-| Flag                | Description                         | Default                               |
-| :------------------ | :---------------------------------- | :------------------------------------ |
-| `--server`          | Start the production server runtime | `false`                               |
-| `--port <number>`   | Port to listen on                   | `8080` (HTTP) or `8443` (HTTPS/HTTP2) |
-| `--host <name>`     | Interface to bind                   | `localhost`                           |
-| `--config <path>`   | Path to explicit config file        | `bascik.config.js`, `.mjs`, or `.ts`  |
-| `--env-file <path>` | Custom environment file path        | `./.env`                              |
+| Flag                     | Description                                                     | Default                               |
+| :----------------------- | :-------------------------------------------------------------- | :------------------------------------ |
+| `--server`               | Start the production server runtime                             | `false`                               |
+| `--port <number>`        | Port to listen on                                               | `8080` (HTTP) or `8443` (HTTPS/HTTP2) |
+| `--host <name>`          | Interface to bind                                               | `localhost`                           |
+| `--allowed-hosts <list>` | Hosts to answer, comma-separated (replaces `http.allowedHosts`) | any host                              |
+| `--config <path>`        | Path to explicit config file                                    | `bascik.config.js`, `.mjs`, or `.ts`  |
+| `--env-file <path>`      | Custom environment file path                                    | `./.env`                              |
 
 ```sh
 # Run on port 3000 bound to all interfaces
