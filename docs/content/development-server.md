@@ -17,9 +17,11 @@ When started, Bascik:
 
 1. Loads your project configuration from `bascik.config.ts`.
 2. Cleans the output directory (`dist/`) to remove stale artifacts.
-3. Transpiles all pages and components into memory and disk. Pages open in your browser compile first, then the home page, then the rest (see [Compile Order](#compile-order)).
-4. Initializes high-speed filesystem watchers across pages, components, the import root, and custom `pipeline.watchPaths`.
+3. Starts filesystem watchers across pages, components, the import root, API routes, and custom `pipeline.watchPaths`. Every watcher finishes its first scan before the next step, so an edit made while the site compiles is not lost: it is applied by one more rebuild when the first compile ends.
+4. Transpiles all pages and components into memory and disk. Pages open in your browser compile first, then the home page, then the rest (see [Compile Order](#compile-order)).
 5. Starts an HTTP development server with live reload on port 8080. With the default `http.hostname: "localhost"`, Bascik listens on both loopback addresses, `127.0.0.1` and `[::1]`, so either URL works, and a port already taken on either one counts as in use.
+
+`Server running at` (or `All tasks completed`, when the URL is pinned to the top of the terminal) is printed only once every watcher has finished its first scan, so a file written at that moment, by you or by a tool, is always picked up.
 
 This is the real output of a new project, recorded from the starter site on one machine. Startup takes a fraction of a second, and saving a page afterward rebuilds only that page:
 
@@ -55,13 +57,14 @@ If a Windows environment does not allow symlink creation, Bascik warns once and 
 
 ## CLI Flags
 
-| Flag                | Description                  | Default                              |
-| :------------------ | :--------------------------- | :----------------------------------- |
-| `--port <number>`   | Port to listen on            | `8080`                               |
-| `--host <name>`     | Interface to bind            | `localhost`                          |
-| `--config <path>`   | Path to explicit config file | `bascik.config.js`, `.mjs`, or `.ts` |
-| `--env-file <path>` | Custom environment file path | `./.env`                             |
-| `--site-url <url>`  | Override canonical site URL  | `process.env.BASCIK_SITE_URL`        |
+| Flag                     | Description                                                     | Default                              |
+| :----------------------- | :-------------------------------------------------------------- | :----------------------------------- |
+| `--port <number>`        | Port to listen on                                               | `8080`                               |
+| `--host <name>`          | Interface to bind                                               | `localhost`                          |
+| `--allowed-hosts <list>` | Hosts to answer, comma-separated (replaces `http.allowedHosts`) | local names and IP addresses         |
+| `--config <path>`        | Path to explicit config file                                    | `bascik.config.js`, `.mjs`, or `.ts` |
+| `--env-file <path>`      | Custom environment file path                                    | `./.env`                             |
+| `--site-url <url>`       | Override canonical site URL                                     | `process.env.BASCIK_SITE_URL`        |
 
 ```sh
 # Start dev server on custom port
@@ -74,6 +77,7 @@ Bascik injects a lightweight, zero-dependency SSE client into HTML pages served 
 
 - When an HTML, CSS, or JavaScript file is saved, Bascik re-transpiles only affected pages and notifies connected browsers via an SSE event stream (`/bascik-live-reload`).
 - Browsers reload seamlessly without requiring browser extensions or external polling tools.
+- A page that was still loading when a file changed reloads too, even if it connected just after the reload went out: a page reloads when its compiled version is older than the one the server holds, or when a static file (a stylesheet, script or image under the pages folder) changed after the page began loading.
 - Live reload scripts are completely stripped from production builds (`bascik --build`).
 
 Here it is on a new project. The first edit changes a page. The second changes the `feature-card` component, and every card on the page updates because they all use it:
@@ -103,6 +107,72 @@ The development server watches:
 - **`src/` (or `scripts.importRoot`):** Only request-time modules are reloaded from here. A shared `@/` helper that a build script imports re-renders its pages only when its folder is in `pipeline.watchPaths` (or inside `directory.pages` or `directory.components`); then the edit invalidates dependent build script caches and re-renders the affected pages. A helper imported at request time by a `src=` server script or API route, at any depth, is reloaded on the next request together with every module that imports it; no restart and no edit to the importing file is needed. A helper imported by an inline `data-bascik-server` script is picked up when its page recompiles (or after a restart), because the inline module is a `data:` URL the module graph cannot record an importer edge for.
 - **`pipeline.watchPaths`:** Custom content directories or JSON data files trigger re-compilation according to your configured globs.
 - **The root config file (`bascik.config.js`, `.mjs`, or `.ts`):** An edit is not applied. The server prints `[bascik] Config file changed: <path>. Restart the server to apply configuration changes.` and keeps running with the configuration it booted with. See [My config changes have no effect](/testing/troubleshooting#my-config-changes-have-no-effect).
+
+## Machine-Readable Events
+
+An editor or tool that drives the dev server can follow what it does: when it is ready, which files a save rebuilt, how long each script took, and what failed. It gets the same events two ways:
+
+- **A file or stdout:** `bascik --events .bascik/events.ndjson` appends one JSON object per line, and `--events -` writes them to stdout. `bascik --build --events ...` reports a build the same way. The flag's rules are in [CLI](/cli#machine-readable-events-events).
+- **Server-sent events:** `GET /__bascik/events` streams each event as `data: <json>`, with or without `--events`. A new connection first gets the `hello` event, then the latest `ready` event (kept even after newer events pushed it out), then the most recent 500 events, oldest first, so a tool that connects late still sees where the site is served and the latest failures. Then it gets each new event as it happens.
+- **No event twice:** every SSE event but `hello` has an `id:` (`<run>-<number>`). A client that reconnects with the last id it saw in `Last-Event-ID`, as a browser's `EventSource` does by itself, gets only newer events. The run part changes each time the dev server starts, so an id from before a restart replays everything kept.
+
+```sh
+curl -N http://localhost:8080/__bascik/events
+```
+
+Every event has `kind` and `time` (an ISO 8601 timestamp). The kinds:
+
+| `kind`    | Fields                                                        | When                                                                                                                                                                |
+| --------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`   | `version`, `bascik`, `mode`                                   | First, on every run and every connection. `version` is the event format's version (now `1`), `bascik` the installed Bascik version, `mode` `"dev"` or `"build"`     |
+| `ready`   | `url`                                                         | The dev server has compiled the site and serves it at `url`, the port it really bound (Bascik moves to a free port when the configured one is taken)                |
+| `rebuild` | `files`, `ms`, and `more` when the list was shortened         | The work a change started has ended, failed or not. `files` are the changed files, relative to the project folder; `more` counts the files left out of a long list  |
+| `script`  | `type`, `file`, `ms`, `ok`                                    | A script ran. `type` is `build`, `build-once`, `routes`, `server` or `stream`; `ok` is `false` when it threw or timed out                                           |
+| `error`   | `code`, `message`, and `file`, `line` and `column` when known | Something failed. `code` is one of `build-script`, `routes-script`, `server-script`, `component-syntax`, `component-css-syntax`, `page`, `exec`, `watch` or `other` |
+| `exec`    | `name`, `ms`, `exitCode`                                      | A `pipeline.exec` script ended. `exitCode` is `null` when it could not start or was stopped for running too long                                                    |
+| `done`    | `ok`, `ms`                                                    | `bascik --build` only, last: the build ended, and `ok` says whether it succeeded                                                                                    |
+
+Branch on `kind` and `code`; `message` is for people and its wording may change. A field may be added to an event in a later release without a new `version`; a changed or removed field gets a new `version`. In dev, an `error` event goes out for every failure the [browser error overlay](#browser-error-overlay) shows, and for a failure that stops the server from starting, including a `pipeline.exec` script that fails before the server starts. A server or stream script that fails while answering a request sends an `error` event with code `server-script`, at the line in your file the failure names, besides its `script` event with `ok: false`. `bascik --build` sends an `error` event for each failure that ends the build, and with `pipeline.onExecError: "warn"` also for each exec script failure it carries on past.
+
+A `rebuild` event says the work a change started has ended, not whether it succeeded. Its `error` events are sent before it, and they may name another file than the one changed: a component save can break the pages that use it. No event says that an earlier failure is fixed, so do not infer it from a quiet `rebuild`. In a build, `done` says how it ended.
+
+A change made while the dev server starts is applied by the one rebuild after the first compile, so its `rebuild` event comes when that rebuild ends, after the first compile, not when the change was seen.
+
+What is left out, and why:
+
+- **API routes** (`src/api/`) send no `script` events.
+- **A build script whose result came from the cache** did not run, so it sends no `script` event.
+
+Limits:
+
+- An event takes at most **2 KiB** of JSON. A longer one is shortened: a long `message`, `file`, `url` or `name` is cut and ends in `… (truncated)`, and a long `files` list keeps its first entries.
+- The server keeps the most recent **500 events** for new connections; older ones are dropped.
+- At most **20 connections** at once. One more gets `503`.
+- A connection that stops reading is closed once more than **1 MiB** of new events waits for it, beyond what its replay left waiting (at most about 1 MB), so a stuck tool cannot hold the server's memory. Reconnect with `Last-Event-ID` to get what it missed, while the server still keeps it.
+- The endpoint answers only on the dev server and only to the hosts the dev server accepts. `bascik --server` answers `404`.
+
+## Route Graph Endpoint
+
+`GET /__bascik/graph.json` answers with the project's route graph: every page and its URL, the pages each `[slug]` template generates, the components each page uses, the API routes, and the `pipeline.exec` scripts. It is the document `bascik --graph --json` prints; its fields are described under [Route graph](/cli#route-graph-with-bascik-graph). A tool driving the dev server can read it after each save instead of compiling the site itself.
+
+```sh
+curl http://localhost:3000/__bascik/graph.json
+```
+
+- **Current after every save.** The graph is built again for each request (`Cache-Control: no-store`), from the files on disk. A template's pages are the ones its routes script returned when the dev server last expanded it for its newest save, rebuild or delete; the endpoint never runs a script itself. That record is made as the template expands, before its pages compile, so a generated page whose compile fails is still listed (its error is on the overlay). A template added since then has `"status": "pending"` until the dev server has expanded it.
+- **Cost.** Each request lists the pages directory, reads every page file (16 at a time), scans each page and component once against the component list the dev server holds, then walks the components each page uses: in the order of pages × components, plus the generated pages. Measured on 1,501 page files, 50 components and a template that generates 3,000 pages (a 690 KB document): 0.11 to 0.31 seconds per request, median 0.18 seconds, over 12 requests with `curl` on an Apple M5 Max with Node 26 while other work ran on the machine.
+- **When it answers 503.** While the site first builds, the endpoint answers `503` with `Retry-After: 1`: until each template has run its routes script, the graph would list fewer pages than the site has. If the first build fails, it answers with what it knows. After a component edit that rebuilt no page, the first request loads the component list (and prints its warnings) once; the next requests reuse it. A component list that cannot load (two files for one tag name) is reported in the graph's `errors`, as `bascik --graph` reports it, and is not tried again until a component changes. A pages directory that cannot be read is a `500` with the reason as JSON.
+- **Under `base`**, the path is `<base>__bascik/graph.json`, as `/bascik-live-reload` is. It is checked against [`http.allowedHosts`](/configuration#http) like every other dev response.
+- **Development only.** `bascik --server` answers `404`, and a [serverless bundle](/cli#serverless-bundles-target) has no such route.
+
+## Information for Editors and Agents
+
+A tool that drives the dev server, such as a visual editor or a coding agent, can ask it to record what it knows about each page in the page itself. Each setting is off by default, applies only to the dev server, and leaves `bascik --build` and `bascik --server` output unchanged:
+
+- [`sourcePositions`](/configuration#sourcepositions): the file, line and column each element was written at.
+- [`originMarkers`](/configuration#originmarkers): what produced each element: a component, a slot, or a build, server or stream script, with its file and line. Server and stream script output is marked on each request.
+- [`sourceHashes`](/configuration#sourcehashes): the source files a page was compiled from, with the hash of each.
+- [`devScripts`](/configuration#devscripts): the tool's own scripts, loaded on every page.
 
 ## This Website's Build: A Real-World Example
 

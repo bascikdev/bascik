@@ -630,3 +630,41 @@ it("executes once through a package-manager bin symlink", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+describe("setupEventStream", () => {
+  it("ignores BASCIK_EVENTS in adapter dev mode with a warning, and removes it so the adapter's builds do not inherit it", async () => {
+    const { setupEventStream } = await import("./index.ts");
+    const { eventsRecorded, _resetEventStreamForTesting } =
+      await import("./lib/event-stream.ts");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    process.env.BASCIK_EVENTS = "adapter-events.ndjson";
+    try {
+      await setupEventStream(resolveCliAction(["--target", "cloudflare"]));
+      expect(String(warn.mock.calls[0]?.[0])).toContain(
+        "BASCIK_EVENTS is ignored by adapter dev mode (--target)",
+      );
+      expect(process.env.BASCIK_EVENTS).toBeUndefined();
+      expect(eventsRecorded()).toBe(false);
+    } finally {
+      delete process.env.BASCIK_EVENTS;
+      warn.mockRestore();
+      _resetEventStreamForTesting();
+    }
+  });
+
+  it("does nothing for a command that writes no events, and reads no .env for it", async () => {
+    const { setupEventStream } = await import("./index.ts");
+    const { eventsRecorded } = await import("./lib/event-stream.ts");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    process.env.BASCIK_EVENTS = "check-events.ndjson";
+    try {
+      await setupEventStream(resolveCliAction(["--check"]));
+      expect(warn).not.toHaveBeenCalled();
+      expect(process.env.BASCIK_EVENTS).toBe("check-events.ndjson");
+      expect(eventsRecorded()).toBe(false);
+    } finally {
+      delete process.env.BASCIK_EVENTS;
+      warn.mockRestore();
+    }
+  });
+});

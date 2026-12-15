@@ -1213,6 +1213,10 @@ window.addEventListener("message", (event) => {
         event.source as Window,
       );
     }
+    // A color picked and not saved yet is shown again on the new page.
+    if (previewed !== null) {
+      tell({ type: "preview", ...previewed }, event.source as Window);
+    }
     if (!onPage(entry)) {
       if (picked?.frame === frame) pick(null);
       say("change", navigatedNote);
@@ -1641,18 +1645,29 @@ document.addEventListener("studio:repick", (event) => {
   }
 });
 
+type Preview = {
+  at: string;
+  variant: string | null;
+  property: string;
+  value: string;
+};
+
+/** The color being picked and not yet saved, if any: a frame that loads
+ * again while it is picked (a reload from an earlier save that lands late)
+ * is told it on `ready`, so the color does not drop out mid-pick. */
+let previewed: Preview | null = null;
+
 // A color being picked in the inspector is shown in every frame before it
 // is saved (in-frame.js `preview` states the rules); null clears it.
 document.addEventListener("studio:preview", (event) => {
-  const detail = (
-    event as CustomEvent<{
-      at: string;
-      variant: string | null;
-      property: string;
-      value: string;
-    } | null>
-  ).detail;
-  tell({ type: "preview", ...detail });
+  previewed = (event as CustomEvent<Preview | null>).detail;
+  tell({ type: "preview", ...previewed });
+});
+
+// The picked color is being saved: the frames' reload draws it from the
+// file, so it is not told again to a frame that loads from here on.
+document.addEventListener("studio:preview-saved", () => {
+  previewed = null;
 });
 
 // A review finding selects its element by its source position. The frame

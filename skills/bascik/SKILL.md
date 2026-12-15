@@ -186,6 +186,7 @@ bascik --build --only "blog/**"   # rebuild matching pages without cleaning dist
 bascik --server             # serve a built dist/ (needed for server/stream scripts and API routes)
 bascik --check              # project checks, plus the per-file checks when @bascik/language-server is installed
 bascik --check --fix        # also rewrite fixable findings (needs @bascik/language-server)
+bascik --graph --json       # one JSON document: pages and URLs, pages each [slug] template generates, components per page, API routes
 bascik add <package>        # copy components from an installed npm package into src/components/
 bascik add <package>/<folder>   # copy only the components in one folder of the package
 bascik init                 # add Bascik to an existing project
@@ -242,7 +243,7 @@ All scripts are dependency-free Node.js (24.21+) and run from the project root. 
 | [`scripts/add-example.mjs`](scripts/add-example.mjs)           | Copy a tested example component or part of the starter site from bascik.dev into the project (`--list` shows them)                                                                                                                                                                          |
 | [`scripts/check-links.mjs`](scripts/check-links.mjs)           | Find broken internal links, missing assets, and dead `#fragments` in the built `dist/`, honoring `base`                                                                                                                                                                                     |
 
-Run `list-components.mjs` before creating a component so you reuse what exists instead of duplicating it.
+Run `list-components.mjs` before creating a component so you reuse what exists instead of duplicating it. To see which pages use a component, or every URL a `[slug]` template produces, read `bascik --graph --json` (or `/__bascik/graph.json` from a running dev server) instead of grepping: `read-doc.mjs /cli#route-graph-with-bascik-graph`.
 
 ## Look it up in the docs
 
@@ -263,6 +264,7 @@ node <skill-dir>/scripts/search-docs.mjs "dynamic routes trailing slash"
 | Share components between projects                     | `/how-to/sharing-components`, `/how-to/publishing-components` |
 | Find answers to edge cases, fix a known problem       | `/faq`, `/testing/troubleshooting`                            |
 | Use the CLI and the dev server                        | `/cli`, `/development-server`                                 |
+| Follow a build or the dev server from a tool          | `/development-server#machine-readable-events`                 |
 
 The full page index is at https://bascik.dev/llms.txt.
 

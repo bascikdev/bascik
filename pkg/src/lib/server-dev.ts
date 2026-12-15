@@ -27,7 +27,10 @@ import { startServer } from "./server.ts";
 import { BascikConfig } from "./config.ts";
 import { installModuleGraphHook } from "./module-graph.ts";
 import { getImportRoot } from "./import-root.ts";
+import { sourceWatchRoot } from "./watch-root.ts";
+import { resolve } from "node:path";
 import { exitAfterStopping } from "./exit-stoppers.ts";
+import { recordStaticAssetChange } from "./sse.ts";
 
 export interface DevServerOptions {
   exitOnError?: boolean;
@@ -68,9 +71,27 @@ export const startDevServer = (
   // function itself refuses to install outside development.
   installModuleGraphHook({
     projectRoot: process.cwd(),
-    extraRoots: [getImportRoot()],
+    // Every folder the config names as source, wherever it lies: a shared
+    // components folder or a pipeline.watchPaths folder beside the project
+    // reloads the request-time modules that import from it.
+    extraRoots: [
+      getImportRoot(),
+      ...(BascikConfig.directory?.components ?? []).map((root) =>
+        resolve(process.cwd(), root),
+      ),
+      ...(BascikConfig.pipeline?.watchPaths ?? []).map((pattern) =>
+        resolve(process.cwd(), sourceWatchRoot(pattern)),
+      ),
+    ],
     isDev: !BascikConfig.isBuild && !BascikConfig.isProdServer,
   });
+  // Installed before the watcher starts and before any live-reload
+  // connection, and prepended, so the change is recorded before any tab is
+  // told to reload: a tab that reloads on that message then began loading
+  // after the recorded change and is not reloaded again when it reconnects.
+  eventEmitter.prependListener("asset-changed", () =>
+    recordStaticAssetChange(),
+  );
   const url = startServer().catch((err) => {
     // A located error (a port that needs privileges, a host that is not
     // this computer's) is its message; anything else keeps its stack.

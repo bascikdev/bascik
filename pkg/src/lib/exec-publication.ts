@@ -19,6 +19,7 @@ export const installExecPublication = (emitter: EventEmitter): void => {
         : String(payload.error);
     emitter.emit("build-error", {
       message: `exec producer failed: ${message}`,
+      code: "exec",
       file: payload.entry.script,
       line: undefined,
       column: undefined,

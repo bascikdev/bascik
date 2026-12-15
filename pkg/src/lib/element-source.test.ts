@@ -13,6 +13,12 @@ describe("stampElementSources", () => {
     );
   });
 
+  it("ends a tag name at HTML whitespace only, so a position never makes a tag a script", () => {
+    expect(stamp("<script\vdata-bascik-build></script>")).toBe(
+      '<script\vdata-bascik-build data-bascik-at="src/a.html:1:1"></script>',
+    );
+  });
+
   it("keeps a self-closing component tag and an unquoted value as written", () => {
     expect(stamp("<book-card/><a href=/docs/>Docs</a>")).toBe(
       '<book-card data-bascik-at="src/a.html:1:1"/>' +
