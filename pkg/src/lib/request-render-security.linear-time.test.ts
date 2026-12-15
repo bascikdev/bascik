@@ -500,7 +500,20 @@ describe("G. a hostile output settles in time proportional to its size", () => {
   // to 0.23 with coverage (which slows the renderer and not the copying).
   // The calibration leaves room for a machine that copies faster, and a
   // return to one copy per usage still reads three times the limit.
-  const CAP_COST: CalibratedRatio = { plain: 0.2, coverage: 0.35 };
+  //
+  // Apple silicon copies memory so much faster that the same renderer reads
+  // about five times the Linux ratio there (Apple M5 Max, Node 26, 14 Dec
+  // 2026): 0.32 to 0.62 plain and 0.50 to 0.87 with coverage, the high end
+  // when this check runs alone (the reference then takes 40 ms, against 56
+  // to 81 ms after the rest of the file). Splicing per usage (the renderer
+  // before 6cb7b969, with this check) read 1.34 to 3.19 plain and 1.54 to
+  // 3.44 with coverage on the same machine, so its limits (1.0 and 1.3)
+  // still fail a return to one copy per usage there.
+  const CAP_COST: CalibratedRatio = {
+    plain: 0.2,
+    coverage: 0.35,
+    machines: { "darwin-arm64": { plain: 0.5, coverage: 0.65 } },
+  };
   it(
     "costs at most twice its calibrated share at the instance cap",
     async () => {

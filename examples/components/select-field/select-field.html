@@ -1,0 +1,76 @@
+<!-- @bascik
+A labeled native select that draws its own arrow. The browser's arrow ignores padding and sits against the right border, so the select replaces it with a chevron set in by the same padding as its text. A long option ends in an ellipsis instead of widening the field.
+@prop label - Text of the label above the select.
+@prop name - The key the chosen value is submitted under.
+@prop disabled - Pass "disabled" to turn the select off.
+@slot default - The <option> elements.
+-->
+<style>
+  .select-field {
+    display: grid;
+    /* minmax(0, 1fr) lets the column shrink below its longest option. */
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  select {
+    min-width: 0;
+    max-width: 100%;
+    /* 44px at the default font size: a comfortable target for a finger. */
+    min-height: 2.75rem;
+    /* The right padding is the chevron's width (1rem) plus the left padding on each side of it. */
+    padding: 0.5rem 2.5rem 0.5rem 0.75rem;
+    /* --color-muted, not --color-border: the edge of a field needs 3:1 against the page (WCAG 1.4.11). */
+    border: 1px solid
+      var(--color-muted, color-mix(in srgb, currentColor 60%, transparent));
+    border-radius: var(--radius, 0.5rem);
+    background-color: var(--color-bg, Field);
+    /* --select-chevron is declared once per theme in the global stylesheet. The fallback suits a light page only. */
+    background-image: var(
+      --select-chevron,
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%231b1d21' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E")
+    );
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+    background-size: 1rem;
+    color: inherit;
+    font: inherit;
+    text-overflow: ellipsis;
+    appearance: none;
+    cursor: pointer;
+  }
+
+  select:hover:enabled {
+    border-color: var(--color-accent, currentColor);
+  }
+
+  select:focus-visible {
+    outline: 2px solid var(--color-accent, currentColor);
+    outline-offset: 1px;
+  }
+
+  /* Gray fill and muted text mean "off"; an enabled select never has them. */
+  select:disabled {
+    border-style: dashed;
+    background-color: var(
+      --color-surface,
+      color-mix(in srgb, currentColor 8%, transparent)
+    );
+    color: var(--color-muted, GrayText);
+    cursor: not-allowed;
+  }
+</style>
+<!-- HTML has no field element: the root groups the label with its select. -->
+<div class="select-field" data-testid="select-field">
+  <label for="select" data-bascik-prop-label>Choose</label>
+  <select
+    id="select"
+    data-bascik-attr-name="name"
+    data-bascik-attr-disabled="disabled"
+    data-testid="select-field-select"
+  >
+    <option data-bascik-slot></option>
+  </select>
+</div>

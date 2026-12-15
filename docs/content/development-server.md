@@ -55,13 +55,14 @@ If a Windows environment does not allow symlink creation, Bascik warns once and 
 
 ## CLI Flags
 
-| Flag                | Description                  | Default                              |
-| :------------------ | :--------------------------- | :----------------------------------- |
-| `--port <number>`   | Port to listen on            | `8080`                               |
-| `--host <name>`     | Interface to bind            | `localhost`                          |
-| `--config <path>`   | Path to explicit config file | `bascik.config.js`, `.mjs`, or `.ts` |
-| `--env-file <path>` | Custom environment file path | `./.env`                             |
-| `--site-url <url>`  | Override canonical site URL  | `process.env.BASCIK_SITE_URL`        |
+| Flag                     | Description                                                     | Default                              |
+| :----------------------- | :-------------------------------------------------------------- | :----------------------------------- |
+| `--port <number>`        | Port to listen on                                               | `8080`                               |
+| `--host <name>`          | Interface to bind                                               | `localhost`                          |
+| `--allowed-hosts <list>` | Hosts to answer, comma-separated (replaces `http.allowedHosts`) | local names and IP addresses         |
+| `--config <path>`        | Path to explicit config file                                    | `bascik.config.js`, `.mjs`, or `.ts` |
+| `--env-file <path>`      | Custom environment file path                                    | `./.env`                             |
+| `--site-url <url>`       | Override canonical site URL                                     | `process.env.BASCIK_SITE_URL`        |
 
 ```sh
 # Start dev server on custom port
@@ -74,6 +75,7 @@ Bascik injects a lightweight, zero-dependency SSE client into HTML pages served 
 
 - When an HTML, CSS, or JavaScript file is saved, Bascik re-transpiles only affected pages and notifies connected browsers via an SSE event stream (`/bascik-live-reload`).
 - Browsers reload seamlessly without requiring browser extensions or external polling tools.
+- A page that was still loading when a file changed reloads too, even if it connected just after the reload went out: a page reloads when its compiled version is older than the one the server holds, or when a static file (a stylesheet, script or image under the pages folder) changed after the page began loading.
 - Live reload scripts are completely stripped from production builds (`bascik --build`).
 
 Here it is on a new project. The first edit changes a page. The second changes the `feature-card` component, and every card on the page updates because they all use it:
@@ -103,6 +105,29 @@ The development server watches:
 - **`src/` (or `scripts.importRoot`):** Only request-time modules are reloaded from here. A shared `@/` helper that a build script imports re-renders its pages only when its folder is in `pipeline.watchPaths` (or inside `directory.pages` or `directory.components`); then the edit invalidates dependent build script caches and re-renders the affected pages. A helper imported at request time by a `src=` server script or API route, at any depth, is reloaded on the next request together with every module that imports it; no restart and no edit to the importing file is needed. A helper imported by an inline `data-bascik-server` script is picked up when its page recompiles (or after a restart), because the inline module is a `data:` URL the module graph cannot record an importer edge for.
 - **`pipeline.watchPaths`:** Custom content directories or JSON data files trigger re-compilation according to your configured globs.
 - **The root config file (`bascik.config.js`, `.mjs`, or `.ts`):** An edit is not applied. The server prints `[bascik] Config file changed: <path>. Restart the server to apply configuration changes.` and keeps running with the configuration it booted with. See [My config changes have no effect](/testing/troubleshooting#my-config-changes-have-no-effect).
+
+## Route Graph Endpoint
+
+`GET /__bascik/graph.json` answers with the project's route graph: every page and its URL, the pages each `[slug]` template generates, the components each page uses, the API routes, and the `pipeline.exec` scripts. It is the document `bascik --graph --json` prints; its fields are described under [Route graph](/cli#route-graph-with-bascik-graph). A tool driving the dev server can read it after each save instead of compiling the site itself.
+
+```sh
+curl http://localhost:3000/__bascik/graph.json
+```
+
+- **Current after every save.** The graph is built again for each request (`Cache-Control: no-store`), from the files on disk. A template's pages are the ones its routes script returned when the dev server last expanded it for its newest save, rebuild or delete; the endpoint never runs a script itself. That record is made as the template expands, before its pages compile, so a generated page whose compile fails is still listed (its error is on the overlay). A template added since then has `"status": "pending"` until the dev server has expanded it.
+- **Cost.** Each request lists the pages directory, reads every page file (16 at a time), scans each page and component once against the component list the dev server holds, then walks the components each page uses: in the order of pages × components, plus the generated pages. Measured on 1,501 page files, 50 components and a template that generates 3,000 pages (a 690 KB document): 0.11 to 0.31 seconds per request, median 0.18 seconds, over 12 requests with `curl` on an Apple M5 Max with Node 26 while other work ran on the machine.
+- **When it answers 503.** While the site first builds, the endpoint answers `503` with `Retry-After: 1`: until each template has run its routes script, the graph would list fewer pages than the site has. If the first build fails, it answers with what it knows. After a component edit that rebuilt no page, the first request loads the component list (and prints its warnings) once; the next requests reuse it. A component list that cannot load (two files for one tag name) is reported in the graph's `errors`, as `bascik --graph` reports it, and is not tried again until a component changes. A pages directory that cannot be read is a `500` with the reason as JSON.
+- **Under `base`**, the path is `<base>__bascik/graph.json`, as `/bascik-live-reload` is. It is checked against [`http.allowedHosts`](/configuration#http) like every other dev response.
+- **Development only.** `bascik --server` answers `404`, and a [serverless bundle](/cli#serverless-bundles-target) has no such route.
+
+## Information for Editors and Agents
+
+A tool that drives the dev server, such as a visual editor or a coding agent, can ask it to record what it knows about each page in the page itself. Each setting is off by default, applies only to the dev server, and leaves `bascik --build` and `bascik --server` output unchanged:
+
+- [`sourcePositions`](/configuration#sourcepositions): the file, line and column each element was written at.
+- [`originMarkers`](/configuration#originmarkers): what produced each element: a component, a slot, or a build, server or stream script, with its file and line. Server and stream script output is marked on each request.
+- [`sourceHashes`](/configuration#sourcehashes): the source files a page was compiled from, with the hash of each.
+- [`devScripts`](/configuration#devscripts): the tool's own scripts, loaded on every page.
 
 ## This Website's Build: A Real-World Example
 
