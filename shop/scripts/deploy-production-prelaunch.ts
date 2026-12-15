@@ -216,19 +216,28 @@ probes[1].headers["x-pf-webhook-signature"] = createHmac(
 )
   .update(probes[1].text)
   .digest("hex");
+// Right after a deploy the version before it can still answer, with the keys
+// it had, so a refused probe is sent again, like the checks above.
 for (const probe of probes) {
-  const response = await fetch(
-    `${config.vars.SHOP_ORIGIN}/api/webhooks/${probe.path}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...probe.headers },
-      body: probe.text,
-      signal: AbortSignal.timeout(30000),
-    },
-  );
-  if (!response.ok || (await response.json()).received !== true)
+  let received = false;
+  let probeStatus = 0;
+  for (let attempt = 0; attempt < 6 && !received; ++attempt) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 5000));
+    const response = await fetch(
+      `${config.vars.SHOP_ORIGIN}/api/webhooks/${probe.path}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...probe.headers },
+        body: probe.text,
+        signal: AbortSignal.timeout(30000),
+      },
+    );
+    probeStatus = response.status;
+    received = response.ok && (await response.json()).received === true;
+  }
+  if (!received)
     throw new Error(
-      `Production ${probe.path} signature probe failed: HTTP ${response.status}`,
+      `Production ${probe.path} signature probe failed: HTTP ${probeStatus}`,
     );
 }
 console.log(
