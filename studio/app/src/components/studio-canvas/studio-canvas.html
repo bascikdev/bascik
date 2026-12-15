@@ -1,0 +1,361 @@
+<!-- @bascik
+The canvas: every frame is one page of the project, shown live from the project's own dev server. Drag a frame's title to move it and its corner to resize it; drag the background or scroll to pan, and pinch or Ctrl+scroll to zoom. It reads `/api/canvas` every second and a half, so what an agent changes appears without a reload. With Select on, a click in a frame selects the element under it (a double click selects inside a component), and a selected element can be dragged among its siblings; the page's own script `/in-frame.js` reports those. It has no toolbar of its own: its commands are the header's menu bar (studio-header, `lib/menu.ts`), which sends each as `studio:command` and is told what is on through `studio:menu-state`. View as desktop, tablet or phone shows each page's frames at that size and adds the ones missing (`sizes.ts`); New page opens the `new-page` dialog here.
+
+The canvas gets the room (`narrow.ts` states the numbers): the panel button in the header and View, Show panel (`aria-expanded`) show and hide the inspector by setting `data-panel` on the root element; under 1024px wide it is closed while nothing is selected, a selection or a review opens it, and clearing the selection closes what the selection opened; from 1024px up it is open until the person closes it, remembered in `localStorage`. View, Fit to screen shows every frame from 1024px up, and under it one frame's width at 50% or more (`view.ts`, `fitWidth`): the selected frame, else the one an agent changed last, else the home page's. View, Zoom to the selected page fits the selected frame. Under 1024px a page with no frame under 768 wide gets a "View as phone" offer at the bottom of the canvas.
+
+When an agent changes a page or a component through a tool, `/api/canvas` names the pages it changed: their frames' titles say "changed" for 4 seconds, and the changed frame fills the canvas (fitted by its width) unless one of them is already in view at 50% or more, the person is dragging, or something is selected in another frame.
+
+Its "Check all widths" action checks the selected frame's page at every width (`POST /api/review`) and sends the result as `studio:review`.
+
+Events, on `document`: it sends `studio:pick` with the selected element (`{ frame, at, version?, path }`) or null, and `studio:review` (`{ page, state: "running" }`, then `{ page, frame, state: "done", review }` or `{ page, state: "failed", error }`), and listens for `studio:described` (`{ frame, at, version }`, the inspector's file version), `studio:changed` (`{ from, at, version }`, after the inspector changed the element `from`), `studio:repick` (`{ at }`, to select another element of the path) `studio:select` (`{ frame, at }`, to select an element by its source position, as a review finding does) and `studio:preview` (`{ at, variant, property, value }` or null: a color being picked in the inspector, passed to every frame to show before it is saved, or cleared).
+
+Props and slots: none. Around it: a parent that gives it a height. It needs the studio's routes `/api/canvas` (frames, `frameOrigin`, `maxFrames`, the last change), `/api/frame`, `/api/page`, `/api/element`, `/api/selection` and `/api/review`, and the studio's tokens from `style.css` (`--bg`, `--surface`, `--elevated`, `--border`, `--border-strong`, `--text`, `--text-muted`, `--accent`, `--on-accent`, the type, space and radius scales, and `--mono`).
+-->
+<style>
+  .canvas {
+    position: relative;
+    /* Clip, not hidden: a hidden box can still be scrolled by script, and
+       focusing a frame's title or a click in a frame half out of view
+       scrolled it, moving the header out of the window. */
+    overflow: clip;
+    min-block-size: 0;
+    block-size: 100%;
+    /* Neutral, so the framed pages are the subject. The dots show the
+       canvas move when it is panned. */
+    background-color: var(--bg);
+    background-image: radial-gradient(var(--dot) 1px, transparent 1px);
+    background-size: 24px 24px;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+  .world {
+    position: absolute;
+    inset: 0 auto auto 0;
+    transform-origin: 0 0;
+  }
+  /* A frame is a window on the pasteboard: its title is the window's bar,
+     joined to the page under it, one edge around both, and a shadow. Sizes
+     in em are the world's font size, which the script keeps one size on
+     screen however far the canvas is zoomed, so the edge and the bar never
+     go thin at 25%. */
+  .frame {
+    position: absolute;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    border-radius: 0.75em;
+    box-shadow: var(--lift);
+  }
+  .title {
+    display: block;
+    inline-size: 100%;
+    min-block-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 0.45em 0.85em;
+    border: 0.125em solid var(--frame-line);
+    border-block-end-width: 0.0625em;
+    border-radius: 0.75em 0.75em 0 0;
+    background: var(--surface);
+    color: var(--text-muted);
+    /* The world's font size, one size on screen. */
+    font-size: 1em;
+    font-weight: 500;
+    text-align: start;
+    cursor: move;
+  }
+  .title:hover:not(:disabled) {
+    background: var(--elevated);
+    color: var(--text);
+  }
+  .frame.selected .title {
+    border-color: var(--accent-line);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  /* A page that has not said it is ready takes no pointer: the canvas
+     under it catches a pinch or Ctrl+wheel (studio-canvas.ts). */
+  .frame[data-waiting] > .view {
+    pointer-events: none;
+  }
+  .view {
+    inline-size: 100%;
+    block-size: 100%;
+    border: 0.125em solid var(--frame-line);
+    border-block-start: 0;
+    border-radius: 0 0 0.75em 0.75em;
+    /* A page with no background of its own is white, as in a browser. */
+    background: #fff;
+  }
+  .frame.selected .view {
+    border-color: var(--accent-line);
+  }
+  /* A frame an agent just changed, for a few seconds: its title says
+     "changed" and both are outlined. Static, so nothing moves for a person
+     who asked for reduced motion. */
+  .frame[data-changed] .title {
+    border-color: var(--accent-line);
+  }
+  /* A selected title keeps its accent colors; only the outline is added. */
+  .frame[data-changed]:not(.selected) .title {
+    color: var(--text);
+  }
+  .frame[data-changed] .view {
+    border-color: var(--accent-line);
+  }
+  /* While something is dragged, a frame's page must not take the pointer. */
+  .canvas.dragging .view {
+    pointer-events: none;
+  }
+  .grip {
+    position: absolute;
+    /* In em, the world's font size, so the grip is one size on screen. */
+    inset: auto -0.6em -0.6em auto;
+    inline-size: 1.2em;
+    block-size: 1.2em;
+    border: 0.15em solid var(--accent-line);
+    border-radius: 50%;
+    background: var(--surface);
+    cursor: nwse-resize;
+    visibility: hidden;
+  }
+  .frame.selected .grip {
+    visibility: visible;
+  }
+  /* The menus that float over the canvas (the right-click menu): a list
+     on the panel's surface. */
+  .menu {
+    inset: auto;
+    margin: 0;
+    padding: var(--space-1);
+    border: var(--line) solid var(--border);
+    border-radius: var(--r);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--float);
+  }
+  .menu:popover-open {
+    display: grid;
+    gap: 2px;
+  }
+  /* Under the frames, at the canvas's bottom left: what went wrong, then
+     the "+ Phone" offer of a narrow window. */
+  .foot {
+    position: absolute;
+    inset: auto var(--space-2) var(--space-2) var(--space-2);
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    gap: var(--space-1);
+    pointer-events: none;
+  }
+  .status,
+  .offer {
+    max-inline-size: 100%;
+    margin: 0;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface);
+    cursor: default;
+    pointer-events: auto;
+  }
+  .status:empty {
+    display: none;
+  }
+  .offer {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding-inline-start: var(--space-2);
+    box-shadow: var(--float);
+  }
+  /* The new page dialog: a name, what it makes, and two actions. */
+  .dialog {
+    inline-size: min(26rem, calc(100vw - 2 * var(--space-3)));
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--float);
+  }
+  .dialog::backdrop {
+    background: rgb(0 0 0 / 0.35);
+  }
+  .dialog-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-4);
+  }
+  .dialog-heading {
+    margin: 0 0 var(--space-1);
+    font-family: var(--display);
+    font-size: 1.125rem;
+  }
+  .dialog-label {
+    margin-block-end: calc(var(--space-1) * -1);
+    font-weight: 500;
+  }
+  .dialog-note,
+  .dialog-error {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+  }
+  .dialog-error {
+    color: var(--text);
+    font-weight: 500;
+  }
+  .dialog-error:empty {
+    display: none;
+  }
+  .dialog-actions {
+    display: flex;
+    justify-content: end;
+    gap: var(--space-2);
+    margin-block-start: var(--space-2);
+  }
+  /* The context menu: what can be done to the element right-clicked. */
+  .context {
+    min-inline-size: 13rem;
+  }
+  .context > .item {
+    justify-content: start;
+    gap: var(--space-2);
+    inline-size: 100%;
+    border-color: transparent;
+    border-radius: var(--r-sm);
+    background: transparent;
+  }
+  .context > .item:hover:not(:disabled),
+  .context > .item:focus-visible {
+    background: var(--elevated);
+  }
+  /* The ring sits inside the item, so it never covers the item next to it. */
+  .context > .item:focus-visible {
+    outline-offset: -2px;
+  }
+  .context .glyph {
+    flex: none;
+    color: var(--text-muted);
+  }
+  .context > .line {
+    inline-size: 100%;
+    margin: 2px 0;
+    border: 0;
+    border-block-start: 1px solid var(--border);
+  }
+  .context .hint {
+    margin-inline-start: auto;
+    padding-inline-start: var(--space-3);
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+  }
+</style>
+<section
+  class="canvas"
+  id="canvas"
+  aria-label="Canvas"
+  data-testid="studio-canvas"
+>
+  <div class="world" id="world"></div>
+  <template id="frame">
+    <article class="frame" data-testid="studio-frame">
+      <button
+        class="title"
+        type="button"
+        data-part="title"
+        data-testid="studio-frame-title"
+      ></button>
+      <iframe class="view" data-part="view"></iframe>
+      <span
+        class="grip"
+        data-part="grip"
+        data-testid="studio-frame-grip"
+      ></span>
+    </article>
+  </template>
+  <div class="foot">
+    <p
+      class="status"
+      id="status"
+      role="status"
+      data-testid="studio-canvas-status"
+    ></p>
+    <p class="offer" id="offer" hidden data-testid="studio-canvas-offer">
+      <span id="offer-text" data-testid="studio-canvas-offer-text"></span>
+      <button
+        class="primary"
+        type="button"
+        id="offer-phone"
+        data-testid="studio-canvas-offer-phone"
+      >
+        View as phone
+      </button>
+    </p>
+  </div>
+  <!-- Insert, New page: its name in plain words. -->
+  <dialog
+    class="dialog"
+    id="new-page"
+    aria-labelledby="new-page-heading"
+    data-testid="studio-new-page"
+  >
+    <form class="dialog-form" id="new-page-form" method="dialog">
+      <h2 class="dialog-heading" id="new-page-heading">New page</h2>
+      <label class="dialog-label" for="new-page-name">Page name</label>
+      <input
+        id="new-page-name"
+        name="title"
+        required
+        maxlength="60"
+        autocomplete="off"
+        placeholder="Opening hours"
+        aria-describedby="new-page-note"
+        data-testid="studio-new-page-name"
+      />
+      <p
+        class="dialog-note"
+        id="new-page-note"
+        data-testid="studio-new-page-note"
+      >
+        It gets the site's header, footer and styles, and a heading with this
+        name.
+      </p>
+      <p
+        class="dialog-error"
+        id="new-page-error"
+        role="alert"
+        data-testid="studio-new-page-error"
+      ></p>
+      <div class="dialog-actions">
+        <button
+          type="button"
+          id="new-page-cancel"
+          data-testid="studio-new-page-cancel"
+        >
+          Cancel
+        </button>
+        <button
+          class="primary"
+          type="submit"
+          id="new-page-add"
+          data-testid="studio-new-page-add"
+        >
+          Add page
+        </button>
+      </div>
+    </form>
+  </dialog>
+  <div
+    class="menu context"
+    id="context"
+    popover
+    role="menu"
+    aria-label="Element"
+    data-testid="studio-context-menu"
+  ></div>
+</section>
+<script src="studio-canvas.ts"></script>

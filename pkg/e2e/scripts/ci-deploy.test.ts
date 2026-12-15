@@ -917,6 +917,7 @@ function runContext(
       "docs",
       "skills",
       "extension",
+      "studio",
       "adapter-cloudflare",
       "adapter-netlify",
     ].map((suite) => [
@@ -1143,6 +1144,7 @@ describe("CI stages and the deploy stage", () => {
       "docs",
       "skills",
       "extension",
+      "studio",
       "adapter-cloudflare",
       "adapter-netlify",
     ] as const)
@@ -1160,6 +1162,7 @@ describe("CI stages and the deploy stage", () => {
           docs: true,
           skills: false,
           extension: false,
+          studio: false,
           "adapter-cloudflare": false,
           "adapter-netlify": false,
           any: true,
@@ -1184,6 +1187,7 @@ describe("CI stages and the deploy stage", () => {
           docs: false,
           skills: false,
           extension: false,
+          studio: false,
           "adapter-cloudflare": false,
           "adapter-netlify": false,
           any: true,
@@ -1205,6 +1209,7 @@ describe("CI stages and the deploy stage", () => {
       "docs",
       "skills",
       "extension",
+      "studio",
       "adapter-cloudflare",
       "adapter-netlify",
     ] as const)
@@ -1244,6 +1249,7 @@ describe("CI stages and the deploy stage", () => {
         "docs",
         "skills",
         "extension",
+        "studio",
         "adapter-cloudflare",
         "adapter-netlify",
       ] as const)
@@ -1343,6 +1349,48 @@ describe("CI stages and the deploy stage", () => {
     expect(missing).toEqual([]);
   });
 
+  it("runs the studio's suites for studio and package source changes, and gates stage 3 and the deploys on them", () => {
+    expect(changedWorkspaces(["studio/src/canvas.ts"])).toMatchObject({
+      "run-studio": "true",
+      "run-pkg": "false",
+      "run-docs": "false",
+      "run-any": "true",
+    });
+    expect(changedWorkspaces(["pkg/src/lib/compiler.ts"])["run-studio"]).toBe(
+      "true",
+    );
+    expect(changedWorkspaces(["docs/src/pages/index.html"])["run-studio"]).toBe(
+      "false",
+    );
+    const unit = jobs.get("unit-studio");
+    expect(unit, "unit-studio job").toBeDefined();
+    expect(unit!.stage).toBe(2);
+    expect(unit!.needs).toEqual(jobs.get("unit-extension")!.needs);
+    expect(unit!.body.join("\n")).toMatch(/^ {8}run: yarn studio:unit$/m);
+    const job = jobs.get("e2e-studio");
+    expect(job, "e2e-studio job").toBeDefined();
+    expect(job!.stage).toBe(4);
+    expect(job!.needs).toEqual(jobs.get("e2e-docs")!.needs);
+    expect(job!.if).toContain("needs.test-gate.result == 'success'");
+    expect(job!.if).toContain("run-studio == 'true'");
+    const body = job!.body.join("\n");
+    expect(body).toMatch(/^ {8}run: yarn pkg:build$/m);
+    expect(body).toMatch(/^ {8}run: npx playwright install chromium$/m);
+    expect(body).toMatch(/^ {8}run: yarn studio:e2e$/m);
+    for (const id of ["test-gate", "node-floor", "integration-pkg"])
+      expect(jobs.get(id)!.needs, id).toContain("unit-studio");
+    for (const id of [
+      "e2e-gate",
+      "deploy-docs",
+      "deploy-demo",
+      "deploy-netlify",
+      "deploy-templates",
+    ])
+      expect(jobs.get(id)!.needs, id).toContain("e2e-studio");
+    expect(jobs.get("e2e-gate")!.if).toContain("needs.e2e-studio.result");
+    expect(jobs.get("test-gate")!.if).toContain("needs.unit-studio.result");
+  });
+
   it("runs the VS Code extension's real-editor suite in stage 4, under a virtual display, before anything deploys", () => {
     const job = jobs.get("e2e-extension");
     expect(job, "e2e-extension job").toBeDefined();
@@ -1408,6 +1456,7 @@ describe("CI stages and the deploy stage", () => {
             "docs",
             "skills",
             "extension",
+            "studio",
             "adapter-cloudflare",
             "adapter-netlify",
           ].map((suite) => [suite, suite === adapter]),
@@ -1482,9 +1531,10 @@ describe("CI stages and the deploy stage", () => {
       JSON.parse(readFileSync(join(repoDir, "package.json"), "utf8"))
         .scripts as Record<string, string>,
     ).filter((name) =>
-      /^(?:pkg|create|docs|ext|adapter:cf|lsp|skills):e2e$/.test(name),
+      /^(?:pkg|create|docs|ext|adapter:cf|lsp|skills|studio):e2e$/.test(name),
     );
     expect(scripts).toContain("ext:e2e");
+    expect(scripts).toContain("studio:e2e");
     const runs = [...jobs.values()].flatMap((job) => job.body);
     const missing = scripts.filter(
       (script) =>

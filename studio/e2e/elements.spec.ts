@@ -1,0 +1,1085 @@
+import { expect, test, type Page } from "@playwright/test";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseSource, walk } from "../src/source.ts";
+import { choose, openPages } from "./menu.ts";
+
+const PROJECT = process.env.STUDIO_E2E_PROJECT!;
+const SHELF = join(PROJECT, "src", "pages", "shelf.html");
+
+const card = (title: string, author: string) =>
+  `      <book-card data-bascik-prop-title="${title}" data-bascik-prop-author="${author}" />`;
+
+const SHELF_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Staff picks</title>
+  </head>
+  <body>
+    <main>
+      <h1>Staff picks</h1>
+      <p><a href="/about">About the shop</a></p>
+${card("Refactoring the Monolith", "Grace Lin")}
+${card("Practical Type Systems", "Ada Okafor")}
+${card("Shipping Small Changes", "Sam Rivera")}
+    </main>
+  </body>
+</html>
+`;
+
+const source = () => readFileSync(SHELF, "utf8");
+const titles = () =>
+  [...source().matchAll(/data-bascik-prop-title="([^"]+)"/g)].map((m) => m[1]);
+
+const shelf = (page: Page) =>
+  page
+    .getByTestId("studio-frame")
+    .filter({ hasText: "shelf.html" })
+    .frameLocator("iframe");
+
+const shelfFrame = (page: Page) =>
+  page.getByTestId("studio-frame").filter({ hasText: "shelf.html" });
+
+/**
+ * Click an element in the frame until the inspector shows it. Every save
+ * reloads the frame, and its page is drawn a few milliseconds before the
+ * studio's script runs in it (dev scripts load last): a click in that moment
+ * selects nothing, so it is made again, as a person would.
+ */
+const selectCard = async (page: Page, author: string, title: string) => {
+  await expect(async () => {
+    await shelf(page).getByText(author).first().click();
+    await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+      title,
+      { timeout: 2000 },
+    );
+  }).toPass({ timeout: 15_000 });
+};
+
+/** Wait until the frame shows the file as it is now, not as it was. */
+const drawn = async (page: Page) => {
+  await expect(shelf(page).locator("main")).toHaveAttribute(
+    "data-bascik-at",
+    "src/pages/shelf.html:8:5",
+  );
+  await expect(shelf(page).getByTestId("book-card").locator("h2")).toHaveText(
+    [...walk(parseSource(source()))]
+      .filter((element) => element.tag === "book-card")
+      .map(
+        (element) =>
+          element.attributes.find(
+            (attribute) => attribute.name === "data-bascik-prop-title",
+          )?.value ?? "Untitled",
+      ),
+  );
+  // And main's children, one per element the file writes there: a page
+  // still showing a card an earlier test added (and the reload yet to come)
+  // is not the file as it is now.
+  const main = [...walk(parseSource(source()))].find(
+    (element) => element.tag === "main",
+  );
+  await expect(shelf(page).locator("main > *")).toHaveCount(
+    main?.children.length ?? 0,
+  );
+  // And its heading's words, which a test may have typed over.
+  const words = /<h1>([^<]*)<\/h1>/.exec(source())?.[1] ?? "";
+  await expect(shelf(page).getByRole("heading", { level: 1 })).toHaveText(
+    words.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"),
+  );
+};
+
+// Each test starts from the same page, with nothing selected.
+test.beforeEach(async ({ page }) => {
+  if (!existsSync(SHELF) || source() !== SHELF_HTML)
+    writeFileSync(SHELF, SHELF_HTML);
+  // The page this spec writes is opened, as the navigator opens it.
+  await openPages(page, "shelf.html");
+  await page.goto("/");
+  await drawn(page);
+});
+test.afterAll(() => rmSync(SHELF, { force: true }));
+
+test("clicking text selects it, and editing it changes the page's file", async ({
+  page,
+}) => {
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
+  await expect(page.getByTestId("studio-inspector-where")).toHaveText(
+    "src/pages/shelf.html, line 9",
+  );
+  const text = page.getByTestId("studio-inspector-text");
+  await expect(text).toHaveValue("Staff picks");
+  await text.fill("Staff picks & <rereads>");
+  await text.blur();
+  await expect(shelf(page).getByRole("heading", { level: 1 })).toHaveText(
+    "Staff picks & <rereads>",
+  );
+  expect(source()).toContain("<h1>Staff picks &amp; &lt;rereads&gt;</h1>");
+  // Nothing else in the file changed.
+  expect(
+    source().replace("Staff picks &amp; &lt;rereads&gt;", "Staff picks"),
+  ).toBe(SHELF_HTML);
+  // The selection followed the element through the redraw.
+  await expect(text).toHaveValue("Staff picks & <rereads>");
+});
+
+test("selected text is typed over on the page: Enter keeps it in the file, Escape puts it back", async ({
+  page,
+}) => {
+  const heading = shelf(page).getByRole("heading", { level: 1 });
+  await expect(heading).toHaveText("Staff picks");
+  await heading.click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Staff picks",
+  );
+  // A second click types where it lands; the page's words, nothing else.
+  await heading.click();
+  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await heading.press("ControlOrMeta+a");
+  await heading.pressSequentially("Our <favorite> picks");
+  await heading.press("Enter");
+  await expect.poll(source).toContain("<h1>Our &lt;favorite&gt; picks</h1>");
+  expect(source().replace("Our &lt;favorite&gt; picks", "Staff picks")).toBe(
+    SHELF_HTML,
+  );
+  await drawn(page);
+
+  // Escape puts the words back and writes nothing.
+  const typed = shelf(page).getByRole("heading", { level: 1 });
+  await typed.click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Our <favorite> picks",
+  );
+  await typed.click();
+  await typed.pressSequentially(" again");
+  await typed.press("Escape");
+  await expect(typed).toHaveText("Our <favorite> picks");
+  await expect(typed).not.toHaveAttribute("contenteditable");
+  expect(source()).toContain("<h1>Our &lt;favorite&gt; picks</h1>");
+
+  // The right-click menu offers it too.
+  await typed.click({ button: "right" });
+  await page.getByTestId("studio-context-edit-text").click();
+  await expect(typed).toHaveAttribute("contenteditable", "plaintext-only");
+  await typed.press("Escape");
+});
+
+test("typed words are saved when Select goes off mid-typing, and the page's own keys never see them", async ({
+  page,
+}) => {
+  const heading = shelf(page).getByRole("heading", { level: 1 });
+  await heading.click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Staff picks",
+  );
+  // The page's own shortcuts: none fire while the person types.
+  await heading.evaluate(() => {
+    (window as unknown as { keys: number }).keys = 0;
+    document.addEventListener("keydown", () => {
+      (window as unknown as { keys: number }).keys += 1;
+    });
+  });
+  await heading.click();
+  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await heading.press("End");
+  await heading.pressSequentially(" today");
+  await expect(shelfFrame(page)).toHaveAttribute("data-typing", "");
+  expect(
+    await heading.evaluate(() => (window as unknown as { keys: number }).keys),
+  ).toBe(0);
+  // Select goes off before the words arrive: they are still saved, at the
+  // version the element was read at.
+  await choose(page, "edit", "click-to-edit");
+  await expect.poll(source).toContain("<h1>Staff picks today</h1>");
+  await choose(page, "edit", "click-to-edit");
+  await drawn(page);
+});
+
+test("closing the studio while words are being typed on the page asks first", async ({
+  page,
+}) => {
+  const heading = shelf(page).getByRole("heading", { level: 1 });
+  await heading.click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Staff picks",
+  );
+  await heading.click();
+  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await heading.pressSequentially(" now");
+  // The canvas knows the words are being typed (the frame says so).
+  await expect(shelfFrame(page)).toHaveAttribute("data-typing", "");
+  const asked = page.waitForEvent("dialog");
+  await page.close({ runBeforeUnload: true });
+  const dialog = await asked;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.dismiss();
+});
+
+test("a typed save the file refuses shows the file's words again, with why", async ({
+  page,
+}) => {
+  await page.route("**/api/element", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({
+          status: 409,
+          json: { error: "shelf.html changed since it was read." },
+        })
+      : route.fallback(),
+  );
+  const heading = shelf(page).getByRole("heading", { level: 1 });
+  await heading.click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Staff picks",
+  );
+  await heading.click();
+  await heading.press("ControlOrMeta+a");
+  await heading.pressSequentially("Never saved");
+  await heading.press("Enter");
+  await expect(page.getByTestId("studio-canvas-status")).toContainText(
+    "changed since it was read",
+  );
+  // The frame loaded its page again: the file's words, not the typed ones.
+  await expect(shelf(page).getByRole("heading", { level: 1 })).toHaveText(
+    "Staff picks",
+  );
+  expect(source()).toBe(SHELF_HTML);
+});
+
+test("words over 10,000 characters are not saved, and the note says so", async ({
+  page,
+}) => {
+  const heading = shelf(page).getByRole("heading", { level: 1 });
+  await heading.click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Staff picks",
+  );
+  await heading.click();
+  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await heading.evaluate((element) => {
+    element.textContent = "a".repeat(10_001);
+  });
+  await heading.press("Enter");
+  await expect(page.getByTestId("studio-canvas-status")).toContainText(
+    "over 10,000 characters",
+  );
+  await expect(heading).toHaveText("Staff picks");
+  expect(source()).toBe(SHELF_HTML);
+});
+
+test("text drawn at each use of a component is not typed on the page", async ({
+  page,
+}) => {
+  // A book card's author line, inside its template, is drawn three times:
+  // it is changed in the inspector, where every use changes.
+  const title = shelf(page).getByText("Ada Okafor");
+  await title.dblclick();
+  await expect(page.getByTestId("studio-inspector-heading")).not.toHaveText(
+    "<book-card>",
+  );
+  await title.click();
+  await expect(title).not.toHaveAttribute("contenteditable");
+});
+
+test("a component's tag is selected with one click and its props are edited", async ({
+  page,
+}) => {
+  await shelf(page).getByText("Ada Okafor").click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<book-card>",
+  );
+  const title = page.getByTestId("studio-inspector-title");
+  await expect(title).toHaveValue("Practical Type Systems");
+  await title.fill("Types in Practice");
+  await title.press("Enter");
+  await expect(shelf(page).getByText("Types in Practice")).toBeVisible();
+  expect(titles()).toEqual([
+    "Refactoring the Monolith",
+    "Types in Practice",
+    "Shipping Small Changes",
+  ]);
+});
+
+test("a double click selects inside the component, in the component's file", async ({
+  page,
+}) => {
+  await shelf(page).getByText("Grace Lin").dblclick();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<p>");
+  await expect(page.getByTestId("studio-inspector-where")).toContainText(
+    "src/components/book-card/book-card.html",
+  );
+  // The path leads back out to the tag written in the page, named after
+  // its component.
+  const steps = page.getByTestId("studio-inspector-step");
+  await expect(steps).toContainText(["book-card", "article", "p"]);
+  await expect(steps.filter({ hasText: "component" })).toHaveCount(0);
+  await steps.filter({ hasText: /^book-card$/ }).click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<book-card>",
+  );
+  await expect(page.getByTestId("studio-inspector-where")).toContainText(
+    "src/pages/shelf.html",
+  );
+});
+
+test("component roots distinguish template and usage, and a shared component folder is edited like any other", async ({
+  page,
+}) => {
+  const first = shelf(page)
+    .getByTestId("book-card")
+    .filter({ hasText: "Grace Lin" });
+  await expect(first).toHaveAttribute(
+    "data-bascik-at",
+    /^src\/components\/book-card\/book-card\.html:\d+:\d+$/,
+  );
+  await expect(first).toHaveAttribute(
+    "data-bascik-used-at",
+    "src/pages/shelf.html:11:7",
+  );
+  // The fixture's config names ../shared-components, outside the project.
+  const file = join(PROJECT, "..", "shared-components", "shared-card.html");
+  const before = readFileSync(file, "utf8");
+  const html = SHELF_HTML.replace(
+    "</main>",
+    '<shared-card data-bascik-prop-title="Shared books" /></main>',
+  );
+  try {
+    writeFileSync(SHELF, html);
+    const shared = shelf(page).getByTestId("shared-card");
+    await expect(shared.locator("h2")).toHaveText("Shared books");
+    await expect(shared).toHaveAttribute(
+      "data-bascik-at",
+      /^\.\.\/shared-components\/shared-card\.html:\d+:\d+$/,
+    );
+    await shared.click();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<shared-card>",
+    );
+    await expect(page.getByTestId("studio-inspector-shared")).toBeHidden();
+    await shared.getByText("From the shared folder").dblclick();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<p>",
+    );
+    await expect(page.getByTestId("studio-inspector-where")).toContainText(
+      "../shared-components/shared-card.html",
+    );
+    await expect(page.getByTestId("studio-inspector-shared")).toHaveText(
+      "Shared: other sites that use this folder change too.",
+      { useInnerText: true },
+    );
+    const text = page.getByTestId("studio-inspector-text");
+    await text.fill("From every site's shelf");
+    await text.blur();
+    await expect(shared.locator("p")).toHaveText("From every site's shelf");
+    expect(readFileSync(file, "utf8")).toBe(
+      before.replace("From the shared folder", "From every site's shelf"),
+    );
+    // The page that uses it did not change.
+    expect(source()).toBe(html);
+  } finally {
+    writeFileSync(file, before);
+    // Wait for the page to show the component as restored: the reload that
+    // write causes lands here, not in the middle of the next test's click.
+    await expect(
+      shelf(page).getByTestId("shared-card").locator("p"),
+    ).toHaveText("From the shared folder");
+  }
+});
+
+test("a page's element takes no style: the panel points to components", async ({
+  page,
+}) => {
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-style-where")).toHaveText(
+    "Styles live in components. Make a component of this markup below, then double-click into it to style it.",
+  );
+  await expect(page.getByTestId("studio-inspector-extract")).toBeVisible();
+  await expect(page.getByTestId("studio-inspector-color")).toHaveCount(0);
+
+  await shelf(page).getByText("Ada Okafor").click();
+  await expect(page.getByTestId("studio-inspector-style-where")).toHaveText(
+    "Styles live in the component. Double-click to edit the component's styles, or pick a variant for this one.",
+  );
+  await expect(page.getByTestId("studio-inspector-color")).toHaveCount(0);
+
+  // Asked directly, the server refuses too, and the file is not touched.
+  const selected = () =>
+    JSON.parse(
+      readFileSync(
+        join(PROJECT, ".bascik", "studio", "selection.json"),
+        "utf8",
+      ),
+    ) as { at: string; version: string };
+  await expect.poll(() => selected().at).toBe("src/pages/shelf.html:12:7");
+  const selection = selected();
+  const response = await page.request.post("/api/element", {
+    data: {
+      at: selection.at,
+      version: selection.version,
+      op: "style",
+      property: "color",
+      value: "red",
+    },
+  });
+  expect(response.status()).toBe(400);
+  expect((await response.json()).error).toMatch(/^Styles live in components/);
+  expect(source()).toBe(SHELF_HTML);
+});
+
+test("a style inside a component is written once, in the component, for every use", async ({
+  page,
+}) => {
+  const file = join(
+    PROJECT,
+    "src",
+    "components",
+    "book-card",
+    "book-card.html",
+  );
+  const before = readFileSync(file, "utf8");
+  try {
+    await shelf(page).getByText("Grace Lin").dblclick();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<p>",
+    );
+    await expect(
+      page.getByTestId("studio-inspector-style-where"),
+    ).toContainText("every place it is used");
+    // What the component's rule already says is shown.
+    const color = page.getByTestId("studio-inspector-color");
+    await expect(color).toHaveValue("#6b6862");
+    await color.fill("rgb(180, 81, 44)");
+    await color.press("Enter");
+    for (const author of ["Grace Lin", "Ada Okafor", "Sam Rivera"]) {
+      await expect(shelf(page).getByText(author)).toHaveCSS(
+        "color",
+        "rgb(180, 81, 44)",
+      );
+    }
+    expect(readFileSync(file, "utf8")).toBe(
+      before.replace("color: #6b6862;", "color: rgb(180, 81, 44);"),
+    );
+    expect(readFileSync(file, "utf8")).not.toContain("style=");
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<p>",
+    );
+    await expect(color).toHaveValue("rgb(180, 81, 44)");
+  } finally {
+    writeFileSync(file, before);
+  }
+});
+
+test("plain markup on a page becomes a component with its text as a prop", async ({
+  page,
+}) => {
+  const folder = join(PROJECT, "src", "components", "shelf-title");
+  try {
+    await shelf(page).getByRole("heading", { level: 1 }).click();
+    await page.getByTestId("studio-inspector-extract-name").fill("shelf-title");
+    await page.getByTestId("studio-inspector-extract-make").click();
+    // The selection is now the component's tag, with the text as a prop.
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<shelf-title>",
+    );
+    await expect(page.getByTestId("studio-inspector-extract")).toBeHidden();
+    expect(source()).toContain(
+      '<shelf-title data-bascik-prop-title="Staff picks" />',
+    );
+    expect(readFileSync(join(folder, "shelf-title.html"), "utf8")).toBe(
+      '<h1 data-testid="shelf-title" data-bascik-prop-title>Staff picks</h1>\n',
+    );
+    // The page draws the same, now through the component, and the prop edits it.
+    await expect(shelf(page).getByTestId("shelf-title")).toHaveText(
+      "Staff picks",
+    );
+    const prop = page.getByTestId("studio-inspector-title");
+    await prop.fill("This week");
+    await prop.press("Enter");
+    await expect(shelf(page).getByTestId("shelf-title")).toHaveText(
+      "This week",
+    );
+  } finally {
+    writeFileSync(SHELF, SHELF_HTML);
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("a component is added after the selection, and its props are offered with their defaults", async ({
+  page,
+}) => {
+  await shelf(page).getByText("Sam Rivera").click();
+  await page
+    .getByTestId("studio-inspector-insert-name")
+    .selectOption("book-card");
+  await page.getByTestId("studio-inspector-insert-add").click();
+  await expect(shelf(page).getByTestId("book-card")).toHaveCount(4);
+  expect(source()).toContain(
+    `${card("Shipping Small Changes", "Sam Rivera")}\n      <book-card />\n`,
+  );
+  await drawn(page);
+  // The new one shows the component's defaults, and offers its props.
+  const added = shelf(page).getByTestId("book-card").nth(3);
+  await expect(added).toContainText("Untitled");
+  await added.click();
+  const title = page.getByTestId("studio-inspector-title");
+  await expect(title).toHaveValue("");
+  await expect(title).toHaveAttribute("placeholder", "Untitled");
+  await title.fill("A Fourth Book");
+  await title.press("Enter");
+  await expect(added).toContainText("A Fourth Book");
+  expect(source()).toContain(
+    '<book-card data-bascik-prop-title="A Fourth Book" />',
+  );
+  // An emptied prop is taken off the tag: the default shows again.
+  await expect(title).toHaveValue("A Fourth Book");
+  await title.fill("");
+  await title.press("Enter");
+  await expect(added).toContainText("Untitled");
+  expect(source()).toContain("      <book-card />\n");
+});
+
+/** A slow server: each change and each reading of an element takes a while. */
+const slow = async (page: Page) => {
+  const asked: string[] = [];
+  await page.route("**/api/element*", async (route) => {
+    asked.push(route.request().method());
+    await new Promise((done) => setTimeout(done, 400));
+    await route.continue();
+  });
+  return asked;
+};
+
+/** Hold every change, or every reading, of an element until released. */
+const hold = async (page: Page, method: "POST" | "GET") => {
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route("**/api/element*", async (route) => {
+    if (route.request().method() === method) await held;
+    await route.continue();
+  });
+  return () => release();
+};
+
+const GRACE = card("Refactoring the Monolith", "Grace Lin") + "\n";
+const ADA = card("Practical Type Systems", "Ada Okafor") + "\n";
+const SAM = card("Shipping Small Changes", "Sam Rivera") + "\n";
+const without = (line: string) => SHELF_HTML.replace(line, "");
+
+test("a quick second move is made too, during the save and during the reading after it", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  const asked = await slow(page);
+  const ahead = page.getByTestId("studio-inspector-move-ahead");
+  // Clicked while the first move is being saved.
+  await ahead.click();
+  await ahead.click();
+  await expect
+    .poll(source)
+    .toBe(SHELF_HTML.replace(GRACE + ADA + SAM, ADA + SAM + GRACE));
+  await expect(ahead).toBeDisabled();
+  // Clicked while the moved element is being read again.
+  const back = page.getByTestId("studio-inspector-move-back");
+  asked.length = 0;
+  await back.click();
+  await expect.poll(() => asked.join(" ")).toContain("POST GET");
+  await back.click();
+  await expect.poll(source).toBe(SHELF_HTML);
+});
+
+test("a quick second change of an element that stays in place is made too", async ({
+  page,
+}) => {
+  await selectCard(page, "Sam Rivera", "Shipping Small Changes");
+  await slow(page);
+  const duplicate = page.getByTestId("studio-inspector-duplicate");
+  await duplicate.click();
+  await duplicate.click();
+  await expect.poll(source).toBe(SHELF_HTML.replace(SAM, SAM + SAM + SAM));
+  // Typed words are saved by the click on Duplicate, which then waits.
+  await drawn(page);
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  await page.getByTestId("studio-inspector-title").fill("A New Title");
+  await duplicate.click();
+  const renamed = card("A New Title", "Grace Lin") + "\n";
+  await expect
+    .poll(source)
+    .toBe(
+      SHELF_HTML.replace(SAM, SAM + SAM + SAM).replace(
+        GRACE,
+        renamed + renamed,
+      ),
+    );
+});
+
+test("a double click on Delete deletes one element and says nothing is wrong", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  const asked = await slow(page);
+  const remove = page.getByTestId("studio-inspector-remove");
+  await remove.click();
+  await remove.click();
+  await expect.poll(source).toBe(without(GRACE));
+  await expect(page.getByTestId("studio-inspector")).toBeHidden();
+  // Long enough for a second one to be sent and answered.
+  await page.waitForTimeout(1500);
+  expect(asked.filter((method) => method === "POST")).toHaveLength(1);
+  await expect(page.getByTestId("studio-inspector-note")).toHaveText("");
+  expect(source()).toBe(without(GRACE));
+});
+
+test("a change still waiting when another element is selected is made to its own element", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  const release = await hold(page, "POST");
+  await page.getByTestId("studio-inspector-move-ahead").click();
+  await page.getByTestId("studio-inspector-remove").click();
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
+  release();
+  await expect.poll(source).toBe(without(GRACE));
+});
+
+test("a button used while the next element is being read changes the one the panel shows", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  const release = await hold(page, "GET");
+  const asked = page.waitForRequest(/\/api\/element\?/);
+  await shelf(page).getByText("Sam Rivera").click();
+  await asked;
+  await page.getByTestId("studio-inspector-remove").click();
+  release();
+  await expect.poll(source).toBe(without(GRACE));
+});
+
+test("Delete from the menu is not made to an element selected while the first was read", async ({
+  page,
+}) => {
+  await drawn(page);
+  const release = await hold(page, "GET");
+  await shelf(page).getByText("Grace Lin").click({ button: "right" });
+  await page
+    .getByTestId("studio-context-menu")
+    .getByRole("menuitem", { name: "Delete" })
+    .click();
+  await shelf(page).getByText("Sam Rivera").click();
+  release();
+  await expect(page.getByTestId("studio-inspector-note")).toHaveText(
+    "The change was not made: another element was selected first.",
+  );
+  await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+    "Shipping Small Changes",
+  );
+  expect(source()).toBe(SHELF_HTML);
+});
+
+/** Move the Grace Lin card down, and hold the answer until released: the
+ * Ada Okafor card is then drawn where the moved one was. */
+const moveWithLateAnswer = async (page: Page) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let first = true;
+  await page.route("**/api/element", async (route) => {
+    const response = await route.fetch();
+    if (first) {
+      first = false;
+      await held;
+    }
+    await route.fulfill({ response });
+  });
+  await page.getByTestId("studio-inspector-move-ahead").click();
+  await expect.poll(source).toBe(SHELF_HTML.replace(GRACE + ADA, ADA + GRACE));
+  await drawn(page);
+  return () => release();
+};
+
+test("a late answer does not take the selection from the element now in that place", async ({
+  page,
+}) => {
+  const release = await moveWithLateAnswer(page);
+  await selectCard(page, "Ada Okafor", "Practical Type Systems");
+  const answered = page.waitForResponse(
+    (response) => response.request().method() === "POST",
+  );
+  release();
+  await answered;
+  // Long enough for the panel to be drawn for another element.
+  await page.waitForTimeout(700);
+  await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+    "Practical Type Systems",
+  );
+  await page.getByTestId("studio-inspector-remove").click();
+  await expect.poll(source).toBe(without(ADA));
+});
+
+test("the Delete key never deletes the element that was in that place before", async ({
+  page,
+}) => {
+  const release = await moveWithLateAnswer(page);
+  const read = await hold(page, "GET");
+  const asked = page.waitForRequest(/\/api\/element\?/);
+  await expect(async () => {
+    await shelf(page).getByText("Ada Okafor").click();
+    await asked;
+  }).toPass({ timeout: 10_000 });
+  await page.keyboard.press("Delete");
+  release();
+  read();
+  await page.waitForTimeout(1500);
+  // Ada's was asked for; the moved card is never the one that goes.
+  expect(source()).toContain("Grace Lin");
+  expect([
+    without(ADA),
+    SHELF_HTML.replace(GRACE + ADA, ADA + GRACE),
+  ]).toContain(source());
+});
+
+test("Delete right after a twin was moved says why it was not made", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  await page.getByTestId("studio-inspector-duplicate").click();
+  await expect(shelf(page).getByTestId("book-card")).toHaveCount(4);
+  await drawn(page);
+  // The second of the two, which then moves past another card.
+  const where = page.getByTestId("studio-inspector-where");
+  await expect(async () => {
+    await shelf(page).getByText("Grace Lin").nth(1).click();
+    await expect(where).toHaveText("src/pages/shelf.html, line 12", {
+      timeout: 2000,
+    });
+  }).toPass({ timeout: 15_000 });
+  await slow(page);
+  await page.getByTestId("studio-inspector-move-ahead").click();
+  await page.getByTestId("studio-inspector-remove").click();
+  // Which of the two it now is cannot be told, so none is deleted.
+  await expect(page.getByTestId("studio-inspector-note")).toHaveText(
+    "The last change was not made. Select the element again, then try once more.",
+  );
+  expect(source()).toBe(SHELF_HTML.replace(GRACE + ADA, GRACE + ADA + GRACE));
+});
+
+test("why a change was not made stays until the element is selected again", async ({
+  page,
+}) => {
+  await selectCard(page, "Sam Rivera", "Shipping Small Changes");
+  const note = page.getByTestId("studio-inspector-note");
+  await page.route("**/api/element", (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: "The file changed. Select the element again." },
+    }),
+  );
+  await page.getByTestId("studio-inspector-duplicate").click();
+  await expect(note).toHaveText("The file changed. Select the element again.");
+  await shelf(page).getByText("Sam Rivera").click();
+  await expect(note).toHaveText("");
+});
+
+test("Move up, Move down, Duplicate and Delete change the order in the file, and say where the element goes", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  const back = page.getByTestId("studio-inspector-move-back");
+  const ahead = page.getByTestId("studio-inspector-move-ahead");
+  // The cards sit in a column, so the moves read up and down.
+  await expect(back).toHaveAccessibleName("Move up");
+  await expect(ahead).toHaveAccessibleName("Move down");
+  await ahead.click();
+  await expect
+    .poll(titles)
+    .toEqual([
+      "Practical Type Systems",
+      "Refactoring the Monolith",
+      "Shipping Small Changes",
+    ]);
+  // The same element is still selected, so Move up undoes it.
+  await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+    "Refactoring the Monolith",
+  );
+  await back.click();
+  await expect.poll(source).toBe(SHELF_HTML);
+
+  // The heading is the first element in <main>: Move up is off, and says why.
+  // Clicked again when the moves' reload took the click (see selectCard).
+  await drawn(page);
+  await expect(async () => {
+    await shelf(page).getByRole("heading", { level: 1 }).click();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<h1>",
+      { timeout: 2000 },
+    );
+  }).toPass({ timeout: 15_000 });
+  await expect(back).toBeDisabled();
+  await expect(back).toHaveAttribute("title", "It is already the first.");
+  await expect(ahead).toBeEnabled();
+  expect(source()).toBe(SHELF_HTML);
+
+  await selectCard(page, "Sam Rivera", "Shipping Small Changes");
+  await expect(ahead).toBeDisabled();
+  await page.getByTestId("studio-inspector-duplicate").click();
+  await expect(shelf(page).getByTestId("book-card")).toHaveCount(4);
+  await drawn(page);
+  await selectCard(page, "Sam Rivera", "Shipping Small Changes");
+  await expect(
+    page.getByTestId("studio-inspector-remove"),
+  ).toHaveAccessibleName("Delete");
+  await page.getByTestId("studio-inspector-remove").click();
+  await expect(shelf(page).getByTestId("book-card")).toHaveCount(3);
+  await expect(page.getByTestId("studio-inspector")).toBeHidden();
+  await expect.poll(source).toBe(SHELF_HTML);
+});
+
+test("right-click opens a menu on the element with what can be done to it, from the keyboard too", async ({
+  page,
+}) => {
+  await shelf(page).getByText("Ada Okafor").click({ button: "right" });
+  const menu = page.getByTestId("studio-context-menu");
+  await expect(menu).toBeVisible();
+  // It selected the element under the pointer.
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<book-card>",
+  );
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "Edit in the inspector",
+    /Edit inside <book-card>/,
+    /Open <book-card>.s source/,
+    /View source/,
+    /Move up/,
+    /Move down/,
+    "Add a component after",
+    /Duplicate/,
+    /Delete/,
+  ]);
+  // The menu stays inside the window.
+  const inside = await menu.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return (
+      box.left >= 0 &&
+      box.top >= 0 &&
+      box.right <= innerWidth &&
+      box.bottom <= innerHeight
+    );
+  });
+  expect(inside).toBe(true);
+  // Arrow keys walk it; Escape closes it.
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByTestId("studio-context-inside")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+
+  // An item does what it says: Move down changes the file.
+  await shelf(page).getByText("Ada Okafor").click({ button: "right" });
+  await menu.getByTestId("studio-context-move-ahead").click();
+  await expect(menu).toBeHidden();
+  await expect
+    .poll(titles)
+    .toEqual([
+      "Refactoring the Monolith",
+      "Shipping Small Changes",
+      "Practical Type Systems",
+    ]);
+  writeFileSync(SHELF, SHELF_HTML);
+  await drawn(page);
+
+  // Edit inside selects the component's own root, in its own file.
+  await shelf(page).getByText("Ada Okafor").click({ button: "right" });
+  await menu.getByTestId("studio-context-inside").click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<article>",
+  );
+  await expect(page.getByTestId("studio-inspector-where")).toContainText(
+    "src/components/book-card/book-card.html",
+  );
+});
+
+test("a component's tag offers to go into the component: edit inside, its source, and its slots", async ({
+  page,
+}) => {
+  await shelf(page).getByText("Grace Lin").click();
+  const group = page.getByTestId("studio-inspector-component");
+  await expect(group).toBeVisible();
+  await expect(
+    page.getByTestId("studio-inspector-component-where"),
+  ).toContainText("src/components/book-card/book-card.html");
+  // book-card has no <slot>: the panel says so rather than showing nothing.
+  await expect(page.getByTestId("studio-inspector-slots")).toHaveText(
+    "No slots: nothing goes between its tags.",
+  );
+  await page.getByTestId("studio-inspector-component-source").click();
+  await expect(page.getByTestId("studio-source-file")).toContainText(
+    "src/components/book-card/book-card.html",
+  );
+  await expect(page.getByTestId("studio-source-text")).toHaveValue(
+    /<article class="card" data-testid="book-card">/,
+  );
+  await page.getByTestId("studio-source-close").click();
+  await page.getByTestId("studio-inspector-enter").click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<article>",
+  );
+});
+
+test("dragging a selected element drops it among its siblings", async ({
+  page,
+}) => {
+  const last = shelf(page)
+    .getByTestId("book-card")
+    .filter({ hasText: "Sam Rivera" });
+  await last.click();
+  await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+    "Shipping Small Changes",
+  );
+  const from = (await last.boundingBox())!;
+  const first = (await shelf(page)
+    .getByTestId("book-card")
+    .first()
+    .boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    first.x + first.width / 2,
+    first.y + first.height * 0.2,
+    {
+      steps: 8,
+    },
+  );
+  await page.mouse.up();
+  await expect
+    .poll(titles)
+    .toEqual([
+      "Shipping Small Changes",
+      "Refactoring the Monolith",
+      "Practical Type Systems",
+    ]);
+  await expect(shelf(page).getByTestId("book-card").first()).toContainText(
+    "Shipping Small Changes",
+  );
+  // A usage position can also move beside a native element's own position.
+  await last.dragTo(shelf(page).getByRole("heading", { level: 1 }), {
+    targetPosition: { x: 5, y: 1 },
+  });
+  await expect
+    .poll(() => {
+      const html = source();
+      return (
+        html.indexOf('data-bascik-prop-title="Shipping Small Changes"') <
+        html.indexOf("<h1>")
+      );
+    })
+    .toBe(true);
+});
+
+test("with Select on a link is selected, and with it off the link is followed", async ({
+  page,
+}) => {
+  const link = shelf(page).getByRole("link", { name: "About the shop" });
+  await link.click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<a>");
+  await expect(shelf(page).getByRole("heading", { level: 1 })).toHaveText(
+    "Staff picks",
+  );
+  await choose(page, "edit", "click-to-edit");
+  await expect(page.getByTestId("studio-inspector")).toBeHidden();
+  await link.click();
+  await expect(shelf(page).getByRole("heading", { level: 1 })).toHaveText(
+    /^About/,
+  );
+  await expect(page.getByTestId("studio-canvas-status")).toContainText(
+    "This frame is showing another page",
+  );
+  await choose(page, "edit", "click-to-edit");
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector")).toBeHidden();
+  const before = source();
+  await shelf(page)
+    .getByRole("heading", { level: 1 })
+    .evaluate((heading) => {
+      window.parent.postMessage(
+        {
+          studio: true,
+          type: "move",
+          at: heading.getAttribute("data-bascik-at"),
+          target: "src/pages/shelf.html:9:7",
+          where: "before",
+        },
+        "*",
+      );
+    });
+  await expect(page.getByTestId("studio-canvas-status")).toContainText(
+    "This frame is showing another page",
+  );
+  expect(source()).toBe(before);
+  await page.reload();
+  await drawn(page);
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Staff picks",
+  );
+});
+
+test("an agent reads the selection over MCP", async ({ page }) => {
+  const ask = () => {
+    const done = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, "..", "src", "cli.ts"), "mcp", PROJECT],
+      {
+        input:
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "get_selection", arguments: {} },
+          }) + "\n",
+        encoding: "utf8",
+      },
+    );
+    return JSON.parse(JSON.parse(done.stdout).result.content[0].text);
+  };
+  await shelf(page).getByText("Ada Okafor").click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<book-card>",
+  );
+  await expect.poll(ask).toMatchObject({
+    selected: "element",
+    element: {
+      tag: "book-card",
+      file: "src/pages/shelf.html",
+      line: 12,
+      props: { title: "Practical Type Systems", author: "Ada Okafor" },
+    },
+  });
+});
+
+test("a change to a file that changed since it was drawn is refused", async ({
+  page,
+}) => {
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+    "Staff picks",
+  );
+  const selection = JSON.parse(
+    readFileSync(join(PROJECT, ".bascik", "studio", "selection.json"), "utf8"),
+  ) as { at: string; version: string };
+  writeFileSync(
+    SHELF,
+    SHELF_HTML.replace("Staff picks</h1>", "Our picks</h1>"),
+  );
+  const response = await page.request.post("/api/element", {
+    data: {
+      at: selection.at,
+      version: selection.version,
+      op: "text",
+      text: "Mine",
+    },
+  });
+  expect(response.status()).toBe(400);
+  expect((await response.json()).error).toMatch(/changed since this was drawn/);
+  expect(source()).toContain("<h1>Our picks</h1>");
+});

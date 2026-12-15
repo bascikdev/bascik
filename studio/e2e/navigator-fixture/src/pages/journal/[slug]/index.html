@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script data-bascik-build type="text/typescript">
+      import { html } from "@bascik/bascik/html";
+      export default () => {
+        const route = JSON.parse(process.env.BASCIK_ROUTE || "{}");
+        return html`<title>${route.data?.title ?? "Journal"} · Larkspur Books</title>`;
+      };
+    </script>
+    <link rel="stylesheet" href="/css/styles.css" />
+    <script data-bascik-routes type="text/typescript">
+      import { posts } from "@/lib/journal.ts";
+      export default () =>
+        posts().map((post) => ({ params: { slug: post.slug }, data: post }));
+    </script>
+  </head>
+  <body>
+    <site-header />
+    <main>
+      <article>
+        <script data-bascik-build type="text/typescript">
+          import { html } from "@bascik/bascik/html";
+          export default () => {
+            const { data } = JSON.parse(process.env.BASCIK_ROUTE || "{}");
+            return html`<h1>${data?.title ?? ""}</h1>
+              <p class="date">${data?.date ?? ""}</p>
+              <p class="lede">${data?.summary ?? ""}</p>
+              <p>${data?.body ?? ""}</p>`;
+          };
+        </script>
+      </article>
+    </main>
+  </body>
+</html>
