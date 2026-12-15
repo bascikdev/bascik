@@ -6,7 +6,11 @@ Scoped styles namespace a component's CSS at build time, keeping its selectors a
 
 Write ordinary class names. Bascik prefixes every class a component's CSS declares with the component's name, in the CSS and in the HTML, so two components can both use `.card` and never style each other.
 
-Two components sit side by side below. Their markup is identical: both use `.card`, `.tag`, and `.title`, and both style a bare `p`. Each keeps its own look, and neither stylesheet reaches the other card or the page around them. Open Source and Output to compare the class names.
+Two components sit side by side below. Their markup is identical: both use `.card`, `.tag`, and `.title`, and both style a bare `p`.
+
+Each keeps its own look, and neither stylesheet reaches the other card or the page around them.
+
+Open Source and Output to compare the class names.
 
 <!-- demo:source-usage -->
 
@@ -205,9 +209,15 @@ A bare element selector such as `p { }` styles only the component's own paragrap
 
 Class names in a component's HTML template are only scoped if they are declared in the component's stylesheet (`.css` file or inline `<style>` block).
 
-If a class name is **not** defined in the component's CSS, Bascik leaves it unscoped. This allows global utility classes (such as `skip-link`, `flex`, `hidden`, or global design tokens) defined in your global stylesheet (e.g. `src/css/styles.css`) to pass through and match normally across any component.
+If a class name is **not** defined in the component's CSS, Bascik leaves it unscoped.
 
-This applies to every component, including one with no stylesheet at all. A header or footer that relies entirely on a global stylesheet needs no `.css` file and no placeholder comment: none of its classes are defined by the component, so none are scoped. The same holds for class names a component's script passes to `classList`, `querySelector`, or `className`.
+This allows global utility classes (such as `skip-link`, `flex`, `hidden`, or global design tokens) defined in your global stylesheet (e.g. `src/css/styles.css`) to pass through and match normally across any component.
+
+This applies to every component, including one with no stylesheet at all.
+
+A header or footer that relies entirely on a global stylesheet needs no `.css` file and no placeholder comment: none of its classes are defined by the component, so none are scoped.
+
+The same holds for class names a component's script passes to `classList`, `querySelector`, or `className`.
 
 > **A component without a stylesheet has no class isolation.** Scoping exists to keep a component's own rules from colliding with other components. With no rules of its own, there is nothing to isolate, so a script that queries `.item` in such a component matches every `.item` on the page. Add a stylesheet that defines the class to scope it.
 
@@ -246,7 +256,13 @@ This applies to every component, including one with no stylesheet at all. A head
 
 ## CSS Custom Properties
 
-`--var-name` declarations in a component's CSS are automatically scoped. All `var(--var-name)` references within the same file are updated to match, so custom properties stay isolated to their component. The same names are renamed inside `style` attributes in the component's template, so a per-element override such as `<li style="--i: 2">` still reaches the scoped `var(--i)`. A `style` attribute on the component tag where a page uses it is not renamed: it belongs to the page, so a property the component declares cannot be overridden from there. The same holds inside a template: a `style` on a custom element tag, such as a child component's tag, is passed through as written, so `<child-btn style="--accent: blue">` sets the global `--accent` even when the parent declares an `--accent` of its own, and a child that reads `var(--accent)` without declaring it receives `blue`.
+`--var-name` declarations in a component's CSS are automatically scoped. All `var(--var-name)` references within the same file are updated to match, so custom properties stay isolated to their component.
+
+In `style` attributes:
+
+- **In the component's template**, the same names are renamed, so a per-element override such as `<li style="--i: 2">` still reaches the scoped `var(--i)`.
+- **On the component tag where a page uses it**, they are not renamed: the attribute belongs to the page, so a property the component declares cannot be overridden from there.
+- **On a custom element tag inside a template**, such as a child component's tag, the attribute is passed through as written: `<child-btn style="--accent: blue">` sets the global `--accent` even when the parent declares an `--accent` of its own, and a child that reads `var(--accent)` without declaring it receives `blue`.
 
 > **Only locally-declared properties are scoped.** If a component uses `var(--global-var)` but doesn't declare `--global-var` in its own CSS, that reference is left untouched so it still resolves from a global stylesheet.
 
@@ -347,7 +363,9 @@ Keyframe names are prefixed too, and so are the `animation` declarations that us
 
 ## CSS ID Selectors
 
-CSS `#id` selectors are converted to scoped class selectors, and the generated class is injected onto the matching element in the HTML. This means `#btn {}` in a component is fully isolated, the same ID name in another component or on the page produces a completely different selector.
+CSS `#id` selectors are converted to scoped class selectors, and the generated class is injected onto the matching element in the HTML.
+
+This means `#btn {}` in a component is fully isolated, the same ID name in another component or on the page produces a completely different selector.
 
 Each instance still gets its own `id`, while the generated class is shared, so one rule styles every instance:
 
@@ -508,7 +526,9 @@ p {
 
 ## Style Blocks and Companion Files
 
-Component CSS can live in a `<style>` block inside the component or in a `.css` file with the same name beside it. [Components](/components#add-styles-in-the-same-file) shows both. They work the same: Bascik scopes the CSS, writes it once per page however many instances there are, and moves it into the page `<head>`, so no `<style>` tags are left in the body.
+Component CSS can live in a `<style>` block inside the component or in a `.css` file with the same name beside it. [Components](/components#add-styles-in-the-same-file) shows both.
+
+They work the same: Bascik scopes the CSS, writes it once per page however many instances there are, and moves it into the page `<head>`, so no `<style>` tags are left in the body.
 
 If a component contains multiple `<style>` tags or both a paired `.css` file and inline `<style>` tags, Bascik combines all stylesheets before scoping.
 
@@ -544,9 +564,15 @@ Bascik rewrites fragment-only `url(#id)` values when the ID is declared in the s
 }
 ```
 
-Quoted fragments such as `url('#brand-gradient')` and `url("#brand-gradient")` work the same way. Bascik leaves real URLs such as `url(/images/shape.svg)`, data URLs, remote URLs, and cross-document fragments such as `url(sprite.svg#icon)` byte-identical. Fragment rewriting runs before later base-path URL processing, so the two transforms do not claim the same value.
+Quoted fragments such as `url('#brand-gradient')` and `url("#brand-gradient")` work the same way.
 
-IDs are scoped per component instance. Under the default `deduplicateCss: true`, one shared stylesheet cannot point to two different instance IDs. Bascik therefore emits per-instance CSS only for components containing a resolvable CSS fragment reference. This is the correct option because sharing the referenced ID across instances would emit invalid duplicate IDs. Components without CSS fragment references continue to deduplicate normally. With `deduplicateCss: false`, the existing per-instance CSS path handles fragments without any additional opt-out.
+Bascik leaves real URLs such as `url(/images/shape.svg)`, data URLs, remote URLs, and cross-document fragments such as `url(sprite.svg#icon)` byte-identical. Fragment rewriting runs before later base-path URL processing, so the two transforms do not claim the same value.
+
+IDs are scoped per component instance. Under the default `deduplicateCss: true`, one shared stylesheet cannot point to two different instance IDs.
+
+- Bascik therefore emits per-instance CSS only for components containing a resolvable CSS fragment reference. This is the correct option because sharing the referenced ID across instances would emit invalid duplicate IDs.
+- Components without CSS fragment references continue to deduplicate normally.
+- With `deduplicateCss: false`, the existing per-instance CSS path handles fragments without any additional opt-out.
 
 References to IDs inside a preserved subtree remain literal. Use [Preserve Scoping](/preserve) when another tool owns the SVG ID graph.
 
@@ -554,7 +580,9 @@ References to IDs inside a preserved subtree remain literal. Use [Preserve Scopi
 
 Class names are scoped to the **component type** so every instance of the same component shares identical scoped class names. This is intentional: it allows Bascik to emit a single `<style>` block per component regardless of how many times it appears on the page.
 
-ID attributes are scoped per **component instance** so multiple instances on the same page always have distinct DOM identifiers. `name` attributes ship as written: a `name` is the key a form field is submitted under and the group a radio or `<details>` belongs to, a contract with the rest of the page rather than a private identifier. See [Component Best Practices](/component-best-practices#name-form-controls-and-groups), which also covers the `scoping.attributes.name` opt-in that scopes `name` per instance.
+ID attributes are scoped per **component instance** so multiple instances on the same page always have distinct DOM identifiers.
+
+`name` attributes ship as written: a `name` is the key a form field is submitted under and the group a radio or `<details>` belongs to, a contract with the rest of the page rather than a private identifier. See [Component Best Practices](/component-best-practices#name-form-controls-and-groups), which also covers the `scoping.attributes.name` opt-in that scopes `name` per instance.
 
 ```text
 class      →  bascik__<componentName>__<originalName>
@@ -564,13 +592,19 @@ p { }      →  .b_el_<componentName>_p      (class added to every <p> in the te
 #btn { }   →  .b_id_<componentName>_btn    (class added to the element with id="btn")
 ```
 
-Element and `#id` rules become classes because components have no shadow DOM: a bare `p { }` would style every paragraph on the page, and the scoped `id` differs per instance, so one rule could not match them all. Their names start with `b_el_` and `b_id_` so they never equal a class you write (`.el__p` becomes `bascik__<componentName>__el__p`). [The Scoping System](/internals/scoping-system#the-naming-scheme) explains the scheme in full.
+Element and `#id` rules become classes because components have no shadow DOM: a bare `p { }` would style every paragraph on the page, and the scoped `id` differs per instance, so one rule could not match them all.
 
-In production builds (`minify.identifiers: true`, the default), these verbose names are hashed to short alphanumeric strings such as `b2Y4G9eD1K8b` for name compression. The HTML, CSS, and JavaScript are all rewritten with the same hashed names so they stay in sync. This is entirely a build-time transformation with no runtime overhead.
+Their names start with `b_el_` and `b_id_` so they never equal a class you write (`.el__p` becomes `bascik__<componentName>__el__p`). [The Scoping System](/internals/scoping-system#the-naming-scheme) explains the scheme in full.
+
+In production builds (`minify.identifiers: true`, the default), these verbose names are hashed to short alphanumeric strings such as `b2Y4G9eD1K8b` for name compression.
+
+The HTML, CSS, and JavaScript are all rewritten with the same hashed names so they stay in sync. This is entirely a build-time transformation with no runtime overhead.
 
 ## Class Selectors in Component Scripts
 
-Because all instances of the same component share the same scoped class names (for CSS deduplication), `document.querySelector('.myClass')` inside a component script will always return the **first** matching element on the page, not necessarily the element belonging to the current instance. If you have multiple instances of the same component, each instance's script will target the same (first) element.
+Because all instances of the same component share the same scoped class names (for CSS deduplication), `document.querySelector('.myClass')` inside a component script will always return the **first** matching element on the page, not necessarily the element belonging to the current instance.
+
+If you have multiple instances of the same component, each instance's script will target the same (first) element.
 
 **The correct pattern** is to use an `id` attribute as your root anchor. `id` attributes are scoped per-instance, so `getElementById` always finds exactly the right element:
 
@@ -599,7 +633,9 @@ Avoid this anti-pattern:
 </script>
 ```
 
-By default, all instances of the same component share identical scoped class names so Bascik can emit a single `<style>` block per component, regardless of how many times it appears on the page. If you genuinely need class selectors to be unique per instance (for example, to use `querySelector` safely across multiple instances), set `scoping.deduplicateCss` to `false`:
+By default, all instances of the same component share identical scoped class names so Bascik can emit a single `<style>` block per component, regardless of how many times it appears on the page.
+
+If you genuinely need class selectors to be unique per instance (for example, to use `querySelector` safely across multiple instances), set `scoping.deduplicateCss` to `false`:
 
 ```ts
 import { defineConfig } from "@bascik/bascik/config";

@@ -1,0 +1,93 @@
+.panel {
+  display: grid;
+  /* minmax(0, ...) lets the column shrink below the field's own preferred width on a narrow screen. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  max-width: 34rem;
+  margin: 28px 0 36px;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+
+.label {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* One row at every width: the field gives up space, the button never wraps or drops below. */
+.row {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 14px;
+  /* Strong enough to show where the field is (3:1 against the panel) in both themes. */
+  border: 1px solid light-dark(#6f747b, #868b93);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+}
+
+/* The site's own colors for the focus ring: the accent on dark, the text color on light, where the accent
+   would not show. */
+.input:focus-visible,
+.submit:focus-visible {
+  outline: 2px solid light-dark(#18191b, #d3ff8d);
+  outline-offset: 2px;
+}
+
+.input:user-invalid {
+  border-color: light-dark(#a8201a, #ffa198);
+}
+
+.submit {
+  flex-shrink: 0;
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+.submit:disabled {
+  cursor: progress;
+  filter: saturate(0.4);
+  opacity: 0.7;
+}
+
+.extra {
+  position: absolute;
+  left: -200vw;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.status {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.status:empty {
+  display: none;
+}
+
+.status[data-state="error"] {
+  color: light-dark(#a8201a, #ffa198);
+}
+
+.note {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  color: var(--text-muted);
+}

@@ -1,6 +1,10 @@
 # Templating
 
-Bascik does not ship a proprietary template language or a custom server-side component framework. The core compiler focuses on what it does best: compiling static HTML components, scoping CSS and JavaScript, and executing plain Node.js scripts at build time or request time. When a project requires loops, partials, or layout composition, you can use native JavaScript features or any template engine from the npm ecosystem.
+Bascik does not ship a proprietary template language or a custom server-side component framework.
+
+The core compiler focuses on what it does best: compiling static HTML components, scoping CSS and JavaScript, and executing plain Node.js scripts at build time or request time.
+
+When a project requires loops, partials, or layout composition, you can use native JavaScript features or any template engine from the npm ecosystem.
 
 ## Why Bascik stays out of the template layer
 
@@ -13,7 +17,12 @@ Traditional web frameworks often bundle proprietary templating languages, custom
 
 ## html, built in
 
-For markup built in a server, stream or build script, start with [`html`](/html-helpers) from `@bascik/bascik/html`. It is a plain tagged template, with nothing to install: each `${...}` is escaped for where it lands, URLs are checked for `javascript:` and the like, and places escaping cannot make safe (an `onclick` value, a `<script>` body) throw a located error. Arrays of `html` values nest without `.join("")`.
+For markup built in a server, stream or build script, start with [`html`](/html-helpers) from `@bascik/bascik/html`. It is a plain tagged template, with nothing to install:
+
+- Each `${...}` is escaped for where it lands.
+- URLs are checked for `javascript:` and the like.
+- Places escaping cannot make safe (an `onclick` value, a `<script>` body) throw a located error.
+- Arrays of `html` values nest without `.join("")`.
 
 <!-- demo:html-script -->
 
@@ -37,11 +46,19 @@ For markup built in a server, stream or build script, start with [`html`](/html-
 </script>
 ```
 
-Server and stream scripts handle data from the request, so they are where escaping matters most; see [Security](/scripts/security). The template libraries below suit templates that live in their own files, and they are fine in any script. Like `html`, they escape text by default, but none of them checks URL schemes: `href="{{url}}"` keeps `javascript:alert(1)`. Pass a URL that comes from data through `safeUrl` from `@bascik/bascik/html` before it reaches the template.
+Server and stream scripts handle data from the request, so they are where escaping matters most; see [Security](/scripts/security).
+
+The template libraries below suit templates that live in their own files, and they are fine in any script. Like `html`, they escape text by default.
+
+> **None of them checks URL schemes.** `href="{{url}}"` keeps `javascript:alert(1)`. Pass a URL that comes from data through `safeUrl` from `@bascik/bascik/html` before it reaches the template.
 
 ## Handlebars
 
-**Handlebars is the recommended templating library** for templates kept in their own files. It is small, its logic-less design fits a build-time system where the template is evaluated once and the result is static HTML, and it escapes values by default so a forgotten escape does not become an injection bug.
+**Handlebars is the recommended templating library** for templates kept in their own files:
+
+- It is small.
+- Its logic-less design fits a build-time system where the template is evaluated once and the result is static HTML.
+- It escapes values by default, so a forgotten escape does not become an injection bug.
 
 Install Handlebars once and import it in any build or server script.
 
@@ -93,7 +110,14 @@ Handlebars HTML-escapes `{{value}}` expressions by default. Use the triple-stach
 
 ## A dependency-free interpolation helper
 
-`html` covers templates written in a script. For a template kept as a plain string, such as one read from a file or a CMS field, this small helper fills `${path}` placeholders without installing anything. It resolves dotted paths against a plain object, converts present values to text before escaping with `esc()` from the same module, and renders a missing key, `null` or `undefined` as an empty string so a data typo degrades quietly instead of throwing. Boolean `false` renders as `"false"` and zero as `"0"`. It does not check URLs, so do not put a placeholder at the start of an `href` or `src`.
+`html` covers templates written in a script. For a template kept as a plain string, such as one read from a file or a CMS field, this small helper fills `${path}` placeholders without installing anything.
+
+- It resolves dotted paths against a plain object.
+- It converts present values to text before escaping with `esc()` from the same module.
+- It renders a missing key, `null` or `undefined` as an empty string, so a data typo degrades quietly instead of throwing.
+- Boolean `false` renders as `"false"` and zero as `"0"`.
+
+> **No URL checks.** Do not put a placeholder at the start of an `href` or `src`.
 
 <!-- demo:helper-module -->
 
@@ -135,13 +159,24 @@ Use it from a build script:
 </script>
 ```
 
-If the helper grows past about twenty lines, that is the signal to reach for Handlebars. A helper that keeps growing new features is a template engine you now have to maintain yourself.
+If the helper grows past about twenty lines, that is the signal to reach for Handlebars.
 
-> **Why nothing escapes automatically.** Bascik injects the returned HTML of your script directly into the HTML document. If Bascik automatically escaped script output, scripts could not emit raw HTML elements or component tags. Escaping happens where you put a value into markup: `html` does it for you, one value at a time, and a template library or this helper does it for its own placeholders. See [Security](/scripts/security).
+A helper that keeps growing new features is a template engine you now have to maintain yourself.
+
+> **Why nothing escapes automatically.** Bascik injects the returned HTML of your script directly into the HTML document. If Bascik automatically escaped script output, scripts could not emit raw HTML elements or component tags.
+
+Escaping happens where you put a value into markup:
+
+- `html` does it for you, one value at a time.
+- A template library or this helper does it for its own placeholders.
+
+See [Security](/scripts/security).
 
 ## EJS and Nunjucks, if you already know them
 
-If your team already knows EJS or Nunjucks, or the project already depends on one, keep using it. Both work in build and server scripts with no integration layer, and both escape variable output by default.
+If your team already knows EJS or Nunjucks, or the project already depends on one, keep using it.
+
+Both work in build and server scripts with no integration layer, and both escape variable output by default.
 
 <!-- demo:ejs-install -->
 
@@ -218,7 +253,9 @@ npm install nunjucks
 </section>
 ```
 
-Nunjucks is useful when the site has a lot of repetitive HTML and a real template structure with includes and layout blocks. Bascik still remains the static compiler; the template library just renders fragments into ordinary HTML before they are injected.
+Nunjucks is useful when the site has a lot of repetitive HTML and a real template structure with includes and layout blocks.
+
+Bascik still remains the static compiler; the template library just renders fragments into ordinary HTML before they are injected.
 
 ## The fetch-once pattern
 
@@ -259,31 +296,39 @@ When a data-driven page needs the same data in several places, fetch or read it 
 
 The same `data` object can feed a second script on the page, a JSON payload for client JavaScript, or a component prop, without a second network round trip or file read.
 
-> **Build script caching cannot see network fetches.** The build script cache keys on the script body and its statically scanned local dependencies. A script whose output depends on a remote API will be served from cache with stale data across builds, and nothing will tell you. If a script fetches from the network, reads a directory with `readdir`, or uses computed file paths, exclude it from caching in `bascik.config.ts`:
->
-> The `include` and `exclude` globs are relative to the project root, so `src/pages/live-feed/**` and `src/components/api-cards/**` match those source paths even though the compiler may pass absolute file paths internally.
->
-> ```ts
-> // bascik.config.ts
-> import { defineConfig } from "@bascik/bascik/config";
->
-> export default defineConfig({
->   scripts: {
->     cache: {
->       enabled: true,
->       exclude: ["src/pages/live-feed/**", "src/components/api-cards/**"],
->     },
->   },
-> });
-> ```
->
-> See [Build Scripts](/scripts/build#performance-output-caching) for the full cache key and invalidation limits.
+> **Build script caching cannot see network fetches.** The build script cache keys on the script body and its statically scanned local dependencies. A script whose output depends on a remote API will be served from cache with stale data across builds, and nothing will tell you.
+
+Exclude a script from caching in `bascik.config.ts` when it:
+
+- Fetches from the network.
+- Reads a directory with `readdir`.
+- Uses computed file paths.
+
+```ts
+// bascik.config.ts
+import { defineConfig } from "@bascik/bascik/config";
+
+export default defineConfig({
+  scripts: {
+    cache: {
+      enabled: true,
+      exclude: ["src/pages/live-feed/**", "src/components/api-cards/**"],
+    },
+  },
+});
+```
+
+The `include` and `exclude` globs are relative to the project root, so `src/pages/live-feed/**` and `src/components/api-cards/**` match those source paths even though the compiler may pass absolute file paths internally.
+
+See [Build Scripts](/scripts/build#performance-output-caching) for the full cache key and invalidation limits.
 
 ## A JSON payload for client JavaScript
 
 Sometimes the data needs to drive **interaction**, not initial render. Emit it once as a `<script type="application/json">` block at build time, and read it from client JavaScript.
 
-This is the one approach on this page that **requires client-side JavaScript**, which is a real cost on a zero-runtime site. It is worth it when the data drives interaction, not when it drives initial render. If the rendered HTML is the only consumer, render it server or build side and skip the JSON block entirely.
+This is the one approach on this page that **requires client-side JavaScript**, which is a real cost on a zero-runtime site. It is worth it when the data drives interaction, not when it drives initial render.
+
+If the rendered HTML is the only consumer, render it server or build side and skip the JSON block entirely.
 
 <!-- demo:json-payload-script -->
 
@@ -326,4 +371,8 @@ This is the one approach on this page that **requires client-side JavaScript**, 
 </script>
 ```
 
-**The gotcha:** in a page, as here, the `id` ships as written. Move the block into a component and its `id` is **scoped per instance at build time**, so client code must use `getElementById` with the source name and let Bascik rewrite the selector to the scoped name. This is the same rule as everywhere else in Bascik: inside an `<article-list>` component, `getElementById('page-data')` in the source becomes `getElementById('bascik__article-list__f23dc087__page-data')` in the compiled output (a short hash once `minify.identifiers` is on), and the two always stay in sync because the rewrite is automatic. Never hardcode the scoped name yourself; it contains a per-instance hash you cannot predict.
+**The gotcha:** in a page, as here, the `id` ships as written. Move the block into a component and its `id` is **scoped per instance at build time**, so client code must use `getElementById` with the source name and let Bascik rewrite the selector to the scoped name.
+
+This is the same rule as everywhere else in Bascik. Inside an `<article-list>` component, `getElementById('page-data')` in the source becomes `getElementById('bascik__article-list__f23dc087__page-data')` in the compiled output (a short hash once `minify.identifiers` is on). The two always stay in sync because the rewrite is automatic.
+
+> **Never hardcode the scoped name yourself.** It contains a per-instance hash you cannot predict.

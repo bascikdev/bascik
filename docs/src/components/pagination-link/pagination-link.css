@@ -16,7 +16,7 @@ a {
 
 a:hover {
   border-color: var(--pagination-border-hover);
-  background: var(--elevated);
+  background: var(--hover);
   opacity: 1;
 }
 

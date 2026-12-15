@@ -1,6 +1,12 @@
 # From Hugo
 
-Hugo is a static site generator; Bascik is a build tool for HTML components. Both produce vanilla HTML with no client-side framework runtime. The main conceptual shift is that Hugo uses Go template syntax in `.html` layout files, while Bascik uses vanilla HTML component files composed by tag name. Partials become component files, base template blocks become slot-based layout components, and Go template logic becomes Node.js build scripts.
+Hugo is a static site generator; Bascik is a build tool for HTML components. Both produce vanilla HTML with no client-side framework runtime.
+
+The main conceptual shift is that Hugo uses Go template syntax in `.html` layout files, while Bascik uses vanilla HTML component files composed by tag name:
+
+- Partials become component files.
+- Base template blocks become slot-based layout components.
+- Go template logic becomes Node.js build scripts.
 
 ## Mental Model Comparison
 
@@ -11,21 +17,23 @@ Hugo is a static site generator; Bascik is a build tool for HTML components. Bot
 | Template variables | `{{ .Title }}`, `{{ .Params.x }}`             | `data-bascik-prop-*` and `data-bascik-attr-*`          |
 | Loops and data     | `{{ range }}`, front matter, `data/`          | `<script data-bascik-build>` with Node.js              |
 | Shortcode          | `layouts/shortcodes/callout.html`             | A component tag such as `<my-callout>`                 |
-| Styles             | SCSS through Hugo Pipes                       | Plain CSS in paired `.css` files (auto-scoped)         |
+| Styles             | SCSS through Hugo Pipes                       | Vanilla CSS in paired `.css` files (auto-scoped)       |
 
 ## A Low-Risk First Step
 
 Migrate a simple partial (like a header or footer) into a Bascik component:
 
-1. Create a project with `npm create bascik my-site`, or add Bascik to an existing folder with `npm install @bascik/bascik`, and run `npx bascik init`. Bascik's config is an ES module, so the project needs `"type": "module"` in `package.json`: `init` adds it, or stops and tells you to add it yourself when the folder already has JavaScript that may rely on CommonJS (see [Set up an existing project](/cli#set-up-an-existing-project-with-bascik-init)).
+1. Create a project with `npm create bascik my-site`, or add Bascik to an existing folder with `npm install @bascik/bascik`, and run `npx bascik init`.
 2. Create `src/components/site-footer/site-footer.html`.
 3. Copy the markup from `layouts/partials/footer.html` into it. Replace Go template values such as `{{ .Site.Title }}` with fixed text.
 4. Use `<site-footer />` inside `src/pages/index.html`.
 5. Run `npm run dev` to inspect the generated HTML.
 
+> **`"type": "module"`.** Bascik's config is an ES module, so the project needs `"type": "module"` in `package.json`. `init` adds it, or stops and tells you to add it yourself when the folder already has JavaScript that may rely on CommonJS (see [Set up an existing project](/cli#set-up-an-existing-project-with-bascik-init)).
+
 ## Layouts and Partials → HTML Component Files
 
-Hugo organizes templates under `layouts/` with partials in `layouts/partials/`. In Bascik, every reusable piece of markup is a plain `.html` file under `src/components/`, identified by its hyphenated folder name.
+Hugo organizes templates under `layouts/` with partials in `layouts/partials/`. In Bascik, every reusable piece of markup is a vanilla `.html` file under `src/components/`, identified by its hyphenated folder name.
 
 ```text
 Before (Hugo)                After (Bascik)
@@ -103,7 +111,11 @@ Hugo's `baseof.html` with `{{ block "main" . }}` / `{{ define "main" }}` maps to
 {{ end }}
 ```
 
-The layout component wraps only the repeated inner structure. The `<html>`, `<head>`, and `<body>` live in the page file; a component that tries to own them fails the build ("Page does not contain a non-empty `<body>` element"). Shared head tags go in a head component such as `<site-head>`.
+The layout component wraps only the repeated inner structure. The `<html>`, `<head>`, and `<body>` live in the page file.
+
+> **`<html>`, `<head>` and `<body>`.** A component that tries to own them fails the build ("Page does not contain a non-empty `<body>` element").
+
+Shared head tags go in a head component such as `<site-head>`.
 
 ```html
 <!-- src/components/site-layout/site-layout.html (Bascik - after) -->
@@ -217,7 +229,9 @@ Hugo's `{{ range .Pages }}` iterates over content at build time. The Bascik equi
 
 ## Shortcodes → Components
 
-Hugo shortcodes (`{{< callout >}}text{{< /callout >}}`) are reusable template fragments. In Bascik, they become component files. For shortcodes that wrap content, use `data-bascik-slot`.
+Hugo shortcodes (`{{< callout >}}text{{< /callout >}}`) are reusable template fragments. In Bascik, they become component files.
+
+For shortcodes that wrap content, use `data-bascik-slot`.
 
 ```html
 <!-- layouts/shortcodes/callout.html (Hugo - before) -->
@@ -239,7 +253,9 @@ Hugo shortcodes (`{{< callout >}}text{{< /callout >}}`) are reusable template fr
 
 ## SCSS / Sass → Plain CSS
 
-Hugo ships a built-in asset pipeline with SCSS/Sass support via `css.Sass` (the older `resources.ToCSS` is its alias). Bascik does not include a CSS preprocessor, so write vanilla CSS in the paired `.css` file alongside each component. Bascik's scoping engine handles selector scoping automatically, so there is rarely a need for nesting or variables beyond what native CSS custom properties and `:is()` provide.
+Write vanilla CSS in the paired `.css` file alongside each component: Bascik does not include a CSS preprocessor. Hugo ships a built-in asset pipeline with SCSS/Sass support via `css.Sass` (the older `resources.ToCSS` is its alias).
+
+Bascik's scoping engine handles selector scoping automatically, so there is rarely a need for nesting or variables beyond what native CSS custom properties and `:is()` provide.
 
 ```text
 Before (Hugo)                After (Bascik)
@@ -255,7 +271,9 @@ assets/
 
 ## Front Matter Data → Build Scripts or Inline HTML
 
-Hugo reads YAML/TOML front matter from content files and makes it available in templates as `.Params`. In Bascik, individual pages are HTML files, front matter has no direct runtime equivalent. For pages generated from Markdown (a blog, for example), read the front matter with `gray-matter` inside a `<script data-bascik-build>` block and inline the values into the HTML.
+Hugo reads YAML/TOML front matter from content files and makes it available in templates as `.Params`. In Bascik, individual pages are HTML files, front matter has no direct runtime equivalent.
+
+For pages generated from Markdown (a blog, for example), read the front matter with `gray-matter` inside a `<script data-bascik-build>` block and inline the values into the HTML.
 
 ```yaml
 # content/posts/my-post.md (Hugo - before)
@@ -287,4 +305,6 @@ Post body here.
 </script>
 ```
 
-`html` escapes the front matter values; `raw()` marks the Markdown output as HTML to insert as it is, which is safe here because you wrote the Markdown. Sanitize Markdown from anyone else first; see [HTML Helpers](/html-helpers#raw).
+`html` escapes the front matter values. `raw()` marks the Markdown output as HTML to insert as it is, which is safe here because you wrote the Markdown.
+
+> **Untrusted Markdown.** Sanitize Markdown from anyone else first; see [HTML Helpers](/html-helpers#raw).

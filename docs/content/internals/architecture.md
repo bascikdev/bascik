@@ -50,7 +50,14 @@ switch (decision.action) {
 }
 ```
 
-`transpile.ts` handles the normal dev and build flow. In build mode it awaits `watchFiles()` and exits. In dev mode it calls `startDevServer()` from `server-dev.ts`, which binds `server.ts` concurrently with `watchFiles()`, so the server is already bound to its port by the time transpilation finishes (requests arriving before page transpilation completes receive an in-memory boot page). `server-dev.ts` and `server-prod.ts` are deliberately thin: both boot the same shared `server.ts`, and each holds only what is specific to its mode, so a page that works locally behaves the same when deployed. `startServer()` orchestrates loading either `http.ts` or `http2.ts` based on `BascikConfig.http.tls.enabled` and returns the origin URL. The server URL is printed after the initial compilation and post phase. Parallel exec tasks do not block dev startup and may log their outcomes later; their completion never triggers compilation.
+`transpile.ts` handles the normal dev and build flow:
+
+- **Build mode:** it awaits `watchFiles()` and exits.
+- **Dev mode:** it calls `startDevServer()` from `server-dev.ts`, which binds `server.ts` concurrently with `watchFiles()`. The server is already bound to its port by the time transpilation finishes; requests arriving before page transpilation completes receive an in-memory boot page.
+
+`server-dev.ts` and `server-prod.ts` are deliberately thin. Both boot the same shared `server.ts`, and each holds only what is specific to its mode, so a page that works locally behaves the same when deployed.
+
+`startServer()` orchestrates loading either `http.ts` or `http2.ts` based on `BascikConfig.http.tls.enabled` and returns the origin URL. The server URL is printed after the initial compilation and post phase. Parallel exec tasks do not block dev startup and may log their outcomes later; their completion never triggers compilation.
 
 The dynamic `import()` calls are intentional: they avoid loading modules when not needed (`init` and `--check` exit before reaching `transpile.ts`; `--build` never starts the server).
 
@@ -167,13 +174,25 @@ index.ts
 
 ### Zero production dependencies
 
-Bascik has zero mandatory production dependencies. Everything at production runtime (`bascik --server`) and static build time (`bascik --build`) uses Node.js built-ins (`node:fs`, `node:http2`, `node:crypto`, `node:zlib`). [chokidar](https://github.com/paulmillr/chokidar) is an optional dependency loaded lazily and used solely by the local development server for file watching, and [parse5](https://github.com/inikulin/parse5), the other optional dependency, is loaded only by `bascik --check` to validate the compiled `dist/` HTML. This keeps the production install footprint minimal, enables zero-dependency container deployments (via `--omit=optional`), and eliminates version-conflict surface area for users.
+Bascik has zero mandatory production dependencies. Everything at production runtime (`bascik --server`) and static build time (`bascik --build`) uses Node.js built-ins (`node:fs`, `node:http2`, `node:crypto`, `node:zlib`).
+
+Two dependencies are optional:
+
+- [chokidar](https://github.com/paulmillr/chokidar) is loaded lazily and used solely by the local development server for file watching.
+- [parse5](https://github.com/inikulin/parse5) is loaded only by `bascik --check` to validate the compiled `dist/` HTML.
+
+This keeps the production install footprint minimal, enables zero-dependency container deployments (via `--omit=optional`), and eliminates version-conflict surface area for users.
 
 ### Avoiding ASTs and browser emulation
 
 Bascik does not use abstract syntax trees (ASTs), DOM parsers (e.g. `htmlparser2`, `parse5`), or heavy browser emulation environments (such as JSDOM or Puppeteer) during transpilation. Early prototypes explored these paths but quickly hit significant barriers: JSDOM and browser-level emulation added enormous CPU and memory overhead, while full AST construction introduced complex tree-traversal bottlenecks that severely limited performance.
 
-Instead, Bascik uses high-performance, raw-string manipulation powered by targeted regular expressions combined with temporary content masking (e.g. shielding `<script>`, `<style>`, and `<textarea>` tags). Fast `.includes()` string-existence guards skip regex execution when target markers are absent, and HTML tag boundary scans use `O(1)` backwards offset lookups (`lastIndexOf`) rather than full-string slicing to eliminate `O(N^2)` heap allocations. This regex-first strategy keeps compile times down to single-digit milliseconds per page, ensures zero external package bloat, and aligns with the project philosophy of being lightweight and fast. The [Scoping Compatibility](/compatibility) page documents the known limitations and edge cases of this regex approach.
+Instead, Bascik uses high-performance, raw-string manipulation powered by targeted regular expressions combined with temporary content masking (e.g. shielding `<script>`, `<style>`, and `<textarea>` tags).
+
+- Fast `.includes()` string-existence guards skip regex execution when target markers are absent.
+- HTML tag boundary scans use `O(1)` backwards offset lookups (`lastIndexOf`) rather than full-string slicing to eliminate `O(N^2)` heap allocations.
+
+This regex-first strategy keeps compile times down to single-digit milliseconds per page, ensures zero external package bloat, and aligns with the project philosophy of being lightweight and fast. The [Scoping Compatibility](/compatibility) page documents the known limitations and edge cases of this regex approach.
 
 ### Native TypeScript and ESM Compilation
 
@@ -181,11 +200,59 @@ Bascik embraces Node.js's native TypeScript support (Node 24.21 or newer). At ru
 
 For package distribution, the source code in `pkg/src/` is compiled by `tsc` using `tsconfig.build.json` to emit optimized, pure ESM into `pkg/dist/`. This pre-compilation ensures that consumers can run the CLI with minimal startup overhead, while local tests and TypeScript features are supported via `tsconfig.json` and Vitest.
 
-Compiled directive scripts (build, routes, server and stream scripts) are also parsed as ES modules at build time, so an early error such as a redeclared `let` fails the build, not the first request (`checkDirectiveModuleSyntax` in `typescript.ts`). Each thread that builds pages parses them in one shared checker, a worker thread of its own that runs `vm.SourceTextModule` and never links or runs the module, so a build of valid scripts starts no process; only a module that does not parse is checked again with `node --check` for the located message. When the checker cannot start, crashes or does not answer within 30 seconds, the thread prints one warning and checks each script with a `node --check` process until the next build, which starts a fresh checker. A check that does not finish within 30 seconds is skipped with a warning that names the file. The checker's stdout and stderr are piped and never read (reading them would hold the process open while it is idle), so it drops its own writes instead of buffering them.
+Compiled directive scripts (build, routes, server and stream scripts) are also parsed as ES modules at build time, so an early error such as a redeclared `let` fails the build, not the first request (`checkDirectiveModuleSyntax` in `typescript.ts`).
+
+Each thread that builds pages parses them in one shared checker: a worker thread of its own that runs `vm.SourceTextModule` and never links or runs the module. A build of valid scripts therefore starts no process; only a module that does not parse is checked again with `node --check` for the located message.
+
+- When the checker cannot start, crashes or does not answer within 30 seconds, the thread prints one warning and checks each script with a `node --check` process until the next build, which starts a fresh checker.
+- A check that does not finish within 30 seconds is skipped with a warning that names the file.
+- The checker's stdout and stderr are piped and never read (reading them would hold the process open while it is idle), so it drops its own writes instead of buffering them.
 
 ### CPU-aware worker pool (opt-in)
 
-When `pipeline.workers: true` is set in `bascik.config.ts` (default `false`), `processAllPages()` transpiles pages on worker threads via `worker-pool.ts` instead of sequentially on the main thread. The pool starts as soon as the page list is known, before the component list has loaded and before dynamic routes are expanded, so each worker loads the transpiler's modules while the main thread does that work. It starts with one worker per page, capped by `os.cpus().length`, by the build-script child budget (derived from available memory, which `script-runner.ts` reads from `vm_stat` on macOS, where `os.freemem()` and older `process.availableMemory()` under-report it), and by `pipeline.workers` when it is a number, so a small site never loads the transpiler in a worker it will not use. Once expansion has produced the job list the pool is fitted to the job count with the same caps: it grows when a dynamic route expanded to more jobs than there are pages, and is trimmed when a routes script found no routes. A trimmed worker, like every worker when the pool is torn down, is stopped only once it has loaded, and by asking it to end itself (a stop message after which it closes its port and lets its thread exit) rather than by `worker.terminate()`, which is kept as the fallback for a worker that has not exited after 3 s. A worker still loading after 10 s (a `bascik.config.ts` that does a lot of work at load time) is waited for, with a warning, for as long as its thread is running JavaScript: terminating a worker, or exiting the process, while it evaluates a module that waited for a top-level await aborts Node. Only a worker whose event loop shows it waiting rather than evaluating (a config awaiting a promise that never settles) is terminated, so a stuck worker cannot hang the build. On Node 24 the pool also turns off V8's wasm code GC for the process before its first worker starts (`wasm-code-gc.ts`): Node strips the types of every `.ts` module and `text/typescript` script with Amaro, which is wasm, and V8 13.6 can free a wasm import wrapper shared by every thread twice when one thread tiers it up while the last thread that used it ends, aborting the process with `Check failed: jit_page.has_value()` however that thread was stopped (nodejs/node#66366). Dead wasm code then stays allocated: about 16 MB (2 to 3 %) more peak memory for a build with eight page workers, which does not grow as workers come and go. Workers start with the Node flags Bascik was started with (`worker-exec-argv.ts`): loaders, `--import`, `--require`, `--conditions` and `--experimental-*` flags apply in every thread. The pool passes them as an explicit `execArgv`, without `--input-type` (which would fail a worker that loads a file). Node refuses a V8 or per-process flag such as `--max-old-space-size`, `--stack-size` or `--title` in that list (`ERR_WORKER_INVALID_EXEC_ARGV`), though it applies to every thread anyway, so the pool starts the worker again without exactly the flags Node's error names, and a flag's separate value with it; Bascik keeps no list of its own, since the set differs between Node versions. Leaving `execArgv` out is not a substitute: with the explicit `env` the pool passes, Node parses the flags again for the worker and stops at a separate value such as `--title x`, dropping every flag after it. Each worker receives the `componentList` and `globalStylesHtml` once, in a settings message sent before its first page, then is reused for every page assigned to it. The main thread dispatches page jobs through the pool's task queue and collects results to apply side effects (memory storage, event emission) after all workers complete. Each result's HTML arrives as a transferred `Uint8Array` rather than a cloned string; the main thread wraps it in a `Buffer` view and forwards those bytes directly to the in-memory page store and the disk writer without decoding. On Node 26 on arm64 it holds V8's wasm wrapper tier-up off instead (`--wasm-wrapper-tiering-budget`): V8 14 there can kill the process with SIGILL when one thread runs a shared wasm-to-JS wrapper that another just recompiled, which page workers stripping a lot of TypeScript at once set off (nodejs/node#67467).
+When `pipeline.workers: true` is set in `bascik.config.ts` (default `false`), `processAllPages()` transpiles pages on worker threads via `worker-pool.ts` instead of sequentially on the main thread.
+
+#### Sizing the pool
+
+The pool starts as soon as the page list is known, before the component list has loaded and before dynamic routes are expanded, so each worker loads the transpiler's modules while the main thread does that work. It starts with one worker per page, capped by:
+
+- `os.cpus().length`
+- the build-script child budget, derived from available memory, which `script-runner.ts` reads from `vm_stat` on macOS, where `os.freemem()` and older `process.availableMemory()` under-report it
+- `pipeline.workers`, when it is a number
+
+A small site never loads the transpiler in a worker it will not use. Once expansion has produced the job list, the pool is fitted to the job count with the same caps: it grows when a dynamic route expanded to more jobs than there are pages, and is trimmed when a routes script found no routes.
+
+#### Stopping workers
+
+A trimmed worker, like every worker when the pool is torn down, is stopped only once it has loaded. It is stopped by asking it to end itself (a stop message after which it closes its port and lets its thread exit) rather than by `worker.terminate()`, which is kept as the fallback for a worker that has not exited after 3 s.
+
+A worker still loading after 10 s (a `bascik.config.ts` that does a lot of work at load time) is waited for, with a warning, for as long as its thread is running JavaScript. Terminating a worker, or exiting the process, while it evaluates a module that waited for a top-level await aborts Node.
+
+Only a worker whose event loop shows it waiting rather than evaluating (a config awaiting a promise that never settles) is terminated, so a stuck worker cannot hang the build.
+
+#### Node and V8 workarounds
+
+> **Node 24.** The pool turns off V8's wasm code GC for the process before its first worker starts (`wasm-code-gc.ts`). Node strips the types of every `.ts` module and `text/typescript` script with Amaro, which is wasm, and V8 13.6 can free a wasm import wrapper shared by every thread twice when one thread tiers it up while the last thread that used it ends. That aborts the process with `Check failed: jit_page.has_value()` however that thread was stopped (nodejs/node#66366).
+>
+> Dead wasm code then stays allocated: about 16 MB (2 to 3 %) more peak memory for a build with eight page workers, which does not grow as workers come and go.
+
+> **Node 26 on arm64.** The pool holds V8's wasm wrapper tier-up off instead (`--wasm-wrapper-tiering-budget`). V8 14 there can kill the process with SIGILL when one thread runs a shared wasm-to-JS wrapper that another just recompiled, which page workers stripping a lot of TypeScript at once set off (nodejs/node#67467).
+
+#### Node flags in workers
+
+Workers start with the Node flags Bascik was started with (`worker-exec-argv.ts`): loaders, `--import`, `--require`, `--conditions` and `--experimental-*` flags apply in every thread. The pool passes them as an explicit `execArgv`, without `--input-type` (which would fail a worker that loads a file).
+
+Node refuses a V8 or per-process flag such as `--max-old-space-size`, `--stack-size` or `--title` in that list (`ERR_WORKER_INVALID_EXEC_ARGV`), though it applies to every thread anyway. The pool then starts the worker again without exactly the flags Node's error names, and a flag's separate value with it. Bascik keeps no list of its own, since the set differs between Node versions.
+
+Leaving `execArgv` out is not a substitute: with the explicit `env` the pool passes, Node parses the flags again for the worker and stops at a separate value such as `--title x`, dropping every flag after it.
+
+#### Jobs and results
+
+Each worker receives the `componentList` and `globalStylesHtml` once, in a settings message sent before its first page, then is reused for every page assigned to it. The main thread dispatches page jobs through the pool's task queue and collects results to apply side effects (memory storage, event emission) after all workers complete.
+
+Each result's HTML arrives as a transferred `Uint8Array` rather than a cloned string. The main thread wraps it in a `Buffer` view and forwards those bytes directly to the in-memory page store and the disk writer without decoding.
+
+#### When the pool pays off
 
 Spinning up the pool has a fixed cost, each worker loads the transpiler's module graph independently before it can process its first page. This pays for itself on larger sites with CPU-heavy per-page work, but for small sites (or sites whose slow parts are I/O-bound, like `<script data-bascik-build>` blocks) sequential transpilation on the main thread is often faster overall. See the [`pipeline.workers`](/configuration#pipeline) config option.
 
@@ -201,8 +268,28 @@ In dev mode, `pageProcessing()` writes the transpiled HTML to the in-memory stor
 
 Bascik separates the execution model of build-time scripts from request-time server scripts:
 
-- **Build scripts (`<script data-bascik-build>`):** Executed in complete isolation. Instead of using `eval` or Node's `vm` module, which can leak state or restrict standard Node.js APIs, Bascik rewrites relative `./` and `../` ESM imports against the source page or component directory and `@/` imports against the configured import root (`scripts.importRoot`), writes build script content to a temporary `.mjs` file on disk, and runs each uncached script as its OWN standalone Node.js subprocess, bounded by a memory-aware semaphore. There is no shared-process batch: every script gets a fresh ESM module registry, its own stdout/stderr streams, and its own environment, so execution isolation is independent of how many sibling scripts were cache misses. This process-level isolation ensures that user build scripts cannot pollute the memory of the compiler or server, natively supports ES modules, top-level `await`, dynamic imports, and invokes the callable default export to transport returned HTML cleanly through a separate result channel before removing temporary files.
-- **Server scripts (`<script data-bascik-server>`):** Executed in-process at request time as Node.js ESM modules via `ScriptRegistry`. During `bascik --build`, the script source is extracted into the sidecar (`.bascik/dist/server-scripts.json`) and replaced in the HTML with an inert placeholder tag (`<script type="text/bascik-server" data-bascik-server-id="...">`). When `bascik --server` boots, it loads the sidecar into memory once. Incoming requests execute the registered module in-process with a WHATWG `Request` and `{ remoteIp }` context and inject the returned markup into the document flow without subprocess spawn overhead. When the returned markup contains component tags, `request-render.ts` renders them from the component manifest (`.bascik/dist/components.json`), written by the same build; a script inside such a component is staged in the sidecar like a page script and runs in-process too. See [Request-time component rendering](/internals/server#per-request-data-bascik-server-and-data-bascik-stream-execution-server-scriptsts).
+- **Build scripts (`<script data-bascik-build>`):** Executed in complete isolation.
+- **Server scripts (`<script data-bascik-server>`):** Executed in-process at request time as Node.js ESM modules via `ScriptRegistry`.
+
+#### Build scripts run in subprocesses
+
+Instead of using `eval` or Node's `vm` module, which can leak state or restrict standard Node.js APIs, Bascik:
+
+1. rewrites relative `./` and `../` ESM imports against the source page or component directory, and `@/` imports against the configured import root (`scripts.importRoot`);
+2. writes build script content to a temporary `.mjs` file on disk;
+3. runs each uncached script as its OWN standalone Node.js subprocess, bounded by a memory-aware semaphore.
+
+There is no shared-process batch: every script gets a fresh ESM module registry, its own stdout/stderr streams, and its own environment, so execution isolation is independent of how many sibling scripts were cache misses.
+
+This process-level isolation ensures that user build scripts cannot pollute the memory of the compiler or server. It natively supports ES modules, top-level `await` and dynamic imports, and invokes the callable default export to transport returned HTML cleanly through a separate result channel before removing temporary files.
+
+#### Server scripts run in-process
+
+During `bascik --build`, the script source is extracted into the sidecar (`.bascik/dist/server-scripts.json`) and replaced in the HTML with an inert placeholder tag (`<script type="text/bascik-server" data-bascik-server-id="...">`). When `bascik --server` boots, it loads the sidecar into memory once.
+
+Incoming requests execute the registered module in-process with a WHATWG `Request` and `{ remoteIp }` context and inject the returned markup into the document flow without subprocess spawn overhead.
+
+When the returned markup contains component tags, `request-render.ts` renders them from the component manifest (`.bascik/dist/components.json`), written by the same build; a script inside such a component is staged in the sidecar like a page script and runs in-process too. See [Request-time component rendering](/internals/server#per-request-data-bascik-server-and-data-bascik-stream-execution-server-scriptsts).
 
 To maintain accurate debugging diagnostics across execution boundaries, Bascik appends `//# sourceURL` directives and cleans stack traces (`stack-trace.ts`), mapping temporary paths and line offsets back to the original source HTML file.
 
@@ -224,4 +311,6 @@ To achieve fast response times in both dev and production modes, Bascik keeps tr
 
 ### CLI startup and package manager overhead
 
-Bascik's Node.js CLI runtime (`pkg/dist/index.js`) boots and starts transpilation in under 50ms. When invoking commands through monorepo package managers (such as `yarn <workspace> <script>`), the package manager itself may spend 1.0 to 1.5 seconds loading plugins, parsing configuration files, and resolving workspace dependency graphs before it spawns the Node.js process. The framework's logged completion metrics (e.g. `✓ All tasks completed in Xms` and `✓ Build complete in Xms`) measure total task execution within the running Node process. For instant CLI execution with sub-50ms startup latency, invoke the compiled binary directly via `node` (e.g. `node ./node_modules/.bin/bascik`) or use a lightweight script runner.
+Bascik's Node.js CLI runtime (`pkg/dist/index.js`) boots and starts transpilation in under 50ms. When invoking commands through monorepo package managers (such as `yarn <workspace> <script>`), the package manager itself may spend 1.0 to 1.5 seconds loading plugins, parsing configuration files, and resolving workspace dependency graphs before it spawns the Node.js process.
+
+The framework's logged completion metrics (e.g. `✓ All tasks completed in Xms` and `✓ Build complete in Xms`) measure total task execution within the running Node process. For instant CLI execution with sub-50ms startup latency, invoke the compiled binary directly via `node` (e.g. `node ./node_modules/.bin/bascik`) or use a lightweight script runner.

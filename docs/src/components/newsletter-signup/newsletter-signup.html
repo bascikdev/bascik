@@ -1,0 +1,53 @@
+<!-- @bascik
+The newsletter sign-up form. Posts the address to the newsletter service and shows its answer in place. Without
+JavaScript it is a normal form post, and the service sends the browser to /newsletter/check-inbox or
+/newsletter/problem.
+@prop action - The service's /subscribe URL
+-->
+<form
+  class="panel"
+  id="form"
+  method="post"
+  data-bascik-attr-action="action"
+  data-testid="newsletter-signup"
+>
+  <label class="label" for="email">Email address</label>
+  <div class="row">
+    <input
+      class="input"
+      id="email"
+      name="email"
+      type="email"
+      autocomplete="email"
+      inputmode="email"
+      maxlength="254"
+      required
+      data-testid="newsletter-signup-email"
+    />
+    <button
+      class="btn btn-primary submit"
+      id="submit"
+      type="submit"
+      data-testid="newsletter-signup-submit"
+    >
+      Sign up
+    </button>
+  </div>
+  <!-- People never see or reach this field. Programs that fill every field do, and the service ignores them. -->
+  <div class="extra" aria-hidden="true">
+    <label for="trap">Leave this field empty</label>
+    <input id="trap" name="contact_note" tabindex="-1" autocomplete="off" />
+  </div>
+  <p
+    class="status"
+    id="status"
+    role="status"
+    data-testid="newsletter-signup-status"
+  ></p>
+  <p class="note">
+    You get one email to confirm, then an email for each release and the
+    occasional announcement. No tracking, and every email has an unsubscribe
+    link.
+  </p>
+</form>
+<script src="newsletter-signup.ts"></script>

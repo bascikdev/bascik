@@ -1,6 +1,8 @@
 # From Svelte
 
-Svelte and Bascik share an intuitive single-file authoring feel, combining markup, logic, and scoped styles. Svelte compiles components to client-side JavaScript that manages reactive state trees in the browser. Bascik compiles components at build time to vanilla HTML and CSS, leaving zero client runtime.
+Svelte and Bascik share an intuitive single-file authoring feel, combining markup, logic, and scoped styles.
+
+Svelte compiles components to client-side JavaScript that manages reactive state trees in the browser. Bascik compiles components at build time to vanilla HTML and CSS, leaving zero client runtime.
 
 ## Why Switch to Bascik
 
@@ -30,7 +32,9 @@ Migrate a static UI component into Bascik:
 
 ## File and Folder Setup
 
-Move your component source files into `src/components/`. The file name becomes the HTML tag name, so names must be hyphenated. Pair each component HTML file with a `.css` file in the same directory to replace Svelte's `<style>` block.
+Move your component source files into `src/components/`. The file name becomes the HTML tag name, so names must be hyphenated.
+
+Pair each component HTML file with a `.css` file in the same directory to replace Svelte's `<style>` block.
 
 ```text
 Before (Svelte)              After (Bascik)
@@ -51,7 +55,9 @@ src/                         src/components/
 
 ## Component Syntax
 
-A Bascik component is a vanilla HTML file: the HTML is the component markup, with no compiler syntax. Scoped styles go in a paired `.css` file or an inline `<style>` block, and client behavior in an ordinary `<script>` tag.
+A Bascik component is a vanilla HTML file: the HTML is the component markup, with no compiler syntax.
+
+Scoped styles go in a paired `.css` file or an inline `<style>` block, and client behavior in an ordinary `<script>` tag.
 
 ```html
 <!-- SiteNav.svelte (Svelte - before) -->
@@ -92,7 +98,9 @@ No import or registration is needed to use this component. Bascik resolves `<sit
 
 ## Default Slot
 
-Svelte 5 replaced the `<slot />` element with snippets. The `children` snippet prop receives whatever content is placed inside the component tags. In Bascik, the equivalent is the `data-bascik-slot` attribute (no value) on the element that should receive child content. Fallback content goes inside that element and renders when the component is invoked with no children.
+Svelte 5 replaced the `<slot />` element with snippets. The `children` snippet prop receives whatever content is placed inside the component tags.
+
+In Bascik, the equivalent is the `data-bascik-slot` attribute (no value) on the element that should receive child content. Fallback content goes inside that element and renders when the component is invoked with no children.
 
 ```html
 <!-- Card.svelte (Svelte 5 - before) -->
@@ -121,7 +129,12 @@ Svelte 5 replaced the `<slot />` element with snippets. The `children` snippet p
 
 ## Named Slots
 
-Svelte 5 uses named snippet props for what Svelte 4 called named slots. The component receives them via `$props()` and renders them with `{@render}`. At the usage site, named snippets are declared with `{#snippet name()}` inside the component tags. In Bascik, named slots use `data-bascik-slot="x"` on both the receiver element and the content being passed.
+Svelte 5 uses named snippet props for what Svelte 4 called named slots:
+
+- The component receives them via `$props()` and renders them with `{@render}`.
+- At the usage site, named snippets are declared with `{#snippet name()}` inside the component tags.
+
+In Bascik, named slots use `data-bascik-slot="x"` on both the receiver element and the content being passed.
 
 ```html
 <!-- PageLayout.svelte (Svelte 5 - before) -->
@@ -194,7 +207,9 @@ Svelte 5's `$props()` and Svelte 4's `export let` both become Bascik's `data-bas
 
 ## $state / Reactive Variables → Vanilla JS
 
-Svelte's `$state()` (Svelte 5) and reactive variables (Svelte 4) become vanilla JavaScript in a `<script>` tag inside the component. Bascik automatically scopes `id` values and class names referenced in the script, so multiple instances on the same page work independently.
+Svelte's `$state()` (Svelte 5) and reactive variables (Svelte 4) become vanilla JavaScript in a `<script>` tag inside the component.
+
+Bascik automatically scopes `id` values and class names referenced in the script, so multiple instances on the same page work independently.
 
 <!-- prettier-ignore -->
 ```html
@@ -223,13 +238,16 @@ Svelte's `$state()` (Svelte 5) and reactive variables (Svelte 4) become vanilla 
 </script>
 ```
 
-Bascik rewrites both `id="count"` in the HTML and the `getElementById("count")` call in the script to the same unique scoped value. Two `<my-counter>` instances on the same page each maintain their own independent state.
+Bascik rewrites both `id="count"` in the HTML and the `getElementById("count")` call in the script to the same unique scoped value.
+
+Two `<my-counter>` instances on the same page each maintain their own independent state.
 
 ## Template Directives → Build Scripts or Static HTML
 
 Svelte's `{#if}`, `{#each}`, and `{@html}` template directives have no direct runtime equivalent in Bascik. Choose the right HTML at build time instead.
 
-For static lists and conditional content, write the HTML directly. For dynamic data (files, APIs, databases), use a `<script data-bascik-build>` block in the page file.
+- For static lists and conditional content, write the HTML directly.
+- For dynamic data (files, APIs, databases), use a `<script data-bascik-build>` block in the page file.
 
 ```html
 <!-- +page.svelte (Svelte - before) -->
@@ -261,7 +279,7 @@ For static lists and conditional content, write the HTML directly. For dynamic d
 
 ## Scoped Styles → Paired .css Files
 
-Delete Svelte's `<style>` block and create a plain `.css` file alongside the component HTML. Change nothing about the class names. Bascik scopes every class name at build time with no configuration required.
+Delete Svelte's `<style>` block and create a vanilla `.css` file alongside the component HTML. Change nothing about the class names. Bascik scopes every class name at build time with no configuration required.
 
 ```css
 /* src/components/my-card/my-card.css */

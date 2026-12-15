@@ -57,16 +57,23 @@ export const SEARCH_TEXT_FILE_PATTERN = /^search-text\.[0-9a-f]{10}\.json$/;
  * Upper bounds on the two files, measured as a visitor pays for them: compressed. A host serves JSON with
  * gzip or better, so `compressedSize` uses gzip.
  *
- * The outline is what every first search waits for, so its bound is tight: it measures 38,019 bytes. Raise it
+ * The outline is what every first search waits for, so its bound is tight: it measures 39,900 bytes. Raise it
  * only for new pages and headings, never to put text into it.
  *
- * The text loads in the background: it measures 453,034 bytes (1,381,624 before compression). Raise its bound
- * only for new content, never to fit a format that wastes space. Before the index was split, one bound on the
- * raw size of a single file was raised about fifteen times, from 1.33 MB to 1.52 MB, as the docs grew; every
- * visitor downloaded all of it before seeing a result.
+ * The text loads in the background: it measures 477,929 bytes. Raise its bound
+ * only for new content, never to fit a format that wastes space. It was raised from 470,000 to 477,000 on
+ * 13 Dec 2026, when the docs copy was split into short paragraphs, lists and subheadings: the text went from
+ * 466,658 to 473,854 bytes (+1.5%) and the prose from 274,956 to 277,257 words (+0.8%), after a pass that cut
+ * labels and connectives repeating their sentence. The growth is the new subheadings and short list labels.
+ * Raised again to 481,000 on 14 Dec 2026, when the docs release took in the Bascik release's new pages and
+ * sections (the route graph, origin markers, --allowed-hosts, shared-helper reloading): the text went from
+ * 473,854 to 477,929 bytes (+0.9%), all of it new content.
+ *
+ * Before the index was split, one bound on the raw size of a single file was raised about fifteen times, from
+ * 1.33 MB to 1.52 MB, as the docs grew; every visitor downloaded all of it before seeing a result.
  */
 export const SEARCH_INDEX_MAX_COMPRESSED_BYTES = 45_000;
-export const SEARCH_TEXT_MAX_COMPRESSED_BYTES = 470_000;
+export const SEARCH_TEXT_MAX_COMPRESSED_BYTES = 481_000;
 
 /** The size of a file as a host sends it. */
 export const compressedSize = (json: string): number =>

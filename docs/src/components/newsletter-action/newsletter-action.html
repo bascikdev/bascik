@@ -1,0 +1,39 @@
+<!-- @bascik
+The page a link in a newsletter email opens: one button that confirms a sign-up or unsubscribes. The link carries
+its token after the #, which browsers never send to a server; the button posts it to the newsletter service.
+Nothing happens until the button is pressed, so a mail scanner that opens the link changes nothing.
+@prop endpoint - The service URL the button posts to
+@prop lead - What pressing the button does
+@prop label - The button's text
+-->
+<section
+  class="panel"
+  id="root"
+  data-bascik-attr-data-endpoint="endpoint"
+  data-testid="newsletter-action"
+>
+  <p class="lead" id="lead" data-bascik-prop-lead hidden></p>
+  <button
+    class="btn btn-primary go"
+    id="go"
+    type="button"
+    hidden
+    data-bascik-prop-label
+    data-testid="newsletter-action-button"
+  >
+    Continue
+  </button>
+  <p
+    class="status"
+    id="status"
+    role="status"
+    data-testid="newsletter-action-status"
+  ></p>
+  <noscript>
+    <p class="status">
+      This page needs JavaScript to read the link from your email. Turn it on,
+      then open the link again.
+    </p>
+  </noscript>
+</section>
+<script src="newsletter-action.ts"></script>
