@@ -492,13 +492,19 @@ test.each([
         import cp from "node:child_process";
         import {syncBuiltinESMExports} from "node:module";
         import {createHmac} from "node:crypto";
-        import {writeFileSync} from "node:fs";
+        import {readFileSync,writeFileSync} from "node:fs";
         const calls=[];
         globalThis.setTimeout=(callback)=>{callback();return 0};
         cp.spawnSync=(command,args)=>{
           if(command!=="yarn"||args[0]!=="exec"||args[1]!=="wrangler"||args.at(-1)!==".output/wrangler.production.json")
             throw Error("Wrong production operation");
           calls.push(args[2]);writeFileSync("calls.json",JSON.stringify(calls));
+          // Cloudflare refuses a separate secret edit while a newer version is not deployed.
+          if(args[2]==="secret")return {status:1};
+          if(args[2]==="deploy"){
+            if(args[3]!=="--secrets-file")throw Error("Deploy without its secrets");
+            writeFileSync("deployed-secrets.json",JSON.stringify(Object.keys(JSON.parse(readFileSync(args[4],"utf8")))));
+          }
           return {status:0};
         };
         syncBuiltinESMExports();
@@ -579,10 +585,22 @@ test.each([
         expect(result.stderr).toContain("webhook identity mismatch");
         expect(calls).toEqual(["refund:verify", "webhook:verify"]);
       } else {
-        expect(calls.slice(launch ? 3 : 0, launch ? 6 : 3)).toEqual([
+        expect(calls.slice(launch ? 3 : 0, launch ? 5 : 2)).toEqual([
           "d1",
-          "secret",
           "deploy",
+        ]);
+        expect(calls).not.toContain("secret");
+        expect(
+          JSON.parse(
+            await readFile(join(root, "deployed-secrets.json"), "utf8"),
+          ),
+        ).toEqual([
+          "STRIPE_SECRET_KEY",
+          "STRIPE_WEBHOOK_SECRET",
+          "PRINTFUL_TOKEN",
+          "PRINTFUL_WEBHOOK_SECRET",
+          "PRINTFUL_WEBHOOK_PUBLIC_KEY",
+          "ORDER_TOKEN_SECRET",
         ]);
       }
       if (state === "closed" || state === "launch") {
