@@ -1,7 +1,7 @@
 <!-- @bascik
-The canvas: every frame is one page of the project, shown live from the project's own dev server. Drag a frame's title to move it and its corner to resize it; drag the background or scroll to pan, and pinch or Ctrl+scroll to zoom. It reads `/api/canvas` every second and a half, so what an agent changes appears without a reload. With Select on, a click in a frame selects the element under it (a double click selects inside a component), and a selected element can be dragged among its siblings; the page's own script `/in-frame.js` reports those. Its toolbar is always one row: zoom, Select and the Inspector button stay, and the frame switcher and the frame actions that do not fit move, from the right, into a More menu (a native popover), measured with a ResizeObserver at every width.
+The canvas: every frame is one page of the project, shown live from the project's own dev server. Drag a frame's title to move it and its corner to resize it; drag the background or scroll to pan, and pinch or Ctrl+scroll to zoom. It reads `/api/canvas` every second and a half, so what an agent changes appears without a reload. With Select on, a click in a frame selects the element under it (a double click selects inside a component), and a selected element can be dragged among its siblings; the page's own script `/in-frame.js` reports those. It has no toolbar of its own: its commands are the header's menu bar (studio-header, `lib/menu.ts`), which sends each as `studio:command` and is told what is on through `studio:menu-state`. View as desktop, tablet or phone shows each page's frames at that size and adds the ones missing (`sizes.ts`); New page opens the `new-page` dialog here.
 
-The canvas gets the room (`narrow.ts` states the numbers): the Inspector button (`aria-expanded`) shows and hides the inspector by setting `data-panel` on the root element; under 1024px wide it is closed while nothing is selected, a selection or a review opens it, and clearing the selection closes what the selection opened; from 1024px up it is open until the person closes it, remembered in `localStorage`. "Fit" shows every frame from 1024px up, and under it one frame's width at 50% or more (`view.ts`, `fitWidth`): the selected frame, else the one an agent changed last, else the home page's. The frame switcher (a native select) fits one frame, or every frame. Under 1024px a page with no frame under 768 wide gets an "Add phone frame" offer at the bottom of the canvas.
+The canvas gets the room (`narrow.ts` states the numbers): the panel button in the header and View, Show panel (`aria-expanded`) show and hide the inspector by setting `data-panel` on the root element; under 1024px wide it is closed while nothing is selected, a selection or a review opens it, and clearing the selection closes what the selection opened; from 1024px up it is open until the person closes it, remembered in `localStorage`. View, Fit to screen shows every frame from 1024px up, and under it one frame's width at 50% or more (`view.ts`, `fitWidth`): the selected frame, else the one an agent changed last, else the home page's. View, Zoom to the selected page fits the selected frame. Under 1024px a page with no frame under 768 wide gets a "View as phone" offer at the bottom of the canvas.
 
 When an agent changes a page or a component through a tool, `/api/canvas` names the pages it changed: their frames' titles say "changed" for 4 seconds, and the changed frame fills the canvas (fitted by its width) unless one of them is already in view at 50% or more, the person is dragging, or something is selected in another frame.
 
@@ -16,7 +16,7 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
     position: relative;
     /* Clip, not hidden: a hidden box can still be scrolled by script, and
        focusing a frame's title or a click in a frame half out of view
-       scrolled it, moving the toolbar out of the window. */
+       scrolled it, moving the header out of the window. */
     overflow: clip;
     min-block-size: 0;
     block-size: 100%;
@@ -122,47 +122,8 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
   .frame.selected .grip {
     visibility: visible;
   }
-  /* The toolbar: always one row, everything on one center line. What does
-     not fit goes, from the right, into the More menu (the script measures
-     the room it has). */
-  .bar {
-    position: absolute;
-    inset: var(--space-2) auto auto var(--space-2);
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: var(--space-1);
-    inline-size: max-content;
-    padding: var(--space-1);
-    border: var(--line) solid var(--border);
-    border-radius: calc(var(--r-control) + var(--space-1));
-    background: var(--surface);
-    box-shadow: var(--float);
-    cursor: default;
-  }
-  /* An icon button is square. */
-  .icon {
-    inline-size: var(--control);
-    padding: 0;
-  }
-  /* The zoom shows a number: its digits keep one width as it changes. */
-  .zoom {
-    min-inline-size: 3.75rem;
-    font-variant-numeric: tabular-nums;
-  }
-  .rule {
-    flex: none;
-    inline-size: 1px;
-    block-size: 1.25rem;
-    background: var(--border-strong);
-    opacity: 0.5;
-  }
-  .rule[hidden],
-  .more[hidden] {
-    display: none;
-  }
-  /* The More menu: a list of the actions that did not fit, under its
-     button. */
+  /* The menus that float over the canvas (the right-click menu): a list
+     on the panel's surface. */
   .menu {
     inset: auto;
     margin: 0;
@@ -176,18 +137,6 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
   .menu:popover-open {
     display: grid;
     gap: 2px;
-  }
-  .menu > button {
-    justify-content: start;
-    padding-inline: var(--space-2) var(--space-3);
-  }
-  /* The frame switcher: as wide as its longest frame name, up to 12rem. */
-  .frames {
-    inline-size: auto;
-    max-inline-size: 12rem;
-  }
-  .menu > .frames {
-    max-inline-size: 100%;
   }
   /* Under the frames, at the canvas's bottom left: what went wrong, then
      the "+ Phone" offer of a narrow window. */
@@ -220,6 +169,53 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
     gap: var(--space-2);
     padding-inline-start: var(--space-2);
     box-shadow: var(--float);
+  }
+  /* The new page dialog: a name, what it makes, and two actions. */
+  .dialog {
+    inline-size: min(26rem, calc(100vw - 2 * var(--space-3)));
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--float);
+  }
+  .dialog::backdrop {
+    background: rgb(0 0 0 / 0.35);
+  }
+  .dialog-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-4);
+  }
+  .dialog-heading {
+    margin: 0 0 var(--space-1);
+    font-family: var(--display);
+    font-size: 1.125rem;
+  }
+  .dialog-label {
+    margin-block-end: calc(var(--space-1) * -1);
+    font-weight: 500;
+  }
+  .dialog-note,
+  .dialog-error {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+  }
+  .dialog-error {
+    color: var(--text);
+    font-weight: 500;
+  }
+  .dialog-error:empty {
+    display: none;
+  }
+  .dialog-actions {
+    display: flex;
+    justify-content: end;
+    gap: var(--space-2);
+    margin-block-start: var(--space-2);
   }
   /* The context menu: what can be done to the element right-clicked. */
   .context {
@@ -281,237 +277,6 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
       ></span>
     </article>
   </template>
-  <div
-    class="bar"
-    id="bar"
-    role="toolbar"
-    aria-label="Canvas"
-    data-testid="studio-canvas-bar"
-  >
-    <button
-      class="icon"
-      type="button"
-      id="zoom-out"
-      aria-label="Zoom out"
-      title="Zoom out"
-      data-testid="studio-canvas-zoom-out"
-    >
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-        <path d="M3 8h10" stroke="currentColor" stroke-width="1.5" />
-      </svg>
-    </button>
-    <button
-      class="zoom"
-      type="button"
-      id="fit"
-      title="Show every frame"
-      data-testid="studio-canvas-fit"
-    >
-      100%
-    </button>
-    <button
-      class="icon"
-      type="button"
-      id="zoom-in"
-      aria-label="Zoom in"
-      title="Zoom in"
-      data-testid="studio-canvas-zoom-in"
-    >
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-        <path d="M3 8h10M8 3v10" stroke="currentColor" stroke-width="1.5" />
-      </svg>
-    </button>
-    <span class="rule" aria-hidden="true"></span>
-    <button
-      type="button"
-      id="mode"
-      aria-pressed="true"
-      title="On: a click in a frame selects. Off: the page is used as a visitor would."
-      data-testid="studio-canvas-mode"
-    >
-      <span data-words="simple">Click to edit</span
-      ><span data-words="advanced">Select</span>
-    </button>
-    <span class="rule" id="actions-rule" aria-hidden="true"></span>
-    <select
-      class="frames"
-      id="frames"
-      aria-label="Show a frame"
-      title="Show one frame at a readable size, or every frame"
-      data-testid="studio-canvas-frames"
-    >
-      <option value="">All frames</option>
-    </select>
-    <button
-      type="button"
-      id="articles"
-      hidden
-      title="Write and edit your site's articles"
-      data-testid="studio-canvas-articles"
-    >
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-        <path
-          d="M4 2.5h6l2.5 2.5v8.5h-8.5zM6 7h4.5M6 9.5h4.5M6 12h3"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linejoin="round"
-        />
-      </svg>
-      Articles
-    </button>
-    <button
-      type="button"
-      id="review"
-      hidden
-      title="Open the selected page at every width, from a phone to a very wide screen, and list what breaks: rows that wrap, text cut off, low contrast, small targets."
-      data-testid="studio-canvas-review"
-    >
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-        <path
-          d="M2.5 8.5l3.5 3.5 7.5-8"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-        />
-      </svg>
-      Check all widths
-    </button>
-    <button
-      type="button"
-      id="phone"
-      hidden
-      title="Add a frame of the selected page at a phone's size, 375 × 812"
-      data-testid="studio-canvas-phone"
-    >
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-        <rect
-          x="4.75"
-          y="1.75"
-          width="6.5"
-          height="12.5"
-          rx="1.5"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-        />
-        <path d="M7 12h2" stroke="currentColor" stroke-width="1.5" />
-      </svg>
-      <span data-words="simple">Add phone view</span
-      ><span data-words="advanced">Add phone frame</span>
-    </button>
-    <button
-      type="button"
-      id="tablet"
-      hidden
-      title="Add a frame of the selected page at a tablet's size, 768 × 1024"
-      data-testid="studio-canvas-tablet"
-    >
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-        <rect
-          x="2.75"
-          y="1.75"
-          width="10.5"
-          height="12.5"
-          rx="1.5"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-        />
-        <path d="M7 12h2" stroke="currentColor" stroke-width="1.5" />
-      </svg>
-      <span data-words="simple">Add tablet view</span
-      ><span data-words="advanced">Add tablet frame</span>
-    </button>
-    <button
-      type="button"
-      id="copy"
-      hidden
-      title="Copy the selected page to a new draft page, with its own frame beside it, to try another direction"
-      data-testid="studio-canvas-copy"
-    >
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-        <rect
-          x="5.25"
-          y="5.25"
-          width="8.5"
-          height="8.5"
-          rx="1.5"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-        />
-        <path
-          d="M10.5 3V2.25H2.25v8.25H3"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-        />
-      </svg>
-      <span data-words="simple">Try changes on a copy</span
-      ><span data-words="advanced">Copy page as draft</span>
-    </button>
-    <button
-      type="button"
-      id="remove"
-      hidden
-      title="Take the selected frame off the canvas. The page itself stays."
-      data-testid="studio-canvas-remove"
-    >
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-        <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" />
-      </svg>
-      <span data-words="simple">Remove view</span
-      ><span data-words="advanced">Remove frame</span>
-    </button>
-    <button
-      class="icon more"
-      type="button"
-      id="more"
-      popovertarget="menu"
-      aria-label="More actions"
-      title="More actions"
-      hidden
-      data-testid="studio-canvas-more"
-    >
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-        <circle cx="3.5" cy="8" r="1.25" fill="currentColor" />
-        <circle cx="8" cy="8" r="1.25" fill="currentColor" />
-        <circle cx="12.5" cy="8" r="1.25" fill="currentColor" />
-      </svg>
-    </button>
-    <span class="rule" aria-hidden="true"></span>
-    <button
-      class="icon"
-      type="button"
-      id="panel"
-      aria-label="Inspector"
-      aria-expanded="true"
-      title="Show or hide the inspector (what is selected, the review, and how to connect your agent)"
-      data-testid="studio-canvas-panel"
-    >
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-        <rect
-          x="2"
-          y="2.75"
-          width="12"
-          height="10.5"
-          rx="1.5"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-        />
-        <path d="M10 3v10" stroke="currentColor" stroke-width="1.5" />
-      </svg>
-    </button>
-  </div>
-  <div
-    class="menu"
-    id="menu"
-    popover
-    aria-label="More actions"
-    data-testid="studio-canvas-menu"
-  ></div>
   <div class="foot">
     <p
       class="status"
@@ -527,11 +292,63 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
         id="offer-phone"
         data-testid="studio-canvas-offer-phone"
       >
-        <span data-words="simple">Add phone view</span
-        ><span data-words="advanced">Add phone frame</span>
+        View as phone
       </button>
     </p>
   </div>
+  <!-- Insert, New page: its name in plain words. -->
+  <dialog
+    class="dialog"
+    id="new-page"
+    aria-labelledby="new-page-heading"
+    data-testid="studio-new-page"
+  >
+    <form class="dialog-form" id="new-page-form" method="dialog">
+      <h2 class="dialog-heading" id="new-page-heading">New page</h2>
+      <label class="dialog-label" for="new-page-name">Page name</label>
+      <input
+        id="new-page-name"
+        name="title"
+        required
+        maxlength="60"
+        autocomplete="off"
+        placeholder="Opening hours"
+        aria-describedby="new-page-note"
+        data-testid="studio-new-page-name"
+      />
+      <p
+        class="dialog-note"
+        id="new-page-note"
+        data-testid="studio-new-page-note"
+      >
+        It gets the site's header, footer and styles, and a heading with this
+        name.
+      </p>
+      <p
+        class="dialog-error"
+        id="new-page-error"
+        role="alert"
+        data-testid="studio-new-page-error"
+      ></p>
+      <div class="dialog-actions">
+        <button
+          type="button"
+          id="new-page-cancel"
+          data-testid="studio-new-page-cancel"
+        >
+          Cancel
+        </button>
+        <button
+          class="primary"
+          type="submit"
+          id="new-page-add"
+          data-testid="studio-new-page-add"
+        >
+          Add page
+        </button>
+      </div>
+    </form>
+  </dialog>
   <div
     class="menu context"
     id="context"

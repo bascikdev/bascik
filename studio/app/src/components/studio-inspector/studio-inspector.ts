@@ -808,10 +808,19 @@ align.addEventListener("click", (event) => {
     : change({ op: "style", property: "text-align", value }));
 });
 
+/** Tell the canvas whether a block can be added below the selection
+    (Insert, Block below this, lib/menu.ts). */
+const sayInsertable = (): void => {
+  document.dispatchEvent(
+    new CustomEvent("studio:insertable", { detail: !insert.hidden }),
+  );
+};
+
 function hide(): void {
   shown = null;
   extract.hidden = true;
   insert.hidden = true;
+  sayInsertable();
   inspector.hidden = true;
   empty.hidden = false;
 }
@@ -926,6 +935,7 @@ async function listComponents(): Promise<void> {
   } catch {
     insert.hidden = true;
   }
+  sayInsertable();
 }
 insert.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -969,6 +979,12 @@ let reading: Promise<void> = Promise.resolve();
 document.addEventListener("studio:act", (event) => {
   const detail = (event as CustomEvent<object>).detail;
   void reading.then(() => change(detail));
+});
+// Insert, Block below this: the list of blocks to add, with the keyboard.
+document.addEventListener("studio:focus-insert", () => {
+  void reading.then(() => {
+    if (!insert.hidden) insertName.focus({ preventScroll: false });
+  });
 });
 document.addEventListener("studio:focus-inspector", () => {
   void reading.then(() =>

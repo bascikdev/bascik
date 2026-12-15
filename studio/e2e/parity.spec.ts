@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { PARITY } from "../src/parity.ts";
+import { choose } from "./menu.ts";
 
 // Every control on screen is in src/parity.ts: it names the MCP tool that
 // does the same, or says why an agent needs none. This walks the studio
@@ -9,7 +10,7 @@ import { PARITY } from "../src/parity.ts";
 // here, so the person's own AI can never fall behind the person.
 
 const CONTROLS =
-  'button, a[href], select, input, textarea, summary, [role="menuitem"]';
+  'button, a[href], select, input, textarea, summary, [role^="menuitem"]';
 
 /** The visible controls on the studio's page (not inside a frame's page)
     with no entry, each by its own test id or its text. */
@@ -77,21 +78,23 @@ for (const mode of ["advanced", "simple"] as const) {
       .getByTestId("studio-frame-title")
       .click();
     await check("a frame selected");
-    await page
-      .getByTestId("studio-canvas-more")
-      .click({ trial: true })
-      .then(
-        () => page.getByTestId("studio-canvas-more").click(),
-        () => undefined,
-      );
-    await check("the toolbar's More menu");
-    await page.keyboard.press("Escape");
+    for (const menu of ["edit", "view", "insert", "site"]) {
+      await page.getByTestId(`studio-menu-${menu}`).click();
+      await expect(page.getByTestId(`studio-menu-${menu}-list`)).toBeVisible();
+      await check(`the ${menu} menu`);
+      await page.keyboard.press("Escape");
+    }
 
     await index(page).getByRole("heading", { level: 1 }).click();
     await expect(page.getByTestId("studio-inspector-heading")).toBeVisible();
     await check("plain text selected");
     await index(page).getByTestId("book-card").first().click();
     await check("a component's tag selected");
+    for (const menu of ["edit", "insert"]) {
+      await page.getByTestId(`studio-menu-${menu}`).click();
+      await check(`the ${menu} menu, a component's tag selected`);
+      await page.keyboard.press("Escape");
+    }
     await index(page)
       .getByTestId("book-card")
       .first()
@@ -109,7 +112,7 @@ for (const mode of ["advanced", "simple"] as const) {
     }
 
     // The articles: the list, then one article.
-    await page.getByTestId("studio-canvas-articles").click();
+    await choose(page, "site", "articles");
     await expect(page.getByTestId("studio-articles")).toBeVisible();
     await check("the articles list");
     await page.getByTestId("studio-articles-item-staff-reading-list").click();
@@ -118,13 +121,17 @@ for (const mode of ["advanced", "simple"] as const) {
     await page.getByTestId("studio-articles-back").click();
     await page.getByTestId("studio-articles-close").click();
 
-    // A phone: the header's links and the mode switch fold into its menu.
+    // A phone: the menus fold into the menu button's sheet, each a
+    // section.
     await page.setViewportSize({ width: 360, height: 800 });
-    const menu = page.getByTestId("studio-header-menu-button");
-    if (await menu.isVisible()) {
-      await menu.click();
-      await check("the header's menu on a phone");
+    await page.getByTestId("studio-header-menu-button").click();
+    for (const menu of ["edit", "view", "insert", "site"]) {
+      await page
+        .getByTestId(`studio-menu-sheet-${menu}`)
+        .locator("summary")
+        .click();
     }
+    await check("the header's menu on a phone");
 
     expect(seen).toEqual({});
   });

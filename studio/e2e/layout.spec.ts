@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { choose } from "./menu.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addReviewPages, removeReviewPages } from "./review-fixture.ts";
@@ -78,17 +79,18 @@ const PANEL_WIDTHS = [
 
 /** The rules, checked in the page. Returns one line per broken rule. */
 async function audit(): Promise<string[]> {
-  // The window's resize event (the panel's layout) and the toolbar's
+  // The window's resize event (the panel's layout) and the header's
   // ResizeObserver run in the next frames: let them, fit the frames to this
-  // window as a person would after resizing it, and let the toolbar settle.
+  // window as a person would after resizing it (View, Fit to screen), and
+  // let the header settle.
   const frames2 = () =>
     new Promise((done) =>
       requestAnimationFrame(() => requestAnimationFrame(done)),
     );
   await frames2();
-  document
-    .querySelector<HTMLButtonElement>('[data-testid="studio-canvas-fit"]')!
-    .click();
+  document.dispatchEvent(
+    new CustomEvent("studio:command", { detail: { command: "zoom-fit" } }),
+  );
   await frames2();
   const problems: string[] = [];
   const width = innerWidth;
@@ -115,7 +117,7 @@ async function audit(): Promise<string[]> {
   }
   const canvas = document.querySelector('[data-testid="studio-canvas"]')!;
   const inspector = document.querySelector("aside")!;
-  const toggle = document.querySelector('[data-testid="studio-canvas-panel"]')!;
+  const toggle = document.querySelector('[data-testid="studio-panel-toggle"]')!;
   const open = inspector.checkVisibility();
   if (toggle.getAttribute("aria-expanded") !== String(open)) {
     problems.push(
@@ -161,30 +163,27 @@ async function audit(): Promise<string[]> {
     }
   }
 
-  // The toolbar.
-  const bar = document.querySelector('[data-testid="studio-canvas-bar"]')!;
+  // The header's row: one row at every width (UI rule 1), nothing cut off,
+  // every item on its center line (rule 6); collapsed, it is the brand and
+  // the menu button only (rule 2).
+  const bar = document.querySelector('[data-testid="studio-header"] > div')!;
   const barBox = box(bar);
-  if (
-    barBox.left < box(canvas).left - 0.5 ||
-    barBox.right > box(canvas).right + 0.5
-  ) {
-    problems.push("toolbar: outside the canvas");
-  }
   if (bar.scrollWidth > bar.clientWidth + 1) {
-    problems.push("toolbar: its contents are cut off");
+    problems.push("header: its contents are cut off");
   }
-  const inner = {
-    top: barBox.top + bar.clientTop,
-    bottom: barBox.top + bar.clientTop + bar.clientHeight,
-  };
   const items = [...bar.children].filter(shown);
-  const tops = items.map((item) => box(item).top);
+  // Equal room above and below each item (UI rule 6), inside the row's
+  // padding, and the row's buttons one height.
+  const inner = {
+    top: barBox.top + parseFloat(getComputedStyle(bar).paddingTop),
+    bottom: barBox.bottom - parseFloat(getComputedStyle(bar).paddingBottom),
+  };
   const heights = items
     .filter((item) => item.tagName === "BUTTON")
     .map((item) => box(item).height);
-  if (Math.max(...heights) - Math.min(...heights) > 0.5) {
+  if (heights.length > 1 && Math.max(...heights) - Math.min(...heights) > 0.5) {
     problems.push(
-      `toolbar: buttons of different heights (${heights.join(", ")})`,
+      `header: buttons of different heights (${heights.join(", ")})`,
     );
   }
   for (const item of items) {
@@ -193,18 +192,37 @@ async function audit(): Promise<string[]> {
     const below = inner.bottom - b.bottom;
     if (Math.abs(above - below) > 1) {
       problems.push(
-        `toolbar: ${nameOf(item)} not centered (${above.toFixed(1)} above, ${below.toFixed(1)} below)`,
+        `header: ${nameOf(item)} not centered (${above.toFixed(1)} above, ${below.toFixed(1)} below)`,
       );
     }
     if (b.left < barBox.left - 0.5 || b.right > barBox.right + 0.5) {
-      problems.push(`toolbar: ${nameOf(item)} cut off`);
+      problems.push(`header: ${nameOf(item)} cut off`);
     }
   }
-  if (
-    tops.length > 0 &&
-    Math.max(...tops) - Math.min(...tops) > box(bar).height / 2
-  ) {
-    problems.push("toolbar: more than one row");
+  const menubar = document.querySelector('[data-testid="studio-menubar"]')!;
+  const collapsed = !shown(menubar);
+  if (collapsed) {
+    const names = items.map(nameOf).join(", ");
+    if (
+      items.length !== 2 ||
+      !shown(
+        document.querySelector('[data-testid="studio-header-menu-button"]')!,
+      )
+    ) {
+      problems.push(
+        `header: collapsed, it shows ${names}, not the brand and the menu button`,
+      );
+    }
+  } else {
+    const names = [...menubar.children].filter(shown);
+    if (names.length !== 4) {
+      problems.push(`menu bar: ${names.length} menus shown, not 4`);
+    }
+    const tops = names.map((name) => box(name).top);
+    if (Math.max(...tops) - Math.min(...tops) > 0.5) {
+      problems.push("menu bar: more than one row");
+    }
+    if (width < 640) problems.push("header: not collapsed on a phone");
   }
 
   // Groups of buttons, and rows marked as one row, are one row.
@@ -215,7 +233,6 @@ async function audit(): Promise<string[]> {
       children.length >= 2 &&
       children.every((child) => child.tagName === "BUTTON");
     if (!isButtons && !group.hasAttribute("data-row")) continue;
-    if (group === bar) continue;
     const centers = children.map((child) => {
       const b = box(child);
       return (b.top + b.bottom) / 2;
@@ -330,29 +347,26 @@ async function audit(): Promise<string[]> {
     }
   }
 
-  // Fit centers the frames, titles included, under the toolbar; in a narrow
-  // window it fits one frame's width.
+  // Fit centers the frames, titles included, in the canvas; in a narrow
+  // window it fits one frame's width (the canvas names it, data-focused).
   const frames = [
-    ...document.querySelectorAll('[data-testid="studio-frame"]'),
-  ].map(box);
+    ...document.querySelectorAll<HTMLElement>('[data-testid="studio-frame"]'),
+  ]
+    .filter((frame) => !frame.hidden)
+    .map(box);
   const zoom =
     Number(
       document
-        .querySelector('[data-testid="studio-canvas-fit"]')!
+        .querySelector('[data-testid="studio-zoom"]')!
         .textContent!.replace("%", ""),
     ) / 100;
-  const switcher = document.querySelector<HTMLSelectElement>(
-    '[data-testid="studio-canvas-frames"]',
-  )!;
+  const focused = (canvas as HTMLElement).dataset.focused ?? "";
   if (frames.length > 0 && width < 1024) {
-    const index = [...switcher.options]
-      .slice(1)
-      .findIndex((option) => option.value === switcher.value);
-    const element = document.querySelectorAll('[data-testid="studio-frame"]')[
-      index
-    ];
+    const element = document.querySelector(
+      `[data-testid="studio-frame"][data-frame="${focused}"]`,
+    );
     if (!element) {
-      problems.push("canvas: fit named no frame in the switcher");
+      problems.push("canvas: fit named no frame");
     } else {
       const b = box(element);
       const view = box(element.querySelector("iframe")!);
@@ -373,9 +387,9 @@ async function audit(): Promise<string[]> {
           `canvas: the fitted frame's left edge is ${(b.left - box(canvas).left).toFixed(1)}px in, not 16`,
         );
       }
-      if (Math.abs(b.top - barBox.bottom - 16) > 2) {
+      if (Math.abs(b.top - box(canvas).top - 16) > 2) {
         problems.push(
-          `canvas: the fitted frame's title is ${(b.top - barBox.bottom).toFixed(1)}px under the toolbar, not 16`,
+          `canvas: the fitted frame's title is ${(b.top - box(canvas).top).toFixed(1)}px under the canvas's top, not 16`,
         );
       }
     }
@@ -383,7 +397,7 @@ async function audit(): Promise<string[]> {
     const area = {
       left: box(canvas).left,
       right: box(canvas).right,
-      top: barBox.bottom,
+      top: box(canvas).top,
       bottom: box(canvas).bottom,
     };
     const all = {
@@ -505,7 +519,6 @@ async function sweep(
   panel?: "open" | "closed",
 ): Promise<string[]> {
   const problems: string[] = [];
-  const toggle = page.getByTestId("studio-canvas-panel");
   for (const height of HEIGHTS) {
     for (const width of panel ? PANEL_WIDTHS : WIDTHS) {
       await page.setViewportSize({ width, height });
@@ -514,12 +527,10 @@ async function sweep(
         await page.evaluate(
           () => new Promise((done) => requestAnimationFrame(done)),
         );
-        if (
-          (await toggle.getAttribute("aria-expanded")) !==
-          String(panel === "open")
-        ) {
-          await toggle.click();
-        }
+        const open = await page.evaluate(
+          () => document.documentElement.dataset.panel === "open",
+        );
+        if (open !== (panel === "open")) await choose(page, "view", "panel");
       }
       for (const problem of await page.evaluate(audit)) {
         problems.push(`${state} ${width}×${height}: ${problem}`);
@@ -530,7 +541,7 @@ async function sweep(
   // The canvas clips (it never scrolls), so fit the frames to the window the
   // next steps click in, as a person would.
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
-  await page.getByTestId("studio-canvas-fit").click();
+  await choose(page, "view", "zoom-fit");
   return problems;
 }
 
@@ -598,7 +609,7 @@ test.describe.serial("the layout holds at every width from 360 to 7680", () => {
       ...(await sweep(page, "page element")),
       ...(await sweep(page, "page element, panel closed", "closed")),
     ]);
-    await page.getByTestId("studio-canvas-panel").click();
+    await choose(page, "view", "panel");
     await expect(page.getByTestId("studio-inspector-heading")).toBeVisible();
   });
 
@@ -696,9 +707,9 @@ test.describe.serial("the layout holds at every width from 360 to 7680", () => {
     ).toBeVisible({ timeout: 15_000 });
     // The new frame is placed beside the others: fit, so none is under the
     // inspector's column.
-    await page.getByTestId("studio-canvas-fit").click();
+    await choose(page, "view", "zoom-fit");
     await broken.getByTestId("studio-frame-title").click();
-    await page.getByTestId("studio-canvas-review").click();
+    await choose(page, "site", "check-widths");
     await expect(page.getByTestId("studio-review-finding")).toHaveCount(5, {
       timeout: 60_000,
     });
@@ -712,11 +723,7 @@ test.describe.serial("the layout holds at every width from 360 to 7680", () => {
   });
 
   test("the articles list, then an article open with its formatting bar", async () => {
-    const articles = page.getByTestId("studio-canvas-articles");
-    if (await articles.isHidden()) {
-      await page.getByTestId("studio-canvas-more").click();
-    }
-    await articles.click();
+    await choose(page, "site", "articles");
     await expect(page.getByTestId("studio-articles")).toBeVisible();
     expectNone(await sweep(page, "articles list"));
     await page.getByTestId("studio-articles-item-staff-reading-list").click();
@@ -727,7 +734,7 @@ test.describe.serial("the layout holds at every width from 360 to 7680", () => {
   });
 });
 
-test("the toolbar's More menu holds what does not fit, and works from the keyboard; the connect help folds on select", async ({
+test("the menu bar is one row, collapses into the menu button's sheet on a phone, and comes back; the connect help folds on select", async ({
   page,
 }) => {
   await page.goto("/");
@@ -739,30 +746,35 @@ test("the toolbar's More menu holds what does not fit, and works from the keyboa
   await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
   await expect(page.getByTestId("studio-connect-claude")).toBeHidden();
   await expect(page.getByTestId("studio-connect-summary")).toBeVisible();
-  const more = page.getByTestId("studio-canvas-more");
-  const menu = page.getByTestId("studio-canvas-menu");
+  const menubar = page.getByTestId("studio-menubar");
+  const button = page.getByTestId("studio-header-menu-button");
 
-  // Wide: everything is in the toolbar.
+  // Wide: the menus, the zoom readout and the panel button, no menu button.
   await page.setViewportSize({ width: 1920, height: 900 });
-  await expect(more).toBeHidden();
-  await expect(
-    page.getByTestId("studio-canvas-bar").getByTestId("studio-canvas-remove"),
-  ).toBeVisible();
+  await expect(button).toBeHidden();
+  await expect(menubar.getByRole("menuitem")).toHaveText([
+    "Edit",
+    "View",
+    "Insert",
+    "Site",
+  ]);
+  await expect(page.getByTestId("studio-zoom")).toBeVisible();
+  await expect(page.getByTestId("studio-panel-toggle")).toBeVisible();
 
-  // Narrow: the actions move to the menu, right first; zoom and Select stay.
+  // A phone: the brand and the menu button; the menus are sections of its
+  // sheet, which stays inside the window.
   await page.setViewportSize({ width: 360, height: 800 });
-  await expect(more).toBeVisible();
-  await expect(more).toHaveAccessibleName("More actions");
-  const bar = page.getByTestId("studio-canvas-bar");
-  await expect(bar.getByTestId("studio-canvas-mode")).toBeVisible();
-  await expect(bar.getByTestId("studio-canvas-zoom-in")).toBeVisible();
-  await expect(menu.getByTestId("studio-canvas-remove")).toHaveCount(1);
-
-  // The keyboard opens it, Escape closes it.
-  await more.focus();
+  await expect(menubar).toBeHidden();
+  await expect(button).toBeVisible();
+  await expect(button).toHaveAccessibleName("Menu");
+  await button.focus();
   await page.keyboard.press("Enter");
-  await expect(menu).toBeVisible();
-  const inside = await menu.evaluate((element) => {
+  const sheet = page.getByTestId("studio-header-account-menu");
+  await expect(sheet).toBeVisible();
+  await expect(
+    page.getByTestId("studio-header-menu-sections").locator("summary"),
+  ).toHaveText(["Edit", "View", "Insert", "Site"]);
+  const inside = await sheet.evaluate((element) => {
     const box = element.getBoundingClientRect();
     return (
       box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight
@@ -770,38 +782,20 @@ test("the toolbar's More menu holds what does not fit, and works from the keyboa
   });
   expect(inside).toBe(true);
   await page.keyboard.press("Escape");
-  await expect(menu).toBeHidden();
+  await expect(sheet).toBeHidden();
 
-  // Choosing an action runs it and closes the menu: index.html has one
-  // frame, so Remove frame says why it stays.
-  await more.click();
-  await menu.getByTestId("studio-canvas-remove").click();
-  await expect(menu).toBeHidden();
+  // Choosing an item runs it and closes the sheet: index.html has one
+  // frame, so Remove this frame says why it stays.
+  await choose(page, "view", "remove-frame");
+  await expect(sheet).toBeHidden();
   await expect(page.getByTestId("studio-canvas-status")).toContainText(
     "only frame of index.html",
   );
 
-  // Wide again: everything is back in the toolbar, in order.
+  // Wide again: the menu bar is back.
   await page.setViewportSize({ width: 1920, height: 900 });
-  await expect(more).toBeHidden();
-  const names = [
-    "Zoom out",
-    /%$/,
-    "Zoom in",
-    "Select",
-    "Articles",
-    "Check all widths",
-    "Add phone frame",
-    "Add tablet frame",
-    "Copy page as draft",
-    "Remove frame",
-    "Inspector",
-  ];
-  await expect(bar.getByRole("button")).toHaveCount(names.length);
-  for (const [i, name] of names.entries()) {
-    await expect(bar.getByRole("button").nth(i)).toHaveAccessibleName(name);
-  }
-  await expect(bar.getByTestId("studio-canvas-frames")).toBeVisible();
+  await expect(button).toBeHidden();
+  await expect(menubar.getByRole("menuitem")).toHaveCount(4);
 });
 
 test("the style section shows what the rule sets, one field per property, and adds the rest one at a time", async ({

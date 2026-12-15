@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
+import { choose, zoomOf } from "./menu.ts";
 
 // When an agent changes a page through a tool, the canvas shows the person
 // where: the frame comes into view when none of the changed frames is, and
@@ -69,13 +70,7 @@ async function mostlyInCanvas(page: Page, name: string): Promise<boolean> {
   );
 }
 
-const zoom = async (page: Page) =>
-  Number(
-    (await page.getByTestId("studio-canvas-fit").textContent())!.replace(
-      "%",
-      "",
-    ),
-  );
+const zoom = async (page: Page) => Math.round((await zoomOf(page)) * 100);
 
 async function changeAbout(): Promise<void> {
   await mcpCall("edit_page", {
@@ -123,11 +118,10 @@ test("the view does not move while the person has something selected in another 
   await page.goto("/");
   const index = frameOf(page, "index.html");
   await expect(index.frameLocator("iframe").locator("h1")).toBeVisible();
-  // Show only the index frame (the frame switcher fits its width), then
-  // select its heading.
-  await page
-    .getByTestId("studio-canvas-frames")
-    .selectOption({ label: "index.html · 1280" });
+  // Show only the index frame (View, Zoom to the selected frame fits its
+  // width), then select its heading.
+  await index.getByTestId("studio-frame-title").click();
+  await choose(page, "view", "zoom-selection");
   await index.frameLocator("iframe").locator("h1").click();
   await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
   await page.waitForTimeout(1600);
@@ -184,8 +178,12 @@ test("at 720 wide the changed frame fills the canvas: its width, at a readable z
     await expect.poll(() => mostlyInCanvas(page, "about.html")).toBe(true);
     // One 1280 frame across 720 - 2 × 16: 54%, never every frame (under 30%).
     expect(await zoom(page)).toBe(Math.round(((720 - 32) / 1280) * 100));
+    // The frame fitted is the changed one.
     const about = await frameOf(page, "about.html").getAttribute("data-frame");
-    await expect(page.getByTestId("studio-canvas-frames")).toHaveValue(about!);
+    await expect(page.getByTestId("studio-canvas")).toHaveAttribute(
+      "data-focused",
+      about!,
+    );
   } finally {
     await restoreAbout();
   }
@@ -198,7 +196,7 @@ test("at 720 wide a change to a frame out of view moves the view to it; one read
   await page.goto("/");
   await expect(page.getByTestId("studio-frame")).toHaveCount(2);
   // Fit shows the home page's frame, the first frame in a narrow window.
-  await page.getByTestId("studio-canvas-fit").click();
+  await choose(page, "view", "zoom-fit");
   await expect.poll(() => mostlyInCanvas(page, "index.html")).toBe(true);
   expect(await mostlyInCanvas(page, "about.html")).toBe(false);
   await page.waitForTimeout(1600);

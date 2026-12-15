@@ -50,6 +50,8 @@ interface Context {
   tool: string;
   user?: string;
   warnings: string[];
+  /** Every file written, for undo (undo.ts), when the change keeps them. */
+  journal?: { path: string; before: string | null; after: string | null }[];
 }
 const context = new AsyncLocalStorage<Context>();
 
@@ -95,9 +97,12 @@ export async function loadHookFunction<F>(
 /** True when a write must read the file's old text for the hook. */
 export const watchingSaves = (): boolean => hooked !== null;
 
-/** The file's text, or null when it does not exist. Read for `before`. */
+/**
+ * The file's text, or null when it does not exist. Read for `before`, when
+ * the save hook or undo needs it.
+ */
 export async function textBefore(path: string): Promise<string | null> {
-  if (!hooked) return null;
+  if (!hooked && !context.getStore()?.journal) return null;
   try {
     return await readFile(path, "utf8");
   } catch {
@@ -107,16 +112,29 @@ export async function textBefore(path: string): Promise<string | null> {
 
 /**
  * Run a tool or an API change, collecting the save hook's warnings for its
- * answer.
+ * answer. With `journal`, every file it writes is collected too, with its
+ * text before and after, for undo; they are handed to `journal` whether
+ * the change finished or failed part way, so what was written can be taken
+ * back.
  */
 export async function withSaves<T>(
   tool: string,
   user: string | undefined,
   run: () => Promise<T>,
+  journal?: (files: NonNullable<Context["journal"]>) => void,
 ): Promise<{ value: T; warnings: string[] }> {
-  const store: Context = { tool, user, warnings: [] };
-  const value = await context.run(store, run);
-  return { value, warnings: store.warnings };
+  const store: Context = {
+    tool,
+    user,
+    warnings: [],
+    ...(journal ? { journal: [] } : {}),
+  };
+  try {
+    const value = await context.run(store, run);
+    return { value, warnings: store.warnings };
+  } finally {
+    if (journal && store.journal!.length > 0) journal(store.journal!);
+  }
 }
 
 /** Call the save hook, if there is one, after a file was written. */
@@ -125,8 +143,9 @@ export async function saved(
   before: string | null,
   after: string | null,
 ): Promise<void> {
-  if (!hooked) return;
   const store = context.getStore();
+  store?.journal?.push({ path, before, after });
+  if (!hooked) return;
   const file = relative(hooked.root, path).split(sep).join("/");
   const event: SaveEvent = {
     file,

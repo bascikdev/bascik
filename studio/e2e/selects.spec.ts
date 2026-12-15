@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { choose } from "./menu.ts";
 
 // Every select the studio shows draws its own arrow. The browser's arrow
 // ignores padding and sits against the right border, so a select given the
@@ -127,22 +128,17 @@ async function sweep(
   panel: boolean,
 ): Promise<string[]> {
   const found: string[] = [];
-  const toggle = page.getByTestId("studio-canvas-panel");
-  const switcher = page.getByTestId("studio-canvas-frames");
-  const more = page.getByTestId("studio-canvas-more");
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 800 });
     // The resize event has run once the layout is the new one.
     await page.evaluate(
       () => new Promise((done) => requestAnimationFrame(done)),
     );
-    if (panel && (await toggle.getAttribute("aria-expanded")) !== "true") {
-      await toggle.click();
-    }
-    // The frame switcher moves into the More menu when the toolbar is full.
-    const inMenu = !(await switcher.isVisible());
-    if (inMenu) await more.click();
-    await expect(switcher).toBeVisible();
+    // View, Show panel: from the menu bar, or its sheet when collapsed.
+    const open = await page.evaluate(
+      () => document.documentElement.dataset.panel === "open",
+    );
+    if (panel && !open) await choose(page, "view", "panel");
     const { seen, problems } = await page.evaluate(audit, {
       minInset: MIN_INSET,
       contrast: CHEVRON_CONTRAST,
@@ -153,11 +149,10 @@ async function sweep(
       }
     }
     for (const problem of problems) found.push(`${state} ${width}: ${problem}`);
-    if (inMenu) await page.keyboard.press("Escape");
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
-  await page.getByTestId("studio-canvas-fit").click();
+  await choose(page, "view", "zoom-fit");
   return found;
 }
 
@@ -175,7 +170,9 @@ for (const colorScheme of ["light", "dark"] as const) {
       .frameLocator("iframe");
     await expect(home.getByTestId("book-card")).toHaveCount(2);
     const found: string[] = [];
-    found.push(...(await sweep(page, "idle", ["studio-canvas-frames"], false)));
+    // Nothing selected: the studio itself has no select (the views are
+    // View menu items), and any it gains is audited here.
+    found.push(...(await sweep(page, "idle", [], false)));
 
     // A component: its variant select and the "Add a component" select.
     await home.getByText("Ada Okafor").click();
@@ -186,11 +183,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       ...(await sweep(
         page,
         "component",
-        [
-          "studio-canvas-frames",
-          "studio-inspector-variant",
-          "studio-inspector-insert-name",
-        ],
+        ["studio-inspector-variant", "studio-inspector-insert-name"],
         true,
       )),
     );
@@ -206,11 +199,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       ...(await sweep(
         page,
         "element in a component",
-        [
-          "studio-canvas-frames",
-          "studio-inspector-add-style",
-          "studio-inspector-color-token",
-        ],
+        ["studio-inspector-add-style", "studio-inspector-color-token"],
         true,
       )),
     );

@@ -142,8 +142,14 @@ test("connected: the bar has the status and one person icon; its menu holds the 
     body: { connected: [{ name: "Claude", since: "2026-12-13T10:00:00Z" }] },
   };
   await open(page, 1440);
-  // No pills and no text account links in the bar.
-  await expect(page.getByTestId("studio-mode")).toBeHidden();
+  // No Simple/Advanced in the bar or in View (it is the account menu's),
+  // and no text account links in the bar.
+  await page.getByTestId("studio-menu-view").click();
+  await expect(page.getByTestId("studio-menu-view-list")).toBeVisible();
+  await expect(page.getByTestId("studio-menu-item-advanced-mode")).toHaveCount(
+    0,
+  );
+  await page.keyboard.press("Escape");
   await expect(page.getByTestId("studio-header-links")).not.toContainText(
     /Account|Sign out/,
   );
@@ -282,7 +288,7 @@ test("on a phone the bar is the brand and the menu button; the menu holds the st
     await expect(button, `${width}`).toBeVisible();
     await expect(page.getByTestId("studio-header-assistant")).toBeHidden();
     await expect(page.getByTestId("studio-header-account-button")).toBeHidden();
-    await expect(page.getByTestId("studio-mode")).toBeHidden();
+    await expect(page.getByTestId("studio-menubar")).toBeHidden();
     const [brand, menu] = await middles(page, [
       "studio-brand",
       "studio-header-menu-button",
@@ -309,8 +315,9 @@ test("on a phone the bar is the brand and the menu button; the menu holds the st
     await page.keyboard.press("Escape");
     await expect(button).toBeFocused();
   }
-  // From 640 the bar has room: the status and the icon are back.
-  await open(page, 640);
+  // With room for the menus, the status and the icon, they are back (the
+  // bar is measured: with the four menus that is from about 740 wide).
+  await open(page, 1024);
   await expect(page.getByTestId("studio-header-account-button")).toBeVisible();
   await expect(page.getByTestId("studio-header-menu-button")).toBeHidden();
 });
@@ -374,10 +381,14 @@ test("the bar is one row on one center line at every width, from 360 to 7680", a
     await expect
       .poll(() => barProblems(page), { message: `${width}px wide` })
       .toEqual([]);
-    await expect(
-      page.getByTestId("studio-header-menu-button"),
-      `${width}px wide: the menu button only under 640`,
-    ).toBeVisible({ visible: width < 640 });
+    // Under 640 always collapsed; from 1024 always room; between, as
+    // measured (one row either way, checked above).
+    if (width < 640 || width >= 1024) {
+      await expect(
+        page.getByTestId("studio-header-menu-button"),
+        `${width}px wide: the menu button only under 640, never from 1024`,
+      ).toBeVisible({ visible: width < 640 });
+    }
   }
 });
 

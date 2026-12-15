@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { PROJECT_PORT } from "../playwright.config.ts";
+import { choose } from "./menu.ts";
 
 // The inspector's color picker: a swatch on a color row is the browser's own
 // color input. While a color is picked (the input's `input` events) every
@@ -149,7 +150,7 @@ test.beforeEach(async ({ page }) => {
     "border-top-color",
     "rgb(51, 102, 153)",
   );
-  await page.getByTestId("studio-canvas-fit").click();
+  await choose(page, "view", "zoom-fit");
 });
 test.afterAll(() => {
   rmSync(PALETTE, { force: true });

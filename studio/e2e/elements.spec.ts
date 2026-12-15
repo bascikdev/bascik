@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseSource, walk } from "../src/source.ts";
+import { choose } from "./menu.ts";
 
 const PROJECT = process.env.STUDIO_E2E_PROJECT!;
 const SHELF = join(PROJECT, "src", "pages", "shelf.html");
@@ -172,9 +173,9 @@ test("typed words are saved when Select goes off mid-typing, and the page's own 
   ).toBe(0);
   // Select goes off before the words arrive: they are still saved, at the
   // version the element was read at.
-  await page.getByTestId("studio-canvas-mode").click();
+  await choose(page, "edit", "click-to-edit");
   await expect.poll(source).toContain("<h1>Staff picks today</h1>");
-  await page.getByTestId("studio-canvas-mode").click();
+  await choose(page, "edit", "click-to-edit");
   await drawn(page);
 });
 
@@ -585,6 +586,7 @@ test("right-click opens a menu on the element with what can be done to it, from 
     /View source/,
     /Move up/,
     /Move down/,
+    "Add a component after",
     /Duplicate/,
     /Delete/,
   ]);
@@ -717,7 +719,7 @@ test("with Select on a link is selected, and with it off the link is followed", 
   await expect(shelf(page).getByRole("heading", { level: 1 })).toHaveText(
     "Staff picks",
   );
-  await page.getByTestId("studio-canvas-mode").click();
+  await choose(page, "edit", "click-to-edit");
   await expect(page.getByTestId("studio-inspector")).toBeHidden();
   await link.click();
   await expect(shelf(page).getByRole("heading", { level: 1 })).toHaveText(
@@ -726,7 +728,7 @@ test("with Select on a link is selected, and with it off the link is followed", 
   await expect(page.getByTestId("studio-canvas-status")).toContainText(
     "This frame is showing another page",
   );
-  await page.getByTestId("studio-canvas-mode").click();
+  await choose(page, "edit", "click-to-edit");
   await shelf(page).getByRole("heading", { level: 1 }).click();
   await expect(page.getByTestId("studio-inspector")).toBeHidden();
   const before = source();

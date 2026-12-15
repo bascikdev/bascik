@@ -1,14 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
+import { zoomOf } from "./menu.ts";
 
 // Pinch, Ctrl+wheel and Ctrl +/- zoom the canvas wherever the pointer is,
 // over a frame too, and never the browser's page: over a ready frame its
 // page (in-frame.js) sends the gesture to the canvas; over a frame whose
 // page is not ready, the frame takes no pointer and the canvas catches it.
 
-const zoom = async (page: Page) =>
-  Number(
-    (await page.getByTestId("studio-canvas-fit").innerText()).replace("%", ""),
-  );
+const zoom = async (page: Page) => Math.round((await zoomOf(page)) * 100);
 
 const index = (page: Page) =>
   page

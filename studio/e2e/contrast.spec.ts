@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { PROJECT_PORT } from "../playwright.config.ts";
+import { choose } from "./menu.ts";
 
 // The studio's own surfaces and buttons, measured in the browser, in both
 // color schemes and in the states a person sees most. The rules:
@@ -28,6 +29,12 @@ import { PROJECT_PORT } from "../playwright.config.ts";
 //    black one in a dark field, still shows. Checked at 1440 and at 360
 //    wide, with a swatch in the field and with a light and a dark one
 //    under it.
+// 6. A menu's items (the menu bar's names, the rows of its menus) are words
+//    in a row, as a desktop app's menu bar is, not buttons, so rule 1 does
+//    not read them; instead an item that can be used has its words at 4.5:1
+//    or more on its surface and never in the disabled color, and an item
+//    that is off has its words in the disabled color, so the two are never
+//    confused. Checked with each menu open, and in the sheet on a phone.
 //
 // axe-core comes from the workspace's root node_modules (the docs depend on
 // it); the studio does not list it, so its version is the docs'.
@@ -56,6 +63,12 @@ interface Measured {
   primaries: string[];
   panelStep: number;
   swatches: { name: string; border: number }[];
+  menuItems: {
+    name: string;
+    off: boolean;
+    contrast: number;
+    inDisabledColor: boolean;
+  }[];
 }
 
 /** Measure every visible button, the primaries and the panel's step. */
@@ -111,8 +124,12 @@ function measure(): Measured {
     [style.backgroundColor, style.borderTopColor, style.color].join(" ");
   // A frame's title is a drag handle drawn as the frame's name, as in a
   // design tool, not a button to press: not checked.
+  const isMenuItem = (button: HTMLButtonElement) =>
+    /^menuitem/.test(button.getAttribute("role") ?? "") ||
+    button.closest('[data-testid="studio-header-menu-sections"]') !== null;
   const all = [...document.querySelectorAll<HTMLButtonElement>("button")]
     .filter((button) => button.dataset.testid !== "studio-frame-title")
+    .filter((button) => !isMenuItem(button))
     .filter(visible);
   const disabledLooks = new Set(
     all
@@ -182,7 +199,28 @@ function measure(): Measured {
             : 1,
       };
     });
-  return { buttons, primaries, panelStep, swatches };
+  // The disabled text color, as a computed color.
+  const probe = document.createElement("i");
+  probe.style.color = "var(--disabled-text)";
+  document.body.append(probe);
+  const disabledText = getComputedStyle(probe).color;
+  probe.remove();
+  const menuItems = [...document.querySelectorAll<HTMLButtonElement>("button")]
+    .filter(isMenuItem)
+    .filter(visible)
+    .map((button) => {
+      const words =
+        button.querySelector<HTMLElement>('[data-part="label"]') ?? button;
+      const color = getComputedStyle(words).color;
+      const under = behind(words);
+      return {
+        name: words.textContent!.trim(),
+        off: button.getAttribute("aria-disabled") === "true",
+        contrast: ratio(over(parse(color), under), under),
+        inDisabledColor: color === disabledText,
+      };
+    });
+  return { buttons, primaries, panelStep, swatches, menuItems };
 }
 
 /** The broken rules in the window as it is now, one line each. */
@@ -217,6 +255,16 @@ async function problems(page: Page, where: string): Promise<string[]> {
       found.push(
         `${where}: swatch "${swatch.name}" edge ${swatch.border.toFixed(2)}:1 against its surface`,
       );
+    }
+  }
+  for (const item of measured.menuItems) {
+    if (!item.off && (item.contrast < 4.5 || item.inDisabledColor)) {
+      found.push(
+        `${where}: menu item "${item.name}" ${item.contrast.toFixed(2)}:1${item.inDisabledColor ? ", in the disabled color" : ""}`,
+      );
+    }
+    if (item.off && !item.inDisabledColor) {
+      found.push(`${where}: menu item "${item.name}" is off but not drawn off`);
     }
   }
   if (measured.primaries.length > 1) {
@@ -323,18 +371,33 @@ for (const colorScheme of ["light", "dark"] as const) {
       .scrollIntoViewIfNeeded();
     found.push(...(await problems(page, "360, a token's color row")));
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByTestId("studio-canvas-fit").click();
+    await choose(page, "view", "zoom-fit");
     await home.locator("h1").click();
     await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
       "<h1>",
     );
 
-    // The More menu, in a narrow window where it holds the frame actions.
+    // Each menu of the menu bar, open, with something selected.
+    for (const menu of ["edit", "view", "insert", "site"]) {
+      await page.getByTestId(`studio-menu-${menu}`).click();
+      await expect(page.getByTestId(`studio-menu-${menu}-list`)).toBeVisible();
+      // Off the items: a hovered item is a step darker on purpose.
+      await page.mouse.move(1000, 700);
+      found.push(...(await problems(page, `the ${menu} menu open`)));
+      await page.keyboard.press("Escape");
+    }
+
+    // A narrow window: the menus are sections of the menu button's sheet.
     await page.setViewportSize({ width: 520, height: 800 });
-    await page.getByTestId("studio-canvas-more").click();
-    // Off the button: hovered, a button is a step darker on purpose.
-    await page.mouse.move(510, 700);
-    found.push(...(await problems(page, "520, More menu open")));
+    await page.getByTestId("studio-header-menu-button").click();
+    for (const menu of ["edit", "view"]) {
+      await page
+        .getByTestId(`studio-menu-sheet-${menu}`)
+        .locator("summary")
+        .click();
+    }
+    await page.mouse.move(510, 790);
+    found.push(...(await problems(page, "520, the menu sheet open")));
 
     console.log(`${colorScheme}: ${found.length} broken\n${found.join("\n")}`);
     expect(found).toEqual([]);

@@ -4,6 +4,8 @@ import { zoomKey } from "./zoom.ts";
 import { ARROW, markFile, movesFor } from "../../lib/moves.ts";
 import { deviceName, humanize, pageName } from "../../lib/names.ts";
 import { mode as wordsMode, say as words } from "../../lib/words.ts";
+import type { Command, MenuState, ViewSize } from "../../lib/menu.ts";
+import { missing, SIZES, storedView, visible, VIEW_SIZE_KEY } from "./sizes.ts";
 import {
   focusFrame,
   layoutOf,
@@ -53,9 +55,9 @@ interface Place {
 }
 
 const REFRESH_MS = 1500;
+/** True while a state for the menu bar is waiting to be sent (publish). */
+let publishing = false;
 const VIEW_KEY = "bascik-studio-view";
-const PHONE = { width: 375, height: 812 };
-const TABLET = { width: 768, height: 1024 };
 
 const byId = <T extends HTMLElement>(element: HTMLElement | null): T => {
   if (!element) throw new Error("studio-canvas: a part of it is missing.");
@@ -64,87 +66,26 @@ const byId = <T extends HTMLElement>(element: HTMLElement | null): T => {
 const canvas = byId<HTMLElement>(document.getElementById("canvas"));
 const world = byId<HTMLElement>(document.getElementById("world"));
 const template = byId<HTMLTemplateElement>(document.getElementById("frame"));
-const bar = byId<HTMLElement>(document.getElementById("bar"));
 const status = byId<HTMLElement>(document.getElementById("status"));
-const fitButton = byId<HTMLButtonElement>(document.getElementById("fit"));
-const zoomIn = byId<HTMLButtonElement>(document.getElementById("zoom-in"));
-const zoomOut = byId<HTMLButtonElement>(document.getElementById("zoom-out"));
-const mode = byId<HTMLButtonElement>(document.getElementById("mode"));
-const copy = byId<HTMLButtonElement>(document.getElementById("copy"));
-const review = byId<HTMLButtonElement>(document.getElementById("review"));
-const phone = byId<HTMLButtonElement>(document.getElementById("phone"));
-const tablet = byId<HTMLButtonElement>(document.getElementById("tablet"));
-const remove = byId<HTMLButtonElement>(document.getElementById("remove"));
 const context = byId<HTMLElement>(document.getElementById("context"));
-const more = byId<HTMLButtonElement>(document.getElementById("more"));
-const menu = byId<HTMLElement>(document.getElementById("menu"));
-const actionsRule = byId<HTMLElement>(document.getElementById("actions-rule"));
-const switcher = byId<HTMLSelectElement>(document.getElementById("frames"));
-const panel = byId<HTMLButtonElement>(document.getElementById("panel"));
 const offer = byId<HTMLElement>(document.getElementById("offer"));
 const offerText = byId<HTMLElement>(document.getElementById("offer-text"));
 const offerPhone = byId<HTMLButtonElement>(
   document.getElementById("offer-phone"),
 );
-
-/* ---- The toolbar: one row, and a More menu for what does not fit ---- */
-
-/** The controls that can go to the More menu, in the toolbar's order. */
-const articles = byId<HTMLButtonElement>(document.getElementById("articles"));
-const OVERFLOW: HTMLElement[] = [
-  switcher,
-  articles,
-  review,
-  phone,
-  tablet,
-  copy,
-  remove,
-];
-/** The toolbar's distance from each side of the canvas. */
-const BAR_INSET = 8;
-
-/**
- * Put every action in the toolbar, then, while it is wider than the canvas
- * leaves it, move the rightmost into the More menu. Zoom, Select and the
- * panel button always stay. Measured, not set by breakpoints, so it is
- * right at every width.
- * O(actions).
- */
-function layoutBar(): void {
-  if (menu.matches(":popover-open")) menu.hidePopover();
-  for (const button of OVERFLOW) bar.insertBefore(button, more);
-  more.hidden = true;
-  actionsRule.hidden = false;
-  const room = canvas.clientWidth - 2 * BAR_INSET;
-  if (bar.offsetWidth <= room) return;
-  more.hidden = false;
-  for (const button of [...OVERFLOW].reverse()) {
-    if (bar.offsetWidth <= room) break;
-    menu.prepend(button);
-  }
-  const left = OVERFLOW.filter((each) => bar.contains(each) && !each.hidden);
-  actionsRule.hidden = left.length === 0;
-  // Only hidden actions in the menu: nothing to offer under More.
-  more.hidden = ![...menu.children].some(
-    (each) => !(each as HTMLElement).hidden,
-  );
-}
-new ResizeObserver(layoutBar).observe(canvas);
-
-// The menu opens under its button, right edges lined up. More is the
-// toolbar's last button and the menu is narrower than the toolbar's
-// smallest form (zoom, Select, More), so it stays inside the window.
-menu.addEventListener("beforetoggle", (event) => {
-  if ((event as ToggleEvent).newState !== "open") return;
-  const at = more.getBoundingClientRect();
-  menu.style.top = `${at.bottom + 4}px`;
-  menu.style.right = `${document.documentElement.clientWidth - at.right}px`;
-});
-// Choosing an action closes the menu; the action's own handler runs first.
-menu.addEventListener("click", (event) => {
-  if ((event.target as Element).closest("button")) menu.hidePopover();
-});
-menu.addEventListener("change", () => menu.hidePopover());
+const newPage = byId<HTMLDialogElement>(document.getElementById("new-page"));
+const newPageForm = byId<HTMLFormElement>(
+  document.getElementById("new-page-form"),
+);
+const newPageName = byId<HTMLInputElement>(
+  document.getElementById("new-page-name"),
+);
+const newPageError = byId<HTMLElement>(
+  document.getElementById("new-page-error"),
+);
+const newPageCancel = byId<HTMLButtonElement>(
+  document.getElementById("new-page-cancel"),
+);
 
 /** Each frame on the canvas with its element, by id. */
 const shown = new Map<
@@ -195,10 +136,11 @@ let layoutNow = layoutOf(innerWidth);
 /** The panel's state is the page's: style.css hides the inspector. */
 function drawPanel(): void {
   document.documentElement.dataset.panel = panelOpen ? "open" : "closed";
-  panel.setAttribute("aria-expanded", String(panelOpen));
   drawOffer();
+  publish();
 }
-panel.addEventListener("click", () => {
+/** View, Show panel (and the header's panel button). */
+function togglePanel(): void {
   panelOpen = !panelOpen;
   openedForSelection = false;
   // Remembered beside the canvas only: a narrow window always starts with
@@ -207,7 +149,7 @@ panel.addEventListener("click", () => {
     localStorage.setItem(PANEL_KEY, panelOpen ? "open" : "closed");
   }
   drawPanel();
-});
+}
 /** Something to show in the panel (a selection, a review): open it. */
 function openForSelection(): void {
   if (panelOpen) return;
@@ -223,20 +165,23 @@ function openPanel(): void {
   drawPanel();
 }
 
-// Articles: offered when the project keeps them (content/posts); the
-// panel's articles view does the rest (studio-articles).
-articles.addEventListener("click", () => {
+// Site, Articles: offered only when the project keeps articles
+// (content/posts, as the articles panel finds them); the panel's articles
+// view does the rest (studio-articles). A store's products would be found
+// and offered the same way.
+let content: MenuState["content"] = [];
+function openArticles(): void {
   openPanel();
   document.dispatchEvent(new CustomEvent("studio:articles"));
-});
+}
 void fetch("/api/posts")
   .then((response) => response.json())
   .then((data: { folder?: boolean }) => {
-    articles.hidden = data.folder !== true;
-    layoutBar();
+    content = data.folder === true ? ["articles"] : [];
+    publish();
   })
   .catch(() => {
-    // No answer: no Articles button; the canvas says the server is down.
+    // No answer: no Articles item; the canvas says the server is down.
   });
 
 /** Nothing selected any more: a panel the selection opened closes again. */
@@ -261,12 +206,12 @@ addEventListener("resize", () => {
 });
 drawPanel();
 
-// The words changed (Simple or Advanced): titles and the frame list are
-// written again in them; the toolbar fits its labels again.
+// The words changed (Simple or Advanced): titles are written again in
+// them.
 document.addEventListener("studio:mode", () => {
   drawView();
   drawOffer();
-  layoutBar();
+  publish();
 });
 
 const part = <T extends HTMLElement>(element: HTMLElement, name: string): T =>
@@ -279,12 +224,14 @@ function drawView(): void {
   // The titles' height in the world follows the zoom, so the rows move.
   if (view.scale !== placedAt) placeFrames();
   canvas.style.backgroundPosition = `${view.x}px ${view.y}px`;
-  fitButton.textContent = `${Math.round(view.scale * 100)}%`;
+  // The frame fitted by its width, for a test or a screen reader's script
+  // to read; empty after every frame was fitted.
+  canvas.dataset.focused = focused ?? "";
   sessionStorage.setItem(VIEW_KEY, JSON.stringify(view));
   // The titles' font follows the zoom, so what fits in them changes.
   for (const { frame, element } of shown.values()) fitTitle(frame, element);
-  drawSwitcher();
   drawOffer();
+  publish();
 }
 
 /** Draw a frame's size and place across; placeFrames sets its place down. */
@@ -311,7 +258,7 @@ let placedAt = 0;
  */
 function placeFrames(): void {
   placedAt = view.scale;
-  const entries = [...shown.values()];
+  const entries = [...shown.values()].filter((entry) => !entry.element.hidden);
   const first = entries[0];
   if (first) {
     band =
@@ -378,11 +325,11 @@ function markChanged(id: string): void {
   }, CHANGED_MS);
 }
 
-/** The part of the canvas under the toolbar, on screen. */
+/** The part of the canvas frames are fitted to, on screen: all of it
+    (the menus are in the header's row, not over the canvas). */
 const room = () => {
   const { width, height } = canvas.getBoundingClientRect();
-  const top = bar.offsetTop + bar.offsetHeight;
-  return { top, width, height: height - top };
+  return { top: 0, width, height };
 };
 
 /**
@@ -420,8 +367,9 @@ function showChange(change: { id: string; pages: string[] } | null): void {
   }
   if (change === null || change.id === lastChangeId) return;
   lastChangeId = change.id;
-  const changed = [...shown.values()].filter((entry) =>
-    change.pages.includes(entry.frame.page),
+  // Only frames shown at the view's size are brought into view.
+  const changed = [...shown.values()].filter(
+    (entry) => !entry.element.hidden && change.pages.includes(entry.frame.page),
   );
   for (const entry of changed) markChanged(entry.frame.id);
   if (changed.length === 0) return;
@@ -447,18 +395,8 @@ function select(id: string | null): void {
   for (const [frameId, { element }] of shown) {
     element.classList.toggle("selected", frameId === selected);
   }
-  // The frame actions show only while a frame is selected: a toolbar of
-  // grayed-out buttons reads as broken. The toolbar is measured again only
-  // when they come or go (it closes an open More menu).
-  const none = selected === null;
-  if (phone.hidden !== none) {
-    for (const button of [review, phone, tablet, copy, remove]) {
-      button.hidden = none;
-    }
-    layoutBar();
-  }
-  review.disabled = reviewing;
   drawOffer();
+  publish();
 }
 
 /** The note for frames that gave up loading, or "" when none did. */
@@ -573,6 +511,7 @@ async function refresh(): Promise<void> {
     maxFrames: number;
     frames: Frame[];
     changed?: { id: string; pages: string[] } | null;
+    history?: { undo: string | null; redo: string | null };
     error?: string;
   };
   try {
@@ -624,19 +563,22 @@ async function refresh(): Promise<void> {
     // Its page is gone, and the words typed in it with it.
     if (typing?.frame === id) setTyping(null);
   }
-  placeFrames();
+  showSizes();
   select(selected);
-  drawSwitcher();
   if (fitOnLoad && shown.size > 0) {
     fitOnLoad = false;
     fit();
   }
   showChange(data.changed ?? null);
+  if (data.history) setHistory(data.history);
 }
 
-/** The frames on the canvas. A function declaration: drawPanel, at start, uses it. */
+/** The frames shown at the view's size (sizes.ts). A function
+    declaration: drawPanel, at start, uses it. */
 function frameList(): Frame[] {
-  return [...shown.values()].map((entry) => entry.frame);
+  return [...shown.values()]
+    .filter((entry) => !entry.element.hidden)
+    .map((entry) => entry.frame);
 }
 
 /**
@@ -653,7 +595,7 @@ function fit(): void {
   if (frame) fitOne(frame);
 }
 
-/** Fit the view to one frame's width (view.ts, fitWidth), under the toolbar. */
+/** Fit the view to one frame's width (view.ts, fitWidth), 16px under the canvas's top. */
 function fitOne(frame: Frame): void {
   const { top, width } = room();
   const fitted = fitWidth(frame, { width });
@@ -663,48 +605,6 @@ function fitOne(frame: Frame): void {
   focused = frame.id;
   drawView();
 }
-
-/**
- * The frame switcher: "All frames", then every frame by page and width.
- * Rebuilt only when the frames change, so an open list is not reset. It
- * shows the frame the view was fitted to, else "All frames". O(frames).
- */
-function drawSwitcher(): void {
-  const frames = frameList();
-  const names = frames.map((frame) =>
-    words(
-      `${pageName(frame.page)} · ${deviceName(frame.width)}`,
-      `${frame.page} · ${frame.width}`,
-    ),
-  );
-  const all = words("All views", "All frames");
-  const key = [
-    all,
-    ...frames.map((frame, i) => `${frame.id}=${names[i]}`),
-  ].join("|");
-  if (switcher.dataset.key !== key) {
-    switcher.dataset.key = key;
-    switcher.replaceChildren(
-      new Option(all, ""),
-      ...frames.map((frame, i) => new Option(names[i], frame.id)),
-    );
-    // The select is as wide as its longest option, so the toolbar is
-    // measured again; the canvas's size did not change, so the
-    // ResizeObserver would not.
-    layoutBar();
-  }
-  switcher.value = focused !== null && shown.has(focused) ? focused : "";
-}
-switcher.addEventListener("change", () => {
-  const entry = shown.get(switcher.value);
-  if (!entry) {
-    fitAll();
-    return;
-  }
-  select(entry.frame.id);
-  pick(null);
-  fitOne(entry.frame);
-});
 
 /**
  * Offer "+ Phone" in a narrow window for the page the canvas is about
@@ -724,20 +624,18 @@ function drawOffer(): void {
   }
   offer.dataset.page = show ? focus!.page : "";
 }
-offerPhone.addEventListener("click", () => {
-  const page = offer.dataset.page;
-  if (page) void another(page, PHONE);
-});
+// The offer is View as phone, from the bottom of the canvas.
+offerPhone.addEventListener("click", () => void setView("phone"));
 
 /**
- * Show every frame, centered in the part of the canvas the toolbar leaves,
+ * Show every frame, centered in the canvas,
  * titles included: a title is drawn above its frame at one size on screen
  * whatever the zoom, so its band is measured on screen and kept out of the
  * room the frames are fitted to.
  */
 function fitAll(): void {
   focused = null;
-  fitTo([...shown.values()].map(({ frame }) => frame));
+  fitTo(frameList());
 }
 
 /** Fit the view to some frames, as fitAll does to every frame. */
@@ -907,8 +805,8 @@ function zoomFromKey(key: string, at = middle()): boolean {
 }
 
 // Ctrl or Cmd with the wheel (a trackpad pinch in Chrome, Edge and Firefox)
-// anywhere in the studio, toolbar and panel included, zooms the canvas: the
-// browser's own page zoom would push the toolbar and panel out of the
+// anywhere in the studio, header and panel included, zooms the canvas: the
+// browser's own page zoom would push the header and panel out of the
 // window. Over the canvas it zooms around the pointer, elsewhere around the
 // canvas's middle. A plain wheel over the canvas pans it; elsewhere it
 // scrolls as usual. Over a frame the frame's page says so (in-frame.js).
@@ -916,12 +814,9 @@ document.addEventListener(
   "wheel",
   (event) => {
     const zoom = event.ctrlKey || event.metaKey;
-    const overCanvas =
-      canvas.contains(event.target as Node) &&
-      !bar.contains(event.target as Node);
+    const overCanvas = canvas.contains(event.target as Node);
     if (!zoom && !overCanvas) return;
     event.preventDefault();
-    if (menu.matches(":popover-open")) menu.hidePopover();
     if (context.matches(":popover-open")) context.hidePopover();
     if (zoom) {
       const at = overCanvas ? { x: event.clientX, y: event.clientY } : middle();
@@ -968,9 +863,6 @@ function zoomButton(factor: number): void {
   view = zoomAt(view, { x: width / 2, y: height / 2 }, factor);
   drawView();
 }
-zoomIn.addEventListener("click", () => zoomButton(1.25));
-zoomOut.addEventListener("click", () => zoomButton(0.8));
-fitButton.addEventListener("click", fit);
 
 const selectedFrame = (): Frame | undefined =>
   selected === null ? undefined : shown.get(selected)?.frame;
@@ -995,24 +887,31 @@ async function another(
   const added = await send("PUT", "/api/frame", { page, ...size });
   if (typeof added?.id === "string") showNew(shown.get(added.id)?.frame);
 }
-copy.addEventListener("click", async () => {
-  const frame = selectedFrame();
+/** The frame the page commands act on: the selected one, else the one
+    the canvas is about (narrow.ts, focusFrame). */
+const pageFrame = (): Frame | undefined =>
+  selectedFrame() ?? focusFrame(frameList(), selected, focused ?? lastChanged);
+
+/** Site, Try changes on a copy. */
+async function copyPage(): Promise<void> {
+  const frame = pageFrame();
   if (!frame) return;
   const copied = await send("PUT", "/api/page", { page: frame.page });
   if (typeof copied?.page !== "string") return;
   // The draft's frame arrives with the next read of the canvas.
   await refresh();
   showNew(frameList().find((each) => each.page === copied.page));
-});
+}
 /** Tell the inspector how a review is going. */
 const reviewNews = (detail: object) =>
   document.dispatchEvent(new CustomEvent("studio:review", { detail }));
 
-review.addEventListener("click", async () => {
-  const frame = selectedFrame();
+/** Site, Check all widths. */
+async function checkWidths(): Promise<void> {
+  const frame = pageFrame();
   if (!frame || reviewing) return;
   reviewing = true;
-  select(selected);
+  select(frame.id);
   openForSelection();
   reviewNews({ page: frame.page, state: "running" });
   try {
@@ -1041,18 +940,7 @@ review.addEventListener("click", async () => {
     reviewing = false;
     select(selected);
   }
-});
-phone.addEventListener("click", () => {
-  const frame = selectedFrame();
-  if (frame) void another(frame.page, PHONE);
-});
-tablet.addEventListener("click", () => {
-  const frame = selectedFrame();
-  if (frame) void another(frame.page, TABLET);
-});
-remove.addEventListener("click", () => {
-  if (selected !== null) void send("DELETE", "/api/frame", { id: selected });
-});
+}
 
 /* ---- Elements: what is selected inside a frame ---- */
 
@@ -1116,6 +1004,7 @@ function pick(next: Pick | null): void {
   if (next) openForSelection();
   else closeAfterSelection();
   remember();
+  publish();
 }
 
 const frameOfWindow = (page: MessageEventSource | null): string | null => {
@@ -1181,6 +1070,23 @@ window.addEventListener("message", (event) => {
   }
   if (message.type === "zoom-key") {
     if (typeof message.key === "string") zoomFromKey(message.key);
+    return;
+  }
+  // A menu shortcut pressed in the page (Undo, Delete): the menu bar runs
+  // it, by the same rules as a key pressed outside a frame (lib/menu.ts).
+  if (message.type === "menu-key") {
+    if (!design || typeof message.key !== "string") return;
+    document.dispatchEvent(
+      new CustomEvent("studio:menu-key", {
+        detail: {
+          key: message.key,
+          metaKey: message.metaKey === true,
+          ctrlKey: message.ctrlKey === true,
+          shiftKey: message.shiftKey === true,
+          altKey: message.altKey === true,
+        },
+      }),
+    );
     return;
   }
   if (message.type === "ready") {
@@ -1256,6 +1162,7 @@ window.addEventListener("message", (event) => {
       inner: typeof message.inner === "string" ? message.inner : null,
     };
     document.dispatchEvent(new CustomEvent("studio:pick", { detail: picked }));
+    publish();
   } else if (message.type === "editing" && typeof message.at === "string") {
     // Typing starts only on the selected element, with Select on, when it
     // was offered for typing: a page's script cannot write other text. What
@@ -1333,6 +1240,7 @@ const ICONS = {
   source: "M5.5 4 2 8l3.5 4M10.5 4 14 8l-3.5 4",
   duplicate: "M5.25 5.25h8.5v8.5h-8.5zM10.5 3V2.25H2.25v8.25H3",
   delete: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.75 9h5.5l.75-9",
+  add: "M8 3v10M3 8h10",
 };
 
 function icon(path: string): SVGSVGElement {
@@ -1380,6 +1288,7 @@ document.addEventListener("studio:editable", (event) => {
   const { at, on } = (event as CustomEvent<{ at: string; on: boolean }>).detail;
   editableAt = on ? at : null;
   tell({ type: "editable", at, on });
+  publish();
 });
 
 /** Tell the inspector to do something to the selected element. */
@@ -1500,6 +1409,12 @@ function openContext(x: number, y: number): void {
       move.blocked,
     );
   }
+  item(
+    words("Add a block below", "Add a component after"),
+    ICONS.add,
+    () => COMMANDS["insert-block"](),
+    "insert",
+  );
   item(
     words("Make a copy", "Duplicate"),
     ICONS.duplicate,
@@ -1653,14 +1568,258 @@ document.addEventListener("studio:select", (event) => {
 // pointer is over the studio itself, no frame has a hover.
 document.addEventListener("pointerover", () => tell({ type: "unhover" }));
 
-mode.addEventListener("click", () => {
+/** Edit, Click to edit: on, a click in a frame selects; off, pages are used. */
+function toggleDesign(): void {
   design = !design;
-  mode.setAttribute("aria-pressed", String(design));
   tell({ type: "design", on: design });
   if (!design) pick(null);
+  publish();
+}
+
+/* ---- View as desktop, tablet, phone or all sizes (sizes.ts) ---- */
+
+let viewSize: ViewSize = storedView(localStorage.getItem(VIEW_SIZE_KEY));
+
+/** Show the frames of the view's size; the others are hidden. O(frames). */
+function showSizes(): void {
+  const entries = [...shown.values()];
+  const shownNow = new Set(
+    visible(
+      entries.map((entry) => entry.frame),
+      viewSize,
+    ).map((frame) => frame.id),
+  );
+  for (const { frame, element } of entries) {
+    element.hidden = !shownNow.has(frame.id);
+  }
+  if (selected !== null && !shownNow.has(selected)) {
+    select(null);
+    pick(null);
+  }
+  placeFrames();
+}
+
+/**
+ * View as a size: every page gets a frame at that size (each size, for all
+ * sizes) where it has none, then the canvas shows those frames and fits
+ * them. A frame that cannot be added (the canvas is full) is said, and the
+ * page shows the frames it has.
+ */
+async function setView(next: ViewSize): Promise<void> {
+  viewSize = next;
+  localStorage.setItem(VIEW_SIZE_KEY, next);
+  publish();
+  const all = [...shown.values()].map((entry) => entry.frame);
+  for (const { page, size } of missing(all, next)) {
+    if (shown.size >= maxFrames) {
+      say(
+        "change",
+        `The canvas holds at most ${maxFrames} frames, so some pages show at another size. Remove a frame first.`,
+      );
+      break;
+    }
+    const added = await send("PUT", "/api/frame", { page, ...SIZES[size] });
+    if (added === null) break;
+  }
+  showSizes();
+  fit();
+}
+
+/* ---- Edit, Undo and Redo (src/undo.ts states the rules) ---- */
+
+let history: { undo: string | null; redo: string | null } = {
+  undo: null,
+  redo: null,
+};
+function setHistory(next: typeof history): void {
+  if (next.undo === history.undo && next.redo === history.redo) return;
+  history = next;
+  publish();
+}
+
+/**
+ * Undo or redo a step. The selection goes: the file under it changed, so
+ * its marks are no longer where they were. The frames show the change
+ * through the project's live reload.
+ */
+async function undoOrRedo(action: "undo" | "redo"): Promise<void> {
+  // Words being typed on the page are kept first, as Enter would.
+  if (typing !== null) {
+    say("change", "Finish typing (Enter) before you undo.");
+    return;
+  }
+  let problem = "";
+  try {
+    const response = await fetch("/api/undo", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    const data = (await response.json()) as {
+      error?: string;
+      history?: typeof history;
+      warnings?: string[];
+    };
+    if (data.history) setHistory(data.history);
+    if (!response.ok)
+      problem = data.error ?? `The studio answered ${response.status}.`;
+    else if (data.warnings?.length) problem = data.warnings.join(" ");
+    else pick(null);
+  } catch {
+    problem = `The studio's server is not answering. Nothing was ${action === "undo" ? "undone" : "redone"}.`;
+  }
+  say("change", problem);
+  await refresh();
+}
+
+/* ---- Insert, New page ---- */
+
+function openNewPage(): void {
+  newPageError.textContent = "";
+  newPageName.value = "";
+  newPage.showModal();
+  newPageName.focus();
+}
+newPageCancel.addEventListener("click", () => newPage.close());
+newPageForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const title = newPageName.value.trim();
+  if (title === "") {
+    newPageError.textContent = "Give the page a name.";
+    return;
+  }
+  newPageError.textContent = "";
+  let made: { page?: string; note?: string; error?: string } = {};
+  try {
+    const response = await fetch("/api/new-page", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title, from: pageFrame()?.page }),
+    });
+    made = await response.json();
+    if (!response.ok) {
+      newPageError.textContent =
+        made.error ?? `The studio answered ${response.status}.`;
+      return;
+    }
+  } catch {
+    newPageError.textContent =
+      "The studio's server is not answering. The page was not made.";
+    return;
+  }
+  newPage.close();
+  say("change", made.note ?? "");
+  // Its frame arrives with the next read of the canvas, at the view's size.
+  await refresh();
+  if (viewSize !== "all" && viewSize !== "desktop") await setView(viewSize);
+  showNew(frameList().find((each) => each.page === made.page));
+});
+
+/* ---- The menu bar: what it shows, and what it asks for ---- */
+
+/** True when the inspector can add a block below the selection. */
+let insertable = false;
+document.addEventListener("studio:insertable", (event) => {
+  insertable = (event as CustomEvent<boolean>).detail;
+  publish();
+});
+
+/** Tell the menu bar what it needs to know (lib/menu.ts, MenuState),
+    once per turn of the event loop however often something changed (and
+    only after this script has run to its end). */
+function publish(): void {
+  if (publishing) return;
+  publishing = true;
+  queueMicrotask(() => {
+    publishing = false;
+    sendState();
+  });
+}
+function sendState(): void {
+  const page = pageFrame();
+  const moves = picked ? movesFor(picked.place) : null;
+  const state: Partial<MenuState> = {
+    undo: history.undo,
+    redo: history.redo,
+    block:
+      picked && moves
+        ? {
+            moves: [
+              { label: moves[0].label, blocked: moves[0].blocked },
+              { label: moves[1].label, blocked: moves[1].blocked },
+            ],
+            typeable: editableAt !== null && editableAt === picked.at,
+            canAddBelow: insertable,
+          }
+        : null,
+    page: page ? words(pageName(page.page), page.page) : null,
+    view: viewSize,
+    zoom: view.scale,
+    panelOpen,
+    clickToEdit: design,
+    content,
+    reviewing,
+    frameSelected: selected !== null,
+  };
+  document.dispatchEvent(
+    new CustomEvent("studio:menu-state", { detail: state }),
+  );
+}
+document.addEventListener("studio:menu-ask", publish);
+
+/** Zoom by a factor around the canvas's middle. */
+const zoomBy = (factor: number) => zoomButton(factor);
+
+const COMMANDS: Record<Command, () => void> = {
+  undo: () => void undoOrRedo("undo"),
+  redo: () => void undoOrRedo("redo"),
+  duplicate: () => act({ op: "duplicate" }),
+  delete: () => act({ op: "remove" }),
+  "move-back": () => act({ op: "step", by: -1 }),
+  "move-ahead": () => act({ op: "step", by: 1 }),
+  "type-text": () => {
+    if (picked && editableAt === picked.at) {
+      tell({ type: "edit-text", at: picked.at });
+    }
+  },
+  "click-to-edit": toggleDesign,
+  "view-source": () => {
+    if (picked) openSource(picked.at);
+  },
+  "view-desktop": () => void setView("desktop"),
+  "view-tablet": () => void setView("tablet"),
+  "view-phone": () => void setView("phone"),
+  "view-all": () => void setView("all"),
+  "zoom-in": () => zoomBy(1.25),
+  "zoom-out": () => zoomBy(0.8),
+  "zoom-fit": fit,
+  "zoom-selection": () => {
+    const frame = selectedFrame();
+    if (frame) fitOne(frame);
+  },
+  "zoom-100": () => zoomBy(1 / view.scale),
+  panel: togglePanel,
+  // The header carries this one out itself.
+  "advanced-mode": () => undefined,
+  "remove-frame": () => {
+    if (selected !== null) void send("DELETE", "/api/frame", { id: selected });
+  },
+  "new-page": openNewPage,
+  "insert-block": () => {
+    openForSelection();
+    document.dispatchEvent(new CustomEvent("studio:focus-insert"));
+  },
+  "check-widths": () => void checkWidths(),
+  "copy-page": () => void copyPage(),
+  articles: openArticles,
+};
+document.addEventListener("studio:command", (event) => {
+  const { command } = (event as CustomEvent<{ command: Command }>).detail;
+  COMMANDS[command]?.();
 });
 
 drawView();
+publish();
 void refresh();
 setInterval(() => {
   if (!document.hidden) void refresh();

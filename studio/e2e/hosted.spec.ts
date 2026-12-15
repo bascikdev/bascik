@@ -324,8 +324,8 @@ test("the host's theme: its brand and its links in the header, which fold into a
   const menu = page.getByTestId("studio-header-menu-button");
   await expect(menu).toBeHidden();
 
-  // A phone too narrow for the brand and both links: a menu button, on the
-  // same row, and the links in its menu.
+  // A phone: a menu button, on the same row, and the menus and the links
+  // in its sheet.
   await page.setViewportSize({ width: 300, height: 700 });
   await expect(menu).toBeVisible();
   const row = async () =>
@@ -343,10 +343,13 @@ test("the host's theme: its brand and its links in the header, which fold into a
   await expect(links.first()).toBeHidden();
   await menu.click();
   await expect(menu).toHaveAttribute("aria-expanded", "true");
-  await expect(links.first()).toBeFocused();
-  await expect(links).toHaveText(["Account", "Sign out"]);
+  // The sheet: the menus first (focus on the first, Edit), then the links.
+  await expect(page.getByTestId("studio-menu-sheet-edit-name")).toBeFocused();
+  const rows = page.getByTestId("studio-header-menu-links").getByRole("link");
+  await expect(rows).toHaveText(["Account", "Sign out"]);
+  await expect(rows.nth(1)).toHaveAttribute("href", "/signout");
   const inside = await page
-    .getByTestId("studio-header-nav")
+    .getByTestId("studio-header-account-menu")
     .evaluate((element) => {
       const box = element.getBoundingClientRect();
       return box.left >= 0 && box.right <= innerWidth;

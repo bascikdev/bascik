@@ -22,6 +22,44 @@ const VIEW = {
   help: "help for the person: copying a command",
 };
 
+/** The menu bar's items (app/src/lib/menu.ts, Command). */
+const MENU_ITEMS: Record<string, Parity> = {
+  undo: {
+    view: "undo takes back the person's own changes in the studio; an agent changes files back with edit_file",
+  },
+  redo: {
+    view: "redo makes again what the person undid in the studio; an agent changes files with edit_file",
+  },
+  duplicate: { tool: "change_element", op: "duplicate" },
+  delete: { tool: "change_element", op: "remove" },
+  "move-back": { tool: "change_element", op: "step" },
+  "move-ahead": { tool: "change_element", op: "step" },
+  "type-text": { tool: "change_element", op: "text" },
+  "click-to-edit": {
+    view: "Click to edit on or off is how the person's clicks are read",
+  },
+  "view-source": { tool: "read_file" },
+  "view-desktop": { tool: "add_frame" },
+  "view-tablet": { tool: "add_frame" },
+  "view-phone": { tool: "add_frame" },
+  "view-all": { tool: "add_frame" },
+  "zoom-in": { view: VIEW.zoom },
+  "zoom-out": { view: VIEW.zoom },
+  "zoom-fit": { view: VIEW.zoom },
+  "zoom-selection": { view: VIEW.zoom },
+  "zoom-100": { view: VIEW.zoom },
+  panel: { view: VIEW.panel },
+  "advanced-mode": {
+    view: "Simple or Advanced words are how the studio speaks to the person",
+  },
+  "remove-frame": { tool: "remove_frame" },
+  "new-page": { tool: "write_page" },
+  "insert-block": { tool: "change_element", op: "insert" },
+  "check-widths": { tool: "review_page" },
+  "copy-page": { tool: "duplicate_page" },
+  articles: { tool: "list_posts" },
+};
+
 export const PARITY: Record<string, Parity> = {
   // The header: the host's links and the words the studio speaks.
   "studio-brand": { view: "the logo leads to the host's home page" },
@@ -30,27 +68,28 @@ export const PARITY: Record<string, Parity> = {
     container: true,
   },
   "studio-header-menu-button": { view: VIEW.panel },
-  "studio-mode": {
-    view: "Simple or Advanced words are how the studio speaks to the person",
-    container: true,
-  },
-  // The canvas's toolbar.
-  "studio-canvas-zoom-out": { view: VIEW.zoom },
-  "studio-canvas-fit": { view: VIEW.zoom },
-  "studio-canvas-zoom-in": { view: VIEW.zoom },
-  "studio-canvas-mode": {
-    view: "Select on or off is how the person's clicks are read",
-  },
-  "studio-canvas-frames": { view: VIEW.zoom },
-  "studio-canvas-review": { tool: "review_page" },
-  "studio-canvas-articles": { tool: "list_posts" },
-  "studio-canvas-phone": { tool: "add_frame" },
-  "studio-canvas-tablet": { tool: "add_frame" },
-  "studio-canvas-copy": { tool: "duplicate_page" },
-  "studio-canvas-remove": { tool: "remove_frame" },
-  "studio-canvas-more": { view: VIEW.panel },
-  "studio-canvas-panel": { view: VIEW.panel },
+  // The header's row: the zoom readout and the panel button.
+  "studio-zoom": { view: VIEW.zoom },
+  "studio-panel-toggle": { view: VIEW.panel },
   "studio-canvas-offer-phone": { tool: "add_frame" },
+  // The menu bar: each menu's name, and its items (MENU_ITEMS), in the
+  // dropdown menus and in the phone's sheet.
+  ...Object.fromEntries(
+    ["edit", "view", "insert", "site"].flatMap((menu) => [
+      [`studio-menu-${menu}`, { view: VIEW.panel }],
+      [`studio-menu-sheet-${menu}-name`, { view: VIEW.panel }],
+    ]),
+  ),
+  ...Object.fromEntries(
+    Object.entries(MENU_ITEMS).flatMap(([command, parity]) => [
+      [`studio-menu-item-${command}`, parity],
+      [`studio-menu-sheet-item-${command}`, parity],
+    ]),
+  ),
+  // Insert, New page: its name, then add or cancel.
+  "studio-new-page-name": { tool: "write_page" },
+  "studio-new-page-add": { tool: "write_page" },
+  "studio-new-page-cancel": { view: VIEW.panel },
   // A frame: its title moves it, its corner resizes it.
   "studio-frame-title": { tool: "place_frame" },
   "studio-frame-grip": { tool: "place_frame" },
@@ -64,6 +103,7 @@ export const PARITY: Record<string, Parity> = {
   "studio-context-move-ahead": { tool: "change_element", op: "step" },
   "studio-context-duplicate": { tool: "change_element", op: "duplicate" },
   "studio-context-delete": { tool: "change_element", op: "remove" },
+  "studio-context-insert": { tool: "change_element", op: "insert" },
   // The inspector.
   "studio-inspector-path": { view: VIEW.select, container: true },
   "studio-inspector-enter": { view: VIEW.select },

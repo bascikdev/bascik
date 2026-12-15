@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { choose } from "./menu.ts";
 
 // Frames never overlap (Collin, 13 Dec 2026, at 800px wide and 17%: "the UI
 // of the pages is overlapping"). A frame's title is drawn at one size on
@@ -6,8 +7,8 @@ import { expect, test, type Page } from "@playwright/test";
 // canvas is zoomed; the canvas lays the rows out by the frames' drawn
 // heights, title included, so no two frame boxes (title and page) ever
 // intersect. Checked mechanically at several window widths and zooms, after
-// "Fit", and after choosing one frame and then every frame again in the
-// frame switcher.
+// "Fit", after zooming to one frame and then every frame again, and with
+// the desktop frames alone (View as desktop).
 
 interface Frame {
   id: string;
@@ -78,24 +79,26 @@ test("frames never overlap, at any zoom, width or frame choice", async ({
         );
         expect(await overlaps(page), `${width}px wide at ${scale}`).toEqual([]);
       }
-      // Fit, then one frame and every frame again from the switcher (set
-      // as a person's choice does, whether it sits in the toolbar or in its
-      // More menu at this width).
-      await page.getByTestId("studio-canvas-fit").click();
+      // Fit, then one frame (View, Zoom to the selected frame), every frame
+      // again, and the desktop frames alone (View as desktop: every page
+      // has one, so nothing is added), from the menu bar or, at 360, its
+      // sheet.
+      await choose(page, "view", "zoom-fit");
       expect(await overlaps(page), `${width}px wide, fitted`).toEqual([]);
-      const choose = (value: "last" | "") =>
-        page.getByTestId("studio-canvas-frames").evaluate((select, value) => {
-          const element = select as HTMLSelectElement;
-          element.value =
-            value === "last"
-              ? element.options[element.options.length - 1].value
-              : "";
-          element.dispatchEvent(new Event("change"));
-        }, value);
-      await choose("last");
+      await page
+        .getByTestId("studio-frame")
+        .last()
+        .getByTestId("studio-frame-title")
+        .focus();
+      await choose(page, "view", "zoom-selection");
       expect(await overlaps(page), `${width}px wide, one frame`).toEqual([]);
-      await choose("");
+      await choose(page, "view", "zoom-fit");
       expect(await overlaps(page), `${width}px wide, every frame`).toEqual([]);
+      await choose(page, "view", "view-desktop");
+      expect(await overlaps(page), `${width}px wide, desktop`).toEqual([]);
+      await page.evaluate(() =>
+        localStorage.setItem("bascik-studio-view-size", "all"),
+      );
     }
     // Dragging a frame by its title into a row of its own, under the
     // others: the rows are placed again at every move, so nothing overlaps

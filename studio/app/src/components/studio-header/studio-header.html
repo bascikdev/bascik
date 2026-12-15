@@ -1,5 +1,9 @@
 <!-- @bascik
-The studio's header: the brand (logo, and its label while there is room) and the host's links. With no theme it is Bascik Studio's logo, no links, and the Simple/Advanced switch; a theme (`--theme`, `src/theme.ts`) names the brand, where the logo leads (`home`), and links, so a host gives people their way around without the studio knowing about accounts. A theme with an `account` puts one person icon button at the end of the bar, opening the account menu (the host's links, the Simple/Advanced switch as one row showing its state, and the host's last item, such as sign-out); the switch then leaves the bar. A theme with an `assistant` adds a small status link before it: a dot and "AI connected", "Connect AI", or "AI assistant" when the studio could not check (`lib/assistant.ts`, the same state as the panel's section). The bar is one row at every width: when the links do not fit beside the brand they move behind a menu button, whose menu opens under it (adapted from the `site-header` example component: measured, not set by breakpoints); with an account menu, a phone (under 640px) or a bar that does not fit shows only the brand and the menu button, and its menu holds the status, the links and the account menu's rows.
+The studio's top bar: the brand (logo, and its label while there is room), the menu bar (Edit, View, Insert, Site: `lib/menu.ts` states every item's rules, `menubar.ts` draws them and follows the WAI-ARIA menubar pattern), the host's links, the canvas's zoom as a small readout (a click zooms to 100%) and the button that shows or hides the panel. With no theme it is Bascik Studio's logo and no links, and Advanced mode is an item of View. A theme (`--theme`, `src/theme.ts`) names the brand, where the logo leads (`home`), and links. A theme with an `account` puts one person icon button at the end of the bar, opening the account menu (the host's links, the Simple/Advanced switch as one row showing its state, and the host's last item, such as sign-out); Advanced mode then lives there, not in View. A theme with an `assistant` adds a small status link before it: a dot and "AI connected", "Connect AI", or "AI assistant" when the studio could not check (`lib/assistant.ts`, the same state as the panel's section).
+
+The bar is one row at every width (UI rule 1): on a phone (under 640px), or whenever it does not fit, it shows only the brand and a menu button, whose sheet holds the menus as sections (each opens in place), then the status, the host's links and the account menu's rows (UI rule 2). Measured, not set by breakpoints.
+
+Events, on `document`: it sends `studio:command` (`{ command }`, a `Command` of `lib/menu.ts`) when an item is chosen or its shortcut pressed, and listens for `studio:menu-state` (part of a `MenuState`: what the canvas knows, such as the selection, the zoom and what Undo would take back) and `studio:menu-key` (a key pressed in a frame's page, to run its shortcut). It sends `studio:menu-ask` once at start, for the canvas to send its state.
 
 Props and slots: none. Around it: the page's first row, above `<main>`. It reads `/api/theme/theme.json` once and sets the document's title to the brand's name.
 -->
@@ -46,34 +50,204 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
     font-weight: 700;
     letter-spacing: -0.01em;
   }
-  /* The nav is also the menu's popover: these rules undo the browser's
-     popover styles while it sits in the bar. */
+  /* The host's links take the room left in the row; what is right of
+     them sits at the end. */
   .nav {
-    position: static;
     display: flex;
     flex: 1 1 0;
     min-inline-size: 0;
-    inline-size: auto;
-    block-size: auto;
-    margin: 0;
-    padding: 0;
     overflow: hidden;
-    border: 0;
-    background: none;
-    color: inherit;
   }
-  /* Simple | Advanced: two ordinary buttons side by side; the chosen one
-     is pressed (aria-pressed), drawn as every pressed toggle is
-     (style.css), so neither looks disabled. */
-  .mode {
+  /* The menu bar: Edit, View, Insert, Site, as a desktop app has them. */
+  .menubar {
     display: flex;
     flex: none;
-    gap: var(--space-1);
-    align-self: center;
-    margin-inline-start: auto;
+    align-items: center;
+    gap: 2px;
   }
-  .mode-option {
+  .menubar > [role="menuitem"] {
+    min-block-size: var(--control);
     padding-inline: var(--space-2);
+    border: 0;
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--text);
+    font-weight: 500;
+  }
+  .menubar > [role="menuitem"]:hover,
+  .menubar > [aria-expanded="true"] {
+    background: var(--pressed);
+  }
+  .menubar > [role="menuitem"]:focus-visible {
+    outline-offset: -2px;
+  }
+  /* A dropdown menu: rows under its name, on the panel's surface. The
+     script sets its top and left. */
+  .menus [role="menu"] {
+    position: fixed;
+    inset: auto;
+    min-inline-size: 15rem;
+    max-inline-size: min(22rem, calc(100vw - 2 * var(--space-2)));
+    max-block-size: calc(100dvh - 4rem);
+    margin: 0;
+    padding: var(--space-1);
+    overflow: auto;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--float);
+  }
+  .menus [role="menu"]:popover-open {
+    display: flex;
+    flex-direction: column;
+  }
+  /* One item: a check (for a choice), its words and its keys, on one
+     center line; an item that is off says why under its words. The items
+     are drawn by menubar.ts, so they are reached by attribute (Bascik
+     scopes a tag selector to the component's own markup). A chosen item
+     shows its check, never the pressed fill of a button. */
+  .menus [role="menu"] > [data-command],
+  .sections [data-command] {
+    display: grid;
+    grid-template-columns: 1rem minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--space-2);
+    inline-size: 100%;
+    min-block-size: 2.25rem;
+    padding: var(--space-1) var(--space-2);
+    border: 0;
+    border-radius: var(--r-sm);
+    background: none;
+    box-shadow: none;
+    color: var(--text);
+    font-weight: 400;
+    text-align: start;
+  }
+  .sections [data-command] {
+    min-block-size: 2.75rem;
+  }
+  .menus [role="menu"] > [data-command]:hover:not([aria-disabled="true"]),
+  .menus [role="menu"] > [data-command]:focus-visible,
+  .sections [data-command]:hover:not([aria-disabled="true"]) {
+    background: var(--elevated);
+  }
+  .menus [role="menu"] > [data-command]:focus-visible,
+  .sections [data-command]:focus-visible {
+    outline-offset: -2px;
+  }
+  .menus [aria-disabled="true"],
+  .sections [aria-disabled="true"] {
+    cursor: default;
+  }
+  /* An item that is off looks off (UI rule 7): the disabled text color;
+     why it is off is in the muted text under it, which stays readable. */
+  .menus [aria-disabled="true"] :is([data-part="label"], [data-part="keys"]),
+  .sections
+    [aria-disabled="true"]
+    :is([data-part="label"], [data-part="keys"]) {
+    color: var(--disabled-text);
+  }
+  :is(.menus, .sections) [data-part="check"] {
+    display: flex;
+    color: var(--text);
+  }
+  :is(.menus, .sections) [data-part="words"] {
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+    white-space: normal;
+  }
+  :is(.menus, .sections) [data-part="note"] {
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+  }
+  /* Why the items above it are off, once for all of them. */
+  :is(.menus, .sections) [data-part="group-note"] {
+    margin: 0;
+    max-inline-size: 18rem;
+    padding: 0 var(--space-2) var(--space-1) calc(1rem + 2 * var(--space-2));
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+  }
+  :is(.menus, .sections) [data-part="keys"] {
+    padding-inline-start: var(--space-3);
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .menus [role="separator"],
+  .sections [role="separator"] {
+    inline-size: 100%;
+    margin: var(--space-1) 0;
+    border: 0;
+    border-block-start: 1px solid var(--border-strong);
+    opacity: 0.4;
+  }
+  /* The zoom readout and the panel button, at the end of the row. */
+  .zoom {
+    flex: none;
+    min-inline-size: 3.5rem;
+    padding-inline: var(--space-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .panel {
+    flex: none;
+    inline-size: var(--control);
+    padding: 0;
+  }
+  /* The menus on a phone: a section each, opened in place. */
+  .sections {
+    display: flex;
+    flex-direction: column;
+  }
+  /* A line between the menus and the rows after them (the host's links,
+     the account), as between a menu's groups; none when nothing follows. */
+  .sections:has(~ .account-list > *, ~ .switch-row:not([hidden])) {
+    margin-block-end: var(--space-1);
+    padding-block-end: var(--space-1);
+    border-block-end: 1px solid
+      color-mix(in srgb, var(--border-strong) 40%, transparent);
+  }
+  .sections [data-part="summary"] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-block-size: 2.75rem;
+    padding-inline: var(--space-3);
+    border-radius: var(--r-sm);
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+  }
+  .sections [data-part="summary"]::-webkit-details-marker {
+    display: none;
+  }
+  .sections [data-part="summary"]::after {
+    inline-size: 0.5rem;
+    block-size: 0.5rem;
+    border-block-end: 1.5px solid currentColor;
+    border-inline-end: 1.5px solid currentColor;
+    content: "";
+    rotate: 45deg;
+    translate: 0 -2px;
+  }
+  .sections [open] > [data-part="summary"]::after {
+    rotate: 225deg;
+    translate: 0 2px;
+  }
+  .sections [data-part="summary"]:hover {
+    background: var(--pressed);
+  }
+  .sections [data-part="summary"]:focus-visible {
+    outline-offset: -2px;
+  }
+  .sections [data-part="items"] {
+    display: flex;
+    flex-direction: column;
+    padding: 0 0 var(--space-1) var(--space-2);
   }
   .list {
     display: flex;
@@ -162,6 +336,16 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
   .account-button[aria-expanded="true"] {
     background: var(--pressed);
   }
+  /* The menu button is a button like the zoom and panel buttons beside it
+     on a wider window: its fill and edge show it can be pressed (UI rule
+     7). The person icon stays an icon, as an account menu's is. */
+  .menu-button {
+    border: var(--line) solid var(--border-strong);
+    background: var(--button);
+  }
+  .menu-button:hover {
+    background: var(--elevated);
+  }
   .account-button {
     margin-inline-start: 0;
   }
@@ -179,7 +363,9 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
     display: flex;
     flex-direction: column;
     inline-size: min(18rem, calc(100vw - 2 * var(--space-2)));
+    max-block-size: calc(100dvh - 4rem);
     margin: 0;
+    overflow: auto;
     padding: var(--space-1);
     border: 1px solid var(--border-strong);
     border-radius: var(--r);
@@ -313,49 +499,14 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
         rotate 150ms ease-out;
     }
   }
-  /* With an account menu, collapsed: the brand and the menu button only. */
-  .header[data-collapsed] .bar > .nav,
-  .header[data-collapsed] .bar > .chip,
-  .header[data-collapsed] .bar > .account-button {
+  /* Collapsed: the brand and the menu button only. */
+  .header[data-collapsed] .bar > :not(.brand, .menu-button) {
     display: none;
   }
   /* The account menu's copy of the status and the bar's links shows only
      while they are not in the bar. */
   .header:not([data-collapsed]) .collapsed-only {
     display: none;
-  }
-  /* Collapsed: the links did not fit, so the nav leaves the bar. */
-  .bar:has(> .menu-button:not([hidden])) .nav:not(:popover-open) {
-    display: none;
-  }
-  /* The open menu: a list under the button, right edges lined up; the
-     script sets its top and right. */
-  .nav:popover-open {
-    position: fixed;
-    inset: auto auto auto auto;
-    display: block;
-    min-inline-size: 12rem;
-    padding: var(--space-1);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--r);
-    background: var(--elevated);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
-  }
-  .nav:popover-open .list {
-    flex-direction: column;
-    gap: 0;
-    margin: 0;
-  }
-  /* In the menu the switch is its first row, with room around it. */
-  .nav:popover-open .mode {
-    justify-content: stretch;
-    margin: var(--space-1) var(--space-1) var(--space-2);
-  }
-  .nav:popover-open .mode-option {
-    flex: 1 1 0;
-  }
-  .nav:popover-open .link {
-    padding-inline: var(--space-3);
   }
 </style>
 <header class="header" id="header" data-testid="studio-header">
@@ -372,46 +523,54 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
         >Studio</span
       ></a
     >
+    <!-- The menu bar; menubar.ts draws its menus from lib/menu.ts. -->
+    <div
+      class="menubar"
+      id="menubar"
+      role="menubar"
+      aria-label="Studio"
+      data-testid="studio-menubar"
+    ></div>
     <nav
       class="nav"
       id="nav"
       aria-label="Account and site"
-      popover
       data-testid="studio-header-nav"
     >
-      <!-- The studio's words: plain (Simple) or the developer's terms
-           (Advanced). A setting, so it sits with the links and folds into
-           the menu with them. -->
-      <div
-        class="mode"
-        id="mode"
-        role="group"
-        aria-label="Words the studio uses"
-        data-testid="studio-mode"
-      >
-        <button
-          type="button"
-          class="mode-option"
-          id="mode-simple"
-          aria-pressed="false"
-          title="Plain words, for editing your site without code"
-          data-testid="studio-mode-simple"
-        >
-          Simple
-        </button>
-        <button
-          type="button"
-          class="mode-option"
-          id="mode-advanced"
-          aria-pressed="false"
-          title="The developer's terms: components, props, variants and the code"
-          data-testid="studio-mode-advanced"
-        >
-          Advanced
-        </button>
-      </div>
       <ul class="list" id="list" data-testid="studio-header-links"></ul>
     </nav>
+    <button
+      class="zoom"
+      type="button"
+      id="zoom"
+      title="Zoom to 100%"
+      data-testid="studio-zoom"
+    >
+      100%
+    </button>
+    <button
+      class="panel"
+      type="button"
+      id="panel"
+      aria-label="Panel"
+      aria-expanded="true"
+      title="Show or hide the panel (what is selected, the review, and your AI assistant)"
+      data-testid="studio-panel-toggle"
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <rect
+          x="2"
+          y="2.75"
+          width="12"
+          height="10.5"
+          rx="1.5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+        />
+        <path d="M10 3v10" stroke="currentColor" stroke-width="1.5" />
+      </svg>
+    </button>
     <a
       class="chip"
       id="chip"
@@ -451,8 +610,8 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
       class="menu-button"
       id="menu-button"
       type="button"
-      popovertarget="nav"
-      aria-controls="nav"
+      popovertarget="account"
+      aria-controls="account"
       aria-expanded="false"
       aria-label="Menu"
       data-testid="studio-header-menu-button"
@@ -461,9 +620,11 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
       <span class="menu-icon"></span>
     </button>
   </div>
-  <!-- The account menu (a theme's `account`): the person icon opens it;
-       on a phone the menu button does, and the status and the links are
-       its first rows. -->
+  <!-- The dropdown menus of the menu bar (menubar.ts). -->
+  <div class="menus" id="menus" data-testid="studio-menus"></div>
+  <!-- The account menu (a theme's `account`): the person icon opens it.
+       Collapsed (a phone, or a bar that does not fit) the menu button opens
+       it, and the status, the menus and the links are its first rows. -->
   <div
     class="account"
     id="account"
@@ -479,6 +640,11 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
       ><span class="dot" aria-hidden="true"></span
       ><span id="menu-assistant-text">AI assistant</span></a
     >
+    <div
+      class="sections collapsed-only"
+      id="sections"
+      data-testid="studio-header-menu-sections"
+    ></div>
     <ul
       class="account-list collapsed-only"
       id="menu-links"
@@ -493,6 +659,7 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
       type="button"
       class="row switch-row"
       id="menu-mode"
+      hidden
       role="switch"
       aria-checked="false"
       data-testid="studio-header-menu-mode"
