@@ -42,6 +42,22 @@ const shelf = (page: Page) =>
 const shelfFrame = (page: Page) =>
   page.getByTestId("studio-frame").filter({ hasText: "shelf.html" });
 
+/**
+ * Click an element in the frame until the inspector shows it. Every save
+ * reloads the frame, and its page is drawn a few milliseconds before the
+ * studio's script runs in it (dev scripts load last): a click in that moment
+ * selects nothing, so it is made again, as a person would.
+ */
+const selectCard = async (page: Page, author: string, title: string) => {
+  await expect(async () => {
+    await shelf(page).getByText(author).first().click();
+    await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+      title,
+      { timeout: 2000 },
+    );
+  }).toPass({ timeout: 15_000 });
+};
+
 /** Wait until the frame shows the file as it is now, not as it was. */
 const drawn = async (page: Page) => {
   await expect(shelf(page).locator("main")).toHaveAttribute(
@@ -588,7 +604,7 @@ test("a change still waiting when another element is selected is not made to it,
 test("Move up, Move down, Duplicate and Delete change the order in the file, and say where the element goes", async ({
   page,
 }) => {
-  await shelf(page).getByText("Grace Lin").click();
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
   const back = page.getByTestId("studio-inspector-move-back");
   const ahead = page.getByTestId("studio-inspector-move-ahead");
   // The cards sit in a column, so the moves read up and down.
@@ -610,28 +626,26 @@ test("Move up, Move down, Duplicate and Delete change the order in the file, and
   await expect.poll(source).toBe(SHELF_HTML);
 
   // The heading is the first element in <main>: Move up is off, and says why.
-  // The two moves reload the frame, and its page is drawn a few milliseconds
-  // before the studio's script runs in it (dev scripts load last): a click
-  // in that moment selects nothing, so it is made again, as a person would.
+  // Clicked again when the moves' reload took the click (see selectCard).
   await drawn(page);
   await expect(async () => {
     await shelf(page).getByRole("heading", { level: 1 }).click();
     await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
       "<h1>",
-      { timeout: 1000 },
+      { timeout: 2000 },
     );
-  }).toPass({ timeout: 10_000 });
+  }).toPass({ timeout: 15_000 });
   await expect(back).toBeDisabled();
   await expect(back).toHaveAttribute("title", "It is already the first.");
   await expect(ahead).toBeEnabled();
   expect(source()).toBe(SHELF_HTML);
 
-  await shelf(page).getByText("Sam Rivera").click();
+  await selectCard(page, "Sam Rivera", "Shipping Small Changes");
   await expect(ahead).toBeDisabled();
   await page.getByTestId("studio-inspector-duplicate").click();
   await expect(shelf(page).getByTestId("book-card")).toHaveCount(4);
   await drawn(page);
-  await shelf(page).getByText("Sam Rivera").first().click();
+  await selectCard(page, "Sam Rivera", "Shipping Small Changes");
   await expect(
     page.getByTestId("studio-inspector-remove"),
   ).toHaveAccessibleName("Delete");
