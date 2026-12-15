@@ -456,6 +456,8 @@ test.each([
   "closed",
   "unrelated-503",
   "launch",
+  "launch-old-keys-first",
+  "launch-old-keys-stay",
   "wrong-webhook",
   "launch-closed",
   "refund-permission",
@@ -530,12 +532,16 @@ test.each([
           if(url.origin!==${JSON.stringify(launch ? "https://shop.bascik.dev" : "https://bascik-shop-production.collin-inbox.workers.dev")})throw Error("Wrong production smoke origin");
           calls.push(url.pathname);writeFileSync("calls.json",JSON.stringify(calls));
           if(url.pathname==="/")return new Response("Prelaunch");
-          if(url.pathname==="/api/quote")return Response.json({error:${JSON.stringify(state === "launch" ? "Enter your delivery details." : state === "closed" || state === "launch-closed" ? "Checkout is not open yet. Please check back soon." : "Missing runtime credentials")}}, {status:${state === "launch" ? 400 : 503}});
+          if(url.pathname==="/api/quote")return Response.json({error:${JSON.stringify(state.startsWith("launch") && state !== "launch-closed" ? "Enter your delivery details." : state === "closed" || state === "launch-closed" ? "Checkout is not open yet. Please check back soon." : "Missing runtime credentials")}}, {status:${state.startsWith("launch") && state !== "launch-closed" ? 400 : 503}});
           if(url.pathname==="/api/webhooks/stripe"){
             const header=init.headers["stripe-signature"];
             const timestamp=header.match(/t=(\\d+)/)[1];
             const expected=createHmac("sha256",process.env.STRIPE_WEBHOOK_SECRET).update(timestamp+"."+init.body).digest("hex");
             if(!header.endsWith("v1="+expected)||JSON.parse(init.body).type!=="prelaunch.probe")throw Error("Unsafe Stripe probe");
+            // The version before this deploy answers first, with its old keys.
+            const tries=calls.filter((call)=>call===url.pathname).length;
+            if(${JSON.stringify(state)}==="launch-old-keys-stay"||(${JSON.stringify(state)}==="launch-old-keys-first"&&tries<3))
+              return Response.json({error:"Invalid payment signature."},{status:400});
           }else if(url.pathname==="/api/webhooks/printful"){
             const expected=createHmac("sha256",Buffer.from(process.env.PRINTFUL_WEBHOOK_SECRET,"hex")).update(init.body).digest("hex");
             if(init.headers["x-pf-webhook-signature"]!==expected||init.headers["x-pf-webhook-public-key"]!==process.env.PRINTFUL_WEBHOOK_PUBLIC_KEY||
@@ -603,7 +609,19 @@ test.each([
           "ORDER_TOKEN_SECRET",
         ]);
       }
-      if (state === "closed" || state === "launch") {
+      const stripeProbes = calls.filter(
+        (call: string) => call === "/api/webhooks/stripe",
+      ).length;
+      if (state === "launch-old-keys-stay") {
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain(
+          "Production stripe signature probe failed: HTTP 400",
+        );
+        expect(stripeProbes).toBe(6);
+      } else if (
+        ["closed", "launch", "launch-old-keys-first"].includes(state)
+      ) {
+        expect(stripeProbes).toBe(state === "launch-old-keys-first" ? 3 : 1);
         expect(result.status, result.stderr).toBe(0);
         expect(calls).toContain("/api/webhooks/stripe");
         expect(calls).toContain("/api/webhooks/printful");
