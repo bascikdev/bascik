@@ -715,6 +715,11 @@ describe("BOOT_PAGE_HTML", () => {
     expect(html).toContain('<div class="spinner"></div>');
   });
 
+  it("names an empty icon, so the browser never asks for a missing /favicon.ico", () => {
+    const [head] = BOOT_PAGE_HTML.toString("utf8").split("</head>");
+    expect(head).toContain('<link rel="icon" href="data:,">');
+  });
+
   it("contains inlined live-reload script for boot endpoint", () => {
     const html = BOOT_PAGE_HTML.toString("utf8");
     expect(html).toContain("/bascik-live-reload?boot=1");
