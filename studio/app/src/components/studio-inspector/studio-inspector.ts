@@ -174,15 +174,57 @@ const clone = (template: HTMLTemplateElement): HTMLElement =>
 const part = <T extends HTMLElement>(element: HTMLElement, name: string): T =>
   byId<T>(element.querySelector<HTMLElement>(`[data-part="${name}"]`));
 
-/** Send a change for the shown element, and tell the canvas its new mark. */
 /**
  * What a save hook said about the last change (it was saved; its backup or
  * history may be missing), shown once the element is read again.
  */
 let saveWarning = "";
 
-/** True when the change was saved. */
-async function change(body: object): Promise<boolean> {
+/** The change being sent, which the next one waits for. */
+let changing: Promise<unknown> = Promise.resolve();
+/**
+ * Counts the elements a person selected. A change's own answer moves the
+ * selection to the same element's new place, and is not counted.
+ */
+let chosen = 0;
+/** True while the canvas is told where the changed element now is. */
+let following = false;
+
+/**
+ * Wait until the selection is read. A redrawn frame asks for another
+ * reading, which replaces the one in progress, so the last one counts.
+ */
+async function selectionRead(): Promise<void> {
+  let last: Promise<void>;
+  do {
+    last = reading;
+    await last;
+  } while (last !== reading);
+}
+
+/**
+ * Change the shown element, one change at a time. A change asked for while
+ * the one before is being saved, or its element read again in its new
+ * place, waits for that: a quick second click is never dropped. When the
+ * person selected another element meanwhile it is not made, and says so.
+ * True when the change was saved.
+ */
+function change(body: object): Promise<boolean> {
+  const meant = chosen;
+  const sent = changing.then(async () => {
+    if (!shown) await selectionRead();
+    if (meant === chosen) return send(body);
+    await selectionRead();
+    note.textContent =
+      "The last change was not made: another element was selected first.";
+    return false;
+  });
+  changing = sent;
+  return sent;
+}
+
+/** Send a change for the shown element, and tell the canvas its new mark. */
+async function send(body: object): Promise<boolean> {
   if (!shown) {
     note.textContent =
       "The selection is still being read. Try again in a moment.";
@@ -209,11 +251,13 @@ async function change(body: object): Promise<boolean> {
     }
     saveWarning = data.warnings?.join(" ") ?? "";
     note.textContent = saveWarning;
+    following = true;
     document.dispatchEvent(
       new CustomEvent("studio:changed", {
         detail: { from, at: data.at ?? null, version: data.version },
       }),
     );
+    following = false;
     return true;
   } catch {
     note.textContent =
@@ -847,7 +891,10 @@ async function show(pick: Pick | null): Promise<void> {
   const mine = ++turn;
   // Another element, or none: a color being picked for the one before is
   // not saved, so the frames stop showing it.
-  if (lastPick?.at !== pick?.at) clearPreview();
+  if (lastPick?.at !== pick?.at) {
+    clearPreview();
+    if (!following) chosen++;
+  }
   lastPick = pick;
   // The same element read again (its frame redrew) stays the one a change
   // is made to until the new reading arrives; a change made with the old

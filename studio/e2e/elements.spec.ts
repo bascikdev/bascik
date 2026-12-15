@@ -523,6 +523,68 @@ test("a component is added after the selection, and its props are offered with t
   expect(source()).toContain("      <book-card />\n");
 });
 
+test("a second move clicked before the first is saved and read again is made too, never dropped", async ({
+  page,
+}) => {
+  await shelf(page).getByText("Grace Lin").click();
+  await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+    "Refactoring the Monolith",
+  );
+  // A slow server: each change, and each reading after it, takes a while.
+  const asked: string[] = [];
+  await page.route("**/api/element*", async (route) => {
+    asked.push(route.request().method());
+    await new Promise((done) => setTimeout(done, 400));
+    await route.continue();
+  });
+  const back = page.getByTestId("studio-inspector-move-back");
+  const ahead = page.getByTestId("studio-inspector-move-ahead");
+  // Clicked while the first move is being saved.
+  await ahead.click();
+  await back.click();
+  await expect.poll(() => asked.filter((m) => m === "POST").length).toBe(2);
+  await expect.poll(source).toBe(SHELF_HTML);
+  await drawn(page);
+  // Clicked while the moved element is being read again.
+  asked.length = 0;
+  await ahead.click();
+  await expect.poll(() => asked.join(" ")).toContain("POST GET");
+  await back.click();
+  await expect.poll(() => asked.filter((m) => m === "POST").length).toBe(2);
+  await expect.poll(source).toBe(SHELF_HTML);
+});
+
+test("a change still waiting when another element is selected is not made to it, and says so", async ({
+  page,
+}) => {
+  await shelf(page).getByText("Grace Lin").click();
+  await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+    "Refactoring the Monolith",
+  );
+  let posts = 0;
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route("**/api/element*", async (route) => {
+    if (route.request().method() === "POST") {
+      posts++;
+      await held;
+    }
+    await route.continue();
+  });
+  await page.getByTestId("studio-inspector-move-ahead").click();
+  await page.getByTestId("studio-inspector-remove").click();
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
+  release();
+  await expect(page.getByTestId("studio-inspector-note")).toHaveText(
+    "The last change was not made: another element was selected first.",
+  );
+  expect(posts).toBe(1);
+  // The move was saved; nothing was deleted.
+  expect(source()).toContain("<h1>Staff picks</h1>");
+  expect(source()).toContain("Grace Lin");
+});
+
 test("Move up, Move down, Duplicate and Delete change the order in the file, and say where the element goes", async ({
   page,
 }) => {
@@ -548,9 +610,17 @@ test("Move up, Move down, Duplicate and Delete change the order in the file, and
   await expect.poll(source).toBe(SHELF_HTML);
 
   // The heading is the first element in <main>: Move up is off, and says why.
+  // The two moves reload the frame, and its page is drawn a few milliseconds
+  // before the studio's script runs in it (dev scripts load last): a click
+  // in that moment selects nothing, so it is made again, as a person would.
   await drawn(page);
-  await shelf(page).getByRole("heading", { level: 1 }).click();
-  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
+  await expect(async () => {
+    await shelf(page).getByRole("heading", { level: 1 }).click();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<h1>",
+      { timeout: 1000 },
+    );
+  }).toPass({ timeout: 10_000 });
   await expect(back).toBeDisabled();
   await expect(back).toHaveAttribute("title", "It is already the first.");
   await expect(ahead).toBeEnabled();

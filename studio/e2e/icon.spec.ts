@@ -103,7 +103,9 @@ async function load(page: Page, url: string) {
     }
   });
   page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
+    if (message.type() === "error") {
+      errors.push(`${message.text()} ${message.location().url}`);
+    }
   });
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(url);
