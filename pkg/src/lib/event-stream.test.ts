@@ -327,9 +327,11 @@ describe("openEventSink", () => {
 
   it("refuses a folder, naming where it came from", async () => {
     await mkdir(join(dir, "logs"));
-    expect(() => openEventSink("logs", "BASCIK_EVENTS", dir)).toThrow(
-      '[bascik] error: BASCIK_EVENTS "logs" is a folder. Name a file, such as logs/events.ndjson.',
-    );
+    // The same file is named however many slashes the folder was given with.
+    for (const target of ["logs", "logs/", "logs///"])
+      expect(() => openEventSink(target, "BASCIK_EVENTS", dir)).toThrow(
+        `[bascik] error: BASCIK_EVENTS "${target}" is a folder. Name a file, such as ${join("logs", "events.ndjson")}.`,
+      );
   });
 
   it("appends: a second run adds to the file after the first", async () => {

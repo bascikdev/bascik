@@ -37,7 +37,7 @@
 
 import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, mkdirSync, openSync, writeSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import {
   BuildScriptError,
   ComponentCssSyntaxError,
@@ -311,7 +311,7 @@ const openFailureMessage = (
     case "EEXIST":
       return `${prefix}: cannot create the folder ${dirname(path)}, because a file is in the way. Name a path whose folders are folders.`;
     case "EISDIR":
-      return `${prefix} is a folder. Name a file, such as ${target.replace(/[\\/]+$/, "")}/events.ndjson.`;
+      return `${prefix} is a folder. Name a file, such as ${join(target, "events.ndjson")}.`;
     case "EACCES":
     case "EPERM":
       return `${prefix}: permission denied writing ${path}. Name a file you can write.`;
