@@ -44,6 +44,9 @@ export const SHIPPED = {
     "adapters/netlify/tsconfig.build.json",
     "adapters/netlify/tsconfig.json",
   ],
+  // dist/ is built from src/ by tsconfig.build.json; components/ ships as
+  // source for projects to copy (its tests do not ship).
+  ai: ["ai/src", "ai/components", "ai/tsconfig.build.json", "ai/tsconfig.json"],
   // The VSIX bundles the language server from source (build.mjs), so a
   // change under lsp/src ships in the extension too.
   extension: [

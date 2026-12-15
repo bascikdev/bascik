@@ -1,0 +1,4 @@
+# The spoken tours are committed (.fraktul/voice/<tour>/<step>.mp3 and voice.json). The per-sentence
+# recordings they are cut from are a local cache, and a built map is rebuilt from the model.
+.fraktul/voice/cache/
+fraktul-dist/

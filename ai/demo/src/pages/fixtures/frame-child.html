@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bascik Chat: a framed page</title>
+    <meta
+      name="description"
+      content="A fixture for the browser specs: the framed side of a frame channel."
+    />
+    <meta name="robots" content="noindex" />
+  </head>
+  <body>
+    <!-- For e2e/page-modules.spec.ts: answers the page that frames it. -->
+    <p data-testid="frame-child">The shelf, framed.</p>
+    <script type="text/typescript">
+      import { createParentChannel } from "../../../../components/page/frame-channel.ts";
+
+      const channel = createParentChannel(location.origin, {
+        accept: ["ping"],
+        onMessage: (message) => {
+          channel.send({ type: "pong", echo: String(message.text ?? "") });
+        },
+      });
+      channel.send({ type: "ready" });
+      // A message from this frame that the page does not accept.
+      channel.send({ type: "steal", what: "cookies" });
+    </script>
+  </body>
+</html>

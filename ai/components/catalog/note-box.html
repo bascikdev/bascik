@@ -1,0 +1,20 @@
+<!-- @bascik
+A boxed note for a warning, a limit, or a caveat the reader must not miss: a short title, and the note as content. Use it sparingly.
+-->
+<style>
+  .note {
+    margin: 0;
+    padding: 0.6rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font-size: var(--text-small, 0.875rem);
+  }
+  .title {
+    display: block;
+    font-weight: 600;
+  }
+</style>
+<aside class="note" data-testid="note-box">
+  <strong class="title" data-bascik-prop-title></strong>
+  <span data-bascik-slot></span>
+</aside>

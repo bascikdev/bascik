@@ -1,0 +1,592 @@
+<!-- @bascik
+The optional client runtime. Without it every form in the chat is a page load, and every message is answered. With it a form is sent with fetch and the page it answers with is streamed into the open one: no reload, an instant echo of the message, a Stop button, and component scripts that start as their component arrives. It also watches the sandboxed frames of `html-app` pages the model writes: without it such a frame keeps its first height, offers no replies, and is never stopped when it navigates (see the catalog's `html-app` fence). Put it in the page before the thread: where a component script runs where it sits (the dev server, or `minify.html: false`), it must be listening before a reply that is still arriving shows a form. It has no props, no slots and no element of its own.
+
+Around it: it takes every `method="post"` form inside a `data-chat` element (inside `<main>` on a page that marks none), unless the form has `data-genui="native"`. It finds the other parts from the form's nearest `data-chat` element, by `data-chat-part`: the `thread` (replaced by the answer's thread once the answer holds the `ready` marker), the `composer` (emptied when it is the form that was sent), its `input` and `stop` button (the runtime takes the button's click and posts the composer's fields to its `formaction`, which `chat-composer` sets from its `stop-route` prop; `/api/stop` for a button with none), the `notice` (the line `chat-attach` provides: when the server refuses a file, its reason is written there and the composer keeps the text and the files; in a chat with no notice a refused send is sent again the ordinary way, and the server's page says why), and the `sidebar` (replaced after each answer). On a page with no `data-chat` element it looks across the whole page, by `data-chat-part` and then by their test hooks.
+
+One reply at a time in each chat: while a chat writes one, its composer sends nothing (the words stay in the box), and any other form sent in it waits, every one in order, until the reply ends. Two chats on a page stream at once.
+
+State: `data-genui="idle"` or `"streaming"` on the `data-chat` element, and on `<html>`, which says `"streaming"` while any chat on the page writes a reply; `data-pending` on a form while its request is on its way. On a form, `data-genui="native"` is not a state: it keeps the form out of the runtime.
+
+Events, bubbling from the `data-chat` element: `chat:send` (`detail.form`) when a form is taken, `chat:reply-start` when the answer's thread is in the page, `chat:stop` when Stop is pressed, and `chat:reply-end` (`detail.stopped`) when the answer is over, once for every `chat:send`, also when the send failed.
+-->
+<script type="text/typescript">
+  import {
+    announce,
+    closestPart,
+    findPart,
+    isPart,
+    newMarker,
+    newTurn,
+    partIn,
+    rootOf,
+    roots,
+    setState,
+  } from "./chat-root/parts.ts";
+
+  const byTestId = (root: ParentNode, id: string): HTMLElement | null =>
+    root.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  /** A reply being written in one chat. */
+  interface Reply {
+    stop: AbortController;
+    /** True once the reader has pressed Stop on it. */
+    stopPressed: boolean;
+  }
+  /** The reply each chat is writing: by its root, or <html> when none is marked. */
+  const replies = new Map<Element, Reply>();
+  /** A form that was sent while its chat wrote a reply. */
+  interface Queued {
+    form: HTMLFormElement;
+    submitter: HTMLElement | null;
+  }
+  /** The forms each chat sends once its reply ends, in the order they came. */
+  const queues = new WeakMap<Element, Queued[]>();
+  /*
+   * A form's controls are also its properties, by name, and they win over the
+   * form's own: `<input name="method">` makes `form.method` that input. The
+   * model names the fields of the forms it writes, so a form is read only
+   * through the prototype here, never by its own property names.
+   */
+  const formGet = <K extends keyof HTMLFormElement>(
+    form: HTMLFormElement,
+    key: K,
+  ): HTMLFormElement[K] =>
+    Reflect.get(HTMLFormElement.prototype, key, form) as HTMLFormElement[K];
+  const resubmit = (form: HTMLFormElement, submitter: HTMLElement | null) =>
+    HTMLFormElement.prototype.requestSubmit.call(form, submitter);
+
+  /**
+   * Copies a document that is still being parsed into the page, a little
+   * more after every chunk. Text grows in place, an element is copied once
+   * and then filled in, and a script is created fresh, when it is complete,
+   * so it runs exactly once.
+   */
+  function mirror(
+    final: boolean,
+    sourceRoot: Node,
+    targetRoot: Node,
+    { twins, finished }: Copied,
+  ): void {
+    const closed = (node: Node): boolean => {
+      for (let at: Node | null = node; at && at !== sourceRoot; at = at.parentNode) {
+        if (at.nextSibling) return true;
+      }
+      return final;
+    };
+    const copy = (source: Node, target: Node): void => {
+      for (let child = source.firstChild; child; child = child.nextSibling) {
+        if (finished.has(child)) continue;
+        let twin = twins.get(child);
+        if (child instanceof Text || child instanceof Comment) {
+          if (!twin) {
+            twin = document.importNode(child, false);
+            twins.set(child, twin);
+            target.appendChild(twin);
+          }
+          (twin as CharacterData).data = child.data;
+        } else if (child instanceof Element) {
+          const isScript = child.localName === "script";
+          if (isScript && !closed(child)) return;
+          if (!twin) {
+            // importNode would carry over a script's "already started" flag.
+            twin = isScript
+              ? document.createElement("script")
+              : document.importNode(child, false);
+            if (isScript) {
+              for (const { name, value } of child.attributes) {
+                (twin as Element).setAttribute(name, value);
+              }
+              twin.textContent = child.textContent;
+            }
+            twins.set(child, twin);
+            target.appendChild(twin);
+          }
+          if (!isScript) copy(child, twin);
+        }
+        if (closed(child)) finished.add(child);
+      }
+    };
+    copy(sourceRoot, targetRoot);
+  }
+  /** What one answer has copied so far: each node's copy, and the nodes that are complete. */
+  interface Copied {
+    twins: WeakMap<Node, Node>;
+    finished: WeakSet<Node>;
+  }
+
+  /** A reply being written that has no end marker: marked as a part, or by its classes as before. */
+  const UNFINISHED =
+    ':is([data-chat-part="turn"][data-live], .live):not(:has([data-chat-part="done"], .done))';
+
+  /**
+   * End every reply of `chat` that has no end marker, so none keeps its
+   * caret. The placeholder of an answer that never came is busy no more,
+   * and is no reply being written: nothing was written in it.
+   */
+  const endUnfinished = (chat: Element): void =>
+    chat.querySelectorAll<HTMLElement>(UNFINISHED).forEach((live) => {
+      if (live.hasAttribute("aria-busy")) {
+        live.removeAttribute("aria-busy");
+        delete live.dataset.live;
+        live.classList.remove("live");
+      }
+      live.append(newMarker("done"));
+    });
+
+  /**
+   * Where Stop posts: the route its button carries as `formaction`, which
+   * the site's base applies to, or the usual one for a button with none.
+   */
+  const stopRoute = (button: HTMLButtonElement): string =>
+    button.getAttribute("formaction") ? button.formAction : "/api/stop";
+
+  /** Show the message at once, and the caret, while the request is on its way. */
+  function echo(thread: HTMLElement, text: string): void {
+    if (text) {
+      // The same hook as the stored thread's message that replaces it.
+      const turn = newTurn("user", "turn-user");
+      turn.textContent = text;
+      thread.append(turn);
+    }
+    // Until the first chunk of the answer replaces it: a reply is on its way.
+    const live = newTurn("assistant", "turn-pending");
+    live.classList.add("live");
+    live.dataset.live = "";
+    live.append(newMarker("writing"));
+    live.setAttribute("aria-busy", "true");
+    thread.append(live);
+  }
+
+  /**
+   * Whether every field of a form is an answer under a name the model chose,
+   * as an input-form says with its hidden `fields` field: its `show` and
+   * `text` fields are then answers too. The server reads it the same way.
+   */
+  const allAnswers = (body: FormData): boolean =>
+    body.get("fields") === "message";
+
+  /**
+   * What the thread shows for a form's message in place of the message, or
+   * undefined when the message itself is shown. The form's own `show` field
+   * wins: its text, or nothing when it is empty. Without one, a button that
+   * carries the answer (it has a name) shows its words, unless the reader
+   * wrote the message themselves in a box named `text`. `data-answer="message"`
+   * on the form shows the message, and `"label"` shows the picked option's
+   * words, or the button's. A form whose fields are all answers shows its
+   * message. The same rule as a voice call's `shownAnswer`.
+   */
+  function shownFor(
+    form: HTMLFormElement,
+    submitter: HTMLElement | null,
+    body: FormData,
+  ): string | undefined {
+    if (allAnswers(body)) return undefined;
+    const own = body.get("show");
+    if (typeof own === "string") return own.trim();
+    const mode = formGet(form, "dataset").answer;
+    if (mode === "message") return undefined;
+    const words = (node: Element | null | undefined): string | undefined =>
+      node?.textContent?.replace(/\s+/g, " ").trim() || undefined;
+    const button = submitter instanceof HTMLButtonElement ? submitter : null;
+    if (mode === "label") {
+      const picked = [...formGet(form, "elements")].find(
+        (control): control is HTMLInputElement =>
+          control instanceof HTMLInputElement &&
+          control.type === "radio" &&
+          control.name === "text" &&
+          control.checked,
+      );
+      return words(picked?.labels?.[0]) ?? words(button);
+    }
+    const typed = [...formGet(form, "elements")].some(
+      (control) =>
+        (control instanceof HTMLTextAreaElement ||
+          (control instanceof HTMLInputElement &&
+            !["hidden", "radio", "checkbox", "submit", "button"].includes(
+              control.type,
+            ))) &&
+        control.name === "text" &&
+        control.value.trim() !== "",
+    );
+    return button?.name && !typed ? words(button) : undefined;
+  }
+
+  /**
+   * Send `form` and stream the answer into `chat`: the form's own chat, or
+   * the page when no chat is marked. The form may be in the thread, which is
+   * replaced, so everything after it is sent is found from `chat`. Stop
+   * ends it through `reply`.
+   */
+  async function send(
+    form: HTMLFormElement,
+    submitter: HTMLElement | null,
+    chat: Element,
+    reply: Reply,
+  ) {
+    const thread = findPart(chat, "thread");
+    if (!thread) throw new Error("no thread");
+    const body = new FormData(form, submitter);
+    const label = shownFor(form, submitter, body);
+    // The words of a `show` field the form's author wrote are what the
+    // thread will show; a button's words may not be, when another handler
+    // takes the form.
+    const own = label !== undefined && typeof body.get("show") === "string";
+    if (label !== undefined) body.set("show", label);
+    const text = allAnswers(body) ? null : body.get("text");
+    setState(chat, "genui", "streaming");
+    announce(chat, "chat:send", { form });
+    // A message with files is shown only once the server has taken it: it may
+    // refuse a file, and then the reader's words and files must still be there.
+    const withFiles = [...body.values()].some(
+      (value) => typeof value !== "string" && value.size > 0,
+    );
+    const shown = (): void => {
+      // A message is echoed as the thread will show it: by its label, if any.
+      const typed = typeof text === "string" ? text.trim() : "";
+      echo(thread, typeof text === "string" || own ? (label ?? typed) : "");
+      if (isPart(form, "composer")) {
+        HTMLFormElement.prototype.reset.call(form);
+      }
+    };
+    // Style on it: the request is in flight and nothing has come back yet.
+    const data = formGet(form, "dataset");
+    data.pending = "";
+    const arrived = (): void => {
+      delete data.pending;
+    };
+    if (!withFiles) shown();
+
+    // A submit button's formaction wins over the form's action, as it does
+    // without scripts: the catalog's forms post to send-to that way.
+    const target =
+      (submitter instanceof HTMLButtonElement ||
+        submitter instanceof HTMLInputElement) &&
+      submitter.hasAttribute("formaction")
+        ? submitter.formAction
+        : formGet(form, "action");
+    const response = await fetch(target, {
+      method: "POST",
+      body,
+      signal: reply.stop.signal,
+      headers: { accept: "text/html" },
+    });
+    if (withFiles && response.status === 422) {
+      // Refused: the answer is a page naming the reason. Show it in the
+      // composer, which still holds the text and the files.
+      const page = new DOMParser().parseFromString(
+        await response.text(),
+        "text/html",
+      );
+      const notice = findPart(chat, "notice");
+      const why = byTestId(page.documentElement, "attach-refused")?.textContent;
+      if (notice && why) {
+        notice.textContent = why;
+        notice.hidden = false;
+        return;
+      }
+      throw new Error("refused");
+    }
+    if (!response.ok || !response.body) throw new Error("not a page");
+    if (withFiles) shown();
+    if (new URL(response.url).pathname !== location.pathname) {
+      history.replaceState(null, "", response.url);
+    }
+
+    // Parse the answer as it arrives, in a document that is not shown.
+    const parsed = document.implementation.createHTMLDocument("");
+    const decoder = new TextDecoder();
+    let fresh: HTMLElement | null = null;
+    const copied: Copied = { twins: new WeakMap(), finished: new WeakSet() };
+    const sync = (final: boolean): void => {
+      const source = partIn(parsed, "thread");
+      if (!source) return;
+      if (!fresh) {
+        // Swap the thread in once the stored conversation is all there, so
+        // the page never shows half of it.
+        if (!final && !partIn(parsed, "ready")) return;
+        fresh = document.importNode(source, false);
+        mirror(final, source, fresh, copied);
+        findPart(chat, "thread")!.replaceWith(fresh);
+        arrived();
+        announce(chat, "chat:reply-start");
+      } else {
+        mirror(final, source, fresh, copied);
+      }
+    };
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parsed.write(decoder.decode(value, { stream: true }));
+      sync(false);
+    }
+    parsed.close();
+    sync(true);
+    if (!fresh) throw new Error("no thread in the answer");
+    const sidebar = partIn(parsed, "sidebar");
+    if (sidebar) {
+      const shown = findPart(chat, "sidebar");
+      const incoming = document.importNode(sidebar, true);
+      // What the reader has open stays open, so nothing moves under a
+      // finger when the answer ends. The two are the same markup, so their
+      // `details` pair up in order.
+      const before = shown?.querySelectorAll("details") ?? [];
+      const after = incoming.querySelectorAll("details");
+      for (let at = 0; at < after.length && at < before.length; at++) {
+        after[at]!.open = before[at]!.open;
+      }
+      shown?.replaceWith(incoming);
+    }
+  }
+
+  /**
+   * Whether a form is the chat's to send: it is inside a `data-chat`
+   * element, or, on a page that marks none, inside <main>.
+   */
+  const inChat = (form: HTMLFormElement): boolean =>
+    roots()[0] !== document.documentElement
+      ? rootOf(form) !== null
+      : Element.prototype.closest.call(form, "main") !== null;
+
+  document.addEventListener("submit", (event) => {
+    const form = event.target as HTMLFormElement;
+    if (
+      event.defaultPrevented ||
+      formGet(form, "method") !== "post" ||
+      !inChat(form) ||
+      formGet(form, "dataset").genui === "native"
+    ) {
+      return;
+    }
+    event.preventDefault();
+    const submitter = event.submitter;
+    const chat = rootOf(form) ?? document.documentElement;
+    if (replies.has(chat)) {
+      // The message box sends nothing while its chat writes a reply: Stop
+      // stands in Send's place, and the words stay in the box.
+      if (isPart(form, "composer")) return;
+      // A component that sends itself (a client tool) can arrive while the
+      // reply that holds it is still streaming: it is sent when that ends.
+      const queue = queues.get(chat) ?? [];
+      const at = queue.findIndex((queued) => queued.form === form);
+      if (at === -1) queue.push({ form, submitter });
+      else queue[at] = { form, submitter };
+      queues.set(chat, queue);
+      return;
+    }
+    const reply: Reply = { stop: new AbortController(), stopPressed: false };
+    replies.set(chat, reply);
+    /** The form failed and was sent again the ordinary way: a page may be loading. */
+    let handedBack = false;
+    send(form, submitter, chat, reply)
+      .catch((error: unknown) => {
+        // Stopped by the reader, or failed: keep what arrived, and end the
+        // caret, also of the placeholder no answer came to replace.
+        endUnfinished(chat);
+        if (error instanceof DOMException && error.name === "AbortError") {
+          return;
+        }
+        // A failure: send the form the ordinary way.
+        formGet(form, "dataset").genui = "native";
+        handedBack = true;
+        resubmit(form, submitter);
+      })
+      .finally(() => {
+        delete formGet(form, "dataset").pending;
+        replies.delete(chat);
+        setState(chat, "genui", "idle");
+        // <html> says a reply streams while any chat on the page writes one.
+        if (replies.size) document.documentElement.dataset.genui = "streaming";
+        // Also after a failure, when the form is sent again the ordinary
+        // way: that may load no page (a form that is no longer valid, or no
+        // longer in the page), and whoever heard the send must hear its end.
+        announce(chat, "chat:reply-end", { stopped: reply.stopPressed });
+        const queue = queues.get(chat) ?? [];
+        // A page that is loading would cut off a form sent now, or leave its
+        // answer with no page to show it: the forms that waited are dropped,
+        // and the page that loads shows the conversation as it is.
+        if (handedBack) queue.length = 0;
+        while (queue.length) {
+          const queued = queue.shift()!;
+          if (!Reflect.get(Node.prototype, "isConnected", queued.form)) continue;
+          // A new send: watchers heard this one end, and will hear that one start.
+          resubmit(queued.form, queued.submitter);
+          return;
+        }
+        findPart(chat, "input")?.focus();
+      });
+  });
+
+  // Stop asks the server to end the reply, so what was written is stored
+  // before anything else is sent; the open response then ends by itself. If
+  // the server cannot be asked, closing the connection ends the reply too.
+  document.addEventListener("click", (event) => {
+    const button = closestPart<HTMLButtonElement>(
+      event.target as Element,
+      "stop",
+    );
+    if (!button) return;
+    // Stop may be a submit button, which is what carries a route: the reply
+    // is ended from here, and the form is never sent to that route.
+    event.preventDefault();
+    // Only the chat that is writing a reply has one to stop.
+    const reply = replies.get(rootOf(button) ?? document.documentElement);
+    if (!button.form || !reply) return;
+    reply.stopPressed = true;
+    announce(button, "chat:stop");
+    // The route needs the composer's fields, not files chosen for the next message.
+    const body = new FormData(button.form);
+    for (const [name, value] of [...body]) {
+      if (typeof value !== "string") body.delete(name);
+    }
+    fetch(stopRoute(button), { method: "POST", body })
+      .then((response) => {
+        if (!response.ok) reply.stop.abort();
+      })
+      .catch(() => reply.stop.abort());
+  });
+
+  /*
+   * A page the model wrote in a ```html-app fence runs in a sandboxed frame
+   * (see @bascik/ai/sandbox). Its first script sends the token the server gave
+   * the frame, once, with a MessageChannel port; everything after that comes
+   * through the port, which a page the frame navigates to never has. The
+   * page can ask to be as tall as its content, and offer a reply, which is
+   * shown as a button under the frame: only the reader's click on it puts
+   * the text in the message box, and the reader still presses Send.
+   */
+  // bascik-ignore js-attribute-selector the frames are the renderer's output, not a component's
+  const SANDBOX_FRAMES = "iframe[data-genui-sandbox]";
+  const sandboxPorts = new WeakMap<HTMLIFrameElement, MessagePort>();
+  /** When each frame last answered a ping, or was first seen. */
+  const sandboxAnswered = new WeakMap<HTMLIFrameElement, number>();
+
+  const stopFrame = (frame: HTMLIFrameElement): void => {
+    sandboxPorts.get(frame)?.close();
+    const note = document.createElement("p");
+    note.dataset.testid = "sandbox-stopped";
+    note.textContent =
+      "This page was stopped: it left its frame, or it stopped answering the chat.";
+    const next = frame.nextElementSibling;
+    if (next instanceof HTMLElement && next.dataset.testid === "sandbox-suggestion") {
+      next.remove();
+    }
+    frame.replaceWith(note);
+  };
+
+  /** A suggestion as the reader will see it: one line, no hidden characters, at most 200. */
+  const cleanSuggestion = (text: string): string =>
+    text
+      // Hangul fillers and the blank braille cell are letters that draw nothing.
+      .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0\u2800]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 200);
+
+  const offer = (frame: HTMLIFrameElement, text: string): void => {
+    let button = frame.nextElementSibling;
+    if (!(button instanceof HTMLButtonElement) || button.dataset.testid !== "sandbox-suggestion") {
+      const made = document.createElement("button");
+      made.type = "button";
+      made.dataset.testid = "sandbox-suggestion";
+      made.addEventListener("click", () => {
+        const input = findPart(made, "input");
+        if (!(input instanceof HTMLTextAreaElement)) return;
+        input.value = made.dataset.text ?? "";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus();
+      });
+      frame.after(made);
+      button = made;
+    }
+    // The button shows every character it will put in the message box.
+    (button as HTMLElement).dataset.text = text;
+    const label = document.createElement("strong");
+    label.textContent = "Suggested by the page:";
+    const reply = document.createElement("span");
+    reply.textContent = text;
+    button.replaceChildren(label, " ", reply);
+  };
+
+  window.addEventListener("message", (event) => {
+    if (event.origin !== "null") return;
+    const data: unknown = event.data;
+    if (typeof data !== "object" || data === null) return;
+    if (Reflect.get(data, "bascikSandbox") !== "ready") return;
+    const token = Reflect.get(data, "token");
+    const port = event.ports[0];
+    const frame = [...document.querySelectorAll<HTMLIFrameElement>(SANDBOX_FRAMES)].find(
+      (each) => each.contentWindow === event.source,
+    );
+    if (
+      !frame ||
+      !port ||
+      typeof token !== "string" ||
+      token === "" ||
+      frame.getAttribute("data-genui-sandbox") !== token ||
+      sandboxPorts.has(frame)
+    ) {
+      port?.close();
+      return;
+    }
+    sandboxPorts.set(frame, port);
+    sandboxAnswered.set(frame, performance.now());
+    let lastOffer = -Infinity;
+    port.onmessage = (message) => {
+      const body: unknown = message.data;
+      if (body === "pong") {
+        sandboxAnswered.set(frame, performance.now());
+        return;
+      }
+      if (body === "leaving") {
+        stopFrame(frame);
+        return;
+      }
+      if (typeof body !== "object" || body === null) return;
+      const kind = Reflect.get(body, "bascikSandbox");
+      if (kind === "height") {
+        const height = Number(Reflect.get(body, "height"));
+        if (Number.isFinite(height)) {
+          frame.height = String(Math.round(Math.min(Math.max(height, 60), 2000)));
+        }
+      } else if (kind === "suggest") {
+        const text = Reflect.get(body, "text");
+        const now = performance.now();
+        if (typeof text !== "string" || now - lastOffer < 1000) return;
+        const shown = cleanSuggestion(text);
+        if (!shown) return;
+        lastOffer = now;
+        offer(frame, shown);
+      }
+    };
+  });
+
+  // Every frame must keep answering on its own port. A frame that navigated
+  // has a page that cannot (its port died with the old document), and a
+  // frame that never sent its token has no port at all: both are stopped.
+  // The check does not wait for load events, which a page can hold off.
+  let lastTick = performance.now();
+  setInterval(() => {
+    const now = performance.now();
+    // A hidden tab runs timers late, and its frames answer late too: after a
+    // late tick, judge no frame until each has had a fresh chance.
+    const late = now - lastTick > 2500;
+    lastTick = now;
+    for (const frame of document.querySelectorAll<HTMLIFrameElement>(SANDBOX_FRAMES)) {
+      const answered = sandboxAnswered.get(frame);
+      if (answered === undefined || late) {
+        if (answered === undefined || sandboxPorts.has(frame)) {
+          sandboxAnswered.set(frame, now);
+        }
+        if (sandboxPorts.has(frame)) sandboxPorts.get(frame)!.postMessage("ping");
+        continue;
+      }
+      // A page busy with its own script still answers well within this.
+      if (now - answered > 4000) {
+        stopFrame(frame);
+        continue;
+      }
+      sandboxPorts.get(frame)?.postMessage("ping");
+    }
+  }, 1000);
+  for (const chat of roots()) setState(chat, "genui", "idle");
+</script>

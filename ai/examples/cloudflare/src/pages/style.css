@@ -1,0 +1,120 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fbfaf8, #1a1a19);
+  --surface: light-dark(#f3f1ec, #232322);
+  --border: light-dark(#dedad2, #3a3a37);
+  --text: light-dark(#1f1e1c, #ecebe7);
+  --muted: light-dark(#6b6862, #a3a099);
+  --accent: light-dark(#b4512c, #e08a5f);
+  --on-accent: light-dark(#ffffff, #1a1a19);
+  --radius: 10px;
+  /* Optional: components fall back to these values without them. */
+  --gap: 0.75rem;
+  --gap-tight: 0.25rem;
+  --text-small: 0.875rem;
+  --text-smaller: 0.8125rem;
+  /* The text color of a drawn diagram (a ```mermaid fence). */
+  --fg: var(--text);
+}
+
+@view-transition {
+  navigation: auto;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  block-size: 100dvh;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    16px/1.55 system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+}
+
+/* A page with the sidebar that is not a chat (/memory): the sidebar beside
+   the page's column, as chat-app lays out a chat. */
+body:has(> aside) {
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr);
+}
+
+@media (max-width: 720px) {
+  /* The sidebar is a bar above the page here, and the page takes the rest. */
+  body:has(> aside) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  padding: 0 1rem 1rem;
+}
+
+/* The component gallery (/gallery): one page of every catalog component. It
+   scrolls by itself, and its bar (gallery-bar) stays at the top. */
+.gallery {
+  block-size: 100%;
+  overflow-y: auto;
+  padding: 0 1rem 3rem;
+  /* Room for the sticky gallery-bar: a focused control or an anchored
+     section is scrolled clear of it. */
+  scroll-padding-block-start: 3.5rem;
+}
+
+.gallery > * {
+  max-inline-size: 52rem;
+  margin-inline: auto;
+}
+
+.gallery-head p {
+  color: var(--muted);
+}
+
+.gallery-group {
+  margin-block: 2.5rem 0.5rem;
+  padding-block-end: 0.5rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.gallery-section {
+  padding-block: 1.25rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.gallery-name {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.0625rem;
+}
+
+.gallery-lead {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.gallery-more {
+  margin-block-end: 0.5rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.gallery-more summary {
+  cursor: pointer;
+}
+
+.gallery-samples {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.gallery-missing {
+  color: var(--accent);
+}

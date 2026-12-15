@@ -1,0 +1,47 @@
+# What a `docker build` from the repository root leaves out of the build
+# context, such as `docker build -f ai/demo/Dockerfile .`. That image's runtime
+# stage copies the whole build directory, so anything sent here ends up in the
+# image: keep credentials, local conversations and machine-local output out.
+# It is at the root, not beside the Dockerfile, because the legacy builder
+# reads only this one.
+
+# Credentials and environment files.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/.npmrc
+
+# Local chat data: conversations, memories and attachments (ai/demo/.data),
+# and Bascik's build caches.
+**/.data
+**/.bascik
+**/.cache
+
+# Version control, editors and agents.
+.git
+**/.DS_Store
+.claude
+.vscode-test
+.playwright-mcp
+.headroom
+.code-map
+
+# Installed and built output, which the build stage makes again.
+**/node_modules
+**/dist
+**/test-results
+**/coverage
+pkg/e2e/**/dist-*
+docs/.lighthouseci*
+adapters/netlify/e2e/fixture/publish
+.yarn/install-state.gz
+**/.wrangler
+**/.netlify
+**/*.log
+
+# Local working folders that are not part of the repository.
+bascik-prompts
+outreach
+migration-examples/.upstream
+my-site

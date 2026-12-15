@@ -45,3 +45,19 @@ shop/.local/
 shop/catalog/source.json
 shop/printful-openapi.json
 shop/src/pages/assets/shop.js
+
+# Conversations the ai demo and the starter example store while they run
+ai/demo/.data/
+ai/examples/starter/.data/
+
+# The Cloudflare example's build-time catalog, and its local Durable Object data
+ai/examples/cloudflare/src/lib/catalog.generated.ts
+ai/examples/cloudflare/.wrangler-state/
+ai/examples/cloudflare/.wrangler/
+
+# Temporary checkouts made by coding agents
+.claude/worktrees/
+
+# The spoken tours of the ai package map: fraktul writes voice.json, and formatting it would make every
+# run of map:voice look like a change.
+ai/arch/.fraktul/

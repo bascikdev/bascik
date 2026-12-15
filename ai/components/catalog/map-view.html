@@ -1,0 +1,63 @@
+<!-- @bascik
+An interactive map of places. Props: title (short heading), lat and lng (decimal degrees of the center, used only when there are no pins), zoom (integer 1 to 19, default 12). Put one map-pin component inside for each place: markers come only from map-pin children, and the center is used only when there are none. Example: <map-view title="Bookshops" zoom="13"><map-pin lat="51.5107" lng="-0.1288" label="Foyles">Large independent bookshop.</map-pin></map-view>. The text inside a map-pin is plain text. Use for places, routes of stops, where something is. Without JavaScript it is a list of links to OpenStreetMap, and it never takes a URL from the model.
+-->
+<style>
+  .map {
+    margin: 0;
+  }
+  .title {
+    margin: 0 0 0.5rem;
+    font-size: 1.05rem;
+    font-weight: 600;
+  }
+  .canvas {
+    height: 20rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    margin-block: 0.5rem;
+    /* The map library stacks its layers high: they stay inside this box. */
+    isolation: isolate;
+  }
+  .list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.5rem;
+  }
+</style>
+<section
+  id="root"
+  class="map"
+  data-map-view
+  data-testid="map-view"
+  data-bascik-attr-data-lat="lat"
+  data-bascik-attr-data-lng="lng"
+  data-bascik-attr-data-zoom="zoom"
+>
+  <h3 class="title" data-bascik-prop-title></h3>
+  <div
+    id="canvas"
+    class="canvas"
+    data-map-canvas
+    hidden
+    role="group"
+    aria-label="Map"
+    data-testid="map-view-canvas"
+  ></div>
+  <ol
+    id="list"
+    class="list"
+    role="list"
+    data-map-list
+    data-testid="map-view-list"
+  >
+    <span data-bascik-slot></span>
+  </ol>
+  <script type="text/typescript">
+    import { setupMapView } from "./map-view/map.ts";
+
+    setupMapView(document.getElementById("root")!);
+  </script>
+</section>
