@@ -15831,7 +15831,7 @@ __metadata:
   resolution: "root-workspace-0b6124@workspace:."
   dependencies:
     prettier: "npm:3.10.1"
-    semver: "npm:^7.8.5"
+    semver: "npm:^7.8.6"
   languageName: unknown
   linkType: soft
 
@@ -16016,7 +16016,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"semver@npm:7.8.6":
+"semver@npm:7.8.6, semver@npm:^7.8.6":
   version: 7.8.6
   resolution: "semver@npm:7.8.6"
   bin:

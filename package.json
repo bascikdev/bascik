@@ -187,6 +187,6 @@
   },
   "devDependencies": {
     "prettier": "3.10.1",
-    "semver": "^7.8.5"
+    "semver": "^7.8.6"
   }
 }
