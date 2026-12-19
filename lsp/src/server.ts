@@ -281,8 +281,14 @@ export class BascikLanguageServer {
   private typeScript: TypeScriptEngine | undefined;
   /** Whether the editor answers language features about a page's own names inside TypeScript blocks itself. */
   public editorHasEmbeddedTypeScript = false;
-  /** The last diagnostics of each kind per open document; a publish sends both, since it replaces the list. */
-  private readonly bascikDiagnostics = new Map<string, Diagnostic[]>();
+  /**
+   * The last diagnostics of each kind per open document; a publish sends both, since it replaces the list. Bascik's
+   * are kept with the version of the text they were computed for: their ranges are only right for that text.
+   */
+  private readonly bascikDiagnostics = new Map<
+    string,
+    { version: number; diagnostics: Diagnostic[] }
+  >();
   /**
    * TypeScript's last result per open document, in offsets of the text it was checked against. A publish for a
    * newer text moves the ranges with their blocks (see `currentTypeScriptDiagnostics`).
@@ -951,7 +957,7 @@ export class BascikLanguageServer {
    * text until its next check: they are moved with their blocks, and dropped from a block whose text changed.
    */
   private publish(uri: string, version: number, bascik: Diagnostic[]): void {
-    this.bascikDiagnostics.set(uri, bascik);
+    this.bascikDiagnostics.set(uri, { version, diagnostics: bascik });
     this.send(uri, version, [
       ...bascik,
       ...this.currentTypeScriptDiagnostics(uri),
@@ -1311,10 +1317,15 @@ export class BascikLanguageServer {
   ): void {
     const { uri } = document;
     this.typeScriptResults.set(uri, { text, diagnostics });
-    // Bascik's own check has not published yet (it waits on the project snapshot); it sends these with its own.
+    // Bascik's own check of this text has not published yet (it waits on the project snapshot); it sends these with
+    // its own. Sending now would label an older text's Bascik ranges with this version, and the editor would show
+    // them on the wrong code.
     const bascik = this.bascikDiagnostics.get(uri);
-    if (!bascik) return;
-    const all = [...bascik, ...this.currentTypeScriptDiagnostics(uri)];
+    if (bascik?.version !== document.version) return;
+    const all = [
+      ...bascik.diagnostics,
+      ...this.currentTypeScriptDiagnostics(uri),
+    ];
     if (this.lastSentDiagnostics.get(uri) === JSON.stringify(all)) return;
     this.send(uri, document.version, all);
   }

@@ -18,6 +18,7 @@ extensions/vscode-bascik/
 ├── src/
 │   ├── extension.ts            # activate(): starts the language client and waits for the server's initialize
 │   ├── client-options.ts       # Document selector and the server bundle path (no vscode import, so it is unit-testable)
+│   ├── stale-diagnostics.ts    # Drops a diagnostics publish whose version is older than the open document's
 │   ├── server-bundle.test.ts   # Vitest: starts the bundled server and talks to it over the protocol
 │   ├── test/extension.test.ts  # VS Code integration suite (Mocha, runs in a real editor)
 │   └── test-no-html/           # The same, in an editor with the built-in HTML language features disabled
@@ -43,6 +44,7 @@ A VSIX ships no `node_modules`, so `build.mjs` bundles both files with their dep
 | A diagnostic rule, completion, hover, definition, references, code action | `lsp/src/` (`analyzer.ts`, `server-script-rules.ts`, `api-rules.ts`, `directive-rules.ts`, `rules.ts`), with a test in `lsp/`                                                      |
 | Scoping compatibility rules                                               | `docs/content/compatibility.md` is the source; `docs/scripts/generate-compatibility-rules.ts` writes `lsp/src/compatibility-rules.json` and `pkg/src/lib/compatibility-rules.json` |
 | Which files the server is sent, how it is launched                        | `extensions/vscode-bascik/src/client-options.ts`, `extension.ts`                                                                                                                   |
+| Diagnostics for an older text reaching the editor after an edit           | Client: `extensions/vscode-bascik/src/stale-diagnostics.ts` (vscode-languageclient ignores a publish's `version`). Server: every publish carries the version its ranges are for    |
 | Project discovery, file watching, workspace folders, stale results        | `lsp/src/server.ts`, tested in `lsp/src/server.test.ts`                                                                                                                            |
 | TypeScript errors in `type="text/typescript"` blocks                      | `lsp/src/typescript-*.ts` (blocks and offsets, finding TypeScript, the LanguageService engine, the worker); the server merges its diagnostics with Bascik's per document           |
 | Hover, definition, completion, signature help in those blocks             | `lsp/src/typescript-features.ts` (answers, and what counts as cross-file), `typescript-lsp.ts` (LSP shapes); `server.ts` asks after Bascik's own answer                            |

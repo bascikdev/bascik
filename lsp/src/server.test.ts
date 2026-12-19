@@ -1271,6 +1271,72 @@ describe("BascikLanguageServer TypeScript diagnostics", () => {
     ).toBe(false);
   });
 
+  it("never sends Bascik's diagnostics for an older text with a newer version while its check waits", async () => {
+    // TypeScript's check of the new text can finish while Bascik's own check of it still waits on the project
+    // snapshot. Sending then would label the older text's Bascik ranges with the new version, so the editor would
+    // keep them, on the wrong lines.
+    const engine = recordingEngine((request) => {
+      const start = request.text.indexOf('"fast"');
+      return {
+        status: "ok",
+        diagnostics: [
+          {
+            start,
+            end: start + 6,
+            message: "fast",
+            code: 2322,
+            category: "error",
+          },
+        ],
+      };
+    });
+    await start({ createTypeScriptEngine: () => engine });
+    const page = await write("src/pages/index.html", PAGE);
+    open(page, PAGE);
+    await eventually(() => expect(typeScriptOf(page)).toHaveLength(1));
+
+    // Bascik's checks of the new text (on the change, and the pass over the project after it) wait on a slow
+    // project read; TypeScript's check does not.
+    const getSnapshot = server.getSnapshotForFile.bind(server);
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    vi.spyOn(server, "getSnapshotForFile").mockImplementation(async (file) => {
+      if (new Error().stack?.includes("validateDocument")) await released;
+      return getSnapshot(file);
+    });
+    const sentBefore = fake.connection.sendDiagnostics.mock.calls.length;
+    change(page, `<p>Steam wand</p>\n<p>Milk jug</p>\n${PAGE}`, 2);
+    // TypeScript's check of the new text finishes first; only then does Bascik's own check go on.
+    await eventually(() => expect(engine.diagnostics).toHaveBeenCalledTimes(2));
+    await engine.diagnostics.mock.results[1].value;
+    await pause();
+    release();
+    await eventually(() =>
+      expect(
+        latest(page).find((d) => d.code === "unknown-bascik-attribute")?.range
+          .start.line,
+      ).toBe(2),
+    );
+    await eventually(() => expect(typeScriptOf(page)).toHaveLength(1));
+    const sent = fake.connection.sendDiagnostics.mock.calls
+      .slice(sentBefore)
+      .map(
+        ([params]) =>
+          params as { uri: string; version: number; diagnostics: Diagnostic[] },
+      )
+      .filter((params) => params.uri === uri(page));
+    expect(sent.length).toBeGreaterThan(0);
+    for (const params of sent) {
+      expect(params.version).toBe(2);
+      // In the new text the misspelled attribute is on line 2 and "fast" on line 4.
+      expect(
+        params.diagnostics.map((d) => [d.code, d.range.start.line]),
+      ).toEqual(expect.arrayContaining([["unknown-bascik-attribute", 2]]));
+      for (const d of params.diagnostics)
+        expect(d.range.start.line).toBe(d.code === 2322 ? 4 : 2);
+    }
+  });
+
   it("misuse: warns once, visibly, when the TypeScript path the client set cannot be used", async () => {
     const problem =
       "the TypeScript path the editor gave (/nonexistent/typescript) is not a typescript package folder";
