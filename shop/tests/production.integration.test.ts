@@ -5,6 +5,76 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { products } from "../src/lib/catalog.ts";
 
+test.each(["empty", "configured", "existing-file", "invalid-response"])(
+  "Printful webhook creation guards credentials: %s",
+  async (state) => {
+    const root = await mkdtemp(join(tmpdir(), "bascik-printful-webhook-"));
+    try {
+      const fixture = join(root, "provider.mjs");
+      await writeFile(
+        fixture,
+        `
+          import { writeFileSync } from "node:fs";
+          const state = ${JSON.stringify(state)};
+          globalThis.fetch = async (input, init) => {
+            if (input !== "https://api.printful.com/v2/webhooks" ||
+                init.headers["X-PF-Store-Id"] !== "19022802" ||
+                init.headers.Authorization !== "Bearer fixture-token") throw Error("Wrong provider");
+            if (init.method === "POST") {
+              writeFileSync("posted", "yes");
+              const payload = JSON.parse(init.body);
+              if (payload.default_url !== "https://bascik-shop-production.collin-inbox.workers.dev/api/webhooks/printful" ||
+                  payload.events.length !== 8 || !payload.events.some(event => event.type === "order_remove_hold")) throw Error("Wrong webhook configuration");
+              return Response.json({data: {default_url: payload.default_url,
+                public_key: "fixture-public", ...(state === "invalid-response" ? {} : {secret_key: "ab".repeat(32)})}});
+            }
+            return Response.json({data: {default_url: state === "configured" ? "https://other.example" : null, events: []}});
+          };
+        `,
+      );
+      if (state === "existing-file") {
+        await mkdir(join(root, ".local"));
+        await writeFile(
+          join(root, ".local/printful-new-webhook.json"),
+          "saved",
+        );
+      }
+      const result = spawnSync(
+        process.execPath,
+        ["--import", fixture, resolve("scripts/create-printful-webhook.ts")],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: { ...process.env, MANAGE_WEBHOOKS: "fixture-token" },
+        },
+      );
+      expect(result.status === 0).toBe(state === "empty");
+      expect(result.stdout).not.toContain("ab".repeat(32));
+      if (state === "empty" || state === "invalid-response") {
+        expect(await readFile(join(root, "posted"), "utf8")).toBe("yes");
+        const saved = JSON.parse(
+          await readFile(
+            join(root, ".local/printful-new-webhook.json"),
+            "utf8",
+          ),
+        );
+        expect(saved.data.public_key).toBe("fixture-public");
+      } else {
+        await expect(readFile(join(root, "posted"), "utf8")).rejects.toThrow();
+        if (state === "existing-file")
+          expect(
+            await readFile(
+              join(root, ".local/printful-new-webhook.json"),
+              "utf8",
+            ),
+          ).toBe("saved");
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
 test.each([
   "dry-run",
   "apply",
