@@ -137,11 +137,11 @@
               );
           </script>
 
-          <component-demo data-bascik-prop-file="src/components/my-embed/">
-            <div data-bascik-slot="example">
-              <my-embed data="https://example.com/book-sample.html"></my-embed>
-              <my-embed data="javascript:alert(1)"></my-embed>
-            </div>
+          <!-- No Preview: the docs site blocks <object> embeds, so a preview could only show fallback text. -->
+          <component-demo
+            data-bascik-prop-no-preview="true"
+            data-bascik-prop-file="src/components/my-embed/"
+          >
             <div data-bascik-slot="source-usage">
               <code-block data-bascik-prop-lang="html">
                 <script data-bascik-build>
