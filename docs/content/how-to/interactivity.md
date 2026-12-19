@@ -4,7 +4,7 @@ Bascik ships no runtime, so every interactive behavior is HTML, CSS, or a small 
 
 ## Decide in This Order
 
-1. **An HTML element or attribute.** Many widgets need no script (see the table below).
+1. **An HTML element or attribute.** Many widgets need no script (see the list below).
 2. **CSS.** `:has()`, `:checked`, `:target`, `:focus-within`, container queries, and `prefers-reduced-motion` cover most visual state.
 3. **A small component script**, when the behavior needs code: keyboard handling, `fetch`, the clipboard, storage, or computed state.
 4. **A library** such as petite-vue, Alpine.js, or HTMX, when the project already uses one. See [JavaScript Libraries](/libraries).
@@ -13,21 +13,28 @@ A framework runtime or a client-side router is never needed to make a Bascik pag
 
 ## HTML First
 
-| Need                        | Use                                                             | Notes                                                                                                                                                                                                                                                                                                                                                                                           |
-| --------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Accordion, FAQ, "show more" | `<details>` and `<summary>`                                     | `name="faq"` on several makes them exclusive, across the whole page: `name` ships as written, so one item per component instance works as written. A component with the whole group inside, used twice, makes one group of both; bind the name to a prop (`data-bascik-attr-name`) for a group per copy. See [Component Best Practices](/component-best-practices#exclusive-details-accordions) |
-| Dropdown or popup panel     | `<button popovertarget="menu">` and `<div id="menu" popover>`   | Bascik rewrites the ID and `popovertarget` together. `popover="manual"` turns off light dismiss. See [Popover Menu](/example-components/popover-menu)                                                                                                                                                                                                                                           |
-| Modal                       | `<dialog>` and `showModal()`                                    | A two-line script, or an invoker command: `<button commandfor="d" command="show-modal">`. See [Modal Dialog](/example-components/modal-dialog)                                                                                                                                                                                                                                                  |
-| Form rules                  | `required`, `type="email"`, `minlength`, `pattern`              | Style with `:user-invalid`, which applies only after the visitor interacts                                                                                                                                                                                                                                                                                                                      |
-| Native pickers              | `<input type="date">`, `<select>`, `<datalist>`                 |                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Page transitions            | `@view-transition { navigation: auto; }` in a global stylesheet | Cross-document view transitions; other browsers navigate normally                                                                                                                                                                                                                                                                                                                               |
-| Carousel                    | `scroll-snap-type: x mandatory` on the track                    | Add buttons with a script only if needed                                                                                                                                                                                                                                                                                                                                                        |
+Many widgets need no script:
+
+- **Accordion, FAQ, "show more":** `<details>` and `<summary>`.
+  - `name="faq"` on several makes them exclusive, across the whole page: `name` ships as written, so one item per component instance works as written.
+  - A component with the whole group inside, used twice, makes one group of both; bind the name to a prop (`data-bascik-attr-name`) for a group per copy. See [Component Best Practices](/component-best-practices#exclusive-details-accordions).
+- **Dropdown or popup panel:** `<button popovertarget="menu">` and `<div id="menu" popover>`. Bascik rewrites the ID and `popovertarget` together.
+  - `popover="manual"` turns off light dismiss. See [Popover Menu](/example-components/popover-menu).
+- **Modal:** `<dialog>` and `showModal()`. A two-line script, or an invoker command: `<button commandfor="d" command="show-modal">`. See [Modal Dialog](/example-components/modal-dialog).
+- **Form rules:** `required`, `type="email"`, `minlength`, `pattern`. Style with `:user-invalid`, which applies only after the visitor interacts.
+- **Native pickers:** `<input type="date">`, `<select>`, `<datalist>`.
+- **Page transitions:** `@view-transition { navigation: auto; }` in a global stylesheet. Cross-document view transitions; other browsers navigate normally.
+- **Carousel:** `scroll-snap-type: x mandatory` on the track. Add buttons with a script only if needed.
 
 Check newer features against [Compatibility](/compatibility) before relying on them.
 
 ## State Applied in One Place
 
-Keep state in variables, write one function that applies all of it to the DOM, and call it after every change and once at the start. Put visual state in attributes (`aria-expanded`, `aria-pressed`, `hidden`) and style those, so the markup always says what the screen shows.
+1. Keep state in variables.
+2. Write one function that applies all of it to the DOM.
+3. Call it after every change and once at the start.
+
+Put visual state in attributes (`aria-expanded`, `aria-pressed`, `hidden`) and style those, so the markup always says what the screen shows.
 
 ```html
 <!-- src/components/more-details/more-details.html -->
@@ -59,7 +66,9 @@ Keep state in variables, write one function that applies all of it to the DOM, a
 </script>
 ```
 
-`aria-controls="panel"` is rewritten together with the panel's `id`, so the reference stays correct in every instance. There is no re-render: a script runs once per instance, and the elements it found stay the same.
+`aria-controls="panel"` is rewritten together with the panel's `id`, so the reference stays correct in every instance.
+
+There is no re-render: a script runs once per instance, and the elements it found stay the same.
 
 ## Rules for Component Scripts
 
@@ -150,7 +159,11 @@ input.addEventListener(
 
 ## Storage
 
-Wrap `localStorage` in `try`, because it throws in some private modes and when storage is blocked. Store small strings or JSON, version the key, and validate what you read:
+Wrap `localStorage` in `try`, because it throws in some private modes and when storage is blocked. Then:
+
+- Store small strings or JSON.
+- Version the key.
+- Validate what you read.
 
 ```ts
 const KEY = "prefs:v1";

@@ -56,7 +56,9 @@ Markdown stays comfortable for authors, while the published page stays **vanilla
 
 ## Styling Rendered Markdown
 
-A Markdown parser returns ordinary HTML such as `<h2>`, `<p>`, `<ul>`, `<blockquote>`, and `<pre>`. There is no separate Markdown styling system: once Bascik injects that HTML, the browser applies CSS through the normal cascade.
+A Markdown parser returns ordinary HTML such as `<h2>`, `<p>`, `<ul>`, `<blockquote>`, and `<pre>`.
+
+There is no separate Markdown styling system. Once Bascik injects that HTML, the browser applies CSS through the normal cascade.
 
 ### Option 1: A Page or Global Stylesheet
 
@@ -122,7 +124,9 @@ Then style the HTML elements the parser emits:
 }
 ```
 
-This is the simplest choice when several pages share one editorial design. The generated elements are vanilla HTML, so responsive styles, custom properties, print styles, and media queries all work normally.
+This is the simplest choice when several pages share one editorial design.
+
+The generated elements are vanilla HTML, so responsive styles, custom properties, print styles, and media queries all work normally.
 
 ### Option 2: A Scoped Bascik Component
 
@@ -187,9 +191,18 @@ Have the build script emit the component tag around the parsed Markdown:
 </script>
 ```
 
-Bascik runs the script first, sees the emitted `<markdown-content>` tag, resolves it, fills its slot, and includes its scoped CSS. Only that component's wrapper receives the generated scoped class; selectors such as `.markdown-content :is(h2)` then style the ordinary heading descendants inside it.
+Bascik then:
 
-> **Put element names in `:is()` for slot content.** Bascik scopes an element name in component CSS by adding a generated class to the matching elements in the component's own template. That applies after a wrapper class too: `.markdown-content h2` only matches an `h2` written in the template. Markdown headings arrive through the slot and keep plain tags, so write `.markdown-content :is(h2) {}`. Bascik leaves names inside `:is()` as written, the wrapper class stays scoped, and the specificity equals `.markdown-content h2`.
+1. Runs the script first.
+2. Sees the emitted `<markdown-content>` tag and resolves it.
+3. Fills its slot.
+4. Includes its scoped CSS.
+
+Only that component's wrapper receives the generated scoped class. Selectors such as `.markdown-content :is(h2)` then style the ordinary heading descendants inside it.
+
+Bascik scopes an element name in component CSS by adding a generated class to the matching elements in the component's own template. That applies after a wrapper class too: `.markdown-content h2` only matches an `h2` written in the template.
+
+> **Put element names in `:is()` for slot content.** Markdown headings arrive through the slot and keep plain tags, so write `.markdown-content :is(h2) {}`. Bascik leaves names inside `:is()` as written, the wrapper class stays scoped, and the specificity equals `.markdown-content h2`.
 
 ### What Reaches the Browser
 
@@ -224,7 +237,9 @@ The parser produces normal elements inside the resolved component:
 </article>
 ```
 
-The generated class name may be shortened in production when identifier minification is enabled. You continue writing `.markdown-content` in the source; Bascik keeps the HTML and CSS names synchronized.
+The generated class name may be shortened in production when identifier minification is enabled.
+
+You continue writing `.markdown-content` in the source; Bascik keeps the HTML and CSS names synchronized.
 
 ## Front Matter with gray-matter
 
@@ -314,9 +329,19 @@ Read an entire folder of Markdown files and generate a list or index page:
 
 > **Tip.** Each post's HTML can live on its own page too. Create `src/pages/posts/[slug].html` as a template with a `data-bascik-routes` script that lists the slugs. See [Dynamic Routes](/scripts/dynamic-routes).
 
-> **Exclude listing pages from the cache.** The [build script cache](/scripts/build) keys on the files a script names literally. It cannot see the result of `readdir`, so without an exclusion a new or renamed post does not appear until the cache is cleared. Add every page that reads the folder to `scripts.cache.exclude`, and add `content/` and your helper folder to `pipeline.watchPaths` so the dev server rebuilds on edits.
+> **Exclude listing pages from the cache.** The [build script cache](/scripts/build) keys on the files a script names literally. It cannot see the result of `readdir`, so without an exclusion a new or renamed post does not appear until the cache is cleared.
 
-The [starter site](https://github.com/bascikdev/bascik/tree/main/examples/starter-site#blog) in the Bascik repository has a complete blog: one helper that reads and validates every post, post and tag pages from dynamic routes, drafts that only appear in the dev server, and an Atom feed.
+Two settings keep a collection fresh:
+
+- Add every page that reads the folder to `scripts.cache.exclude`.
+- Add `content/` and your helper folder to `pipeline.watchPaths` so the dev server rebuilds on edits.
+
+The [starter site](https://github.com/bascikdev/bascik/tree/main/examples/starter-site#blog) in the Bascik repository has a complete blog:
+
+- One helper that reads and validates every post.
+- Post and tag pages from dynamic routes.
+- Drafts that only appear in the dev server.
+- An Atom feed.
 
 ## markdown-it
 
@@ -380,7 +405,9 @@ Then include the highlight.js stylesheet in your page `<head>`:
 
 ## remark / unified
 
-The [unified](https://unifiedjs.com) ecosystem provides an AST-based pipeline. It is more involved to set up but gives precise control over parsing, transforming, and serializing Markdown.
+The [unified](https://unifiedjs.com) ecosystem provides an AST-based pipeline.
+
+It is more involved to set up but gives precise control over parsing, transforming, and serializing Markdown.
 
 ```sh
 npm install unified remark-parse remark-html
@@ -424,4 +451,6 @@ If your content comes from a headless CMS that returns Markdown via an API, fetc
 </script>
 ```
 
-The Markdown is converted to HTML and baked into the static output. No CMS API calls happen in the browser, users see vanilla HTML.
+The Markdown is converted to HTML and baked into the static output.
+
+No CMS API calls happen in the browser; users see vanilla HTML.

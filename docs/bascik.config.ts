@@ -86,6 +86,9 @@ export default defineConfig({
   },
   scripts: {
     cache: {
+      // The newsletter pages print the service address from this variable (src/lib/newsletter.ts), so a build
+      // with a different value must not reuse their cached output.
+      environment: ["NEWSLETTER_API_URL"],
       // Example pages read example files through markers in their Markdown, which the cache key cannot see.
       // <build-breakdown> counts pages and components by reading directories, which it cannot see either.
       // <docs-search> hashes the search index built from content/, which the cache key cannot see, and a stale

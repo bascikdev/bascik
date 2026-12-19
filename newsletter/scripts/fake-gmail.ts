@@ -1,0 +1,148 @@
+/**
+ * A made-up Google for local runs and tests: the OAuth token endpoint and Gmail's messages.send. It keeps every
+ * message it accepts so a test can read the email a person would get, and can be told to fail the way Google
+ * does.
+ *
+ *   GET  /messages          the accepted messages, decoded: { to, subject, text, html, headers }
+ *   POST /mode  {send, token}   how the next requests are answered (see Mode)
+ *   POST /reset             forget messages, back to normal
+ */
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+
+export interface Mode {
+  /** "ok", an HTTP status to answer with, or "hang" to never answer (the Worker's timeout decides). */
+  send: "ok" | "hang" | number;
+  token: "ok" | number;
+}
+
+export interface CapturedMail {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  headers: Record<string, string>;
+}
+
+const decode = (value: string) => Buffer.from(value, "base64").toString("utf8");
+
+/** Reads the message the Worker built: headers, then the two base64 parts. */
+export function parseRaw(raw: string): CapturedMail {
+  const message = Buffer.from(raw, "base64url").toString("utf8");
+  const [head, ...rest] = message.split("\r\n\r\n");
+  const headers: Record<string, string> = {};
+  for (const line of head.replace(/\r\n[ \t]+/g, " ").split("\r\n")) {
+    const colon = line.indexOf(":");
+    headers[line.slice(0, colon).toLowerCase()] = line.slice(colon + 1).trim();
+  }
+  const boundary =
+    /boundary="([^"]+)"/.exec(headers["content-type"] ?? "")?.[1] ?? "";
+  const parts = rest.join("\r\n\r\n").split(`--${boundary}`);
+  const bodyOf = (type: string) => {
+    const part =
+      parts.find((candidate) => candidate.includes(`Content-Type: ${type}`)) ??
+      "";
+    return decode(part.slice(part.indexOf("\r\n\r\n") + 4).replace(/\s+/g, ""));
+  };
+  const subject = headers.subject.replace(
+    /=\?UTF-8\?B\?([^?]+)\?=\s*/g,
+    (_, word) => decode(word),
+  );
+  return {
+    to: headers.to,
+    subject,
+    text: bodyOf("text/plain"),
+    html: bodyOf("text/html"),
+    headers,
+  };
+}
+
+export interface FakeGmail {
+  origin: string;
+  messages: CapturedMail[];
+  mode: Mode;
+  tokenRequests: number;
+  reset(): void;
+  close(): Promise<void>;
+}
+
+export async function startFakeGmail(port = 0): Promise<FakeGmail> {
+  const state = {
+    messages: [] as CapturedMail[],
+    mode: { send: "ok", token: "ok" } as Mode,
+    tokenRequests: 0,
+  };
+  const hanging = new Set<import("node:http").ServerResponse>();
+  const server: Server = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const reply = (status: number, value: unknown) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(value));
+    };
+    const path = request.url ?? "";
+    if (path === "/token") {
+      state.tokenRequests++;
+      if (state.mode.token !== "ok")
+        return reply(state.mode.token, { error: "invalid_grant" });
+      const form = new URLSearchParams(body);
+      if (
+        form.get("grant_type") !== "refresh_token" ||
+        !form.get("refresh_token")
+      )
+        return reply(400, { error: "invalid_request" });
+      return reply(200, {
+        access_token: "fake-access-token",
+        expires_in: 3600,
+        token_type: "Bearer",
+      });
+    }
+    if (path === "/gmail/v1/users/me/messages/send") {
+      if (request.headers.authorization !== "Bearer fake-access-token")
+        return reply(401, { error: { code: 401 } });
+      if (state.mode.send === "hang") return void hanging.add(response);
+      if (state.mode.send !== "ok")
+        return reply(state.mode.send, { error: { code: state.mode.send } });
+      state.messages.push(parseRaw(JSON.parse(body).raw));
+      return reply(200, { id: `fake-${state.messages.length}` });
+    }
+    if (path === "/messages") return reply(200, state.messages);
+    if (path === "/mode") {
+      Object.assign(state.mode, JSON.parse(body));
+      return reply(200, state.mode);
+    }
+    if (path === "/reset") {
+      fake.reset();
+      return reply(200, {});
+    }
+    reply(404, {});
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(port, "127.0.0.1", resolve),
+  );
+  const fake: FakeGmail = {
+    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    get messages() {
+      return state.messages;
+    },
+    get mode() {
+      return state.mode;
+    },
+    get tokenRequests() {
+      return state.tokenRequests;
+    },
+    reset() {
+      state.messages.length = 0;
+      state.tokenRequests = 0;
+      state.mode.send = "ok";
+      state.mode.token = "ok";
+    },
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const response of hanging) response.destroy();
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+  return fake;
+}

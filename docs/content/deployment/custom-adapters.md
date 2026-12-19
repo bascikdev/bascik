@@ -41,11 +41,15 @@ Key points:
 
 - The adapter module exports a default object defined with `defineAdapter`.
 - The `name` string identifies your adapter in build output and diagnostics.
-- The `build` function receives an `AdapterBuildContext` with paths, logger, and the full site graph. `context.outDir` is the folder the adapter writes to, under `dist/.bascik/`. It is named after the `--target` value: `--target cloudflare` writes `dist/.bascik/cloudflare/`. A file path such as `./adapters/custom-node.ts` has its other characters replaced and a short hash added (`dist/.bascik/__adapters_custom-node_ts_602c65fd/`), and the build prints the folder when it finishes.
+- The `build` function receives an `AdapterBuildContext` with paths, logger, and the full site graph.
+- `context.outDir` is the folder the adapter writes to, under `dist/.bascik/`. It is named after the `--target` value: `--target cloudflare` writes `dist/.bascik/cloudflare/`.
+- A file path such as `./adapters/custom-node.ts` has its other characters replaced and a short hash added (`dist/.bascik/__adapters_custom-node_ts_602c65fd/`), and the build prints the folder when it finishes.
 
 ### Step 2: Separate public static assets
 
-Production deployments generally serve pure static files directly from object storage or a CDN, bypassing serverless compute. Bascik provides the list of all static assets in `context.graph.publicFiles`.
+Production deployments generally serve pure static files directly from object storage or a CDN, bypassing serverless compute.
+
+Bascik provides the list of all static assets in `context.graph.publicFiles`.
 
 Update `adapters/custom-node.ts` to copy these assets into the adapter's output directory:
 
@@ -84,13 +88,19 @@ export default defineAdapter({
 });
 ```
 
-Notice that we copy files from `context.distDir` to `join(context.outDir, 'public')`. Always write files inside `context.outDir`; treat `context.distDir` as read-only.
+Notice that we copy files from `context.distDir` to `join(context.outDir, 'public')`.
+
+> **Output folder.** Always write files inside `context.outDir`; treat `context.distDir` as read-only.
 
 ### Step 3: Emit the site module
 
-When a site contains dynamic pages (`data-bascik-server`, `data-bascik-stream`) or API routes, the adapter emits the code that answers those requests. `@bascik/bascik/runtime` is not a server: it is the set of host-neutral parts the Node server and the Cloudflare adapter are built from (the execution plan scheduler, deadlines, API dispatch, route matching, response headers and the component renderer). Your host wires them to its own request and module loading.
+When a site contains dynamic pages (`data-bascik-server`, `data-bascik-stream`) or API routes, the adapter emits the code that answers those requests.
 
-The site graph names each script by file, not by loaded code, so the adapter turns it into a module of loaders. An inline script is staged under `outDir/.staging/`, which the build removes after `build` returns, so the adapter copies it into its own output. Replace `adapters/custom-node.ts` with:
+`@bascik/bascik/runtime` is not a server: it is the set of host-neutral parts the Node server and the Cloudflare adapter are built from (the execution plan scheduler, deadlines, API dispatch, route matching, response headers and the component renderer). Your host wires them to its own request and module loading.
+
+The site graph names each script by file, not by loaded code, so the adapter turns it into a module of loaders. An inline script is staged under `outDir/.staging/`, which the build removes after `build` returns, so the adapter copies it into its own output.
+
+Replace `adapters/custom-node.ts` with:
 
 ```ts
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
@@ -467,9 +477,23 @@ What each part does:
 
 - **Paths.** The decoded pathname is refused when it is unsafe (`isUnsafePathname`) or names a dotfile (`hasHiddenSegment`), as on every Bascik host. This handler assumes the site's `base` is `/`; under another base, strip `graph.base` from the pathname before page lookup, as the Cloudflare adapter does.
 - **API routes.** `matchApiRoute` finds the route and its params; `dispatchApiHandler` applies the method rules (405 with `Allow`, derived `HEAD`, automatic `OPTIONS`), the `graph.apiTimeoutMs` deadline and the generic 500.
-- **Pages.** `pageLookupCandidates` tries every alias of a page path. A page with no stream script, or a `HEAD` request, is composed in full with `composeBufferedResponse`. Otherwise `streamComposedResponse` waits for the server scripts, so a failure there is still a 500 page, and then streams the rest. Only `graph.custom500` or the generic page reaches the client on failure; the message goes to the log.
-- **Scripts.** `invokeLoadedWithDeadline` runs a script under `graph.scriptTimeoutMs` and reports the same timeout message as `bascik --server` (`scriptTimeoutError`). `scriptJobOutput` then settles the result the way every Bascik host does: the output is printed by the shared rule, stripped of ANSI escapes, and given its component's class names, and a failure follows `graph.onServerScriptError`: `"error"` throws (a 500 before the status is sent, an empty slot after), `"warn"` logs and leaves the slot empty, `"ignore"` leaves it empty. The handler passes only what is its own: where a warning goes, how a failure is described, and how it remembers a script's first refused value.
-- **Components.** `wrapRunner` renders component tags in script output with the build's manifest. Script segments are keyed by their index in the page, as on the other hosts, because the key is part of every request-time instance ID; with the same keys, this server sends the same bytes as `bascik --server`. See [Rendering component tags](#rendering-component-tags-sitegraphcomponents) for each field.
+- **Pages.** `pageLookupCandidates` tries every alias of a page path.
+  - A page with no stream script, or a `HEAD` request, is composed in full with `composeBufferedResponse`.
+  - Otherwise `streamComposedResponse` waits for the server scripts, so a failure there is still a 500 page, and then streams the rest.
+  - Only `graph.custom500` or the generic page reaches the client on failure; the message goes to the log.
+- **Scripts.** `invokeLoadedWithDeadline` runs a script under `graph.scriptTimeoutMs` and reports the same timeout message as `bascik --server` (`scriptTimeoutError`).
+
+  `scriptJobOutput` then settles the result the way every Bascik host does: the output is printed by the shared rule, stripped of ANSI escapes, and given its component's class names, and a failure follows `graph.onServerScriptError`:
+  - `"error"` throws (a 500 before the status is sent, an empty slot after)
+  - `"warn"` logs and leaves the slot empty
+  - `"ignore"` leaves it empty
+
+  The handler passes only what is its own: where a warning goes, how a failure is described, and how it remembers a script's first refused value.
+
+- **Components.** `wrapRunner` renders component tags in script output with the build's manifest.
+
+  Script segments are keyed by their index in the page, as on the other hosts, because the key is part of every request-time instance ID; with the same keys, this server sends the same bytes as `bascik --server`. See [Rendering component tags](#rendering-component-tags-sitegraphcomponents) for each field.
+
 - **Static files.** `public/` is served from disk so the server runs on its own. In production, serve it from a CDN or object storage instead.
 
 ### Step 5: Run the build with your custom adapter
@@ -502,7 +526,13 @@ Open `http://localhost:3000` in your browser. Dynamic pages render per request, 
 
 ### Step 7: Add local development
 
-`bascik --target ./adapters/custom-node.ts` (without `--build`) runs the site on your adapter's runtime while you edit. It builds the site, starts the command your adapter's optional `dev` hook returns, and serves it through a live-reload proxy that rebuilds and restarts the runtime when a file in `src/` changes. An adapter without a `dev` hook stops with an error that names the missing hook.
+`bascik --target ./adapters/custom-node.ts` (without `--build`) runs the site on your adapter's runtime while you edit. It:
+
+1. builds the site
+2. starts the command your adapter's optional `dev` hook returns
+3. serves it through a live-reload proxy that rebuilds and restarts the runtime when a file in `src/` changes
+
+An adapter without a `dev` hook stops with an error that names the missing hook.
 
 Add the hook to the object in `adapters/custom-node.ts`, next to `build`:
 
@@ -529,13 +559,20 @@ export default defineAdapter({
 });
 ```
 
-Bascik calls `dev` after each build, with the same `projectRoot`, `distDir`, `outDir` and `variant` that `build` received, and a private `port` for the runtime to listen on. The returned command runs from `cwd`, with `env` added to the environment. The server from Step 4 already reads `PORT`, so it listens where the proxy expects it. The proxy listens on port 8888 by default; `--port` or `BASCIK_SERVER_PORT` changes it:
+Bascik calls `dev` after each build, with the same `projectRoot`, `distDir`, `outDir` and `variant` that `build` received, and a private `port` for the runtime to listen on.
+
+The returned command runs from `cwd`, with `env` added to the environment. The server from Step 4 already reads `PORT`, so it listens where the proxy expects it.
+
+The proxy listens on port 8888 by default; `--port` or `BASCIK_SERVER_PORT` changes it:
 
 ```sh
 bascik --target ./adapters/custom-node.ts --port 4000
 ```
 
-To run a platform's own local runtime instead, such as a provider's CLI, return its command. `resolvePlatformCli` finds a package's bin in the project's `node_modules`, and `availableDevPort` picks a free port for a second listener such as an inspector.
+To run a platform's own local runtime instead, such as a provider's CLI, return its command:
+
+- `resolvePlatformCli` finds a package's bin in the project's `node_modules`.
+- `availableDevPort` picks a free port for a second listener such as an inspector.
 
 ---
 
@@ -551,9 +588,19 @@ The `--target` flag resolves in three ways:
    bascik --build --target bascik-adapter-fastly
    ```
 
-Bascik dynamically imports the resolved module and reads its default export. A package is found the way Node finds it, in the `node_modules` folders from the project up, and its `exports` may offer only an `import` condition (an ESM-only package); a subpath such as `--target @acme/adapter/workers` resolves through `exports` too. Official targets such as `cloudflare` resolve their package the same way. As in Node, an `exports` target or `*` match with a `.`, `..` or `node_modules` segment is never followed, so an entry cannot point outside the package folder. An installed package whose `exports` have no entry for the name you passed fails with a message naming the folder it is installed in, not a request to install it.
+Bascik dynamically imports the resolved module and reads its default export.
 
-A local path that does not exist fails with `adapter file not found at <path>`, and an adapter file that throws while loading fails with its own message after `[bascik] --target <path>:`. A name that is not installed but is close to an official target, such as `cloudfare` or `netlfy`, fails with `Did you mean --target cloudflare?` (or `netlify`).
+- A package is found the way Node finds it, in the `node_modules` folders from the project up, and its `exports` may offer only an `import` condition (an ESM-only package).
+- A subpath such as `--target @acme/adapter/workers` resolves through `exports` too.
+- Official targets such as `cloudflare` resolve their package the same way.
+- As in Node, an `exports` target or `*` match with a `.`, `..` or `node_modules` segment is never followed, so an entry cannot point outside the package folder.
+
+When resolution fails:
+
+- An installed package whose `exports` have no entry for the name you passed fails with a message naming the folder it is installed in, not a request to install it.
+- A local path that does not exist fails with `adapter file not found at <path>`.
+- An adapter file that throws while loading fails with its own message after `[bascik] --target <path>:`.
+- A name that is not installed but is close to an official target, such as `cloudfare` or `netlfy`, fails with `Did you mean --target cloudflare?` (or `netlify`).
 
 ---
 
@@ -674,7 +721,10 @@ Importing `@bascik/bascik/adapter` does not read `bascik.config`, so an adapter 
 | `cwd`         | `string`                              | Command. Working folder for the process.                                        |
 | `env`         | `Record<string, string \| undefined>` | Command. Optional variables added to the environment.                           |
 
-Two helpers from `@bascik/bascik/adapter` support dev hooks. `resolvePlatformCli` takes the project root, a package name and a bin name, and returns the bin's path inside the project's `node_modules`, failing with an install hint when the package is missing. `availableDevPort` returns a free local port for a second listener.
+Two helpers from `@bascik/bascik/adapter` support dev hooks:
+
+- `resolvePlatformCli` takes the project root, a package name and a bin name, and returns the bin's path inside the project's `node_modules`, failing with an install hint when the package is missing.
+- `availableDevPort` returns a free local port for a second listener.
 
 ### `AdapterBuildContext`
 
@@ -707,7 +757,9 @@ export interface AdapterBuildResult {
 }
 ```
 
-Return `components: true` only when your runtime renders `graph.components` as described in [Rendering component tags](#rendering-component-tags-sitegraphcomponents). When the graph has components that can be rendered and the result does not declare it, the build still succeeds and prints a warning naming the adapter and the affected components:
+Return `components: true` only when your runtime renders `graph.components` as described in [Rendering component tags](#rendering-component-tags-sitegraphcomponents).
+
+When the graph has components that can be rendered and the result does not declare it, the build still succeeds and prints a warning naming the adapter and the affected components:
 
 ```terminal
 [bascik] --target my-platform: adapter "my-platform" does not declare components: true, so component tags returned by server and stream scripts are not rendered on this host and reach the client as written (.bascik/dist/components.json lists <book-card>). Upgrade the adapter, or keep component tags out of script output for this target.
@@ -760,7 +812,9 @@ export interface SiteGraphContentSecurityPolicy {
 - **`stripAnsi`**: pass it to `scriptJobOutput` as the policy's `stripAnsi`; unless it is `false`, the output has its ANSI escapes stripped, as `runServerScriptJob` does.
 - **`renderLimits`**: pass it as `limits` on the `RenderHost` you give `wrapRunner`.
 
-Every field is optional so a graph from an older build still works; absent means the default. The binding settings travel in `components.manifest.security` and need nothing from the adapter.
+Every field is optional so a graph from an older build still works; absent means the default.
+
+The binding settings travel in `components.manifest.security` and need nothing from the adapter.
 
 ### `SiteGraphPage`
 
@@ -781,7 +835,11 @@ export interface DistPageSegment {
 }
 ```
 
-A page's `segments` and `jobs` hold only the server scripts that page's own build staged. `readSiteGraph` throws when a page in `dist/` holds another page's server-script placeholder (`<script type="text/bascik-server" data-bascik-server-id="…">`) or the same one twice, as `bascik --server` refuses to start, and `splitDistPageIntoSegments` leaves a placeholder the Node server would not run as static text.
+A page's `segments` and `jobs` hold only the server scripts that page's own build staged.
+
+`readSiteGraph` throws when a page in `dist/` holds another page's server-script placeholder (`<script type="text/bascik-server" data-bascik-server-id="…">`) or the same one twice, as `bascik --server` refuses to start.
+
+`splitDistPageIntoSegments` leaves a placeholder the Node server would not run as static text.
 
 ### `SiteGraphJob`
 
@@ -803,26 +861,33 @@ A job with `outputScope` is a script inside a component. Pass it to `scriptJobOu
 
 ### Rendering component tags (`SiteGraph.components`)
 
-A server or stream script may return component tags, and the runtime renders them per request (see [Returning component tags](/scripts#returning-component-tags)). `graph.components` is present when the site has any server or stream script; a static-only site has none, and an adapter can ignore the field entirely for it. It holds:
+A server or stream script may return component tags, and the runtime renders them per request (see [Returning component tags](/scripts#returning-component-tags)).
+
+`graph.components` is present when the site has any server or stream script; a static-only site has none, and an adapter can ignore the field entirely for it. It holds:
 
 - `manifest`: every component recorded as a scoping template, with its CSS, its staged scripts, and, for the ones that cannot be rendered, the reason.
 - `jobs`: the server and stream scripts inside components, keyed by job ID. They belong to no page, because any page's script may return any component. Stage and bundle them like page jobs; inline sources are staged under the same rules.
 
 To render, wrap the page's job runner with `wrapRunner(run, plan, host)` from `@bascik/bascik/runtime`. It returns `run` unchanged when the manifest has nothing to render. The host supplies:
 
-| Field             | What to pass                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `manifest`        | `graph.components.manifest`                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `hashName`        | Identity when `manifest.identifiers` is false; otherwise `createNameHasher(digest)`, the build's scoped-name hash, where `digest` returns a string's SHA-256 as a `Uint8Array`. The wrong one renders class names the stylesheet does not define.                                                                                                                                                                                           |
-| `hashHex`         | A SHA-256 hex digest of a string, used for instance IDs.                                                                                                                                                                                                                                                                                                                                                                                    |
-| `httpPath`        | `requestRoutePath(request.url)`, the percent-decoded route, so IDs match every other host.                                                                                                                                                                                                                                                                                                                                                  |
-| `timeoutMs`       | `graph.scriptTimeoutMs`. Nested jobs get what is left of it.                                                                                                                                                                                                                                                                                                                                                                                |
-| `runComponentJob` | `(id, signal, timeoutMs) => Promise<string>`: run `graph.components.jobs[id]` with the same request, deadline handling, `onServerScriptError` policy, and `outputScope` as a page job.                                                                                                                                                                                                                                                      |
-| `externalTags`    | A matcher for `components.external`. It only silences the development log, so a production host can pass `() => false`.                                                                                                                                                                                                                                                                                                                     |
-| `warnOnce`        | Optional. Omit it in production; the renderer logs nothing per request without it.                                                                                                                                                                                                                                                                                                                                                          |
-| `onRenderError`   | `(error) => void`: apply `graph.onServerScriptError` to a render failure (an instance, size, depth or nested-job budget, or a `failed during <stage>` failure). Under `"error"` throw `renderFailureMessage(error, request.url)`; under `"warn"` log it and return; under `"ignore"` return. Returning leaves the job's slot empty, and the renderer aborts the job's other nested scripts. Without it, every render failure fails the job. |
+- **`manifest`**: `graph.components.manifest`
+- **`hashName`**: Identity when `manifest.identifiers` is false; otherwise `createNameHasher(digest)`, the build's scoped-name hash, where `digest` returns a string's SHA-256 as a `Uint8Array`. The wrong one renders class names the stylesheet does not define.
+- **`hashHex`**: A SHA-256 hex digest of a string, used for instance IDs.
+- **`httpPath`**: `requestRoutePath(request.url)`, the percent-decoded route, so IDs match every other host.
+- **`timeoutMs`**: `graph.scriptTimeoutMs`. Nested jobs get what is left of it.
+- **`runComponentJob`**: `(id, signal, timeoutMs) => Promise<string>`: run `graph.components.jobs[id]` with the same request, deadline handling, `onServerScriptError` policy, and `outputScope` as a page job.
+- **`externalTags`**: A matcher for `components.external`. It only silences the development log, so a production host can pass `() => false`.
+- **`warnOnce`**: Optional. Omit it in production; the renderer logs nothing per request without it.
+- **`onRenderError`**: `(error) => void`: apply `graph.onServerScriptError` to a render failure (an instance, size, depth or nested-job budget, or a `failed during <stage>` failure):
+  - Under `"error"`: throw `renderFailureMessage(error, request.url)`.
+  - Under `"warn"`: log it and return.
+  - Under `"ignore"`: return.
 
-Key script segments by their index in the page, as the Node server and the Cloudflare adapter do: the job key is part of every request-time instance ID, so the same keys give the same bytes on every host. The [Cloudflare adapter source](https://github.com/bascikdev/bascik/tree/main/adapters/cloudflare/src) is a complete host, and its tests compare its output with `bascik --server` byte for byte.
+  Returning leaves the job's slot empty, and the renderer aborts the job's other nested scripts. Without it, every render failure fails the job.
+
+> **Key script segments by their index.** Do it as the Node server and the Cloudflare adapter do: the job key is part of every request-time instance ID, so the same keys give the same bytes on every host.
+
+The [Cloudflare adapter source](https://github.com/bascikdev/bascik/tree/main/adapters/cloudflare/src) is a complete host, and its tests compare its output with `bascik --server` byte for byte.
 
 ### `SiteGraphApiRoute`
 
@@ -841,7 +906,9 @@ export interface SiteGraphApiRoute {
 
 ## Reference: Portable Runtime (`@bascik/bascik/runtime`)
 
-Adapters bundle `@bascik/bascik/runtime` into their function entry points. It uses only Web APIs (`Request`, `Response`, `ReadableStream`, `TextEncoder`, `AbortSignal`), so it runs on Node, Cloudflare Workers, Deno and other Web-standard runtimes. It does not route a request by itself: the host decides which page or API route a request is for and calls these parts, as the [tutorial handler](#step-4-write-the-request-handler) and the [Cloudflare adapter source](https://github.com/bascikdev/bascik/tree/main/adapters/cloudflare/src) do.
+Adapters bundle `@bascik/bascik/runtime` into their function entry points. It uses only Web APIs (`Request`, `Response`, `ReadableStream`, `TextEncoder`, `AbortSignal`), so it runs on Node, Cloudflare Workers, Deno and other Web-standard runtimes.
+
+It does not route a request by itself: the host decides which page or API route a request is for and calls these parts, as the [tutorial handler](#step-4-write-the-request-handler) and the [Cloudflare adapter source](https://github.com/bascikdev/bascik/tree/main/adapters/cloudflare/src) do.
 
 | Area                | Exports                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | :------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

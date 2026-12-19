@@ -138,6 +138,10 @@ export const NAV: NavSection[] = [
       { href: "/how-to/templating", label: "Templating" },
       { href: "/how-to/interactivity", label: "Interactivity" },
       { href: "/how-to/theming", label: "Theming" },
+      {
+        href: "/how-to/surfaces-spacing-motion",
+        label: "Surfaces, Spacing & Motion",
+      },
       { href: "/how-to/optimizing-images", label: "Optimizing Images" },
       { href: "/how-to/bundling-npm-packages", label: "Bundling npm Packages" },
       {
@@ -225,6 +229,7 @@ export const NAV: NavSection[] = [
     pages: [
       { href: "/showcase", label: "Showcase" },
       { href: "/releases", label: "Releases" },
+      { href: "/newsletter", label: "Newsletter" },
       { href: "/press", label: "Press Resources" },
       { href: "/sponsor", label: "Sponsor" },
       {

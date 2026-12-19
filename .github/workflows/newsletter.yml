@@ -1,0 +1,94 @@
+name: Newsletter
+
+# Tests the newsletter service (newsletter/) on every change to it, and deploys it from main.
+# The deploy runs only once the repository variable NEWSLETTER_DEPLOY is "true", which the owner sets after the
+# one-time setup in newsletter/README.md. Until then a merge to main tests the service and deploys nothing.
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "newsletter/**"
+      - "package.json"
+      - "yarn.lock"
+      - ".github/workflows/newsletter.yml"
+  pull_request:
+    paths:
+      - "newsletter/**"
+      - "package.json"
+      - "yarn.lock"
+      - ".github/workflows/newsletter.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsletter-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  validate:
+    # A branch of this repo is tested on its push; the pull_request event covers forks only.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: corepack enable
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+      - run: yarn install --immutable
+      - run: yarn newsletter:typecheck
+      - run: yarn newsletter:unit
+      - run: yarn newsletter:integration
+      - name: Check that the Worker bundles for Cloudflare
+        working-directory: newsletter
+        run: yarn exec wrangler deploy --dry-run --outdir .output/dry-run
+
+  deploy:
+    needs: validate
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'bascikdev/bascik' &&
+      vars.NEWSLETTER_DEPLOY == 'true' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: newsletter-production
+    steps:
+      - uses: actions/checkout@v7
+      - run: corepack enable
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+      - run: yarn install --immutable
+      # As for the docs deploy (ci.yml): main deploys only a commit that a merged pull request put there. A commit
+      # pushed straight to main, and a manual run on one, fails here and deploys nothing.
+      - name: Check the commit came from a merged pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          PULLS: ${{ runner.temp }}/pulls.json
+        run: |
+          for attempt in 1 2 3; do
+            gh api "repos/$REPO/commits/$SHA/pulls" > "$PULLS"
+            [ "$(tr -d '[:space:]' < "$PULLS")" = "[]" ] && [ "$attempt" -lt 3 ] || break
+            echo "No pull request lists $SHA yet (try $attempt of 3); asking again in 10 s."
+            sleep 10
+          done
+          node .github/scripts/merged-pull-request.mjs "$SHA" "$PULLS"
+      - name: Migrate the database, deploy, and check the service
+        working-directory: newsletter
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.NEWSLETTER_CLOUDFLARE_API_TOKEN }}
+          GMAIL_CLIENT_ID: ${{ secrets.GMAIL_CLIENT_ID }}
+          GMAIL_CLIENT_SECRET: ${{ secrets.GMAIL_CLIENT_SECRET }}
+          GMAIL_REFRESH_TOKEN: ${{ secrets.GMAIL_REFRESH_TOKEN }}
+          TOKEN_SECRET: ${{ secrets.NEWSLETTER_TOKEN_SECRET }}
+          ADMIN_TOKEN: ${{ secrets.NEWSLETTER_ADMIN_TOKEN }}
+        run: node scripts/deploy.ts

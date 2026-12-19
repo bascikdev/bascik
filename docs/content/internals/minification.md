@@ -33,15 +33,37 @@ The goal is that the minified page parses to the same document, with the same sc
 
 1. **Comment Stripping**: Every HTML comment the browser would parse is removed, including ones ending in `--!>`, except inside `<pre>` and `<listing>`, whose content stays verbatim. Comment-like text inside raw text and RCDATA elements (`<script>`, `<style>`, `<textarea>`, `<title>`, `<noscript>`) is not a comment and is left in place, so CSS CDO/CDC tokens (`<!--` and `-->`) inside a `<style>` element survive. Removing markup never joins the text around it into new markup: where it could (`<` then `<!-- c -->script>`, or `&am<!-- -->p;`), an empty `<!---->` takes its place.
 2. **Verbatim Content**: `<pre>` and `<listing>` content, raw text and RCDATA bodies (`<script>`, `<style>`, `<textarea>`, `<xmp>`, `<noscript>`, `<iframe>`), SVG and MathML `<script>` and `<style>`, attribute values, DOCTYPEs, and CDATA sections are never changed. Whitespace between a tag's attributes collapses, since it never renders. `<title>` text collapses, because `document.title` collapses it anyway.
-3. **Whitespace Collapsing**: In other text, every line break and every run of spaces, tabs, and line breaks becomes one space. Only that whitespace is touched: U+00A0 (`&nbsp;` written as a character), other Unicode spaces, and form feeds are content and stay. Whitespace-only text between two tags is removed, or kept as one space when both are elements the browser displays inline by default: `INLINE_TAGS` (`a`, `span`, `b`, `strong`, `code`, `textarea`, `ins`, `svg`, `math`, `video`, `iframe`, ...), any custom element (a name with a hyphen), and the SVG text content elements `<tspan>`, `<textPath>`, and `<tref>`, so `</tspan> <tspan>` inside an SVG `<text>` keeps its space. A comment renders nothing, so the whitespace around an `<!---->` a table keeps where a comment or script stood still separates two inline elements: one space stays, after the last comment. While a formatting element such as `<a>` or `<b>` may be open, it is kept as one space instead, because whitespace makes the parser re-create a misnested formatting element.
-4. **Script Consolidation**: Eligible classic and module client scripts are moved to the end of the document, in their original order. Build, routes, server, and data scripts stay in place, as do scripts in `<template>`, `<pre>`, SVG, or MathML. A script that must run in place (an import map, or one of those) keeps every earlier script before it. When the document ends inside markup where an appended script would not run, such as an unclosed tag, comment, `<template>`, `<textarea>`, or SVG, the scripts go just before it. Inside a table they go before the text in front of that markup too, because the parser moves text that is not all whitespace out of a table one run at a time: splitting `\f</` would leave the `\f` behind in the table. An unclosed `<svg>` or `<math>` that a later `<p>`, `<div>`, or `<span>` closes, as the browser does, is not such markup, so the scripts still go at the end. Inside `<foreignObject>` or `<mi>`, the scan follows the HTML elements that decide whether `</svg>` or `</math>` closes it, as the browser builds them: a `<div>` or heading closes an open `<p>` first, and a stray `<td>`, `<tr>`, `<head>`, or `<body>` with no table open opens nothing.
+3. **Whitespace Collapsing**: In other text, every line break and every run of spaces, tabs, and line breaks becomes one space. Only that whitespace is touched: U+00A0 (`&nbsp;` written as a character), other Unicode spaces, and form feeds are content and stay.
+
+   Whitespace-only text between two tags is removed, or kept as one space when both are elements the browser displays inline by default:
+   - `INLINE_TAGS` (`a`, `span`, `b`, `strong`, `code`, `textarea`, `ins`, `svg`, `math`, `video`, `iframe`, ...)
+   - any custom element (a name with a hyphen)
+   - the SVG text content elements `<tspan>`, `<textPath>`, and `<tref>`, so `</tspan> <tspan>` inside an SVG `<text>` keeps its space
+
+   A comment renders nothing, so the whitespace around an `<!---->` a table keeps where a comment or script stood still separates two inline elements: one space stays, after the last comment. While a formatting element such as `<a>` or `<b>` may be open, it is kept as one space instead, because whitespace makes the parser re-create a misnested formatting element.
+
+4. **Script Consolidation**: Eligible classic and module client scripts are moved to the end of the document, in their original order. Build, routes, server, and data scripts stay in place, as do scripts in `<template>`, `<pre>`, SVG, or MathML. A script that must run in place (an import map, or one of those) keeps every earlier script before it.
+
+   When the document ends inside markup where an appended script would not run, such as an unclosed tag, comment, `<template>`, `<textarea>`, or SVG, the scripts go just before it. Inside a table they go before the text in front of that markup too, because the parser moves text that is not all whitespace out of a table one run at a time: splitting `\f</` would leave the `\f` behind in the table.
+
+   An unclosed `<svg>` or `<math>` that a later `<p>`, `<div>`, or `<span>` closes, as the browser does, is not such markup, so the scripts still go at the end.
+
+   Inside `<foreignObject>` or `<mi>`, the scan follows the HTML elements that decide whether `</svg>` or `</math>` closes it, as the browser builds them: a `<div>` or heading closes an open `<p>` first, and a stray `<td>`, `<tr>`, `<head>`, or `<body>` with no table open opens nothing.
 
 If that table insertion point falls just after a `<pre>` or `<listing>` start tag and before its initial newline, scripts stay in place: inserting one there would stop the browser from ignoring that newline.
 
 ### Known HTML Limits
 
 - **CSS-dependent whitespace**: The minifier does not read your CSS. An element other than `<pre>` or `<listing>` styled `white-space: pre`, `pre-wrap`, `pre-line`, or `break-spaces` loses its extra spaces and line breaks, and an element made inline with CSS can lose the space next to it. Use `<pre>` for preformatted text, or set `minify.html: false`.
-- **Malformed markup the scan cannot follow**: In a few rare constructs, such as raw text or SVG elements inside `<select>`, an end tag other than `</option>` or `</optgroup>` inside a `<select>` in SVG or MathML, `<frameset>`, CDATA inside SVG `<title>`, SVG and MathML end tags that close elements outside them, or a table tag such as `<tr>` or `</table>` inside SVG or MathML that opened in a table (the browser may leave the SVG or MathML there, depending on where in the table it is), the scan stops and the rest of the document is left as written. Inside `<pre>` after a `<table>` or `<select>`, it keeps treating the content as preformatted until the next `<template>` boundary, which only keeps more whitespace.
+- **Malformed markup the scan cannot follow**: In a few rare constructs, such as these, the scan stops and the rest of the document is left as written:
+  - raw text or SVG elements inside `<select>`
+  - an end tag other than `</option>` or `</optgroup>` inside a `<select>` in SVG or MathML
+  - `<frameset>`
+  - CDATA inside SVG `<title>`
+  - SVG and MathML end tags that close elements outside them
+  - a table tag such as `<tr>` or `</table>` inside SVG or MathML that opened in a table (the browser may leave the SVG or MathML there, depending on where in the table it is)
+
+  Inside `<pre>` after a `<table>` or `<select>`, it keeps treating the content as preformatted until the next `<template>` boundary, which only keeps more whitespace.
 
 JavaScript minification applies to scripts with no `type` and to `text/javascript`, `module`, `application/javascript`, `text/ecmascript`, and `application/ecmascript`. External `src` scripts and non-JavaScript data scripts are not minified.
 
@@ -118,7 +140,22 @@ type Segment = {
 };
 ```
 
-Quoted strings (`"..."`, `'...'`), template literals (`` `...` ``), and regex literals (`/.../`) are placed in literal segments. A hashbang (`#!`) first line is kept as written, with its line break, and only the rest of the script is minified. An HTML-like `<!--` comment is a line comment in a classic script but the operators `<`, `!`, and `--` in a module, and `minifyJs` is not told which it gets, so the comment is a literal segment (`keptComment: "line"`) kept to the end of its line and followed by a line break: both kinds of script read the output as they read the source. Once a script holds a `<!--`, the HTML parser also reads `-->`, `<script`, and `</script` in it to find the `</script>` that ends the element, so a `//`, `-->`, or block comment holding one of them is kept as written too (`HTML_SCRIPT_MARKER`; a `-->` comment goes back to the start of a line). Joining code in such a script never writes `<script` or `-->` either: the line join keeps a space there, and normalization keeps one marked with `\0` (`a < script`, `a-- > b`). A regex literal after `<` always keeps its space, since `</script` ends any inline script. A `-->` at the start of a line, a comment in a classic script and a syntax error in a module, is dropped like `//`, and a joined `<!--` in code gets a space (`a < !--b`). Outside literals, a non-ASCII character that is not whitespace can only belong to a name (Unicode `ID_Start` or `ID_Continue`), and a `\` only starts a `\u` escape in one, so the scanner counts both as word characters: removing a line break or comment between two names keeps a space or a `;` between them (`x = 值\ny = 1` is `x=值;y=1`). A `\u{...}` escape is rewritten to the same name without braces (`\u0062`, or the character itself above U+FFFF), so its `}` is never read as a brace. A `.` right after a decimal integer is part of that number (`5.`), so the scanner records it in `numberDotEnds`, where a line break ends the statement, and records an integer that a line break or comment separates from a `.` in `integerBeforeDotLines`, which keeps a space (`1 .y`).
+Quoted strings (`"..."`, `'...'`), template literals (`` `...` ``), and regex literals (`/.../`) are placed in literal segments. A hashbang (`#!`) first line is kept as written, with its line break, and only the rest of the script is minified.
+
+An HTML-like `<!--` comment is a line comment in a classic script but the operators `<`, `!`, and `--` in a module, and `minifyJs` is not told which it gets, so the comment is a literal segment (`keptComment: "line"`) kept to the end of its line and followed by a line break: both kinds of script read the output as they read the source.
+
+Once a script holds a `<!--`, the HTML parser also reads `-->`, `<script`, and `</script` in it to find the `</script>` that ends the element:
+
+- A `//`, `-->`, or block comment holding one of them is kept as written too (`HTML_SCRIPT_MARKER`; a `-->` comment goes back to the start of a line).
+- Joining code in such a script never writes `<script` or `-->` either: the line join keeps a space there, and normalization keeps one marked with `\0` (`a < script`, `a-- > b`).
+
+A regex literal after `<` always keeps its space, since `</script` ends any inline script.
+
+A `-->` at the start of a line, a comment in a classic script and a syntax error in a module, is dropped like `//`, and a joined `<!--` in code gets a space (`a < !--b`).
+
+**Names.** Outside literals, a non-ASCII character that is not whitespace can only belong to a name (Unicode `ID_Start` or `ID_Continue`), and a `\` only starts a `\u` escape in one, so the scanner counts both as word characters. Removing a line break or comment between two names keeps a space or a `;` between them (`x = 值\ny = 1` is `x=值;y=1`). A `\u{...}` escape is rewritten to the same name without braces (`\u0062`, or the character itself above U+FFFF), so its `}` is never read as a brace.
+
+**Numbers.** A `.` right after a decimal integer is part of that number (`5.`), so the scanner records it in `numberDotEnds`, where a line break ends the statement. It records an integer that a line break or comment separates from a `.` in `integerBeforeDotLines`, which keeps a space (`1 .y`).
 
 ### Regex Disambiguation
 
@@ -148,7 +185,40 @@ When `/` follows an operator or one of these keywords, it is parsed as a regular
 
 ### Line Breaks (ASI)
 
-Collapsing a line break must keep the statement boundary that JavaScript's automatic semicolon insertion puts there, so the minified script runs the same program as the unminified one. A block comment that holds a line terminator is a line terminator to JavaScript, so the scanner replaces it with a line break rather than removing it. The scanner records what it needs for this on each segment (`controlHeaderCloses`, `postfixUpdateEnds`, `arrowBodyCloses`, `bodyHeaderEnds`, `valueBraceCloses`, `fieldNameEnds`, `bareBindingEnds`, `asiBefore`). `bareBindingEnds` marks a `var`, `let`, or `const` binding name with no initializer; the scanner keeps a stack of open declarations with the `(`, `[`, and `{` depth each was read at, so only the commas of the declaration itself start a new binding (`var a = f(1, 2), b`). `valueBraceCloses` marks each `}` that ends a value (an object literal, or the body of an arrow function, function expression, or class expression), after which an `else` or `while` on the next line needs a `;` that it must not get after the `}` of a block. A `{`, `function`, or `class` is a value after an operator that takes an operand, `delete`, an arrow, or the `:` of a conditional; the scanner pairs each conditional `?` with its `:` by nesting depth, so a label's or an object key's `:` is not taken for one. `fieldNameEnds` marks a class field name that has no value and is followed, on a later line, by a member starting with `[` or `*`; the scanner finds it by tracking which word starts a member directly inside a class body (also after `accessor`), which `[` opens a computed key, and which string names a member (`classMemberName` on its literal segment, so the `;` goes in at the start of the next code segment). For `bodyHeaderEnds` it tracks, per open `{`, whether it is a class body, an object literal, or a block, so a `{` on its own line after `m(a)` is a method body inside a class or object literal and a separate block statement anywhere else; it also marks the line break before the `extends` of a class header (`class D\nextends B`). A keyword is the whole word before the line break, so `$else` and `$return` are names, and a word after `.` or `#` (`x.class`, `this.#return`), though not after a `...` spread, is never a keyword, also when whitespace separates it from the `.` (`propertyKeywordEnds` marks `o.\nreturn`, where the text has no `.` right before the word); `from` and `as` count as keywords only while an `import` or `export` clause is open (`as` only after `*` or a name or string being imported or exported; inside the clause's braces every word is a name, so `default` or `let` there neither ends the clause nor declares anything), and `of` only directly inside a `for` header. A `from` or `as` that starts a line inside an open clause records the line break before it in `moduleFromBreaks`, a join (`import { a }\nfrom "m"`), as does a header's `of` (`for (const x\nof y)`), and an `as` or a header's `of` at the end of a line is recorded in `contextualKeywordEnds`, also a join, and a module specifier is a literal segment with `moduleSpecifier`, so a `with` line after it continues the import as its attributes. `await` is a keyword in modules and async functions and a name elsewhere, and `yield` a restricted production in generators and a name elsewhere, which the scanner does not track, so the output keeps a line break after either as written: a literal after one is a literal segment with `lineBreakBefore`, and a code line after one is joined with a placeholder that normalization turns back into a line break. The rules are listed in the `minify.js` (built-in) rows of the [compatibility page](/compatibility).
+Collapsing a line break must keep the statement boundary that JavaScript's automatic semicolon insertion puts there, so the minified script runs the same program as the unminified one. A block comment that holds a line terminator is a line terminator to JavaScript, so the scanner replaces it with a line break rather than removing it.
+
+The scanner records what it needs for this on each segment (`controlHeaderCloses`, `postfixUpdateEnds`, `arrowBodyCloses`, `bodyHeaderEnds`, `valueBraceCloses`, `fieldNameEnds`, `bareBindingEnds`, `asiBefore`). The rules are listed in the `minify.js` (built-in) rows of the [compatibility page](/compatibility).
+
+#### Declarations, values and class members
+
+- **`bareBindingEnds`** marks a `var`, `let`, or `const` binding name with no initializer. The scanner keeps a stack of open declarations with the `(`, `[`, and `{` depth each was read at, so only the commas of the declaration itself start a new binding (`var a = f(1, 2), b`).
+- **`valueBraceCloses`** marks each `}` that ends a value (an object literal, or the body of an arrow function, function expression, or class expression), after which an `else` or `while` on the next line needs a `;` that it must not get after the `}` of a block. A `{`, `function`, or `class` is a value after an operator that takes an operand, `delete`, an arrow, or the `:` of a conditional.
+
+  The scanner pairs each conditional `?` with its `:` by nesting depth, so a label's or an object key's `:` is not taken for one.
+
+- **`fieldNameEnds`** marks a class field name that has no value and is followed, on a later line, by a member starting with `[` or `*`.
+
+  The scanner finds it by tracking which word starts a member directly inside a class body (also after `accessor`), which `[` opens a computed key, and which string names a member (`classMemberName` on its literal segment, so the `;` goes in at the start of the next code segment).
+
+- **`bodyHeaderEnds`**: the scanner tracks, per open `{`, whether it is a class body, an object literal, or a block, so a `{` on its own line after `m(a)` is a method body inside a class or object literal and a separate block statement anywhere else. It also marks the line break before the `extends` of a class header (`class D\nextends B`).
+
+#### Keywords and names
+
+A keyword is the whole word before the line break, so `$else` and `$return` are names.
+
+- A word after `.` or `#` (`x.class`, `this.#return`), though not after a `...` spread, is never a keyword, also when whitespace separates it from the `.` (`propertyKeywordEnds` marks `o.\nreturn`, where the text has no `.` right before the word).
+- `from` and `as` count as keywords only while an `import` or `export` clause is open (`as` only after `*` or a name or string being imported or exported; inside the clause's braces every word is a name, so `default` or `let` there neither ends the clause nor declares anything).
+- `of` counts only directly inside a `for` header.
+
+These contextual keywords decide joins:
+
+- A `from` or `as` that starts a line inside an open clause records the line break before it in `moduleFromBreaks`, a join (`import { a }\nfrom "m"`), as does a header's `of` (`for (const x\nof y)`).
+- An `as` or a header's `of` at the end of a line is recorded in `contextualKeywordEnds`, also a join.
+- A module specifier is a literal segment with `moduleSpecifier`, so a `with` line after it continues the import as its attributes.
+
+#### `await` and `yield`
+
+`await` is a keyword in modules and async functions and a name elsewhere, and `yield` a restricted production in generators and a name elsewhere, which the scanner does not track, so the output keeps a line break after either as written: a literal after one is a literal segment with `lineBreakBefore`, and a code line after one is joined with a placeholder that normalization turns back into a line break.
 
 ## Identifier Hashing (`names.ts`)
 

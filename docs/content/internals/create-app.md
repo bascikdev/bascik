@@ -10,11 +10,20 @@ The package's source files have distinct responsibilities:
 - `create/src/templates.ts`: the list of templates `--template` accepts, the default first, and its aliases. `create/src/templates/<name>.ts` holds each template after the default. See [Adding a template](#adding-a-template).
 - `create/src/agent-setup.ts`: the coding-assistant setup shared with `bascik init`: the `AGENTS.md` brief and the `CLAUDE.md` that imports it (merged into existing files), the agent skills install through the skills CLI, and the prompt helper that keeps a run without a terminal from hanging.
 - `create/src/index.ts`: the CLI entry point. Handles the prompts (the project name and the agent skills question; the starter comes only from `--adapter` and `--template`, and is the default static one without them), and spawns the skills CLI, `npm install` and `npm run dev`. `create-cli.integration.test.ts` runs it end to end.
-- `create/src/cli.ts`: parses `-y`, `--no-install`, `--no-dev`, `--no-skills`, `--adapter <name>`, `--template <name>`, and the positional project name, and refuses an unknown flag with the closest known one. `--adapter cloudflare` and the older `--template cloudflare` resolve to the same starter; the two flags naming different adapters is an error. Because npm keeps flags written before `--` for itself, it also honors the `npm_config_yes`, `npm_config_adapter`, `npm_config_template`, `npm_config_skills` and `npm_config_install` variables npm sets instead (npm sets a `--no-*` flag's variable to the empty string). npm takes `--no-dev` as its own `dev` setting and sets nothing, so that flag only works after `--`.
+- `create/src/cli.ts`: parses `-y`, `--no-install`, `--no-dev`, `--no-skills`, `--adapter <name>`, `--template <name>`, and the positional project name, and refuses an unknown flag with the closest known one.
+  - `--adapter cloudflare` and the older `--template cloudflare` resolve to the same starter; the two flags naming different adapters is an error.
+  - Because npm keeps flags written before `--` for itself, it also honors the `npm_config_yes`, `npm_config_adapter`, `npm_config_template`, `npm_config_skills` and `npm_config_install` variables npm sets instead (npm sets a `--no-*` flag's variable to the empty string).
+  - npm takes `--no-dev` as its own `dev` setting and sets nothing, so that flag only works after `--`.
 
 Keeping them split means you can test every generated file without invoking the CLI or touching the filesystem.
 
-`validateProjectName` refuses `.`, `..`, an absolute path, spaces and empty or hidden path segments, so the project is always a new folder under the current one; its last segment names the site, and lowercased, the package. Before writing anything, `scaffold` checks the target: a file where the project folder goes, or a folder that already has one of the starter's own files (or a file where one of its folders goes), throws a `ScaffoldTargetError` naming them, which the CLI prints in one line and exits 1. AGENTS.md, CLAUDE.md and `.vscode/` are not in the way, since those are merged. Unrelated files such as an existing `.hintrc` are left untouched. Any other filesystem error is printed as `Error: could not create <name>: <reason>`.
+`validateProjectName` refuses `.`, `..`, an absolute path, spaces and empty or hidden path segments, so the project is always a new folder under the current one. Its last segment names the site, and lowercased, the package.
+
+Before writing anything, `scaffold` checks the target. A file where the project folder goes, or a folder that already has one of the starter's own files (or a file where one of its folders goes), throws a `ScaffoldTargetError` naming them, which the CLI prints in one line and exits 1.
+
+- AGENTS.md, CLAUDE.md and `.vscode/` are not in the way, since those are merged.
+- Unrelated files such as an existing `.hintrc` are left untouched.
+- Any other filesystem error is printed as `Error: could not create <name>: <reason>`.
 
 ## What the CLI generates
 
@@ -71,7 +80,21 @@ Running `npx create-bascik <name>` writes this structure:
         contact-form.test.ts
 ```
 
-The `feature-card` component demonstrates named slots and semantic selectors, with only a short `.body` class where a class is useful. The `my-counter` component demonstrates scoped JS with two independent instances on the home page, and `contact-form` a contact form. Component scripts are written in TypeScript (`<script type="text/typescript">`). Every component includes co-located unit tests, `package.json` includes `npm run lint` (`bascik --check`, which runs the `@bascik/language-server` linter and the project-wide checks), `.vscode/extensions.json` recommends the official Bascik VS Code extension, and `.vscode/settings.json` sets `"html.validate.scripts": false` so VS Code does not join a page's separate `<script>` blocks into one file and report false errors. `vite.config.ts` configures Vitest with V8 code coverage, and `e2e/` includes Playwright browser specs testing page navigation, counter interaction, and mobile menu toggling. Third-party linters such as Webhint are opt-in: setup creates no config or dependency for them. The [linting guide](/testing/linting#editor-linters-read-source) has copyable settings.
+The starter's components demonstrate:
+
+- `feature-card`: named slots and semantic selectors, with only a short `.body` class where a class is useful.
+- `my-counter`: scoped JS with two independent instances on the home page.
+- `contact-form`: a contact form.
+
+Component scripts are written in TypeScript (`<script type="text/typescript">`). The tooling around them:
+
+- Every component includes co-located unit tests.
+- `package.json` includes `npm run lint` (`bascik --check`, which runs the `@bascik/language-server` linter and the project-wide checks).
+- `.vscode/extensions.json` recommends the official Bascik VS Code extension, and `.vscode/settings.json` sets `"html.validate.scripts": false` so VS Code does not join a page's separate `<script>` blocks into one file and report false errors.
+- `vite.config.ts` configures Vitest with V8 code coverage.
+- `e2e/` includes Playwright browser specs testing page navigation, counter interaction, and mobile menu toggling.
+
+Third-party linters such as Webhint are opt-in: setup creates no config or dependency for them. The [linting guide](/testing/linting#editor-linters-read-source) has copyable settings.
 
 After scaffolding, the CLI asks whether to install the agent skills, then offers to run `npm install` and `npm run dev`. All three default to yes, `-y` answers yes to each, and `--no-skills`, `--no-install` and `--no-dev` skip one. The dev server question is skipped when the install is, and `npm run dev` runs only when `npm install` exits 0; otherwise the CLI prints the next steps, `npm install` included.
 
@@ -87,11 +110,41 @@ The skills are not bundled in the package. On yes, the CLI runs the pinned skill
 npx --prefer-offline -y skills@1.7.4 add bascikdev/bascik#v<version> -a universal -a claude-code --copy -y --skill bascik bascik-compatibility ...
 ```
 
-The scaffold depends on `@bascik/bascik` with `BASCIK_RANGE` (`^1.2.0`, the oldest release a new project should run, raised from `^1.0.0` for the security fixes in 1.2.0) and on `@bascik/language-server` with `LANGUAGE_SERVER_RANGE` (`^1.0.0`, the oldest release the templates need), and npm installs the newest 1.x of each. `<version>` is that release: `newestBascikVersion` in `npm.ts` asks the registry npm is set to use (`npm_config_registry`, which npm passes to `npm create`) for the `latest` version of `@bascik/bascik`, with a 5-second timeout, and keeps it only when `BASCIK_RANGE` admits it. The default branch is not a stand-in for that tag: it can carry skills for a release npm does not have yet. When the lookup fails, such as offline, or the answer is outside the range, it installs from the default branch. When the tag is missing, it retries from the default branch. `bascik init` (`pkg/src/lib/init.ts`) knows the version it runs, so it installs from that release's tag first. It does not retry when npx itself failed to reach the npm registry, and it runs npx with `npm_config_fetch_retries=0` and a 20-second fetch timeout (unless you set your own), so an offline first run, with the skills CLI not yet in npm's cache, fails in about a second instead of minutes. When the install fails, or the reader answers no, it prints the command to run later, pinned to the same tag, and carries on. `--copy` writes real folders instead of symlinks, which Windows needs. The skills CLI has no option to leave a skill out and ignores names it does not know, so `PROJECT_SKILLS` in `agent-setup.ts` lists every skill except the opt-in `bascik-refactor`, and a test fails when it no longer matches the repository's `skills/` folder.
+The scaffold depends on two ranges, and npm installs the newest 1.x of each:
+
+- `@bascik/bascik` with `BASCIK_RANGE` (`^1.2.0`, the oldest release a new project should run, raised from `^1.0.0` for the security fixes in 1.2.0)
+- `@bascik/language-server` with `LANGUAGE_SERVER_RANGE` (`^1.0.0`, the oldest release the templates need)
+
+`<version>` is that release. `newestBascikVersion` in `npm.ts` asks the registry npm is set to use (`npm_config_registry`, which npm passes to `npm create`) for the `latest` version of `@bascik/bascik`, with a 5-second timeout, and keeps it only when `BASCIK_RANGE` admits it. The default branch is not a stand-in for that tag: it can carry skills for a release npm does not have yet.
+
+- **Lookup fails** (such as offline) or the answer is outside the range: it installs from the default branch.
+- **Tag is missing:** it retries from the default branch.
+
+`bascik init` (`pkg/src/lib/init.ts`) knows the version it runs, so it installs from that release's tag first.
+
+It does not retry when npx itself failed to reach the npm registry.
+
+It runs npx with `npm_config_fetch_retries=0` and a 20-second fetch timeout (unless you set your own), so an offline first run, with the skills CLI not yet in npm's cache, fails in about a second instead of minutes.
+
+When the install fails, or the reader answers no, it prints the command to run later, pinned to the same tag, and carries on.
+
+`--copy` writes real folders instead of symlinks, which Windows needs.
+
+The skills CLI has no option to leave a skill out and ignores names it does not know, so `PROJECT_SKILLS` in `agent-setup.ts` lists every skill except the opt-in `bascik-refactor`, and a test fails when it no longer matches the repository's `skills/` folder.
 
 `BASCIK_SKILLS_SOURCE` replaces the GitHub source, for example with a local checkout (`BASCIK_SKILLS_SOURCE=$PWD/.. node dist/index.js my-site -y`), and is used as given with no tag and no registry lookup. The integration tests use it to install this branch's skills without GitHub.
 
-`agent-setup.ts` has an identical copy at `pkg/src/lib/agent-setup.ts` for `bascik init`; a unit test fails when the two differ. The `cloudflare` template adds `src/pages/edge.html` (a server-script demo page), `src/api/hello.ts`, the `@bascik/adapter-cloudflare` and `wrangler` dev dependencies, and `build`, `preview`, and `deploy` scripts for Cloudflare Workers. The `netlify` template adds the same `src/pages/edge.html` and `src/api/hello.ts`, the `@bascik/adapter-netlify` and `netlify-cli` dev dependencies, a `netlify.toml` (build command and the `publish` folder, with Netlify's `URL` used as the site URL), a `.gitignore` that also excludes `publish/` and `.netlify/`, and `build`, `preview`, and `deploy` scripts that build with `bascik --build --target netlify`, run `bascik-netlify-install`, and call the Netlify CLI through `npx`.
+`agent-setup.ts` has an identical copy at `pkg/src/lib/agent-setup.ts` for `bascik init`; a unit test fails when the two differ.
+
+The adapter templates add:
+
+- **`cloudflare`:** `src/pages/edge.html` (a server-script demo page), `src/api/hello.ts`, the `@bascik/adapter-cloudflare` and `wrangler` dev dependencies, and `build`, `preview`, and `deploy` scripts for Cloudflare Workers.
+- **`netlify`:**
+  - the same `src/pages/edge.html` and `src/api/hello.ts`;
+  - the `@bascik/adapter-netlify` and `netlify-cli` dev dependencies;
+  - a `netlify.toml` (build command and the `publish` folder, with Netlify's `URL` used as the site URL);
+  - a `.gitignore` that also excludes `publish/` and `.netlify/`;
+  - `build`, `preview`, and `deploy` scripts that build with `bascik --build --target netlify`, run `bascik-netlify-install`, and call the Netlify CLI through `npx`.
 
 ## Why the generated app uses npm
 
@@ -99,7 +152,18 @@ The scaffold runs `npm install` and `npm run dev` so users do not need Yarn or p
 
 ## Modifying the scaffold
 
-All generated file content is defined as string constants in `scaffold.ts`. To change what a new project looks like, edit the relevant constant there. The `.vscode/settings.json` and `.vscode/extensions.json` content lives in `vscode-settings.ts` instead, which has an identical copy at `pkg/src/lib/vscode-settings.ts` for `bascik init`; a unit test fails when the two differ. Both commands merge into `.vscode` files a folder already has: they add the missing setting or recommendation, keep comments and other entries, keep a value the user already set, and leave a file that is not valid JSON alone with a printed note saying what to add. An existing `launch.json` is never replaced. Third-party linter configs are never created or modified. Keep optional examples in the linting guide, not in the scaffold. After any change, rebuild before testing:
+All generated file content is defined as string constants in `scaffold.ts`. To change what a new project looks like, edit the relevant constant there.
+
+The `.vscode/settings.json` and `.vscode/extensions.json` content lives in `vscode-settings.ts` instead, which has an identical copy at `pkg/src/lib/vscode-settings.ts` for `bascik init`; a unit test fails when the two differ.
+
+Both commands merge into `.vscode` files a folder already has:
+
+- They add the missing setting or recommendation.
+- They keep comments and other entries, and keep a value the user already set.
+- They leave a file that is not valid JSON alone, with a printed note saying what to add.
+- An existing `launch.json` is never replaced.
+
+Third-party linter configs are never created or modified. Keep optional examples in the linting guide, not in the scaffold. After any change, rebuild before testing:
 
 ```sh
 cd create

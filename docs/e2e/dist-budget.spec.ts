@@ -25,10 +25,11 @@ const dist = E2E_DIST_DIR;
 
 /**
  * Most raw HTML bytes one page may have. components.html was 555 KB when every code block carried a highlighter.
- * The largest page is compatibility.html, which grows by a table row with each scoping or minifier capability: it
- * was 300 KB with the 1.0.1 rows. On 14 Dec 2026 the originMarkers, sourcePositions, sourceHashes and devScripts
- * options took configuration.html to 325,207 bytes, past the old 320,000 limit; 340,000 leaves room for more rows
- * and options and still fails long before a highlighter.
+ * compatibility.html grows by a table row with each scoping or minifier capability (300 KB with the 1.0.1 rows).
+ * On 14 Dec 2026 configuration.html became the largest page, past the old 320,000 limit, three ways: the .code-word
+ * spans that keep long inline code from splitting at a hyphen (md-renderer.ts), the docs copy split into short
+ * paragraphs, lists and subheadings, and the originMarkers, sourcePositions, sourceHashes and devScripts options;
+ * 334,251 bytes with all three. 340,000 leaves room for more rows and still fails long before a highlighter.
  */
 const MAX_PAGE_BYTES = 340_000;
 /** Most inline script hashes in one page's Content-Security-Policy. It was 44 on components.html. */

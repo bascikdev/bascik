@@ -1,22 +1,26 @@
 # Build Scripts with Page Context
 
-Some pages need content that is specific to the current page, such as a canonical URL in the head, an Open Graph image, a structured-data block, or even a page-specific sidebar. Hardcoding those values in every page file works. However, a shared script is easier to maintain. You can change the logic once and every page picks it up automatically.
+Some pages need content that is specific to the current page, such as a canonical URL in the head, an Open Graph image, a structured-data block, or even a page-specific sidebar.
+
+Hardcoding those values in every page file works. However, a shared script is easier to maintain. You can change the logic once and every page picks it up automatically.
 
 Bascik makes this possible by injecting environment variables into every `data-bascik-build` subprocess:
 
-| Variable             | Value                                                                                                                                                                             |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BASCIK_PAGE_PATH`   | Normalized root-relative route path of the page shell (e.g. `/getting-started`, `/switch/from-vue`, `/`)                                                                          |
-| `BASCIK_SOURCE_FILE` | Absolute path to the file currently being transpiled (this is the file containing the executing `<script data-bascik-build>`, whether it's a page or a nested component template) |
-| `BASCIK_PAGE_FILE`   | Absolute path to the HTML page currently being compiled (always points to the page shell, even when compiling a nested component)                                                 |
-| `BASCIK_PAGES_DIR`   | Absolute path to the configured pages directory                                                                                                                                   |
-| `BASCIK_SITE_URL`    | The site URL from `--site-url`, the environment, or `.env`                                                                                                                        |
+- **`BASCIK_PAGE_PATH`:** normalized root-relative route path of the page shell (e.g. `/getting-started`, `/switch/from-vue`, `/`).
+- **`BASCIK_SOURCE_FILE`:** absolute path to the file currently being transpiled. This is the file containing the executing `<script data-bascik-build>`, whether it's a page or a nested component template.
+- **`BASCIK_PAGE_FILE`:** absolute path to the HTML page currently being compiled. It always points to the page shell, even when compiling a nested component.
+- **`BASCIK_PAGES_DIR`:** absolute path to the configured pages directory.
+- **`BASCIK_SITE_URL`:** the site URL from `--site-url`, the environment, or `.env`.
 
-A build script reads these and computes whatever it needs, without the page knowing anything about the logic. See [Environment Variables](/environment-variables) for the complete reference of all variables available in Bascik scripts.
+A build script reads these and computes whatever it needs, without the page knowing anything about the logic.
+
+See [Environment Variables](/environment-variables) for the complete reference of all variables available in Bascik scripts.
 
 ## Canonical URL Example
 
-A canonical URL tag tells search engines which URL is the authoritative version of a page. Every docs page on this site uses a shared `src/lib/canonical.ts` that derives the URL from `BASCIK_SOURCE_FILE` (falling back to `BASCIK_PAGE_FILE` for legacy purposes):
+A canonical URL tag tells search engines which URL is the authoritative version of a page.
+
+Every docs page on this site uses a shared `src/lib/canonical.ts` that derives the URL from `BASCIK_SOURCE_FILE` (falling back to `BASCIK_PAGE_FILE` for legacy purposes):
 
 ```ts
 // src/lib/canonical.ts
@@ -76,7 +80,9 @@ The script block is identical on every page. Bascik injects a different `BASCIK_
 
 ## Reading the Page's Own HTML
 
-For richer outputs, including Open Graph tags or JSON-LD structured data, a script can also read the page file itself to extract metadata. `BASCIK_PAGE_FILE` is an absolute path to the main page shell (and `BASCIK_SOURCE_FILE` is the file executing the script), so `readFile` works directly:
+For richer outputs, including Open Graph tags or JSON-LD structured data, a script can also read the page file itself to extract metadata.
+
+`BASCIK_PAGE_FILE` is an absolute path to the main page shell (and `BASCIK_SOURCE_FILE` is the file executing the script), so `readFile` works directly:
 
 ```ts
 // src/lib/article-schema.ts (simplified)
@@ -110,9 +116,13 @@ The script runs on the source HTML before any other build scripts have fired, so
 
 ## Component Build Scripts
 
-`<script data-bascik-build>` inside a component runs when Bascik expands that component into a page. It receives that page's context, just like a build script written directly in the page. If a component appears more than once, each occurrence has its own build script output. When the script never reads the page context, Bascik reuses its output on other pages instead of running it again (see [Output Caching](/scripts/build#performance-output-caching)).
+`<script data-bascik-build>` inside a component runs when Bascik expands that component into a page. It receives that page's context, just like a build script written directly in the page.
 
-That means shared components can derive navigation state, breadcrumbs, canonical links, or other output from the page path without a special marker. An imported helper can read `BASCIK_PAGE_PATH` directly. The script below is `data-bascik-build` because `pagePath()` returns the page being built, so every page gets its own canonical link:
+If a component appears more than once, each occurrence has its own build script output. When the script never reads the page context, Bascik reuses its output on other pages instead of running it again (see [Output Caching](/scripts/build#performance-output-caching)).
+
+That means shared components can derive navigation state, breadcrumbs, canonical links, or other output from the page path without a special marker. An imported helper can read `BASCIK_PAGE_PATH` directly.
+
+The script below is `data-bascik-build` because `pagePath()` returns the page being built, so every page gets its own canonical link:
 
 ```html
 <!-- src/components/canonical-link/canonical-link.html -->
@@ -142,11 +152,19 @@ For output that is the same at every use of a component, use `data-bascik-build-
 </footer>
 ```
 
-It runs once while that component is registered, before page compilation, and every page that uses `<site-footer />` gets the same `&copy; 2026 Example Co.` line. It has no page or route context; the generated markup is still scoped and expanded normally. This is useful for shared navigation data, embedded assets, or footer values that do not vary by page. In a dynamic route template, it runs once for all of the template's routes. See [`data-bascik-build-once`](/scripts/build#data-bascik-build-once).
+It runs once while that component is registered, before page compilation, and every page that uses `<site-footer />` gets the same `&copy; 2026 Example Co.` line.
+
+- It has no page or route context; the generated markup is still scoped and expanded normally.
+- In a dynamic route template, it runs once for all of the template's routes.
+- It is useful for shared navigation data, embedded assets, or footer values that do not vary by page.
+
+See [`data-bascik-build-once`](/scripts/build#data-bascik-build-once).
 
 Use a `pre` exec script instead when expensive preparation should be shared across different components or at a project-wide scope. See [Exec Scripts](/exec-scripts) for lifecycle hooks.
 
-> **Styling generated markup.** Markup a component build script prints is scoped exactly like the component's template, including markup returned by an imported helper and class names built while the script runs. Classes and elements the component's stylesheet defines get scoped names, and classes it does not define stay global. Markup inside comments, `<script>`, `<style>`, and `<textarea>` is left as written.
+Markup a component build script prints is scoped exactly like the component's template, including markup returned by an imported helper and class names built while the script runs.
+
+> **Styling generated markup.** Classes and elements the component's stylesheet defines get scoped names, and classes it does not define stay global. Markup inside comments, `<script>`, `<style>`, and `<textarea>` is left as written.
 
 ## The Pattern in Practice
 
@@ -162,6 +180,8 @@ Any tag or content block that should be consistent across every page but derived
 
 Write the helper once in `src/lib/`, call it from a page build script or a shared component build script, and every page gets the right output automatically.
 
-The [Site Header](/example-components/site-header) uses the current page path to mark the active link in its navigation, so its script is `data-bascik-build`. The [Site Footer](/example-components/site-footer) prints the same links and year on every page, so its scripts are `data-bascik-build-once`.
+The [Site Header](/example-components/site-header) uses the current page path to mark the active link in its navigation, so its script is `data-bascik-build`.
+
+The [Site Footer](/example-components/site-footer) prints the same links and year on every page, so its scripts are `data-bascik-build-once`.
 
 > **Next Steps:** Learn how to test build helpers that read page context by mocking environment variables in the [Build Scripts Testing Guide](/testing/build-scripts).
