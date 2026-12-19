@@ -20,7 +20,8 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.1em;
-  color: var(--text-muted);
+  /* The same accent as the section label above each page's title, so a section reads the same in both places. */
+  color: var(--accent-fg);
   margin-bottom: 8px;
   margin-top: 20px;
 }

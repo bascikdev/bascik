@@ -313,6 +313,27 @@ test("the sidebar, the content and the table of contents start on one line", asy
   }
 });
 
+test("the sidebar's section headings take the color of the page's section label", async ({
+  page,
+}) => {
+  await page.goto("/getting-started");
+  for (const theme of ["dark", "light"]) {
+    await page
+      .locator("html")
+      .evaluate((root, value) => root.setAttribute("data-theme", value), theme);
+    const label = await page
+      .locator("#main-content > p.section-label")
+      .evaluate((element) => getComputedStyle(element).color);
+    const headings = await page
+      .getByTestId("docs-sidebar-heading")
+      .evaluateAll((elements) =>
+        elements.map((element) => getComputedStyle(element).color),
+      );
+    expect(headings.length, theme).toBeGreaterThan(1);
+    for (const color of headings) expect(color, theme).toBe(label);
+  }
+});
+
 test("the docs run full width up to 1920px, then center, with the rails at the layout's edges", async ({
   page,
 }) => {
