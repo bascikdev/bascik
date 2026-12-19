@@ -137,6 +137,14 @@
         margin-bottom: 18px;
       }
 
+      /* The version badge is neutral: a tinted fill reads as decoration, and the accent belongs to the one
+         primary action (Get Started). */
+      .hero-eyebrow .badge {
+        background: var(--elevated);
+        color: var(--text-muted);
+        border-color: var(--border);
+      }
+
       .hero-title {
         font-size: clamp(2.6rem, 6.5vw, 4.2rem);
         font-weight: 800;
@@ -413,10 +421,11 @@
         gap: 20px;
       }
 
+      /* Pillar, pipeline and metric cards share the docs cards' neutral surface; only links carry the accent. */
       .pillar {
         padding: 28px 24px;
-        background: var(--callout-bg);
-        border: 1px solid var(--callout-border);
+        background: var(--elevated);
+        border: 1px solid var(--border);
         border-radius: var(--r);
       }
 
@@ -484,8 +493,8 @@
 
       .pipeline-card {
         padding: 24px 22px;
-        background: var(--callout-bg);
-        border: 1px solid var(--callout-border);
+        background: var(--elevated);
+        border: 1px solid var(--border);
         border-radius: var(--r);
         display: flex;
         flex-direction: column;
@@ -495,10 +504,10 @@
         font-family: var(--mono);
         font-size: 0.76rem;
         font-weight: 700;
-        color: var(--accent-fg);
-        background: var(--badge-bg);
-        /* The tag sits on a card of the same fill in the light theme; the border keeps its edge. */
-        border: 1px solid var(--badge-border);
+        color: var(--text);
+        background: var(--surface);
+        /* The tag sits on a card of a near fill; the border keeps its edge. */
+        border: 1px solid var(--border);
         padding: 3px 8px;
         border-radius: 4px;
         display: inline-block;
@@ -608,9 +617,11 @@
       }
 
       /* ── Speed section ── */
+      /* The recording's column is as wide as the recording is shown (782px, the sizes passed below), so the
+         metric cards sit right beside it instead of across an empty gap, and take the rest of the row. */
       .speed-grid {
         display: grid;
-        grid-template-columns: 1fr 280px;
+        grid-template-columns: minmax(0, 782px) minmax(260px, 1fr);
         gap: 20px;
         align-items: start;
       }
@@ -651,8 +662,8 @@
 
       .metric-card {
         padding: 20px 22px;
-        background: var(--callout-bg);
-        border: 1px solid var(--callout-border);
+        background: var(--elevated);
+        border: 1px solid var(--border);
         border-radius: var(--r);
       }
 
