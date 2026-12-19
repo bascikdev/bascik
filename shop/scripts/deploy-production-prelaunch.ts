@@ -135,8 +135,10 @@ const file = ".output/production-secrets.json";
 try {
   await writeFile(file, JSON.stringify(secrets), { mode: 0o600 });
   wrangler("d1", "migrations", "apply", "DB", "--remote");
-  wrangler("secret", "bulk", file);
-  wrangler("deploy");
+  // One version carries the code and its secrets. `wrangler secret bulk` first
+  // would fail whenever a newer version was saved but not deployed (a secret
+  // saved in the dashboard), and would run the old code with the new secrets.
+  wrangler("deploy", "--secrets-file", file);
 } finally {
   await rm(file, { force: true });
 }
