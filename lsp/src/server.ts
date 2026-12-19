@@ -254,7 +254,10 @@ export class BascikLanguageServer {
   private readonly documents = new TextDocuments(TextDocument);
   private workspaceFolders: string[] = [];
   private readonly projectSnapshots = new Map<string, ProjectSnapshot>();
-  private pendingSnapshots = new Map<string, Promise<ProjectSnapshot>>();
+  private pendingSnapshots = new Map<
+    string,
+    Promise<ProjectSnapshot | undefined>
+  >();
   private readonly revalidationTimers = new Map<
     string,
     { timer: NodeJS.Timeout; languages: ReadonlySet<string> | undefined }
@@ -809,17 +812,34 @@ export class BascikLanguageServer {
 
     let pending = this.pendingSnapshots.get(projectRoot);
     if (!pending) {
-      const building: Promise<ProjectSnapshot> = buildSnapshot(
+      const building: Promise<ProjectSnapshot | undefined> = buildSnapshot(
         projectRoot,
-      ).then((snap) => {
-        // Dropped from the pending list means a change invalidated this build while it ran. Hand the result
-        // to this caller only: it may already be out of date, and the next caller builds a fresh one.
-        if (this.pendingSnapshots.get(projectRoot) === building) {
-          this.projectSnapshots.set(projectRoot, snap);
-          this.pendingSnapshots.delete(projectRoot);
-        }
-        return snap;
-      });
+      ).then(
+        (snap) => {
+          // Dropped from the pending list means a change invalidated this build while it ran. Hand the result
+          // to this caller only: it may already be out of date, and the next caller builds a fresh one.
+          if (this.pendingSnapshots.get(projectRoot) === building) {
+            this.projectSnapshots.set(projectRoot, snap);
+            this.pendingSnapshots.delete(projectRoot);
+          }
+          return snap;
+        },
+        (error: unknown) => {
+          // A project that cannot be read is said in the output panel, and its files are checked as files with
+          // no project (each file's own rules, and TypeScript), rather than not at all. The next request reads
+          // the project again.
+          if (this.pendingSnapshots.get(projectRoot) === building)
+            this.pendingSnapshots.delete(projectRoot);
+          const reason =
+            error instanceof Error
+              ? (error.stack ?? error.message)
+              : String(error);
+          this.connection.console.error(
+            `Bascik could not read the project at ${projectRoot}, so its files are checked without it until the next change: ${reason}`,
+          );
+          return undefined;
+        },
+      );
       pending = building;
       this.pendingSnapshots.set(projectRoot, pending);
     }

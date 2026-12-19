@@ -41,6 +41,22 @@ vi.mock("./server-script-rules.js", async (importOriginal) => {
   };
 });
 
+// A project read that fails: the next `buildSnapshot` call rejects with this error, once.
+const snapshotFailure = vi.hoisted(() => ({
+  next: undefined as Error | undefined,
+}));
+vi.mock("./project.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./project.js")>();
+  return {
+    ...actual,
+    buildSnapshot: (...args: Parameters<typeof actual.buildSnapshot>) => {
+      const error = snapshotFailure.next;
+      snapshotFailure.next = undefined;
+      return error ? Promise.reject(error) : actual.buildSnapshot(...args);
+    },
+  };
+});
+
 const settle = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe("BascikLanguageServer", () => {
@@ -1071,6 +1087,7 @@ describe("BascikLanguageServer TypeScript diagnostics", () => {
   });
 
   afterEach(async () => {
+    snapshotFailure.next = undefined;
     server?.dispose();
     await fs.rm(root, { recursive: true, force: true });
   });
@@ -1335,6 +1352,44 @@ describe("BascikLanguageServer TypeScript diagnostics", () => {
       for (const d of params.diagnostics)
         expect(d.range.start.line).toBe(d.code === 2322 ? 4 : 2);
     }
+  });
+
+  it("misuse: a project that cannot be read is logged, and its page still gets its own and TypeScript's errors", async () => {
+    const engine = recordingEngine((request) => {
+      const start = request.text.indexOf('"fast"');
+      return {
+        status: "ok",
+        diagnostics: [
+          {
+            start,
+            end: start + 6,
+            message: "fast",
+            code: 2322,
+            category: "error",
+          },
+        ],
+      };
+    });
+    await start({ createTypeScriptEngine: () => engine });
+    const page = await write("src/pages/index.html", PAGE);
+    snapshotFailure.next = new Error("EACCES: permission denied, scandir");
+    open(page, PAGE);
+    await eventually(() =>
+      expect(fake.connection.console.error).toHaveBeenCalledWith(
+        expect.stringContaining("EACCES: permission denied"),
+      ),
+    );
+    expect(fake.connection.console.error).toHaveBeenCalledWith(
+      expect.stringContaining(`Bascik could not read the project at ${root}`),
+    );
+    await eventually(() =>
+      expect(latest(page).map((d) => d.code)).toEqual([
+        "unknown-bascik-attribute",
+        2322,
+      ]),
+    );
+    // The next request reads the project again.
+    expect(await server.getSnapshotForFile(page)).toBeDefined();
   });
 
   it("misuse: warns once, visibly, when the TypeScript path the client set cannot be used", async () => {
