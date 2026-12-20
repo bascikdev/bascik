@@ -33,7 +33,7 @@
       "binding": "DB",
       "database_name": "bascik-newsletter",
       // Filled in when the database is created (README.md, "First-time setup").
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "2682f15d-96fc-45c3-9cae-0f1a0b38c099",
       "migrations_dir": "migrations",
     },
   ],
