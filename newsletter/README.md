@@ -8,7 +8,7 @@ People sign up on [bascik.dev/newsletter](https://bascik.dev/newsletter) to get 
 
 ## Status
 
-**Not live.** The code is complete and tested on this machine against a made-up Gmail (below). It has never sent through the real Gmail API and has never been deployed. Going live takes the one-time setup at the end of this page, which needs the owner's Google and Cloudflare accounts.
+**Not live.** The code is complete and tested on this machine against a made-up Gmail (below). It has never sent through the real Gmail API and has never been deployed. Steps 1 to 5 of the one-time setup at the end of this page were done on 19 December 2026 (the Google OAuth client, the sending token, the D1 database, and the `newsletter-production` environment with all seven secrets). Steps 6 to 8 wait for the newsletter code to reach `main`, the only branch the environment deploys from.
 
 Until then the docs site keeps the form off: `NEWSLETTER_API_URL` in `docs/src/lib/newsletter.ts` is empty, so `/newsletter` says sign-up is not open yet and no page posts anywhere.
 
