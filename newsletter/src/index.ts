@@ -24,8 +24,12 @@ import {
   unsubscribe,
 } from "./subscribers.ts";
 import { sameText } from "./tokens.ts";
+import { secretWorks } from "./turnstile.ts";
 
-/** Sign-up bodies are an address and a token: anything bigger is not ours. Issues are capped by saveIssue. */
+/**
+ * Sign-up bodies are an address and a Turnstile token (at most 2,048 characters), link bodies a token: anything
+ * bigger is not ours. Issues are capped by saveIssue.
+ */
 const PUBLIC_BODY_LIMIT = 4096;
 const ADMIN_BODY_LIMIT = 400_000;
 
@@ -102,8 +106,16 @@ async function publicRoute(
   if (path === "/subscribe")
     reply = await subscribe(
       env,
-      { email: field("email"), trap: field("contact_note") },
-      visitorKey(request.headers.get("cf-connecting-ip")),
+      {
+        email: field("email"),
+        trap: field("contact_note"),
+        // The name Turnstile itself gives the field in a form; the form's script sends it under that name.
+        check: field("cf-turnstile-response"),
+      },
+      {
+        key: visitorKey(request.headers.get("cf-connecting-ip")),
+        ip: request.headers.get("cf-connecting-ip"),
+      },
     );
   else if (path === "/confirm") reply = await confirm(env, field("token"));
   else reply = await unsubscribe(env, field("token"));
@@ -136,10 +148,15 @@ async function adminRoute(
   const { method } = request;
 
   if (path === "/admin/health" && method === "GET") {
-    // Proves the two things this service depends on, without sending anything.
+    // Proves the three things this service depends on, without sending anything.
     // Asks Google afresh, so a token this instance still remembers cannot hide refused credentials.
     await env.DB.prepare("SELECT 1").first();
     await accessToken(env, true);
+    // A missing or refused Turnstile secret refuses every sign-up, so the deploy's check must catch it.
+    if (!(await secretWorks(env))) {
+      log("health.turnstile-not-ready");
+      return json(503, { error: "turnstile secret missing or refused" });
+    }
     return json(200, { ok: true });
   }
   if (path === "/admin/subscribers" && method === "GET")

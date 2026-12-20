@@ -10,7 +10,7 @@ Get an email when a new Bascik version ships: what changed, what to do about it,
 
 ## How It Works
 
-1. Enter your address. You get one email asking you to confirm it.
+1. Enter your address. You get one email asking you to confirm it. While you type, the form checks that you are a person; most people never see that check.
 2. Press the button in that email. Nobody can sign you up without it, and an address that is never confirmed is deleted after seven days.
 3. Every email has an unsubscribe link, and mail apps such as Gmail show their own Unsubscribe button. Either one deletes your address from the list.
 

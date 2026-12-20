@@ -3,6 +3,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import type { D1Database } from "@cloudflare/workers-types";
 import { LOCAL, type LocalService, startLocal } from "../scripts/local.ts";
+import { TURNSTILE_TEST_TOKEN } from "../scripts/fake-gmail.ts";
 
 let service: LocalService;
 let database: D1Database;
@@ -26,12 +27,17 @@ beforeEach(async () => {
   );
 });
 
-/** A form post from a page's script. Each call is a different visitor unless one is named. */
+/**
+ * A form post from a page's script. Each call is a different visitor unless one is named. A sign-up carries the
+ * token the made-up Turnstile accepts unless the fields name another.
+ */
 function post(
   path: string,
   fields: Record<string, string>,
   options: { ip?: string; page?: boolean } = {},
 ) {
+  if (path === "/subscribe")
+    fields = { "cf-turnstile-response": TURNSTILE_TEST_TOKEN, ...fields };
   return service.runtime.dispatchFetch(`${service.origin}${path}`, {
     method: "POST",
     redirect: "manual",
@@ -245,6 +251,8 @@ test("a filled hidden field gets the normal answer and nothing happens", async (
   });
   expect(service.gmail.messages).toEqual([]);
   expect((await subscribers()).subscribers).toEqual([]);
+  // A bot that filled the field costs no call to Turnstile.
+  expect(service.gmail.verifyRequests).toBe(0);
 });
 
 test("the sixth sign-up request in a minute from one visitor is refused", async () => {
@@ -262,6 +270,8 @@ test("the sixth sign-up request in a minute from one visitor is refused", async 
   expect(statuses.slice(0, 5)).toEqual([200, 200, 200, 200, 200]);
   expect(statuses.slice(5)).toEqual([429, 429]);
   expect(service.gmail.messages).toHaveLength(5);
+  // Refused before Turnstile is asked, so one visitor cannot make many calls to it.
+  expect(service.gmail.verifyRequests).toBe(5);
 });
 
 test("sign-ups pause when the day's confirmation budget is spent, and resume as it frees up", async () => {
@@ -322,7 +332,10 @@ test("when Google refuses the credentials, sign-up fails plainly and health says
           accept: "application/json",
           "content-type": "application/x-www-form-urlencoded",
         },
-        body: "email=ada%40example.com",
+        body: new URLSearchParams({
+          email: "ada@example.com",
+          "cf-turnstile-response": TURNSTILE_TEST_TOKEN,
+        }).toString(),
       },
     );
     expect(response.status).toBe(503);
@@ -853,4 +866,102 @@ test("when the database is down the person is told plainly", async () => {
   expect((await post("/subscribe", { email: "ada@example.com" })).status).toBe(
     200,
   );
+});
+
+test("a sign-up without a token that passes the person check is refused, and nothing is read or sent", async () => {
+  const cases: [Record<string, string>, string][] = [
+    [{ "cf-turnstile-response": "" }, "missing"],
+    [{ "cf-turnstile-response": "forged-token" }, "refused"],
+    [{ "cf-turnstile-response": "x".repeat(2049) }, "too long"],
+  ];
+  for (const [fields, name] of cases) {
+    const response = await post("/subscribe", {
+      email: "ada@example.com",
+      ...fields,
+    });
+    expect([name, response.status]).toEqual([name, 403]);
+    expect(await response.json()).toMatchObject({
+      ok: false,
+      code: "check-failed",
+      message:
+        "The check that you are a person did not pass. Reload the page and try again.",
+    });
+  }
+  // A passed check made on another site, or for another form, is not a sign-up from this one.
+  for (const verify of ["other-host", "other-action"] as const) {
+    service.gmail.mode.verify = verify;
+    const response = await post("/subscribe", { email: "ada@example.com" });
+    expect([verify, response.status]).toEqual([verify, 403]);
+  }
+  // Checked before the address: a bad address with a bad token is told about the token.
+  service.gmail.mode.verify = "ok";
+  const both = await post("/subscribe", {
+    email: "not an address",
+    "cf-turnstile-response": "forged-token",
+  });
+  expect(await both.json()).toMatchObject({ code: "check-failed" });
+  expect(service.gmail.messages).toEqual([]);
+  expect((await subscribers()).subscribers).toEqual([]);
+  // Without JavaScript the form has no token, and the browser lands on the problem page.
+  const page = await post(
+    "/subscribe",
+    { email: "ada@example.com", "cf-turnstile-response": "" },
+    { page: true },
+  );
+  expect(page.headers.get("location")).toBe(
+    "https://site.test/newsletter/problem",
+  );
+});
+
+test("when Turnstile cannot be reached or faults, the person is told to try again later, and can", async () => {
+  for (const verify of [500, "hang"] as const) {
+    service.gmail.reset();
+    service.gmail.mode.verify = verify;
+    const failed = await post("/subscribe", { email: "later@example.com" });
+    expect([verify, failed.status]).toEqual([verify, 503]);
+    expect(await failed.json()).toMatchObject({
+      ok: false,
+      code: "check-unavailable",
+    });
+    expect(service.gmail.messages).toEqual([]);
+  }
+  service.gmail.mode.verify = "ok";
+  expect(
+    (await post("/subscribe", { email: "later@example.com" })).status,
+  ).toBe(200);
+}, 60_000);
+
+test("a missing or refused Turnstile secret refuses every sign-up, and health says so", async () => {
+  for (const secret of ["", "wrong-secret"]) {
+    const broken = await startLocal({ vars: { TURNSTILE_SECRET: secret } });
+    try {
+      const response = await broken.runtime.dispatchFetch(
+        `${broken.origin}/subscribe`,
+        {
+          method: "POST",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body: new URLSearchParams({
+            email: "ada@example.com",
+            "cf-turnstile-response": TURNSTILE_TEST_TOKEN,
+          }).toString(),
+        },
+      );
+      expect([secret, response.status]).toEqual([secret, 503]);
+      expect(await response.json()).toMatchObject({
+        code: "check-unavailable",
+      });
+      expect(broken.gmail.messages).toEqual([]);
+      const health = await broken.runtime.dispatchFetch(
+        `${broken.origin}/admin/health`,
+        { headers: { authorization: `Bearer ${LOCAL.adminToken}` } },
+      );
+      expect([secret, health.status]).toEqual([secret, 503]);
+    } finally {
+      await broken.close();
+    }
+  }
+  expect((await admin("GET", "/health")).status).toBe(200);
 });

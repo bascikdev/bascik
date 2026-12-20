@@ -70,6 +70,16 @@
   overflow: hidden;
 }
 
+/* Out of the layout, but rendered, while Turnstile runs unseen: an empty grid row would still add a gap, and
+   Turnstile must keep running. The script sets data-shown when Turnstile asks the person to interact. */
+.check:not([data-shown]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .status {
   margin: 0;
   font-size: 0.95rem;

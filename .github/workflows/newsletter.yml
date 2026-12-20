@@ -91,4 +91,5 @@ jobs:
           GMAIL_REFRESH_TOKEN: ${{ secrets.GMAIL_REFRESH_TOKEN }}
           TOKEN_SECRET: ${{ secrets.NEWSLETTER_TOKEN_SECRET }}
           ADMIN_TOKEN: ${{ secrets.NEWSLETTER_ADMIN_TOKEN }}
+          TURNSTILE_SECRET: ${{ secrets.NEWSLETTER_TURNSTILE_SECRET }}
         run: node scripts/deploy.ts

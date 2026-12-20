@@ -21,6 +21,8 @@ The [newsletter](/newsletter) is the one place this site asks for anything. Sign
 - **How emails are sent:** through Google Workspace (Gmail), so Google processes your address and the email's content to deliver it; see [Google's privacy policy](https://policies.google.com/privacy). Like any mailbox, the sending account keeps a copy of each email it sent, with your address on it, in its Sent folder.
 - **How long:** until you unsubscribe. The unsubscribe link in every email deletes your address and its sending records from the database at once. An address that is never confirmed is deleted seven days after its last confirmation email. Copies in the sending account's Sent folder are not removed by unsubscribing.
 
+To check that a sign-up comes from a person and not a program, the sign-up form uses [Cloudflare Turnstile](https://www.cloudflare.com/application-services/products/turnstile/). It is loaded only when you click or tab into the form, so reading this site never loads it. Turnstile reads signals from your browser, such as your IP address and browser details, to tell people from programs; see Cloudflare's [Turnstile privacy addendum](https://www.cloudflare.com/turnstile-privacy-policy/). The newsletter service does not store what it learns from Turnstile.
+
 To stop a flood of sign-ups, the service counts requests per IP address for one minute. That count is held by Cloudflare and is not stored with your address. The service keeps no log of requests.
 
 ## What Your Browser Keeps

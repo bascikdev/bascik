@@ -15,7 +15,9 @@ const baseURL = `http://localhost:${e2ePort}`;
 const bascik = `node ${pkgIndex} --config e2e/bascik.config.ts`;
 // The newsletter pages post to the newsletter service. The run starts that service on this machine (workerd, a
 // local database, a made-up Gmail; newsletter/scripts/local.ts) and builds the docs pointing at it, so
-// newsletter.spec.ts signs up, confirms and unsubscribes for real without anything leaving the machine.
+// newsletter.spec.ts signs up, confirms and unsubscribes for real without anything leaving the machine. The form
+// renders Turnstile with Cloudflare's always-passing test key; newsletter.spec.ts serves a made-up widget in its
+// place, and the local service's made-up siteverify accepts its token.
 const newsletterPort = e2ePort + 200;
 const newsletterURL = `http://127.0.0.1:${newsletterPort}`;
 process.env.NEWSLETTER_E2E_URL = newsletterURL;
@@ -43,7 +45,7 @@ export default defineConfig({
       stderr: "pipe",
     },
     {
-      command: `NODE_OPTIONS=--disable-warning=ExperimentalWarning BASCIK_SITE_URL=https://bascik.dev NEWSLETTER_API_URL=${newsletterURL} ${bascik} --build && NODE_OPTIONS=--disable-warning=ExperimentalWarning ${bascik} --server --port ${e2ePort}`,
+      command: `NODE_OPTIONS=--disable-warning=ExperimentalWarning BASCIK_SITE_URL=https://bascik.dev NEWSLETTER_API_URL=${newsletterURL} NEWSLETTER_TURNSTILE_SITE_KEY=1x00000000000000000000BB ${bascik} --build && NODE_OPTIONS=--disable-warning=ExperimentalWarning ${bascik} --server --port ${e2ePort}`,
       cwd: join(e2eDir, ".."),
       url: baseURL,
       // The build runs before the server starts, and the sidebar's "On this page" script reruns for every page

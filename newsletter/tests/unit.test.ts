@@ -178,6 +178,7 @@ test("the deployed settings stay inside Gmail's daily limit and never touch the 
   expect([config.workers_dev, config.preview_urls]).toEqual([false, false]);
   expect(config.vars.GMAIL_API_ORIGIN).toBeUndefined();
   expect(config.vars.GOOGLE_TOKEN_URL).toBeUndefined();
+  expect(config.vars.TURNSTILE_VERIFY_URL).toBeUndefined();
 });
 
 test("the sign-up limit counts an IPv6 home range as one visitor", async () => {

@@ -5,6 +5,7 @@ People sign up on [bascik.dev/newsletter](https://bascik.dev/newsletter) to get 
 - **The pages** (the form, "check your inbox", confirm, unsubscribe) are pages of the docs site: `docs/src/pages/newsletter*`, with the components `newsletter-signup` and `newsletter-action`.
 - **The service** is one Cloudflare Worker at `newsletter.bascik.dev` with a D1 database. It has no pages of its own.
 - **Sending** goes through the Gmail API as the account that owns `no-reply@bascik.dev`.
+- **The check that a sign-up comes from a person** is Cloudflare Turnstile: its widget runs in the form, and the service redeems the token with Cloudflare before it reads the address.
 
 ## Status
 
@@ -14,14 +15,14 @@ Until then the docs site keeps the form off: `NEWSLETTER_API_URL` in `docs/src/l
 
 ## What a Person Sees
 
-| They do                                   | What happens                                                                                                                                                                                                                |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Enter an address and press Sign up        | A pending row is saved and one confirmation email is sent. The form says to check the inbox.                                                                                                                                |
-| Press the button in that email            | The confirm page opens with one button. Pressing it puts them on the list.                                                                                                                                                  |
-| Never confirm                             | The address is deleted seven days after its last confirmation email and gets no further email.                                                                                                                              |
-| Press Unsubscribe in any issue            | The unsubscribe page opens with one button. Pressing it deletes their address and every sending record of them. Their mail app's own Unsubscribe button does the same without opening a page.                               |
-| Sign up when something is wrong           | The form says what, in words: the address is not one, too many tries, sign-ups are paused for today, the email could not be sent, or the service is not reachable.                                                          |
-| Use the form with JavaScript switched off | The form posts normally and lands on `/newsletter/check-inbox`, or on `/newsletter/problem`, which lists the possible causes without saying which one it was. The confirm and unsubscribe pages need JavaScript and say so. |
+| They do                                   | What happens                                                                                                                                                                                                                                                                            |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Enter an address and press Sign up        | A pending row is saved and one confirmation email is sent. The form says to check the inbox.                                                                                                                                                                                            |
+| Press the button in that email            | The confirm page opens with one button. Pressing it puts them on the list.                                                                                                                                                                                                              |
+| Never confirm                             | The address is deleted seven days after its last confirmation email and gets no further email.                                                                                                                                                                                          |
+| Press Unsubscribe in any issue            | The unsubscribe page opens with one button. Pressing it deletes their address and every sending record of them. Their mail app's own Unsubscribe button does the same without opening a page.                                                                                           |
+| Sign up when something is wrong           | The form says what, in words: the address is not one, too many tries, the check that they are a person did not pass or could not run, sign-ups are paused for today, the email could not be sent, or the service is not reachable.                                                      |
+| Use the form with JavaScript switched off | The form says the check that they are a person needs JavaScript. It still posts normally, and the service, finding no Turnstile token, sends the browser to `/newsletter/problem`, whose list of causes names that check. The confirm and unsubscribe pages need JavaScript and say so. |
 
 ## Rules
 
@@ -38,6 +39,10 @@ Each behavior has a rule and a reason. The tests named in "Tests" hold them, exc
 
 **Abuse**
 
+- **Every sign-up must pass Cloudflare Turnstile.** The form loads Turnstile's script the first time someone focuses or presses the form, never when a page opens, so reading the docs makes no request to Cloudflare and Lighthouse sees none. The check runs while they type and is invisible for most people; when Turnstile needs them to interact, its widget appears under the field. The service redeems the token with siteverify and accepts it only when Cloudflare says it passed, on the host of `SITE_ORIGIN`, for the action `newsletter-signup`. Reason: a program cannot use the form to send confirmation emails or spend the day's allowance.
+- **The order of the checks:** the hidden field, then the per-visitor limit, then Turnstile, then the address. A bot that filled the hidden field gets the normal answer and costs no call to Cloudflare; the limit bounds how many Turnstile calls one visitor can cause; nothing reads the address or sends mail before the check passed.
+- **Each token is used once.** After every sign-up it sends, the form resets the widget, so a second sign-up from the same page gets a new token.
+- **A missing or refused `TURNSTILE_SECRET` refuses every sign-up** ("could not be run just now") and makes `GET /admin/health` answer 503, so the deploy's check fails. Reason: failing closed is safe; failing open would switch the check off unseen.
 - **Five sign-up requests a minute per visitor**: per IPv4 address, or per IPv6 /64 (one home or server holds a whole /64).
 - **One confirmation email per address per ten minutes, and 300 a day in total.** Both are claimed in the database before the email is sent and given back if it was not, so requests at the same moment cannot each send one. Past 300, the form says sign-ups are paused for today. Reason: the form must not be a way to flood an inbox or use up the Gmail account's allowance.
 - **A hidden field people never see.** A program that fills it gets the normal answer and nothing happens.
@@ -58,7 +63,8 @@ Each behavior has a rule and a reason. The tests named in "Tests" hold them, exc
 
 - **No bounce handling.** The sending token cannot read mail and replies go to a no-reply address, so an address that stops working stays on the list until its owner unsubscribes. Look at the sending account's inbox for bounce notices after an issue.
 - **The sending account's Sent folder keeps a copy of every email**, with the recipient's address. Unsubscribing does not remove those. A retention rule on that mailbox is the owner's to set.
-- **The form can be made to send unwanted confirmation emails**, up to 300 a day, by someone using many addresses and many connections, and that also pauses sign-up for the day. The limits above bound it; a challenge such as Turnstile would stop it and is not built.
+- **Turnstile raises the cost of abuse; it does not end it.** Someone who solves the check by hand, or pays a service to, can still send confirmation emails, up to 300 a day across many connections, and that also pauses sign-up for the day. The limits above bound it.
+- **The form works only on `bascik.dev`.** The service accepts only tokens made on the host of `SITE_ORIGIN`, and the Turnstile widget is registered for that hostname, so a docs preview on another host shows the form but its sign-ups are refused.
 - **Who is subscribed can still leak two ways:** while Gmail is failing, a new address is told the email could not be sent and a subscribed one is not; and an answer for a new address takes longer because an email is sent. No test covers either.
 - **The daily counts can run over by the requests in flight** at the moment the limit is reached (at most one batch of 20 for issues). The 500-a-day margin under Gmail's limit covers it.
 
@@ -79,9 +85,9 @@ During a Workspace trial the account sends 500 a day: set the two limits to a su
 
 Three questions were answered before anything was added.
 
-1. **Does each part solve a problem that exists without an earlier choice of ours?** The list needs a store, the confirmation email needs a sender that answers a form within seconds, and an issue to more people than Gmail takes in one minute needs a queue. Nothing else was added: no accounts, no admin screen, no second region, no copy of the data.
-2. **What is the plainest managed piece for each?** A Worker for the API, D1 for the list and the queue (three small tables), a cron trigger once a minute to work the queue, and Cloudflare's rate limiter. The queue is a table and not Cloudflare Queues because the daily budget has to be read before every batch, and a table shows exactly who got what.
-3. **The trade-off in numbers.** Sign-up works only when Cloudflare Workers, D1 and Gmail all do, so it is up less often than any one of them. This service's own availability has not been measured, because it has never run in production, and no figure is claimed for it. When one of the three is down the form says "try again"; none of our own code adds a way to be down. Reading the docs site is unaffected, because nothing of this service sits in front of it.
+1. **Does each part solve a problem that exists without an earlier choice of ours?** The list needs a store, the confirmation email needs a sender that answers a form within seconds, an issue to more people than Gmail takes in one minute needs a queue, and a public form that sends email needs a check that a person sent it. Nothing else was added: no accounts, no admin screen, no second region, no copy of the data.
+2. **What is the plainest managed piece for each?** A Worker for the API, D1 for the list and the queue (three small tables), a cron trigger once a minute to work the queue, Cloudflare's rate limiter, and Cloudflare Turnstile for the person check (free, no puzzle for most people, and one HTTPS call to verify). The queue is a table and not Cloudflare Queues because the daily budget has to be read before every batch, and a table shows exactly who got what.
+3. **The trade-off in numbers.** Sign-up works only when Cloudflare Workers, D1, Turnstile and Gmail all do, so it is up less often than any one of them. This service's own availability has not been measured, because it has never run in production, and no figure is claimed for it. When one of the three is down the form says "try again"; none of our own code adds a way to be down. Reading the docs site is unaffected, because nothing of this service sits in front of it.
 
 **A Worker on its own host**, not a route on `bascik.dev`. Reason: a route would run in front of the docs for its paths, and the docs Worker is assets-only on purpose. With a separate host, this service being down cannot take a docs page with it.
 
@@ -89,28 +95,35 @@ Three questions were answered before anything was added.
 
 **A plain Worker, not a Bascik app.** The service renders no HTML. Every screen a person sees is a Bascik page of the docs site.
 
+**Turnstile loaded on first use, rendered explicitly.** The form adds `https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit` on the first `focusin` or `pointerdown` on the form, or on submit if neither came first, and renders one widget with `appearance: "interaction-only"`. Not on page load and not when the form scrolls into view, because `/newsletter` shows the form above the fold and its Lighthouse score must stay 100. The docs' per-page policy (`docs/src/lib/csp-meta.ts`) allows that origin in `script-src`, without `'unsafe-eval'`, only on pages that carry the form; the site restricts no `frame-src`, so Turnstile's iframe loads.
+
 **Gmail through its HTTPS API with an OAuth refresh token** limited to `gmail.send`. Reason: Workers cannot hold an SMTP session to Gmail simply, and this token can send mail but cannot read any.
 
 ### Failure rules
 
-| What fails                                                  | What the person sees                                                                | What happens next                                                                                                                                                      |
-| ----------------------------------------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The service cannot be reached                               | "Sign-up is not reachable right now."                                               | They try again later. If the request did reach the service and only the answer was lost, the confirmation email may still arrive.                                      |
-| D1 is down                                                  | "The newsletter is not available right now."                                        | Same. The every-minute job logs `scheduled.failed` and runs again the next minute.                                                                                     |
-| Gmail refuses or does not answer a sign-up                  | "The confirmation email could not be sent just now."                                | The cool-down is given back, so they can retry at once.                                                                                                                |
-| Gmail's limit is hit, or Gmail has a fault, during an issue | Nothing                                                                             | The delivery stays queued; the run ends; the next minute tries again, for as long as it lasts. Logged as `issue.blocked`.                                              |
-| Google rejects the refresh token                            | "The confirmation email could not be sent just now."                                | Queued issues wait, none is marked failed. `GET /admin/health` answers 503 until the token is renewed (new `GMAIL_REFRESH_TOKEN` secret, run the Newsletter workflow). |
-| A deploy fails before its last step                         | Nothing                                                                             | The previous version keeps serving. Migrations only add, so old code runs on new tables.                                                                               |
-| The deploy's health check fails                             | "The confirmation email could not be sent just now." if the Gmail secrets are wrong | The new version is live and the job is red. Fix the secret and run the workflow again, or roll back.                                                                   |
-| An issue is going out and should not be                     | Nothing                                                                             | `cancel` stops what is still queued.                                                                                                                                   |
+| What fails                                                                  | What the person sees                                                                 | What happens next                                                                                                                                                      |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Turnstile's script does not load (offline, a blocker)                       | "The check that you are a person could not load." with what to do                    | Nothing is posted. They reload, or allow `challenges.cloudflare.com` in their blocker.                                                                                 |
+| Turnstile errors, or its check does not finish within 60 s                  | "The check that you are a person did not pass" or "did not finish", reload the page  | Nothing is posted.                                                                                                                                                     |
+| Siteverify refuses the token (missing, forged, spent, wrong host or action) | "The check that you are a person did not pass. Reload the page and try again." (403) | Nothing is read or sent. Logged as `signup.turnstile-failed` with a fixed reason. Without JavaScript the browser lands on `/newsletter/problem`.                       |
+| Siteverify does not answer within 10 s, or faults                           | "The check that you are a person could not be run just now." (503)                   | Nothing is read or sent; they try again in a few minutes. Logged as `signup.turnstile-unavailable`. Reading the docs is unaffected.                                    |
+| `TURNSTILE_SECRET` is missing or refused                                    | Same (503)                                                                           | Every sign-up is refused until the secret is set. `GET /admin/health` answers 503, so the deploy job fails.                                                            |
+| The service cannot be reached                                               | "Sign-up is not reachable right now."                                                | They try again later. If the request did reach the service and only the answer was lost, the confirmation email may still arrive.                                      |
+| D1 is down                                                                  | "The newsletter is not available right now."                                         | Same. The every-minute job logs `scheduled.failed` and runs again the next minute.                                                                                     |
+| Gmail refuses or does not answer a sign-up                                  | "The confirmation email could not be sent just now."                                 | The cool-down is given back, so they can retry at once.                                                                                                                |
+| Gmail's limit is hit, or Gmail has a fault, during an issue                 | Nothing                                                                              | The delivery stays queued; the run ends; the next minute tries again, for as long as it lasts. Logged as `issue.blocked`.                                              |
+| Google rejects the refresh token                                            | "The confirmation email could not be sent just now."                                 | Queued issues wait, none is marked failed. `GET /admin/health` answers 503 until the token is renewed (new `GMAIL_REFRESH_TOKEN` secret, run the Newsletter workflow). |
+| A deploy fails before its last step                                         | Nothing                                                                              | The previous version keeps serving. Migrations only add, so old code runs on new tables.                                                                               |
+| The deploy's health check fails                                             | "The confirmation email could not be sent just now." if the Gmail secrets are wrong  | The new version is live and the job is red. Fix the secret and run the workflow again, or roll back.                                                                   |
+| An issue is going out and should not be                                     | Nothing                                                                              | `cancel` stops what is still queued.                                                                                                                                   |
 
-Timeouts: 10 seconds for each call to Google, 20 seconds in the browser. Rollback: `wrangler rollback` from the Cloudflare dashboard or the CLI; every migration works with the version before it.
+Timeouts: 10 seconds for each call to Google and to siteverify, 60 seconds in the browser for the Turnstile check, 20 seconds in the browser for the answer. Rollback: `wrangler rollback` from the Cloudflare dashboard or the CLI; every migration works with the version before it.
 
 ### Watching it
 
-Workers Logs are on (`observability` in `wrangler.jsonc`). Each event is one JSON line with a fixed `code` and numbers only: `signup.confirmation-sent`, `signup.confirmed`, `signup.unsubscribed`, `signup.rate-limited`, `signup.paused`, `signup.mail-failed`, `signup.honeypot`, `issue.queued`, `issue.run`, `issue.blocked`, `issue.failed`, `issue.cancelled`, `issue.no-answer`, `issue.unknown`, `purge.pending`, `request.failed`, `scheduled.failed`.
+Workers Logs are on (`observability` in `wrangler.jsonc`). Each event is one JSON line with a fixed `code` and numbers only: `signup.confirmation-sent`, `signup.confirmed`, `signup.unsubscribed`, `signup.rate-limited`, `signup.paused`, `signup.mail-failed`, `signup.honeypot`, `signup.turnstile-failed`, `signup.turnstile-unavailable` (each with a fixed `reason`: `missing`, `refused`, `hostname`, `action`, `no-secret`, `secret-refused`, `no-answer`, `internal-error`), `health.turnstile-not-ready`, `issue.queued`, `issue.run`, `issue.blocked`, `issue.failed`, `issue.cancelled`, `issue.no-answer`, `issue.unknown`, `purge.pending`, `request.failed`, `scheduled.failed`.
 
-- **Is it working?** `GET /admin/health` proves the database and the Gmail credentials without sending anything. It asks Google afresh each time.
+- **Is it working?** `GET /admin/health` proves the database, the Gmail credentials and the Turnstile secret without sending anything. It asks Google afresh each time, and asks siteverify to redeem a made-up token, which Cloudflare refuses as a bad token when the secret is right and as a bad secret when it is not.
 - **How far is an issue?** `yarn newsletter:issue status --release 1.2.0` shows queued, sent, failed and unknown. A count that stays queued means Gmail is sending nothing: look for `issue.blocked` in the logs.
 - **Not built:** an alert that reaches someone when `signup.mail-failed`, `issue.blocked` or `scheduled.failed` repeats. Today that is a saved query in Workers Logs that someone has to look at.
 
@@ -152,25 +165,27 @@ NEWSLETTER_ADMIN_TOKEN=... yarn newsletter:issue cancel --release 1.2.0
 yarn newsletter:dev
 ```
 
-starts the built Worker in workerd on `http://127.0.0.1:8791` with a local database and a made-up Gmail on port 8792 that keeps every email at `/messages`. Nothing leaves the machine. Point the docs at it:
+starts the built Worker in workerd on `http://127.0.0.1:8791` with a local database and a made-up Gmail on port 8792 that keeps every email at `/messages`, and also answers Turnstile's siteverify: it accepts only `XXXX.DUMMY.TOKEN.XXXX`, the token Cloudflare's test site keys make. Nothing the service does leaves the machine. Point the docs at it with Cloudflare's always-passing invisible test key (the browser loads the real Turnstile script for it):
 
 ```sh
-NEWSLETTER_API_URL=http://127.0.0.1:8791 yarn docs:dev
+NEWSLETTER_API_URL=http://127.0.0.1:8791 NEWSLETTER_TURNSTILE_SITE_KEY=1x00000000000000000000BB yarn docs:dev
 ```
+
+The docs build fails when `NEWSLETTER_API_URL` is set and no site key is: the service refuses every sign-up without a token, so that form could never work.
 
 ## Tests
 
-| Command                       | What it covers                                                                                                                                                                                                                 |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `yarn newsletter:unit`        | Address checking, signed links, the email format (any text, long lines, header injection), both emails, composing an issue from the changelog, and the deployed limits.                                                        |
-| `yarn newsletter:integration` | The built Worker in workerd with a real local D1 and rate limiter, over HTTP: every path in "What a Person Sees", every rule above, and Gmail made to refuse, rate-limit, hang, and reject the credentials; the database down. |
-| `yarn docs:e2e`               | `docs/e2e/newsletter.spec.ts`: a browser signs up, confirms from the email, gets an issue and unsubscribes, against the same local service; the error messages; the form without JavaScript.                                   |
+| Command                       | What it covers                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `yarn newsletter:unit`        | Address checking, signed links, the email format (any text, long lines, header injection), both emails, composing an issue from the changelog, and the deployed limits.                                                                                                                                                                                                                                                 |
+| `yarn newsletter:integration` | The built Worker in workerd with a real local D1 and rate limiter, over HTTP: every path in "What a Person Sees", every rule above, and Gmail made to refuse, rate-limit, hang, and reject the credentials; Turnstile tokens missing, forged, too long, or made on another host or for another action; siteverify faulting or hanging; the Turnstile secret missing or refused; the database down.                      |
+| `yarn docs:e2e`               | `docs/e2e/newsletter.spec.ts`: a browser signs up, confirms from the email, gets an issue and unsubscribes, against the same local service, with a made-up Turnstile script in place of Cloudflare's; no request to Cloudflare before the form is used; the script loaded once; a fresh token per sign-up; the script failing to load; the widget's place in the form; the error messages; the form without JavaScript. |
 
 ## First-Time Setup
 
 Only the owner can do these: they need the Google Workspace and Cloudflare accounts.
 
-1. **Pick the sending account.** `no-reply@bascik.dev` must be a Gmail mailbox, or a "Send mail as" alias of one (Gmail settings → Accounts). If the From address is neither, Gmail may replace it with the account's own address; the test send in step 7 shows what arrives.
+1. **Pick the sending account.** `no-reply@bascik.dev` must be a Gmail mailbox, or a "Send mail as" alias of one (Gmail settings → Accounts). If the From address is neither, Gmail may replace it with the account's own address; the test send in step 8 shows what arrives.
 2. **Create the Google OAuth client.** In Google Cloud Console: a project, enable the Gmail API, an OAuth consent screen of user type **Internal**, and an OAuth client of type **Desktop app**. Keep its client ID and secret.
 3. **Authorize sending.** Run the command below signed in as the sending account. It asks only for "Send email on your behalf" and writes the refresh token to `newsletter/.output/gmail-refresh-token`.
 
@@ -184,7 +199,8 @@ Only the owner can do these: they need the Google Workspace and Cloudflare accou
    yarn workspace bascik-newsletter exec wrangler d1 create bascik-newsletter
    ```
 
-5. **Create the GitHub environment `newsletter-production`**, limited to `main`, with yourself as a required reviewer (so no run sends or deploys without an approval), and these secrets:
+5. **Create the Turnstile widget.** In the Cloudflare dashboard, Turnstile, add a widget named `bascik-newsletter` in **Managed** mode with the hostname `bascik.dev`. Put its public site key in `TURNSTILE_SITE_KEY` in `docs/src/lib/newsletter.ts` (in the pull request of step 9), and keep its secret key for step 6.
+6. **Create the GitHub environment `newsletter-production`**, limited to `main`, with yourself as a required reviewer (so no run sends or deploys without an approval), and these secrets:
 
    | Secret                            | Value                                                                                                         |
    | --------------------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -195,9 +211,10 @@ Only the owner can do these: they need the Google Workspace and Cloudflare accou
    | `NEWSLETTER_TOKEN_SECRET`         | 32 or more random characters (`openssl rand -hex 32`). Changing it later breaks every link already sent.      |
    | `NEWSLETTER_TEST_TO`              | The address test emails go to. A secret so it is masked in the public run log.                                |
    | `NEWSLETTER_ADMIN_TOKEN`          | 32 or more random characters                                                                                  |
+   | `NEWSLETTER_TURNSTILE_SECRET`     | The Turnstile widget's secret key (step 5)                                                                    |
 
-6. **Turn on deploys:** set the repository variable `NEWSLETTER_DEPLOY` to `true`, then run the Newsletter workflow on `main`. It migrates the database, deploys, and fails unless the live service confirms its database and Gmail credentials work.
-7. **Send yourself a test** (Newsletter Send, mode `test`) and check the From line and that it did not land in spam. `bascik.dev` already has SPF, DKIM and DMARC for Google mail if Gmail is its mail host; confirm in Google Admin → Apps → Gmail → Authenticate email.
-8. **Open sign-up:** in one pull request, set `NEWSLETTER_API_URL` in `docs/src/lib/newsletter.ts` to `"https://newsletter.bascik.dev"`, take "Sign-up is not open yet; once it is," out of the Newsletter section of `docs/content/privacy.md`, and add a line to `docs/content/releases.md` pointing to `/newsletter`. When it merges, the form appears on `/newsletter`.
+7. **Turn on deploys:** set the repository variable `NEWSLETTER_DEPLOY` to `true`, then run the Newsletter workflow on `main`. It migrates the database, deploys, and fails unless the live service confirms its database, Gmail credentials and Turnstile secret work.
+8. **Send yourself a test** (Newsletter Send, mode `test`) and check the From line and that it did not land in spam. `bascik.dev` already has SPF, DKIM and DMARC for Google mail if Gmail is its mail host; confirm in Google Admin → Apps → Gmail → Authenticate email.
+9. **Open sign-up:** in one pull request, set `NEWSLETTER_API_URL` in `docs/src/lib/newsletter.ts` to `"https://newsletter.bascik.dev"` and `TURNSTILE_SITE_KEY` to the site key from step 5, take "Sign-up is not open yet; once it is," out of the Newsletter section of `docs/content/privacy.md`, and add a line to `docs/content/releases.md` pointing to `/newsletter`. When it merges, the form appears on `/newsletter`.
 
-One setting to decide before step 8: `POSTAL_ADDRESS` in `wrangler.jsonc`. When set, it appears under every issue; some countries' laws require a postal address in bulk email.
+One setting to decide before step 9: `POSTAL_ADDRESS` in `wrangler.jsonc`. When set, it appears under every issue; some countries' laws require a postal address in bulk email.

@@ -1,14 +1,17 @@
 <!-- @bascik
 The newsletter sign-up form. Posts the address to the newsletter service and shows its answer in place. Without
-JavaScript it is a normal form post, and the service sends the browser to /newsletter/check-inbox or
-/newsletter/problem.
+JavaScript it is a normal form post, and the service sends the browser to /newsletter/problem, because the
+check that the sender is a person (Cloudflare Turnstile, loaded the first time someone uses the form) needs
+JavaScript.
 @prop action - The service's /subscribe URL
+@prop sitekey - The Turnstile widget's public site key
 -->
 <form
   class="panel"
   id="form"
   method="post"
   data-bascik-attr-action="action"
+  data-bascik-attr-data-turnstile-sitekey="sitekey"
   data-testid="newsletter-signup"
 >
   <label class="label" for="email">Email address</label>
@@ -38,6 +41,15 @@ JavaScript it is a normal form post, and the service sends the browser to /newsl
     <label for="trap">Leave this field empty</label>
     <input id="trap" name="contact_note" tabindex="-1" autocomplete="off" />
   </div>
+  <!-- Turnstile's widget. Kept out of the layout until Turnstile asks the person to interact, then shown here,
+       under the field, so nothing moves when the page opens. -->
+  <div class="check" id="check" data-testid="newsletter-signup-check"></div>
+  <noscript>
+    <p class="status" data-state="error">
+      Sign-up checks that you are a person, and that check needs JavaScript.
+      Turn it on, then reload this page.
+    </p>
+  </noscript>
   <p
     class="status"
     id="status"
