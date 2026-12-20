@@ -515,6 +515,32 @@ test.describe("Newsletter", () => {
     expect(await fake(page)).toMatchObject({ options: { theme: "dark" } });
   });
 
+  test("the check is drawn again at the size that fits when the form gets narrower or wider", async ({
+    page,
+  }) => {
+    await page.route(`${TURNSTILE}/**`, (route) =>
+      route.fulfill({
+        contentType: "text/javascript",
+        body: fakeTurnstile("interactive"),
+      }),
+    );
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto("/newsletter");
+    await page.getByTestId("newsletter-signup-email").focus();
+    await expect(page.getByTestId("fake-turnstile-widget")).toBeVisible();
+    expect(await fake(page)).toMatchObject({
+      renders: 1,
+      options: { size: "flexible" },
+    });
+    // A flexible widget needs 300px; at 360 the form is narrower, so it would run past the panel.
+    await page.setViewportSize({ width: 360, height: 800 });
+    await expect.poll(async () => (await fake(page)).renders).toBe(2);
+    expect(await fake(page)).toMatchObject({ options: { size: "compact" } });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect.poll(async () => (await fake(page)).renders).toBe(3);
+    expect(await fake(page)).toMatchObject({ options: { size: "flexible" } });
+  });
+
   test("when Turnstile asks the person to interact, its widget shows in the form, in light and dark", async ({
     page,
   }) => {

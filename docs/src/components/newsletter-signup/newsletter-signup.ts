@@ -52,6 +52,15 @@ let waitingForCheck = false;
 /** Called whenever the check's state changes; a waiting sign-up sets it. */
 let changed = (): void => {};
 
+const row = email.parentElement as HTMLElement;
+/** The size the widget was last drawn at. */
+let drawnSize: "flexible" | "compact" = "compact";
+
+/** "flexible" needs 300px; a narrower form (a phone, a split screen) gets the compact widget. */
+function widgetSize(): "flexible" | "compact" {
+  return row.clientWidth >= 300 ? "flexible" : "compact";
+}
+
 function render(): void {
   const turnstile = (window as unknown as { turnstile?: Turnstile }).turnstile;
   try {
@@ -66,11 +75,7 @@ function render(): void {
         getComputedStyle(document.documentElement).colorScheme === "light"
           ? "light"
           : "dark",
-      // "flexible" needs 300px; a narrower form (a phone, a split screen) gets the compact widget.
-      size:
-        (email.parentElement as HTMLElement).clientWidth >= 300
-          ? "flexible"
-          : "compact",
+      size: (drawnSize = widgetSize()),
       // The token is sent by the submit handler below, so Turnstile writes no field of its own.
       "response-field": false,
       "refresh-expired": "auto",
@@ -111,11 +116,13 @@ function render(): void {
 }
 
 /**
- * The widget takes the site's theme when it is rendered. When the person switches the site's theme afterwards,
- * the widget is drawn again in the new one, so a shown challenge never sits in the other theme's panel. Drawing
- * it again drops the unsent token; the new widget issues another.
+ * The widget takes the site's theme and its size when it is rendered, and Turnstile cannot change either
+ * afterwards. So it is drawn again when the person switches the site's theme (a shown challenge never sits in
+ * the other theme's panel), and when the form gets narrower or wider than the 300px a flexible widget needs (a
+ * split screen resized, a phone rotated), so it never runs past the panel's edge. Drawing it again drops the
+ * unsent token; the new widget issues another.
  */
-new MutationObserver(() => {
+function redraw(): void {
   const turnstile = (window as unknown as { turnstile?: Turnstile }).turnstile;
   if (widget === undefined || !turnstile) return;
   turnstile.remove(widget);
@@ -123,7 +130,13 @@ new MutationObserver(() => {
   token = "";
   delete check.dataset.shown;
   render();
-}).observe(document.documentElement, { attributeFilter: ["data-theme"] });
+}
+new MutationObserver(redraw).observe(document.documentElement, {
+  attributeFilter: ["data-theme"],
+});
+new ResizeObserver(() => {
+  if (widgetSize() !== drawnSize) redraw();
+}).observe(row);
 
 /** Loads Turnstile's script once; later calls do nothing. */
 function startCheck(): void {
