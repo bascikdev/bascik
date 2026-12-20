@@ -108,9 +108,9 @@ export function pagePolicy(scripts: PageScripts): string {
   ];
   // Only for libraries that compile expressions at runtime; Turnstile is not one of them.
   if (scripts.origins.length > 0) sources.push("'unsafe-eval'");
-  if (scripts.turnstile && !scripts.origins.includes(TURNSTILE_ORIGIN))
-    sources.push(TURNSTILE_ORIGIN);
-  return `script-src ${sources.join(" ")}; object-src 'none'; base-uri 'self'`;
+  if (scripts.turnstile) sources.push(TURNSTILE_ORIGIN);
+  // A Set keeps the first of each source, so an origin the page already loads from is listed once.
+  return `script-src ${[...new Set(sources)].join(" ")}; object-src 'none'; base-uri 'self'`;
 }
 
 /**
