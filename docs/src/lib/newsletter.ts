@@ -38,8 +38,42 @@ export function newsletterApi(
   return url.origin;
 }
 
-/** The sign-up form, or the note shown while sign-up is not open. */
-export function signupMarkup(api = newsletterApi()): SafeHtml {
+/**
+ * The public site key of the Cloudflare Turnstile widget the sign-up form runs (Cloudflare dashboard, Turnstile,
+ * the widget for bascik.dev), or "" until it is created (newsletter/README.md, "First-time setup"). It is
+ * public: it goes into every page with the form. The secret that goes with it lives only in the service.
+ */
+export const TURNSTILE_SITE_KEY = "";
+
+/**
+ * The site key to render the widget with. NEWSLETTER_TURNSTILE_SITE_KEY in the environment wins, so the
+ * end-to-end run and a local `yarn docs:dev` can use Cloudflare's test key (1x00000000000000000000BB). A value
+ * that is not shaped like a site key is an error, never a widget that cannot load.
+ */
+export function turnstileSiteKey(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const value = (
+    env.NEWSLETTER_TURNSTILE_SITE_KEY ?? TURNSTILE_SITE_KEY
+  ).trim();
+  if (value !== "" && !/^[0-9]x[0-9A-Za-z_-]{10,100}$/.test(value))
+    throw new Error(
+      `NEWSLETTER_TURNSTILE_SITE_KEY must be a Turnstile site key such as 0x4AAAAAAA... (received ${JSON.stringify(value)}).`,
+    );
+  return value;
+}
+
+/**
+ * The sign-up form, or the note shown while sign-up is not open.
+ *
+ * Rule: a form needs both the service address and the site key. With the address set and no key, the build
+ * fails: the service refuses every sign-up without a Turnstile token, so that form could never work. The key
+ * is only read once the address is set, so the closed note needs neither.
+ */
+export function signupMarkup(
+  api = newsletterApi(),
+  siteKey?: string,
+): SafeHtml {
   if (api === "")
     return html`<p data-testid="newsletter-closed">
       Email sign-up is not open yet; this page describes how it will work. Until
@@ -47,7 +81,15 @@ export function signupMarkup(api = newsletterApi()): SafeHtml {
       <a href="/releases">Releases</a> page and on
       <a href="https://github.com/bascikdev/bascik/releases">GitHub</a>.
     </p>`;
-  return html`<newsletter-signup data-bascik-prop-action="${api}/subscribe" />`;
+  const key = siteKey ?? turnstileSiteKey();
+  if (key === "")
+    throw new Error(
+      "The newsletter form needs a Turnstile site key: set TURNSTILE_SITE_KEY in docs/src/lib/newsletter.ts (or NEWSLETTER_TURNSTILE_SITE_KEY) before NEWSLETTER_API_URL. Without one the service refuses every sign-up.",
+    );
+  return html`<newsletter-signup
+    data-bascik-prop-action="${api}/subscribe"
+    data-bascik-prop-sitekey="${key}"
+  />`;
 }
 
 const ACTIONS = {

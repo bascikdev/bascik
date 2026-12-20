@@ -300,7 +300,7 @@ A build-time value goes in a GitHub Actions secret, passed to the build step's `
 
 ## Newsletter
 
-The newsletter service (`newsletter.bascik.dev`, the `bascik-newsletter` Worker with a D1 database) is separate from the docs and the shop. It is defined by `newsletter/wrangler.jsonc` and deployed only by the Newsletter workflow from `main`, once the repository variable `NEWSLETTER_DEPLOY` is `true`. It is **not deployed yet**. [newsletter/README.md](newsletter/README.md) has the design, the first-time setup, and how to send a release email. The docs site shows the sign-up form only when `NEWSLETTER_API_URL` in `docs/src/lib/newsletter.ts` names the service.
+The newsletter service (`newsletter.bascik.dev`, the `bascik-newsletter` Worker with a D1 database) is separate from the docs and the shop. It is defined by `newsletter/wrangler.jsonc` and deployed only by the Newsletter workflow from `main`, once the repository variable `NEWSLETTER_DEPLOY` is `true`. It is **not deployed yet**. [newsletter/README.md](newsletter/README.md) has the design, the first-time setup, and how to send a release email. The docs site shows the sign-up form only when `NEWSLETTER_API_URL` in `docs/src/lib/newsletter.ts` names the service, and then `TURNSTILE_SITE_KEY` beside it must name the Turnstile widget (the build fails otherwise).
 
 ## Shop Sandbox
 

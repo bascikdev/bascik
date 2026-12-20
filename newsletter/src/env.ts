@@ -22,9 +22,12 @@ export interface Env {
   TOKEN_SECRET: string;
   /** Bearer token for /admin. */
   ADMIN_TOKEN: string;
-  /** Local runs only: where the made-up Gmail listens. Production leaves both unset. */
+  /** The Turnstile widget's secret key, for siteverify (src/turnstile.ts). Missing: every sign-up is refused. */
+  TURNSTILE_SECRET?: string;
+  /** Local runs only: where the made-up Gmail and Turnstile listen. Production leaves all three unset. */
   GMAIL_API_ORIGIN?: string;
   GOOGLE_TOKEN_URL?: string;
+  TURNSTILE_VERIFY_URL?: string;
 }
 
 export const now = (): number => Math.floor(Date.now() / 1000);

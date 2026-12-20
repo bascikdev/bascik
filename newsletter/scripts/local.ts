@@ -1,12 +1,17 @@
 /**
  * The whole service on this machine: the built Worker in workerd (Miniflare) with a local D1 database and the
- * rate limiter, sending to the made-up Gmail in fake-gmail.ts. Nothing leaves the machine and no real
+ * rate limiter, sending to the made-up Gmail in fake-gmail.ts and checking sign-ups with its made-up Turnstile
+ * siteverify. Nothing leaves the machine and no real
  * credentials are involved. Used by `yarn newsletter:dev`, the integration tests, and the docs end-to-end run.
  */
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { Miniflare } from "miniflare";
-import { type FakeGmail, startFakeGmail } from "./fake-gmail.ts";
+import {
+  type FakeGmail,
+  LOCAL_TURNSTILE_SECRET,
+  startFakeGmail,
+} from "./fake-gmail.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -35,7 +40,8 @@ export interface LocalService {
 export async function startLocal(
   options: LocalOptions = {},
 ): Promise<LocalService> {
-  const gmail = await startFakeGmail(options.gmailPort);
+  const siteOrigin = options.siteOrigin ?? "http://localhost:8080";
+  const gmail = await startFakeGmail(options.gmailPort, siteOrigin);
   const runtime = new Miniflare({
     modules: true,
     scriptPath: `${root}.output/worker.js`,
@@ -47,7 +53,7 @@ export async function startLocal(
       SIGNUP_RATE: { namespace_id: "2001", simple: { limit: 5, period: 60 } },
     },
     bindings: {
-      SITE_ORIGIN: options.siteOrigin ?? "http://localhost:8080",
+      SITE_ORIGIN: siteOrigin,
       API_ORIGIN: "http://newsletter.test",
       MAIL_FROM: "no-reply@example.com",
       POSTAL_ADDRESS: "",
@@ -60,6 +66,8 @@ export async function startLocal(
       ADMIN_TOKEN: LOCAL.adminToken,
       GMAIL_API_ORIGIN: gmail.origin,
       GOOGLE_TOKEN_URL: `${gmail.origin}/token`,
+      TURNSTILE_SECRET: LOCAL_TURNSTILE_SECRET,
+      TURNSTILE_VERIFY_URL: `${gmail.origin}/turnstile/v0/siteverify`,
       ...options.vars,
     },
   });

@@ -2,6 +2,10 @@
  * The list: sign up, confirm, unsubscribe. Each function returns a Reply; index.ts turns it into a response.
  *
  * Rules, each with its reason:
+ * - A sign-up must carry a Turnstile token that Cloudflare confirms was made by a person on our site's sign-up
+ *   form, checked before the address is read or any email is sent, so a program cannot use the form to send
+ *   confirmation emails. Only the hidden field and the per-visitor limit come first: a bot that filled the
+ *   hidden field costs no call to Cloudflare, and the limit bounds how many calls one visitor can cause.
  * - Double opt-in. An address is only written to after its owner pressed Confirm in an email sent to it, so
  *   nobody can subscribe someone else.
  * - The sign-up answer's words never say whether an address is already on the list, so the form does not
@@ -18,6 +22,7 @@ import { DAY, type Env, limit, log, now } from "./env.ts";
 import { confirmationMail } from "./emails.ts";
 import { sendMail } from "./gmail.ts";
 import { readToken } from "./tokens.ts";
+import { checkPerson } from "./turnstile.ts";
 
 export interface Reply {
   status: number;
@@ -46,6 +51,18 @@ export const REPLIES = {
     code: "rate-limited",
     message:
       "Too many tries from this connection. Wait a minute, then try again.",
+  },
+  checkFailed: {
+    status: 403,
+    code: "check-failed",
+    message:
+      "The check that you are a person did not pass. Reload the page and try again.",
+  },
+  checkUnavailable: {
+    status: 503,
+    code: "check-unavailable",
+    message:
+      "The check that you are a person could not be run just now. Please try again in a few minutes.",
   },
   paused: {
     status: 503,
@@ -124,8 +141,8 @@ export async function sentSince(
 
 export async function subscribe(
   env: Env,
-  fields: { email: unknown; trap: unknown },
-  visitor: string,
+  fields: { email: unknown; trap: unknown; check: unknown },
+  visitor: { key: string; ip: string | null },
 ): Promise<Reply> {
   // The form's hidden field is left empty by people and filled by form-filling bots. A bot gets the same
   // answer as a person and nothing happens.
@@ -133,12 +150,23 @@ export async function subscribe(
     log("signup.honeypot");
     return REPLIES.checkInbox;
   }
-  const email = normalizeEmail(fields.email);
-  if (!email) return REPLIES.invalidEmail;
-  if (!(await env.SIGNUP_RATE.limit({ key: visitor })).success) {
+  if (!(await env.SIGNUP_RATE.limit({ key: visitor.key })).success) {
     log("signup.rate-limited");
     return REPLIES.rateLimited;
   }
+  // Turnstile, before the address is read. A token that did not pass is the person's to retry with a new
+  // page; a check that could not run is ours, and they try again later. Either way nothing is written or sent.
+  const check = await checkPerson(env, fields.check, visitor.ip);
+  if (check.outcome === "failed") {
+    log("signup.turnstile-failed", { reason: check.reason });
+    return REPLIES.checkFailed;
+  }
+  if (check.outcome === "unavailable") {
+    log("signup.turnstile-unavailable", { reason: check.reason });
+    return REPLIES.checkUnavailable;
+  }
+  const email = normalizeEmail(fields.email);
+  if (!email) return REPLIES.invalidEmail;
 
   const time = now();
   // Asked first, for every address alike, so "paused" says nothing about who is on the list.
