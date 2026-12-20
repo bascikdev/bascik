@@ -1,0 +1,43 @@
+diff --git a/cmd.js b/cmd.js
+index 83b3c6c9c5b0ef0e33f17f6fd8f6a8911c87aac4..1eb1377001ed67393427b9f6ebf1c20ce7cd02b1 100755
+--- a/cmd.js
++++ b/cmd.js
+@@ -23,7 +23,7 @@ if (module.parent === null) {
+     err.message = hasUnicode ? `\n🚫  ${err.message}` : `\n${err.message}`
+     console.error(err)
+     debug(err)
+-    process.exit(err.code || 1)
++    process.exit(typeof err.code === 'number' ? err.code : 1)
+   })
+ } else {
+   module.exports = cmd
+diff --git a/index.js b/index.js
+index 8e7487bb07b192ca0601c4a11e00c1ddd91df5e0..1ba658f41ff20f4931ce7980048b7c0a76cb5cda 100644
+--- a/index.js
++++ b/index.js
+@@ -86,7 +86,10 @@ async function startProcessAndCollectTraceData (args) {
+ 
+   switch (args.kernelTracing ? platform : 'v8') {
+     case 'v8': return v8(args).catch((err) => {
+-      const logFilePath = join(args.workingDir, v8.getIsolateLog(args.workingDir, args.pid))
++      const isolateLog = v8.getIsolateLog(args.workingDir, args.pid)
++      // The log has already been moved when processing it failed: report that failure, not a missing path.
++      if (!isolateLog) throw err
++      const logFilePath = join(args.workingDir, isolateLog)
+       let message = 'Fatal error in process observed by 0x. Incomplete V8 isolate log '
+ 
+       if (process.env.DEBUG && process.env.DEBUG.includes('0x')) {
+diff --git a/lib/v8-log-to-ticks.js b/lib/v8-log-to-ticks.js
+index 1b3b37b1ba010155ed6c11511b3ae2ecbf260c64..bd590ae25527f6681124632afda8597b7be3bdda 100644
+--- a/lib/v8-log-to-ticks.js
++++ b/lib/v8-log-to-ticks.js
+@@ -91,7 +91,8 @@ function v8LogToTicks (isolateLogPath, options) {
+       if (ignore.test(errMsg)) {
+         cb()
+       } else {
+-        cb(errMsg, _, cb)
++        // Pass it on as data: an error here would end the pipe, and the preprocess would die writing its next line.
++        cb(null, errMsg)
+       }
+     }), new Writable({
+       objectMode: true,
