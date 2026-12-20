@@ -40,10 +40,10 @@ export function newsletterApi(
 
 /**
  * The public site key of the Cloudflare Turnstile widget the sign-up form runs (Cloudflare dashboard, Turnstile,
- * the widget for bascik.dev), or "" until it is created (newsletter/README.md, "First-time setup"). It is
+ * the widget `bascik-newsletter` for bascik.dev; newsletter/README.md, "First-time setup"). It is
  * public: it goes into every page with the form. The secret that goes with it lives only in the service.
  */
-export const TURNSTILE_SITE_KEY = "";
+export const TURNSTILE_SITE_KEY = "0x4AAAAAAG4XbCtyZGfzbL1o";
 
 /**
  * The site key to render the widget with. NEWSLETTER_TURNSTILE_SITE_KEY in the environment wins, so the
