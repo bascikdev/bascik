@@ -97,6 +97,7 @@ export async function checkPerson(
 /**
  * For /admin/health: true when Cloudflare accepts our secret. It redeems a made-up token, which siteverify
  * refuses as a bad response when the secret is right and as a bad secret when it is not; nothing is spent.
+ * False too when siteverify gives no usable answer, since every sign-up would be refused then as well.
  */
 export async function secretWorks(env: Env): Promise<boolean> {
   if (!env.TURNSTILE_SECRET) return false;

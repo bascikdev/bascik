@@ -27,6 +27,7 @@ interface Turnstile {
     options: Record<string, unknown>,
   ): string | undefined;
   reset(widget: string): void;
+  remove(widget: string): void;
 }
 
 // Each way the check can end without a token has its own words, so the person knows what to do.
@@ -46,6 +47,8 @@ let widget: string | undefined;
 /** The current unspent token, or "" while there is none. */
 let token = "";
 let widgetFailed = false;
+/** True while a sign-up waits for its token (not while it is being sent). */
+let waitingForCheck = false;
 /** Called whenever the check's state changes; a waiting sign-up sets it. */
 let changed = (): void => {};
 
@@ -90,11 +93,14 @@ function render(): void {
       "timeout-callback": () => {
         token = "";
       },
+      // A sign-up waiting on the check is told what to do; otherwise the status would only say "Checking…".
       "before-interactive-callback": () => {
         check.dataset.shown = "";
+        if (waitingForCheck) show("busy", waiting());
       },
       "after-interactive-callback": () => {
         delete check.dataset.shown;
+        if (waitingForCheck) show("busy", waiting());
       },
     });
     script = "loaded";
@@ -103,6 +109,21 @@ function render(): void {
   }
   changed();
 }
+
+/**
+ * The widget takes the site's theme when it is rendered. When the person switches the site's theme afterwards,
+ * the widget is drawn again in the new one, so a shown challenge never sits in the other theme's panel. Drawing
+ * it again drops the unsent token; the new widget issues another.
+ */
+new MutationObserver(() => {
+  const turnstile = (window as unknown as { turnstile?: Turnstile }).turnstile;
+  if (widget === undefined || !turnstile) return;
+  turnstile.remove(widget);
+  widget = undefined;
+  token = "";
+  delete check.dataset.shown;
+  render();
+}).observe(document.documentElement, { attributeFilter: ["data-theme"] });
 
 /** Loads Turnstile's script once; later calls do nothing. */
 function startCheck(): void {
@@ -147,6 +168,13 @@ function spend(): string {
   return spent;
 }
 
+/** What a sign-up waiting for its token says: while Turnstile shows its widget, the person has to act. */
+function waiting(): string {
+  return check.dataset.shown === undefined
+    ? "Checking…"
+    : "Complete the check below to send your sign-up.";
+}
+
 function show(state: "ok" | "error" | "busy", message: string): void {
   status.dataset.state = state;
   status.textContent = message;
@@ -165,11 +193,15 @@ form.addEventListener("submit", async (event: SubmitEvent) => {
   }
   // A submit that came before any focus (a browser that fills and sends the form) still loads the check.
   startCheck();
-  if (!token) show("busy", "Checking…");
+  if (!token) show("busy", waiting());
+  waitingForCheck = true;
   const outcome = await checked();
+  waitingForCheck = false;
   if (outcome !== "ready") {
     // Nothing is posted: the service would refuse a sign-up without a token.
     show("error", CHECK_MESSAGES[outcome]);
+    // Back to the field, as for the service's refusals: the disabled button had lost the focus.
+    email.focus();
     return;
   }
   show("busy", "Sending…");

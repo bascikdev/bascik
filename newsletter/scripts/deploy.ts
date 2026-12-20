@@ -1,10 +1,10 @@
 /**
  * The production deploy, run by .github/workflows/newsletter.yml and nowhere else: check the settings, apply
  * database migrations, deploy the Worker with its secrets, then ask the live service whether its database, its
- * Gmail credentials and its Turnstile secret work. A failure before the deploy leaves the previous version serving. A failed check
- * after it fails the job with the new version live: sign-ups answer "try again" and queued issues wait (they
- * are never marked failed for this) until the secret is fixed and the workflow run again, or the version is
- * rolled back with `wrangler rollback`.
+ * Gmail credentials and its Turnstile secret work. A failure before the deploy leaves the previous version
+ * serving. A failed check after it fails the job with the new version live: sign-ups answer "try again" and
+ * queued issues wait (they are never marked failed for this) until the secret is fixed and the workflow run
+ * again, or the version is rolled back with `wrangler rollback`.
  *
  * Migrations run before the new code. Each one must therefore work with the code already deployed (add a
  * table or a column, never rename or drop one in use), so there is no moment when either version is broken.
@@ -76,7 +76,7 @@ for (let attempt = 0; attempt < 40 && status !== 200; attempt++) {
 }
 if (status !== 200)
   throw new Error(
-    `${health} answered ${status}: the database, the Gmail credentials or the Turnstile secret do not work. The new version is live: sign-ups show "try again" and queued issues wait until this is fixed (README.md, "Failure rules").`,
+    `${health} answered ${status}: the database, the Gmail credentials or the Turnstile secret do not work, or siteverify could not be reached. The new version is live: sign-ups show "try again" and queued issues wait until this is fixed (README.md, "Failure rules").`,
   );
 console.log(
   "Deployed. The database, the Gmail credentials and the Turnstile secret work.",

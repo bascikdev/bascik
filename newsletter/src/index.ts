@@ -152,10 +152,13 @@ async function adminRoute(
     // Asks Google afresh, so a token this instance still remembers cannot hide refused credentials.
     await env.DB.prepare("SELECT 1").first();
     await accessToken(env, true);
-    // A missing or refused Turnstile secret refuses every sign-up, so the deploy's check must catch it.
+    // A missing or refused Turnstile secret refuses every sign-up, so the deploy's check must catch it. An
+    // unreachable siteverify also refuses every sign-up, so it is not ready either; the answer names both causes.
     if (!(await secretWorks(env))) {
       log("health.turnstile-not-ready");
-      return json(503, { error: "turnstile secret missing or refused" });
+      return json(503, {
+        error: "turnstile secret missing or refused, or siteverify unreachable",
+      });
     }
     return json(200, { ok: true });
   }

@@ -66,11 +66,16 @@ const TURNSTILE = "https://challenges.cloudflare.com";
 /**
  * A made-up Turnstile in place of Cloudflare's script, so the browser never reaches challenges.cloudflare.com.
  * It records what the form asks of it in window.fakeTurnstile and answers with the token Cloudflare's test keys
- * produce, which the local service's made-up siteverify accepts (newsletter/scripts/fake-gmail.ts). With
- * `interactive`, it first asks the person to interact, the way Turnstile shows its widget, and draws a box the
- * size of the real one in the form.
+ * produce, which the local service's made-up siteverify accepts (newsletter/scripts/fake-gmail.ts). Modes:
+ * - "pass": issues a token at once.
+ * - "interactive": first asks the person to interact, the way Turnstile shows its widget, and draws a box the
+ *   size of the real one in the form; window.fakeTurnstile.solve() then issues the token.
+ * - "error": reports an error through error-callback and issues nothing.
+ * - "never": never answers.
  */
-const fakeTurnstile = (interactive = false) => `
+const fakeTurnstile = (
+  mode: "pass" | "interactive" | "error" | "never" = "pass",
+) => `
 window.fakeTurnstile = { renders: 0, resets: 0, issued: 0, options: null };
 window.turnstile = {
   render(container, options) {
@@ -84,7 +89,16 @@ window.turnstile = {
         fake.issued++;
         options.callback("XXXX.DUMMY.TOKEN.XXXX");
       }, 100);
-    if (${interactive}) {
+    fake.solve = () => {
+      options["after-interactive-callback"]();
+      fake.issue();
+    };
+    if (${JSON.stringify(mode)} === "error") {
+      setTimeout(() => options["error-callback"](), 100);
+      return "widget-1";
+    }
+    if (${JSON.stringify(mode)} === "never") return "widget-1";
+    if (${JSON.stringify(mode)} === "interactive") {
       options["before-interactive-callback"]();
       const box = document.createElement("div");
       box.dataset.testid = "fake-turnstile-widget";
@@ -389,13 +403,125 @@ test.describe("Newsletter", () => {
     expect(posted).toBe(0);
   });
 
+  test("when Turnstile errors, the form says the check did not pass and posts nothing", async ({
+    page,
+  }) => {
+    await page.route(`${TURNSTILE}/**`, (route) =>
+      route.fulfill({
+        contentType: "text/javascript",
+        body: fakeTurnstile("error"),
+      }),
+    );
+    let posted = 0;
+    page.on("request", (request) => {
+      if (request.url().startsWith(api)) posted++;
+    });
+    await page.goto("/newsletter");
+    await page.getByTestId("newsletter-signup-email").fill(address("error"));
+    await page.getByTestId("newsletter-signup-submit").click();
+    const status = page.getByTestId("newsletter-signup-status");
+    await expect(status).toHaveText(
+      /The check that you are a person did not pass\. Reload the page/,
+    );
+    await expect(status).toHaveAttribute("data-state", "error");
+    await expect(page.getByTestId("newsletter-signup-submit")).toBeEnabled();
+    await expect(page.getByTestId("newsletter-signup-email")).toBeFocused();
+    expect(posted).toBe(0);
+  });
+
+  test("when the check does not finish within 60 s, the form says so and posts nothing", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await page.route(`${TURNSTILE}/**`, (route) =>
+      route.fulfill({
+        contentType: "text/javascript",
+        body: fakeTurnstile("never"),
+      }),
+    );
+    let posted = 0;
+    page.on("request", (request) => {
+      if (request.url().startsWith(api)) posted++;
+    });
+    await page.goto("/newsletter");
+    await page.getByTestId("newsletter-signup-email").fill(address("slow"));
+    await page.getByTestId("newsletter-signup-submit").click();
+    const status = page.getByTestId("newsletter-signup-status");
+    await expect(status).toHaveText("Checking…");
+    await page.clock.runFor(59_000);
+    await expect(status).toHaveText("Checking…");
+    await page.clock.runFor(2_000);
+    await expect(status).toHaveText(
+      /The check that you are a person did not finish/,
+    );
+    await expect(page.getByTestId("newsletter-signup-submit")).toBeEnabled();
+    await expect(page.getByTestId("newsletter-signup-email")).toBeFocused();
+    expect(posted).toBe(0);
+  });
+
+  test("a sign-up waiting on an interactive check says to complete it, then is sent", async ({
+    page,
+  }) => {
+    await page.route(`${TURNSTILE}/**`, (route) =>
+      route.fulfill({
+        contentType: "text/javascript",
+        body: fakeTurnstile("interactive"),
+      }),
+    );
+    await page.goto("/newsletter");
+    await page.getByTestId("newsletter-signup-email").fill(address("solver"));
+    await expect(page.getByTestId("fake-turnstile-widget")).toBeVisible();
+    await page.getByTestId("newsletter-signup-submit").click();
+    const status = page.getByTestId("newsletter-signup-status");
+    await expect(status).toHaveText(
+      "Complete the check below to send your sign-up.",
+    );
+    // Solving the check sends the sign-up with its token. The service's answer is not asserted: earlier sign-ups
+    // in this run can have used up this connection's sign-up limit, and the answer is covered by the tests above.
+    const sent = page.waitForRequest(`${api}/subscribe`);
+    await page.evaluate(() =>
+      (
+        window as unknown as { fakeTurnstile: { solve(): void } }
+      ).fakeTurnstile.solve(),
+    );
+    expect(
+      new URLSearchParams((await sent).postData() ?? "").get(
+        "cf-turnstile-response",
+      ),
+    ).toBe("XXXX.DUMMY.TOKEN.XXXX");
+    await expect(status).not.toHaveAttribute("data-state", "busy");
+  });
+
+  test("switching the site's theme draws the check again in the new theme", async ({
+    page,
+  }) => {
+    await page.route(`${TURNSTILE}/**`, (route) =>
+      route.fulfill({
+        contentType: "text/javascript",
+        body: fakeTurnstile("interactive"),
+      }),
+    );
+    await page.goto("/newsletter?theme=light");
+    await page.getByTestId("newsletter-signup-email").focus();
+    await expect(page.getByTestId("fake-turnstile-widget")).toBeVisible();
+    expect(await fake(page)).toMatchObject({
+      renders: 1,
+      options: { theme: "light" },
+    });
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = "dark";
+    });
+    await expect.poll(async () => (await fake(page)).renders).toBe(2);
+    expect(await fake(page)).toMatchObject({ options: { theme: "dark" } });
+  });
+
   test("when Turnstile asks the person to interact, its widget shows in the form, in light and dark", async ({
     page,
   }) => {
     await page.route(`${TURNSTILE}/**`, (route) =>
       route.fulfill({
         contentType: "text/javascript",
-        body: fakeTurnstile(true),
+        body: fakeTurnstile("interactive"),
       }),
     );
     const problems: string[] = [];

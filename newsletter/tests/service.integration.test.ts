@@ -924,8 +924,15 @@ test("when Turnstile cannot be reached or faults, the person is told to try agai
       code: "check-unavailable",
     });
     expect(service.gmail.messages).toEqual([]);
+    // Every sign-up is refused while siteverify is down, so health is not ready either.
+    const health = await admin("GET", "/health");
+    expect([verify, health.status]).toEqual([verify, 503]);
+    expect(await health.json()).toEqual({
+      error: "turnstile secret missing or refused, or siteverify unreachable",
+    });
   }
   service.gmail.mode.verify = "ok";
+  expect((await admin("GET", "/health")).status).toBe(200);
   expect(
     (await post("/subscribe", { email: "later@example.com" })).status,
   ).toBe(200);
