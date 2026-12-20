@@ -126,7 +126,7 @@ window.turnstile = {
 function turnstileRequests(page: Page): string[] {
   const seen: string[] = [];
   page.on("request", (request) => {
-    if (request.url().startsWith(TURNSTILE)) seen.push(request.url());
+    if (new URL(request.url()).origin === TURNSTILE) seen.push(request.url());
   });
   return seen;
 }
