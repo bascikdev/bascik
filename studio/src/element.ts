@@ -21,6 +21,7 @@ import {
   variantsOf,
 } from "./css.ts";
 import { blockOrigin, type BlockOrigin } from "./origin.ts";
+import { checkedSetting, settingsOf, type Setting } from "./settings.ts";
 import { pagesUsing } from "./review/scope.ts";
 import { articleTemplate, routeCounts } from "./routes.ts";
 import { isTemplate } from "./page-order.ts";
@@ -149,6 +150,12 @@ export interface ElementDetails {
   /** The props written on it: `title` for `data-bascik-prop-title`. */
   props: Record<string, string>;
   /**
+   * What this kind of element is set to do (settings.ts): a link's address,
+   * an image's picture and description, a field's name. Empty for an
+   * element that has none.
+   */
+  settings: Setting[];
+  /**
    * For a component's tag: every prop the component's template declares,
    * with the text it shows when the prop is not written.
    */
@@ -220,6 +227,7 @@ export async function describeElement(
           attribute.value,
         ]),
     ),
+    settings: settingsOf(element),
     defaults: await defaultsOf(project, element.tag),
     component: await componentOf(project, element.tag),
     kind: located.kind,
@@ -422,6 +430,8 @@ export type ElementChange =
   | { op: "text"; text: string }
   | { op: "prop"; name: string; value: string | null }
   | { op: "style"; property: string; value: string | null }
+  /** One of the element's settings (settings.ts); null takes it off. */
+  | { op: "setting"; name: string; value: string | null }
   | { op: "remove" }
   | { op: "duplicate" }
   /** Put a component's tag after it. */
@@ -456,6 +466,14 @@ export function readChange(body: Record<string, unknown>): ElementChange {
   if (op === "text" && isText(body.text)) return { op, text: body.text };
   if (
     op === "prop" &&
+    isText(body.name) &&
+    PROP_NAME.test(body.name) &&
+    textOrNull(body.value)
+  ) {
+    return { op, name: body.name, value: body.value };
+  }
+  if (
+    op === "setting" &&
     isText(body.name) &&
     PROP_NAME.test(body.name) &&
     textOrNull(body.value)
@@ -683,6 +701,16 @@ function apply(
       return setText(html, element, change.text);
     case "prop":
       return setAttribute(html, element, PROP + change.name, change.value);
+    case "setting": {
+      const value = checkedSetting(element, change.name, change.value);
+      // Unchanged: the file is not written again.
+      const written =
+        element.attributes.find((each) => each.name === change.name)?.value ??
+        null;
+      return value === written
+        ? html
+        : setAttribute(html, element, change.name, value);
+    }
     case "style":
       if (located.kind === "page") throw new Error(PAGE_STYLE_REFUSED);
       return setScoped(html, element, change.property, change.value);

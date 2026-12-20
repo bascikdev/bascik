@@ -174,6 +174,21 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
     font-weight: 650;
     letter-spacing: -0.005em;
   }
+  /* A setting that is on or off: the box and its words on one line, the
+     whole line the target (24px tall or more). */
+  .switch {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-block-size: 1.5rem;
+  }
+  .switch > input {
+    flex: none;
+    inline-size: 1rem;
+    block-size: 1rem;
+    margin: 0;
+    accent-color: var(--accent-line);
+  }
   /* A label above its field, close to it. */
   .field {
     display: flex;
@@ -1078,6 +1093,28 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
       </legend>
       <div class="group" id="props" data-testid="studio-inspector-props"></div>
     </fieldset>
+    <fieldset class="group" id="settings-group" hidden>
+      <legend class="legend">Settings</legend>
+      <div
+        class="group"
+        id="settings"
+        data-testid="studio-inspector-settings"
+      ></div>
+    </fieldset>
+    <template id="setting">
+      <label class="field">
+        <span class="label" data-part="name"></span>
+        <input data-part="value" autocomplete="off" />
+        <select data-part="choice" hidden></select>
+        <span class="where" data-part="hint" hidden></span>
+      </label>
+    </template>
+    <template id="setting-switch">
+      <label class="switch">
+        <input type="checkbox" data-part="value" />
+        <span data-part="name"></span>
+      </label>
+    </template>
     <template id="prop">
       <label class="field">
         <span class="label" data-part="name"></span>

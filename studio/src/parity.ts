@@ -127,6 +127,11 @@ export const PARITY: Record<string, Parity> = {
     op: "prop",
     container: true,
   },
+  "studio-inspector-settings": {
+    tool: "change_element",
+    op: "setting",
+    container: true,
+  },
   "studio-inspector-variant": { tool: "set_variant" },
   "studio-inspector-new-variant": { tool: "create_variant", container: true },
   "studio-inspector-styles": {

@@ -2,6 +2,7 @@ import { pickedValue, pickerFor, tokenOf, type Swatch } from "./color.ts";
 import { ARROW, markFile, movesFor, type Place } from "../../lib/moves.ts";
 import { elementName, humanize, pageName, styleName } from "../../lib/names.ts";
 import { mode, say } from "../../lib/words.ts";
+import { KIND_NAME, offersFor } from "../../lib/kinds.ts";
 
 interface Details {
   at: string;
@@ -11,6 +12,8 @@ interface Details {
   line: number;
   text: string | null;
   props: Record<string, string>;
+  /** What this kind of element is set to do (src/settings.ts). */
+  settings?: Setting[];
   defaults: Record<string, string>;
   kind: "page" | "component";
   shared: boolean;
@@ -27,6 +30,18 @@ interface Details {
     file: string;
     line: number;
   };
+}
+
+/** One setting of an element, as the server lists it (src/settings.ts). */
+interface Setting {
+  name: string;
+  plain: string;
+  input: "text" | "address" | "choice" | "switch";
+  choices?: string[];
+  hint?: string;
+  value: string | null;
+  /** The prop the component fills it from, when it is bound to one. */
+  prop: string | null;
 }
 
 /** A component tag's variants, as the server reads them. */
@@ -66,21 +81,6 @@ interface Pick {
   inner?: string | null;
 }
 
-/** The properties "Add a style" offers; a rule may set others, shown too. */
-const STYLES = [
-  "color",
-  "background",
-  "font-family",
-  "font-size",
-  "font-weight",
-  "text-align",
-  "padding",
-  "margin",
-  "gap",
-  "border-radius",
-  "width",
-];
-
 const byId = <T extends HTMLElement>(element: HTMLElement | null): T => {
   if (!element) throw new Error("studio-inspector: a part of it is missing.");
   return element as T;
@@ -114,6 +114,16 @@ const newVariantName = byId<HTMLInputElement>(
 );
 const newVariantCancel = byId<HTMLButtonElement>(
   document.getElementById("new-variant-cancel"),
+);
+const settingsGroup = byId<HTMLElement>(
+  document.getElementById("settings-group"),
+);
+const settings = byId<HTMLElement>(document.getElementById("settings"));
+const settingField = byId<HTMLTemplateElement>(
+  document.getElementById("setting"),
+);
+const settingSwitch = byId<HTMLTemplateElement>(
+  document.getElementById("setting-switch"),
 );
 const field = byId<HTMLTemplateElement>(document.getElementById("field"));
 const prop = byId<HTMLTemplateElement>(document.getElementById("prop"));
@@ -543,6 +553,74 @@ function addProp(
   props.append(row);
 }
 
+/**
+ * One setting of the selected element (src/settings.ts): a field, a list
+ * of choices or a switch, saved when the value is committed. One the
+ * component fills from a prop is shown, not changed: it says where it is
+ * set instead.
+ */
+function addSetting(setting: Setting): void {
+  const save = (value: string | null) =>
+    void change({ op: "setting", name: setting.name, value });
+  const name = say(setting.plain, setting.name);
+  const testid = `studio-inspector-setting-${setting.name}`;
+  if (setting.input === "switch" && setting.prop === null) {
+    const row = clone(settingSwitch);
+    part(row, "name").textContent = name;
+    const box = part<HTMLInputElement>(row, "value");
+    box.checked = setting.value !== null;
+    box.dataset.testid = testid;
+    box.addEventListener("change", () => save(box.checked ? "on" : "off"));
+    settings.append(row);
+    return;
+  }
+  const row = clone(settingField);
+  part(row, "name").textContent = name;
+  const input = part<HTMLInputElement>(row, "value");
+  const select = part<HTMLSelectElement>(row, "choice");
+  const hint = part(row, "hint");
+  if (setting.prop !== null) {
+    input.disabled = true;
+    input.dataset.testid = testid;
+    hint.textContent = say(
+      `Filled in where this block is used: its "${humanize(setting.prop)}" content.`,
+      `Filled from the prop "${setting.prop}" (data-bascik-attr-${setting.name}): set it on the component's tag.`,
+    );
+    hint.hidden = false;
+  } else if (setting.input === "choice") {
+    input.remove();
+    select.hidden = false;
+    select.dataset.testid = testid;
+    const choices = setting.choices ?? [];
+    select.replaceChildren(
+      new Option(say("Not set", "(not set)"), ""),
+      ...choices.map((each) => new Option(each, each)),
+      // A value the author wrote that is not in the list is kept, shown.
+      ...(setting.value !== null && !choices.includes(setting.value)
+        ? [new Option(setting.value, setting.value)]
+        : []),
+    );
+    select.value = setting.value ?? "";
+    select.addEventListener("change", () =>
+      save(select.value === "" ? null : select.value),
+    );
+  } else {
+    select.remove();
+    input.value = setting.value ?? "";
+    input.dataset.testid = testid;
+    if (setting.input === "address") {
+      input.inputMode = "url";
+      input.spellcheck = false;
+    }
+    input.addEventListener("change", () => save(input.value));
+  }
+  if (setting.hint && setting.prop === null) {
+    hint.textContent = setting.hint;
+    hint.hidden = false;
+  }
+  settings.append(row);
+}
+
 /** What saves a style property of the rule shown; set by addStyleFields. */
 let saveStyle: (property: string, value: string) => Promise<boolean> = () =>
   Promise.resolve(false);
@@ -558,6 +636,7 @@ function addStyleRow(property: string, value: string, focus = false): void {
   part(row, "name").textContent = say(styleName(property), property);
   // The row's name is drawn beside the field; the field carries it too.
   input.setAttribute("aria-label", property);
+  row.dataset.property = property;
   input.value = value;
   input.dataset.testid = `studio-inspector-${property}`;
   input.addEventListener("change", () => void saveStyle(property, input.value));
@@ -602,23 +681,35 @@ function addStyleRow(property: string, value: string, focus = false): void {
   if (focus) input.focus();
 }
 
-/** The properties shown as rows, in order. */
-const shownStyles = (): string[] =>
-  [...styles.children]
-    // A color row's line of swatches sits between the rows: not a row.
-    .filter((row) => (row as HTMLElement).dataset.row !== undefined)
-    .map((row) => part(row as HTMLElement, "name").textContent ?? "");
-
-/** "Add a style" offers the usual properties that have no row yet. */
+/**
+ * "Add a style" offers the settings that have no row yet: the ones that fit
+ * the selected element first, under its kind's name, then the rest
+ * (lib/kinds.ts). A rule may set others; those are shown as rows too.
+ */
 function offerStyles(): void {
-  const taken = shownStyles();
+  const taken = [...styles.children]
+    .map((row) => (row as HTMLElement).dataset.property)
+    .filter((name): name is string => name !== undefined);
+  // A variant's rule and a component root's are the root element's: the
+  // tag selected is the component's, so its kind is a box.
+  const { kind, first, more } = offersFor(shown?.tag ?? "div", taken);
+  const options = (names: string[]) =>
+    names.map((name) => new Option(say(styleName(name), name), name));
+  const group = (label: string, names: string[]) => {
+    const made = document.createElement("optgroup");
+    made.label = label;
+    made.append(...options(names));
+    return made;
+  };
   addStyle.replaceChildren(
     new Option(say("Add a design setting…", "Add a style…"), ""),
-    ...STYLES.filter((name) => !taken.includes(name)).map(
-      (name) => new Option(say(styleName(name), name), name),
-    ),
+    ...(first.length > 0
+      ? [group(say(KIND_NAME[kind].plain, KIND_NAME[kind].advanced), first)]
+      : []),
+    ...(more.length > 0 ? [group("More", more)] : []),
   );
-  addStyle.hidden = addStyle.options.length === 1;
+  addStyle.dataset.kind = kind;
+  addStyle.hidden = first.length + more.length === 0;
 }
 addStyle.addEventListener("change", () => {
   if (addStyle.value === "") return;
@@ -760,6 +851,10 @@ function draw(details: Details, pick: Pick): void {
         void change({ op: "prop", name, value: value === "" ? null : value }),
     );
   }
+
+  settings.replaceChildren();
+  settingsGroup.hidden = (details.settings ?? []).length === 0;
+  for (const each of details.settings ?? []) addSetting(each);
 
   // Plain markup on a page can become a component; a component's tag, and
   // what is inside a component, already is one.

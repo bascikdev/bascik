@@ -1083,3 +1083,63 @@ test("a change to a file that changed since it was drawn is refused", async ({
   expect((await response.json()).error).toMatch(/changed since this was drawn/);
   expect(source()).toContain("<h1>Our picks</h1>");
 });
+
+test("a link shows where it goes, and its settings change the file", async ({
+  page,
+}) => {
+  await shelf(page).getByRole("link", { name: "About the shop" }).click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<a>");
+  const goes = page.getByTestId("studio-inspector-setting-href");
+  await expect(goes).toHaveValue("/about");
+  // A heading has no settings: the group is the link's own.
+  await expect(page.getByTestId("studio-inspector-settings")).toBeVisible();
+
+  await goes.fill("/about?from=shelf&x=1");
+  await goes.press("Enter");
+  await expect
+    .poll(source)
+    .toContain('<a href="/about?from=shelf&amp;x=1">About the shop</a>');
+  await drawn(page);
+
+  // The panel follows the element: the next change is made to it as it is.
+  const tab = page.getByTestId("studio-inspector-setting-target");
+  await expect(tab).not.toBeChecked();
+  await tab.check();
+  await expect.poll(source).toContain('target="_blank"');
+  await expect(tab).toBeChecked();
+  await tab.uncheck();
+  await expect.poll(source).not.toContain("target=");
+
+  // An address that would run code is refused, said, and not written.
+  const before = source();
+  const again = page.getByTestId("studio-inspector-setting-href");
+  await again.fill("javascript:alert(1)");
+  await again.press("Enter");
+  await expect(page.getByTestId("studio-inspector-note")).toContainText(
+    "href cannot be a javascript: address",
+  );
+  expect(source()).toBe(before);
+
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
+  await expect(page.getByTestId("studio-inspector-settings")).toBeHidden();
+});
+
+test("the design settings offered first fit what is selected", async ({
+  page,
+}) => {
+  // Inside the card: its title is text, so text settings come first.
+  await shelf(page).getByText("Refactoring the Monolith").dblclick();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h2>");
+  const add = page.getByTestId("studio-inspector-add-style");
+  await expect(add).toHaveAttribute("data-kind", "text");
+  const groups = add.locator("optgroup");
+  await expect(groups).toHaveCount(2);
+  await expect(groups.first()).toHaveAttribute("label", "Text");
+  // font-size is set by the rule already, so it is a row, not an offer.
+  await expect(groups.first().locator("option").first()).toHaveText("color");
+  await expect(add.locator('option[value="font-size"]')).toHaveCount(0);
+  await expect(groups.nth(1)).toHaveAttribute("label", "More");
+  // Nothing is hidden: a setting that is not a text one can still be added.
+  await expect(add.locator('option[value="box-shadow"]')).toHaveCount(1);
+});

@@ -143,6 +143,7 @@ const ELEMENT_AT = {
 const CHANGE_OPS = [
   "text",
   "prop",
+  "setting",
   "style",
   "remove",
   "duplicate",
@@ -158,6 +159,7 @@ const CHANGE_OPS = [
 const CHANGE_DONE: Record<ElementChange["op"], string> = {
   text: "Set its text.",
   prop: "Set the prop.",
+  setting: "Set it.",
   style: "Set the style in the component's scoped style.",
   remove: "Removed it.",
   duplicate: "Put a copy after it.",
@@ -806,7 +808,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "describe_element",
       description:
-        "Read one element as the studio's inspector shows it: its tag, file, line, text, props (and the defaults its component declares), whether it is in a page or a component, its rule in the component's scoped style, its variants, and its source. `version` is the version of its file: change_element must name it, so a change is never made to a file that changed since it was read.",
+        "Read one element as the studio's inspector shows it: its tag, file, line, text, props (and the defaults its component declares), its settings (what this kind of element is set to do: a link's address, an image's picture and description, a field's name), whether it is in a page or a component, its rule in the component's scoped style, its variants, and its source. `version` is the version of its file: change_element must name it, so a change is never made to a file that changed since it was read.",
       inputSchema: schema({ at: ELEMENT_AT }),
       run: async (input) =>
         json(await describeElement(project, input.at as string)),
@@ -814,7 +816,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "change_element",
       description:
-        'Change one element the way the studio\'s inspector does, by its source position and its file\'s version from describe_element or get_selection. Ops: "text" sets the element\'s text (an element that holds only text). "prop" sets a component prop on a component\'s tag (name, value; an empty value means the prop is not written, so the component shows its default). "style" sets a CSS property in the component\'s scoped style, shared by every use of the component (property, value; an empty value removes the declaration); elements of a page take no style. "step" moves it one place among its siblings: by -1 before the previous one, by 1 after the next one (the person sees Move up/down or left/right). "move" puts it before or after another element of the same file (target, where). "duplicate" puts a copy after it. "remove" takes it out. "insert" adds a component\'s tag after it (name). "variant" picks one of its component\'s variants for this tag (name; empty for none). "new-variant" adds an empty variant to its component and picks it (name, componentVersion). "variant-style" sets a CSS property of the variant this tag picks, in the component (property, value, componentVersion; an empty value removes it). componentVersion is variant.version from describe_element. The answer gives the element\'s new at and version, for the next change.',
+        'Change one element the way the studio\'s inspector does, by its source position and its file\'s version from describe_element or get_selection. Ops: "text" sets the element\'s text (an element that holds only text). "prop" sets a component prop on a component\'s tag (name, value; an empty value means the prop is not written, so the component shows its default). "setting" sets what this kind of element is set to do, from the settings describe_element lists for it (name, value): a link\'s href and target, an image\'s src and alt, a field\'s type, name, placeholder and required, a form\'s action and method, a video\'s src, poster and controls. A switch takes "on" or "off"; an empty value takes the setting off, except alt, where empty marks the picture as decoration. Refused, with the reason, for a setting the component fills from a prop, a javascript: address, or a value a choice does not list. "style" sets a CSS property in the component\'s scoped style, shared by every use of the component (property, value; an empty value removes the declaration); elements of a page take no style. "step" moves it one place among its siblings: by -1 before the previous one, by 1 after the next one (the person sees Move up/down or left/right). "move" puts it before or after another element of the same file (target, where). "duplicate" puts a copy after it. "remove" takes it out. "insert" adds a component\'s tag after it (name). "variant" picks one of its component\'s variants for this tag (name; empty for none). "new-variant" adds an empty variant to its component and picks it (name, componentVersion). "variant-style" sets a CSS property of the variant this tag picks, in the component (property, value, componentVersion; an empty value removes it). componentVersion is variant.version from describe_element. The answer gives the element\'s new at and version, for the next change.',
       inputSchema: schema(
         {
           at: ELEMENT_AT,
@@ -832,12 +834,12 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
           name: {
             type: "string",
             description:
-              'For "prop": the prop\'s name, such as title. For "insert": the component\'s tag name. For "variant" and "new-variant": the variant\'s name ("variant": empty for none).',
+              'For "prop": the prop\'s name, such as title. For "setting": the setting\'s name, such as href. For "insert": the component\'s tag name. For "variant" and "new-variant": the variant\'s name ("variant": empty for none).',
           },
           value: {
             type: "string",
             description:
-              'For "prop", "style" and "variant-style": the new value. Empty means none: the prop is not written, the declaration is removed.',
+              'For "prop", "setting", "style" and "variant-style": the new value. Empty means none: the prop is not written, the declaration is removed, the setting is taken off.',
           },
           property: {
             type: "string",
