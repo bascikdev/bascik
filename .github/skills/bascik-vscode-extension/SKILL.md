@@ -85,6 +85,8 @@ yarn ext:e2e           # compiles, then runs the real-editor configurations in .
 yarn lsp:unit          # the analysis itself
 ```
 
+Run `yarn pkg:build` before `yarn ext:e2e`: the TypeScript fixtures read `@bascik/bascik`'s declarations from `pkg/dist`, as CI's job does. Without them `activateExtension()` fails the suite at once with that instruction.
+
 Yarn 4 does not run npm's implicit `pre<name>`/`post<name>` scripts, so the extension's `package.json` has none: `compile` runs the rules generator itself (`src/package-scripts.test.ts` enforces this).
 
 - Diagnostics are published by a server process after a document opens, not before the call returns. Integration tests that expect a diagnostic use `waitForDiagnostic()`; a test that expects none opens the file with `openWorkspaceDocument()`, which waits for the server.
