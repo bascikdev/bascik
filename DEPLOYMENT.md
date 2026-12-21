@@ -298,6 +298,10 @@ cd adapters/cloudflare/e2e/fixture/dist/.bascik/cloudflare && npx wrangler secre
 
 A build-time value goes in a GitHub Actions secret, passed to the build step's `env` only. Check runtime secrets with `cf workers secrets list --worker cloudflare-adapter` (or `--worker bascik`).
 
+## Newsletter
+
+The newsletter service (`newsletter.bascik.dev`, the `bascik-newsletter` Worker with a D1 database) is separate from the docs and the shop. It is defined by `newsletter/wrangler.jsonc` and deployed only by the Newsletter workflow from `main`, once the repository variable `NEWSLETTER_DEPLOY` is `true`. It is **not deployed yet**. [newsletter/README.md](newsletter/README.md) has the design, the first-time setup, and how to send a release email. The docs site shows the sign-up form only when `NEWSLETTER_API_URL` in `docs/src/lib/newsletter.ts` names the service, and then `TURNSTILE_SITE_KEY` beside it must name the Turnstile widget (the build fails otherwise).
+
 ## Shop Sandbox
 
 The shop remains separate from both existing Workers. Its setup and remaining commerce gates are documented in [shop/README.md](shop/README.md). The authored shop configuration has no domain route and cannot take over the Shopify hostname.

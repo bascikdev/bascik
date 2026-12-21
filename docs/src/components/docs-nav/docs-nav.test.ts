@@ -15,7 +15,7 @@ describe("docs-nav component", () => {
     expect(html).toContain(
       '<a href="#main-content" class="skip-link">Skip to main content</a>',
     );
-    expect(html).toContain('<nav aria-label="Main">');
+    expect(html).toContain('<nav aria-label="Main" data-testid="docs-nav">');
     expect(html).toContain("<docs-logo />");
     expect(html).toContain("<docs-search />");
     expect(html).toContain('<a href="/getting-started">Docs</a>');

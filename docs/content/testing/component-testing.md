@@ -97,12 +97,17 @@ This development-only technique is inspired by Heydon Pickering's [Testing HTML 
 
 1. Build with `bascik --build`, then serve `dist/` locally with `bascik --server` and open the route to review.
 2. In DevTools, add the CSS as a temporary, **unlayered global stylesheet**, for example by editing a temporary `style` element in the document head. Do not save it to source files through DevTools workspaces or overrides.
-3. Inspect an outlined element. In the Styles panel, filter for `--error-` to read each diagnostic. Give every check a different custom property name so several messages can coexist.
+3. Inspect an outlined element. In the Styles panel, filter for `--error-` to read each diagnostic.
+   Give every check a different custom property name so several messages can coexist.
 4. Fix confirmed issues in the source component or page, rebuild, and check again. Remove the temporary sheet when finished; never include it in a deployment.
 
-Use outlines because they do not consume layout space. Keep messages in custom properties rather than `::before` or `::after` content, which can move or obscure the very layout being tested. Custom properties inherit: a message listed as inherited in DevTools belongs to an ancestor, not necessarily the selected element.
+Use outlines because they do not consume layout space. Keep messages in custom properties rather than `::before` or `::after` content, which can move or obscure the very layout being tested.
 
-> **Bascik scoping.** Run these selectors globally against compiled HTML, never in a component's inline or companion stylesheet. Bascik rewrites component selectors, and element names inside `:is()` and `:has()` are not converted like standalone element selectors. A diagnostic must examine the actual composed DOM across component boundaries, not scoped source names. See [Compatibility](/compatibility#css-scoping).
+Custom properties inherit: a message listed as inherited in DevTools belongs to an ancestor, not necessarily the selected element.
+
+> **Bascik scoping.** Run these selectors globally against compiled HTML, never in a component's inline or companion stylesheet.
+>
+> Bascik rewrites component selectors, and element names inside `:is()` and `:has()` are not converted like standalone element selectors. A diagnostic must examine the actual composed DOM across component boundaries, not scoped source names. See [Compatibility](/compatibility#css-scoping).
 
 ### Add Checks for Your Markup Contracts
 
@@ -134,15 +139,24 @@ label:not([for]):not(
 }
 ```
 
-This is a heuristic, not a complete association check. A `for` attribute can point to a missing, duplicated, or non-labelable ID; its presence proves nothing about its target. Form-associated custom elements can also be labelable and are not covered by this selector. Use browser tests such as `getByLabel()` and inspect the accessibility tree to verify the intended control and accessible name.
+This is a heuristic, not a complete association check:
 
-Treat other tempting checks with the same care: `alt=""` can correctly mark a decorative image, and an anchor without `href` can be an intentional placeholder. CSS cannot judge text alternative quality, resolve arbitrary ID references, or prove accessibility. Browser DOM repair can also hide malformed source markup from selectors, so keep the [HTML parsing checks](#validating-html-spec-compliance-with-parse5).
+- A `for` attribute can point to a missing, duplicated, or non-labelable ID; its presence proves nothing about its target.
+- Form-associated custom elements can also be labelable and are not covered by this selector.
+
+Use browser tests such as `getByLabel()` and inspect the accessibility tree to verify the intended control and accessible name.
+
+Treat other tempting checks with the same care: `alt=""` can correctly mark a decorative image, and an anchor without `href` can be an intentional placeholder.
+
+CSS cannot judge text alternative quality, resolve arbitrary ID references, or prove accessibility. Browser DOM repair can also hide malformed source markup from selectors, so keep the [HTML parsing checks](#validating-html-spec-compliance-with-parse5).
 
 ### Account for the Cascade
 
 A last-declared `tests` layer is not a universal override. **Normal unlayered author styles outrank every normal layered author style**, regardless of layer order or selector specificity. A final tests layer wins over the site's normal rules only when those rules are in earlier layers.
 
-Prefer the temporary unlayered DevTools sheet. Within the same origin and importance, inline styles or more specific rules can still hide an outline; inspect the matched rules and isolate the conflicting declaration during review instead of adding pervasive `!important`. Diagnostic messages may remain inspectable even when an outline loses the cascade.
+Prefer the temporary unlayered DevTools sheet.
+
+Within the same origin and importance, inline styles or more specific rules can still hide an outline; inspect the matched rules and isolate the conflicting declaration during review instead of adding pervasive `!important`. Diagnostic messages may remain inspectable even when an outline loses the cascade.
 
 Keep relational checks anchored to the element being reviewed, such as `figure` or `label`, rather than searching from `body:has(...)`. Use a current browser with `:has()` support for this optional workflow; an unsupported selector or a page with no outlines is not a passing test result.
 

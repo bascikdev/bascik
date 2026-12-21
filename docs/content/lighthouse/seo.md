@@ -88,9 +88,15 @@ For a site name, use the same recognizable brand in the home page's visible cont
 
 Google may still select a different site name. `alternateName` is optional; use it only for a genuine alternate name, not as a list of keywords.
 
-Write a unique, concise, accurate `<title>` for each page. Keep it aligned with the page's main visible heading and content, and avoid repeated boilerplate or keyword stuffing. Google can build a title link from the `<title>`, prominent headings and text, links to the page, and other signals such as `og:title`; it may change the result when those sources are unclear or inconsistent. There is no fixed Google character limit.
+Write a unique, concise, accurate `<title>` for each page. Keep it aligned with the page's main visible heading and content, and avoid repeated boilerplate or keyword stuffing.
 
-Write a distinct, useful meta description for each page, but don't expect it to always become the snippet. Google primarily creates snippets from page content and may choose different text for different queries. A meta description can be used when it describes the page better than the visible text Google would otherwise select. There is no fixed Google description length. The character ranges enforced by Bascik's audit and docs tests are editorial targets, not Google requirements.
+Google can build a title link from the `<title>`, prominent headings and text, links to the page, and other signals such as `og:title`; it may change the result when those sources are unclear or inconsistent. There is no fixed Google character limit.
+
+Write a distinct, useful meta description for each page, but don't expect it to always become the snippet.
+
+Google primarily creates snippets from page content and may choose different text for different queries. A meta description can be used when it describes the page better than the visible text Google would otherwise select.
+
+There is no fixed Google description length. The character ranges enforced by Bascik's audit and docs tests are editorial targets, not Google requirements.
 
 ## Help Google Choose Sitelinks
 
@@ -108,9 +114,15 @@ These practices help search engines understand the site, but they do not guarant
 
 ## Structured Data with JSON-LD
 
-Structured data gives search engines machine-readable information about a page. It can help Google understand the content and may make a page eligible for a specific supported **rich result**; it does not guarantee a rich result or improve ordinary ranking by itself. A Schema.org type is not automatically a Google search feature. Check Google's [structured-data introduction](https://developers.google.com/search/docs/appearance/structured-data/intro-structured-data) and [gallery of supported search features](https://developers.google.com/search/docs/appearance/structured-data/search-gallery).
+Structured data gives search engines machine-readable information about a page. It can help Google understand the content and may make a page eligible for a specific supported **rich result**; it does not guarantee a rich result or improve ordinary ranking by itself.
 
-Use JSON-LD for structured data when it fits your project. Add a `<script type="application/ld+json">` block to your `<head>` with data that accurately describes the visible page. Bascik never touches `application/ld+json` script blocks, so the JSON passes through exactly as written. Follow Google's [general structured-data policies](https://developers.google.com/search/docs/appearance/structured-data/sd-policies) and the specific requirements for the feature.
+A Schema.org type is not automatically a Google search feature. Check Google's [structured-data introduction](https://developers.google.com/search/docs/appearance/structured-data/intro-structured-data) and [gallery of supported search features](https://developers.google.com/search/docs/appearance/structured-data/search-gallery).
+
+Use JSON-LD for structured data when it fits your project. Add a `<script type="application/ld+json">` block to your `<head>` with data that accurately describes the visible page.
+
+Bascik never touches `application/ld+json` script blocks, so the JSON passes through exactly as written.
+
+Follow Google's [general structured-data policies](https://developers.google.com/search/docs/appearance/structured-data/sd-policies) and the specific requirements for the feature.
 
 Structured data must be relevant, current, complete for its feature, and consistent with content people can see on the page. Irrelevant, misleading, or hidden markup can make a page ineligible for rich results or lead to a manual action affecting rich-result eligibility. Don't add markup just because a type exists in Schema.org.
 
@@ -184,17 +196,33 @@ Other commonly useful types:
 </script>
 ```
 
-An [enriched search result](https://developers.google.com/search/docs/appearance/enriched-search-results) is an appearance for a supported feature, not a generic benefit of adding schema. Use the appropriate feature on pages whose visible content qualifies—for example, an event page for an actual event or a recipe page for a recipe. Google changes its supported features and requirements, so check the [current feature gallery](https://developers.google.com/search/docs/appearance/structured-data/search-gallery) before implementing one.
+An [enriched search result](https://developers.google.com/search/docs/appearance/enriched-search-results) is an appearance for a supported feature, not a generic benefit of adding schema.
+
+Use the appropriate feature on pages whose visible content qualifies: for example, an event page for an actual event or a recipe page for a recipe.
+
+Google changes its supported features and requirements, so check the [current feature gallery](https://developers.google.com/search/docs/appearance/structured-data/search-gallery) before implementing one.
 
 ### Generate Structured Data at Build Time
 
-Google can process JSON-LD added by JavaScript, but the markup must be present in the rendered page and match its visible content; rendering can also add processing delay. Bascik's [build scripts](/scripts/build) are a natural fit for generating JSON-LD from data files at build time, with no browser JavaScript required. Verify the built HTML contains the intended data. See Google's guidance for [generating structured data with JavaScript](https://developers.google.com/search/docs/appearance/structured-data/generate-structured-data-with-javascript).
+Google can process JSON-LD added by JavaScript, but the markup must be present in the rendered page and match its visible content; rendering can also add processing delay.
+
+Bascik's [build scripts](/scripts/build) are a natural fit for generating JSON-LD from data files at build time, with no browser JavaScript required.
+
+Verify the built HTML contains the intended data. See Google's guidance for [generating structured data with JavaScript](https://developers.google.com/search/docs/appearance/structured-data/generate-structured-data-with-javascript).
 
 > **Validate before shipping.** Use [Google's Rich Results Test](https://search.google.com/test/rich-results) to check markup for Google-supported rich results, then inspect the deployed pages in Search Console. Passing a test does not guarantee that Google will show a rich result. Use [Schema.org](https://schema.org) for the broader vocabulary; not every Schema.org type has a Google search appearance.
 
 ## Ranking and Publisher Features
 
-Google uses many systems and signals to rank results. A title, sitemap, structured data, site name, or exact-match domain cannot guarantee that a page ranks first or outranks another site. Focus on useful, original pages that clearly explain what your site offers, make the brand and page purpose obvious, and connect related pages with descriptive links. Use Search Console to monitor which queries bring impressions and clicks, then improve pages for the people those queries represent. See Google's [guide to ranking systems](https://developers.google.com/search/docs/appearance/ranking-systems-guide).
+Google uses many systems and signals to rank results. A title, sitemap, structured data, site name, or exact-match domain cannot guarantee that a page ranks first or outranks another site.
+
+Focus on useful, original pages that:
+
+- Clearly explain what your site offers.
+- Make the brand and page purpose obvious.
+- Connect related pages with descriptive links.
+
+Use Search Console to monitor which queries bring impressions and clicks, then improve pages for the people those queries represent. See Google's [guide to ranking systems](https://developers.google.com/search/docs/appearance/ranking-systems-guide).
 
 [Preferred Sources](https://developers.google.com/search/docs/appearance/preferred-sources) is a separate publication feature for eligible news sources and certain Search experiences. It is not a setting for ordinary site owners to control general rankings or sitelinks. Consider it only if your site is a qualifying publication and the feature is relevant to your content.
 

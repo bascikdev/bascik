@@ -8,7 +8,9 @@ Change either counter below to see petite-vue add independent state to two insta
 
 ## How to Include a Library
 
-Add a `<script src>` tag to your page's `<head>` or to a shared head component. Bascik passes external script tags through completely unchanged, only inline `<script>` blocks with component-scoped selectors are rewritten.
+Add a `<script src>` tag to your page's `<head>` or to a shared head component.
+
+Bascik passes external script tags through completely unchanged. Only inline `<script>` blocks with component-scoped selectors are rewritten.
 
 ```html
 <!-- src/pages/index.html -->
@@ -239,7 +241,9 @@ export const store = reactive({ cart: [] });
 
 ## Tailwind CSS
 
-[Tailwind CSS](https://tailwindcss.com) is a utility-first CSS framework. Tailwind's utility classes are global by design. Bascik scopes only the class names a component's own CSS defines, so `class="flex gap-4"` passes through unchanged unless the component's stylesheet also has a `.flex` or `.gap-4` rule; then Bascik renames it to `bascik__my-comp__flex`, which Tailwind's CSS will never match.
+[Tailwind CSS](https://tailwindcss.com) is a utility-first CSS framework. Tailwind's utility classes are global by design.
+
+Bascik scopes only the class names a component's own CSS defines, so `class="flex gap-4"` passes through unchanged. The exception is a component whose stylesheet also has a `.flex` or `.gap-4` rule: then Bascik renames it to `bascik__my-comp__flex`, which Tailwind's CSS will never match.
 
 To rule that out, set `scoping.attributes.class` to `false` in `bascik.config.ts`:
 
@@ -339,7 +343,11 @@ Bascik places no restrictions on which libraries you use. A few common patterns:
 
 **Bascik scopes `class` and `id` attributes at build time** (and `name`, when `scoping.attributes.name` is on). Library-specific attributes, `v-scope`, `x-data`, `@click`, `hx-get`, `data-controller`: are never touched.
 
-One thing to be aware of: if a library dynamically sets a class or ID value at runtime (e.g. `:class="activeClass"` where `activeClass` is a JavaScript variable), that value is a runtime string and will _not_ correspond to a Bascik-scoped class name. Use `data-*` attributes for runtime-toggled state and target them with CSS attribute selectors instead. Bascik scopes the class name at build time, but the `[data-state="on"]` part is a plain attribute selector that survives scoping unchanged, so the CSS correctly matches the attribute value the library sets at runtime.
+### Runtime Class and ID Values
+
+If a library dynamically sets a class or ID value at runtime (e.g. `:class="activeClass"` where `activeClass` is a JavaScript variable), that value is a runtime string and will _not_ correspond to a Bascik-scoped class name.
+
+Use `data-*` attributes for runtime-toggled state and target them with CSS attribute selectors instead. Bascik scopes the class name at build time, but the `[data-state="on"]` part is a plain attribute selector that survives scoping unchanged, so the CSS correctly matches the attribute value the library sets at runtime.
 
 > **Alpine.js equivalent.** Use `x-bind:data-state="open ? 'on' : 'off'"`: syntax differs but the principle is identical across petite-vue, Alpine, and any attribute-binding library.
 

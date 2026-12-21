@@ -15,9 +15,12 @@ for (const width of [1440, 390]) {
     const links = results.getByTestId("search-result-link");
     await expect(links.first()).toBeVisible();
     expect(await links.count()).toBeGreaterThan(1);
-    expect(
-      await results.getByTestId("search-result-text").count(),
-    ).toBeGreaterThan(1);
+    // Title and heading matches come first; the page text is downloaded after
+    // the outline and the search runs again with it (docs-search-dom.js), so
+    // wait for that second answer instead of counting before it arrives.
+    await expect
+      .poll(() => results.getByTestId("search-result-text").count())
+      .toBeGreaterThan(1);
 
     for (const link of await links.all()) {
       await expect(link).toHaveCSS("display", "block");

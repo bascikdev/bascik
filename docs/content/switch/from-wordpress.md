@@ -1,6 +1,10 @@
 # From WordPress
 
-WordPress is a PHP content management system that renders pages from a database on each request; Bascik is a build tool for HTML components. Theme templates become HTML component files, The Loop becomes a Node.js build script, and your posts and pages become Markdown files or build-time fetches from the WordPress REST API.
+WordPress is a PHP content management system that renders pages from a database on each request; Bascik is a build tool for HTML components.
+
+- Theme templates become HTML component files.
+- The Loop becomes a Node.js build script.
+- Your posts and pages become Markdown files or build-time fetches from the WordPress REST API.
 
 ## Why Switch to Bascik
 
@@ -35,7 +39,9 @@ Move your theme's footer into a Bascik component before touching any content:
 
 ## Theme Files → HTML Component Files
 
-WordPress themes are PHP files that mix markup and logic. In Bascik, every reusable piece of markup is a plain `.html` file under `src/components/`, identified by its hyphenated folder name. Start from the rendered HTML of your live site rather than the PHP source.
+WordPress themes are PHP files that mix markup and logic. In Bascik, every reusable piece of markup is a vanilla `.html` file under `src/components/`, identified by its hyphenated folder name.
+
+Start from the rendered HTML of your live site rather than the PHP source.
 
 ```text
 Before (WordPress theme)       After (Bascik)
@@ -99,7 +105,10 @@ The `<html>`, `<head>`, and `<body>` live in the page file, so `wp_head()` and `
 
 ## Template Tags → data-bascik-prop-* and data-bascik-attr-*
 
-Template tags such as `the_title()` and `the_permalink()` print values from the current post. In Bascik, a component declares where values go with `data-bascik-prop-*` for text and `data-bascik-attr-{attribute}="{propName}"` for attributes such as `href` or `src`.
+Template tags such as `the_title()` and `the_permalink()` print values from the current post. In Bascik, a component declares where values go:
+
+- `data-bascik-prop-*` for text.
+- `data-bascik-attr-{attribute}="{propName}"` for attributes such as `href` or `src`.
 
 ```php
 <?php /* template-parts/content-post.php (WordPress - before) */ ?>
@@ -182,11 +191,17 @@ The Loop iterates over posts from the database. The Bascik equivalent is a `<scr
 </ul>
 ```
 
-Install `gray-matter` (`npm install gray-matter`): the scaffold does not include it. A title is text: `html` from `@bascik/bascik/html` escapes it, and every other value, for where it lands; see [HTML Helpers](/html-helpers). A page that reads files Bascik cannot see as imports (here `readdir`) must be listed in `scripts.cache.exclude`, or a rebuild reuses the old output; see [Build Scripts](/scripts/build#invalidation-limits-cache-exclusions).
+Install `gray-matter` (`npm install gray-matter`): the scaffold does not include it.
+
+A title is text: `html` from `@bascik/bascik/html` escapes it, and every other value, for where it lands; see [HTML Helpers](/html-helpers).
+
+> **Cache exclusion.** A page that reads files Bascik cannot see as imports (here `readdir`) must be listed in `scripts.cache.exclude`, or a rebuild reuses the old output; see [Build Scripts](/scripts/build#invalidation-limits-cache-exclusions).
 
 ## Single Posts → Dynamic Routes
 
-`single.php` renders one template for every post. In Bascik, a file named `src/pages/blog/[slug].html` with a `<script data-bascik-routes>` block expands into one static page per post. See [Dynamic Routes](/scripts/dynamic-routes) for the full route object format.
+`single.php` renders one template for every post.
+
+In Bascik, a file named `src/pages/blog/[slug].html` with a `<script data-bascik-routes>` block expands into one static page per post. See [Dynamic Routes](/scripts/dynamic-routes) for the full route object format.
 
 ```html
 <!-- src/pages/blog/[slug].html (Bascik - after; the routes script, in the page <head>) -->
@@ -204,7 +219,12 @@ Install `gray-matter` (`npm install gray-matter`): the scaffold does not include
 </script>
 ```
 
-To keep existing permalinks, name files and folders to match your current URL structure. `src/pages/blog/[slug].html` writes `/blog/my-post.html`; for the trailing-slash URLs WordPress uses, put the template in a folder: `src/pages/blog/[slug]/index.html` gives `/blog/my-post/`. A route parameter cannot contain `/`, so a date permalink needs one bracket per segment:
+To keep existing permalinks, name files and folders to match your current URL structure:
+
+- `src/pages/blog/[slug].html` writes `/blog/my-post.html`.
+- For the trailing-slash URLs WordPress uses, put the template in a folder: `src/pages/blog/[slug]/index.html` gives `/blog/my-post/`.
+
+A route parameter cannot contain `/`, so a date permalink needs one bracket per segment:
 
 ```text
 WordPress permalink                    Bascik template
@@ -219,7 +239,9 @@ Templates at different depths can sit side by side at the root. Check the result
 
 ## Shortcodes and Blocks → Components
 
-Shortcodes such as `[callout]text[/callout]` and custom Gutenberg blocks are reusable fragments. In Bascik, they become component files. For fragments that wrap content, use `data-bascik-slot`.
+Shortcodes such as `[callout]text[/callout]` and custom Gutenberg blocks are reusable fragments. In Bascik, they become component files.
+
+For fragments that wrap content, use `data-bascik-slot`.
 
 ```php
 <?php /* functions.php (WordPress - before) */
@@ -240,7 +262,9 @@ add_shortcode( 'callout', function ( $atts, $content = '' ) {
 
 ## `style.css` → Paired CSS Files
 
-WordPress themes usually ship one global stylesheet loaded with `wp_enqueue_style()`. In Bascik, write a `.css` file next to each component. Class names are scoped at build time, so you can split a large `style.css` per component and stop worrying about collisions with plugin styles. See [Scoped Styles](/scoped-styles).
+WordPress themes usually ship one global stylesheet loaded with `wp_enqueue_style()`. In Bascik, write a `.css` file next to each component.
+
+Class names are scoped at build time, so you can split a large `style.css` per component and stop worrying about collisions with plugin styles. See [Scoped Styles](/scoped-styles).
 
 ## Plugins → Build Scripts, API Routes, and Services
 
@@ -270,22 +294,38 @@ export const POST = async (request: Request): Promise<Response> => {
 };
 ```
 
-Run `bascik --server` to serve API routes in production. Fully static hosting cannot run API routes, so pick a host that supports them or use a hosted form service.
+Run `bascik --server` to serve API routes in production.
+
+> **Static hosting.** Fully static hosting cannot run API routes, so pick a host that supports them or use a hosted form service.
 
 ## Moving Your Content
 
 You have two options, and they can be combined:
 
-1. **Export to Markdown.** Export your content from WordPress (Tools → Export produces a WXR XML file), convert posts to Markdown with a community converter such as `wordpress-export-to-markdown`, and commit the `.md` files under `content/`. Then read them with a build script as shown above. Run the converter while the old site is still online, because it downloads the images. Review the output: page builders and shortcodes rarely convert cleanly; check page hierarchy, category names, image alt text, and draft dates.
+1. **Export to Markdown.** Export your content from WordPress (Tools → Export produces a WXR XML file), convert posts to Markdown with a community converter such as `wordpress-export-to-markdown`, and commit the `.md` files under `content/`. Then read them with a build script as shown above.
 2. **Fetch at build time.** Read posts from the WordPress REST API in a build script. This keeps WordPress as your editor and Bascik as your renderer.
 
-The converter saves each post's images next to its Markdown, as originals only. Copy them into `dist/` with an [Exec Script](/exec-scripts) and point the Markdown at the copied path. The resized copies WordPress made (`photo-300x200.jpg`) are not in an export; if you want `srcset`, regenerate them or keep fetching through the REST API, which lists them.
+### Converting an Export
+
+Run the converter while the old site is still online, because it downloads the images.
+
+Review the output: page builders and shortcodes rarely convert cleanly. Check page hierarchy, category names, image alt text, and draft dates.
+
+The converter saves each post's images next to its Markdown, as originals only. Copy them into `dist/` with an [Exec Script](/exec-scripts) and point the Markdown at the copied path.
+
+The resized copies WordPress made (`photo-300x200.jpg`) are not in an export; if you want `srcset`, regenerate them or keep fetching through the REST API, which lists them.
 
 ## Keep WordPress as a Headless CMS
 
-A WordPress site exposes its published content at `/wp-json/wp/v2/posts` and `/wp-json/wp/v2/pages`. Drafts, private posts, and password-protected bodies are not public, so they never reach the build. Editors keep using the dashboard while visitors receive static HTML.
+A WordPress site exposes its published content at `/wp-json/wp/v2/posts` and `/wp-json/wp/v2/pages`. Drafts, private posts, and password-protected bodies are not public, so they never reach the build.
 
-Fetch everything once, in a `pre` [Exec Script](/exec-scripts), rather than in every page. The script follows the `X-WP-TotalPages` header (the API rejects `per_page` above 100 with a 400), sanitizes each body, downloads the media into `dist/`, and writes one JSON file that the pages read:
+Editors keep using the dashboard while visitors receive static HTML.
+
+Fetch everything once, in a `pre` [Exec Script](/exec-scripts), rather than in every page. The script:
+
+- follows the `X-WP-TotalPages` header (the API rejects `per_page` above 100 with a 400),
+- sanitizes each body,
+- and writes one JSON file that the pages read.
 
 ```ts
 // scripts/sync-wordpress.ts (Bascik - a pre exec step; illustrative)
@@ -315,6 +355,8 @@ await writeFile(
 );
 ```
 
+This script does not download media. The sanitized bodies still point at the images on the WordPress site. To host them yourself, list them from `/wp-json/wp/v2/media` (each item has a `source_url`) and copy them into `dist/` in the same `pre` script or another [Exec Script](/exec-scripts).
+
 ```html
 <!-- src/pages/[year]/[month]/[day]/[slug]/index.html (Bascik - after; the routes script, in the page <head>) -->
 <script data-bascik-routes>
@@ -332,9 +374,15 @@ await writeFile(
 </script>
 ```
 
-> **Sanitize what you print.** `content.rendered` is HTML that an editor wrote, and administrators may save any markup, including `<script>`, `onerror` handlers, and `javascript:` links. Printed as is, it runs in every visitor's browser. Pass it through an allowlist such as `sanitize-html` before printing. Bascik also removes any `<script data-bascik-build>`, `data-bascik-server`, or `data-bascik-routes` tag found in a build script's output, with a warning. This is not a substitute for sanitizing CMS content.
+> **Sanitize what you print.** `content.rendered` is HTML that an editor wrote, and administrators may save any markup, including `<script>`, `onerror` handlers, and `javascript:` links. Printed as is, it runs in every visitor's browser.
+>
+> Pass it through an allowlist such as `sanitize-html` before printing.
+>
+> Bascik also removes any `<script data-bascik-build>`, `data-bascik-server`, or `data-bascik-routes` tag found in a build script's output, with a warning. This is not a substitute for sanitizing CMS content.
 
-> **Rebuild on publish:** Static output only changes when you rebuild. Trigger a build from a WordPress webhook or your CI pipeline whenever content is published. List the pages that read the fetched data in `scripts.cache.exclude`: a build script's cache key does not include network responses, so without it a rebuild can reuse output from before the edit.
+> **Rebuild on publish:** Static output only changes when you rebuild. Trigger a build from a WordPress webhook or your CI pipeline whenever content is published.
+>
+> List the pages that read the fetched data in `scripts.cache.exclude`: a build script's cache key does not include network responses, so without it a rebuild can reuse output from before the edit.
 
 > **Large posts:** Passing a whole post body as route `data` works without an environment-size limit. Reading the snapshot file from the page is another option.
 
@@ -345,7 +393,10 @@ await writeFile(
 3. Build the layout component and one page per template type.
 4. Move content into Markdown or wire up the REST API.
 5. Replace each plugin with a build script, API route, or service from the table above.
-6. Compare the built output against your old sitemap, and configure redirects on your host for any URLs that change. WordPress serves its feed at `/feed/`; a static feed is usually a file such as `/feed.xml`, so redirect the old address.
+6. Compare the built output against your old sitemap, and configure redirects on your host for any URLs that change.
+
+   WordPress serves its feed at `/feed/`; a static feed is usually a file such as `/feed.xml`, so redirect the old address.
+
 7. Choose your approach for dynamic features such as comments, search, and archives using Bascik API routes, server scripts, or dedicated services.
 
 > **AI-Assisted Migration:** If you use LLMs or AI coding assistants to convert theme templates, see the [Agent Skills](/agent-skills) documentation for guidelines on providing context to AI tools.

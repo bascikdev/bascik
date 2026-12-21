@@ -1,6 +1,8 @@
 # Scoped JavaScript
 
-Write `<script>` tags directly in your component HTML. Bascik automatically rewrites selector strings to match each instance's unique identifiers. Multiple instances of the same component on the same page stay completely independent. TypeScript is supported too. See [TypeScript in Component Scripts](#typescript-in-component-scripts).
+Write `<script>` tags directly in your component HTML. Bascik automatically rewrites selector strings to match each instance's unique identifiers.
+
+Multiple instances of the same component on the same page stay completely independent. TypeScript is supported too. See [TypeScript in Component Scripts](#typescript-in-component-scripts).
 
 ## See it in action
 
@@ -22,7 +24,11 @@ The two counters at the top of this page are the same component. Change either c
 
 For a larger case, the [Tab Group](/example-components/tab-group) example builds a tab list at run time and derives every tab and panel ID from its scoped root ID, so several groups on one page never collide.
 
-Each instance carries its own copy of the component's scripts, so every instance gets its behavior without a runtime framework, a registry, or a bundling step. Seeing the same `<script>` once per instance in the page output is expected. Inline classic scripts are wrapped in an IIFE (with [`scoping.scriptBlocks`](/configuration#scopingscriptblocks), on by default) so their variables stay out of the global scope. In build output, from the second instance on, each copy's `//# sourceURL` ends in `?instance=N`, so browser devtools list the copies separately.
+Each instance carries its own copy of the component's scripts, so every instance gets its behavior without a runtime framework, a registry, or a bundling step. Seeing the same `<script>` once per instance in the page output is expected.
+
+Inline classic scripts are wrapped in an IIFE (with [`scoping.scriptBlocks`](/configuration#scopingscriptblocks), on by default) so their variables stay out of the global scope.
+
+In build output, from the second instance on, each copy's `//# sourceURL` ends in `?instance=N`, so browser devtools list the copies separately.
 
 ## HTML ID References
 
@@ -36,13 +42,23 @@ Bascik keeps HTML relationships synchronized with scoped IDs. References such as
 
 Each component instance receives its own scoped IDs, and every local reference points to the matching target in that instance. With identifier minification enabled, references reuse the exact declaration hash.
 
-References that do not resolve in the same component remain byte-identical. This preserves component links to literal page-shell IDs, but a reference to an ID declared by another component cannot be scoped safely because that target is instance-specific. Keep related declarations and references in one component, move the target to the page shell, or use [Preserve Scoping](/preserve) when an external system owns the literal ID.
+References that do not resolve in the same component remain byte-identical. This preserves component links to literal page-shell IDs, but a reference to an ID declared by another component cannot be scoped safely because that target is instance-specific.
 
-`usemap` is the exception to the ID rule: `<img usemap="#choices">` points to `<map name="choices">`, and `name` ships as written, so it is rewritten only when `scoping.attributes.name` is on. See [Component Best Practices](/component-best-practices#name-form-controls-and-groups) for what `name` means on a page, and why a radio group in a repeated component needs a `<form>` of its own.
+To link across components, do one of these:
+
+- Keep related declarations and references in one component.
+- Move the target to the page shell.
+- Use [Preserve Scoping](/preserve) when an external system owns the literal ID.
+
+`usemap` is the exception to the ID rule: `<img usemap="#choices">` points to `<map name="choices">`, and `name` ships as written, so it is rewritten only when `scoping.attributes.name` is on.
+
+See [Component Best Practices](/component-best-practices#name-form-controls-and-groups) for what `name` means on a page, and why a radio group in a repeated component needs a `<form>` of its own.
 
 ## Pitfall: Class-Based DOM Lookups
 
-Because class names are shared across all instances of the same component (for CSS deduplication), `document.querySelector('.my-class')` always returns the **first** matching element in the document. When the same component appears more than once, every instance's script ends up targeting the first instance's elements.
+Because class names are shared across all instances of the same component (for CSS deduplication), `document.querySelector('.my-class')` always returns the **first** matching element in the document.
+
+When the same component appears more than once, every instance's script ends up targeting the first instance's elements.
 
 **Use `id` + `getElementById` instead:**
 
@@ -72,9 +88,16 @@ A component script is an inline classic script, and where it sits in the page de
 
 - **Production (`bascik --build`).** HTML minification (`minify.html`, on by default) moves component scripts to the end of the document, just before `</body>`, in document order. Every element in the page exists when they run, even when the component is nested inside `<main>` or another container.
 - **Development server, or `minify.html: false`.** Each script stays directly after its component's markup. An element that comes later in the document does not exist yet when the script runs.
-- **A component returned by a server or stream script.** The component is rendered at request time, and its script stays inside the rendered markup in every mode. With `minify.html` on it moves only to the end of the outermost component the script returned, never to the end of the document, so later page markup does not exist yet when it runs. Its scoped ids are derived from a request-time instance id; its class names are the ones the build uses, unless the component's CSS is per instance (`url(#id)` or `scoping.deduplicateCss: false`). See [Returning component tags](/scripts#returning-component-tags).
+- **A component returned by a server or stream script.** The component is rendered at request time, and its script stays inside the rendered markup in every mode. With `minify.html` on it moves only to the end of the outermost component the script returned, never to the end of the document, so later page markup does not exist yet when it runs.
 
-Write scripts that behave the same in both. Use `getElementById` for the component's own elements, which are always earlier in the document. Look up any other element inside an event handler, or inside a `DOMContentLoaded` listener. A lookup at the top of the script can succeed in production and return `null` in development.
+  Its scoped ids are derived from a request-time instance id; its class names are the ones the build uses, unless the component's CSS is per instance (`url(#id)` or `scoping.deduplicateCss: false`). See [Returning component tags](/scripts#returning-component-tags).
+
+Write scripts that behave the same in both:
+
+- Use `getElementById` for the component's own elements, which are always earlier in the document.
+- Look up any other element inside an event handler, or inside a `DOMContentLoaded` listener.
+
+> **Top-level lookups.** A lookup at the top of the script can succeed in production and return `null` in development.
 
 There is no unmount step. A link loads a new document, so a script that must react to a page restored from the browser's back/forward cache listens for `pageshow`.
 
@@ -99,11 +122,17 @@ count.addEventListener("click", () => {
 });
 ```
 
-**A page's own `.ts` script.** A page's `<script src="app.ts">` (or `.mts`) is compiled the same way and inlined in place of the reference, its other attributes kept, since Bascik never publishes `.ts` files. An inline classic script ignores `defer` and `async`, so a classic tag with either fails the build naming the tag's line: remove the attribute and put the tag at the end of `<body>`, or mark it `type="module"`, which is deferred inline too. A `src` that is a URL, or a project with `scripts.typescript: false`, is left as written. In dev, editing the `.ts` file rebuilds and reloads the page.
+**A page's own `.ts` script.** A page's `<script src="app.ts">` (or `.mts`) is compiled the same way and inlined in place of the reference, its other attributes kept, since Bascik never publishes `.ts` files.
+
+- **`defer` and `async`.** An inline classic script ignores `defer` and `async`, so a classic tag with either fails the build naming the tag's line. Remove the attribute and put the tag at the end of `<body>`, or mark it `type="module"`, which is deferred inline too.
+- **Left as written.** A `src` that is a URL, or a project with `scripts.typescript: false`.
+- **Dev.** Editing the `.ts` file rebuilds and reloads the page.
 
 **Imports in a TypeScript script.** A TypeScript browser script (a `.ts` companion, a `text/typescript` block, or a page's own `.ts` script) can import modules by a relative or `@/` path, and Bascik bundles them into the script. See [Importing TypeScript Modules](#importing-typescript-modules).
 
-**Imports in a JavaScript component script.** A plain `.js`/`.mjs` companion or inline `<script>` in a component is inlined without bundling. A relative `import` or dynamic `import("./extra.js")` in it resolves against the page URL, so the browser's request fails at runtime. The build prints a warning naming the file, line, and specifier. Write the script in TypeScript so Bascik bundles its imports, or put the imported file in `public/` and import its published URL (`import("/js/extra.js")`).
+**Imports in a JavaScript component script.** A plain `.js`/`.mjs` companion or inline `<script>` in a component is inlined without bundling. A relative `import` or dynamic `import("./extra.js")` in it resolves against the page URL, so the browser's request fails at runtime. The build prints a warning naming the file, line, and specifier.
+
+Write the script in TypeScript so Bascik bundles its imports, or put the imported file in `public/` and import its published URL (`import("/js/extra.js")`).
 
 **Inline blocks marked as TypeScript.** For a short inline script, opt in with the `text/typescript` MIME type. Bascik strips the types and emits an ordinary `<script>`; the `type` attribute is removed in the output:
 
@@ -115,17 +144,44 @@ count.addEventListener("click", () => {
 </script>
 ```
 
-**Ordinary `<script>` blocks are JavaScript.** Browsers do not execute TypeScript in an unmarked `<script>`, so Bascik leaves those blocks byte-for-byte on the JavaScript path and never changes their meaning. The same holds for `<script type="module">` and the other JavaScript types. When it can positively identify erasable TypeScript syntax in one, the build logs a warning that names the file and points to the two supported paths above; for a module script, that is a companion `.ts` referenced with `<script type="module" src="name.ts">`, since a `text/typescript` block is always a classic script. Valid JavaScript is never rewritten or warned about.
+**Ordinary `<script>` blocks are JavaScript.** Browsers do not execute TypeScript in an unmarked `<script>`, so Bascik leaves those blocks byte-for-byte on the JavaScript path and never changes their meaning. The same holds for `<script type="module">` and the other JavaScript types.
 
-The pipeline order is fixed: TypeScript strip, then scoping (IIFE wrapping, selector rewriting, `//# sourceURL`), then optional `minify.js`. The minifier only ever receives valid JavaScript, so `minify.js: true` and custom minifiers such as esbuild or terser work unchanged on TypeScript-authored components. The strip preserves line structure, so DevTools line numbers still match the `.ts` source, except in a script that [imports modules](#importing-typescript-modules), whose bundled code comes first.
+When it can positively identify erasable TypeScript syntax in one, the build logs a warning that names the file and points to the two supported paths above.
+
+For a module script, that is a companion `.ts` referenced with `<script type="module" src="name.ts">`, since a `text/typescript` block is always a classic script.
+
+Valid JavaScript is never rewritten or warned about.
+
+The pipeline order is fixed:
+
+1. TypeScript strip.
+2. Scoping (IIFE wrapping, selector rewriting, `//# sourceURL`).
+3. Optional `minify.js`.
+
+The minifier only ever receives valid JavaScript, so `minify.js: true` and custom minifiers such as esbuild or terser work unchanged on TypeScript-authored components.
+
+The strip preserves line structure, so DevTools line numbers still match the `.ts` source, except in a script that [imports modules](#importing-typescript-modules), whose bundled code comes first.
 
 > **Erasable syntax only by default.** The default compiler is Node's strip-only TypeScript mode (Node 24.21+), which removes annotations, interfaces, type aliases, `as` casts, `!` non-null assertions, and `import type`. Non-erasable syntax (`enum`, parameter properties, namespaces with runtime code) fails the build with the offending file path. Use the erasable equivalents (`as const` objects instead of `enum`), or plug in your own compiler.
 
-**Module-shaped `.ts` needs `type="module"`.** Stripping types never removes `import`/`export` declarations, they are valid JavaScript on their own. A classic `<script src="counter.ts">` (no `type` attribute) is scoped and IIFE-wrapped, and `import`/`export` are illegal inside a classic script, so the build fails fast with an actionable error naming the file. Relative and `@/` imports are bundled first and never count (see [Importing TypeScript Modules](#importing-typescript-modules)); the error is for an `export`, or an import of a URL or package. An `.mts` companion follows the same rule: the `.m` tells Node.js and TypeScript the file is a module, but the browser only reads the `<script>` tag. Fix it one of two ways: add `type="module"` to the referencing `<script>` tag (native ES modules are never IIFE-wrapped, so module syntax is left alone), or bundle the file first with esbuild, Rolldown, swc, or another tool so no `import`/`export` remains. This applies to inline `type="text/typescript"` blocks the same way, since those are always classic scripts.
+**Module-shaped `.ts` needs `type="module"`.** Stripping types never removes `import`/`export` declarations, they are valid JavaScript on their own. A classic `<script src="counter.ts">` (no `type` attribute) is scoped and IIFE-wrapped, and `import`/`export` are illegal inside a classic script, so the build fails fast with an actionable error naming the file.
+
+- Relative and `@/` imports are bundled first and never count (see [Importing TypeScript Modules](#importing-typescript-modules)); the error is for an `export`, or an import of a URL or package.
+- An `.mts` companion follows the same rule: the `.m` tells Node.js and TypeScript the file is a module, but the browser only reads the `<script>` tag.
+- Inline `type="text/typescript"` blocks follow it the same way, since those are always classic scripts.
+
+Fix it one of two ways:
+
+- Add `type="module"` to the referencing `<script>` tag (native ES modules are never IIFE-wrapped, so module syntax is left alone).
+- Bundle the file first with esbuild, Rolldown, swc, or another tool so no `import`/`export` remains.
 
 > **Need to bundle client dependencies?** Bascik intentionally leaves third-party client module bundling to dedicated tools. See the how-to guide on [Bundling npm Packages](/how-to/bundling-npm-packages) for setting up esbuild or Rolldown with `pipeline.exec`.
 
-**Bring your own compiler.** Set [`scripts.typescript`](/configuration#scriptstypescript) to a function to run esbuild, swc, or `tsc` instead of Node's stripper. It receives `(code, { sourcePath, kind, runtime })` and returns JavaScript, and it sits at the same point in the pipeline, so scoping and `minify.js` still run afterwards. This is the path for `enum`, decorators, or downleveling to an older browser target. Set it to `false` to turn the transform off entirely when another tool already compiles what Bascik reads.
+**Bring your own compiler.** Set [`scripts.typescript`](/configuration#scriptstypescript) to a function to run esbuild, swc, or `tsc` instead of Node's stripper.
+
+It receives `(code, { sourcePath, kind, runtime })` and returns JavaScript, and it sits at the same point in the pipeline, so scoping and `minify.js` still run afterward.
+
+This is the path for `enum`, decorators, or downleveling to an older browser target. Set it to `false` to turn the transform off entirely when another tool already compiles what Bascik reads.
 
 > **`minify.js` is not a TypeScript transform.** Never configure `minify.js` merely to strip TypeScript. Bascik strips supported browser TypeScript automatically before this hook runs, so a `minify.js` function always receives plain JavaScript. Add a custom `minify.js` function only when the project requires non-default JavaScript minification.
 
@@ -185,7 +241,9 @@ The Output is the page's `<body>` as `bascik --build` writes it: the reference i
 
 ## Importing TypeScript Modules
 
-A TypeScript browser script can import other modules by a relative path (`./`, `../`) or through the `@/` alias ([`scripts.importRoot`](/configuration#scriptsimportroot)). Bascik bundles those files into the script at build time, so a large component can keep its pure logic (parsing, formatting, state rules) in small `.ts` files that unit tests import directly. This works in a component's `.ts` companion, an inline `<script type="text/typescript">`, and a page's own `<script src="app.ts">`, classic or `type="module"`, in dev and in `--build` and `--server`.
+A TypeScript browser script can import other modules by a relative path (`./`, `../`) or through the `@/` alias ([`scripts.importRoot`](/configuration#scriptsimportroot)). Bascik bundles those files into the script at build time, so a large component can keep its pure logic (parsing, formatting, state rules) in small `.ts` files that unit tests import directly.
+
+This works in a component's `.ts` companion, an inline `<script type="text/typescript">`, and a page's own `<script src="app.ts">`, classic or `type="module"`, in dev and in `--build` and `--server`.
 
 ```html
 <!-- src/components/book-rating/book-rating.html -->
@@ -242,11 +300,15 @@ Component templates can contain multiple `<script>` tags. Bascik processes each 
 - **Streaming scripts (`<script data-bascik-stream>`):** Executed on the server at request time (Node.js or a Cloudflare Worker) with chunked HTTP streaming. Can also use `src="..."` to run a local script file.
 - **Data scripts (e.g. `type="application/ld+json"`):** Left untouched without IIFE wrapping or minification.
 
-> **Directory Isolation Rule:** Local `src="..."` script references are strictly confined to the component's own folder. A component in `src/components/demo-counter/` can only reference script files inside `src/components/demo-counter/`. It cannot access files across other component directories. **Recommended Pattern:** Keeping separate, unrelated logic in dedicated `<script>` tags (such as one script block for form validation and another for UI animation) is recommended for clean, readable code. You don't need to break code into tiny scripts arbitrarily, but isolating independent concerns into separate script blocks keeps your component's JavaScript organized and prevents variable name collisions.
+> **Directory Isolation Rule:** Local `src="..."` script references are strictly confined to the component's own folder. A component in `src/components/demo-counter/` can only reference script files inside `src/components/demo-counter/`. It cannot access files across other component directories.
+
+**Recommended Pattern:** Keeping separate, unrelated logic in dedicated `<script>` tags (such as one script block for form validation and another for UI animation) is recommended for clean, readable code. You don't need to break code into tiny scripts arbitrarily, but isolating independent concerns into separate script blocks keeps your component's JavaScript organized and prevents variable name collisions.
 
 ## Dynamic Runtime Classes
 
-A class that a script only toggles at runtime (`classList.toggle("is-open")`) is scoped like any other class when the component's CSS defines it: Bascik rewrites the string in the `classList` call to the same scoped (and, in production, hashed) name the CSS uses, even when no element in the template carries the class. A class the component's CSS does not define stays unscoped on both sides.
+A class that a script only toggles at runtime (`classList.toggle("is-open")`) is scoped like any other class when the component's CSS defines it: Bascik rewrites the string in the `classList` call to the same scoped (and, in production, hashed) name the CSS uses, even when no element in the template carries the class.
+
+A class the component's CSS does not define stays unscoped on both sides.
 
 The toggle below applies its scoped `is-open` class at runtime.
 
@@ -356,7 +418,9 @@ Each instance of a component on a page is its own file, because each instance's 
 
 ### 1:1 Line Number Preservation
 
-Bascik pads each component script with blank lines so that line numbers in DevTools match the component file exactly, including when markup or `<style>` blocks sit above the script. When you set breakpoints or inspect errors, line 14 in DevTools corresponds to line 14 of your source template. A companion script (`<script src="card.ts">`) is numbered from line 1 of its own file.
+Bascik pads each component script with blank lines so that line numbers in DevTools match the component file exactly, including when markup or `<style>` blocks sit above the script.
+
+When you set breakpoints or inspect errors, line 14 in DevTools corresponds to line 14 of your source template. A companion script (`<script src="card.ts">`) is numbered from line 1 of its own file.
 
 Line numbers match when JavaScript is not minified, which is the default for the dev server. `bascik --build` minifies JavaScript by default, which joins lines; set `minify.js: false` to keep source line numbers in a build.
 
@@ -398,7 +462,9 @@ When `console.log()` runs or an uncaught exception occurs inside a component scr
 
 ## Non-JavaScript Script Types
 
-Script tags whose `type` is not JavaScript (anything other than no `type`, `text/javascript`, `module`, or another JavaScript MIME type) are left completely untouched, no IIFE, no scoping. A `type="module"` script has its selectors rewritten but is never wrapped in an IIFE:
+Script tags whose `type` is not JavaScript (anything other than no `type`, `text/javascript`, `module`, or another JavaScript MIME type) are left completely untouched, no IIFE, no scoping.
+
+A `type="module"` script has its selectors rewritten but is never wrapped in an IIFE:
 
 ```html
 <script type="application/json" id="config-data">

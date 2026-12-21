@@ -34,7 +34,46 @@ When `bascik --check` runs, it loads the language server from the project (so th
 
 When the language server is **not installed**, the project checks still run and the report says what was skipped. `bascik --check --fix` exits 1 instead, because the fixes are the language server's and reporting "nothing fixed" would be a lie. When the installed language server is **too old** for this version of Bascik, the report says to update it.
 
-`bascik --check --typescript` also asks the language server for TypeScript errors in `type="text/typescript"` blocks. TypeScript is an optional peer of the language server, never a dependency or bundled: the check loads the project's own `typescript` (5 or 6, since TypeScript 7 publishes no JavaScript language service and TypeScript 4 has no `bundler` module resolution). Each block becomes a virtual `.ts` file beside its HTML file, so imports resolve from the page's folder, and offsets map back to the HTML. Browser blocks and server-side blocks are checked by two TypeScript programs with different libraries. A page's browser blocks are joined into one virtual file, checked with the meaning they have as one classic script: the names its plain scripts and in-scope component scripts declare are declared `any`, TypeScript's unused errors for top-level names are dropped, a top-level interface that names a global one is wrapped in `declare global`, the footer redeclares `window`, `self` and `globalThis` for that page with its top-level `var` and `function` names added (typed from their declarations, or `any` for a plain script's), TypeScript's "used before being assigned" error is dropped for a name another of the page's scripts declares, and a block with a syntax error is parsed on its own, reported, and left out. A page whose browser blocks add to the globals (an interface wrapped in `declare global`, or its own `declare global`) is checked by a client program of its own, so its additions never reach another page; pages whose additions are written the same and name nothing the page declares, such as one analytics snippet on every page, share one such program. A component's script runs on every page that uses it, so a page's request also carries the components with TypeScript blocks it uses, directly or through others, whatever `scoping.scriptBlocks` says (`usedComponents`). Each of their browser blocks that adds to the globals is copied into the page's client program as its own module, never reported there, so its additions (and the component's own types they name) hold on the page; pages that use the same such components share a program and one copy of each block. An edit to a component checks every open page again. TypeScript's messages and hovers leave out the names the footer gives a page's globals, so `window` reads `Window & typeof globalThis`. Every page due a check is given to the engine first (`preparePages`), so TypeScript builds its programs and type checker once per batch rather than once per page; `--check` does the same for the whole run. Without a usable TypeScript the language server returns one note, which the report shows, and no finding. When an installed language server predates TypeScript checks, the report says to update it. In the editor the same engine runs in a worker thread, after a short pause in typing, so Bascik's own diagnostics are never held up by TypeScript. A page edit checks only that page, since a page's blocks import nothing from other pages; a change to an imported file, a `tsconfig.json`, a `package.json` or the Bascik config checks every open page. Once no open page has TypeScript blocks for 30 seconds, the server releases the engine: the worker drops its programs and exits, and the next page with blocks starts a new one. When a file module resolution looked for appears (an import written before its file), every project file gets a new version, so TypeScript resolves the imports again. While a check is pending, a publish of Bascik's diagnostics moves the previous TypeScript errors with their blocks and leaves out those of a block whose text changed, so no error is shown on the wrong code.
+#### TypeScript checks
+
+`bascik --check --typescript` also asks the language server for TypeScript errors in `type="text/typescript"` blocks.
+
+TypeScript is an optional peer of the language server, never a dependency or bundled. The check loads the project's own `typescript` (5 or 6, since TypeScript 7 publishes no JavaScript language service and TypeScript 4 has no `bundler` module resolution).
+
+Without a usable TypeScript the language server returns one note, which the report shows, and no finding. When an installed language server predates TypeScript checks, the report says to update it.
+
+Each block becomes a virtual `.ts` file beside its HTML file, so imports resolve from the page's folder, and offsets map back to the HTML. Browser blocks and server-side blocks are checked by two TypeScript programs with different libraries.
+
+**A page's browser blocks** are joined into one virtual file, checked with the meaning they have as one classic script:
+
+- The names its plain scripts and in-scope component scripts declare are declared `any`.
+- TypeScript's unused errors for top-level names are dropped.
+- A top-level interface that names a global one is wrapped in `declare global`.
+- The footer redeclares `window`, `self` and `globalThis` for that page with its top-level `var` and `function` names added (typed from their declarations, or `any` for a plain script's).
+- TypeScript's "used before being assigned" error is dropped for a name another of the page's scripts declares.
+- A block with a syntax error is parsed on its own, reported, and left out.
+
+TypeScript's messages and hovers leave out the names the footer gives a page's globals, so `window` reads `Window & typeof globalThis`.
+
+A page whose browser blocks add to the globals (an interface wrapped in `declare global`, or its own `declare global`) is checked by a client program of its own, so its additions never reach another page. Pages whose additions are written the same and name nothing the page declares, such as one analytics snippet on every page, share one such program.
+
+A component's script runs on every page that uses it, so a page's request also carries the components with TypeScript blocks it uses, directly or through others, whatever `scoping.scriptBlocks` says (`usedComponents`).
+
+Each of their browser blocks that adds to the globals is copied into the page's client program as its own module, never reported there, so its additions (and the component's own types they name) hold on the page. Pages that use the same such components share a program and one copy of each block.
+
+An edit to a component checks every open page again.
+
+Every page due a check is given to the engine first (`preparePages`), so TypeScript builds its programs and type checker once per batch rather than once per page; `--check` does the same for the whole run.
+
+**In the editor**, the same engine runs in a worker thread, after a short pause in typing, so Bascik's own diagnostics are never held up by TypeScript.
+
+- A page edit checks only that page, since a page's blocks import nothing from other pages.
+- A change to an imported file, a `tsconfig.json`, a `package.json` or the Bascik config checks every open page.
+- Once no open page has TypeScript blocks for 30 seconds, the server releases the engine: the worker drops its programs and exits, and the next page with blocks starts a new one.
+- When a file module resolution looked for appears (an import written before its file), every project file gets a new version, so TypeScript resolves the imports again.
+- While a check is pending, a publish of Bascik's diagnostics moves the previous TypeScript errors with their blocks and leaves out those of a block whose text changed, so no error is shown on the wrong code.
+
+#### Standalone language server
 
 The language server is also usable on its own, with no `bascik` involved: `npx bascik-language-server --check`. That is the right tool for a shared component library that has no site of its own.
 
@@ -220,9 +259,17 @@ Build failed with 2 page errors:
     write output: EACCES: permission denied
 ```
 
-Build, routes, and server script errors print their own located report when they happen, so the CLI (`unprintedBuildFailureMessage` in `page-diagnostics.ts`) leaves them out of the grouped report and says how many were printed: `Build failed with 3 page errors (1 printed above):` followed by the other pages. When every page error printed itself, no report follows. A script error never hides another page's failure, and none is printed twice. When several failures end one build (a `parallel` exec script and a routes script), `runTranspile` joins them in an `AggregateError`, and each is judged on its own: an exec failure, which under `pipeline.onExecError: 'error'` does not print itself, is printed even though the routes error beside it did.
+Build, routes, and server script errors print their own located report when they happen, so the CLI (`unprintedBuildFailureMessage` in `page-diagnostics.ts`) leaves them out of the grouped report and says how many were printed: `Build failed with 3 page errors (1 printed above):` followed by the other pages. When every page error printed itself, no report follows. A script error never hides another page's failure, and none is printed twice.
 
-Stages include `validate markup`, `component expansion`, `create output directory`, `write output`, `transpile page`, and `worker transpile`. Missing or unreadable configured source directories fail before page processing begins. The one exception is the default components root: a missing `src/components/` means the project has no components, and an unmatched tag is still reported. Any other missing components root fails with a message that names the path. A subdirectory that disappears during recursive traversal is treated as a file-watch race: Bascik skips it and continues scanning the remaining tree. A subdirectory that exists but cannot be read (`EACCES`, `EPERM`) fails `bascik --build` and `bascik --check` with `[bascik] error: could not read folder "<path>"`, since its pages or components would be left out; the dev server prints the same as a warning once per folder, without a stack, and keeps serving the rest until the folder is readable again. A component file, its companion stylesheet or script, or a stylesheet it `@import`s, that is listed but cannot be read is handled the same way (`could not read component file "<path>"`): its tags are not reported as unresolved, since the file is there.
+When several failures end one build (a `parallel` exec script and a routes script), `runTranspile` joins them in an `AggregateError`, and each is judged on its own. An exec failure, which under `pipeline.onExecError: 'error'` does not print itself, is printed even though the routes error beside it did.
+
+Stages include `validate markup`, `component expansion`, `create output directory`, `write output`, `transpile page`, and `worker transpile`.
+
+- **Configured source directories** that are missing or unreadable fail before page processing begins.
+- **The default components root** is the one exception: a missing `src/components/` means the project has no components, and an unmatched tag is still reported. Any other missing components root fails with a message that names the path.
+- **A subdirectory that disappears** during recursive traversal is treated as a file-watch race: Bascik skips it and continues scanning the remaining tree.
+- **A subdirectory that exists but cannot be read** (`EACCES`, `EPERM`) fails `bascik --build` and `bascik --check` with `[bascik] error: could not read folder "<path>"`, since its pages or components would be left out. The dev server prints the same as a warning once per folder, without a stack, and keeps serving the rest until the folder is readable again.
+- **A component file**, its companion stylesheet or script, or a stylesheet it `@import`s, that is listed but cannot be read is handled the same way (`could not read component file "<path>"`): its tags are not reported as unresolved, since the file is there.
 
 In dev mode the same page records are logged, but they do not reject the batch. This allows boot to complete and healthy pages to remain available while a failed page waits for the next save. Unmatched custom component tags emit a warning (and `bascik --check --strict` exits with code 1 on them).
 
@@ -230,14 +277,41 @@ In dev mode the same page records are logged, but they do not reject the batch. 
 
 Each directive script runs as a module of its own. Build and routes scripts are written to a temporary `.mjs` file and run in a fresh Node.js child process. Server and stream scripts run in-process: an inline one is imported from a `data:` URL, and a `src=` one from its own file. Either way, V8 numbers the module's lines from 1. Bascik makes those numbers the file's own in four steps:
 
-1. **Record the position when the file is read** (`directive-source.ts`). `stampDirectiveSources` adds `data-bascik-source-file`, `data-bascik-source-line`, `data-bascik-source-column` (where the body starts), and `data-bascik-source-tag` (where the opening tag starts) to every directive script in a page or component as soon as it is read from disk. It matches whole elements, so tag-like text inside a browser script, a `<style>`, a `<textarea>`, or a comment is never stamped. Later steps move scripts: a component's `<style>` blocks are extracted, a dynamic route's routes script is removed, components are expanded into the page, and the HTML may be minified. The attributes add no newlines, and they never reach the output: build and routes scripts are replaced, and server scripts are extracted to the sidecar (which keeps `sourceLine` and `sourceColumn`).
-2. **Line the module up with that position.** For build and routes scripts, `padToSourcePosition` puts the untrimmed body at its recorded line and column, and the module ends in `//# sourceURL=<file>`, so V8 reports the file's lines and columns directly. Inline server and stream scripts are not padded: their module text is their identity in the in-process script registry, and the same script used on several pages at different positions must stay one module with shared state. Their errors are mapped instead: `trimmedStartPosition` finds where the trimmed module's first character is in the file, and `cleanStackTrace` adds that line offset, plus a column offset on the module's first line. A `src=` script is its own file and needs neither.
+1. **Record the position when the file is read** (`directive-source.ts`). `stampDirectiveSources` adds `data-bascik-source-file`, `data-bascik-source-line`, `data-bascik-source-column` (where the body starts), and `data-bascik-source-tag` (where the opening tag starts) to every directive script in a page or component as soon as it is read from disk.
+
+   It matches whole elements, so tag-like text inside a browser script, a `<style>`, a `<textarea>`, or a comment is never stamped. Later steps move scripts: a component's `<style>` blocks are extracted, a dynamic route's routes script is removed, components are expanded into the page, and the HTML may be minified.
+
+   The attributes add no newlines, and they never reach the output: build and routes scripts are replaced, and server scripts are extracted to the sidecar (which keeps `sourceLine` and `sourceColumn`).
+
+2. **Line the module up with that position.** For build and routes scripts, `padToSourcePosition` puts the untrimmed body at its recorded line and column, and the module ends in `//# sourceURL=<file>`, so V8 reports the file's lines and columns directly.
+
+   Inline server and stream scripts are not padded: their module text is their identity in the in-process script registry, and the same script used on several pages at different positions must stay one module with shared state. Their errors are mapped instead: `trimmedStartPosition` finds where the trimmed module's first character is in the file, and `cleanStackTrace` adds that line offset, plus a column offset on the module's first line.
+
+   A `src=` script is its own file and needs neither.
+
 3. **Undo the specifier rewrite** (`remapRewrittenColumns`). Bascik rewrites import specifiers to file URLs, which are longer than `./helper.ts`. The rewrite never adds a newline, so lines are unchanged, but columns after an import on the same line move. `rewriteModuleSpecifiersWithEdits` records each edit (build and routes scripts are padded first, so the edits are already in file coordinates), and the columns in that module's frames are moved back before the report is cleaned.
-4. **Clean the report** (`stack-trace.ts`). `cleanStackTrace` renames the temp module path (which appears in syntax-error headers, and in the origin of an `eval` or `new Function` frame, which names the module's own URL rather than its `sourceURL`) to the source file. It matches the path with either separator and as a file URL (a Windows path as V8 writes it there, on any host), both as given and by its real path: Node's loader resolves symlinks, so a temp module under a symlinked `node_modules` is named by where it really is. `remapRewrittenColumns` matches the same names. It then removes Node.js internal frames, Node's version trailer, Bascik's own frames (the files directly in `lib/`), and builtin frames left after the user's last frame. Set `BASCIK_KEEP_INTERNAL_FRAMES=1` to keep Bascik's frames when a failure starts inside Bascik itself, such as in a module hook.
+4. **Clean the report** (`stack-trace.ts`). `cleanStackTrace` renames the temp module path (which appears in syntax-error headers, and in the origin of an `eval` or `new Function` frame, which names the module's own URL rather than its `sourceURL`) to the source file.
 
-A thrown value that is not an `Error` (`throw "not found"`, `Promise.reject()`) has no stack to remap. `describeNonErrorThrow` (`thrown-value.ts`) says what was thrown and points at the language server's `throw-non-error` rule, which marks a literal value thrown or rejected in the source, and says the rule cannot mark a value thrown through a variable or by a dependency; `toThrownError` wraps the value in an `Error` with that message and a stack of the message alone. Each host then names the script: a server or stream script's report adds `in the script that starts at <file>:<line>:<column>`, a build or routes script's header names its tag, and an API route's report names the route file. The build and routes script runner embeds `describeNonErrorThrow` by its source text, so the function stays self-contained.
+   It matches the path with either separator and as a file URL (a Windows path as V8 writes it there, on any host), both as given and by its real path: Node's loader resolves symlinks, so a temp module under a symlinked `node_modules` is named by where it really is. `remapRewrittenColumns` matches the same names.
 
-A caught `SyntaxError` from `import()` carries no location, so the build-script runner re-throws it at the module's top level, where Node prints the file, the line, and a caret. The runner removes its own `runner.mjs` frames and returns one message carrying the whole report, which the caller prints once. When Node stops the child itself (a spawn failure), the message keeps Node's reason first, followed by what the script logged. Output over `maxBuffer` (10 MB per stream) is not echoed at all: the message names the stream that overflowed, followed by the script's stderr only when stdout was the one over the limit. Echoed output that does not end with a newline gets one (`echoScriptOutput`), so the located error header starts its own line. Server scripts run in-process, where an in-process `import()` reports a syntax error with only Node's loader frames, so `runServerScriptJob` adds the file and the line the script starts on. The script registry returns failures without logging them, `runServerScriptJob` reports them according to `onServerScriptError`, and a `ServerScriptError` is printed by its message alone, so Bascik's request-handling stack never follows it.
+   It then removes Node.js internal frames, Node's version trailer, Bascik's own frames (the files directly in `lib/`), and builtin frames left after the user's last frame. Set `BASCIK_KEEP_INTERNAL_FRAMES=1` to keep Bascik's frames when a failure starts inside Bascik itself, such as in a module hook.
+
+A thrown value that is not an `Error` (`throw "not found"`, `Promise.reject()`) has no stack to remap.
+
+- `describeNonErrorThrow` (`thrown-value.ts`) says what was thrown and points at the language server's `throw-non-error` rule, which marks a literal value thrown or rejected in the source. It also says the rule cannot mark a value thrown through a variable or by a dependency.
+- `toThrownError` wraps the value in an `Error` with that message and a stack of the message alone.
+
+Each host then names the script: a server or stream script's report adds `in the script that starts at <file>:<line>:<column>`, a build or routes script's header names its tag, and an API route's report names the route file. The build and routes script runner embeds `describeNonErrorThrow` by its source text, so the function stays self-contained.
+
+A caught `SyntaxError` from `import()` carries no location, so the build-script runner re-throws it at the module's top level, where Node prints the file, the line, and a caret. The runner removes its own `runner.mjs` frames and returns one message carrying the whole report, which the caller prints once.
+
+- **Spawn failure:** when Node stops the child itself, the message keeps Node's reason first, followed by what the script logged.
+- **Output over `maxBuffer`** (10 MB per stream) is not echoed at all: the message names the stream that overflowed, followed by the script's stderr only when stdout was the one over the limit.
+- Echoed output that does not end with a newline gets one (`echoScriptOutput`), so the located error header starts its own line.
+
+Server scripts run in-process, where an in-process `import()` reports a syntax error with only Node's loader frames, so `runServerScriptJob` adds the file and the line the script starts on.
+
+The script registry returns failures without logging them, `runServerScriptJob` reports them according to `onServerScriptError`, and a `ServerScriptError` is printed by its message alone, so Bascik's request-handling stack never follows it.
 
 ### Terminal Link Integration
 

@@ -1,5 +1,5 @@
 <a href="#main-content" class="skip-link">Skip to main content</a>
-<nav aria-label="Main">
+<nav aria-label="Main" data-testid="docs-nav">
   <div class="container">
     <a href="/" class="logo" aria-label="Bascik home"><docs-logo /></a>
     <div class="controls">
@@ -7,12 +7,13 @@
       <button
         type="button"
         class="menu-toggle"
+        data-testid="docs-nav-menu-toggle"
         aria-label="Toggle navigation"
         aria-expanded="false"
       >
         <span class="toggle-icon"></span>
       </button>
-      <div class="links-wrapper">
+      <div class="links-wrapper" data-testid="docs-nav-menu">
         <ul class="links">
           <li><a href="/why-bascik">Why Bascik</a></li>
           <li><a href="/getting-started">Docs</a></li>

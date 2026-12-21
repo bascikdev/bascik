@@ -1,6 +1,8 @@
 # From Vue
 
-Vue and Bascik are both component-driven. Vue compiles Single-File Components (`.vue`) to JavaScript that runs in the browser with a reactive state system and a virtual DOM. Bascik compiles components at build time to vanilla HTML and CSS and ships no framework runtime.
+Vue and Bascik are both component-driven.
+
+Vue compiles Single-File Components (`.vue`) to JavaScript that runs in the browser with a reactive state system and a virtual DOM. Bascik compiles components at build time to vanilla HTML and CSS and ships no framework runtime.
 
 ## Why Switch to Bascik
 
@@ -36,7 +38,11 @@ Convert a simple Vue component into Bascik:
 
 ## File and Folder Setup
 
-Move your component source files into `src/components/`. The file name becomes the HTML tag name, so names must be hyphenated: `Card.vue` becomes `info-card`, because a tag named `card` has no hyphen and Bascik warns that it may collide with a future HTML element. Pair each component HTML file with a `.css` file in the same directory to replace Vue scoped styles.
+Move your component source files into `src/components/`. The file name becomes the HTML tag name, so names must be hyphenated.
+
+> **Single-word names.** `Card.vue` becomes `info-card`, because a tag named `card` has no hyphen and Bascik warns that it may collide with a future HTML element.
+
+Pair each component HTML file with a `.css` file in the same directory to replace Vue scoped styles.
 
 ```text
 Before (Vue)                 After (Bascik)
@@ -54,7 +60,9 @@ src/components/              src/components/
 
 ## Component Syntax
 
-A Bascik component is a vanilla HTML file: no `<template>` wrapper and no `<script setup>`. Styles go in a paired `.css` file or an inline `<style>` block, and client behavior in an ordinary `<script>` tag. The file name (minus the extension) is the tag name.
+A Bascik component is a vanilla HTML file: no `<template>` wrapper and no `<script setup>`.
+
+Styles go in a paired `.css` file or an inline `<style>` block, and client behavior in an ordinary `<script>` tag. The file name (minus the extension) is the tag name.
 
 ```html
 <!-- SiteNav.vue (Vue - before) -->
@@ -97,7 +105,9 @@ No import or registration is needed to use this component. Bascik resolves `<sit
 
 ## Default Slot
 
-Vue's default `<slot />` maps to Bascik's `data-bascik-slot` attribute (no value). Add it to the element inside the component where child content should appear. The element is replaced by the slot content. Fallback content goes inside that element and renders when the component is used with no children.
+Vue's default `<slot />` maps to Bascik's `data-bascik-slot` attribute (no value). Add it to the element inside the component where child content should appear. The element is replaced by the slot content.
+
+Fallback content goes inside that element and renders when the component is used with no children.
 
 ```html
 <!-- InfoCard.vue (Vue - before) -->
@@ -125,7 +135,9 @@ The output is `<div class="card"><p>Card content here.</p></div>`. The marker `<
 
 ## Named Slots
 
-Vue's `<slot name="…" />` maps to `data-bascik-slot="name"`. Place a marker element with `data-bascik-slot="name"` inside the component, then wrap the content for that zone in an element with the same attribute at the usage site. Both elements are markers: Bascik removes them and keeps what is inside.
+Vue's `<slot name="…" />` maps to `data-bascik-slot="name"`.
+
+Place a marker element with `data-bascik-slot="name"` inside the component, then wrap the content for that zone in an element with the same attribute at the usage site. Both elements are markers: Bascik removes them and keeps what is inside.
 
 ```html
 <!-- PageLayout.vue (Vue - before) -->
@@ -157,7 +169,9 @@ Vue's `<slot name="…" />` maps to `data-bascik-slot="name"`. Place a marker el
 </page-layout>
 ```
 
-> **The wrapper is removed.** The usage-site element that carries `data-bascik-slot="header"` is the Vue `<template #header>` equivalent, not the content. Writing `<h1 data-bascik-slot="header">My Page</h1>` produces `<header>My Page</header>`, and the `<h1>` is lost. The same applies to an `<a>`: its `href` disappears with the tag. Put the real element inside the wrapper.
+> **The wrapper is removed.** The usage-site element that carries `data-bascik-slot="header"` is the Vue `<template #header>` equivalent, not the content.
+>
+> Writing `<h1 data-bascik-slot="header">My Page</h1>` produces `<header>My Page</header>`, and the `<h1>` is lost. The same applies to an `<a>`: its `href` disappears with the tag. Put the real element inside the wrapper.
 
 ## defineProps → data-bascik-prop-*
 
@@ -193,13 +207,17 @@ Vue's `defineProps` becomes Bascik's `data-bascik-prop-*` attribute system. Add 
 />
 ```
 
-Prop values are escaped when they are written, so `<b>` and `&` in a value show as text. Use `data-bascik-attr-{name}="prop"` to send a prop to an attribute instead of the element's content.
+Prop values are escaped when they are written, so `<b>` and `&` in a value show as text.
+
+Use `data-bascik-attr-{name}="prop"` to send a prop to an attribute instead of the element's content.
 
 > **Text only.** Props are plain strings with no types, so there is no `Number`, `Boolean`, `Array`, or `Object`. For rich HTML use a named slot. For computed content use a `<script data-bascik-build>` block in the page.
 
 ### Arrays and objects
 
-Vue passes an array to a component with `:data="rows"`. In Bascik, a build script returns the data as JSON inside a `<script type="application/json">` that fills the component's default slot, and the component's script parses it:
+Vue passes an array to a component with `:data="rows"`.
+
+In Bascik, a build script returns the data as JSON inside a `<script type="application/json">` that fills the component's default slot, and the component's script parses it:
 
 ```html
 <!-- usage in a page -->
@@ -228,11 +246,13 @@ Vue passes an array to a component with `:data="rows"`. In Bascik, a build scrip
 </script>
 ```
 
-JSON has no `Infinity`, `NaN`, `undefined`, dates, or `Map`. `JSON.stringify` turns `Infinity` into `null`.
+> **JSON limits.** JSON has no `Infinity`, `NaN`, `undefined`, dates, or `Map`. `JSON.stringify` turns `Infinity` into `null`.
 
 ## Events and v-model → DOM Events
 
-`$emit` and `v-model` have no compiler support in Bascik, and they do not need it. Components talk through DOM events: one component dispatches a `CustomEvent`, and another listens for it.
+`$emit` and `v-model` have no compiler support in Bascik, and they do not need it.
+
+Components talk through DOM events: one component dispatches a `CustomEvent`, and another listens for it.
 
 ```html
 <!-- Vue: the parent binds the child's input to a prop -->
@@ -251,11 +271,15 @@ JSON has no `Infinity`, `NaN`, `undefined`, dates, or `Map`. `JSON.stringify` tu
 </script>
 ```
 
-Attributes you put on a component tag, such as `id` and `data-testid`, land on its first root element, so the page can find the grid by `id`. See [Attribute Inheritance](/attribute-inheritance).
+Attributes you put on a component tag, such as `id` and `data-testid`, land on its first root element, so the page can find the grid by `id`.
+
+See [Attribute Inheritance](/attribute-inheritance).
 
 ## ref / reactive → Vanilla JS
 
-Vue's `ref`, `reactive`, and event handlers become vanilla JavaScript in a `<script>` tag inside the component. Bascik automatically scopes `id` values and class names referenced in the script, so multiple instances on the same page work independently.
+Vue's `ref`, `reactive`, and event handlers become vanilla JavaScript in a `<script>` tag inside the component.
+
+Bascik automatically scopes `id` values and class names referenced in the script, so multiple instances on the same page work independently.
 
 ```html
 <!-- Counter.vue (Vue - before) -->
@@ -285,18 +309,27 @@ Vue's `ref`, `reactive`, and event handlers become vanilla JavaScript in a `<scr
 </script>
 ```
 
-Bascik rewrites both `id="count"` in the HTML and the `getElementById("count")` call in the script to the same unique scoped value. Two `<my-counter>` instances on the same page each keep their own count. State is an ordinary JavaScript variable or a DOM attribute. Nothing re-renders for you: the script updates the DOM itself.
+Bascik rewrites both `id="count"` in the HTML and the `getElementById("count")` call in the script to the same unique scoped value. Two `<my-counter>` instances on the same page each keep their own count.
+
+State is an ordinary JavaScript variable or a DOM attribute. Nothing re-renders for you: the script updates the DOM itself.
 
 ### Lifecycle: where a script runs
 
 There is no `onMounted` or `onUnmounted`. A component script runs once per instance, when the browser reaches it, and a page is never unmounted: a link loads a new document. Two rules follow:
 
-- **Do not rely on elements that come later in the document.** In production, HTML minification moves component scripts to the end of the page, so every element exists. The development server and `minify.html: false` leave each script where its component is, so a later element does not exist yet. Look up other elements when you need them (inside an event handler), or wait for `DOMContentLoaded`. A script that works in both places never depends on the difference.
+- **Do not rely on elements that come later in the document.**
+  - In production, HTML minification moves component scripts to the end of the page, so every element exists.
+  - The development server and `minify.html: false` leave each script where its component is, so a later element does not exist yet.
+
+  Look up other elements when you need them (inside an event handler), or wait for `DOMContentLoaded`. A script that works in both places never depends on the difference.
+
 - **Use `pageshow` for back navigation.** When a visitor returns with the Back button, the browser can restore a page, including form values, from its cache without running scripts again. Listen for `pageshow` to bring the page in line with a restored form value.
 
 ## Scoped Styles → Paired .css Files
 
-Delete Vue's `<style scoped>` block and create a plain `.css` file alongside the component HTML. Keep the class names. Bascik scopes every class name at build time with no configuration or tooling required.
+Delete Vue's `<style scoped>` block and create a vanilla `.css` file alongside the component HTML. Keep the class names.
+
+Bascik scopes every class name at build time with no configuration or tooling required.
 
 ```css
 /* src/components/info-card/info-card.css */
@@ -312,7 +345,11 @@ Delete Vue's `<style scoped>` block and create a plain `.css` file alongside the
 }
 ```
 
-Element selectors such as `h3` and `td` apply to the elements written in the component's template. They do not reach an element a script creates with `document.createElement('td')`, because Bascik adds the scoping to template markup at build time. Put the markup a script needs in a `<template>` element inside the component and clone it. Selectors apply to the content of a `<template>`:
+Element selectors such as `h3` and `td` apply to the elements written in the component's template.
+
+> **Scoped element selectors.** Element selectors do not reach an element a script creates with `document.createElement('td')`, because Bascik adds the scoping to template markup at build time.
+
+Put the markup a script needs in a `<template>` element inside the component and clone it. Selectors apply to the content of a `<template>`:
 
 ```html
 <template id="cell-template"><td></td></template>
@@ -325,7 +362,9 @@ Element selectors such as `h3` and `td` apply to the elements written in the com
 
 ## Vue Router → Files and Dynamic Routes
 
-Replace `vue-router` route definitions with files in `src/pages/`. There is no client-side navigation: every link loads a new page. A fixed route is one `.html` file, and a route with a parameter is a dynamic route, a file whose name has brackets:
+Replace `vue-router` route definitions with files in `src/pages/`. There is no client-side navigation: every link loads a new page.
+
+A fixed route is one `.html` file, and a route with a parameter is a dynamic route, a file whose name has brackets:
 
 ```text
 Before (Vue Router)          After (Bascik)
@@ -369,13 +408,20 @@ src/router/index.js          src/pages/
 </html>
 ```
 
-This writes `dist/blog/my-first-post.html` and `dist/blog/another-post.html`. Name the file `[slug]/index.html` to get `/blog/my-first-post/` instead. Do not generate page files into `src/pages/`. See [Dynamic Routes](/scripts/dynamic-routes).
+This writes `dist/blog/my-first-post.html` and `dist/blog/another-post.html`.
 
-Route guards, nested layouts with `<RouterView>`, and `<RouterLink>` active classes have no direct equivalent. A layout is a set of components that each page uses, and an active link is computed at build time from the page path ([Build Scripts with Page Context](/how-to/page-aware-scripts)).
+Name the file `[slug]/index.html` to get `/blog/my-first-post/` instead. Do not generate page files into `src/pages/`. See [Dynamic Routes](/scripts/dynamic-routes).
+
+Route guards, nested layouts with `<RouterView>`, and `<RouterLink>` active classes have no direct equivalent:
+
+- A layout is a set of components that each page uses.
+- An active link is computed at build time from the page path ([Build Scripts with Page Context](/how-to/page-aware-scripts)).
 
 ## Computed / Watch for Data → `<script data-bascik-build>`
 
-Data you load once for a page becomes a `<script data-bascik-build>` block that runs as a Node.js ESM module at build time. The script exports a default callable function whose returned HTML replaces the tag in the page. The output is markup, so build it with the `html` tagged template from `@bascik/bascik/html`, which escapes every value as Vue's `{{ }}` did (see [HTML Helpers](/html-helpers)):
+Data you load once for a page becomes a `<script data-bascik-build>` block that runs as a Node.js ESM module at build time. The script exports a default callable function whose returned HTML replaces the tag in the page.
+
+The output is markup, so build it with the `html` tagged template from `@bascik/bascik/html`, which escapes every value as Vue's `{{ }}` did (see [HTML Helpers](/html-helpers)):
 
 ```html
 <!-- src/pages/blog/index.html -->
@@ -403,14 +449,19 @@ Data you load once for a page becomes a `<script data-bascik-build>` block that 
 
 A fetch in `onMounted` stays a `fetch()` in a component script if the data must be fresh for each visitor. Data that is the same for everyone belongs in a build script.
 
-> **Build scripts run first:** The output of a `<script data-bascik-build>` block can itself contain Bascik component tags. They are resolved in the next pass. `bascik --check` counts a tag the script writes out as a use; a tag name built in code, such as `` `<card-${kind}>` ``, it cannot follow, so it notes that the component may be used there (see [`bascik --check`](/cli#static-analysis-with-bascik-check)).
+> **Build scripts run first:** The output of a `<script data-bascik-build>` block can itself contain Bascik component tags. They are resolved in the next pass.
+>
+> `bascik --check` counts a tag the script writes out as a use; a tag name built in code, such as `` `<card-${kind}>` ``, it cannot follow, so it notes that the component may be used there (see [`bascik --check`](/cli#static-analysis-with-bascik-check)).
 
 ## v-if / v-show / v-for → Build Scripts, `hidden`, and Templates
 
 Pick the mechanism by when the decision is made:
 
 - **Known at build time:** a build script prints only the branch that applies. A condition on `process.env.BASCIK_BUILD` (`"1"` for `bascik --build`, `"0"` for the development server), on route data, or on a content file costs nothing in the browser.
-- **Decided in the browser:** render both and toggle the `hidden` attribute from a script. `v-if` / `v-else` becomes two elements and `element.hidden = !condition`. An author rule such as `display: flex` on the same element overrides `hidden`, so toggle a wrapper or add `[hidden] { display: none }`.
+- **Decided in the browser:** render both and toggle the `hidden` attribute from a script. `v-if` / `v-else` becomes two elements and `element.hidden = !condition`.
+
+  An author rule such as `display: flex` on the same element overrides `hidden`, so toggle a wrapper or add `[hidden] { display: none }`.
+
 - **Lists:** `v-for` over build-time data is a loop in a build script. `v-for` over data that changes in the browser is a `<template>` that the script clones for each item.
 
 ## Before and After: Navigation Component

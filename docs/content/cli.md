@@ -12,7 +12,18 @@ npm create bascik
 # or: npm create bascik my-project -- --adapter cloudflare
 ```
 
-Scaffolds a complete starter project in a new directory. Prompts for a project name if not passed as an argument. The name is a folder under the current one (`.`, `..`, absolute paths and spaces are refused), and a folder that already has one of the starter's files, such as `package.json`, is refused before anything is written; use [`bascik init`](#set-up-an-existing-project-with-bascik-init) for an existing project. `--adapter cloudflare` adds the [Cloudflare adapter](/deployment/cloudflare), Wrangler, and an edge demo page to the same starter, and `--adapter netlify` adds the [Netlify adapter](/deployment/netlify), a `netlify.toml`, and the same demo; it goes after `--` because npm keeps flags placed before it for itself. Creates:
+Scaffolds a complete starter project in a new directory. Prompts for a project name if not passed as an argument.
+
+The name is a folder under the current one (`.`, `..`, absolute paths and spaces are refused), and a folder that already has one of the starter's files, such as `package.json`, is refused before anything is written; use [`bascik init`](#set-up-an-existing-project-with-bascik-init) for an existing project.
+
+Adapters add to the same starter:
+
+- `--adapter cloudflare` adds the [Cloudflare adapter](/deployment/cloudflare), Wrangler, and an edge demo page.
+- `--adapter netlify` adds the [Netlify adapter](/deployment/netlify), a `netlify.toml`, and the same demo.
+
+> **npm flags.** The `--adapter` flag goes after `--` because npm keeps flags placed before it for itself.
+
+Creates:
 
 ```text
 my-project/
@@ -77,7 +88,12 @@ Install dependencies now? (Y/n)
 Start the dev server after install? (Y/n)
 ```
 
-Select **Y** for all three and you're live at `http://localhost:8080`. `npm run dev` is the Bascik dev server in every template. The Cloudflare and Netlify templates add `npm run dev:cloudflare` (`http://127.0.0.1:8787`) and `npm run dev:netlify` (`http://127.0.0.1:8888`), which run the same site in the real platform runtime with source watching and browser live reload. The dev server question is skipped when you decline the install, and the dev server starts only once `npm install` succeeds; otherwise the next steps are printed. The first installs the [agent skills](/agent-skills#new-projects) with the skills CLI; when that fails, such as offline, the project is still created and the command to run later is printed.
+Select **Y** for all three and you're live at `http://localhost:8080`.
+
+- **Skills:** the first question installs the [agent skills](/agent-skills#new-projects) with the skills CLI; when that fails, such as offline, the project is still created and the command to run later is printed.
+- **Install and dev server:** the dev server question is skipped when you decline the install, and the dev server starts only once `npm install` succeeds; otherwise the next steps are printed.
+
+`npm run dev` is the Bascik dev server in every template. The Cloudflare and Netlify templates add `npm run dev:cloudflare` (`http://127.0.0.1:8787`) and `npm run dev:netlify` (`http://127.0.0.1:8888`), which run the same site in the real platform runtime with source watching and browser live reload.
 
 | Flag                | Description                                                                                                                        |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
@@ -102,7 +118,9 @@ Select **Y** for all three and you're live at `http://localhost:8080`. `npm run 
 
 Any template takes any adapter: `npm create bascik my-site -- --template default --adapter netlify`.
 
-A `--no-*` flag wins over `-y` and skips its question. An unknown flag, such as `--no-skill`, is refused with the flag it most likely meant. Without a terminal, such as in CI, answers piped to the command are used in order, and every question after the input ends takes its default.
+- A `--no-*` flag wins over `-y` and skips its question.
+- An unknown flag, such as `--no-skill`, is refused with the flag it most likely meant.
+- Without a terminal, such as in CI, answers piped to the command are used in order, and every question after the input ends takes its default.
 
 ## Set up an existing project with `bascik init`
 
@@ -120,9 +138,15 @@ bascik init --no-skills  # skip the agent skills
 - sets up VS Code and writes the `AGENTS.md` and `CLAUDE.md` [project brief](/agent-skills#project-brief)
 - asks whether to install the [agent skills](/agent-skills#new-projects) at the installed Bascik version
 
-Bascik config files use ESM syntax, so `init` needs `"type": "module"`. `npm init -y` writes `"type": "commonjs"` since npm 11. When the project has no `.js` or `.ts` file outside `node_modules`, as right after `npm init -y`, `init` changes it to `"module"`, which cannot break anything (a `.cjs` file is CommonJS under either setting, so it does not count). A project with such a file may rely on CommonJS, so `init` stops before it writes anything and names one of the files.
+Bascik config files use ESM syntax, so `init` needs `"type": "module"`. `npm init -y` writes `"type": "commonjs"` since npm 11.
 
-Run Bascik from the project's own install (`npm run dev`, `npx bascik`). A global install (`npm install -g @bascik/bascik`) can run `bascik init`, but the project still needs `@bascik/bascik` in its own `node_modules`: `init` adds it to `package.json`, and Node resolves `import { defineConfig } from "@bascik/bascik"` in `bascik.config.ts` from the project folder, never from the global copy.
+When the project has no `.js` or `.ts` file outside `node_modules`, as right after `npm init -y`, `init` changes it to `"module"`, which cannot break anything (a `.cjs` file is CommonJS under either setting, so it does not count).
+
+A project with such a file may rely on CommonJS, so `init` stops before it writes anything and names one of the files.
+
+Run Bascik from the project's own install (`npm run dev`, `npx bascik`).
+
+> **Global installs.** A global install (`npm install -g @bascik/bascik`) can run `bascik init`, but the project still needs `@bascik/bascik` in its own `node_modules`: `init` adds it to `package.json`, and Node resolves `import { defineConfig } from "@bascik/bascik"` in `bascik.config.ts` from the project folder, never from the global copy.
 
 ## CLI reference
 
@@ -186,9 +210,13 @@ Unrecognized flags that appear before the first Bascik flag are treated as Node.
 
 ### Watched platform development
 
-`bascik --target cloudflare` and `bascik --target netlify` perform full production adapter builds, start Wrangler or Netlify Dev, and serve the platform runtime through a local HTTP proxy. Source changes rebuild the bundle and reload connected browsers. Use `--port` and `--host` to change the public address; defaults are `http://127.0.0.1:8787` for Cloudflare and `http://127.0.0.1:8888` for Netlify. `BASCIK_SERVER_HOST` can also set the proxy hostname; `BASCIK_SERVER_PORT` and `http.port` do not set its port.
+`bascik --target cloudflare` and `bascik --target netlify` perform full production adapter builds, start Wrangler or Netlify Dev, and serve the platform runtime through a local HTTP proxy. Source changes rebuild the bundle and reload connected browsers.
 
-The proxy is HTTP only, even when the Node server's TLS setting is enabled. Requests may receive 503 while rebuilding or after a failed build; the watcher remains alive and retries after the next edit. Live reload is injected by the local proxy, not included in production artifacts.
+Use `--port` and `--host` to change the public address; defaults are `http://127.0.0.1:8787` for Cloudflare and `http://127.0.0.1:8888` for Netlify. `BASCIK_SERVER_HOST` can also set the proxy hostname; `BASCIK_SERVER_PORT` and `http.port` do not set its port.
+
+- The proxy is HTTP only, even when the Node server's TLS setting is enabled.
+- Requests may receive 503 while rebuilding or after a failed build; the watcher remains alive and retries after the next edit.
+- Live reload is injected by the local proxy, not included in production artifacts.
 
 Bare `bascik` remains the Node development server. `bascik --build --target ...` still builds once without a development proxy; the generated templates' `preview`, `build`, and `deploy` scripts remain production workflows. See [Cloudflare](/deployment/cloudflare#develop-locally) and [Netlify](/deployment/netlify#develop-locally) for setup.
 
@@ -230,7 +258,7 @@ When re-running `bascik add`:
 - Unmodified files are updated cleanly to newer package versions.
 - If a copied file was customized locally, `bascik add` detects the content hash mismatch and refuses to overwrite it without `--force`.
 
-If `bascik-lock.json` exists but is not valid JSON (for example, after a merge left conflict markers in it), `bascik add` stops before copying anything and names the file. It does not replace the file, because that would drop the records of every other package. Fix the file or delete it to start over.
+> **Broken lockfile.** If `bascik-lock.json` exists but is not valid JSON (for example, after a merge left conflict markers in it), `bascik add` stops before copying anything and names the file. It does not replace the file, because that would drop the records of every other package. Fix the file or delete it to start over.
 
 ## Environment files and the site URL
 
@@ -264,11 +292,15 @@ bascik --build --log
 bascik --build --log ./logs/build.log
 ```
 
-`--log` is only valid together with `--build`; passing it to the dev server or `--server` is an error. The terminal output still stays as the primary log, and the file is an optional diagnostic artifact. If you do not pass `--log`, Bascik does not create a build log file. The log file never contains color codes.
+`--log` is only valid together with `--build`; passing it to the dev server or `--server` is an error.
+
+The terminal output still stays as the primary log, and the file is an optional diagnostic artifact. If you do not pass `--log`, Bascik does not create a build log file. The log file never contains color codes.
 
 ### Terminal colors
 
-Build and dev output is colored when the terminal supports it: green for finished work, yellow for warnings, red for errors, and dim for labels and timings. Piped output and CI logs without a terminal stay plain. Set `NO_COLOR=1` to turn color off, or `FORCE_COLOR=1` to keep it when output is piped.
+Build and dev output is colored when the terminal supports it: green for finished work, yellow for warnings, red for errors, and dim for labels and timings.
+
+Piped output and CI logs without a terminal stay plain. Set `NO_COLOR=1` to turn color off, or `FORCE_COLOR=1` to keep it when output is piped.
 
 ## Machine-readable events (`--events`)
 
@@ -312,7 +344,17 @@ Important rules for targeted builds:
 - **Pages only:** `--only` scopes page transpilation, not static assets. Static assets are still copied and verified.
 - **Production base:** targeted builds require an existing successful full production build. Run `bascik --build` before the first targeted build.
 - **Sitemap and robots:** `sitemap.xml` and `robots.txt` generation is skipped with a warning during targeted builds to prevent delisting pages that were not rebuilt. Run a full `bascik --build` to regenerate whole-site sitemaps.
-- **Owned artifact transactions:** `manifest.json`, `csp-hashes.json`, and `server-scripts.json` are reconciled from a durable source-to-output ownership inventory (`.bascik/dist/ownership.json`). Pages you rebuild are exactly replaced; pages you do not rebuild are retained untouched (for example, an untouched page's server script keeps resolving); outputs a rebuilt page no longer produces (such as a removed dynamic route) are pruned. All of this happens in one staged transaction, so a failed targeted build never corrupts the previous valid artifact set. Rebuilt-only pruning means a source page deleted without a later targeted build is pruned by a full build.
+- **Owned artifact transactions:** `manifest.json`, `csp-hashes.json`, and `server-scripts.json` are reconciled from a durable source-to-output ownership inventory (`.bascik/dist/ownership.json`). See [How Targeted Builds Update the Manifests](#how-targeted-builds-update-the-manifests) below.
+
+### How Targeted Builds Update the Manifests
+
+- **Pages you rebuild** are exactly replaced.
+- **Pages you do not rebuild** are retained untouched (for example, an untouched page's server script keeps resolving).
+- **Outputs a rebuilt page no longer produces** (such as a removed dynamic route) are pruned.
+
+All of this happens in one staged transaction, so a failed targeted build never corrupts the previous valid artifact set.
+
+Rebuilt-only pruning means a source page deleted without a later targeted build is pruned by a full build.
 
 ## Serverless bundles (`--target`)
 
@@ -324,11 +366,27 @@ bascik --build --target cloudflare-workers
 bascik --build --target netlify
 ```
 
-`--target <name>` accepts an official target name, an installed adapter package, or a local file path: an absolute path, or one starting with `./` or `../` (on Windows also `.\` or `..\`, as PowerShell completes it). Anything else is read as a package name. The target is checked before anything is transpiled: a typo of an official target, such as `cloudfare`, fails with `Did you mean --target cloudflare?`, and a missing local adapter file fails with `adapter file not found at <path>`. The default `dist/` is unchanged. The bundle lands in `dist/.bascik/<name>/` with a `public/` upload tree, the compiled request-time code, and a `build-info.json` describing the release. It is rejected together with `--only`, because a deployment bundle must describe one complete release. See the [Cloudflare Adapter](/deployment/cloudflare) and [Netlify Adapter](/deployment/netlify) guides for the full workflows.
+`--target <name>` accepts:
+
+- an official target name,
+- an installed adapter package, or
+- a local file path: an absolute path, or one starting with `./` or `../` (on Windows also `.\` or `..\`, as PowerShell completes it).
+
+Anything else is read as a package name.
+
+The target is checked before anything is transpiled: a typo of an official target, such as `cloudfare`, fails with `Did you mean --target cloudflare?`, and a missing local adapter file fails with `adapter file not found at <path>`.
+
+The default `dist/` is unchanged. The bundle lands in `dist/.bascik/<name>/` with a `public/` upload tree, the compiled request-time code, and a `build-info.json` describing the release.
+
+> **One release.** It is rejected together with `--only`, because a deployment bundle must describe one complete release.
+
+See the [Cloudflare Adapter](/deployment/cloudflare) and [Netlify Adapter](/deployment/netlify) guides for the full workflows.
 
 ## Starting the dev server
 
-When you run `bascik`, Bascik transpiles your pages, starts the built-in HTTP server, and begins watching for changes. By default, it runs over unencrypted plaintext HTTP on port `8080` for zero-friction setup.
+When you run `bascik`, Bascik transpiles your pages, starts the built-in HTTP server, and begins watching for changes.
+
+By default, it runs over unencrypted plaintext HTTP on port `8080` for zero-friction setup.
 
 Typical output:
 
@@ -348,7 +406,19 @@ Port 8080 is in use, trying 8081…
 Server running at http://localhost:8081
 ```
 
-The dev server answers local names (`localhost`, `127.0.0.1`, `[::1]`), any IP address, such as `http://192.168.1.20:8080` from a phone on your network, and the machine's own name. A request for another name, such as a tunnel's, gets `403 Forbidden`, and the terminal names the host with the config that allows it: add it to [`http.allowedHosts`](/configuration#http), or set `allowedHosts: "*"` to answer any host. To allow a name for one run without editing the config, pass `--allowed-hosts local,my-app.ngrok.app` or set `BASCIK_ALLOWED_HOSTS`; the list replaces the configured one, so keep `local` in it. This stops a web page from reaching your dev server through DNS rebinding.
+The dev server answers:
+
+- local names (`localhost`, `127.0.0.1`, `[::1]`),
+- any IP address, such as `http://192.168.1.20:8080` from a phone on your network, and
+- the machine's own name.
+
+A request for another name, such as a tunnel's, gets `403 Forbidden`, and the terminal names the host with the config that allows it.
+
+To allow it, add it to [`http.allowedHosts`](/configuration#http), or set `allowedHosts: "*"` to answer any host.
+
+To allow a name for one run without editing the config, pass `--allowed-hosts local,my-app.ngrok.app` or set `BASCIK_ALLOWED_HOSTS`; the list replaces the configured one, so keep `local` in it.
+
+This stops a web page from reaching your dev server through DNS rebinding.
 
 If you explicitly configure the server to run with TLS (`http.tls.enabled: true` in `bascik.config.ts`), Bascik will serve over HTTPS (default port `8443`) and generate local TLS certificates if needed via `mkcert` or `openssl` fallback.
 
@@ -380,9 +450,23 @@ While the dev server is active, Bascik incrementally updates your build as files
 
 ## Transpilation and build errors
 
-Development and production builds handle page failures differently. The dev server logs a failed page, finishes booting, and continues serving every page that compiled successfully. Saving a fix retries that page without requiring a server restart.
+Development and production builds handle page failures differently.
 
-`bascik --build` treats missing or unreadable configured directories (except a missing default `src/components/`, which means no components), a folder inside one, or a component file, stylesheet, or script, that cannot be read (`could not read folder "src/pages/drafts"`, `could not read component file "src/components/book-card.html"`), pages without a non-empty `<body>`, runaway component expansion (a page over the [`components.expansionLimits`](/configuration#componentsexpansionlimits) of 10,000 component instances or 50 Mi characters), and output directory or file write failures as hard errors. It checks that it can write the output directory and the private build folder beside it (`.bascik/dist`) before compiling, so a read-only folder stops the build at once with `[bascik] error: cannot write the private build folder ".bascik/dist" (EACCES)`. Under the default [`scripts.onBuildScriptError: "error"`](/configuration#scripts), the first build-script failure stops the build at once; other page failures are collected and reported together as `Build failed with N page error(s)`, each with its project-relative path. A build, routes, or server script error prints itself as it happens, so the summary leaves it out and counts it, as in `Build failed with 3 page errors (1 printed above):`. The build then exits nonzero and does not print `Build complete`.
+The dev server logs a failed page, finishes booting, and continues serving every page that compiled successfully. Saving a fix retries that page without requiring a server restart.
+
+`bascik --build` treats these as hard errors:
+
+- missing or unreadable configured directories (except a missing default `src/components/`, which means no components)
+- a folder inside one, or a component file, stylesheet, or script, that cannot be read (`could not read folder "src/pages/drafts"`, `could not read component file "src/components/book-card.html"`)
+- pages without a non-empty `<body>`
+- runaway component expansion (a page over the [`components.expansionLimits`](/configuration#componentsexpansionlimits) of 10,000 component instances or 50 Mi characters)
+- output directory or file write failures
+
+It checks that it can write the output directory and the private build folder beside it (`.bascik/dist`) before compiling, so a read-only folder stops the build at once with `[bascik] error: cannot write the private build folder ".bascik/dist" (EACCES)`.
+
+Under the default [`scripts.onBuildScriptError: "error"`](/configuration#scripts), the first build-script failure stops the build at once; other page failures are collected and reported together as `Build failed with N page error(s)`, each with its project-relative path.
+
+A build, routes, or server script error prints itself as it happens, so the summary leaves it out and counts it, as in `Build failed with 3 page errors (1 printed above):`. The build then exits nonzero and does not print `Build complete`.
 
 ```terminal
 Build failed with 2 page errors:
@@ -392,7 +476,11 @@ Build failed with 2 page errors:
     write output: EACCES: permission denied
 ```
 
-Unresolved component tags remain transpilation warnings and never fail a build. `bascik --check` lists them as warnings (exit code 0); pass `--strict` to make them fail, which turns that command into the CI gate for component references. Tags that belong to a custom element or library can be declared in [`components.external`](/configuration#componentsexternal) so neither the build warning nor `--check` reports them, which is what lets `--check --strict` pass on a site that uses them.
+Unresolved component tags remain transpilation warnings and never fail a build.
+
+`bascik --check` lists them as warnings (exit code 0); pass `--strict` to make them fail, which turns that command into the CI gate for component references.
+
+Tags that belong to a custom element or library can be declared in [`components.external`](/configuration#componentsexternal) so neither the build warning nor `--check` reports them, which is what lets `--check --strict` pass on a site that uses them.
 
 Component transpilation failure:
 
@@ -440,7 +528,9 @@ Projects created with `npm create bascik` have the language server installed. In
 ℹ  per-file checks skipped: install @bascik/language-server to run them (npm install --save-dev @bascik/language-server)
 ```
 
-The language server also works on its own, with no `bascik` involved, as `npx bascik-language-server --check`. That is the right tool for a shared component library that has no site of its own. See [Linter](/tools/linter) for what it covers and how to suppress a finding.
+The language server also works on its own, with no `bascik` involved, as `npx bascik-language-server --check`.
+
+That is the right tool for a shared component library that has no site of its own. See [Linter](/tools/linter) for what it covers and how to suppress a finding.
 
 Findings are grouped by category with every location listed, brief explanations, and near-match suggestions:
 
@@ -476,7 +566,9 @@ Per-file checks (2)
 ✓ 31 files checked by @bascik/language-server
 ```
 
-Project-level findings (missing site URL, config validation, pages directory) cite the config file in use, such as `bascik.config.ts`, or `no bascik.config file, defaults in use` when the project has none. `dist/` spec violations are reported as `file:line:col`, and the summary reads `1 of 3 dist/ HTML files fail WHATWG spec (parse5)` when any fail. If a failing file contains a tag listed under components with no matching file, the finding says that tag probably caused it.
+Project-level findings (missing site URL, config validation, pages directory) cite the config file in use, such as `bascik.config.ts`, or `no bascik.config file, defaults in use` when the project has none.
+
+`dist/` spec violations are reported as `file:line:col`, and the summary reads `1 of 3 dist/ HTML files fail WHATWG spec (parse5)` when any fail. If a failing file contains a tag listed under components with no matching file, the finding says that tag probably caused it.
 
 ### Check Reference
 
@@ -501,21 +593,35 @@ Project-level findings (missing site URL, config validation, pages directory) ci
 
 The per-file checks, from `@bascik/language-server`:
 
-| Check                                                                                               | Rule id                     | Severity                 |
-| --------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------ |
-| Unknown `data-bascik-*` attributes                                                                  | `unknown-bascik-attribute`  | Warning                  |
-| A script tag with two directives, such as `data-bascik-build` and `data-bascik-server`              | `script-mode-conflict`      | Error                    |
-| A value on `data-bascik-build` or `data-bascik-build-once` (`data-bascik-build="page"`)             | `unknown-directive-value`   | Warning                  |
-| A declared component prop passed without the `data-bascik-prop-` prefix (auto-fixable with `--fix`) | `missing-prop-prefix`       | Warning                  |
-| API route file with no recognized method export and no default export                               | `missing-method-handler`    | Error                    |
-| Method-like API export with wrong casing (`get`, `Post`)                                            | `invalid-method-case`       | Warning                  |
-| A `_middleware.ts` file in the API folder                                                           | `middleware-unsupported`    | Error                    |
-| Component template convention (`<style>` above markup, `<script>` below markup)                     | `component-structure-order` | Warning                  |
-| CSS or JavaScript in a component that cannot be scoped                                              | `css-*`, `js-*`             | Error or warning by rule |
+| Check                                                                                               | Rule id                                | Severity                 |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------------------ |
+| Unknown `data-bascik-*` attributes                                                                  | `unknown-bascik-attribute`             | Warning                  |
+| A script tag with two directives, such as `data-bascik-build` and `data-bascik-server`              | `script-mode-conflict`                 | Error                    |
+| A value on `data-bascik-build` or `data-bascik-build-once` (`data-bascik-build="page"`)             | `unknown-directive-value`              | Warning                  |
+| A declared component prop passed without the `data-bascik-prop-` prefix (auto-fixable with `--fix`) | `missing-prop-prefix`                  | Warning                  |
+| API route file with no recognized method export and no default export                               | `missing-method-handler`               | Error                    |
+| Method-like API export with wrong casing (`get`, `Post`)                                            | `invalid-method-case`                  | Warning                  |
+| A `_middleware.ts` file in the API folder                                                           | `middleware-unsupported`               | Error                    |
+| Component template convention (`<style>` above markup, `<script>` below markup)                     | `component-structure-order`            | Warning                  |
+| An inline build, routes, server or stream script with no `export default`                           | `server-script-missing-default-export` | Error                    |
+| A server or stream script that imports `@bascik/bascik` other than `@bascik/bascik/html`            | `server-script-bascik-import`          | Error                    |
+| CSS or JavaScript in a component that cannot be scoped                                              | `css-*`, `js-*`                        | Error or warning by rule |
 
-The language server knows more rules than these, such as undeclared props and slots and unsafe patterns in server scripts. They are all reported by `bascik --check` too. See [Linter](/tools/linter) for the full list and how to suppress one by its rule id. Hints, which are advice for the editor, are not reported by `--check`, so they never fail a CI run.
+The language server knows more rules than these, such as undeclared props and slots and unsafe patterns in server scripts. They are all reported by `bascik --check` too. See [Linter](/tools/linter) for the full list and how to suppress one by its rule id.
 
-A component counts as used when its start tag is written anywhere `bascik --check` reads markup: a page, another component, the body of a build, server or stream script, the `src=` module of one, or a local module (`./`, `../` or `@/`) any of those import, followed through their own imports. A tag counts whether it sits on one line or its attributes start on the next (`<cta-band` then a line break), the way a browser reads it, and a tag written in a template literal counts too. A tag in a client-side `<script>`, or in a package, does not. What the check cannot see is a tag name built in code, such as `` `<card-${kind}>` `` or `"<" + tag`: when any script does that, each unused component carries a note that names the file and line, because it may be used there:
+Hints, which are advice for the editor, are not reported by `--check`, so they never fail a CI run.
+
+#### When a Component Counts as Used
+
+A component counts as used when its start tag is written anywhere `bascik --check` reads markup:
+
+- a page or another component
+- the body of a build, server or stream script, or the `src=` module of one
+- a local module (`./`, `../` or `@/`) any of those import, followed through their own imports
+
+A tag counts whether it sits on one line or its attributes start on the next (`<cta-band` then a line break), the way a browser reads it, and a tag written in a template literal counts too. A tag in a client-side `<script>`, or in a package, does not.
+
+What the check cannot see is a tag name built in code, such as `` `<card-${kind}>` `` or `"<" + tag`: when any script does that, each unused component carries a note that names the file and line, because it may be used there:
 
 ```text
 Unused components (1)
@@ -534,13 +640,17 @@ export default defineConfig({
 });
 ```
 
-The `dist-html-spec` check requires [parse5](https://parse5.js.org/), the reference WHATWG HTML5 parser, to be installed as a dev dependency. When parse5 is present, `--check` parses every compiled HTML file in `dist/` and reports any spec violation with a `file:line:col [error-code]` location. When parse5 is not installed, `--check` prints a one-line hint but does not fail:
+#### Spec and Configuration Findings
+
+The `dist-html-spec` check requires [parse5](https://parse5.js.org/), the reference WHATWG HTML5 parser, to be installed as a dev dependency.
+
+When parse5 is present, `--check` parses every compiled HTML file in `dist/` and reports any spec violation with a `file:line:col [error-code]` location. When parse5 is not installed, `--check` prints a one-line hint but does not fail:
 
 ```sh
 npm install --save-dev parse5
 ```
 
-`missing-required-prop` is intentionally not emitted. The cheap whole-project heuristic (template has a `data-bascik-prop-*` placeholder, no usage appears to supply it) produced noisy false positives across conditional markup and dynamic content injection paths, so it was removed rather than made misleading.
+> **Removed rule.** `missing-required-prop` is intentionally not emitted. The cheap whole-project heuristic (template has a `data-bascik-prop-*` placeholder, no usage appears to supply it) produced noisy false positives across conditional markup and dynamic content injection paths, so it was removed rather than made misleading.
 
 Every configuration validation finding is an error, because each one also stops `bascik` and `bascik --build` at startup: a missing `pipeline.exec[].script`, an unreadable `http.tls.keyFile` or `http.tls.certFile`, and a missing `pipeline.watchPaths[]` or `assets.inlineStyles[]` path alike. A project that passes `bascik --check` starts without a configuration error.
 
@@ -564,13 +674,31 @@ Pass `--typescript` to also report TypeScript errors in `<script type="text/type
 bascik --check --typescript
 ```
 
-Each error is a per-file finding at its line and column, with TypeScript's error number as its category, such as `TS2322`, and makes the command exit with code 1. TypeScript is not a dependency of Bascik: the check uses the project's own `typescript` package, or, when the project cannot resolve one, a `typescript` the language server package `@bascik/language-server` can resolve from where it is installed (a pnpm strict layout or a global install, for example). It must be TypeScript 5 or 6 (`npm install --save-dev typescript@6`). TypeScript 7 publishes no language service for other programs, and TypeScript 4 cannot resolve `.ts` imports as Bascik does, so both are skipped. Without a usable TypeScript, the report has one line saying why, the rest of the check runs, and the exit code is unchanged. Without `--typescript`, TypeScript errors are never reported, so an existing project's check does not start failing.
+Each error is a per-file finding at its line and column, with TypeScript's error number as its category, such as `TS2322`, and makes the command exit with code 1.
+
+#### Which TypeScript It Uses
+
+TypeScript is not a dependency of Bascik. The check uses:
+
+1. the project's own `typescript` package, or,
+2. when the project cannot resolve one, a `typescript` the language server package `@bascik/language-server` can resolve from where it is installed (a pnpm strict layout or a global install, for example).
+
+It must be TypeScript 5 or 6 (`npm install --save-dev typescript@6`). TypeScript 7 publishes no language service for other programs, and TypeScript 4 cannot resolve `.ts` imports as Bascik does, so both are skipped.
+
+Without a usable TypeScript, the report has one line saying why, the rest of the check runs, and the exit code is unchanged.
+
+Without `--typescript`, TypeScript errors are never reported, so an existing project's check does not start failing.
 
 ### Auto-fixing with `--fix`
 
-Pass `--fix` to rewrite the findings that have exactly one correct fix, then report what remains. Fixes are applied by the language server, so `--fix` needs it installed: without it, `bascik --check --fix` exits with code 1 and changes nothing.
+Pass `--fix` to rewrite the findings that have exactly one correct fix, then report what remains.
 
-Two rules are fixable. `missing-prop-prefix`: a declared prop passed as a plain attribute becomes a `data-bascik-prop-*` attribute. `prefer-self-closing-component`: `<my-card></my-card>` becomes `<my-card />` when the component has no slots.
+> **Language server.** Fixes are applied by the language server, so `--fix` needs it installed: without it, `bascik --check --fix` exits with code 1 and changes nothing.
+
+Two rules are fixable:
+
+- `missing-prop-prefix`: a declared prop passed as a plain attribute becomes a `data-bascik-prop-*` attribute.
+- `prefer-self-closing-component`: `<my-card></my-card>` becomes `<my-card />` when the component has no slots.
 
 ```sh
 bascik --check --fix
@@ -637,9 +765,15 @@ Schema:
 }
 ```
 
-`distHtmlChecked` is the number of `dist/` HTML files parse5 validated, or `null` when `dist/` does not exist or parse5 is not installed. `distHtmlSpecHintNeeded` is `true` when `dist/` has HTML files but parse5 is absent.
+The fields:
 
-`perFileChecked` is the number of files the language server checked, or `null` when it is not installed or too old, in which case `perFileHintNeeded` is `true`. `perFileNotes` holds one line for each thing the per-file checks could not do, such as `--typescript` without a usable TypeScript. `fixedFiles` lists the files `--fix` rewrote. A finding from the language server has `"source": "language-server"` and a `column`; its `category` is the rule id. An `unused-component` finding has a `note` when a script builds a tag name in code (see [Static analysis](#static-analysis-with-bascik-check) above).
+- `distHtmlChecked` is the number of `dist/` HTML files parse5 validated, or `null` when `dist/` does not exist or parse5 is not installed.
+- `distHtmlSpecHintNeeded` is `true` when `dist/` has HTML files but parse5 is absent.
+- `perFileChecked` is the number of files the language server checked, or `null` when it is not installed or too old, in which case `perFileHintNeeded` is `true`.
+- `perFileNotes` holds one line for each thing the per-file checks could not do, such as `--typescript` without a usable TypeScript.
+- `fixedFiles` lists the files `--fix` rewrote.
+
+A finding from the language server has `"source": "language-server"` and a `column`; its `category` is the rule id. An `unused-component` finding has a `note` when a script builds a tag name in code (see [Static analysis](#static-analysis-with-bascik-check) above).
 
 `bascik --check` exits with code `1` when errors are found (or warnings under `--strict`), which makes it suitable for CI:
 
@@ -647,7 +781,7 @@ Schema:
 bascik --check && bascik --build
 ```
 
-`bascik --check` does **not** validate CSS or JavaScript syntax. Use those tools immediately around it rather than treating them as a separate, later concern:
+> **Syntax.** `bascik --check` does **not** validate CSS or JavaScript syntax. Use those tools immediately around it rather than treating them as a separate, later concern:
 
 | Tool                                  | What it catches                                                             | How to use                                                                                                                                                           |
 | ------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -759,7 +893,9 @@ Run `bascik --build` to write deployment-ready files to `dist/`:
 bascik --build
 ```
 
-The output uses root-relative asset paths (for example `/css/styles.css`) and must be served by an HTTP server. Opening files directly with `file://` will break stylesheet and script loading.
+The output uses root-relative asset paths (for example `/css/styles.css`) and must be served by an HTTP server.
+
+> **`file://`.** Opening files directly with `file://` will break stylesheet and script loading.
 
 For guidance on deploying to static hosts or running the production server, see [Deployment Overview](/deployment).
 
@@ -820,7 +956,13 @@ Then open the URL printed by `http-server` (default: `http://127.0.0.1:8080`).
 
 ## Editor setup and output inspection
 
-**VS Code false positives.** VS Code's built-in HTML checker joins every classic `<script>` (one without `type="module"`) in a file into one JavaScript file, so two Bascik scripts that each `export default` show "A module cannot have multiple default exports." Bascik runs each build and server script on its own, and wraps each component script in its own scope, so that error is false. Plain `<script>` blocks in a page still share the browser's global scope, so the same top-level `const` in two page scripts is a real error. `npm create bascik` and `bascik init` turn this check off in `.vscode/settings.json`, and the [Bascik extension](/tools/vscode-extension#several-scripts-in-one-file) offers to add it in a Bascik workspace that has no value set. For other projects, add this to `.vscode/settings.json`:
+### VS Code False Positives
+
+VS Code's built-in HTML checker joins every classic `<script>` (one without `type="module"`) in a file into one JavaScript file, so two Bascik scripts that each `export default` show "A module cannot have multiple default exports."
+
+Bascik runs each build and server script on its own, and wraps each component script in its own scope, so that error is false. Plain `<script>` blocks in a page still share the browser's global scope, so the same top-level `const` in two page scripts is a real error.
+
+`npm create bascik` and `bascik init` turn this check off in `.vscode/settings.json`, and the [Bascik extension](/tools/vscode-extension#several-scripts-in-one-file) offers to add it in a Bascik workspace that has no value set. For other projects, add this to `.vscode/settings.json`:
 
 ```json
 {
@@ -828,9 +970,17 @@ Then open the URL printed by `http-server` (default: `http://127.0.0.1:8080`).
 }
 ```
 
-**Linter warnings about the page head.** webhint, axe, html-validate, and similar editor linters read source files, so they report a missing charset, viewport, or `<title>` that a head component or build script adds at build time. Third-party linters are opt-in: `npm create bascik` and `bascik init` do not install them or create or modify their config files. Check the built page in `dist/` before changing a source page; [Editor Linters Read Source](/testing/linting#editor-linters-read-source) lists every such warning and has copyable settings.
+### Linter Warnings About the Page Head
 
-**Inspect `dist/` directly.** Both the dev server and `bascik --build` write compiled HTML to `dist/` on disk. This is the fastest way to confirm what Bascik emitted:
+webhint, axe, html-validate, and similar editor linters read source files, so they report a missing charset, viewport, or `<title>` that a head component or build script adds at build time.
+
+Third-party linters are opt-in: `npm create bascik` and `bascik init` do not install them or create or modify their config files.
+
+Check the built page in `dist/` before changing a source page; [Editor Linters Read Source](/testing/linting#editor-linters-read-source) lists every such warning and has copyable settings.
+
+### Inspect `dist/` Directly
+
+Both the dev server and `bascik --build` write compiled HTML to `dist/` on disk. This is the fastest way to confirm what Bascik emitted:
 
 - custom component tags should be gone
 - scoped class names should be present where component CSS applies

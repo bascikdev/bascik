@@ -1,10 +1,14 @@
 # Stream Scripts
 
-Imagine a dashboard or book page where the navigation, header, and sidebar are ready immediately, but live account metrics or customer reviews depend on a slower database query. Stream scripts let you flush the static page shell and placeholder markup to the browser right away, streaming the resolved HTML chunks into the open response as asynchronous backend tasks finish.
+Imagine a dashboard or book page where the navigation, header, and sidebar are ready immediately, but live account metrics or customer reviews depend on a slower database query.
+
+Stream scripts let you flush the static page shell and placeholder markup to the browser right away, streaming the resolved HTML chunks into the open response as asynchronous backend tasks finish.
 
 ## See it in action
 
-This is a recording of a real page served by the Bascik dev server. The skeleton and the page shell paint first, and the metric card replaces the skeleton in place when the slow work finishes (the page waits two seconds on purpose, so the swap is easy to see). There is no layout shift and no client-side fetching:
+This is a recording of a real page served by the Bascik dev server. The skeleton and the page shell paint first, and the metric card replaces the skeleton in place when the slow work finishes (the page waits two seconds on purpose, so the swap is easy to see).
+
+There is no layout shift and no client-side fetching:
 
 ![A browser loading a dashboard page. A Loading live metrics skeleton is shown first, and after about two seconds a card reading 99.99% uptime across 3 regions replaces it in place](/assets/demos/stream@2x.webp)
 
@@ -21,7 +25,9 @@ The preview below cycles through the streaming lifecycle: the static header and 
 
 When people first see this in action, the natural reaction is: _Wait, how does dynamic loading work without client-side JavaScript or a framework runtime?_
 
-Here is the secret: browsers have natively supported incremental HTML parsing since the 1990s. When a web server sends standard chunked HTTP data, the browser immediately constructs the DOM, downloads stylesheets, and paints the initial HTML markup, all while keeping the network connection open.
+Here is the secret: browsers have natively supported incremental HTML parsing since the 1990s.
+
+When a web server sends standard chunked HTTP data, the browser immediately constructs the DOM, downloads stylesheets, and paints the initial HTML markup, all while keeping the network connection open.
 
 When you tag a `<script>` with `data-bascik-stream`, Bascik leverages this native browser capability:
 
@@ -30,7 +36,9 @@ When you tag a `<script>` with `data-bascik-stream`, Bascik leverages this nativ
 3. **Progressive Document Flush:** As soon as the async task resolves, Bascik flushes the generated HTML chunk across the open connection. A script that [yields](#yield-rows-as-they-arrive) flushes one chunk per yielded value.
 4. **Pure CSS Transition:** Standard modern CSS (like `:has(.result)` or container states) automatically hides the placeholder and displays the streamed HTML the moment the chunk arrives.
 
-Zero client JavaScript is needed. No React runtime, no hydration phase, no virtual DOM diffing, and no client-side `fetch()` polling. It is standard HTML delivered over standard HTTP streams in source order.
+Zero client JavaScript is needed. No React runtime, no hydration phase, no virtual DOM diffing, and no client-side `fetch()` polling.
+
+It is standard HTML delivered over standard HTTP streams in source order.
 
 ```html
 <section class="feed-panel" aria-busy="true">
@@ -49,7 +57,9 @@ Zero client JavaScript is needed. No React runtime, no hydration phase, no virtu
 </section>
 ```
 
-Developers familiar with [React Server Components (RSC)](https://react.dev/reference/rsc/server-components) or [progressive streaming SSR](https://react.dev/reference/react-dom/server/renderToPipeableStream#streaming-more-content-as-it-loads) will recognize the value of progressive delivery. Unlike client-hydrated component trees or client-side DOM reconciliation runtimes, Bascik streams ordinary vanilla HTML in one document response in source order. No Bascik client library is injected into the browser.
+Developers familiar with [React Server Components (RSC)](https://react.dev/reference/rsc/server-components) or [progressive streaming SSR](https://react.dev/reference/react-dom/server/renderToPipeableStream#streaming-more-content-as-it-loads) will recognize the value of progressive delivery.
+
+Unlike client-hydrated component trees or client-side DOM reconciliation runtimes, Bascik streams ordinary vanilla HTML in one document response in source order. No Bascik client library is injected into the browser.
 
 > **Choosing script execution modes:**
 >
@@ -59,11 +69,15 @@ Developers familiar with [React Server Components (RSC)](https://react.dev/refer
 >
 > The [scripts overview](/scripts) compares every script directive, including `data-bascik-build-once` and `data-bascik-routes`, side by side.
 >
-> _Note:_ Request-time streaming requires something that executes code per request: the Bascik [dev server](/development-server), the [production server](/production-server), or a serverless function generated by a build `--target` such as the [Cloudflare Adapter](/deployment/cloudflare). A static-only CDN serving pre-rendered HTML cannot stream anything. For security guidelines when interpolating user data, see [Escaping and injection](/scripts/server#escaping-and-injection).
+> _Note:_ Request-time streaming requires something that executes code per request: the Bascik [dev server](/development-server), the [production server](/production-server), or a serverless function generated by a build `--target` such as the [Cloudflare Adapter](/deployment/cloudflare). A static-only CDN serving pre-rendered HTML cannot stream anything.
+>
+> For security guidelines when interpolating user data, see [Escaping and injection](/scripts/server#escaping-and-injection).
 
 ### TypeScript
 
-A stream script can be TypeScript the way a [server script](/scripts/server#typescript) can: a `src=` `.ts` module, or an inline block marked `type="text/typescript"`. Bascik strips the types before it runs, on Node and in the Cloudflare Worker, and errors keep the source's lines. A TypeScript mistake fails the build, not the request, with the same message on Node and Cloudflare.
+A stream script can be TypeScript the way a [server script](/scripts/server#typescript) can: a `src=` `.ts` module, or an inline block marked `type="text/typescript"`.
+
+Bascik strips the types before it runs, on Node and in the Cloudflare Worker, and errors keep the source's lines. A TypeScript mistake fails the build, not the request, with the same message on Node and Cloudflare.
 
 <!-- demo:ts-stream-usage -->
 
@@ -98,7 +112,9 @@ A stream script can be TypeScript the way a [server script](/scripts/server#type
 </html>
 ```
 
-The Output is the whole `<body>` that `bascik --server` streamed for `GET /stock`, reformatted for reading. The list arrives in the slot the script left, after the heading has already been sent. There is no Preview because this docs site is static and runs no stream script.
+The Output is the whole `<body>` that `bascik --server` streamed for `GET /stock`, reformatted for reading. The list arrives in the slot the script left, after the heading has already been sent.
+
+There is no Preview because this docs site is static and runs no stream script.
 
 <!-- demo:ts-stream-output-html -->
 
@@ -112,7 +128,9 @@ The Output is the whole `<body>` that `bascik --server` streamed for `GET /stock
 
 ## Execution Model & Request Flow
 
-Stream scripts share the standard server handler signature: `(request, context, { signal })`. With stream scripts, one key architectural difference applies: the server does not wait for stream scripts before committing HTTP response headers.
+Stream scripts share the standard server handler signature: `(request, context, { signal })`.
+
+With stream scripts, one key architectural difference applies: the server does not wait for stream scripts before committing HTTP response headers.
 
 ```html
 <script data-bascik-stream>
@@ -137,15 +155,21 @@ When a page contains both `data-bascik-server` and `data-bascik-stream` blocks:
 2. **Phase 2 (Commit & Early Flush):** HTTP headers and all static HTML bytes up to the first `data-bascik-stream` tag are committed and sent immediately to the browser.
 3. **Phase 3 (Streaming Output):** Static segments and stream script outputs are emitted in strict document source order. While the server executes stream jobs concurrently with bounded concurrency, chunks are flushed sequentially so the HTML stream remains valid.
 
-> **Placement tip:** A slow `data-bascik-server` script on a page delays the initial response commit for the entire page. If a data operation is slow or latency-sensitive, use `data-bascik-stream` instead. See a live demonstration of this execution flow on our [mixed server and stream demo](https://cloudflare-adapter.bascik.dev/mixed).
+> **Placement tip:** A slow `data-bascik-server` script on a page delays the initial response commit for the entire page.
+>
+> If a data operation is slow or latency-sensitive, use `data-bascik-stream` instead. See a live demonstration of this execution flow on our [mixed server and stream demo](https://cloudflare-adapter.bascik.dev/mixed).
 
 ## Placeholders That Do Not Shift Layout
 
-Whatever HTML you write before a `<script data-bascik-stream>` tag is sent in the initial chunk and displayed while the script executes. Bascik does not inject synthetic wrappers or client loaders. The placeholder gives way to the streaming result through standard HTML and CSS.
+Whatever HTML you write before a `<script data-bascik-stream>` tag is sent in the initial chunk and displayed while the script executes.
+
+Bascik does not inject synthetic wrappers or client loaders. The placeholder gives way to the streaming result through standard HTML and CSS.
 
 ## Recipe A: Reserved Box (Default Pattern)
 
-Wrap the placeholder and script in a container that reserves its typical dimensions using `min-block-size` for text blocks or `aspect-ratio` for media elements. Include `aria-busy="true"` on the container and `role="status"` on the placeholder text so assistive technologies announce the pending state:
+Wrap the placeholder and script in a container that reserves its typical dimensions using `min-block-size` for text blocks or `aspect-ratio` for media elements.
+
+Include `aria-busy="true"` on the container and `role="status"` on the placeholder text so assistive technologies announce the pending state:
 
 ```html
 <!-- src/components/account-panel.html -->
@@ -183,12 +207,16 @@ Wrap the placeholder and script in a container that reserves its typical dimensi
 
 ### How Visual Swap Works
 
-Because Bascik adds no client runtime, previously flushed DOM nodes cannot be removed without client code. The streaming result is appended where the `<script>` tag lived in the DOM. The visual swap is achieved with author CSS:
+Because Bascik adds no client runtime, previously flushed DOM nodes cannot be removed without client code.
+
+The streaming result is appended where the `<script>` tag lived in the DOM. The visual swap is achieved with author CSS:
 
 - **Pattern 1: One-Cell CSS Grid Stack (Recommended):** Set `display: grid` and place children in `grid-area: 1 / 1`. The arrived `.result` paints directly over the `.pending` placeholder.
 - **Pattern 2: CSS `:has()` Parent Selector:** Use `.panel:has(> .result) > .pending { display: none; }` to hide the placeholder element once the `.result` child arrives in the DOM.
 
-> **Accessibility consideration:** CSS visual overlay or `:has()` hiding visually swaps elements, but CSS alone cannot change the container's `aria-busy` attribute. For static streaming where no client script is desired, avoid leaving an indefinite `aria-busy="true"` container if assistive technology requires state settlement, or add a small progressive enhancement script to toggle attributes once loaded.
+> **Accessibility consideration:** CSS visual overlay or `:has()` hiding visually swaps elements, but CSS alone cannot change the container's `aria-busy` attribute.
+>
+> For static streaming where no client script is desired, avoid leaving an indefinite `aria-busy="true"` container if assistive technology requires state settlement, or add a small progressive enhancement script to toggle attributes once loaded.
 
 ## Recipe B: Skeleton Shimmer
 
@@ -242,19 +270,37 @@ Add a loading animation with pure CSS keyframes, accounting for [prefers-reduced
 
 ## Recipe C: Priority Source Order with CSS Positioning (The Early-Paint Footer Trick)
 
-In Bascik streaming, source order is network delivery order: after all `data-bascik-server` scripts finish, markup before the first `<script data-bascik-stream>` tag is flushed without waiting for stream results. Static markup after a slow stream waits too; later jobs finishing first cannot bypass it.
+In Bascik streaming, source order is network delivery order: after all `data-bascik-server` scripts finish, markup before the first `<script data-bascik-stream>` tag is flushed without waiting for stream results.
 
-As an optional layout technique, place independent shell content such as help, a sidebar, or the **footer** before the first stream tag in source. Use Flexbox `order` or CSS Grid `grid-template-areas` on a shared layout container to display it below the streamed content. The homepage and [Cloudflare adapter stream demo](https://cloudflare-adapter.bascik.dev/stream) use this early-paint footer pattern.
+Static markup after a slow stream waits too; later jobs finishing first cannot bypass it.
 
-This lets the browser paint the shell while streams are pending, without client-side relocation or a Bascik runtime. Reserve space for expected results with `min-block-size` or `aspect-ratio` when layout stability matters: source reordering alone does not prevent layout shifts. Deferred and module scripts may still wait for parsing to finish, so early markup does not guarantee early interactivity.
+As an optional layout technique, place independent shell content such as help, a sidebar, or the **footer** before the first stream tag in source. Use Flexbox `order` or CSS Grid `grid-template-areas` on a shared layout container to display it below the streamed content.
 
-**Keep logical source order by default.** Choose this option only when both the source reading order and visual layout remain understandable. CSS changes neither screen-reader order nor keyboard tab order; avoid it for sequential forms, instructions, or controls whose order matters. See [W3C CSS Grid Placement](https://www.w3.org/TR/css-grid-1/#order-accessibility). Authentication and authorization must still run before streaming, and protected content must not become unconditional static shell markup.
+The homepage and [Cloudflare adapter stream demo](https://cloudflare-adapter.bascik.dev/stream) use this early-paint footer pattern.
 
-To verify the technique, deliberately hold a stream unresolved and check that the intended shell bytes arrive before releasing it. Check desktop and mobile geometry with JavaScript disabled, keyboard navigation, and success, empty, and error results. The following examples illustrate layout options to adapt, not a requirement to reorder every streaming page.
+This lets the browser paint the shell while streams are pending, without client-side relocation or a Bascik runtime. Two limits:
+
+- Reserve space for expected results with `min-block-size` or `aspect-ratio` when layout stability matters: source reordering alone does not prevent layout shifts.
+- Deferred and module scripts may still wait for parsing to finish, so early markup does not guarantee early interactivity.
+
+> **Keep logical source order by default.** Choose this option only when both the source reading order and visual layout remain understandable.
+>
+> CSS changes neither screen-reader order nor keyboard tab order; avoid it for sequential forms, instructions, or controls whose order matters. See [W3C CSS Grid Placement](https://www.w3.org/TR/css-grid-1/#order-accessibility).
+>
+> Authentication and authorization must still run before streaming, and protected content must not become unconditional static shell markup.
+
+To verify the technique:
+
+1. Deliberately hold a stream unresolved and check that the intended shell bytes arrive before releasing it.
+2. Check desktop and mobile geometry with JavaScript disabled, keyboard navigation, and success, empty, and error results.
+
+The following examples illustrate layout options to adapt, not a requirement to reorder every streaming page.
 
 ### Option 1: Multi-Slot Grid with In-Place Skeleton Swapping (Recommended)
 
-When rendering multiple independent streaming sections (like cards in a dashboard), place **all skeleton placeholders first** in the initial HTML chunk before the streaming script slots, and assign them to named CSS grid areas. As each stream chunk resolves, its arrived card lands in the corresponding grid area, and CSS `:has()` swaps out only that specific skeleton:
+When rendering multiple independent streaming sections (like cards in a dashboard), place **all skeleton placeholders first** in the initial HTML chunk before the streaming script slots, and assign them to named CSS grid areas.
+
+As each stream chunk resolves, its arrived card lands in the corresponding grid area, and CSS `:has()` swaps out only that specific skeleton:
 
 ```html
 <!-- src/pages/dashboard.html -->
@@ -440,7 +486,9 @@ When rendering multiple independent streaming sections (like cards in a dashboar
 
 ### Option 4: Zero-Placeholder Progressive Append Flow
 
-If you want content to append progressively as it streams in without showing placeholders upfront, simply omit the placeholder markup before the `<script data-bascik-stream>` tags. The browser constructs and renders each element as soon as its stream chunk is flushed:
+If you want content to append progressively as it streams in without showing placeholders upfront, simply omit the placeholder markup before the `<script data-bascik-stream>` tags.
+
+The browser constructs and renders each element as soon as its stream chunk is flushed:
 
 ```html
 <!-- src/pages/feed.html -->
@@ -471,7 +519,11 @@ To append many items from one source, one script that [yields each item](#yield-
 
 ## Yield rows as they arrive
 
-A stream script that returns sends its markup in one piece, when all of it is ready. When the markup is a list whose rows come from a slow source one at a time (a database cursor, a paged API, several calls), write the script as an async generator: `export default async function*`, with a `yield` for each row. Bascik sends every yielded value to the browser as soon as the script yields it, in the order it yields them, into the place the script tag was. It is one script and one response, and still no client JavaScript.
+A stream script that returns sends its markup in one piece, when all of it is ready.
+
+When the markup is a list whose rows come from a slow source one at a time (a database cursor, a paged API, several calls), write the script as an async generator: `export default async function*`, with a `yield` for each row.
+
+Bascik sends every yielded value to the browser as soon as the script yields it, in the order it yields them, into the place the script tag was. It is one script and one response, and still no client JavaScript.
 
 This page lists books from a source that takes a moment per book:
 
@@ -527,7 +579,9 @@ export async function* loadBooks(): AsyncGenerator<Book> {
 }
 ```
 
-These are the chunks `bascik --server` sent for `GET /reading-list`, with the time each one arrived. The heading is in the browser before the first book exists, and each book follows 400 milliseconds after the last:
+These are the chunks `bascik --server` sent for `GET /reading-list`, with the time each one arrived.
+
+The heading is in the browser before the first book exists, and each book follows 400 milliseconds after the last:
 
 ```text
   34 ms  <!doctype html> ... <h1>Reading list</h1> <ul>
@@ -539,19 +593,27 @@ These are the chunks `bascik --server` sent for `GET /reading-list`, with the ti
 ### What a script can yield
 
 - **Each yielded value is printed like a returned one.** A string, an `html` value, or an array of them, by the [server script rules](/scripts/server#return-values); `null`, `undefined`, and `false` print nothing.
-- **Yield whole elements.** Put a complete element, or several, in each `yield`, never half a tag. Inside a component, the scoped class names are applied to each yielded value on its own, and [component tags](#returning-component-tags) are rendered one yielded value at a time.
-- **Delegate with `yield*`.** `yield* otherRows()` yields everything another generator yields. Yielding the generator itself (`yield otherRows()`) is refused, because a generator is not markup.
+- **Yield whole elements.** Put a complete element, or several, in each `yield`, never half a tag.
+  - Inside a component, the scoped class names are applied to each yielded value on its own, and [component tags](#returning-component-tags) are rendered one yielded value at a time.
+- **Delegate with `yield*`.** `yield* otherRows()` yields everything another generator yields.
+  - Yielding the generator itself (`yield otherRows()`) is refused, because a generator is not markup.
 - **A returned value is sent last.** What the generator returns with `return markup` is sent as its final value, so an early `return` for an empty list still shows its message.
-- **Any async iterable of text works.** A script may return one instead of being a generator, as long as each value it gives holds whole elements. A response body does not: it arrives in slices of bytes that end anywhere, so read it with `await response.text()` or split it into elements yourself. Bytes (a `Uint8Array`) are refused, never printed as numbers.
+- **Any async iterable of text works.** A script may return one instead of being a generator, as long as each value it gives holds whole elements.
+  - A response body does not: it arrives in slices of bytes that end anywhere, so read it with `await response.text()` or split it into elements yourself.
+  - Bytes (a `Uint8Array`) are refused, never printed as numbers.
 - **A sync generator works too.** `export default function* ()` is sent one chunk per `yield`; use it when nothing in the script waits.
 - **The handler signature is unchanged.** The generator receives `(request, context, { signal })` like every other server or stream script.
 - **A server script may yield as well.** In a `data-bascik-server` script the yielded values are joined with no separator before the page is sent, because nothing of a server script is streamed.
 
-Source order still decides delivery order: the markup after a script that yields, and every stream script after it, waits until the generator finishes. Put a long list last in source, and use [Recipe C](#recipe-c-priority-source-order-with-css-positioning-the-early-paint-footer-trick) to show content below it first.
+Source order still decides delivery order: the markup after a script that yields, and every stream script after it, waits until the generator finishes.
+
+Put a long list last in source, and use [Recipe C](#recipe-c-priority-source-order-with-css-positioning-the-early-paint-footer-trick) to show content below it first.
 
 ### Skeleton rows that fill in one at a time
 
-The [placeholder recipes](#placeholders-that-do-not-shift-layout) work unchanged with a script that yields, because the browser adds each row to the page as it arrives. This component stacks the real list on top of a list of skeleton rows in one grid cell, so each row that arrives covers one skeleton row. The script's last `yield` is an empty, hidden marker, and `:has(.done)` hides the skeleton rows that are left when there were fewer books than skeletons:
+The [placeholder recipes](#placeholders-that-do-not-shift-layout) work unchanged with a script that yields, because the browser adds each row to the page as it arrives.
+
+This component stacks the real list on top of a list of skeleton rows in one grid cell, so each row that arrives covers one skeleton row. The script's last `yield` is an empty, hidden marker, and `:has(.done)` hides the skeleton rows that are left when there were fewer books than skeletons:
 
 ```html
 <!-- src/components/new-arrivals/new-arrivals.html -->
@@ -612,11 +674,17 @@ The [placeholder recipes](#placeholders-that-do-not-shift-layout) work unchanged
 </section>
 ```
 
-Give the rows and the skeleton rows the same fixed `block-size`, and reserve the list's size on the container, so nothing below the list moves as rows arrive. Keep the `position: relative` and `z-index` on the list of real rows: a skeleton with a shimmer animates its `opacity`, which makes it a stacking layer of its own, and the browser would paint it on top of rows that have no layer, so the rows would flash with the shimmer. To hide one status line when the first row lands instead, use the single-placeholder rule from Recipe A with the row's class: `.arrivals:has(.row) > .pending { display: none; }`. See it running on the [rows demo](https://cloudflare-adapter.bascik.dev/stream-rows).
+- **Row size.** Give the rows and the skeleton rows the same fixed `block-size`, and reserve the list's size on the container, so nothing below the list moves as rows arrive.
+- **Stacking.** Keep the `position: relative` and `z-index` on the list of real rows: a skeleton with a shimmer animates its `opacity`, which makes it a stacking layer of its own, and the browser would paint it on top of rows that have no layer, so the rows would flash with the shimmer.
+- To hide one status line when the first row lands instead, use the single-placeholder rule from Recipe A with the row's class: `.arrivals:has(.row) > .pending { display: none; }`.
+
+See it running on the [rows demo](https://cloudflare-adapter.bascik.dev/stream-rows).
 
 ### Rows in the order they finish
 
-A `for await` loop over one source yields rows in the source's order. To start several independent lookups at once and show each as soon as it answers, keep the pending promises in a `Map` and yield whichever settles first:
+A `for await` loop over one source yields rows in the source's order.
+
+To start several independent lookups at once and show each as soon as it answers, keep the pending promises in a `Map` and yield whichever settles first:
 
 ```html
 <!-- src/pages/fastest-first.html -->
@@ -650,7 +718,9 @@ All three lookups run at the same time, and the page lists the books fastest fir
 
 ### Release what the script holds
 
-When the visitor leaves before the list is complete, or the script times out, Bascik ends the generator, so its `finally` blocks run. Close a cursor or a connection there, and pass `signal` to anything that can be canceled:
+When the visitor leaves before the list is complete, or the script times out, Bascik ends the generator, so its `finally` blocks run.
+
+Close a cursor or a connection there, and pass `signal` to anything that can be canceled:
 
 ```html
 <ul>
@@ -680,13 +750,20 @@ A generator that is waiting on something when it is ended reaches its `finally` 
 
 ## Returning component tags
 
-A stream script can return the tags of your own components, exactly like a server script. Each tag is rendered at request time with the component's markup, props, slots, and scoped CSS, and the result is streamed into its slot. Nothing is imported or configured. The security guarantees and the full rules are in [Returning component tags](/scripts#returning-component-tags) on the scripts overview; this section covers what is different when streaming.
+A stream script can return the tags of your own components, exactly like a server script. Each tag is rendered at request time with the component's markup, props, slots, and scoped CSS, and the result is streamed into its slot. Nothing is imported or configured.
+
+The security guarantees and the full rules are in [Returning component tags](/scripts#returning-component-tags) on the scripts overview; this section covers what is different when streaming.
 
 > **See it live on Cloudflare Workers.** The [streamed catalog](https://cloudflare-adapter.bascik.dev/catalog-stream) on the Cloudflare demo site streams `<book-card>` tiles in batches, and the [book catalog](https://cloudflare-adapter.bascik.dev/catalog?q=monolith) renders the same cards from a server script.
 
 ### Stream cards in batches
 
-This page streams the `<book-card>` from [Render a card per search result](/scripts/server#render-a-card-per-search-result) in two batches, one per `data-bascik-stream` script. Bascik flushes the slots in source order. The card's stylesheet is sent once, as one `<style>` at the start of the first slot in document order that renders a card, so the second batch carries none. Every card's client script has the same text, so one Content-Security-Policy hash covers both batches. Here each batch returns at once so the Output is the same on every run; a real batch arrives when its data resolves, such as a search API that takes a moment.
+This page streams the `<book-card>` from [Render a card per search result](/scripts/server#render-a-card-per-search-result) in two batches, one per `data-bascik-stream` script. Bascik flushes the slots in source order.
+
+- The card's stylesheet is sent once, as one `<style>` at the start of the first slot in document order that renders a card, so the second batch carries none.
+- Every card's client script has the same text, so one Content-Security-Policy hash covers both batches.
+
+Here each batch returns at once so the Output is the same on every run; a real batch arrives when its data resolves, such as a search API that takes a moment.
 
 <!-- demo:rtc-stream-source-usage -->
 
@@ -717,7 +794,9 @@ This page streams the `<book-card>` from [Render a card per search result](/scri
 </html>
 ```
 
-The Source tabs show the page and the card's files. The Output is the whole body `bascik --server` streamed for `GET /new-arrivals`, reformatted for reading. The Preview is drawn by this docs site's static build from the same three tags, because the docs site has no server to run a stream script.
+The Source tabs show the page and the card's files. The Output is the whole body `bascik --server` streamed for `GET /new-arrivals`, reformatted for reading.
+
+The Preview is drawn by this docs site's static build from the same three tags, because the docs site has no server to run a stream script.
 
 <!-- demo:rtc-stream-output-html -->
 
@@ -886,14 +965,29 @@ Run this on Cloudflare Workers: [/catalog-stream](https://cloudflare-adapter.bas
 
 The rules are the ones for server scripts. These are the ones that matter most when streaming:
 
-- **Script output is HTML.** Component tags in it render with the same power as your own markup, and the component's own scripts run with the current request. Build it with `html`, which escapes every value you interpolate, and sanitize HTML from a CMS or an API before inserting it with `raw()`.
-- **A script that yields is rendered one yielded value at a time.** Each value's component tags are rendered when that value is sent, so cards reach the browser one by one. The budgets for one script output (1000 component instances, 4 MiB of rendered HTML) apply to each yielded value; the limit of 64 nested component scripts counts the whole response, so a long list of cards that each run their own script needs a higher `scripts.renderLimits.maxNestedScripts`. A yielded value over a budget is dropped under `'warn'` and `'ignore'`, and ends the script's output under `'error'`.
-- **A nested stream script resolves with its parent.** A `data-bascik-stream` or `data-bascik-server` script inside a returned component runs once per rendered instance and receives no props from the usage tag. Its output is spliced into the instance before the parent's slot is written, so the slot arrives complete, in one piece, and the page's stream order is unchanged. The nested script gets what is left of the parent's `scripts.timeout`.
-- **CSS arrives before the first instance.** Each component's stylesheet is sent as one `<style>` block in the body, at the start of the first slot in document order that renders an instance of it, once per response for all of the page's stream scripts, whatever order the slots finish in. A page that also returns the component from a server script sends it once more for the server part.
-- **Failures leave the slot empty, never a 500.** An output over a budget (1000 component instances, 4 MiB of rendered HTML, or rereading more than 16 times its length plus 33,554,432 characters per output, 64 nested component scripts per response, 4 levels deep) leaves this slot empty and logs a message naming the route and the component file. A nested script that throws empties this slot under `scripts.onServerScriptError: 'error'`; under `'warn'` or `'ignore'` only the nested script's part of the card is empty. Either way the rest of the document streams on.
-- **Tags that are not rendered stay as written.** A tag listed in `components.external` with no component file, a misspelled tag, and a component that cannot be rendered at request time all reach the browser as written; the dev server logs the last two once per route when at least one component can be rendered at request time. See [Request-Time Component Rendering](/compatibility#request-time-component-rendering) for the components that cannot be rendered and how to restructure them.
+- **Script output is HTML.** Component tags in it render with the same power as your own markup, and the component's own scripts run with the current request.
+  - Build it with `html`, which escapes every value you interpolate, and sanitize HTML from a CMS or an API before inserting it with `raw()`.
+- **A script that yields is rendered one yielded value at a time.** Each value's component tags are rendered when that value is sent, so cards reach the browser one by one.
+  - The budgets for one script output (1000 component instances, 4 MiB of rendered HTML) apply to each yielded value.
+  - The limit of 64 nested component scripts counts the whole response, so a long list of cards that each run their own script needs a higher `scripts.renderLimits.maxNestedScripts`.
+  - A yielded value over a budget is dropped under `'warn'` and `'ignore'`, and ends the script's output under `'error'`.
+- **A nested stream script resolves with its parent.** A `data-bascik-stream` or `data-bascik-server` script inside a returned component runs once per rendered instance and receives no props from the usage tag.
+  - Its output is spliced into the instance before the parent's slot is written, so the slot arrives complete, in one piece, and the page's stream order is unchanged.
+  - The nested script gets what is left of the parent's `scripts.timeout`.
+- **CSS arrives before the first instance.** Each component's stylesheet is sent as one `<style>` block in the body, at the start of the first slot in document order that renders an instance of it, once per response for all of the page's stream scripts, whatever order the slots finish in.
+  - A page that also returns the component from a server script sends it once more for the server part.
+- **Failures leave the slot empty, never a 500.** An output over a budget leaves this slot empty and logs a message naming the route and the component file. The budgets are:
+  - per output: 1000 component instances, 4 MiB of rendered HTML, or rereading more than 16 times its length plus 33,554,432 characters
+  - per response: 64 nested component scripts, 4 levels deep
+  - A nested script that throws empties this slot under `scripts.onServerScriptError: 'error'`; under `'warn'` or `'ignore'` only the nested script's part of the card is empty.
+  - Either way the rest of the document streams on.
+- **Tags that are not rendered stay as written.** A tag listed in `components.external` with no component file, a misspelled tag, and a component that cannot be rendered at request time all reach the browser as written.
+  - The dev server logs the last two once per route when at least one component can be rendered at request time.
+  - See [Request-Time Component Rendering](/compatibility#request-time-component-rendering) for the components that cannot be rendered and how to restructure them.
 
-The [streamed catalog demo](https://cloudflare-adapter.bascik.dev/catalog-stream) on Cloudflare Workers streams batches of the same cards. The full list of rules, including base paths and client scripts, is in [Rules for returned tags](/scripts#rules-for-returned-tags).
+The [streamed catalog demo](https://cloudflare-adapter.bascik.dev/catalog-stream) on Cloudflare Workers streams batches of the same cards.
+
+The full list of rules, including base paths and client scripts, is in [Rules for returned tags](/scripts#rules-for-returned-tags).
 
 ## Error Handling & Headers
 
@@ -913,12 +1007,22 @@ A stream script that resolves its last chunk after `scripts.timeout` has passed,
 
 A script that [yields](#yield-rows-as-they-arrive) has sent part of its output by the time something goes wrong, so the policy applies to what is left:
 
-- **A failure part-way keeps the rows already sent.** A throw inside the generator ends its output there. It is logged under the policy above, and the rest of the document streams on. Under `'warn'` and `'ignore'` the page is the same, with a warning or no log.
-- **`scripts.timeout` counts the script's own time.** The clock runs while the script is producing its next value and stops while Bascik writes a value to the visitor, so a slow connection does not time a script out. A connection that stops reading altogether is closed by the server ([`http.timeouts.drain`](/configuration#http) on the built-in server), which ends the script. A script that spends longer than `scripts.timeout` in total between its yields is ended as a timeout, its `signal` aborts, and the rows already sent stay.
-- **A yielded value that is not markup is that one value's failure.** In dev it is a failure under the policy above, with a message that names the route, the script's file and line, and what was yielded; under `'error'` the output ends there. In production the value is skipped, the rest is sent, and a warning is logged once per script.
+- **A failure part-way keeps the rows already sent.** A throw inside the generator ends its output there.
+  - It is logged under the policy above, and the rest of the document streams on. Under `'warn'` and `'ignore'` the page is the same, with a warning or no log.
+- **`scripts.timeout` counts the script's own time.** The clock runs while the script is producing its next value and stops while Bascik writes a value to the visitor, so a slow connection does not time a script out.
+  - A connection that stops reading altogether is closed by the server ([`http.timeouts.drain`](/configuration#http) on the built-in server), which ends the script.
+  - A script that spends longer than `scripts.timeout` in total between its yields is ended as a timeout, its `signal` aborts, and the rows already sent stay.
+- **A yielded value that is not markup is that one value's failure.**
+  - In dev it is a failure under the policy above, with a message that names the route, the script's file and line, and what was yielded; under `'error'` the output ends there.
+  - In production the value is skipped, the rest is sent, and a warning is logged once per script.
 - **A server script that yields fails as a whole.** Its values are joined before the page is sent, so a failure under `'error'` is still an HTTP 500 and no partial list is sent.
 
-A stream script's return value follows the [server script rules](/scripts/server#return-values): an array is joined with no separator, so ``items.map((item) => html`...`)`` can be returned directly, and a value that is not markup (a plain object, a `Response`, a function, an array holding a Promise) leaves the slot empty. In dev that is a failure under the policy above, logged with the route, the script's file and line, and what was returned; in production it is a warning logged once per script.
+A stream script's return value follows the [server script rules](/scripts/server#return-values):
+
+- An array is joined with no separator, so ``items.map((item) => html`...`)`` can be returned directly.
+- A value that is not markup (a plain object, a `Response`, a function, an array holding a Promise) leaves the slot empty.
+
+In dev that is a failure under the policy above, logged with the route, the script's file and line, and what was returned; in production it is a warning logged once per script.
 
 ### HTTP Headers & Caching Consequences
 
@@ -933,8 +1037,12 @@ Pages containing streaming scripts automatically adjust HTTP transport headers:
 ## Client Disconnect & Backpressure
 
 - **Backpressure Handling:** When a downstream TCP socket buffer fills, Bascik's response sink pauses execution of subsequent stream segments until the socket emits `drain`.
-- **One value at a time:** A script that yields is asked for its next value only after the last one was written, so a slow connection also slows the script instead of filling memory. A script that yields and sits ahead of the write position runs to its first `yield` and waits there.
-- **Cooperative Cancellation:** If a client closes the connection or navigates away before stream completion, the `AbortController` triggers. The passed `signal` aborts ongoing `fetch()` requests and database queries that consume the signal. Synchronous operations or uninstrumented database clients must be handled accordingly. A script that yields is ended as well, so its `finally` blocks run.
+- **One value at a time:** A script that yields is asked for its next value only after the last one was written, so a slow connection also slows the script instead of filling memory.
+  - A script that yields and sits ahead of the write position runs to its first `yield` and waits there.
+- **Cooperative Cancellation:** If a client closes the connection or navigates away before stream completion, the `AbortController` triggers.
+  - The passed `signal` aborts ongoing `fetch()` requests and database queries that consume the signal.
+  - Synchronous operations or uninstrumented database clients must be handled accordingly.
+  - A script that yields is ended as well, so its `finally` blocks run.
 
 > **Next:** See [Server Scripts](/scripts/server) for buffered per-request execution, or read [Production Server](/production-server) for server deployment options.
 

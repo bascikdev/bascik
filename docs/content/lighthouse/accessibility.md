@@ -1,6 +1,10 @@
 # Accessibility
 
-The Lighthouse accessibility audit runs a subset of the axe-core rules: semantic HTML, sufficient color contrast, keyboard navigability, accessible names, and valid ARIA usage. Because Bascik outputs real HTML, every accessibility technique the platform provides is available to you without a plugin or library. Components are plain HTML elements, so their semantics reach the final page unchanged. [Component Best Practices](/component-best-practices#use-htmls-elements) covers choosing those elements, including a component's root.
+The Lighthouse accessibility audit runs a subset of the axe-core rules: semantic HTML, sufficient color contrast, keyboard navigability, accessible names, and valid ARIA usage.
+
+Because Bascik outputs real HTML, every accessibility technique the platform provides is available to you without a plugin or library. Components are vanilla HTML elements, so their semantics reach the final page unchanged.
+
+[Component Best Practices](/component-best-practices#use-htmls-elements) covers choosing those elements, including a component's root.
 
 Lighthouse can only check what a machine can verify, so a score of 100 is a floor and not proof that a page is accessible. Test with a keyboard and a screen reader before you ship.
 
@@ -102,7 +106,11 @@ The `color-contrast` audit is the most common accessibility failure on otherwise
 
 Before writing a line of JavaScript for any UI behavior, ask: **can HTML and CSS do this?**
 
-The browser ships a set of interactive primitives that require zero JavaScript. They are also the most accessible way to build these widgets, because keyboard handling, focus management, and ARIA roles are implemented by the browser and keep working when JavaScript fails or is blocked. They also cost the engine nothing to parse, which helps [Performance](/lighthouse/performance). The rule is simple: reach for JavaScript only when the platform genuinely cannot do the job.
+The rule is simple: reach for JavaScript only when the platform genuinely cannot do the job.
+
+The browser ships a set of interactive primitives that require zero JavaScript. They are also the most accessible way to build these widgets, because keyboard handling, focus management, and ARIA roles are implemented by the browser and keep working when JavaScript fails or is blocked.
+
+They also cost the engine nothing to parse, which helps [Performance](/lighthouse/performance).
 
 ### Collapsible Sections and Toggle Menus: `<details>`
 

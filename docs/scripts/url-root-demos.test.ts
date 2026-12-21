@@ -8,7 +8,7 @@
  * from the build's output. This test regenerates through it and compares with the committed blocks.
  *
  * Misuse lens: a hand-edited Output, a stale Output after a compiler change, a quoted warning that is not what the
- * build prints, a docs Preview component that drifted from the block a reader copies, and a temp site left behind.
+ * build prints, a Preview that can only show fallback text, and a temp site left behind.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { existsSync, readFileSync, rmSync } from "node:fs";
@@ -17,7 +17,7 @@ import { readDemoBlock } from "../src/lib/md-renderer.ts";
 
 const DOCS_ROOT = path.resolve(import.meta.dirname, "..");
 const MD = "content/attribute-inheritance.md";
-const COMPONENT = "src/components/my-embed/my-embed.html";
+const COMPONENT_PROP = 'data-bascik-prop-file="src/components/my-embed/"';
 
 const readDocs = (rel: string) =>
   readFileSync(path.join(DOCS_ROOT, rel), "utf8");
@@ -27,9 +27,6 @@ const block = async (marker: string): Promise<string> => {
   expect(result.problem, marker).toBeUndefined();
   return result.code!;
 };
-
-const withoutPathComment = (code: string) =>
-  code.split("\n").slice(1).join("\n");
 
 describe("url-root demo: source blocks", () => {
   it("each source block's first line names where a reader puts the file", async () => {
@@ -41,28 +38,17 @@ describe("url-root demo: source blocks", () => {
     );
   });
 
-  it("the docs Preview component is byte-identical to the HTML block minus the path comment", async () => {
-    expect(readDocs(COMPONENT).replace(/\n$/, "")).toBe(
-      withoutPathComment(await block("url-root-source-html")),
-    );
-  });
-
-  it("the page's example slot uses the same <my-embed> tags as the Usage block", async () => {
+  it("the box has no Preview: the docs site blocks <object> embeds, so it could only show fallback text", () => {
     const shell = readDocs("src/pages/attribute-inheritance.html");
     const box = shell.slice(
-      shell.indexOf('data-bascik-prop-file="src/components/my-embed/"'),
+      shell.lastIndexOf("<component-demo", shell.indexOf(COMPONENT_PROP)),
+      shell.indexOf("</component-demo>", shell.indexOf(COMPONENT_PROP)),
     );
-    const example =
-      /<div data-bascik-slot="example">([\s\S]*?)<\/div>\s*<div data-bascik-slot=/.exec(
-        box,
-      )?.[1] ?? "";
-    const tags = (html: string) =>
-      [...html.matchAll(/<my-embed\b[^>]*>/g)].map((m) =>
-        m[0].replace(/\s+/g, " ").replace(/ >$/, ">"),
-      );
-    const usage = tags(await block("url-root-usage"));
-    expect(usage).toHaveLength(2);
-    expect(tags(example)).toEqual(usage);
+    expect(box).toContain('data-bascik-prop-no-preview="true"');
+    expect(box).not.toContain('data-bascik-slot="example"');
+    expect(existsSync(path.join(DOCS_ROOT, "src/components/my-embed"))).toBe(
+      false,
+    );
   });
 
   it("the generator is exposed as a docs script", () => {

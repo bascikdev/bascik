@@ -227,13 +227,37 @@ The E2E suite supports four Bascik server modes plus three exec lanes and two ad
 5. **Exec lifecycle lanes (`playwright.dev-exec.config.ts`, `playwright.dev-exec-gated.config.ts`, `playwright.exec-build.config.ts`)**: prove exec producer/consumer lifecycle ownership. The dev lanes run against a dedicated `e2e/exec-fixture/` project via `yarn pkg:e2e:dev:exec`; the gated variant holds a `phase: 'parallel'` producer behind an HTTP gate to prove the dev server serves before the parallel entry finishes. The build lane (`yarn pkg:e2e:exec:build`) runs `bascik --build` in temporary projects, with and without worker threads, and checks that a `phase: 'parallel'` script joins after compilation and `post`, and that its failure fails the build.
 6. **Exec failure policy lane (`playwright.exec-policy.config.ts`)**: spawns the real CLI in temporary projects and checks `pipeline.onExecError`: exit codes, output, the build-error frame an open browser receives, and that a dev session survives a failing script and recovers on the next edit. It covers the dev default (`'warn'`), the build default (`'error'`), the option set explicitly, and the `dev` and `build` config exports. It runs via `yarn pkg:e2e:exec:policy` and is excluded from the four fixture-serving configs.
 7. **Cloudflare adapter suite (`adapters/cloudflare/e2e/playwright.config.ts`)**: builds the small fixture with `--target cloudflare-pages` and serves the emitted `_worker.js` and public tree inside local workerd (Miniflare) with the asset layer in front, on port 9876. It covers static bypass, worker-side pages and APIs, and a stream paint-order test with JavaScript disabled. Request-level Node-versus-Worker parity is a Vitest integration test (`serverless-parity.integration.test.ts`), which runs one build under both `bascik --server` and workerd and compares them. This lane lives in the `@bascik/adapter-cloudflare` workspace (`yarn adapter:cf:e2e`), not in `pkg/e2e/`.
-8. **Netlify adapter suite (`adapters/netlify/e2e/playwright.config.ts`)**: builds the independent fixture workspace with the real CLI and installer, and runs its generated function, native function, and static output through offline Netlify Dev on ports 9877/9878. `yarn adapter:nf:e2e` covers static bypass, SSR, no-JavaScript stream paint order, runtime components, APIs, cookie/context transport, CSP/security headers, and failure/timeout behavior. CI runs this lane without credentials. `yarn adapter:nf:demo:test` runs the same suite against the dedicated HTTPS project; its exact foreign-origin 403 check is hosted-only because Netlify Dev 27.14.2 retries function 403s as static paths and returns 404. Identity, OAuth, databases and payments are not covered. The adapter's Vitest parity test separately compares a real CLI build, called in-process, with `bascik --server`.
+8. **Netlify adapter suite (`adapters/netlify/e2e/playwright.config.ts`)**: builds the independent fixture workspace with the real CLI and installer, and runs its generated function, native function, and static output through offline Netlify Dev on ports 9877/9878.
+
+   `yarn adapter:nf:e2e` covers static bypass, SSR, no-JavaScript stream paint order, runtime components, APIs, cookie/context transport, CSP/security headers, and failure/timeout behavior. CI runs this lane without credentials.
+
+   `yarn adapter:nf:demo:test` runs the same suite against the dedicated HTTPS project; its exact foreign-origin 403 check is hosted-only because Netlify Dev 27.14.2 retries function 403s as static paths and returns 404. Identity, OAuth, databases and payments are not covered. The adapter's Vitest parity test separately compares a real CLI build, called in-process, with `bascik --server`.
 
 Each of the four main lanes also serves `e2e/base-fixture/`, a second project with its own config: it deploys under `base: "/sub/"` and opts in to `scoping.attributes.name`, which `pkg/e2e` itself leaves at the default (off). Its specs are `BASE_FIXTURE_SPECS` in each config (`base-serving.test.ts`, `base-name-scoping.test.ts`).
 
-Every port across the four main lanes, the exec lanes, the docs e2e (8080) and the adapter e2e lanes (Cloudflare 9876, Netlify 9877/9878) is distinct, and each main lane config sets `BASCIK_E2E_OUT` (`dist-static`, `dist-dev`, `dist-http1`, `dist-http2`), which `pkg/e2e/bascik.config.ts` and `base-fixture/bascik.config.ts` use as `directory.out`. Each lane config also sets its own Playwright `outputDir` (`pkg/test-results/<lane>`), so no lane clears another's results or `.last-run.json`. Run the main lanes together only through `yarn pkg:e2e:all`: the dev lane edits `pkg/e2e/src` and `base-fixture/src`, which the other lanes build from, and the runner holds it back until their builds are serving. Starting `yarn pkg:e2e:dev` by hand next to another lane has no such guard. Specs read build output only through `outDir()` or `defaultOutDir()` in `tests/helpers/out-dir.ts`; the symlink fixture, exec fixture, and temporary projects keep plain `dist`. `e2e/scripts/run-lanes.test.ts` (in the unit project) fails on a port collision, a hardcoded `dist/` path or server origin in a spec, a file-writing spec left in `dev-readonly`, a `dev-mutating` edit of a module the production lanes import at request time (an API route other specs call, or a server-script dependency), or a Playwright config in `pkg/e2e/` that no package script and CI job runs.
+Every port across the four main lanes, the exec lanes, the docs e2e (8080) and the adapter e2e lanes (Cloudflare 9876, Netlify 9877/9878) is distinct.
 
-Each configuration owns its mode-specific `testIgnore` list on its main project (`default`, or `dev-readonly` in the dev config). Playwright project arrays replace matching top-level arrays rather than extending them, so splitting exclusions across both levels can silently run server-only tests in the wrong mode. For example, `server-scripts.test.ts` and `server-scripts-stream.test.ts` run under dev, HTTP/1.1, and HTTP/2 configs, and are ignored under the static config because the static file server cannot execute server scripts. A unit regression test imports the four Bascik-server configs and pins their project exclusions before any browser starts; the Cloudflare config selects its single test file with `testMatch` and is excluded from the other four.
+Each main lane config sets `BASCIK_E2E_OUT` (`dist-static`, `dist-dev`, `dist-http1`, `dist-http2`), which `pkg/e2e/bascik.config.ts` and `base-fixture/bascik.config.ts` use as `directory.out`. Each lane config also sets its own Playwright `outputDir` (`pkg/test-results/<lane>`), so no lane clears another's results or `.last-run.json`.
+
+> **Run the main lanes together only through `yarn pkg:e2e:all`.** The dev lane edits `pkg/e2e/src` and `base-fixture/src`, which the other lanes build from, and the runner holds it back until their builds are serving. Starting `yarn pkg:e2e:dev` by hand next to another lane has no such guard.
+
+Specs read build output only through `outDir()` or `defaultOutDir()` in `tests/helpers/out-dir.ts`; the symlink fixture, exec fixture, and temporary projects keep plain `dist`.
+
+`e2e/scripts/run-lanes.test.ts` (in the unit project) fails on:
+
+- a port collision;
+- a hardcoded `dist/` path or server origin in a spec;
+- a file-writing spec left in `dev-readonly`;
+- a `dev-mutating` edit of a module the production lanes import at request time (an API route other specs call, or a server-script dependency);
+- a Playwright config in `pkg/e2e/` that no package script and CI job runs.
+
+Each configuration owns its mode-specific `testIgnore` list on its main project (`default`, or `dev-readonly` in the dev config).
+
+> **Exclusions.** Playwright project arrays replace matching top-level arrays rather than extending them, so splitting exclusions across both levels can silently run server-only tests in the wrong mode.
+
+For example, `server-scripts.test.ts` and `server-scripts-stream.test.ts` run under dev, HTTP/1.1, and HTTP/2 configs, and are ignored under the static config because the static file server cannot execute server scripts.
+
+A unit regression test imports the four Bascik-server configs and pins their project exclusions before any browser starts; the Cloudflare config selects its single test file with `testMatch` and is excluded from the other four.
 
 Tests navigate to pages on the active server and assert against the live browser DOM.
 
@@ -268,11 +292,28 @@ This keeps ordinary feature tests robust while still verifying compiler transfor
 
 ### Repeated-instance scoping verification
 
-The Vitest projects in `pkg/`, `docs/`, and `adapters/cloudflare/`, and every Playwright config, set `BASCIK_VERIFY_SCOPING_TEMPLATES=1` (the builds those tests spawn inherit it). With it, each scoping result reused for a repeated component instance is also recomputed by the full pipeline, and any difference throws. `scoping-parametricity.test.ts` checks the underlying property directly: on random components (fast-check) and on every component in `docs/` and `pkg/e2e/`, renaming one instance's generated names must give exactly the full pipeline's output for another instance ID, with and without identifier minification. `scoping-template-adversarial.test.ts` does the same for the constructs the scoping engine reads by pattern (escaped and non-ASCII class selectors, dotted `@layer` names, `[id]` forms, multi-name containers, nested `&` chains, compound `querySelector` selectors, comparisons in scripts) and typo'd variants of each, and `request-render-node-scoping-parity.test.ts` and the Cloudflare adapter's `serverless-parity.integration.test.ts` check the request-time replay of the same templates against the build. Set `SCOPING_PROPERTY_RUNS` to raise the number of random cases for a deeper local run. `scoping-template.test.ts` pins the component fields and config the pipeline reads and writes with recording proxies, so a new input fails a test instead of being left out of the reuse key.
+The Vitest projects in `pkg/`, `docs/`, and `adapters/cloudflare/`, and every Playwright config, set `BASCIK_VERIFY_SCOPING_TEMPLATES=1` (the builds those tests spawn inherit it). With it, each scoping result reused for a repeated component instance is also recomputed by the full pipeline, and any difference throws.
+
+The property is also checked directly:
+
+- **`scoping-parametricity.test.ts`**: on random components (fast-check) and on every component in `docs/` and `pkg/e2e/`, renaming one instance's generated names must give exactly the full pipeline's output for another instance ID, with and without identifier minification.
+- **`scoping-template-adversarial.test.ts`** does the same for the constructs the scoping engine reads by pattern (escaped and non-ASCII class selectors, dotted `@layer` names, `[id]` forms, multi-name containers, nested `&` chains, compound `querySelector` selectors, comparisons in scripts) and typo'd variants of each.
+- **`request-render-node-scoping-parity.test.ts`** and the Cloudflare adapter's **`serverless-parity.integration.test.ts`** check the request-time replay of the same templates against the build.
+- **`scoping-template.test.ts`** pins the component fields and config the pipeline reads and writes with recording proxies, so a new input fails a test instead of being left out of the reuse key.
+
+Set `SCOPING_PROPERTY_RUNS` to raise the number of random cases for a deeper local run.
 
 ### Incremental mask verification
 
-The component expansion loop keeps the page's mask (comments and raw-text element contents blanked) current across splices instead of re-masking the page, and resumes each component search at a cursor. `component-expansion-mask-oracle.test.ts` checks that against a whole re-read: a test-only probe (`__expansionProbeForTests` in `component-scan-stats.ts`) hands it the loop's state after every splice and every search, and on random pages from a grammar of nested components, slots, raw-text elements, comments, CDATA, multi-line tags and unclosed elements (fast-check) it compares the mask with `maskRawTextContent`, the last-close facts with the closes in that mask, and the search with one from the start of the page. A shrunk counterexample is pinned there as a fixed input. Set `MASK_ORACLE_RUNS` to raise the number of random pages for a deeper local run.
+The component expansion loop keeps the page's mask (comments and raw-text element contents blanked) current across splices instead of re-masking the page, and resumes each component search at a cursor.
+
+`component-expansion-mask-oracle.test.ts` checks that against a whole re-read. A test-only probe (`__expansionProbeForTests` in `component-scan-stats.ts`) hands it the loop's state after every splice and every search. On random pages from a grammar of nested components, slots, raw-text elements, comments, CDATA, multi-line tags and unclosed elements (fast-check) it compares:
+
+- the mask with `maskRawTextContent`;
+- the last-close facts with the closes in that mask;
+- the search with one from the start of the page.
+
+A shrunk counterexample is pinned there as a fixed input. Set `MASK_ORACLE_RUNS` to raise the number of random pages for a deeper local run.
 
 ## E2E Test Files
 
@@ -444,7 +485,20 @@ Bascik uses five test mechanics for time-sensitive behavior. This keeps framewor
 4. **Browser context timing with `page.clock`:** Browser-only scheduling behavior is tested with Playwright clock controls in the browser runtime.
 5. **External watchdogs on wall clock:** Startup, sockets, and filesystem event flows use real time to match production boundaries.
 
-Tests that guard against super-linear work on hostile input (masking, tag and attribute scans, request-time rendering) do not use fixed wall-clock bounds, which flaked on loaded CI runners. `linear-time.test-helper.ts` (`expectLinearTime`, `expectLinearTimeAsync`) times a quarter-size and a full-size input in this thread's CPU time, interleaved over several samples, keeps the fastest of each, and requires the growth ratio to stay under `MAX_GROWTH` (12): linear work grows about 4 times when the input quadruples, quadratic work about 16. A run too fast to time is repeated within a sample, a growth in the band that load reaches is sampled again, a fixed cost both sizes share is measured as a `baseline` and taken out, and a full-size ceiling still fails catastrophic regressions. Work that a cap keeps linear but slow is checked with `expectCostRatio` against reference work in the same process, with separate limits with and without coverage. A test that measures growth goes in a `*.linear-time.test.ts` file and sets `LINEAR_TIME_TIMEOUT_MS` as its timeout, because Windows counts CPU time in coarse ticks and the check takes seconds there. The helper throws in a test of the `unit` project, and in a test with a shorter timeout. The language server's tests share the same approach (`lsp/src/linear-time.test.util.ts`), and so do the agent skills' tests (`skills-tests/tests/linear-time.test-helper.ts`, which also throws in the `unit` project).
+Tests that guard against super-linear work on hostile input (masking, tag and attribute scans, request-time rendering) do not use fixed wall-clock bounds, which flaked on loaded CI runners.
+
+`linear-time.test-helper.ts` (`expectLinearTime`, `expectLinearTimeAsync`) times a quarter-size and a full-size input in this thread's CPU time, interleaved over several samples, keeps the fastest of each, and requires the growth ratio to stay under `MAX_GROWTH` (12): linear work grows about 4 times when the input quadruples, quadratic work about 16.
+
+- A run too fast to time is repeated within a sample.
+- A growth in the band that load reaches is sampled again.
+- A fixed cost both sizes share is measured as a `baseline` and taken out.
+- A full-size ceiling still fails catastrophic regressions.
+
+Work that a cap keeps linear but slow is checked with `expectCostRatio` against reference work in the same process, with separate limits with and without coverage.
+
+> **Placement.** A test that measures growth goes in a `*.linear-time.test.ts` file and sets `LINEAR_TIME_TIMEOUT_MS` as its timeout, because Windows counts CPU time in coarse ticks and the check takes seconds there. The helper throws in a test of the `unit` project, and in a test with a shorter timeout.
+
+The language server's tests share the same approach (`lsp/src/linear-time.test.util.ts`), and so do the agent skills' tests (`skills-tests/tests/linear-time.test-helper.ts`, which also throws in the `unit` project).
 
 For architecture ownership, cancellation rules, and timeout surfaces, see [Time Boundaries](/internals/time-boundaries).
 
@@ -474,7 +528,17 @@ The watcher itself needs chokidar, so the check calls what `watch.ts` calls for 
 
 Some integration tests measure the runtime itself rather than a single feature:
 
-- `module-retention.integration.test.ts` and its siblings check what stays in memory as request modules are edited and reloaded, using changing-source and stable-source controls and heap retainer paths. They pin the behavior described under [Module Lifetime](/internals/server#in-process-script-module-registry): clearing framework caches does not evict Node's ESM cache. The harness checks every sample itself, so a lane cannot pass by forgetting an assertion: superseded module entries and inline loads, and destroyed sockets, must be collected after GC (each tracked through a `WeakRef`, and each tracker must have observed something), active resources must match the baseline, and no heap snapshot may hold more `Timeout` objects than the first, which catches unref'd timers that `process.getActiveResourcesInfo()` does not list. Node's own HTTP `Date` header cache timer (`resetCache` in `node:internal/http`, identified by its script in the snapshot) is counted apart and may appear at most once: it lives until the next whole second after any response, so whether a snapshot holds it depends only on timing. The HTTP/2 rows need Node 24's TLS cleanup callback ordering; on the Node 24.21 floor they skip and print why, and the dev and HTTP/1.1 rows still run.
+- `module-retention.integration.test.ts` and its siblings check what stays in memory as request modules are edited and reloaded, using changing-source and stable-source controls and heap retainer paths. They pin the behavior described under [Module Lifetime](/internals/server#in-process-script-module-registry): clearing framework caches does not evict Node's ESM cache.
+
+  The harness checks every sample itself, so a lane cannot pass by forgetting an assertion:
+  - Superseded module entries and inline loads, and destroyed sockets, must be collected after GC (each tracked through a `WeakRef`, and each tracker must have observed something).
+  - Active resources must match the baseline.
+  - No heap snapshot may hold more `Timeout` objects than the first, which catches unref'd timers that `process.getActiveResourcesInfo()` does not list.
+
+  Node's own HTTP `Date` header cache timer (`resetCache` in `node:internal/http`, identified by its script in the snapshot) is counted apart and may appear at most once: it lives until the next whole second after any response, so whether a snapshot holds it depends only on timing.
+
+  The HTTP/2 rows need Node 24's TLS cleanup callback ordering; on the Node 24.21 floor they skip and print why, and the dev and HTTP/1.1 rows still run.
+
 - `profile-resource-boundaries.integration.test.ts` verifies that timers, descriptors, streams, child processes, and worker transfers are released at each boundary, using explicit producer and consumer gates and event-loop checkpoints.
 - `profile-workload.integration.test.ts` and `profile-fixture-tls.integration.test.ts` validate the profiling harness itself.
 
