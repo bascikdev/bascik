@@ -238,7 +238,7 @@ export function checkedSetting(
   const prop = attribute(element, BOUND + name);
   if (prop !== null) {
     throw new Error(
-      `${name} is filled from the prop "${prop}" (${BOUND}${name}), so it is set where the component is used: change that prop on the component's tag.`,
+      `${name} is filled from ${prop ? `the prop "${prop}"` : "a prop"} (${BOUND}${name}), so it is set where the component is used: change that prop on the component's tag.`,
     );
   }
   if (

@@ -4,6 +4,13 @@
  * local model); its client asks the person before a call through its own
  * permission prompt, so the tools carry no approval rule of their own.
  */
+import {
+  comparePage,
+  comparisonText,
+  forgetDraft,
+  noteDraft,
+  promoteDraft,
+} from "./compare.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { reviewPage, type Review } from "./review/review.ts";
@@ -57,6 +64,7 @@ import {
   writeProjectFile,
   componentFile,
   pageExists,
+  listPages,
   pageFile,
   readComponent,
   readPage,
@@ -344,6 +352,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
           input.page as string,
           input.as as string | undefined,
         );
+        await noteDraft(project, as, input.page as string);
         const frame = await placeBeside(project, as, input.page as string);
         return told(
           project,
@@ -356,23 +365,56 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
       name: "promote_page",
       description:
         "Make a draft the real page: replace a page's source with the draft's and delete the draft. Use it when the person has picked the direction they want.",
-      inputSchema: schema({
-        draft: { type: "string", description: "The draft page's path." },
-        page: { type: "string", description: "The page it replaces." },
-      }),
+      inputSchema: schema(
+        {
+          draft: { type: "string", description: "The draft page's path." },
+          page: {
+            type: "string",
+            description:
+              "The page it replaces. Left out, the page the draft was copied from.",
+          },
+        },
+        ["draft"],
+      ),
       run: async (input) => {
         const draft = input.draft as string;
-        const page = input.page as string;
-        if (draft === page)
-          throw new Error("The draft and the page are the same.");
-        await writePage(project, page, await readPage(project, draft));
-        await deletePage(project, draft);
+        const page = await promoteDraft(
+          project,
+          draft,
+          await listPages(project),
+          input.page as string | undefined,
+        );
         return told(
           project,
           [pageFile(project, page)],
           `${page} now has what ${draft} had, and ${draft} is deleted.`,
         );
       },
+    },
+    {
+      name: "compare_page",
+      description:
+        "Say what a draft changes, block by block, against the page it was copied from (duplicate_page notes which), or against the page you name: each block added, removed, moved or changed, with what differs and its source position. Use it before promote_page, and tell the person the differences in plain words. Components are shared by both pages, so a change inside a component is not a difference.",
+      inputSchema: schema(
+        {
+          draft: { type: "string", description: "The draft page's path." },
+          page: {
+            type: "string",
+            description:
+              "The page to compare it with. Left out, the page the draft was copied from.",
+          },
+        },
+        ["draft"],
+      ),
+      run: async (input) =>
+        comparisonText(
+          await comparePage(
+            project,
+            input.draft as string,
+            await listPages(project),
+            input.page as string | undefined,
+          ),
+        ),
     },
     {
       name: "list_files",
@@ -1022,6 +1064,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
       inputSchema: schema({ page: PAGE }),
       run: async (input) => {
         await deletePage(project, input.page as string);
+        await forgetDraft(project, input.page as string);
         return `Deleted ${input.page}.`;
       },
     },

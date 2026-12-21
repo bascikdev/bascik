@@ -150,11 +150,17 @@ test("the real sources stay unmarked and dev output alone loads Studio", async (
   expect(existsSync(join(PROJECT, ".bascik/studio/src"))).toBe(false);
   expect(existsSync(join(PROJECT, ".bascik/studio.config.mjs"))).toBe(false);
   // changed.json is there once an agent has changed a page (changes.spec.ts),
-  // and review/ once any change was checked (after-change.ts): neither is a
-  // copy of the sources.
+  // review/ once any change was checked (after-change.ts), and drafts.json
+  // once a page was copied as a draft (compare.ts: which page each draft is
+  // a copy of): none is a copy of the sources.
   expect(
     readdirSync(join(PROJECT, ".bascik/studio"))
-      .filter((name) => name !== "changed.json" && name !== "review")
+      .filter(
+        (name) =>
+          name !== "changed.json" &&
+          name !== "review" &&
+          name !== "drafts.json",
+      )
       .sort(),
   ).toEqual(["config.mjs", "selection.json", "server.json"]);
   const authored = readFileSync(join(PROJECT, "src/pages/index.html"), "utf8");
@@ -219,6 +225,76 @@ test("Copy page as draft copies the selected page to a draft with its own frame"
   );
   await mcpCall("delete_page", { page: "drafts/about-1.html" });
   await expect(draft).toHaveCount(0);
+});
+
+test("a draft is compared with its page, change by change, and used: the page gets it and the draft is gone", async ({
+  page,
+}) => {
+  const about = join(PROJECT, "src", "pages", "about.html");
+  const original = readFileSync(about, "utf8");
+  try {
+    // A page that is not a copy has nothing to compare: off, with why.
+    await frameOf(page, "about.html").getByTestId("studio-frame-title").click();
+    await page.getByTestId("studio-menu-site").click();
+    await expect(
+      page.getByTestId("studio-menu-item-compare-page"),
+    ).toHaveAttribute("aria-disabled", "true");
+    await page.keyboard.press("Escape");
+
+    await choose(page, "site", "copy-page");
+    const draft = frameOf(page, "drafts/about-1.html");
+    await expect(draft).toHaveCount(1);
+    await draft.getByTestId("studio-frame-title").click();
+    await choose(page, "site", "compare-page");
+    await expect(page.getByTestId("studio-compare-summary")).toHaveText(
+      "drafts/about-1.html is the same as about.html. Nothing to use yet.",
+    );
+    await expect(page.getByTestId("studio-compare-use")).toBeHidden();
+
+    // An agent changes the draft: the list on show is read again.
+    await mcpCall("edit_page", {
+      page: "drafts/about-1.html",
+      find: "<h1>About</h1>",
+      replace: "<h1>About the shop</h1>\n      <p>Open every day.</p>",
+    });
+    await expect(page.getByTestId("studio-compare-summary")).toHaveText(
+      "drafts/about-1.html against about.html: 2 differences.",
+    );
+    const changes = page.getByTestId("studio-compare-change");
+    await expect(changes).toHaveText([
+      'Changed: <h1> "About the shop"text: "About" is now "About the shop"',
+      'Added: <p> "Open every day."',
+    ]);
+    // A change selects its block in the draft's frame.
+    await changes.nth(1).click();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<p>",
+    );
+    await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+      "Open every day.",
+    );
+
+    await page.getByTestId("studio-compare-use").click();
+    await expect(draft).toHaveCount(0);
+    await expect(page.getByTestId("studio-compare")).toBeHidden();
+    await expect
+      .poll(() => readFileSync(about, "utf8"))
+      .toContain("<h1>About the shop</h1>");
+    expect(
+      existsSync(join(PROJECT, "src", "pages", "drafts", "about-1.html")),
+    ).toBe(false);
+    await expect(
+      frameOf(page, "about.html")
+        .first()
+        .frameLocator("iframe")
+        .getByRole("heading", { level: 1 }),
+    ).toHaveText("About the shop");
+  } finally {
+    await mcpCall("delete_page", { page: "drafts/about-1.html" }).catch(
+      () => undefined,
+    );
+    writeFileSync(about, original);
+  }
 });
 
 test("View as phone gives every page a phone frame and shows only those; all sizes shows every frame; a frame is resized and removed", async ({

@@ -1110,6 +1110,25 @@ test("a link shows where it goes, and its settings change the file", async ({
   await tab.uncheck();
   await expect.poll(source).not.toContain("target=");
 
+  // "Opens in a new tab" is on only for target="_blank": another target
+  // the author wrote is not shown as a new tab.
+  writeFileSync(
+    SHELF,
+    source().replace('<a href="', () => '<a target="_self" href="'),
+  );
+  // The frame shows the file as written before the link is picked again.
+  await expect(
+    shelf(page).getByRole("link", { name: "About the shop" }),
+  ).toHaveAttribute("target", "_self");
+  await drawn(page);
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
+  await shelf(page).getByRole("link", { name: "About the shop" }).click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<a>");
+  await expect(
+    page.getByTestId("studio-inspector-setting-target"),
+  ).not.toBeChecked();
+
   // An address that would run code is refused, said, and not written.
   const before = source();
   const again = page.getByTestId("studio-inspector-setting-href");

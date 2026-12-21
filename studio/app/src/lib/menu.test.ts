@@ -150,6 +150,18 @@ describe("the menus", () => {
     });
   });
 
+  test("comparing is for a copy: off, with the reason, on any other page", () => {
+    expect(item(state({ page: null }), "compare-page")!.disabled).not.toBe("");
+    const home = item(state({ page: "Home" }), "compare-page")!;
+    expect(home.label).toBe("See what a copy changes");
+    expect(home.disabled).toBe(
+      "This page is not a copy. Try changes on a copy first, then see what it changes.",
+    );
+    const draft = item(state({ page: "Home 1", draft: true }), "compare-page")!;
+    expect(draft.label).toBe("See what Home 1 changes");
+    expect(draft.disabled).toBe("");
+  });
+
   test("Site's items name the page they act on", () => {
     const s = state({ page: "Home" });
     expect(item(s, "check-widths")!.label).toBe("Check Home at all widths");

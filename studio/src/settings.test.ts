@@ -44,6 +44,13 @@ test("a setting the component fills from a prop names the prop and is refused", 
   );
 });
 
+test("a binding that names no prop is still a binding", () => {
+  const link = first('<a data-bascik-attr-href="">Read</a>', "a");
+  expect(() => checkedSetting(link, "href", "/x")).toThrow(
+    "href is filled from a prop (data-bascik-attr-href)",
+  );
+});
+
 test("an address is read as a browser reads it", () => {
   expect(schemeOf("/about")).toBeNull();
   expect(schemeOf("#contact")).toBeNull();

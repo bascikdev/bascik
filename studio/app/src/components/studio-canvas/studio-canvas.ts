@@ -376,6 +376,7 @@ function showChange(change: { id: string; pages: string[] } | null): void {
   }
   if (change === null || change.id === lastChangeId) return;
   lastChangeId = change.id;
+  recompare();
   // Only frames shown at the view's size are brought into view.
   const changed = [...shown.values()].filter(
     (entry) => !entry.element.hidden && change.pages.includes(entry.frame.page),
@@ -457,6 +458,7 @@ async function send(
   }
   say("change", problem);
   await refresh();
+  if (ok) recompare();
   return ok ? data : null;
 }
 
@@ -1011,6 +1013,109 @@ async function copyPage(): Promise<void> {
   await refresh();
   showNew(frameList().find((each) => each.page === copied.page));
 }
+/**
+ * Site, See what a copy changes: ask the server what the draft changes
+ * against the page it was made from and show it in the panel. A change in
+ * the list selects its block, in the draft's frame, or the page's when the
+ * block is only there.
+ */
+async function comparePage(): Promise<void> {
+  const frame = pageFrame();
+  if (!frame) return;
+  if (!(await showComparison(frame.page, true))) return;
+  select(frame.id);
+  openForSelection();
+}
+
+/** The draft whose comparison the panel shows, or null. */
+let comparing: string | null = null;
+/** Counts comparisons asked for: only the newest one's answer is shown. */
+let comparisons = 0;
+const closeComparison = () => {
+  comparing = null;
+  document.dispatchEvent(new CustomEvent("studio:compare-done"));
+};
+
+/**
+ * Read what `draft` changes and give it to the panel. `asked` is true when
+ * the person asked: a failure is then said. A comparison read again after a
+ * change (so the list is never older than the pages) closes quietly when it
+ * can no longer be made, such as when the draft was deleted.
+ */
+async function showComparison(draft: string, asked: boolean): Promise<boolean> {
+  const turn = ++comparisons;
+  let data: Record<string, unknown> = {};
+  let problem = "";
+  try {
+    const response = await fetch(
+      `/api/compare?page=${encodeURIComponent(draft)}`,
+    );
+    data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!response.ok) {
+      problem =
+        typeof data.error === "string" && data.error
+          ? data.error
+          : `The studio answered ${response.status}.`;
+    } else if (data.page === null) {
+      problem = words(
+        "The studio does not know which page this is a copy of, so there is nothing to compare it with.",
+        `${draft} is not a copy of a page the studio knows of, so there is nothing to compare it with.`,
+      );
+    }
+  } catch {
+    problem = "The studio's server is not answering.";
+  }
+  // An answer that is not the newest, or for a comparison the person has
+  // hidden or replaced since it was asked for, is dropped.
+  if (turn !== comparisons || (!asked && comparing !== draft)) return false;
+  if (problem) {
+    if (asked) say("change", problem);
+    else closeComparison();
+    return false;
+  }
+  if (asked) say("change", "");
+  comparing = draft;
+  const frames = frameList();
+  document.dispatchEvent(
+    new CustomEvent("studio:compare", {
+      detail: {
+        ...data,
+        draftFrame: frames.find((each) => each.page === draft)?.id ?? null,
+        pageFrame: frames.find((each) => each.page === data.page)?.id ?? null,
+        draftName: pageName(draft),
+        pageName: pageName(String(data.page)),
+      },
+    }),
+  );
+  return true;
+}
+
+/** After any change: the comparison on show is read again. */
+const recompare = () => {
+  if (comparing !== null) void showComparison(comparing, false);
+};
+document.addEventListener("studio:compare-hidden", () => (comparing = null));
+
+/** The panel's Use this version: the draft becomes the page. */
+document.addEventListener("studio:use-draft", (event) => {
+  const { draft } = (event as CustomEvent<{ draft: string }>).detail;
+  void (async () => {
+    // Closed first: the draft is gone once it is used.
+    comparing = null;
+    const used = await send("POST", "/api/compare", { draft });
+    if (typeof used?.page !== "string") {
+      // Not used (the error is shown): the list, and its button, come back.
+      comparing = draft;
+      void showComparison(draft, false);
+      return;
+    }
+    document.dispatchEvent(new CustomEvent("studio:compare-done"));
+    await refresh();
+    const now = frameList().find((each) => each.page === used.page);
+    if (now) select(now.id);
+  })();
+});
+
 /** Tell the inspector how a review is going. */
 const reviewNews = (detail: object) =>
   document.dispatchEvent(new CustomEvent("studio:review", { detail }));
@@ -1620,6 +1725,7 @@ async function change(
 }
 
 document.addEventListener("studio:changed", (event) => {
+  recompare();
   const { from, was, at, version } = (
     event as CustomEvent<{
       from: string;
@@ -1884,6 +1990,8 @@ function sendState(): void {
           }
         : null,
     page: page ? words(pageName(page.page), page.page) : null,
+    draft:
+      page !== null && page !== undefined && page.page.startsWith("drafts/"),
     view: viewSize,
     zoom: view.scale,
     panelOpen,
@@ -1947,6 +2055,7 @@ const COMMANDS: Record<Command, () => void> = {
   },
   "check-widths": () => void checkWidths(),
   "copy-page": () => void copyPage(),
+  "compare-page": () => void comparePage(),
   articles: openArticles,
   "close-others": () => void closeOthers(),
   // The navigator carries these out itself (studio-navigator.ts).

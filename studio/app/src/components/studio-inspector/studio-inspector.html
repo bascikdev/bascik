@@ -640,6 +640,40 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
 >
   <section
     class="review"
+    id="compare"
+    hidden
+    aria-labelledby="compare-title"
+    data-testid="studio-compare"
+  >
+    <div class="review-head">
+      <h2 class="legend" id="compare-title" data-testid="studio-compare-title">
+        What changed
+      </h2>
+      <button type="button" id="compare-hide" data-testid="studio-compare-hide">
+        Hide
+      </button>
+    </div>
+    <p
+      class="where"
+      id="compare-summary"
+      data-testid="studio-compare-summary"
+    ></p>
+    <ol
+      class="findings"
+      id="compare-changes"
+      data-testid="studio-compare-changes"
+    ></ol>
+    <p
+      class="where"
+      id="compare-shared"
+      data-testid="studio-compare-shared"
+    ></p>
+    <button type="button" id="compare-use" data-testid="studio-compare-use">
+      Use this version
+    </button>
+  </section>
+  <section
+    class="review"
     id="review"
     hidden
     aria-labelledby="review-title"

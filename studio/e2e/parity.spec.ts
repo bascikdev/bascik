@@ -119,6 +119,45 @@ for (const mode of ["advanced", "simple"] as const) {
       await page.keyboard.press("Escape");
     }
 
+    // A draft compared with its page: the list of changes and Use this
+    // version. The page is put back as it was afterwards.
+    const write = (name: string, html: string) =>
+      page.evaluate(
+        async ([to, text]) => {
+          await fetch("/api/page", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ page: to, html: text }),
+          });
+        },
+        [name, html] as const,
+      );
+    const about: string = await page.evaluate(
+      async () =>
+        (await (await fetch("/api/page?page=about.html")).json()).html,
+    );
+    await page
+      .getByTestId("studio-frame")
+      .filter({ has: page.locator('iframe[title="about.html"]') })
+      .getByTestId("studio-frame-title")
+      .click();
+    await choose(page, "site", "copy-page");
+    const draft = page
+      .getByTestId("studio-frame")
+      .filter({ has: page.locator('iframe[title="drafts/about-1.html"]') });
+    await expect(draft).toHaveCount(1);
+    await write(
+      "drafts/about-1.html",
+      about.replace("<h1>About</h1>", "<h1>About the shop</h1>"),
+    );
+    await draft.getByTestId("studio-frame-title").click();
+    await choose(page, "site", "compare-page");
+    await expect(page.getByTestId("studio-compare-use")).toBeVisible();
+    await check("a draft compared with its page");
+    await page.getByTestId("studio-compare-use").click();
+    await expect(draft).toHaveCount(0);
+    await write("about.html", about);
+
     await index(page).getByRole("heading", { level: 1 }).click();
     await expect(page.getByTestId("studio-inspector-heading")).toBeVisible();
     await check("plain text selected");

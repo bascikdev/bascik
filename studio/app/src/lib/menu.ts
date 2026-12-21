@@ -49,6 +49,7 @@ export type Command =
   | "insert-block"
   | "check-widths"
   | "copy-page"
+  | "compare-page"
   | "articles"
   | "navigator"
   | "all-pages"
@@ -78,6 +79,8 @@ export interface MenuState {
   };
   /** The page the canvas is about (selected, else shown), named; null with none. */
   page: string | null;
+  /** True when that page is a draft: a copy made to try changes on. */
+  draft: boolean;
   view: ViewSize;
   /** The canvas's zoom, 1 for 100%. */
   zoom: number;
@@ -105,6 +108,7 @@ export const initialState = (mode: Mode, mac: boolean): MenuState => ({
   redo: null,
   block: null,
   page: null,
+  draft: false,
   view: "all",
   zoom: 1,
   panelOpen: true,
@@ -339,6 +343,25 @@ export function menus(state: MenuState): Menu[] {
       pageOff,
       {
         hint: "Copy the page to a new draft page beside it, to try another direction.",
+      },
+    ),
+    item(
+      "compare-page",
+      state.page && state.draft
+        ? say(
+            `See what ${state.page} changes`,
+            `Compare ${state.page} with its page`,
+          )
+        : say("See what a copy changes", "Compare draft with its page"),
+      pageOff ||
+        (state.draft
+          ? ""
+          : say(
+              "This page is not a copy. Try changes on a copy first, then see what it changes.",
+              "This page is not a draft. Copy a page as a draft first.",
+            )),
+      {
+        hint: "List what the copy changes against the page it was made from, block by block, before you use it.",
       },
     ),
   ];

@@ -57,6 +57,7 @@ const MENU_ITEMS: Record<string, Parity> = {
   "insert-block": { tool: "change_element", op: "insert" },
   "check-widths": { tool: "review_page" },
   "copy-page": { tool: "duplicate_page" },
+  "compare-page": { tool: "compare_page" },
   articles: { tool: "list_posts" },
   navigator: { view: VIEW.panel },
   "all-pages": { tool: "list_pages" },
@@ -147,6 +148,9 @@ export const PARITY: Record<string, Parity> = {
   },
   "studio-inspector-extract": { tool: "extract_selection", container: true },
   // The review.
+  "studio-compare-hide": { view: VIEW.panel },
+  "studio-compare-changes": { view: VIEW.select, container: true },
+  "studio-compare-use": { tool: "promote_page" },
   "studio-review-hide": { view: VIEW.panel },
   "studio-review-findings": { view: VIEW.select, container: true },
   "studio-review-lists": { view: VIEW.panel, container: true },

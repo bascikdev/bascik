@@ -38,6 +38,8 @@ interface Setting {
   plain: string;
   input: "text" | "address" | "choice" | "switch";
   choices?: string[];
+  /** For a switch: the value written when it is on. */
+  on?: string;
   hint?: string;
   value: string | null;
   /** The prop the component fills it from, when it is bound to one. */
@@ -568,7 +570,11 @@ function addSetting(setting: Setting): void {
     const row = clone(settingSwitch);
     part(row, "name").textContent = name;
     const box = part<HTMLInputElement>(row, "value");
-    box.checked = setting.value !== null;
+    // On when it is written as its "on" value: target="_self" is not "a
+    // new tab". A switch whose "on" is the bare attribute is on when there.
+    box.checked =
+      setting.value !== null &&
+      (setting.on === "" || setting.value === setting.on);
     box.dataset.testid = testid;
     box.addEventListener("change", () => save(box.checked ? "on" : "off"));
     settings.append(row);
@@ -1567,6 +1573,147 @@ interface ReviewResult {
     cut: string | null;
   }[];
 }
+
+// What a draft changes against the page it was copied from (src/compare.ts),
+// listed before the person uses it. A change selects its block: in the
+// draft's frame, or in the page's when the block is only there (removed).
+interface CompareNews {
+  draft: string;
+  page: string;
+  same: boolean;
+  changes: {
+    kind: "added" | "removed" | "changed" | "moved";
+    what: string;
+    tag?: string;
+    words?: string;
+    detail?: string;
+    at: string | null;
+    was: string | null;
+  }[];
+  draftFrame: string | null;
+  pageFrame: string | null;
+  draftName: string;
+  pageName: string;
+}
+
+const compareSection = byId<HTMLElement>(document.getElementById("compare"));
+const compareSummary = byId<HTMLElement>(
+  document.getElementById("compare-summary"),
+);
+const compareChanges = byId<HTMLElement>(
+  document.getElementById("compare-changes"),
+);
+const compareShared = byId<HTMLElement>(
+  document.getElementById("compare-shared"),
+);
+const compareUse = byId<HTMLButtonElement>(
+  document.getElementById("compare-use"),
+);
+let compared: CompareNews | null = null;
+
+const KIND_WORD = {
+  added: "Added",
+  removed: "Removed",
+  changed: "Changed",
+  moved: "Moved",
+} as const;
+
+function drawCompare(news: CompareNews): void {
+  compared = news;
+  const draft = say(news.draftName, news.draft);
+  const page = say(news.pageName, news.page);
+  const count = news.changes.length;
+  compareSummary.textContent = news.same
+    ? `${draft} is the same as ${page}. Nothing to use yet.`
+    : `${draft} against ${page}: ${count} ${count === 1 ? "difference" : "differences"}.`;
+  compareChanges.replaceChildren(
+    ...news.changes.map((change) => {
+      const li = document.createElement("li");
+      const what = document.createElement("span");
+      what.className = "finding-rule";
+      // A block is named as the panel names it: "Heading" in plain
+      // words, its tag in a developer's.
+      const plain =
+        change.tag === undefined
+          ? change.what
+          : `${elementName(change.tag, change.tag.includes("-"))}${change.words ? ` "${change.words}"` : ""}`;
+      what.textContent = `${KIND_WORD[change.kind]}: ${say(plain, change.what)}`;
+      const parts: HTMLElement[] = [what];
+      if (change.detail) {
+        const detail = document.createElement("span");
+        detail.className = "finding-fact";
+        detail.textContent = change.detail;
+        parts.push(detail);
+      }
+      // Where to show it: the draft's block, or the page's when removed.
+      const frame = change.at !== null ? news.draftFrame : news.pageFrame;
+      const at = change.at ?? change.was;
+      const box = document.createElement(
+        frame !== null && at !== null ? "button" : "div",
+      );
+      box.className = "finding";
+      box.dataset.testid = "studio-compare-change";
+      box.dataset.kind = change.kind;
+      if (box instanceof HTMLButtonElement) {
+        box.type = "button";
+        box.title = "Select this block in the frame";
+        box.addEventListener("click", () =>
+          document.dispatchEvent(
+            new CustomEvent("studio:select", { detail: { frame, at } }),
+          ),
+        );
+      }
+      box.append(...parts);
+      li.append(box);
+      return li;
+    }),
+  );
+  compareShared.textContent = news.same
+    ? ""
+    : say(
+        "A change made inside a block shows on both pages, so it is not listed here.",
+        "Components are shared by both pages: a change inside a component is not a difference.",
+      );
+  compareShared.hidden = news.same;
+  compareUse.textContent = say(
+    `Use this version as ${news.pageName}`,
+    `Replace ${news.page} with this draft`,
+  );
+  compareUse.hidden = news.same;
+  compareUse.disabled = false;
+  // Read again after a change, it stays where the person has it.
+  if (compareSection.hidden) {
+    compareSection.hidden = false;
+    compareSection.scrollIntoView({ block: "nearest" });
+  }
+}
+
+document.addEventListener("studio:compare", (event) =>
+  drawCompare((event as CustomEvent<CompareNews>).detail),
+);
+document.addEventListener("studio:compare-done", () => {
+  compared = null;
+  compareSection.hidden = true;
+});
+byId<HTMLButtonElement>(
+  document.getElementById("compare-hide"),
+).addEventListener("click", () => {
+  compareSection.hidden = true;
+  compared = null;
+  document.dispatchEvent(new CustomEvent("studio:compare-hidden"));
+});
+compareUse.addEventListener("click", () => {
+  if (!compared) return;
+  // One press, one request: off until the list is drawn again.
+  compareUse.disabled = true;
+  document.dispatchEvent(
+    new CustomEvent("studio:use-draft", { detail: { draft: compared.draft } }),
+  );
+});
+// The words changed: the section is drawn again in them.
+document.addEventListener("studio:mode", () => {
+  if (compared && !compareSection.hidden) drawCompare(compared);
+});
 
 type ReviewNews =
   | { page: string; state: "running" }

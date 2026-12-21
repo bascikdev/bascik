@@ -1,6 +1,7 @@
 // /api/page: GET ?page=about.html reads a page's source, POST replaces it,
 // and PUT copies it to a new draft page.
 import { placeBeside } from "../../../src/canvas.ts";
+import { noteDraft } from "../../../src/compare.ts";
 import { copyPage, readPage, writePage } from "../../../src/project.ts";
 import { answer } from "../lib/guard.ts";
 import { project } from "../lib/studio.ts";
@@ -26,6 +27,7 @@ export const POST = (request: Request): Promise<Response> =>
 /** Copy a page to a draft, with its frame beside the original's. */
 async function copy(page: string): Promise<string> {
   const draft = await copyPage(project, page);
+  await noteDraft(project, draft, page);
   await placeBeside(project, draft, page);
   return draft;
 }

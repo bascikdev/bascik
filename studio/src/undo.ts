@@ -180,6 +180,7 @@ const ELEMENT_OPS: Record<string, string> = {
   style: "style change",
   "variant-style": "style change",
   prop: "change",
+  setting: "setting change",
   variant: "variant",
   "new-variant": "new variant",
   step: "move",
@@ -195,6 +196,7 @@ export function labelFor(tool: string, body: Record<string, unknown>): string {
     return ELEMENT_OPS[String(body.op)] ?? "change";
   }
   if (tool === "PUT /api/page") return "copy of a page";
+  if (tool === "POST /api/compare") return "use of a draft";
   if (tool === "POST /api/new-page") return "new page";
   if (tool.endsWith("/api/posts")) return "article";
   if (tool === "POST /api/file") return "source edit";
