@@ -44,6 +44,7 @@ import {
   writePage,
   type Project,
 } from "./project.ts";
+import { plainSetting } from "./settings.ts";
 import { parseSource, positionOf, walk, type SourceElement } from "./source.ts";
 
 export const MAX_BLOCKS = 1500;
@@ -61,6 +62,12 @@ export interface PageChange {
   words?: string;
   /** For a changed block: what differs. */
   detail?: string;
+  /**
+   * The same in plain words, for a person who is not a developer: a prop
+   * by its name as words, a setting by what it does ("Goes to"), any other
+   * attribute as "a setting in its code". Absent when `detail` is plain.
+   */
+  plain?: string;
   /** Where it is in the draft (a source position), or null when removed. */
   at: string | null;
   /** Where it was in the page, or null when added. */
@@ -298,38 +305,62 @@ function detailOf(
   was: SourceElement,
   after: string,
   now: SourceElement,
-): string {
+): { detail: string; plain?: string } {
   const names = new Set(
     [...was.attributes, ...now.attributes].map((each) => each.name),
   );
   const value = (element: SourceElement, name: string) =>
     element.attributes.find((each) => each.name === name)?.value;
   const differs: string[] = [];
+  const plainly: string[] = [];
+  const said = (shown: string, old?: string, next?: string) =>
+    old === undefined
+      ? `${shown} added: "${cut(next ?? "")}"`
+      : next === undefined
+        ? `${shown} removed (was "${cut(old)}")`
+        : `${shown}: "${cut(old)}" is now "${cut(next)}"`;
   for (const name of names) {
     const old = value(was, name);
     const next = value(now, name);
     if (old === next) continue;
-    const shown = name.startsWith(PROP) ? name.slice(PROP.length) : name;
-    differs.push(
-      old === undefined
-        ? `${shown} added: "${cut(next ?? "")}"`
-        : next === undefined
-          ? `${shown} removed (was "${cut(old)}")`
-          : `${shown}: "${cut(old)}" is now "${cut(next)}"`,
+    const prop = name.startsWith(PROP) ? name.slice(PROP.length) : null;
+    differs.push(said(prop ?? name, old, next));
+    plainly.push(
+      said(
+        prop !== null
+          ? words(prop)
+          : (plainSetting(now.tag, name) ?? `A setting in its code (${name})`),
+        old,
+        next,
+      ),
     );
   }
+  const joined = (list: string[]) => {
+    const more = list.length - 3;
+    return list.slice(0, 3).join("; ") + (more > 0 ? `; and ${more} more` : "");
+  };
   if (differs.length > 0) {
-    const more = differs.length - 3;
-    return (
-      differs.slice(0, 3).join("; ") + (more > 0 ? `; and ${more} more` : "")
-    );
+    return { detail: joined(differs), plain: joined(plainly) };
   }
   const old = wordsOf(before, was);
   const next = wordsOf(after, now);
   return old !== next
-    ? `text: "${cut(old)}" is now "${cut(next)}"`
-    : "its contents changed";
+    ? {
+        detail: `text: "${cut(old)}" is now "${cut(next)}"`,
+        plain: `Its words: "${cut(old)}" is now "${cut(next)}"`,
+      }
+    : { detail: "its contents changed" };
 }
+
+/** A name written with hyphens or underscores, as words: "Call to action". */
+const words = (name: string): string => {
+  const text = name
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
 
 const head = (html: string) => {
   // The page's own: in its <head> (an <svg>'s <title> is not the page's).
@@ -422,7 +453,7 @@ export function compareSources(
         changes.push({
           kind: "changed",
           ...nameOf(after, right.element),
-          detail: detailOf(before, left.element, after, right.element),
+          ...detailOf(before, left.element, after, right.element),
           at: nowAt(right),
           was: wasAt(left),
         });
@@ -579,6 +610,17 @@ export async function promoteDraft(
   }
   if (original === draft) {
     throw new Error("The draft and the page are the same.");
+  }
+  // Only a draft replaces a page: a copy the studio made or noted, or a
+  // page kept under drafts/. Any other page named as the draft would be
+  // deleted by this, which nobody asking to use a draft means.
+  if (
+    !draft.startsWith("drafts/") &&
+    (await originalOf(project, draft, pages)) === null
+  ) {
+    throw new Error(
+      `${draft} is not a draft (it is not under drafts/ and was not made as a copy), so it does not replace ${original}: using it would delete ${draft}. To put one page's source in another, write the page.`,
+    );
   }
   if (!pageExists(project, original)) {
     throw new Error(`There is no page ${original}.`);

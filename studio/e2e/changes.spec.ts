@@ -133,7 +133,11 @@ test("what an agent changed is outlined and tagged where it is on the page, then
       const scale = await zoomOf(page);
       expect(Math.abs(label.x - on.x)).toBeLessThanOrEqual(4 * scale + 1);
       expect(label.y).toBeLessThan(on.y);
-      expect(on.y - label.y).toBeLessThanOrEqual(28 * scale + 1);
+      // The tag is drawn in the page and grown by the zoom (up to 3
+      // times), so on screen it is about 22px tall at any zoom from 33%.
+      const grow = Math.min(3, Math.max(1, 1 / scale));
+      expect(on.y - label.y).toBeLessThanOrEqual((22 * grow + 5) * scale + 2);
+      expect(label.height).toBeGreaterThanOrEqual(Math.min(22, 66 * scale) - 1);
     }).toPass({ timeout: 3_000 });
     // It takes no clicks: the paragraph under it is still selected by one.
     await paragraph.click();

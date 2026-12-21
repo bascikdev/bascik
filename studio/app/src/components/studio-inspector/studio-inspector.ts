@@ -1587,6 +1587,7 @@ interface CompareNews {
     tag?: string;
     words?: string;
     detail?: string;
+    plain?: string;
     at: string | null;
     was: string | null;
   }[];
@@ -1642,7 +1643,7 @@ function drawCompare(news: CompareNews): void {
       if (change.detail) {
         const detail = document.createElement("span");
         detail.className = "finding-fact";
-        detail.textContent = change.detail;
+        detail.textContent = say(change.plain ?? change.detail, change.detail);
         parts.push(detail);
       }
       // Where to show it: the draft's block, or the page's when removed.

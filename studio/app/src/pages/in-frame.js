@@ -27,8 +27,12 @@
   let hovered = null;
   /** Set while a drag is past its start: { element, target, where }. */
   let drag = null;
-  /** What an agent just changed here: the marks, shown until `until`. */
+  /** What an agent just changed here: the marks, shown until `until`,
+   * and the canvas's zoom then, so the tag is drawn at a readable size. */
   let flagged = null;
+  /** The blocks a comparison lists as changed in this page: outlined
+   * while the list is on show. */
+  let marked = [];
   /** A drag ends with a click the page must not get as a selection. */
   let ignoreClick = false;
   /** The mark of the selected element when its text can be typed over in
@@ -49,6 +53,8 @@
     "position:fixed;inset:0;pointer-events:none;z-index:2147483646;";
   const boxes = [];
   const boxAt = (index) => {
+    // A box is used for one thing at a time: what it was last is forgotten.
+    if (index < boxes.length) delete boxes[index].dataset.bascikStudio;
     while (boxes.length <= index) {
       const box = document.createElement("div");
       box.style.cssText = "position:absolute;box-sizing:border-box;";
@@ -131,6 +137,24 @@
     // does. Shown with Click to edit on or off: it is news, not a tool.
     if (flagged && Date.now() >= flagged.until) flagged = null;
     let tagged = false;
+    for (const at of marked) {
+      for (const attribute of [USE_MARK, MARK]) {
+        const elements = document.querySelectorAll(
+          `[${attribute}="${CSS.escape(at)}"]`,
+        );
+        for (const element of elements) {
+          const rect = element.getBoundingClientRect();
+          if (rect.width === 0 && rect.height === 0) continue;
+          const box = boxAt(used++);
+          box.style.cssText =
+            `position:absolute;box-sizing:border-box;left:${rect.left - 3}px;top:${rect.top - 3}px;` +
+            `width:${rect.width + 6}px;height:${rect.height + 6}px;` +
+            `outline:2px solid ${GREEN};box-shadow:0 0 0 2px ${LIME};border-radius:4px;`;
+          box.dataset.bascikStudio = "compared";
+        }
+        if (elements.length > 0) break;
+      }
+    }
     if (flagged) {
       for (const at of flagged.marks) {
         for (const attribute of [USE_MARK, MARK]) {
@@ -148,10 +172,15 @@
             if (!tagged) {
               tagged = true;
               // Above the element's corner; inside it when it is at the top.
-              const top = rect.top - 3 >= 24 ? rect.top - 27 : rect.top + 3;
+              // Drawn in the page, so it shrinks with the canvas's zoom: made
+              // larger by as much, up to 3 times, so "AI" still reads.
+              const k = flagged.grow;
+              const tall = 22 * k;
+              const top =
+                rect.top - 3 >= tall + 2 ? rect.top - 5 - tall : rect.top + 3;
               tag.style.cssText =
                 `position:absolute;left:${Math.max(0, rect.left - 3)}px;top:${top}px;` +
-                `padding:0 6px;font:600 13px/22px system-ui,sans-serif;` +
+                `padding:0 ${6 * k}px;font:600 ${13 * k}px/${tall}px system-ui,sans-serif;` +
                 `color:${GREEN};background:${LIME};box-shadow:0 0 0 1px ${GREEN};border-radius:4px;`;
             }
           }
@@ -205,7 +234,7 @@
   // each frame while there is one to draw.
   function loop() {
     // One more draw as a flag runs out, so its outline goes.
-    if (flagged || tag.style.display !== "none") draw();
+    if (flagged || marked.length > 0 || tag.style.display !== "none") draw();
     else if (design && (selected || hovered || drag)) draw();
     requestAnimationFrame(loop);
   }
@@ -741,10 +770,20 @@
         ? message.marks.filter((each) => typeof each === "string").slice(0, 24)
         : [];
       const ms = Number(message.ms);
+      const scale = Number(message.scale);
       flagged =
         marks.length > 0 && ms > 0
-          ? { marks, until: Date.now() + Math.min(ms, 10_000) }
+          ? {
+              marks,
+              until: Date.now() + Math.min(ms, 10_000),
+              grow: scale > 0 ? Math.min(3, Math.max(1, 1 / scale)) : 1,
+            }
           : null;
+      draw();
+    } else if (message.type === "marked") {
+      marked = Array.isArray(message.marks)
+        ? message.marks.filter((each) => typeof each === "string").slice(0, 200)
+        : [];
       draw();
     } else if (message.type === "editable") {
       editableAt =

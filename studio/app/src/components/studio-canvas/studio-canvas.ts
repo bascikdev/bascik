@@ -227,6 +227,9 @@ const part = <T extends HTMLElement>(element: HTMLElement, name: string): T =>
 
 function drawView(): void {
   world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+  // The "AI" tag is sized for the zoom: told again when the zoom changes
+  // (a change fits its frame just after it is shown).
+  if (flaggedAt !== view.scale) tellFlagged();
   // A frame's title is drawn in the world, so it would shrink with it.
   world.style.fontSize = `${0.8125 / view.scale}rem`;
   // The titles' height in the world follows the zoom, so the rows move.
@@ -321,10 +324,16 @@ let lastChangeId: string | null | undefined;
 
 /** The elements an agent just changed, and until when they are shown. */
 let flagged: { marks: string[]; until: number } | null = null;
+/** The zoom the frames were last told the flagged elements at. */
+let flaggedAt = 0;
 function tellFlagged(only?: Window): void {
   const ms = flagged ? flagged.until - Date.now() : 0;
   if (flagged && ms > 0) {
-    tell({ type: "changed", marks: flagged.marks, ms }, only);
+    flaggedAt = view.scale;
+    tell(
+      { type: "changed", marks: flagged.marks, ms, scale: view.scale },
+      only,
+    );
   }
 }
 
@@ -1049,10 +1058,32 @@ async function comparePage(): Promise<void> {
 
 /** The draft whose comparison the panel shows, or null. */
 let comparing: string | null = null;
+/** Where that comparison's changes are in the draft: outlined in its frames. */
+let comparedAt: string[] = [];
+/**
+ * Outline the blocks the comparison on show lists, in the draft's frames,
+ * and nothing in any other frame. Told again when a frame is ready, since
+ * every change ends in a reload.
+ */
+function tellMarked(): void {
+  for (const entry of shown.values()) {
+    const page = part<HTMLIFrameElement>(entry.element, "view").contentWindow;
+    if (!page) continue;
+    tell(
+      {
+        type: "marked",
+        marks: entry.frame.page === comparing ? comparedAt : [],
+      },
+      page,
+    );
+  }
+}
 /** Counts comparisons asked for: only the newest one's answer is shown. */
 let comparisons = 0;
 const closeComparison = () => {
   comparing = null;
+  comparedAt = [];
+  tellMarked();
   document.dispatchEvent(new CustomEvent("studio:compare-done"));
 };
 
@@ -1095,6 +1126,10 @@ async function showComparison(draft: string, asked: boolean): Promise<boolean> {
   }
   if (asked) say("change", "");
   comparing = draft;
+  comparedAt = (Array.isArray(data.changes) ? data.changes : [])
+    .map((each) => (each as { at?: unknown }).at)
+    .filter((at): at is string => typeof at === "string");
+  tellMarked();
   const frames = frameList();
   document.dispatchEvent(
     new CustomEvent("studio:compare", {
@@ -1114,7 +1149,7 @@ async function showComparison(draft: string, asked: boolean): Promise<boolean> {
 const recompare = () => {
   if (comparing !== null) void showComparison(comparing, false);
 };
-document.addEventListener("studio:compare-hidden", () => (comparing = null));
+document.addEventListener("studio:compare-hidden", closeComparison);
 
 /** The panel's Use this version: the draft becomes the page. */
 document.addEventListener("studio:use-draft", (event) => {
@@ -1129,7 +1164,7 @@ document.addEventListener("studio:use-draft", (event) => {
       void showComparison(draft, false);
       return;
     }
-    document.dispatchEvent(new CustomEvent("studio:compare-done"));
+    closeComparison();
     await refresh();
     const now = frameList().find((each) => each.page === used.page);
     if (now) select(now.id);
@@ -1189,6 +1224,7 @@ function tell(
     value?: string;
     marks?: string[];
     ms?: number;
+    scale?: number;
   },
   only?: Window,
 ): void {
@@ -1333,6 +1369,7 @@ window.addEventListener("message", (event) => {
     tell({ type: "design", on: design }, event.source as Window);
     tell({ type: "colors", ...pickColors() }, event.source as Window);
     tellFlagged(event.source as Window);
+    tellMarked();
     // A page loaded again (every save ends in a reload) is told again
     // which selected text can be typed over.
     if (editableAt !== null) {

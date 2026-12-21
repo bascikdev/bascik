@@ -364,7 +364,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "promote_page",
       description:
-        "Make a draft the real page: replace a page's source with the draft's and delete the draft. Use it when the person has picked the direction they want.",
+        "Make a draft the real page: replace a page's source with the draft's and delete the draft. Use it when the person has picked the direction they want. Only a draft is used this way (a page under drafts/, or one made with duplicate_page): any other page named as the draft is refused, since it would be deleted.",
       inputSchema: schema(
         {
           draft: { type: "string", description: "The draft page's path." },

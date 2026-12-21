@@ -183,6 +183,15 @@ const RULES: Record<string, SettingRule[]> = {
   ],
 };
 
+/**
+ * What a person who is not a developer calls an attribute of an element:
+ * the setting's name ("Goes to" for a link's href), or null when it is not
+ * one of the element's settings.
+ */
+export const plainSetting = (tag: string, name: string): string | null =>
+  (RULES[tag.toLowerCase()] ?? []).find((rule) => rule.name === name)?.plain ??
+  null;
+
 /** The attribute that fills another from a prop: `data-bascik-attr-href`. */
 const BOUND = "data-bascik-attr-";
 

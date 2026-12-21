@@ -265,6 +265,14 @@ test("a draft is compared with its page, change by change, and used: the page ge
       'Changed: <h1> "About the shop"text: "About" is now "About the shop"',
       'Added: <p> "Open every day."',
     ]);
+    // The changed blocks are outlined in the draft's frame, and only there.
+    const outlined = (name: string) =>
+      frameOf(page, name)
+        .first()
+        .frameLocator("iframe")
+        .locator('[data-bascik-studio="compared"]:visible');
+    await expect(outlined("drafts/about-1.html")).toHaveCount(2);
+    await expect(outlined("about.html")).toHaveCount(0);
     // A change selects its block in the draft's frame.
     await changes.nth(1).click();
     await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
@@ -273,6 +281,13 @@ test("a draft is compared with its page, change by change, and used: the page ge
     await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
       "Open every day.",
     );
+
+    // Hidden, the outlines go; shown again, they are back.
+    await page.getByTestId("studio-compare-hide").click();
+    await expect(outlined("drafts/about-1.html")).toHaveCount(0);
+    await draft.getByTestId("studio-frame-title").click();
+    await choose(page, "site", "compare-page");
+    await expect(outlined("drafts/about-1.html")).toHaveCount(2);
 
     await page.getByTestId("studio-compare-use").click();
     await expect(draft).toHaveCount(0);

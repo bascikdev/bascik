@@ -82,6 +82,7 @@ test("a changed block says what differs, where it is and where it was", () => {
       tag: "book-card",
       words: "Persuasion",
       detail: 'title: "Emma" is now "Persuasion"',
+      plain: 'Title: "Emma" is now "Persuasion"',
       at: "src/pages/drafts/index-1.html:13:7",
       was: "src/pages/index.html:13:7",
     },
@@ -240,6 +241,57 @@ test("using a draft replaces its page and deletes the draft", async () => {
   await expect(
     promoteDraft(project, "about.html", await listPages(project), "about.html"),
   ).rejects.toThrow("The draft and the page are the same.");
+});
+
+test("only a draft replaces a page: another page named as the draft is refused, nothing deleted", async () => {
+  const project = testProject({
+    "src/pages/index.html": BASE,
+    "src/pages/about.html": BASE.replace("Staff picks", "About"),
+    "src/pages/drafts/idea.html": BASE.replace("Staff picks", "Idea"),
+  });
+  const file = (name: string) => join(project.root, "src/pages", name);
+  await expect(
+    promoteDraft(project, "index.html", await listPages(project), "about.html"),
+  ).rejects.toThrow(
+    "index.html is not a draft (it is not under drafts/ and was not made as a copy), so it does not replace about.html: using it would delete index.html.",
+  );
+  expect(existsSync(file("index.html"))).toBe(true);
+  expect(readFileSync(file("about.html"), "utf8")).toContain("About");
+  // A page kept under drafts/ by hand is a draft, with its page named.
+  expect(
+    await promoteDraft(
+      project,
+      "drafts/idea.html",
+      await listPages(project),
+      "about.html",
+    ),
+  ).toBe("about.html");
+  expect(readFileSync(file("about.html"), "utf8")).toContain("Idea");
+});
+
+test("what differs is also said in plain words", () => {
+  const link = (attributes: string) => `<body><a ${attributes}>Read</a></body>`;
+  expect(
+    compareSources(
+      link('href="/a" data-bascik-prop-call-to-action="Go" data-x="1"'),
+      "a.html",
+      link('href="/b" data-bascik-prop-call-to-action="Read on" data-x="2"'),
+      "b.html",
+    ).changes[0],
+  ).toMatchObject({
+    detail:
+      'href: "/a" is now "/b"; call-to-action: "Go" is now "Read on"; data-x: "1" is now "2"',
+    plain:
+      'Goes to: "/a" is now "/b"; Call to action: "Go" is now "Read on"; A setting in its code (data-x): "1" is now "2"',
+  });
+  expect(
+    compareSources(
+      "<body><p>a</p></body>",
+      "a.html",
+      "<body><p>b</p></body>",
+      "b.html",
+    ).changes[0],
+  ).toMatchObject({ plain: 'Its words: "a" is now "b"' });
 });
 
 test("a difference outside the blocks is said even when blocks changed too", () => {
