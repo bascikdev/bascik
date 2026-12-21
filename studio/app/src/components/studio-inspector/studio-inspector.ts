@@ -774,10 +774,15 @@ function addStyleRow(property: string, value: string, focus = false): void {
     const saveSides = (): Promise<boolean> => {
       const wrong = boxes.findIndex((box) => !isOneSide(box.value));
       if (wrong === -1) return saveStyle(property, composed());
-      tell(
-        `${property} ${NAMES[wrong]} takes one value, such as 8px or a token. "${boxes[wrong]!.value}" is more than one.`,
-      );
-      return Promise.resolve(false);
+      const why = `${property} ${NAMES[wrong]} takes one value, such as 8px or a token. "${boxes[wrong]!.value}" is more than one.`;
+      // Said in its turn, after a change still on its way: that change's
+      // own answer clears the note, and would take this with it.
+      const said = changing.then(() => {
+        tell(why);
+        return false;
+      });
+      changing = said;
+      return said;
     };
     boxes.forEach((box, index) => {
       box.value = sides[index]!;

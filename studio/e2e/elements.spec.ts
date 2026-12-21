@@ -1246,6 +1246,12 @@ test("the arrow keys step a number, shown before it is saved; a spacing value op
       .toBe(before.replace("padding: 1rem;", "padding: 2rem 1.9rem 2rem 8px;"));
     expect(readFileSync(file, "utf8")).not.toContain("style=");
 
+    // The panel is drawn again from the saved file before the next step.
+    await expect(page.getByTestId("studio-inspector-padding")).toHaveValue(
+      "2rem 1.9rem 2rem 8px",
+    );
+    await drawn(page);
+
     // Two values in one side's field are refused, said, and not written.
     const written = readFileSync(file, "utf8");
     const top = page.getByTestId("studio-inspector-padding-top");
