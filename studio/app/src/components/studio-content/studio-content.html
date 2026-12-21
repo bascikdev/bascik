@@ -1,0 +1,444 @@
+<!--
+studio-content: the side panel's content view. Lists the project's
+collections (each folder of Markdown entries in content/, other than the
+articles in content/posts, which studio-articles edits), a collection's
+entries, starts a new entry, and edits one: a field for each one-line value
+its front matter has (text, a number, a date, a switch or a list, as the
+file writes it), and its words in a plain text box with a formatting bar
+that writes Markdown. Saved with a button or Ctrl/Cmd+S only over the
+version it opened; only the fields that changed are rewritten in the file
+(src/collections.ts states the rules).
+
+Props and slots: none. Around it: the inspector's panel (`studio-panel`),
+which it fills while open (`data-editing="content"` on the panel). Opened by
+`studio:content` on `document` (the canvas's Content item). It needs the
+studio's `/api/content` route and the studio's tokens from `style.css`.
+-->
+<style>
+  .content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-block-size: 100%;
+  }
+  .view {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .view[hidden],
+  .preview[hidden],
+  .unsaved[hidden] {
+    display: none;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .title {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    margin: 0;
+    font-family: var(--display);
+    font-size: 1.375rem;
+    font-weight: 700;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+  }
+  .head > button {
+    flex: none;
+  }
+  .where {
+    margin: 0;
+    color: var(--text-muted);
+  }
+  .file {
+    font-family: var(--mono);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+  .note {
+    margin: 0;
+    color: var(--text-muted);
+  }
+  .note:empty {
+    display: none;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-inline-size: 0;
+  }
+  .label {
+    color: var(--text-muted);
+  }
+  .hint {
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+  }
+  /* A field and its one action on one line, the same height. */
+  .row {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .row > input {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+  .row > button {
+    flex: none;
+  }
+  .pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: var(--space-2);
+  }
+  /* A checkbox at its own size, its words right beside it. */
+  .check {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  /* A class, not the element's name: the checkbox is made in the script,
+     and a scoped element selector reaches only what the markup holds. */
+  .box {
+    flex: none;
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    min-block-size: 0;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  /* The list: one row per article, its title, then its date and state. */
+  .list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .item {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    inline-size: 100%;
+    block-size: auto;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--r-sm);
+    text-align: start;
+  }
+  .item-title {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .item-meta {
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+  }
+  .badge,
+  .unsaved {
+    display: inline-block;
+    padding: 0 var(--space-2);
+    border-radius: 999px;
+    background: var(--elevated);
+    color: var(--text);
+    font-size: var(--text-xs);
+    line-height: 1.6;
+  }
+  /* The formatting bar: one row of icon buttons, the same size. */
+  .bar {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: var(--space-1);
+    overflow-x: auto;
+  }
+  .bar > button {
+    flex: none;
+    inline-size: var(--control);
+    padding: 0;
+    font-weight: 700;
+  }
+  .body {
+    flex: 1 1 auto;
+    min-block-size: 14rem;
+    padding: var(--space-2) var(--space-3);
+    font: var(--text-md) / 1.6 var(--sans);
+    resize: vertical;
+  }
+  .preview {
+    inline-size: 100%;
+    min-block-size: 24rem;
+    border: var(--line) solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: #fff;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .actions > .where {
+    flex: 1 1 auto;
+    font-size: var(--text-xs);
+  }
+  .actions > button {
+    flex: none;
+    padding-inline: var(--space-3);
+  }
+  .fields {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .fields:empty {
+    display: none;
+  }
+</style>
+<section
+  class="content"
+  id="content"
+  data-content
+  hidden
+  aria-labelledby="content-title"
+  data-testid="studio-content"
+>
+  <!-- Every collection. -->
+  <div
+    class="view"
+    id="collections-view"
+    data-testid="studio-content-collections-view"
+  >
+    <div class="head">
+      <h2 class="title" id="content-title">Content</h2>
+      <button type="button" id="close" data-testid="studio-content-close">
+        Close
+      </button>
+    </div>
+    <p class="where">
+      <span data-words="simple"
+        >The lists your site keeps. Choose one to edit what is in it.</span
+      ><span data-words="advanced"
+        >Folders of Markdown entries in content/. Articles (content/posts) have
+        their own panel.</span
+      >
+    </p>
+    <ul
+      class="list"
+      id="collections"
+      data-testid="studio-content-collections"
+    ></ul>
+    <p class="note" id="collections-note" role="status"></p>
+  </div>
+
+  <!-- One collection's entries, and a new one. -->
+  <div
+    class="view"
+    id="list-view"
+    hidden
+    data-testid="studio-content-list-view"
+  >
+    <div class="head">
+      <h2
+        class="title"
+        id="list-title"
+        data-testid="studio-content-list-title"
+      ></h2>
+      <button type="button" id="up" data-testid="studio-content-up">
+        All content
+      </button>
+    </div>
+    <p class="where file" id="folder" data-words="advanced"></p>
+    <form class="field" id="new" data-testid="studio-content-new">
+      <label class="label" for="new-title">New entry's title</label>
+      <div class="row">
+        <input
+          id="new-title"
+          required
+          maxlength="200"
+          autocomplete="off"
+          data-testid="studio-content-new-title"
+        />
+        <button
+          class="primary"
+          type="submit"
+          data-testid="studio-content-start"
+        >
+          Start
+        </button>
+      </div>
+    </form>
+    <ul class="list" id="list" data-testid="studio-content-list"></ul>
+    <p
+      class="note"
+      id="list-note"
+      role="status"
+      data-testid="studio-content-list-note"
+    ></p>
+  </div>
+
+  <!-- One entry. -->
+  <div class="view" id="edit-view" hidden data-testid="studio-content-edit">
+    <div class="head">
+      <h2
+        class="title"
+        id="entry-title"
+        data-testid="studio-content-entry-title"
+      ></h2>
+      <span
+        class="unsaved"
+        id="unsaved"
+        hidden
+        data-testid="studio-content-unsaved"
+        >Not saved</span
+      >
+      <button type="button" id="back" data-testid="studio-content-back">
+        All entries
+      </button>
+    </div>
+    <p
+      class="where file"
+      id="file"
+      data-words="advanced"
+      data-testid="studio-content-file"
+    ></p>
+    <div class="fields" id="fields" data-testid="studio-content-fields"></div>
+    <div class="field">
+      <span class="label" id="body-label">The words</span>
+      <div
+        class="bar"
+        id="bar"
+        role="toolbar"
+        aria-label="Formatting"
+        aria-controls="body"
+        data-testid="studio-content-bar"
+      >
+        <button
+          type="button"
+          data-format="heading"
+          title="Heading"
+          aria-label="Heading"
+          data-testid="studio-content-heading"
+        >
+          H
+        </button>
+        <button
+          type="button"
+          data-format="bold"
+          title="Bold"
+          aria-label="Bold"
+          data-testid="studio-content-bold"
+        >
+          B
+        </button>
+        <button
+          type="button"
+          data-format="italic"
+          title="Italic"
+          aria-label="Italic"
+          data-testid="studio-content-italic"
+        >
+          <i>I</i>
+        </button>
+        <button
+          type="button"
+          data-format="link"
+          title="Link"
+          aria-label="Link"
+          data-testid="studio-content-link"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 014.5 9l1-1"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          data-format="list"
+          title="List"
+          aria-label="List"
+          data-testid="studio-content-list-button"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M6 4h7M6 8h7M6 12h7"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+            <circle cx="3" cy="4" r="1" fill="currentColor" />
+            <circle cx="3" cy="8" r="1" fill="currentColor" />
+            <circle cx="3" cy="12" r="1" fill="currentColor" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          data-format="numbered"
+          title="Numbered list"
+          aria-label="Numbered list"
+          data-testid="studio-content-numbered"
+        >
+          1.
+        </button>
+        <button
+          type="button"
+          data-format="quote"
+          title="Quote"
+          aria-label="Quote"
+          data-testid="studio-content-quote"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M3 4v8M6.5 5.5h6.5M6.5 8h6.5M6.5 10.5h4"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+      </div>
+      <textarea
+        class="body"
+        id="body"
+        aria-labelledby="body-label"
+        data-testid="studio-content-body"
+      ></textarea>
+      <span class="hint"
+        ><span data-words="simple"
+          >The bar adds headings, bold, links and lists. A blank line starts a
+          new paragraph.</span
+        ><span data-words="advanced"
+          >Markdown: the bar writes it around the selection. A blank line starts
+          a new paragraph.</span
+        ></span
+      >
+    </div>
+    <p
+      class="note"
+      id="note"
+      role="status"
+      data-testid="studio-content-note"
+    ></p>
+    <div class="actions">
+      <span class="where" id="keys"></span>
+      <button
+        class="primary"
+        type="button"
+        id="save"
+        data-testid="studio-content-save"
+      >
+        Save
+      </button>
+    </div>
+  </div>
+</section>
+<script src="studio-content.ts"></script>

@@ -90,6 +90,18 @@ Nothing is written until **Save** or Ctrl/Cmd+S, and only over the version the a
 
 Your agent does the same with `list_posts`, `read_post`, `write_post` and `new_post`.
 
+## Content
+
+Every other folder directly in `content/` that holds Markdown files is a **collection**: a team, events, products. When the project has one, the Site menu lists **Content**; it opens the collections in the side panel (a site with one collection opens on its entries), then a collection's entries by file name, with a field to start a new one from its title.
+
+There is nothing to set up: an open entry shows a field for each one-line value its front matter already has, drawn for how the file writes it. Text is a text field, a number a number field, `true` or `false` a switch, a `YYYY-MM-DD` date a date field, and a list (`[a, b]` or `- item` lines) one field with commas between its items. Its words are edited as an article's are, with the same formatting bar. A list with a comma inside an item, and anything else in the front matter (a comment, a nested map, text over several lines), is not shown as a field and is kept exactly as written.
+
+A save rewrites only the lines of the fields that changed; every other line, the order of the lines and the file's line endings stay. A field keeps its kind (a date field must hold a real date), and fields are added or removed in the file, by you or your agent. As with articles, a save is only over the version the entry was opened at, and leaving unsaved changes asks once. A new entry gets the fields of the collection's first entry, each empty (a date is today, and a `draft` switch starts on), with its `title` or `name` set and its file named from the title.
+
+`content/posts` is not a collection here: articles keep their own fields and checks. `src/collections.ts` states the rules.
+
+Your agent does the same with `list_collections`, `list_entries`, `read_entry`, `write_entry` and `new_entry`.
+
 ## Variants
 
 A variant is a look a component defines once and a page picks for one use of it. The page writes `data-variant` on the tag, and the component's scoped `<style>` has a rule for it under its root element:

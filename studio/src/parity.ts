@@ -59,6 +59,7 @@ const MENU_ITEMS: Record<string, Parity> = {
   "copy-page": { tool: "duplicate_page" },
   "compare-page": { tool: "compare_page" },
   articles: { tool: "list_posts" },
+  content: { tool: "list_collections" },
   navigator: { view: VIEW.panel },
   "all-pages": { tool: "list_pages" },
   "close-others": { tool: "remove_frame" },
@@ -164,6 +165,14 @@ export const PARITY: Record<string, Parity> = {
   "studio-articles-close": { view: VIEW.panel },
   "studio-articles-back": { view: VIEW.panel },
   "studio-articles-edit": { tool: "write_post", container: true },
+  // Content: the collections, their entries, and one entry (src/collections.ts).
+  "studio-content-collections": { tool: "list_entries", container: true },
+  "studio-content-new": { tool: "new_entry", container: true },
+  "studio-content-list": { tool: "read_entry", container: true },
+  "studio-content-close": { view: VIEW.panel },
+  "studio-content-up": { view: VIEW.panel },
+  "studio-content-back": { view: VIEW.panel },
+  "studio-content-edit": { tool: "write_entry", container: true },
   // The navigator: the site's pages (list_pages, list_routes, open_page),
   // its blocks (list_components) and its files (list_files, read_file).
   "studio-navigator-toggle": { view: VIEW.panel },

@@ -747,6 +747,21 @@ test.describe.serial("the layout holds at every width from 360 to 7680", () => {
     await page.getByTestId("studio-articles-back").click();
     await page.getByTestId("studio-articles-close").click();
   });
+
+  test("the collections, a collection's entries, then an entry open with its fields", async () => {
+    await choose(page, "site", "content");
+    await expect(page.getByTestId("studio-content")).toBeVisible();
+    expectNone(await sweep(page, "collections"));
+    await page.getByTestId("studio-content-collection-authors").click();
+    await expect(page.getByTestId("studio-content-list")).toBeVisible();
+    expectNone(await sweep(page, "a collection's entries"));
+    await page.getByTestId("studio-content-item-mara-ellison").click();
+    await expect(page.getByTestId("studio-content-field-name")).toBeVisible();
+    expectNone(await sweep(page, "an entry open"));
+    await page.getByTestId("studio-content-back").click();
+    await page.getByTestId("studio-content-up").click();
+    await page.getByTestId("studio-content-close").click();
+  });
 });
 
 test("the menu bar is one row, collapses into the menu button's sheet on a phone, and comes back; the connect help folds on select", async ({

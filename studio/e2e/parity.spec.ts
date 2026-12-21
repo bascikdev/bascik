@@ -217,6 +217,20 @@ for (const mode of ["advanced", "simple"] as const) {
     await page.getByTestId("studio-articles-back").click();
     await page.getByTestId("studio-articles-close").click();
 
+    // The content: the collections, one's entries, then one entry.
+    await choose(page, "site", "content");
+    await expect(page.getByTestId("studio-content")).toBeVisible();
+    await check("the collections");
+    await page.getByTestId("studio-content-collection-authors").click();
+    await expect(page.getByTestId("studio-content-list")).toBeVisible();
+    await check("a collection's entries");
+    await page.getByTestId("studio-content-item-mara-ellison").click();
+    await expect(page.getByTestId("studio-content-field-name")).toBeVisible();
+    await check("an entry open");
+    await page.getByTestId("studio-content-back").click();
+    await page.getByTestId("studio-content-up").click();
+    await page.getByTestId("studio-content-close").click();
+
     // A phone: the menus fold into the menu button's sheet, each a
     // section.
     await page.setViewportSize({ width: 360, height: 800 });

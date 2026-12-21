@@ -182,14 +182,35 @@ function openArticles(): void {
   openPanel();
   document.dispatchEvent(new CustomEvent("studio:articles"));
 }
+// Site, Content: offered when content/ has a folder of entries other than
+// the articles (studio-content does the rest).
+function openContent(): void {
+  openPanel();
+  document.dispatchEvent(new CustomEvent("studio:content"));
+}
+/** One kind of content, kept in the menu's order whichever answers first. */
+function keeps(kind: MenuState["content"][number], has: boolean): void {
+  const kinds = new Set(content);
+  if (has) kinds.add(kind);
+  else kinds.delete(kind);
+  content = (["articles", "collections"] as const).filter((each) =>
+    kinds.has(each),
+  );
+  publish();
+}
 void fetch("/api/posts")
   .then((response) => response.json())
-  .then((data: { folder?: boolean }) => {
-    content = data.folder === true ? ["articles"] : [];
-    publish();
-  })
+  .then((data: { folder?: boolean }) => keeps("articles", data.folder === true))
   .catch(() => {
     // No answer: no Articles item; the canvas says the server is down.
+  });
+void fetch("/api/content")
+  .then((response) => response.json())
+  .then((data: { collections?: unknown[] }) =>
+    keeps("collections", (data.collections?.length ?? 0) > 0),
+  )
+  .catch(() => {
+    // No answer: no Content item.
   });
 
 /** Nothing selected any more: a panel the selection opened closes again. */
@@ -2117,6 +2138,7 @@ const COMMANDS: Record<Command, () => void> = {
   "copy-page": () => void copyPage(),
   "compare-page": () => void comparePage(),
   articles: openArticles,
+  content: openContent,
   "close-others": () => void closeOthers(),
   // The navigator carries these out itself (studio-navigator.ts).
   navigator: () => undefined,

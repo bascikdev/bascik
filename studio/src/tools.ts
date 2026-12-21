@@ -48,6 +48,13 @@ import { pageTree } from "./navigator.ts";
 import { buildSite, listRoutes, PAGE_OF_ROUTES } from "./routes.ts";
 import { listPosts, newPost, readPost, savePost } from "./posts.ts";
 import {
+  listCollections,
+  listEntries,
+  newEntry,
+  readEntry,
+  saveEntry,
+} from "./collections.ts";
+import {
   describeSelection,
   loadSelection,
   saveSelection,
@@ -139,6 +146,17 @@ const PAGE = {
 const POST_SLUG = {
   type: "string",
   description: "The file name in content/posts without .md, from list_posts.",
+} as const;
+
+const COLLECTION = {
+  type: "string",
+  description:
+    "A folder directly in content/, from list_collections, such as team.",
+} as const;
+
+const ENTRY_SLUG = {
+  type: "string",
+  description: "The entry's file name without .md, from list_entries.",
 } as const;
 
 const ELEMENT_AT = {
@@ -624,6 +642,110 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
           new Date().toISOString().slice(0, 10),
         );
         return told(project, [`content/posts/${result.slug}.md`], json(result));
+      },
+    },
+    {
+      name: "list_collections",
+      description:
+        "List the site's collections: each folder of Markdown entries directly in content/ (team, events, products), with how many entries it has. content/posts is not listed: articles have their own tools (list_posts). Use list_entries for a collection's entries.",
+      inputSchema: schema({}),
+      run: async () => json(await listCollections(project)),
+    },
+    {
+      name: "list_entries",
+      description:
+        "List a collection's entries (content/<collection>/*.md) by file name: slug, title (its title or name field, or null), draft, or a problem when the file cannot be read. Use read_entry for the fields, words and version before editing.",
+      inputSchema: schema({ collection: COLLECTION }),
+      run: async (input) =>
+        json(await listEntries(project, input.collection as string)),
+    },
+    {
+      name: "read_entry",
+      description:
+        "Read content/<collection>/<slug>.md: its fields (key, kind and value; a kind is text, number, switch, date or list, read from how the file writes it), its Markdown body and its version. Front matter that is not a one-line value or a list of them is not a field and is edited with edit_file. Pass this version to write_entry.",
+      inputSchema: schema({ collection: COLLECTION, slug: ENTRY_SLUG }),
+      run: async (input) =>
+        json(
+          await readEntry(
+            project,
+            input.collection as string,
+            input.slug as string,
+          ),
+        ),
+    },
+    {
+      name: "write_entry",
+      description:
+        "Change fields and, when given, the Markdown body of content/<collection>/<slug>.md, over the version from read_entry. Only the lines of the fields that change are rewritten. A field keeps its kind (a date stays YYYY-MM-DD, a number a number, a switch true or false, a list a list of one-line items) and a field the entry does not have is refused: add one with edit_file. Refuses a changed file; read it again and reapply.",
+      inputSchema: schema(
+        {
+          collection: COLLECTION,
+          slug: ENTRY_SLUG,
+          fields: {
+            type: "string",
+            description:
+              'A JSON object of the fields to change, by key, such as {"role":"Editor","order":2,"remote":true,"genres":["fiction"]}. "{}" changes none.',
+          },
+          body: {
+            type: "string",
+            description:
+              "Markdown without front matter, at most 512 KiB. Leave out to keep the words.",
+          },
+          version: { type: "string" },
+        },
+        ["collection", "slug", "fields", "version"],
+      ),
+      run: async (input) => {
+        // MCP's input checker takes primitive values: the fields come as JSON.
+        let fields: unknown;
+        try {
+          fields = JSON.parse(input.fields as string);
+        } catch {
+          fields = null;
+        }
+        if (
+          typeof fields !== "object" ||
+          fields === null ||
+          Array.isArray(fields)
+        ) {
+          throw new Error(
+            'fields must be a JSON object, such as {"role":"Editor"}.',
+          );
+        }
+        const result = await saveEntry(
+          project,
+          input.collection as string,
+          input.slug as string,
+          { fields: fields as Record<string, unknown>, body: input.body },
+          input.version as string,
+        );
+        return told(
+          project,
+          [`content/${result.collection}/${result.slug}.md`],
+          json(result),
+        );
+      },
+    },
+    {
+      name: "new_entry",
+      description:
+        "Create an entry in a collection from a title. It gets the fields the collection's first entry has, each empty (a date is today in UTC; a draft switch starts on), with its title or name set. Never overwrites a file. Returns slug and version for write_entry.",
+      inputSchema: schema({
+        collection: COLLECTION,
+        title: { type: "string" },
+      }),
+      run: async (input) => {
+        const result = await newEntry(
+          project,
+          input.collection as string,
+          input.title,
+          new Date().toISOString().slice(0, 10),
+        );
+        return told(
+          project,
+          [`content/${result.collection}/${result.slug}.md`],
+          json(result),
+        );
       },
     },
     {

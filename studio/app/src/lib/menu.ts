@@ -10,7 +10,7 @@
 // - Every item is always listed, in the same place: an item that cannot be
 //   used now is off (aria-disabled) and says why in plain words, so a menu
 //   never changes shape under the pointer. Two exceptions, stated: content
-//   tools (Articles) appear only when the site has that content, and the
+//   tools (Articles, Content) appear only when the site has that content, and the
 //   developer's items (view source, remove a frame) only in Advanced words.
 // - Words are plain in Simple mode and the developer's in Advanced.
 // - A shortcut is shown where one exists, as the platform writes it
@@ -21,7 +21,7 @@ import type { Mode } from "./words.ts";
 export type ViewSize = "desktop" | "tablet" | "phone" | "all";
 
 /** Kinds of content a site keeps, each with its own tool. */
-export type Content = "articles";
+export type Content = "articles" | "collections";
 
 export type Command =
   | "undo"
@@ -51,6 +51,7 @@ export type Command =
   | "copy-page"
   | "compare-page"
   | "articles"
+  | "content"
   | "navigator"
   | "all-pages"
   | "close-others";
@@ -370,6 +371,12 @@ export function menus(state: MenuState): Menu[] {
   const tools: Record<Content, MenuItem> = {
     articles: item("articles", "Articles", "", {
       hint: "Write and edit your site's articles.",
+    }),
+    collections: item("content", "Content", "", {
+      hint: say(
+        "Edit the lists your site keeps, such as its team, events or products.",
+        "Edit the Markdown entries of the folders in content/.",
+      ),
     }),
   };
   if (state.content.length > 0) {

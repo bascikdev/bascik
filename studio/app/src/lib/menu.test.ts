@@ -150,6 +150,15 @@ describe("the menus", () => {
     });
   });
 
+  test("Content is in Site, after Articles, only when the site keeps other collections", () => {
+    expect(item(state({ content: ["articles"] }), "content")).toBeUndefined();
+    const site = menus(state({ content: ["articles", "collections"] }))[3]!;
+    expect(site.items.slice(-2)).toMatchObject([
+      { command: "articles", label: "Articles" },
+      { command: "content", label: "Content" },
+    ]);
+  });
+
   test("comparing is for a copy: off, with the reason, on any other page", () => {
     expect(item(state({ page: null }), "compare-page")!.disabled).not.toBe("");
     const home = item(state({ page: "Home" }), "compare-page")!;
