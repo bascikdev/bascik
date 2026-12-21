@@ -1,12 +1,18 @@
 # Performance
 
-Lighthouse's Performance category is where Bascik's zero-runtime design pays off most. It scores load speed and stability through Core Web Vitals such as Largest Contentful Paint (LCP) and Cumulative Layout Shift (CLS). A Bascik page starts with no framework JavaScript to parse and no hydration pass, so your remaining work is deciding how images, fonts, styles, and scripts reach the browser. Every technique here is standard HTML or CSS.
+Lighthouse's Performance category is where Bascik's zero-runtime design pays off most. It scores load speed and stability through Core Web Vitals such as Largest Contentful Paint (LCP) and Cumulative Layout Shift (CLS).
+
+A Bascik page starts with no framework JavaScript to parse and no hydration pass, so your remaining work is deciding how images, fonts, styles, and scripts reach the browser. Every technique here is standard HTML or CSS.
 
 See the [Lighthouse overview](/lighthouse) for what Bascik does automatically, such as CSS deduplication, HTML and script minification, and Brotli compression.
 
 ## Ship HTML First
 
-The deepest lesson from McMaster-Carr (see [Real-World Benchmarks](/lighthouse#real-world-benchmarks-mcmaster-carr-and-bring-a-trailer)) is architectural. Its homepage has no JavaScript framework, no client-side router, and no hydration step. Every category link is a plain `<a>` tag. Every product name is a text node delivered in the first TCP packet.
+The deepest lesson from McMaster-Carr (see [Real-World Benchmarks](/lighthouse#real-world-benchmarks-mcmaster-carr-and-bring-a-trailer)) is architectural:
+
+- Its homepage has no JavaScript framework, no client-side router, and no hydration step.
+- Every category link is a plain `<a>` tag.
+- Every product name is a text node delivered in the first TCP packet.
 
 A Bascik site works the same way, whether its pages are built ahead of time or rendered per request. Compare the waterfalls:
 
@@ -14,11 +20,19 @@ A Bascik site works the same way, whether its pages are built ahead of time or r
 
 A framework SPA fetches an HTML shell, then a JavaScript bundle, runs it, fetches the data, and only then renders, so content appears after about four round trips. A statically built Bascik page arrives complete in the first response and paints at once. Every step a framework adds is latency that compounds on a slow network.
 
-A page with a `data-bascik-server` script is still one request. The script runs on the server, next to your data, and the complete HTML arrives a little later than a static page but far sooner than the SPA's content. Mark the slow part `data-bascik-stream` instead, and the server flushes the shell at once, so Time to First Byte (TTFB) and First Contentful Paint (FCP) stay near the static-page baseline while the streamed section arrives later in the same response. Largest Contentful Paint (LCP) still depends on the slowest `server` script and on any `stream` script placed before the LCP element. See [Placeholders That Do Not Shift Layout](/scripts/stream#placeholders-that-do-not-shift-layout) for zero-CLS streaming recipes.
+A page with a `data-bascik-server` script is still one request. The script runs on the server, next to your data, and the complete HTML arrives a little later than a static page but far sooner than the SPA's content.
+
+Mark the slow part `data-bascik-stream` instead, and the server flushes the shell at once, so Time to First Byte (TTFB) and First Contentful Paint (FCP) stay near the static-page baseline while the streamed section arrives later in the same response.
+
+> **LCP.** Largest Contentful Paint (LCP) still depends on the slowest `server` script and on any `stream` script placed before the LCP element.
+
+See [Placeholders That Do Not Shift Layout](/scripts/stream#placeholders-that-do-not-shift-layout) for zero-CLS streaming recipes.
 
 This is why sites like McMaster-Carr, which could justify a rich SPA for their 600,000-product catalog, choose server-rendered HTML. Content is immediately useful to every user on every device, and search engines index it without executing JavaScript.
 
-> **Add interactivity surgically.** McMaster's search autocomplete is a small, focused script that loads after the page is visible. Bring a Trailer's live bid counter is a lightweight WebSocket updater, not a full application framework. Use Bascik's scoped `<script>` blocks or `<script defer>` to layer in interactivity after the HTML has painted, never block the first render for it. Many common widgets need no script at all; see [native interactive elements](/lighthouse/accessibility#css-first-interactivity).
+> **Add interactivity surgically.** McMaster's search autocomplete is a small, focused script that loads after the page is visible. Bring a Trailer's live bid counter is a lightweight WebSocket updater, not a full application framework.
+>
+> Use Bascik's scoped `<script>` blocks or `<script defer>` to layer in interactivity after the HTML has painted, never block the first render for it. Many common widgets need no script at all; see [native interactive elements](/lighthouse/accessibility#css-first-interactivity).
 
 ## Responsive Images with `srcset`
 
@@ -90,7 +104,9 @@ Storing one high-resolution source image and generating correctly-sized derivati
 https://cdn.example.com/photo.jpg?w=470&h=318&crop=1
 ```
 
-Most modern CDNs, Cloudflare Images, Imgix, Cloudinary, Bunny.net Transform, support this pattern. You upload a full-resolution photo once and the CDN generates WebP or AVIF derivatives at whatever dimensions the layout needs, cached at the edge closest to each user. No build step. No local image processing pipeline.
+Most modern CDNs, Cloudflare Images, Imgix, Cloudinary, Bunny.net Transform, support this pattern. You upload a full-resolution photo once and the CDN generates WebP or AVIF derivatives at whatever dimensions the layout needs, cached at the edge closest to each user.
+
+No build step. No local image processing pipeline.
 
 ```html
 <!-- CDN delivers the exact pixel size the layout needs -->
@@ -215,7 +231,11 @@ Only preload what you actually use on the current page. Preloading resources tha
 
 > **MDN reference.** [`<link rel="preload">`](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/rel/preload) on MDN documents every valid `as` value, CORS handling, and browser support notes.
 
-> **Fingerprinting and Lighthouse.** Content-hash asset fingerprinting is a CDN caching technique, not a Lighthouse technique. The `uses-long-cache-ttl` audit is unweighted in Lighthouse 10 and later, so fingerprinting will not move the score. Bascik inlines component CSS and JavaScript, so fingerprinting only applies to images, fonts, and other copied page assets. See [Asset Fingerprinting](/how-to/asset-fingerprinting).
+> **Fingerprinting and Lighthouse.** Content-hash asset fingerprinting is a CDN caching technique, not a Lighthouse technique.
+>
+> The `uses-long-cache-ttl` audit is unweighted in Lighthouse 10 and later, so fingerprinting will not move the score.
+>
+> Bascik inlines component CSS and JavaScript, so fingerprinting only applies to images, fonts, and other copied page assets. See [Asset Fingerprinting](/how-to/asset-fingerprinting).
 
 ## Prefetching the Next Page
 
@@ -290,7 +310,9 @@ Here is a vanilla HTML/JavaScript/CSS pattern to implement dynamic prefetching o
 </script>
 ```
 
-This pattern costs almost nothing to run. The 65 millisecond delay on `pointerenter` prevents unnecessary prefetches when a cursor sweeps across the page. By the time the user presses down or releases their mouse button, the browser is already downloading the destination document. When they click, the page loads instantly from the disk or memory cache.
+This pattern costs almost nothing to run.
+
+The 65 millisecond delay on `pointerenter` prevents unnecessary prefetches when a cursor sweeps across the page. By the time the user presses down or releases their mouse button, the browser is already downloading the destination document. When they click, the page loads instantly from the disk or memory cache.
 
 ## DNS Prefetch & Preconnect
 
@@ -344,7 +366,17 @@ Because Bascik adds no runtime scripts of its own, every `<script>` tag in your 
 
 Bascik's `minify.js` option strips comments and collapses whitespace from every inline `<script>` block and any `.js` files copied into `dist/`. It is `true` by default, so production builds are already smaller without any configuration.
 
-The built-in minifier never renames anything. A project that wants the smallest possible output can point `minify.js` at esbuild's `transform` API through **BYOMinifier (Bring Your Own Minifier)**. esbuild shortens local variable names and folds constant expressions on top of what the built-in already does. It does not remove unused code in this mode. Measured on this documentation site, that is about 22% less raw script text but only about 9% less after compression, which works out to roughly 3% of a Brotli-compressed page, for under a second of extra build time. esbuild has zero npm dependencies (it ships as a single native binary) and is typically 10–100× faster than alternatives:
+The built-in minifier never renames anything. A project that wants the smallest possible output can point `minify.js` at esbuild's `transform` API through **BYOMinifier (Bring Your Own Minifier)**.
+
+esbuild shortens local variable names and folds constant expressions on top of what the built-in already does. It does not remove unused code in this mode.
+
+Measured on this documentation site:
+
+- About 22% less raw script text.
+- Only about 9% less after compression, which works out to roughly 3% of a Brotli-compressed page.
+- Under a second of extra build time.
+
+esbuild has zero npm dependencies (it ships as a single native binary) and is typically 10–100× faster than alternatives:
 
 ```sh
 npm install --save-dev esbuild
@@ -365,7 +397,13 @@ export const build = defineConfig({
 });
 ```
 
-The function receives the raw JS string for each script block and must return the minified string. Async functions are fully supported, so any Promise-based minifier works. The built-in `true` mode is a safe fallback for projects that prefer to keep their toolchain dependency-free. terser trims a further percent or so of compressed size by deleting unused functions and variables, at roughly fifteen times esbuild's transform time, so it is worth it only when the last few hundred bytes matter more than build time. Component scripts are wrapped in an IIFE and every scoped id and class is a string literal, so renaming by either tool is safe, and Bascik computes CSP hashes from the final output after the minifier runs.
+The function receives the raw JS string for each script block and must return the minified string. Async functions are fully supported, so any Promise-based minifier works.
+
+The built-in `true` mode is a safe fallback for projects that prefer to keep their toolchain dependency-free.
+
+terser trims a further percent or so of compressed size by deleting unused functions and variables, at roughly fifteen times esbuild's transform time, so it is worth it only when the last few hundred bytes matter more than build time.
+
+Component scripts are wrapped in an IIFE and every scoped id and class is a string literal, so renaming by either tool is safe, and Bascik computes CSP hashes from the final output after the minifier runs.
 
 > **What gets minified.** Only inline scripts (those without a `src` attribute) and `.js` static files copied to `dist/`. External scripts loaded with `src=` and non-JS script types such as `application/ld+json` are always left untouched.
 
@@ -431,7 +469,12 @@ Keep inlined critical CSS to the minimum needed for above-the-fold visibility, t
 > });
 > ```
 >
-> Once your stylesheet grows past roughly 15–20 KB (gzipped: ~4–5 KB), it is worth considering a linked external stylesheet instead. The tradeoff: the first page load pays one extra HTTP request, but every subsequent page in the session gets the file from the browser cache for free. If most of your traffic arrives from search and reads a single page, inline wins. If visitors typically navigate several pages per session, the cached external file pays off by page two. HTTP/2 reduces the penalty of the extra request significantly, but it does not eliminate it.
+> Once your stylesheet grows past roughly 15–20 KB (gzipped: ~4–5 KB), it is worth considering a linked external stylesheet instead. The tradeoff: the first page load pays one extra HTTP request, but every subsequent page in the session gets the file from the browser cache for free.
+>
+> - If most of your traffic arrives from search and reads a single page, inline wins.
+> - If visitors typically navigate several pages per session, the cached external file pays off by page two.
+>
+> HTTP/2 reduces the penalty of the extra request significantly, but it does not eliminate it.
 
 ## `content-visibility: auto` for Long Catalog Pages
 

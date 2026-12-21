@@ -16,6 +16,7 @@ import {
   ScriptCheckPrompt,
   type ScriptCheckResult,
 } from "./script-check-prompt";
+import { StaleDiagnosticsFilter } from "./stale-diagnostics";
 
 /** What `activate` returns. The real-editor tests read it; nothing else depends on it. */
 export interface BascikExtensionApi {
@@ -54,9 +55,18 @@ export async function activate(
       options: { execArgv: ["--nolazy", "--inspect=6009"] },
     },
   };
+  // Diagnostics the server computed for a text the editor has already moved past never reach the editor.
+  const staleDiagnostics = new StaleDiagnosticsFilter(
+    (uri) =>
+      vscode.workspace.textDocuments.find(
+        (document) => document.uri.toString() === uri,
+      )?.version,
+  );
   const clientOptions: LanguageClientOptions = {
     documentSelector: DOCUMENT_SELECTOR,
     diagnosticCollectionName: "bascik",
+    connectionOptions: { messageStrategy: staleDiagnostics.messageStrategy },
+    middleware: { handleDiagnostics: staleDiagnostics.handleDiagnostics },
     outputChannelName: "Bascik",
     // Read again at every (re)start, so a changed setting applies on the restart below.
     initializationOptions: () => {

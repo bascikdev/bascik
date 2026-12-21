@@ -106,6 +106,30 @@ PRINTFUL_STORE_ID=19022802 node --env-file=.env.prd scripts/validate-printful-dr
 
 The webhook setup command requires the `shop-production` environment to exist and authenticated `gh`; it never confirms orders or creates payments. Rerunning it verifies saved webhook identity, keeps the Stripe endpoint disabled, and reinstalls stable secrets. It refuses to disable an already enabled saved endpoint, so it cannot silently disrupt an active shop. Missing signing evidence requires operator review, not silent rotation.
 
+#### Replacing Printful webhook credentials
+
+Plan a short callback interruption: the Worker accepts one key pair, and callbacks signed with the new key fail until it is deployed. Coordinate with anyone deploying production and verify scheduled reconciliation is healthy. Do not revoke the production order API token as a shortcut; the shop needs it for fulfillment.
+
+For a Printful token whose v2 webhook configuration is **empty**, `node --env-file=.env scripts/create-printful-webhook.ts` creates the production callback and saves Printful's one-time credentials in `.local/printful-new-webhook.json`. Set `MANAGE_WEBHOOKS` in `.env` first. The command refuses to overwrite an existing callback or response file. For a later replacement, securely archive the previous response outside that filename before running it again. Do not retry after an uncertain request: Printful may have created the webhook even if its response was lost.
+
+Printful permits one v2 configuration per token or app. This script creates a configuration for an empty token; it does not replace or remove another token's webhook. If the intended token already has a configuration, stop and verify the provider's replacement procedure rather than bypassing the guard. Coordinate any retirement of the old configuration separately, and do not disrupt other applications or the production order token.
+
+To install a saved response in the `shop-production` GitHub environment without printing the keys, run from `shop/`:
+
+```sh
+set -o pipefail
+node -e 'const b=require("./.local/printful-new-webhook.json"); const v=(b.result ?? b.data)?.secret_key; if(typeof v!=="string" || !/^(?:[a-f0-9]{2}){32,}$/i.test(v)) throw Error("Invalid signing secret"); process.stdout.write(v)' |
+  gh secret set PRINTFUL_WEBHOOK_SECRET --repo bascikdev/bascik --env shop-production &&
+node -e 'const b=require("./.local/printful-new-webhook.json"); const v=(b.result ?? b.data)?.public_key; if(typeof v!=="string" || !v) throw Error("Missing public key"); process.stdout.write(v)' |
+  gh secret set PRINTFUL_WEBHOOK_PUBLIC_KEY --repo bascikdev/bascik --env shop-production
+```
+
+Prevent concurrent production deployments until both secrets are installed. The saved `.local/production-webhooks.json` remains separate evidence and is not updated by this command; do not use it to reinstall older credentials. A webhook-only API token is not necessarily sufficient for the Worker's `PRINTFUL_TOKEN`, which needs the production order and store permissions. Keep that separate credential valid.
+
+Deploy using the `deploy_production` workflow command below and check the run succeeds, including its signed no-order callback probe. Then verify a real Printful notification and reconcile any events missed during the transition. A successful synthetic probe verifies the Worker accepts the keys; it does not prove Printful can deliver to it.
+
+#### Production mapping import and deployment
+
 To repeat the production mapping import, set `CLOUDFLARE_API_TOKEN` from the dedicated shop token in the process environment and run `node scripts/setup-printful-mappings.ts --write --production`. Without `--production`, writes remain restricted to the original sandbox database. Both the packager and production import enforce the exact account, database, queues, API store, Workers.dev origin, restricted email sender, and closed commerce flags.
 
 The disabled prelaunch deployment was completed after #129 merged:

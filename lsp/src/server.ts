@@ -254,7 +254,10 @@ export class BascikLanguageServer {
   private readonly documents = new TextDocuments(TextDocument);
   private workspaceFolders: string[] = [];
   private readonly projectSnapshots = new Map<string, ProjectSnapshot>();
-  private pendingSnapshots = new Map<string, Promise<ProjectSnapshot>>();
+  private pendingSnapshots = new Map<
+    string,
+    Promise<ProjectSnapshot | undefined>
+  >();
   private readonly revalidationTimers = new Map<
     string,
     { timer: NodeJS.Timeout; languages: ReadonlySet<string> | undefined }
@@ -281,8 +284,14 @@ export class BascikLanguageServer {
   private typeScript: TypeScriptEngine | undefined;
   /** Whether the editor answers language features about a page's own names inside TypeScript blocks itself. */
   public editorHasEmbeddedTypeScript = false;
-  /** The last diagnostics of each kind per open document; a publish sends both, since it replaces the list. */
-  private readonly bascikDiagnostics = new Map<string, Diagnostic[]>();
+  /**
+   * The last diagnostics of each kind per open document; a publish sends both, since it replaces the list. Bascik's
+   * are kept with the version of the text they were computed for: their ranges are only right for that text.
+   */
+  private readonly bascikDiagnostics = new Map<
+    string,
+    { version: number; diagnostics: Diagnostic[] }
+  >();
   /**
    * TypeScript's last result per open document, in offsets of the text it was checked against. A publish for a
    * newer text moves the ranges with their blocks (see `currentTypeScriptDiagnostics`).
@@ -803,17 +812,34 @@ export class BascikLanguageServer {
 
     let pending = this.pendingSnapshots.get(projectRoot);
     if (!pending) {
-      const building: Promise<ProjectSnapshot> = buildSnapshot(
+      const building: Promise<ProjectSnapshot | undefined> = buildSnapshot(
         projectRoot,
-      ).then((snap) => {
-        // Dropped from the pending list means a change invalidated this build while it ran. Hand the result
-        // to this caller only: it may already be out of date, and the next caller builds a fresh one.
-        if (this.pendingSnapshots.get(projectRoot) === building) {
-          this.projectSnapshots.set(projectRoot, snap);
-          this.pendingSnapshots.delete(projectRoot);
-        }
-        return snap;
-      });
+      ).then(
+        (snap) => {
+          // Dropped from the pending list means a change invalidated this build while it ran. Hand the result
+          // to this caller only: it may already be out of date, and the next caller builds a fresh one.
+          if (this.pendingSnapshots.get(projectRoot) === building) {
+            this.projectSnapshots.set(projectRoot, snap);
+            this.pendingSnapshots.delete(projectRoot);
+          }
+          return snap;
+        },
+        (error: unknown) => {
+          // A project that cannot be read is said in the output panel, and its files are checked as files with
+          // no project (each file's own rules, and TypeScript), rather than not at all. The next request reads
+          // the project again.
+          if (this.pendingSnapshots.get(projectRoot) === building)
+            this.pendingSnapshots.delete(projectRoot);
+          const reason =
+            error instanceof Error
+              ? (error.stack ?? error.message)
+              : String(error);
+          this.connection.console.error(
+            `Bascik could not read the project at ${projectRoot}, so its files are checked without it until the next change: ${reason}`,
+          );
+          return undefined;
+        },
+      );
       pending = building;
       this.pendingSnapshots.set(projectRoot, pending);
     }
@@ -951,7 +977,7 @@ export class BascikLanguageServer {
    * text until its next check: they are moved with their blocks, and dropped from a block whose text changed.
    */
   private publish(uri: string, version: number, bascik: Diagnostic[]): void {
-    this.bascikDiagnostics.set(uri, bascik);
+    this.bascikDiagnostics.set(uri, { version, diagnostics: bascik });
     this.send(uri, version, [
       ...bascik,
       ...this.currentTypeScriptDiagnostics(uri),
@@ -1311,10 +1337,15 @@ export class BascikLanguageServer {
   ): void {
     const { uri } = document;
     this.typeScriptResults.set(uri, { text, diagnostics });
-    // Bascik's own check has not published yet (it waits on the project snapshot); it sends these with its own.
+    // Bascik's own check of this text has not published yet (it waits on the project snapshot); it sends these with
+    // its own. Sending now would label an older text's Bascik ranges with this version, and the editor would show
+    // them on the wrong code.
     const bascik = this.bascikDiagnostics.get(uri);
-    if (!bascik) return;
-    const all = [...bascik, ...this.currentTypeScriptDiagnostics(uri)];
+    if (bascik?.version !== document.version) return;
+    const all = [
+      ...bascik.diagnostics,
+      ...this.currentTypeScriptDiagnostics(uri),
+    ];
     if (this.lastSentDiagnostics.get(uri) === JSON.stringify(all)) return;
     this.send(uri, document.version, all);
   }

@@ -19,7 +19,12 @@ concurrency:
 ```
 
 - **Tags never run it.** A `push` filter that lists only `branches` skips tag pushes; the release workflow handles tags.
-- **Each commit is tested once.** A pull request from a branch of this repository is already tested by that branch's push run. The four Stage 1 jobs skip on such a `pull_request` event (`if: (github.event_name == 'push' && github.ref != 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)`), and every later job needs them directly or through another stage, so the rest of that run skips as well: a job whose `needs` was skipped is skipped, not failed. The push run's checks are on the branch's head commit, the same commit the pull request points at, so they show on the pull request. Its Checks list also shows the skipped `pull_request` jobs under the same names, and GitHub reports a skipped job as successful, so a required status check should be one the push run reports. A same-repo branch is tested as its own commit, not merged with `main`.
+- **Each commit is tested once.** A pull request from a branch of this repository is already tested by that branch's push run.
+
+  The four Stage 1 jobs skip on such a `pull_request` event (`if: (github.event_name == 'push' && github.ref != 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)`). Every later job needs them directly or through another stage, so the rest of that run skips as well: a job whose `needs` was skipped is skipped, not failed.
+
+  The push run's checks are on the branch's head commit, the same commit the pull request points at, so they show on the pull request. Its Checks list also shows the skipped `pull_request` jobs under the same names, and GitHub reports a skipped job as successful, so a required status check should be one the push run reports. A same-repo branch is tested as its own commit, not merged with `main`.
+
 - **A fork's pull request** gets Stages 1 to 4 on the merge commit (`refs/pull/<n>/merge`) and never Stage 5.
 - **A push to `main` only deploys.** It is a merged pull request whose branch already passed every stage, so the Stage 1 jobs skip on `main` and every test job after them skips too. The two deploy jobs still run: their `if` starts with GitHub's not-canceled status check, and a job whose `if` has a status check is evaluated even when the jobs it needs were skipped. On any other branch the same condition still requires every Stage 4 job to have succeeded.
 - **A docs-only push runs a short path.** The `changes` job (also in Stage 1) compares the commit with the merge base of `main`. When every changed file is under `docs/content/`, the run skips Jelly, Semgrep, the typechecks, and every test job except `standards`, `unit-docs`, `integration-docs`, and `e2e-docs`, which run one after another, and then uploads only the docs Preview. The two adapter demos wait for the next full run, and so does the Preview comment (the comment's docs link keeps pointing at the newest docs Preview). One changed file outside `docs/content/` anywhere on the branch makes every later push a full run, and an empty diff or a failed `git fetch` counts as a full run.
@@ -62,7 +67,12 @@ Runs after every Stage 3 job passes. The Playwright jobs install Chromium via `p
 - **Docs Site E2E**: `yarn docs:e2e`
 - **Create Scaffold E2E**: `yarn create:test-site`
 - **Studio E2E** (`e2e-studio`): `yarn studio:e2e`, after the package build and Chromium install, when the studio or the package changed. The studio is private and never published.
-- **Adapters Against Their Oldest Core** (`adapter-core-floor`): `yarn adapter:core-floor`, when either adapter changed. Every other adapter job runs against the workspace core, so this one runs both adapters' build and tests against the oldest `@bascik/bascik` their peer range admits, installed from npm into a temporary tree that has no link to the workspace core. When the floor is not on npm yet because the branch raises it to the version it is about to publish (1.2.0 raised it for its security fixes), the job builds the workspace core and installs the tarball `npm pack` makes, the file `npm publish` would upload, into the same isolated tree; once that version is published, it installs it from npm again. A floor that is neither published nor the workspace version fails the job. It fails when an adapter uses a core export or behavior newer than the floor its range states.
+- **Adapters Against Their Oldest Core** (`adapter-core-floor`): `yarn adapter:core-floor`, when either adapter changed. Every other adapter job runs against the workspace core, so this one runs both adapters' build and tests against the oldest `@bascik/bascik` their peer range admits, installed from npm into a temporary tree that has no link to the workspace core.
+
+  When the floor is not on npm yet because the branch raises it to the version it is about to publish (1.2.0 raised it for its security fixes), the job builds the workspace core and installs the tarball `npm pack` makes, the file `npm publish` would upload, into the same isolated tree. Once that version is published, it installs it from npm again.
+
+  A floor that is neither published nor the workspace version fails the job. It fails when an adapter uses a core export or behavior newer than the floor its range states.
+
 - **VS Code Extension E2E (real editor)** (`e2e-extension`): `xvfb-run -a yarn ext:e2e`, both configurations in `extensions/vscode-bascik/.vscode-test.cjs` in a real VS Code. `@vscode/test-cli` downloads the newest stable VS Code into `extensions/vscode-bascik/.vscode-test/`, which the job caches under the newest stable version from VS Code's update API (the ISO week when the API does not answer), so each release downloads once; `xvfb-run` gives the Electron app a virtual display on Linux.
 
 Each `pkg` lane runs as its own job, so CI does not use the local `yarn pkg:e2e:all` runner, which starts the same four lanes in parallel on one machine. Each lane uses its own ports and its own output directory (`BASCIK_E2E_OUT`, such as `pkg/e2e/dist-dev`), so the two setups behave the same. `pkg/e2e/scripts/run-lanes.test.ts` fails when a Playwright config in `pkg/e2e/` has no package script that a CI job runs, or when a published workspace's unit tests leave the Linux jobs that the end-to-end stage waits on, and `pkg/e2e/scripts/ci-deploy.test.ts` fails when a workspace's root `<prefix>:e2e` script (such as `ext:e2e`) is run by no CI job.
@@ -89,7 +99,10 @@ What each event does:
 
 The helpers live in `.github/scripts/` and are tested by `pkg/e2e/scripts/ci-deploy.test.ts` in the framework unit tests:
 
-- `preview-alias.mjs` turns `pr-<number>` (for a branch with an open same-repository pull request) or the branch name (`github.ref_name`) into the alias. A name that is already a valid alias (lowercase `a-z`, `0-9` and `-`, starting with a letter, short enough) is used as is. Any other name is lowercased, every run of other characters becomes one `-`, a leading digit gets a `b-` prefix, and a hash of the full branch name is appended, so `feature/x` and `feature-x` do not share an alias and overwrite each other's Preview. A name too long for `<alias>--bascik-netlify-adapter` (the longest hostname label, passed as `-bascik-netlify-adapter`) to fit in one 63-character DNS label is shortened before the hash.
+- `preview-alias.mjs` turns `pr-<number>` (for a branch with an open same-repository pull request) or the branch name (`github.ref_name`) into the alias.
+  - A name that is already a valid alias (lowercase `a-z`, `0-9` and `-`, starting with a letter, short enough) is used as is.
+  - Any other name is lowercased, every run of other characters becomes one `-`, a leading digit gets a `b-` prefix, and a hash of the full branch name is appended, so `feature/x` and `feature-x` do not share an alias and overwrite each other's Preview.
+  - A name too long for `<alias>--bascik-netlify-adapter` (the longest hostname label, passed as `-bascik-netlify-adapter`) to fit in one 63-character DNS label is shortened before the hash.
 - `merged-pull-request.mjs` reads the `gh api` list of the commit's pull requests and fails unless one has `merged_at` set and `base.ref` `main`, so a commit pushed straight to `main` never deploys.
 - `newest-commit.mjs` compares the commit a run built with the branch tip from `git ls-remote`, so a deploy job skips Wrangler when the branch has moved on.
 - `wrangler-preview-url.mjs` reads the Preview alias URL from Wrangler's machine-readable output (`WRANGLER_OUTPUT_FILE_PATH`, one JSON object per line), so no step parses Wrangler's log text.
@@ -97,11 +110,26 @@ The helpers live in `.github/scripts/` and are tested by `pkg/e2e/scripts/ci-dep
 - `smoke-test.mjs` requests each path without following redirects and fails the job unless every one answers with the expected status, retrying for about a minute while a new version propagates. The docs check includes the `301` redirects from `_redirects` and the `404` page.
 - `preview-comment.mjs` writes the job summary, looks up the branch's open pull requests (`GET /repos/{owner}/{repo}/pulls?head=<owner>:<branch>&state=open`), finds the comment by a hidden marker, written by `github-actions[bot]` only, and edits it, or creates it the first time.
 
-On a branch a newer push cancels the running upload along with the rest of the older run, so a branch has one upload at a time. On `main` no deploy is canceled or waits for another, because the deploy jobs have no concurrency group of their own (a shared group would let a later-queued older deploy cancel a newer one that was pending). Runs still finish in any order, so when an older commit's tests finish after a newer commit has deployed, `newest-commit.mjs`, run right before Wrangler, skips the older upload or deploy instead of putting older code live. Two `main` deploys could only overlap if a newer commit were pushed, tested and deployed during the minute between an older run's check and the end of its `wrangler deploy`.
+On a branch a newer push cancels the running upload along with the rest of the older run, so a branch has one upload at a time.
+
+On `main` no deploy is canceled or waits for another, because the deploy jobs have no concurrency group of their own (a shared group would let a later-queued older deploy cancel a newer one that was pending).
+
+Runs still finish in any order, so when an older commit's tests finish after a newer commit has deployed, `newest-commit.mjs`, run right before Wrangler, skips the older upload or deploy instead of putting older code live.
+
+Two `main` deploys could only overlap if a newer commit were pushed, tested and deployed during the minute between an older run's check and the end of its `wrangler deploy`.
 
 On `main`, `wrangler deploy` also attaches the custom domains in each config's `routes`. Wrangler runs without a terminal in CI and then replaces a conflicting custom domain or DNS record without asking, so a hostname goes into `routes` only once it is meant to move to that Worker.
 
-The test also reads `ci.yml` and fails when a job is outside the five stages, when a job does not wait on every job of the stage before it, when an upload, deploy or smoke step is not gated on the newest-commit check, when a deploy job on `main` does not check for a merged pull request before Wrangler, when a job has its own concurrency group, or when the Cloudflare token reaches anything but a Stage 5 Wrangler step. It evaluates the workflow's own `if:` conditions for a push to `main`, a branch push, a tag, a same-repo pull request, a fork's pull request and a push in a fork, and fails when `main` would get only a Preview, a branch push would not preview both Workers, a pull request or a tag would deploy, or a same-repo pull request would be tested twice.
+The test also reads `ci.yml` and fails when:
+
+- a job is outside the five stages;
+- a job does not wait on every job of the stage before it;
+- an upload, deploy or smoke step is not gated on the newest-commit check;
+- a deploy job on `main` does not check for a merged pull request before Wrangler;
+- a job has its own concurrency group;
+- the Cloudflare token reaches anything but a Stage 5 Wrangler step.
+
+It evaluates the workflow's own `if:` conditions for a push to `main`, a branch push, a tag, a same-repo pull request, a fork's pull request and a push in a fork. It fails when `main` would get only a Preview, a branch push would not preview both Workers, a pull request or a tag would deploy, or a same-repo pull request would be tested twice.
 
 All jobs enforce least-privilege with `permissions: contents: read`. The two deploy jobs add `pull-requests: read` for the merged pull request check, and the Preview URL job adds `pull-requests: write`. The Cloudflare credentials (secret `CLOUDFLARE_API_TOKEN`, variable `CLOUDFLARE_ACCOUNT_ID`) are set only on the Wrangler steps, and `NETLIFY_AUTH_TOKEN` only on the Netlify upload step, not on the builds.
 
@@ -149,7 +177,11 @@ jobs:
 
 All jobs follow the same steps: check out the full history, check that the tagged commit is on `main`, install dependencies, build, run tests, then publish.
 
-**Releases come only from `main`.** The step right after checkout runs `node .github/scripts/release-on-main.mjs "$GITHUB_REF_NAME" "$GITHUB_SHA"`. It dereferences the tag to its commit and fails the job, naming the tag and the commit, unless that commit is an ancestor of `origin/main` (`git merge-base --is-ancestor`), so a tag pushed on an unmerged branch publishes nothing. The checkout uses `fetch-depth: 0`, because `actions/checkout` otherwise fetches only the tagged commit and `origin/main` would be missing; the script reports that case as a checkout error, not as "not on main". `pkg/e2e/scripts/release-on-main.test.ts` runs the script against a real throwaway repository and fails when a publish job in `release.yml` lacks the check right after a full-history checkout.
+**Releases come only from `main`.** The step right after checkout runs `node .github/scripts/release-on-main.mjs "$GITHUB_REF_NAME" "$GITHUB_SHA"`. It dereferences the tag to its commit and fails the job, naming the tag and the commit, unless that commit is an ancestor of `origin/main` (`git merge-base --is-ancestor`), so a tag pushed on an unmerged branch publishes nothing.
+
+The checkout uses `fetch-depth: 0`, because `actions/checkout` otherwise fetches only the tagged commit and `origin/main` would be missing; the script reports that case as a checkout error, not as "not on main".
+
+`pkg/e2e/scripts/release-on-main.test.ts` runs the script against a real throwaway repository and fails when a publish job in `release.yml` lacks the check right after a full-history checkout.
 
 ## Publishing to npm
 
@@ -169,7 +201,17 @@ The script fails unless the git tag equals the prefix plus the `version` in the 
 
 ## Tagging a Release
 
-After merging version bumps into `main`, run `yarn release` from the repository root. `.github/scripts/release.mjs` reads versions from fetched `origin/main` and pushes tags in three stages: language server and Bascik, then scaffold and both adapters (Cloudflare and Netlify), then the extension. It waits for successful Actions runs and npm registry availability between stages, stops on failures, and refuses existing tags. After the last stage it creates the GitHub Release from the matching `CHANGELOG.md` section: `Bascik <version>` when `@bascik/bascik` ships, otherwise one per package with its own section, such as `create-bascik 1.1.1`. It reads that section before pushing any tag and stops when it is missing. Use `yarn release pkg lsp` to select packages or `yarn release --dry-run` to print commands without pushing. The examples below are the manual alternative.
+After merging version bumps into `main`, run `yarn release` from the repository root. `.github/scripts/release.mjs` reads versions from fetched `origin/main` and pushes tags in three stages:
+
+1. language server and Bascik;
+2. scaffold and both adapters (Cloudflare and Netlify);
+3. the extension.
+
+It waits for successful Actions runs and npm registry availability between stages, stops on failures, and refuses existing tags.
+
+After the last stage it creates the GitHub Release from the matching `CHANGELOG.md` section: `Bascik <version>` when `@bascik/bascik` ships, otherwise one per package with its own section, such as `create-bascik 1.1.1`. It reads that section before pushing any tag and stops when it is missing.
+
+Use `yarn release pkg lsp` to select packages or `yarn release --dry-run` to print commands without pushing. The examples below are the manual alternative.
 
 ### `@bascik/bascik`
 

@@ -1,0 +1,56 @@
+name: Newsletter Send
+
+# Sends an email to the newsletter list: a release's notes from CHANGELOG.md. Started by hand, never by a push
+# or a release. "test" stores the notes and sends one email to the environment's NEWSLETTER_TEST_TO address; "send" queues what "test"
+# stored for every confirmed subscriber and refuses when no test was sent; "cancel" stops what is still queued;
+# "status" shows how far it is. newsletter/README.md, "Sending a release email".
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version in CHANGELOG.md, such as 1.2.0"
+        required: true
+        type: string
+      mode:
+        description: "test: one email to the owner's test address. send: what was tested, to every confirmed subscriber. cancel: stop it. status: how far it is."
+        required: true
+        type: choice
+        default: test
+        options: [test, send, status, cancel]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsletter-send
+  cancel-in-progress: false
+
+jobs:
+  send:
+    if: github.ref == 'refs/heads/main' && github.repository == 'bascikdev/bascik'
+    runs-on: ubuntu-latest
+    environment: newsletter-production
+    steps:
+      - uses: actions/checkout@v7
+      - run: corepack enable
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+      - run: yarn install --immutable
+      - name: Send
+        env:
+          NEWSLETTER_ADMIN_TOKEN: ${{ secrets.NEWSLETTER_ADMIN_TOKEN }}
+          # Inputs reach the script as environment values, never as shell text.
+          VERSION: ${{ inputs.version }}
+          MODE: ${{ inputs.mode }}
+          # A secret, not an input: this log is public, and a secret's value is masked in it.
+          TEST_TO: ${{ secrets.NEWSLETTER_TEST_TO }}
+        run: |
+          case "$MODE" in
+            test) yarn newsletter:issue test --release "$VERSION" --to "$TEST_TO" ;;
+            send) yarn newsletter:issue send --release "$VERSION" ;;
+            cancel) yarn newsletter:issue cancel --release "$VERSION" ;;
+            *) yarn newsletter:issue status --release "$VERSION" ;;
+          esac

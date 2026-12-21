@@ -5,6 +5,76 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { products } from "../src/lib/catalog.ts";
 
+test.each(["empty", "configured", "existing-file", "invalid-response"])(
+  "Printful webhook creation guards credentials: %s",
+  async (state) => {
+    const root = await mkdtemp(join(tmpdir(), "bascik-printful-webhook-"));
+    try {
+      const fixture = join(root, "provider.mjs");
+      await writeFile(
+        fixture,
+        `
+          import { writeFileSync } from "node:fs";
+          const state = ${JSON.stringify(state)};
+          globalThis.fetch = async (input, init) => {
+            if (input !== "https://api.printful.com/v2/webhooks" ||
+                init.headers["X-PF-Store-Id"] !== "19022802" ||
+                init.headers.Authorization !== "Bearer fixture-token") throw Error("Wrong provider");
+            if (init.method === "POST") {
+              writeFileSync("posted", "yes");
+              const payload = JSON.parse(init.body);
+              if (payload.default_url !== "https://bascik-shop-production.collin-inbox.workers.dev/api/webhooks/printful" ||
+                  payload.events.length !== 8 || !payload.events.some(event => event.type === "order_remove_hold")) throw Error("Wrong webhook configuration");
+              return Response.json({data: {default_url: payload.default_url,
+                public_key: "fixture-public", ...(state === "invalid-response" ? {} : {secret_key: "ab".repeat(32)})}});
+            }
+            return Response.json({data: {default_url: state === "configured" ? "https://other.example" : null, events: []}});
+          };
+        `,
+      );
+      if (state === "existing-file") {
+        await mkdir(join(root, ".local"));
+        await writeFile(
+          join(root, ".local/printful-new-webhook.json"),
+          "saved",
+        );
+      }
+      const result = spawnSync(
+        process.execPath,
+        ["--import", fixture, resolve("scripts/create-printful-webhook.ts")],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: { ...process.env, MANAGE_WEBHOOKS: "fixture-token" },
+        },
+      );
+      expect(result.status === 0).toBe(state === "empty");
+      expect(result.stdout).not.toContain("ab".repeat(32));
+      if (state === "empty" || state === "invalid-response") {
+        expect(await readFile(join(root, "posted"), "utf8")).toBe("yes");
+        const saved = JSON.parse(
+          await readFile(
+            join(root, ".local/printful-new-webhook.json"),
+            "utf8",
+          ),
+        );
+        expect(saved.data.public_key).toBe("fixture-public");
+      } else {
+        await expect(readFile(join(root, "posted"), "utf8")).rejects.toThrow();
+        if (state === "existing-file")
+          expect(
+            await readFile(
+              join(root, ".local/printful-new-webhook.json"),
+              "utf8",
+            ),
+          ).toBe("saved");
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
 test.each([
   "dry-run",
   "apply",
@@ -456,6 +526,8 @@ test.each([
   "closed",
   "unrelated-503",
   "launch",
+  "launch-old-keys-first",
+  "launch-old-keys-stay",
   "wrong-webhook",
   "launch-closed",
   "refund-permission",
@@ -492,13 +564,19 @@ test.each([
         import cp from "node:child_process";
         import {syncBuiltinESMExports} from "node:module";
         import {createHmac} from "node:crypto";
-        import {writeFileSync} from "node:fs";
+        import {readFileSync,writeFileSync} from "node:fs";
         const calls=[];
         globalThis.setTimeout=(callback)=>{callback();return 0};
         cp.spawnSync=(command,args)=>{
           if(command!=="yarn"||args[0]!=="exec"||args[1]!=="wrangler"||args.at(-1)!==".output/wrangler.production.json")
             throw Error("Wrong production operation");
           calls.push(args[2]);writeFileSync("calls.json",JSON.stringify(calls));
+          // Cloudflare refuses a separate secret edit while a newer version is not deployed.
+          if(args[2]==="secret")return {status:1};
+          if(args[2]==="deploy"){
+            if(args[3]!=="--secrets-file")throw Error("Deploy without its secrets");
+            writeFileSync("deployed-secrets.json",JSON.stringify(Object.keys(JSON.parse(readFileSync(args[4],"utf8")))));
+          }
           return {status:0};
         };
         syncBuiltinESMExports();
@@ -524,12 +602,16 @@ test.each([
           if(url.origin!==${JSON.stringify(launch ? "https://shop.bascik.dev" : "https://bascik-shop-production.collin-inbox.workers.dev")})throw Error("Wrong production smoke origin");
           calls.push(url.pathname);writeFileSync("calls.json",JSON.stringify(calls));
           if(url.pathname==="/")return new Response("Prelaunch");
-          if(url.pathname==="/api/quote")return Response.json({error:${JSON.stringify(state === "launch" ? "Enter your delivery details." : state === "closed" || state === "launch-closed" ? "Checkout is not open yet. Please check back soon." : "Missing runtime credentials")}}, {status:${state === "launch" ? 400 : 503}});
+          if(url.pathname==="/api/quote")return Response.json({error:${JSON.stringify(state.startsWith("launch") && state !== "launch-closed" ? "Enter your delivery details." : state === "closed" || state === "launch-closed" ? "Checkout is not open yet. Please check back soon." : "Missing runtime credentials")}}, {status:${state.startsWith("launch") && state !== "launch-closed" ? 400 : 503}});
           if(url.pathname==="/api/webhooks/stripe"){
             const header=init.headers["stripe-signature"];
             const timestamp=header.match(/t=(\\d+)/)[1];
             const expected=createHmac("sha256",process.env.STRIPE_WEBHOOK_SECRET).update(timestamp+"."+init.body).digest("hex");
             if(!header.endsWith("v1="+expected)||JSON.parse(init.body).type!=="prelaunch.probe")throw Error("Unsafe Stripe probe");
+            // The version before this deploy answers first, with its old keys.
+            const tries=calls.filter((call)=>call===url.pathname).length;
+            if(${JSON.stringify(state)}==="launch-old-keys-stay"||(${JSON.stringify(state)}==="launch-old-keys-first"&&tries<3))
+              return Response.json({error:"Invalid payment signature."},{status:400});
           }else if(url.pathname==="/api/webhooks/printful"){
             const expected=createHmac("sha256",Buffer.from(process.env.PRINTFUL_WEBHOOK_SECRET,"hex")).update(init.body).digest("hex");
             if(init.headers["x-pf-webhook-signature"]!==expected||init.headers["x-pf-webhook-public-key"]!==process.env.PRINTFUL_WEBHOOK_PUBLIC_KEY||
@@ -579,13 +661,37 @@ test.each([
         expect(result.stderr).toContain("webhook identity mismatch");
         expect(calls).toEqual(["refund:verify", "webhook:verify"]);
       } else {
-        expect(calls.slice(launch ? 3 : 0, launch ? 6 : 3)).toEqual([
+        expect(calls.slice(launch ? 3 : 0, launch ? 5 : 2)).toEqual([
           "d1",
-          "secret",
           "deploy",
         ]);
+        expect(calls).not.toContain("secret");
+        expect(
+          JSON.parse(
+            await readFile(join(root, "deployed-secrets.json"), "utf8"),
+          ),
+        ).toEqual([
+          "STRIPE_SECRET_KEY",
+          "STRIPE_WEBHOOK_SECRET",
+          "PRINTFUL_TOKEN",
+          "PRINTFUL_WEBHOOK_SECRET",
+          "PRINTFUL_WEBHOOK_PUBLIC_KEY",
+          "ORDER_TOKEN_SECRET",
+        ]);
       }
-      if (state === "closed" || state === "launch") {
+      const stripeProbes = calls.filter(
+        (call: string) => call === "/api/webhooks/stripe",
+      ).length;
+      if (state === "launch-old-keys-stay") {
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain(
+          "Production stripe signature probe failed: HTTP 400",
+        );
+        expect(stripeProbes).toBe(6);
+      } else if (
+        ["closed", "launch", "launch-old-keys-first"].includes(state)
+      ) {
+        expect(stripeProbes).toBe(state === "launch-old-keys-first" ? 3 : 1);
         expect(result.status, result.stderr).toBe(0);
         expect(calls).toContain("/api/webhooks/stripe");
         expect(calls).toContain("/api/webhooks/printful");

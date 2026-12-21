@@ -40,17 +40,11 @@
       export default async () => await homeSchema();
     </script>
     <style>
-      /* The nav and docs pages use the wider site width. The home page content
-       keeps the original narrower measure. */
-      #main-content .container {
-        max-width: 1140px;
-        padding: 0 28px;
-      }
-
-      @media (max-width: 768px) {
-        #main-content .container {
-          padding: 0 24px;
-        }
+      /* The home page caps the header, every section and the footer at one
+       width, so the logo, the hero and each section heading share one left
+       edge and the wide rows end where the header's controls do. */
+      body {
+        --site-max-width: 1440px;
       }
 
       /* ── Hero ── */
@@ -58,7 +52,7 @@
         position: relative;
         isolation: isolate;
         overflow: hidden;
-        padding: 56px 0 80px;
+        padding: clamp(40px, 4.5vw, 72px) 0 48px;
       }
 
       /* Primary glow: drifts lazily and pulses at half cursor-blink speed */
@@ -140,7 +134,15 @@
         display: flex;
         align-items: center;
         gap: 12px;
-        margin-bottom: 22px;
+        margin-bottom: 18px;
+      }
+
+      /* The version badge has a neutral fill (a tinted fill reads as decoration) and brand-colored text,
+         the same color as each page's section label. */
+      .hero-eyebrow .badge {
+        background: var(--elevated);
+        color: var(--accent-fg);
+        border-color: var(--border);
       }
 
       .hero-title {
@@ -153,21 +155,31 @@
 
       .hero-desc {
         font-size: 1.15rem;
-        line-height: 1.65;
-        max-width: 500px;
-        margin-bottom: 36px;
-        color: var(--text-muted);
+        line-height: 1.6;
+        max-width: 34em;
+        margin: 0 0 28px;
+        color: var(--text-body);
       }
 
+      /* On a phone the primary action takes its own row and the two ghost
+         links share the next one; from 480px all three sit on one row. */
       .hero-actions {
-        display: flex;
-        flex-direction: column;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
         gap: 12px;
+      }
+
+      .hero-actions .btn-primary {
+        grid-column: 1 / -1;
+      }
+
+      .hero-actions .btn {
+        justify-content: center;
       }
 
       @media (min-width: 480px) {
         .hero-actions {
-          flex-direction: row;
+          display: flex;
           flex-wrap: wrap;
         }
       }
@@ -233,14 +245,15 @@
       }
 
       .hero-stats {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 10px 28px;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+        gap: 12px 28px;
         list-style: none;
-        margin: 22px 0 0;
-        padding: 0;
-        font-size: 0.85rem;
-        color: var(--text-muted);
+        margin: 32px 0 0;
+        padding: 20px 0 0;
+        border-top: 1px solid var(--border);
+        font-size: 0.875rem;
+        color: var(--text-body);
       }
 
       .hero-stats strong {
@@ -258,17 +271,44 @@
       }
 
       .hero-videos {
-        display: flex;
-        flex-wrap: wrap;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 300px));
         gap: 18px 22px;
         list-style: none;
-        margin: 30px 0 0;
+        margin: 32px 0 0;
         padding: 0;
       }
 
       .hero-videos li {
-        flex: 1 1 150px;
-        max-width: 300px;
+        min-width: 0;
+      }
+
+      /* From 1200px the videos fill the hero's right half, beside the
+         headline, and the stats run as one ruled row under both. */
+      @media (min-width: 1200px) {
+        .hero .container {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) minmax(0, 620px);
+          grid-template-areas:
+            "copy videos"
+            "stats stats";
+          column-gap: 56px;
+        }
+
+        .hero-copy {
+          grid-area: copy;
+        }
+
+        .hero-videos {
+          grid-area: videos;
+          align-self: center;
+          margin: 0;
+        }
+
+        .hero-stats {
+          grid-area: stats;
+          margin-top: 40px;
+        }
       }
 
       /* ── Section base ── */
@@ -287,9 +327,9 @@
       }
 
       .section-sub {
-        color: var(--text-muted);
-        max-width: 600px;
-        margin: 0 0 40px;
+        color: var(--text-body);
+        max-width: var(--measure);
+        margin: 0 0 36px;
       }
 
       /* Code panels sit flush in these grids; docs pages keep the demo box margin. */
@@ -299,9 +339,11 @@
       }
 
       /* ── How it works ── */
+      /* Every source-and-result pair splits the row the same way, so their
+         edges line up from section to section. */
       .how-split {
         display: grid;
-        grid-template-columns: 1fr 360px;
+        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
         gap: 20px;
         align-items: start;
       }
@@ -379,10 +421,11 @@
         gap: 20px;
       }
 
+      /* Pillar, pipeline and metric cards share the docs cards' neutral surface; only links carry the accent. */
       .pillar {
         padding: 28px 24px;
-        background: var(--callout-bg);
-        border: 1px solid var(--callout-border);
+        background: var(--elevated);
+        border: 1px solid var(--border);
         border-radius: var(--r);
       }
 
@@ -411,7 +454,7 @@
       /* ── Live demo ── */
       .demo-layout {
         display: grid;
-        grid-template-columns: 3fr 2fr;
+        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
         gap: 20px;
         align-items: start;
       }
@@ -450,8 +493,8 @@
 
       .pipeline-card {
         padding: 24px 22px;
-        background: var(--callout-bg);
-        border: 1px solid var(--callout-border);
+        background: var(--elevated);
+        border: 1px solid var(--border);
         border-radius: var(--r);
         display: flex;
         flex-direction: column;
@@ -461,8 +504,10 @@
         font-family: var(--mono);
         font-size: 0.76rem;
         font-weight: 700;
-        color: var(--accent-fg);
-        background: var(--badge-bg);
+        color: var(--text);
+        background: var(--surface);
+        /* The tag sits on a card of a near fill; the border keeps its edge. */
+        border: 1px solid var(--border);
         padding: 3px 8px;
         border-radius: 4px;
         display: inline-block;
@@ -497,7 +542,7 @@
 
       .stream-spotlight {
         display: grid;
-        grid-template-columns: 1fr 380px;
+        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
         gap: 20px;
         align-items: stretch;
         margin-top: 10px;
@@ -572,9 +617,11 @@
       }
 
       /* ── Speed section ── */
+      /* The recording's column is as wide as the recording is shown (782px, the sizes passed below), so the
+         metric cards sit right beside it instead of across an empty gap, and take the rest of the row. */
       .speed-grid {
         display: grid;
-        grid-template-columns: 1fr 280px;
+        grid-template-columns: minmax(0, 782px) minmax(260px, 1fr);
         gap: 20px;
         align-items: start;
       }
@@ -615,8 +662,8 @@
 
       .metric-card {
         padding: 20px 22px;
-        background: var(--callout-bg);
-        border: 1px solid var(--callout-border);
+        background: var(--elevated);
+        border: 1px solid var(--border);
         border-radius: var(--r);
       }
 
@@ -760,39 +807,45 @@
       <!-- ── Hero ── -->
       <section class="hero">
         <div class="container">
-          <div class="hero-eyebrow">
-            <!-- Reads pkg/package.json; a prerelease suffix is dropped (v1.0.0). -->
-            <script data-bascik-build>
-              import { versionBadge } from "@/lib/package-version.ts";
-              export default async () => {
-                const text = await versionBadge();
-                return text ? `<span class="badge">${text}</span>` : "";
-              };
-            </script>
+          <div class="hero-copy">
+            <div class="hero-eyebrow">
+              <!-- Reads pkg/package.json; a prerelease suffix is dropped (v1.0.0). -->
+              <script data-bascik-build>
+                import { versionBadge } from "@/lib/package-version.ts";
+                export default async () => {
+                  const text = await versionBadge();
+                  return text ? `<span class="badge">${text}</span>` : "";
+                };
+              </script>
+            </div>
+            <h1 class="hero-title">
+              HTML components.<br /><span class="text-accent"
+                >Zero runtime.</span
+              >
+            </h1>
+            <p class="hero-desc">
+              What if you could have components that were just HTML files
+              without any special syntax? Now you can. Bascik is a build tool
+              for HTML components with automatically scoped CSS and JS. Zero
+              runtime. The code that ships is the code you wrote.
+            </p>
+            <div class="hero-actions">
+              <a href="/getting-started" class="btn btn-primary"
+                >Get Started →</a
+              >
+              <a href="/why-bascik" class="btn btn-ghost">Why Bascik</a>
+              <a
+                href="https://github.com/bascikdev/bascik"
+                class="btn btn-ghost"
+                target="_blank"
+                rel="noopener noreferrer"
+                >GitHub</a
+              >
+            </div>
+            <pre
+              class="install-command hero-quickstart"
+            ><code>npm create bascik</code><button class="install-copy-btn" type="button" aria-label="Copy" title="Copy"><svg class="copy-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg><svg class="copy-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg></button></pre>
           </div>
-          <h1 class="hero-title">
-            HTML components.<br /><span class="text-accent">Zero runtime.</span>
-          </h1>
-          <p class="hero-desc">
-            What if you could have components that were just HTML files without
-            any special syntax? Now you can. Bascik is a build tool for HTML
-            components with automatically scoped CSS and JS. Zero runtime. The
-            code that ships is the code you wrote.
-          </p>
-          <div class="hero-actions">
-            <a href="/getting-started" class="btn btn-primary">Get Started →</a>
-            <a href="/why-bascik" class="btn btn-ghost">Why Bascik</a>
-            <a
-              href="https://github.com/bascikdev/bascik"
-              class="btn btn-ghost"
-              target="_blank"
-              rel="noopener noreferrer"
-              >GitHub</a
-            >
-          </div>
-          <pre
-            class="install-command hero-quickstart"
-          ><code>npm create bascik</code><button class="install-copy-btn" type="button" aria-label="Copy" title="Copy"><svg class="copy-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg><svg class="copy-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg></button></pre>
           <ul class="hero-stats" data-testid="hero-stats">
             <li><strong>0 kB</strong> framework runtime shipped</li>
             <li><strong>0 required</strong> runtime dependencies</li>

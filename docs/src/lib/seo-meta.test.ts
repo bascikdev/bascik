@@ -22,6 +22,7 @@ const DESCRIPTION_MAX_LENGTH = 160;
 const NO_ARTICLE_SCHEMA = new Set([
   "/faq", // FAQPage JSON-LD instead
   "/releases",
+  "/newsletter", // A sign-up form, not a documentation article
   "/press",
   "/showcase", // A directory of sites, not a documentation article
   "/templates", // A gallery of starter sites

@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 
@@ -7,11 +8,43 @@ export const TYPESCRIPT_SOURCE = "ts (bascik)";
 
 /** Activates the extension (and so starts the language server) before a suite opens its documents. */
 export async function activateExtension(): Promise<void> {
+  assertBascikTypesBuilt();
   const ext = vscode.extensions.all.find(
     (candidate) => candidate.packageJSON?.name === "bascik-vscode",
   );
   assert.ok(ext, "Extension bascik-vscode should be found");
   if (!ext.isActive) await ext.activate();
+}
+
+/**
+ * The fixture pages type `context` and their imports with `@bascik/bascik`'s declarations, which only
+ * `yarn pkg:build` writes. Without them Bascik never answers, and a test would wait out its timeout saying nothing.
+ */
+function assertBascikTypesBuilt(): void {
+  const folder = vscode.workspace.workspaceFolders?.find(
+    (candidate) => candidate.name === "primary",
+  );
+  assert.ok(folder, "Workspace folder primary should be open");
+  // Found as Node finds a package: the nearest node_modules up from the folder.
+  let directory = folder.uri.fsPath;
+  let manifest = path.join(
+    directory,
+    "node_modules/@bascik/bascik/package.json",
+  );
+  while (!fs.existsSync(manifest)) {
+    const parent = path.dirname(directory);
+    assert.notStrictEqual(parent, directory, "@bascik/bascik is not installed");
+    directory = parent;
+    manifest = path.join(directory, "node_modules/@bascik/bascik/package.json");
+  }
+  const types = path.join(
+    path.dirname(manifest),
+    (JSON.parse(fs.readFileSync(manifest, "utf8")) as { types: string }).types,
+  );
+  assert.ok(
+    fs.existsSync(types),
+    `@bascik/bascik has no ${types}: run yarn pkg:build before these tests`,
+  );
 }
 
 /** The fixture page: a TypeScript block with two errors, and a plain script that is never checked. */

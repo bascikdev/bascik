@@ -471,8 +471,8 @@ try {
     }),
     { mode: 0o600 },
   );
-  wrangler("secret", "bulk", secretFile);
-  wrangler("deploy");
+  // With the code, as production does (deploy-production-prelaunch.ts).
+  wrangler("deploy", "--secrets-file", secretFile);
 } finally {
   await rm(secretFile, { force: true });
 }

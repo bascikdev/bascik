@@ -227,6 +227,7 @@ Root script prefixes map to workspaces:
 | `lsp:`        | `@bascik/language-server`    |
 | `skills:`     | `bascik-skills-tests`        |
 | `studio:`     | `@bascik/studio` (private)   |
+| `newsletter:` | `bascik-newsletter`          |
 
 Aggregators (`unit:all`, `integration:all`, `linear-time:all`, `e2e:all`, `coverage:all`, `typecheck:all`, `check:all`, `test:all`) fan out across all workspaces.
 

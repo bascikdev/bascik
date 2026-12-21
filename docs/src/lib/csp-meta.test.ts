@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { describe, it, expect } from "vitest";
-import { collectPageScripts, injectCspMeta, pagePolicy } from "./csp-meta.ts";
+import {
+  collectPageScripts,
+  injectCspMeta,
+  pagePolicy,
+  TURNSTILE_ORIGIN,
+} from "./csp-meta.ts";
 
 const hashOf = (body: string) =>
   `'sha256-${createHash("sha256").update(body).digest("base64")}'`;
@@ -73,6 +78,26 @@ describe("csp-meta", () => {
     expect(policy).toContain(
       "script-src 'self' https://unpkg.com https://static.cloudflareinsights.com 'unsafe-eval'",
     );
+  });
+
+  it("allows Turnstile, without unsafe-eval, only on a page with the sign-up form", () => {
+    const form =
+      '<head><meta charset="UTF-8" /></head><body><form class="panel" method="post" data-turnstile-sitekey="1x00000000000000000000BB" data-testid="newsletter-signup"></form><script>run()</script></body>';
+    const policy = /content="([^"]*)"/.exec(injectCspMeta(form))![1];
+    expect(policy).toContain(
+      `script-src 'self' ${hashOf("run()")} https://static.cloudflareinsights.com ${TURNSTILE_ORIGIN};`,
+    );
+    expect(policy).not.toContain("'unsafe-eval'");
+
+    // A page that only mentions the attribute, as a code sample does, gets nothing.
+    for (const html of [
+      "<pre><code>&lt;form data-turnstile-sitekey=&quot;x&quot;&gt;</code></pre>",
+      "<p>data-turnstile-sitekey= is set by the form.</p>",
+      '<script src="/x.js"></script>',
+    ])
+      expect(pagePolicy(collectPageScripts(html))).not.toContain(
+        TURNSTILE_ORIGIN,
+      );
   });
 
   it("places the policy right after <meta charset> so the charset stays early", () => {

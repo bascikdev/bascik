@@ -6,7 +6,11 @@ Scoping prevents one component's styles and identifiers from leaking into anothe
 
 All compiler passes use one shielding utility, one token namespace, and one global counter. Restorable shields own their tokens and recursively restore nested content, so overlapping operations cannot consume or swap one another's values. Generated tokens are checked against source text before use.
 
-Passes that must not read commented-out markup hide comments first with `shieldHtmlComments` (`pkg/src/lib/shielding.ts`). It takes its comments from the HTML scanner, not from a `<!--` search, because `<!--` inside a `<style>`, `<script>`, `<textarea>` or `<title>` is that element's text: a CSS string such as `content: "<!--"`, a JSON data block, or a block wrapped in `<!-- ... -->`. A text search would run from there to the next real comment's `-->` and hide the element's end tag and the markup in between. The body of a `<noscript>`, `<iframe>`, `<noembed>`, `<noframes>` or `<xmp>` is the exception: the compiler reads it as markup (a `<noscript>` holds the page for a browser that runs no scripts), so a comment inside one is hidden like any other, and a `<style>` commented out there stays out of the page.
+Passes that must not read commented-out markup hide comments first with `shieldHtmlComments` (`pkg/src/lib/shielding.ts`). It takes its comments from the HTML scanner, not from a `<!--` search.
+
+> **Why not a text search.** `<!--` inside a `<style>`, `<script>`, `<textarea>` or `<title>` is that element's text: a CSS string such as `content: "<!--"`, a JSON data block, or a block wrapped in `<!-- ... -->`. A text search would run from there to the next real comment's `-->` and hide the element's end tag and the markup in between.
+
+The body of a `<noscript>`, `<iframe>`, `<noembed>`, `<noframes>` or `<xmp>` is the exception: the compiler reads it as markup (a `<noscript>` holds the page for a browser that runs no scripts), so a comment inside one is hidden like any other, and a `<style>` commented out there stays out of the page.
 
 The internal raw-text mask has a different semantic: it replaces content with the same number of spaces for index-safe scanning, then discards the mask. In contrast, author-configured `scoping.preserve` restores the original content after scoping. The shared utility implements both behaviors without treating the internal mask as an author-facing setting.
 
@@ -40,7 +44,11 @@ The **instanceId** is an 8-hex-character value derived deterministically from th
 
 ### Why element and id rules become classes
 
-A bare `p { }` in a component stylesheet would style every paragraph on the page, because nothing in plain CSS limits a selector to one component's markup. Bascik rewrites the rule to a class and adds that class to every `<p>` in the component's template, so the rule matches only the component's own paragraphs. An `#btn { }` rule has a second problem: the `id` it names is renamed per instance (`bascik__site-nav__a1b2c3d4__btn`), so a selector naming one scoped `id` would style one instance only. Bascik rewrites it to a class shared by every instance and adds the class to each element whose `id` is `btn`. Both conversions give the rule the specificity of one class, `(0,0,1,0)`: higher than a bare element, lower than an `id`.
+A bare `p { }` in a component stylesheet would style every paragraph on the page, because nothing in vanilla CSS limits a selector to one component's markup. Bascik rewrites the rule to a class and adds that class to every `<p>` in the component's template, so the rule matches only the component's own paragraphs.
+
+An `#btn { }` rule has a second problem: the `id` it names is renamed per instance (`bascik__site-nav__a1b2c3d4__btn`), so a selector naming one scoped `id` would style one instance only. Bascik rewrites it to a class shared by every instance and adds the class to each element whose `id` is `btn`.
+
+Both conversions give the rule the specificity of one class, `(0,0,1,0)`: higher than a bare element, lower than an `id`.
 
 `styles.ts` builds the two generated names in one place each, `elementSelectorClassName` and `idSelectorClassName`, and every consumer (the CSS passes, the template injection, build-script output scoping) calls them.
 
@@ -59,7 +67,15 @@ With `minify.identifiers: true` (the default in builds), every readable name abo
 Two cases can still produce one name for two meanings. The first is a global name, which Bascik cannot see; the second is caught at build time:
 
 - **A global class with the generated shape.** A class that is not in the component's stylesheet stays global, so a page that writes `class="b_el_site-nav_p"`, or a site stylesheet that styles `.b_el_site-nav_p`, shares the class Bascik generates for `p { }` in `site-nav`. This is the same risk any global class name carries. The `css-reserved-class-prefix` lint rule warns about any `.b_el_` or `.b_id_` class in component CSS, in `bascik --check` and the editor. It does not read site stylesheets or `class=` attributes in markup, so those uses are not linted.
-- **A component name with an underscore.** Element names have no underscore, so `b_el_<componentName>_<tagName>` always splits at its last underscore. An `id` can contain one: component `my` with `#card_btn` and component `my_card` with `#btn` both produce `b_id_my_card_btn`, and under `minify.identifiers` the same hash, because the hash is of that name. The build stops on it instead of letting the two rules style each other's elements: `listComponents` reads every component's `#id` rules once per component list, on the main thread before any page worker gets a job, and `generated-id-classes.ts` compares the readable names across the site. A second, different (component, id) pair that spells a name already taken fails the build, the dev server's error overlay, and `bascik --check` (`generated-id-class-collision`) with both rules' files and lines and the fix: rename the id that holds the underscore, or the component. The same component on many pages, or naming one id in several rules, is one pair. A component whose names carry its instance id (a stylesheet that references its own `url(#id)`, or `deduplicateCss: false`) never produces the shared name, so it is not compared. Hyphenated component names, the form custom element names use, avoid the case entirely; the linter's `component-name-underscore` warning flags any component name with an underscore.
+- **A component name with an underscore.** Element names have no underscore, so `b_el_<componentName>_<tagName>` always splits at its last underscore. An `id` can contain one: component `my` with `#card_btn` and component `my_card` with `#btn` both produce `b_id_my_card_btn`, and under `minify.identifiers` the same hash, because the hash is of that name.
+
+  The build stops on it instead of letting the two rules style each other's elements. `listComponents` reads every component's `#id` rules once per component list, on the main thread before any page worker gets a job, and `generated-id-classes.ts` compares the readable names across the site.
+
+  A second, different (component, id) pair that spells a name already taken fails the build, the dev server's error overlay, and `bascik --check` (`generated-id-class-collision`) with both rules' files and lines and the fix: rename the id that holds the underscore, or the component.
+
+  The same component on many pages, or naming one id in several rules, is one pair. A component whose names carry its instance id (a stylesheet that references its own `url(#id)`, or `deduplicateCss: false`) never produces the shared name, so it is not compared.
+
+  Hyphenated component names, the form custom element names use, avoid the case entirely; the linter's `component-name-underscore` warning flags any component name with an underscore.
 
 ### Class attributes intentionally omit the instanceId
 
@@ -227,9 +243,9 @@ Furthermore, cross-boundary selectors such as `html[data-theme="light"] .foo {}`
 }
 ```
 
-<div class="callout">
-<p><strong>Note:</strong> CSS custom properties defined in <code>:root</code> or at global scope are scoped by prefixing the variable name. Properties that should be intentionally global (design tokens consumed across components) should not be defined inside a component's CSS file.</p>
-</div>
+> **Note.** CSS custom properties defined in `:root` or at global scope are scoped by prefixing the variable name.
+>
+> Properties that should be intentionally global (design tokens consumed across components) should not be defined inside a component's CSS file.
 
 ### Component build script output
 

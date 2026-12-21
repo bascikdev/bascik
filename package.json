@@ -6,6 +6,7 @@
     "create",
     "docs",
     "shop",
+    "newsletter",
     "extensions/vscode-bascik",
     "adapters/cloudflare",
     "adapters/netlify",
@@ -47,7 +48,9 @@
     "test-exclude/glob": "^14.0.6",
     "test-exclude/minimatch": "^11.0.8",
     "tmp": "^0.2.6",
-    "ws@npm:8.21.0": "^8.23.0"
+    "ws@npm:8.21.0": "^8.23.0",
+    "0x@npm:^6.0.0": "patch:0x@npm%3A6.0.0#~/.yarn/patches/0x-npm-6.0.0-83e4e2abad.patch",
+    "0x@npm:^5.0.0": "patch:0x@npm%3A5.8.0#~/.yarn/patches/0x-npm-5.8.0-2def00bbc5.patch"
   },
   "scripts": {
     "release": "node .github/scripts/release.mjs",
@@ -59,6 +62,13 @@
     "shop:unit": "yarn workspace bascik-shop unit",
     "shop:integration": "yarn workspace bascik-shop integration",
     "shop:e2e": "yarn workspace bascik-shop e2e",
+    "newsletter:build": "yarn workspace bascik-newsletter build",
+    "newsletter:dev": "yarn workspace bascik-newsletter build && yarn workspace bascik-newsletter dev",
+    "newsletter:typecheck": "yarn workspace bascik-newsletter typecheck",
+    "newsletter:unit": "yarn workspace bascik-newsletter unit",
+    "newsletter:integration": "yarn workspace bascik-newsletter integration",
+    "newsletter:gmail-auth": "yarn workspace bascik-newsletter gmail:auth",
+    "newsletter:issue": "yarn workspace bascik-newsletter issue",
     "pkg:build": "yarn workspace @bascik/bascik build",
     "pkg:map": "yarn workspace @bascik/bascik code-map",
     "pkg:bench": "yarn workspace @bascik/bascik bench",
@@ -179,9 +189,9 @@
     "check:format": "prettier --check .",
     "check:versions": "node .github/scripts/version-bumps.mjs",
     "check:all": "yarn check:format && yarn check:versions && yarn check:spelling && yarn check:standards",
-    "typecheck:all": "yarn pkg:typecheck && yarn create:typecheck && yarn docs:typecheck && yarn ext:typecheck && yarn adapter:cf:typecheck && yarn adapter:nf:typecheck && yarn lsp:typecheck && yarn studio:typecheck && yarn skills:typecheck && yarn shop:typecheck",
-    "unit:all": "yarn pkg:unit && yarn create:unit && yarn docs:unit && yarn ext:unit && yarn adapter:cf:unit && yarn adapter:nf:unit && yarn lsp:unit && yarn skills:unit && yarn studio:unit && yarn shop:unit",
-    "integration:all": "yarn pkg:integration && yarn docs:integration && yarn skills:integration && yarn shop:integration",
+    "typecheck:all": "yarn pkg:typecheck && yarn create:typecheck && yarn docs:typecheck && yarn ext:typecheck && yarn adapter:cf:typecheck && yarn adapter:nf:typecheck && yarn lsp:typecheck && yarn studio:typecheck && yarn skills:typecheck && yarn shop:typecheck && yarn newsletter:typecheck",
+    "unit:all": "yarn pkg:unit && yarn create:unit && yarn docs:unit && yarn ext:unit && yarn adapter:cf:unit && yarn adapter:nf:unit && yarn lsp:unit && yarn skills:unit && yarn studio:unit && yarn shop:unit && yarn newsletter:unit",
+    "integration:all": "yarn pkg:integration && yarn docs:integration && yarn skills:integration && yarn shop:integration && yarn newsletter:integration",
     "linear-time:all": "yarn pkg:linear-time && yarn lsp:linear-time && yarn skills:linear-time",
     "e2e:all": "yarn pkg:e2e:all && yarn docs:e2e && yarn studio:e2e && yarn adapter:cf:e2e && yarn adapter:nf:e2e && yarn shop:build && yarn shop:e2e",
     "coverage:all": "yarn pkg:coverage && yarn create:coverage && yarn docs:coverage && yarn ext:coverage && yarn adapter:cf:coverage && yarn adapter:nf:coverage && yarn lsp:coverage && yarn skills:coverage",
@@ -191,6 +201,6 @@
   },
   "devDependencies": {
     "prettier": "3.10.1",
-    "semver": "^7.8.5"
+    "semver": "^7.8.6"
   }
 }

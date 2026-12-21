@@ -54,7 +54,15 @@ In production builds (`bascik --build`), identifier minification (`minify.identi
 
 Add `data-testid` attributes to interactive elements and target them using Playwright's native `page.getByTestId(...)` API. Bascik never scopes or hashes `data-testid`, so the same locator works in dev and in a production build.
 
-Name them after the component: its root gets `data-testid="<component-name>"`, and each interactive part (a button, field, `<summary>`, or element with an ARIA widget role) gets `data-testid="<component-name>-<part>"`. Forms, dialogs, and landmarks such as `<main>` and `<nav>` get one too. Every instance of a component shares its test ids, so pick one with `.filter({ hasText: "..." })`, or give one its own by putting `data-testid` on the usage tag, which replaces the root's (see [Attribute Inheritance](/attribute-inheritance#what-gets-inherited)). Never put request data or random values in a test id.
+Name them after the component:
+
+- Its root gets `data-testid="<component-name>"`.
+- Each interactive part (a button, field, `<summary>`, or element with an ARIA widget role) gets `data-testid="<component-name>-<part>"`.
+- Forms, dialogs, and landmarks such as `<main>` and `<nav>` get one too.
+
+Every instance of a component shares its test ids, so pick one with `.filter({ hasText: "..." })`, or give one its own by putting `data-testid` on the usage tag, which replaces the root's (see [Attribute Inheritance](/attribute-inheritance#what-gets-inherited)).
+
+> **Stable ids.** Never put request data or random values in a test id.
 
 ```html
 <!-- src/components/search-overlay/search-overlay.html -->

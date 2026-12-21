@@ -20,7 +20,11 @@ In the demo output, the scoped `article` selector and usage-site `featured-card`
 
 When both the component root and usage tag define `style`, Bascik appends the usage declarations after the root declarations. Normal CSS cascade rules therefore let the usage declaration win when both set the same property.
 
-An inherited value keeps its meaning whatever quotes the usage tag and the root use. HTML allows a raw `"` inside a single-quoted value and a raw `'` inside a double-quoted one, so when Bascik moves a value onto the root it encodes the quote the value is written in: `"` as `&quot;` in a double-quoted value, `'` as `&#39;` in a single-quoted one. Every other character, the other quote included, is copied byte for byte.
+An inherited value keeps its meaning whatever quotes the usage tag and the root use.
+
+HTML allows a raw `"` inside a single-quoted value and a raw `'` inside a double-quoted one, so when Bascik moves a value onto the root it encodes the quote the value is written in: `"` as `&quot;` in a double-quoted value, `'` as `&#39;` in a single-quoted one.
+
+Every other character, the other quote included, is copied byte for byte.
 
 ## What Gets Inherited
 
@@ -32,23 +36,41 @@ Common use cases:
 - **Accessibility:** `aria-label`, `role`, `aria-hidden`
 - **Testing hooks:** `data-testid`, `data-cy`
 - **Custom data:** any `data-*` attribute except `data-bascik-*`
-- **Framework directives:** `@click="open()"`, `x-on:click.prevent="go()"`, `:class="{ active }"`, `hx-on::after-request="done()"`. An attribute name is read the way the browser reads it, up to whitespace, `/`, `=` or `>`, so `@`, `.`, `:` and `#` stay part of the name and the value comes along.
+- **Framework directives:** `@click="open()"`, `x-on:click.prevent="go()"`, `:class="{ active }"`, `hx-on::after-request="done()"`.
+  - An attribute name is read the way the browser reads it, up to whitespace, `/`, `=` or `>`, so `@`, `.`, `:` and `#` stay part of the name and the value comes along.
 
-Inherited values are copied exactly as written, with one exception: see [Attributes That Become URLs on the Root](#attributes-that-become-urls-on-the-root). An inherited `class` or `style` merges into the root's own `class` or `style` only, never into text another inherited value carries.
+Inherited values are copied exactly as written, with one exception: see [Attributes That Become URLs on the Root](#attributes-that-become-urls-on-the-root).
 
-When the root already has an attribute the usage tag also sets, the root's value stays, except for `class` and `style`, which merge, and `data-testid`, where the usage tag's value replaces the root's. That lets a component ship a default test id on its root (`data-testid="plan-card"`) while a page names one instance (`<plan-card data-testid="plan-card-featured" />`), so a test can find it with `getByTestId` instead of counting instances. See [End-to-End Testing](/testing/e2e-testing#recommended-pattern-data-testid-attributes).
+An inherited `class` or `style` merges into the root's own `class` or `style` only, never into text another inherited value carries.
+
+When the root already has an attribute the usage tag also sets, the root's value stays, except:
+
+- `class` and `style`, which merge
+- `data-testid`, where the usage tag's value replaces the root's
+
+That lets a component ship a default test id on its root (`data-testid="plan-card"`) while a page names one instance (`<plan-card data-testid="plan-card-featured" />`), so a test can find it with `getByTestId` instead of counting instances. See [End-to-End Testing](/testing/e2e-testing#recommended-pattern-data-testid-attributes).
 
 Attribute inheritance is root-only. To send a prop to an attribute on a non-root element, use [`data-bascik-attr-{attribute}="{propName}"`](/props#put-a-prop-in-an-attribute). Use slots when the consumer should provide the element or richer markup itself.
 
 ### Attributes That Become URLs on the Root
 
-Bascik copies an inherited attribute exactly as written, with one exception. An attribute that becomes a URL only because of the root's tag gets the same URL check that `html` and URL prop bindings use (see [Security](/scripts/security#what-bascik-guarantees)). That means `data` on an `<object>` root, and `to`, `from`, `by` and `values` on an SVG animation root such as `<animate>`. Values that are script URLs such as `javascript:` become `about:invalid` there. So does any `data:` URL (`data:image/...` included), because an `<object>` can load any page, and Bascik prints a warning that names the component file. Every other URL, such as `https:` or a relative path, is kept as written. To inherit such a value as written, for example a `data:application/pdf` URL you control, turn the check off with [`security.blockScriptUrls: false`](/configuration#security); it then applies to every URL binding, so do it only when no visitor can choose the URL.
+Bascik copies an inherited attribute exactly as written, with one exception. An attribute that becomes a URL only because of the root's tag gets the same URL check that `html` and URL prop bindings use (see [Security](/scripts/security#what-bascik-guarantees)).
+
+That means `data` on an `<object>` root, and `to`, `from`, `by` and `values` on an SVG animation root such as `<animate>`. Values that are script URLs such as `javascript:` become `about:invalid` there. So does any `data:` URL (`data:image/...` included), because an `<object>` can load any page, and Bascik prints a warning that names the component file.
+
+Every other URL, such as `https:` or a relative path, is kept as written.
+
+To inherit such a value as written, for example a `data:application/pdf` URL you control, turn the check off with [`security.blockScriptUrls: false`](/configuration#security); it then applies to every URL binding, so do it only when no visitor can choose the URL.
 
 Only this case is checked because [`html`](/scripts/security), or your own escaping, sees `<my-embed data="...">` and cannot know the root is an `<object>`, where `data` loads a page.
 
-Everything else is yours and is inherited as written, including your own `onclick`, `style` and `href`. To put visitor data in markup safely, build it with `html` as [Security](/scripts/security) shows: `html` already refuses visitor data in event handlers, `srcdoc` and `style`, and checks `href`, `src`, `action` and `formaction` as URLs on any tag.
+Everything else is yours and is inherited as written, including your own `onclick`, `style` and `href`.
 
-In the demo below, the `https:` URL is kept and the `javascript:` URL becomes `about:invalid`. The first line of each code block names the file; it is an ordinary comment, so it also appears in the Output. The docs site blocks `<object>` embeds, so the Preview shows each embed's fallback text, and the difference is in the `data` attribute in the Output. The build prints this warning for the second usage:
+To put visitor data in markup safely, build it with `html` as [Security](/scripts/security) shows: `html` already refuses visitor data in event handlers, `srcdoc` and `style`, and checks `href`, `src`, `action` and `formaction` as URLs on any tag.
+
+In the demo below, the `https:` URL is kept and the `javascript:` URL becomes `about:invalid`. The first line of each code block names the file; it is an ordinary comment, so it also appears in the Output.
+
+The docs site blocks `<object>` embeds, so this demo has no Preview: compare the two `data` attributes in the Output. The build prints this warning for the second usage:
 
 ```text
 <my-embed> (components/my-embed/my-embed.html): inherited attribute data received a script URL such as javascript:, so data on the root <object> is set to about:invalid.
@@ -103,7 +125,9 @@ In the demo below, the `https:` URL is kept and the `javascript:` URL becomes `a
 
 The demo passes `id="featured-inheritance"` to a template root with no ID; Output → HTML shows it forwarded unchanged.
 
-If the template root already defines an `id`, Bascik keeps the template's root `id` and does not overwrite it with the usage-site `id`. That prevents root-level collisions while still letting you anchor page-level CSS or JavaScript to a component root that does not already declare one.
+If the template root already defines an `id`, Bascik keeps the template's root `id` and does not overwrite it with the usage-site `id`.
+
+That prevents root-level collisions while still letting you anchor page-level CSS or JavaScript to a component root that does not already declare one.
 
 > **Practical rule:** If page code needs to target a component root by `id`, put the `id` on the usage tag only when the component root does not already define one.
 
@@ -123,7 +147,9 @@ The `featured` class is a global class that you define in your page-level styles
 
 ## Styling a Child Component from Its Parent
 
-A component's CSS applies only to markup written in that component's own template. A child component's root element belongs to the child, so a parent's element selector such as `nav a { }` does not match an `<a>` that a child component renders as its root. Components stay isolated from each other.
+A component's CSS applies only to markup written in that component's own template.
+
+A child component's root element belongs to the child, so a parent's element selector such as `nav a { }` does not match an `<a>` that a child component renders as its root. Components stay isolated from each other.
 
 To style a child's root from the parent, put a class on the child's usage tag and define that class in the parent's CSS. Bascik scopes the class to the parent, then merges it onto the child's root element:
 
@@ -161,13 +187,17 @@ nav a {
 </nav>
 ```
 
-The `.item` class reaches both children because it is written in the parent's template. The `nav a` rule styles only the plain `<a href="/about">` the parent wrote itself, and it never matches the anchors rendered by `nav-link`.
+The `.item` class reaches both children because it is written in the parent's template.
+
+The `nav a` rule styles only the plain `<a href="/about">` the parent wrote itself, and it never matches the anchors rendered by `nav-link`.
 
 The same applies when a build script or a slot produces the markup. Anything that renders a child component should put the class on the usage tag, as in `<nav-link class="item" …>`.
 
 When a class is not defined in the parent's CSS, it passes through unscoped, so a page-level stylesheet can style it. That is the global-class behavior described above.
 
-> **Coming from Astro.** Astro's scoped `<style>` lets a parent selector such as `nav a` reach into a child component's root element. Bascik does not. Replace those selectors with a class on the child's usage tag, as shown above.
+> **Coming from Astro.** Astro's scoped `<style>` lets a parent selector such as `nav a` reach into a child component's root element. Bascik does not.
+>
+> Replace those selectors with a class on the child's usage tag, as shown above.
 
 **MDN reference.** Bascik forwards standard HTML attributes instead of inventing a new API. Use [MDN's HTML attribute reference](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes) as the primary guide for what each inherited attribute means.
 

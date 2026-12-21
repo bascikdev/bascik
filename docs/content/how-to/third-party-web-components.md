@@ -4,7 +4,9 @@ Use a custom element from npm on a Bascik page by publishing its file into the o
 
 ## See it in action
 
-Hover over or tab to a heading in the box below. `<heading-anchors>` from [`@zachleat/heading-anchors`](https://github.com/zachleat/heading-anchors) is a custom element that adds a link to every heading that has an `id`. This page loads the same file the recipe below produces.
+Hover over or tab to a heading in the box below.
+
+`<heading-anchors>` from [`@zachleat/heading-anchors`](https://github.com/zachleat/heading-anchors) is a custom element that adds a link to every heading that has an `id`. This page loads the same file the recipe below produces.
 
 <!-- demo:heading-anchors-usage -->
 
@@ -33,7 +35,12 @@ npm install --save-dev @zachleat/heading-anchors
 
 ## Publish the file to the output
 
-This package ships a ready-to-use ES module that registers its own element, so no bundler is needed. For a package that imports other packages, [bundle it](/how-to/bundling-npm-packages) instead. Files in `node_modules` are never copied to the output, and Bascik does not rewrite bare specifiers in client scripts, so copy the file with an exec script:
+This package ships a ready-to-use ES module that registers its own element, so no bundler is needed. For a package that imports other packages, [bundle it](/how-to/bundling-npm-packages) instead.
+
+Copy the file with an exec script, because:
+
+- Files in `node_modules` are never copied to the output.
+- Bascik does not rewrite bare specifiers in client scripts.
 
 ```ts
 // scripts/publish-heading-anchors.ts: copies a ready-to-use npm browser module
@@ -86,11 +93,19 @@ Load the file with a module script and wrap the content in the element. Bascik p
 </body>
 ```
 
-Module scripts are deferred, so headings render first and gain their links once the module runs. Without JavaScript the page shows plain headings.
+Module scripts are deferred, so headings render first and gain their links once the module runs.
+
+Without JavaScript the page shows plain headings.
 
 ## Declare the tag
 
-A hyphenated tag with no component file looks like a typo, so by default every build prints `Unresolved component tag` for it and `bascik --check` lists it. With `--strict`, that listing fails the check. Declare the element so Bascik treats it as intentional:
+A hyphenated tag with no component file looks like a typo. By default:
+
+- Every build prints `Unresolved component tag` for it.
+- `bascik --check` lists it.
+- With `--strict`, that listing fails the check.
+
+Declare the element so Bascik treats it as intentional:
 
 ```ts
 export default defineConfig({

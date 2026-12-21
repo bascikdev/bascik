@@ -113,6 +113,10 @@ export function changedWorkspaces(paths, { all = false } = {}) {
         suites.pkg = true;
         suites.create = true;
         suites.docs = true;
+      } else if (path.startsWith("newsletter/")) {
+        // The newsletter service has its own workflow (newsletter.yml). The docs end-to-end run starts it to
+        // test the newsletter pages, so a change to it reruns the docs suites and nothing else here.
+        if (!path.endsWith(".md")) suites.docs = true;
       } else if (path.startsWith("shop/")) {
         markShopSuites(path, shop);
       } else if (path === ".github/workflows/shop.yml") {
@@ -164,7 +168,9 @@ function isSharedBuildFile(path) {
     path === ".yarnrc.yml" ||
     path.startsWith(".yarn/") ||
     (path.startsWith(".github/workflows/") &&
-      path !== ".github/workflows/shop.yml") ||
+      path !== ".github/workflows/shop.yml" &&
+      path !== ".github/workflows/newsletter.yml" &&
+      path !== ".github/workflows/newsletter-send.yml") ||
     path.startsWith(".github/scripts/") ||
     path.startsWith(".github/instructions/") ||
     path === "tsconfig.json" ||
@@ -177,6 +183,8 @@ function isDocumentationOrWorkflow(path) {
   return (
     path.endsWith(".md") ||
     path === ".github/workflows/shop.yml" ||
+    path === ".github/workflows/newsletter.yml" ||
+    path === ".github/workflows/newsletter-send.yml" ||
     path.startsWith("bascik-prompts/")
   );
 }

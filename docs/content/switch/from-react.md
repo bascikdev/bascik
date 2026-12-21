@@ -1,6 +1,8 @@
 # From React
 
-React and Bascik both structure user interfaces into reusable components, but they use different execution models. React renders components in JavaScript using a virtual DOM and client-side runtime, whereas Bascik compiles components at build time into vanilla HTML, CSS, and JavaScript.
+React and Bascik both structure user interfaces into reusable components, but they use different execution models.
+
+React renders components in JavaScript using a virtual DOM and client-side runtime, whereas Bascik compiles components at build time into vanilla HTML, CSS, and JavaScript.
 
 ## Why Switch to Bascik
 
@@ -12,7 +14,7 @@ React and Bascik both structure user interfaces into reusable components, but th
 
 | Concept              | React                                      | Bascik                                                  |
 | -------------------- | ------------------------------------------ | ------------------------------------------------------- |
-| Component definition | JSX function returning React elements      | Plain `.html` file in `src/components/`                 |
+| Component definition | JSX function returning React elements      | Vanilla `.html` file in `src/components/`               |
 | Component invocation | `<SiteNav prop="val" />` (requires import) | `<site-nav data-bascik-prop-*="val" />` (auto-resolved) |
 | Child content        | `props.children`                           | `<div data-bascik-slot></div>`                          |
 | Named content areas  | Render props / Compound components         | Named slots (`data-bascik-slot="name"`)                 |
@@ -62,7 +64,9 @@ No import statement is needed to use this component. Bascik resolves `<site-nav 
 
 ## children → Default Slot
 
-React's `children` prop maps to Bascik's default slot. Add `data-bascik-slot` (no value) to any element inside the component where child content should appear. Fallback content goes inside that element and renders when the component is invoked with no children.
+React's `children` prop maps to Bascik's default slot. Add `data-bascik-slot` (no value) to any element inside the component where child content should appear.
+
+Fallback content goes inside that element and renders when the component is invoked with no children.
 
 ```jsx
 // Card.jsx (React - before)
@@ -153,7 +157,12 @@ export function AlertBox({ title, message }) {
 />
 ```
 
-> **Text only:** Props accept plain text strings, which Bascik escapes. Boolean and number props arrive as text too, so a `stocked={true}` prop becomes `data-bascik-prop-stocked="true"` and a script compares it with the string. Object and array props have no equivalent. For rich HTML content, use a named slot instead. For computed or array-based content, print one component per item from a `<script data-bascik-build>` block.
+> **Text only:** Props accept plain text strings, which Bascik escapes.
+>
+> - Boolean and number props arrive as text too, so a `stocked={true}` prop becomes `data-bascik-prop-stocked="true"` and a script compares it with the string.
+> - Object and array props have no equivalent.
+> - For rich HTML content, use a named slot instead.
+> - For computed or array-based content, print one component per item from a `<script data-bascik-build>` block.
 
 A prop can also land in an attribute instead of the text, which is how a value reaches a CSS selector or a script without a wrapper element:
 
@@ -168,7 +177,9 @@ See [Props](/props#put-a-prop-in-an-attribute) for the rules.
 
 ## useState / useEffect → Vanilla JS
 
-`useState`, `useEffect`, and event handlers become vanilla JavaScript in a `<script>` tag inside the component. Bascik automatically scopes `id` values and class names referenced in the script, so multiple instances of the component on the same page work independently.
+`useState`, `useEffect`, and event handlers become vanilla JavaScript in a `<script>` tag inside the component.
+
+Bascik automatically scopes `id` values and class names referenced in the script, so multiple instances of the component on the same page work independently.
 
 ```jsx
 // Counter.jsx (React - before)
@@ -199,15 +210,23 @@ export function Counter() {
 </script>
 ```
 
-Bascik rewrites both `id="count"` in the HTML and the `getElementById("count")` call in the script to the same unique scoped value. Two `<my-counter>` instances on the same page each maintain their own independent state.
+Bascik rewrites both `id="count"` in the HTML and the `getElementById("count")` call in the script to the same unique scoped value.
 
-The script does the work React does on every render: it changes the DOM itself. There is no re-render, so a value that more than one element shows has to be written to each of them by your code. Keep the state in one variable, and put the code that applies it to the page in one function that you call after every change.
+Two `<my-counter>` instances on the same page each maintain their own independent state.
 
-> **Lifecycle differs.** A component script runs once, when the browser reaches it, and not once per render. Production HTML minification moves component scripts to the end of the document, while the development server leaves them where the component is, so never rely on a later element existing when the script starts. Look elements up inside an event handler, or after `DOMContentLoaded`.
+The script does the work React does on every render: it changes the DOM itself. There is no re-render, so a value that more than one element shows has to be written to each of them by your code.
+
+Keep the state in one variable, and put the code that applies it to the page in one function that you call after every change.
+
+> **Lifecycle differs.** A component script runs once, when the browser reaches it, and not once per render.
+>
+> Production HTML minification moves component scripts to the end of the document, while the development server leaves them where the component is. So never rely on a later element existing when the script starts. Look elements up inside an event handler, or after `DOMContentLoaded`.
 
 ## CSS Modules → Paired .css Files
 
-Delete the `.module.css` file and create a plain `.css` file alongside the component HTML. Change all `className={styles.foo}` attributes to `class="foo"`. Bascik scopes every class name at build time with no configuration or tooling required.
+Delete the `.module.css` file and create a vanilla `.css` file alongside the component HTML. Change all `className={styles.foo}` attributes to `class="foo"`.
+
+Bascik scopes every class name at build time with no configuration or tooling required.
 
 ```css
 /* src/components/site-nav/site-nav.css */
@@ -233,7 +252,9 @@ Delete the `.module.css` file and create a plain `.css` file alongside the compo
 
 ## Lifting State Up → Events and Script Ownership
 
-React's rule is that state lives in the closest common parent, which passes values down as props and callbacks down as functions. Bascik props are text, so a callback cannot be passed. Invert the direction with a DOM event.
+React's rule is that state lives in the closest common parent, which passes values down as props and callbacks down as functions.
+
+Bascik props are text, so a callback cannot be passed. Invert the direction with a DOM event.
 
 - The component that holds the state is a component with a script. It keeps the state in ordinary variables and listens for events.
 - A child that collects input reports it with a bubbling `CustomEvent` dispatched from one of its own elements. It owns no state.
@@ -271,7 +292,9 @@ React's rule is that state lives in the closest common parent, which passes valu
 </script>
 ```
 
-Because the event is dispatched from an element inside the child and bubbles, the parent's listener on its own root element hears it, and only the parent that contains that child hears it. Two copies of the parent on one page filter independently.
+Because the event is dispatched from an element inside the child and bubbles, the parent's listener on its own root element hears it, and only the parent that contains that child hears it.
+
+Two copies of the parent on one page filter independently.
 
 > **Plain fields can disagree with the state.** A controlled React input always shows its state. A plain input can show something else after the browser restores typed values on Back or on a reload. Report the fields again on `pageshow` so the script and the page agree.
 >
@@ -279,7 +302,9 @@ Because the event is dispatched from an element inside the child and bubbles, th
 
 ## Composing Components
 
-A component template can use another component, and the nested component resolves. To pass the outer component's `children` through to the inner one, put a default slot marker between the inner component's tags. This is React's `<Inner>{children}</Inner>`:
+A component template can use another component, and the nested component resolves.
+
+To pass the outer component's `children` through to the inner one, put a default slot marker between the inner component's tags. This is React's `<Inner>{children}</Inner>`:
 
 ```html
 <!-- src/components/outer-box/outer-box.html -->
@@ -292,11 +317,16 @@ A component template can use another component, and the nested component resolve
 <outer-box><p>content</p></outer-box>
 ```
 
-The `<p>` lands in the inner component's slot. With no content between the `<outer-box>` tags, the marker's own text is used. Only the default slot is forwarded this way. A named wrapper written between the inner component's tags belongs to the inner component and fills its named slot.
+The `<p>` lands in the inner component's slot. With no content between the `<outer-box>` tags, the marker's own text is used.
+
+Only the default slot is forwarded this way. A named wrapper written between the inner component's tags belongs to the inner component and fills its named slot.
 
 ## React Router → One .html File Per Route
 
-Replace client-side route definitions with files in `src/pages/`. There is no client-side navigation, every link triggers a full page load. Static routes are one `.html` file per URL. A parameterized route such as `/blog/:slug` is a [dynamic route](/scripts/dynamic-routes): one template with a bracketed folder name and a `<script data-bascik-routes>` block that returns the list of slugs.
+Replace client-side route definitions with files in `src/pages/`. There is no client-side navigation, every link triggers a full page load.
+
+- Static routes are one `.html` file per URL.
+- A parameterized route such as `/blog/:slug` is a [dynamic route](/scripts/dynamic-routes): one template with a bracketed folder name and a `<script data-bascik-routes>` block that returns the list of slugs.
 
 ```text
 Before (React Router)        After (Bascik)
@@ -339,7 +369,11 @@ src/App.jsx                  src/pages/
 </html>
 ```
 
-That builds `/blog/my-first-post/` and `/blog/another-post/`. Do not write a script that generates page files into `src/pages/`. A route parameter cannot contain `/`, so use one template per depth. Routes are decided at build time: a path the build did not produce is a 404, and no code in the browser can create one.
+That builds `/blog/my-first-post/` and `/blog/another-post/`.
+
+- Do not write a script that generates page files into `src/pages/`.
+- A route parameter cannot contain `/`, so use one template per depth.
+- Routes are decided at build time: a path the build did not produce is a 404, and no code in the browser can create one.
 
 ## Conditional Rendering
 
@@ -348,11 +382,16 @@ Bascik has no build-time equivalent of `{condition && <Comp />}`. Choose one of 
 - **Build-time decision:** Include the correct markup in each page's `.html` file directly. If two pages differ, they have different HTML. This is the right choice for things like per-page hero sections or feature flags.
 - **Runtime toggle:** Render both branches, then show or hide them with the `hidden` attribute, CSS (`display: none`), or vanilla JS toggling a `data-` attribute or class. An element with `hidden` is also removed from the accessibility tree.
 
-A React `.map()` that renders a list from data is the same split. When the data is known at build time, render the items from a build script. When the user decides which items show, render them all and hide the ones that do not match.
+A React `.map()` that renders a list from data is the same split:
+
+- When the data is known at build time, render the items from a build script.
+- When the user decides which items show, render them all and hide the ones that do not match.
 
 ## useEffect for Data → `<script data-bascik-build>`
 
-Data fetched at component mount time in React becomes a `<script data-bascik-build>` block that runs as a Node.js ESM module at build time. The script exports a default callable function returning HTML that replaces the tag.
+Data fetched at component mount time in React becomes a `<script data-bascik-build>` block that runs as a Node.js ESM module at build time.
+
+The script exports a default callable function returning HTML that replaces the tag.
 
 ```html
 <!-- src/pages/blog.html -->
@@ -378,11 +417,15 @@ Data fetched at component mount time in React becomes a `<script data-bascik-bui
 </main>
 ```
 
-JSX escapes interpolated values for you. A plain template string does not; the `html` tagged template from `@bascik/bascik/html` does, for every value from a file name, a CMS, or an API. See [HTML Helpers](/html-helpers).
+JSX escapes interpolated values for you. A template string on its own does not; the `html` tagged template from `@bascik/bascik/html` does, for every value from a file name, a CMS, or an API. See [HTML Helpers](/html-helpers).
 
-> **Build scripts run first:** The output of a `<script data-bascik-build>` block can itself contain Bascik component tags. They are resolved in the next pass. `bascik --check` counts a tag the script writes out as a use; a tag name built in code, such as `` `<card-${kind}>` ``, it cannot follow, so it notes that the component may be used there (see [`bascik --check`](/cli#static-analysis-with-bascik-check)).
+> **Build scripts run first:** The output of a `<script data-bascik-build>` block can itself contain Bascik component tags. They are resolved in the next pass.
+>
+> `bascik --check` counts a tag the script writes out as a use; a tag name built in code, such as `` `<card-${kind}>` ``, it cannot follow, so it notes that the component may be used there (see [`bascik --check`](/cli#static-analysis-with-bascik-check)).
 
-The script runs once at build time, so the data is in the HTML that ships. A page that needs data which changes after the build fetches it with `fetch()` in a component `<script>`, which is the browser-side `useEffect`.
+The script runs once at build time, so the data is in the HTML that ships.
+
+A page that needs data which changes after the build fetches it with `fetch()` in a component `<script>`, which is the browser-side `useEffect`.
 
 ## Before and After: Navigation Component
 

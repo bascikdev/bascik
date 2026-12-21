@@ -1,0 +1,22 @@
+<section class="disclosure" data-testid="open-close-panel">
+  <button
+    id="toggle"
+    class="toggle"
+    type="button"
+    aria-expanded="false"
+    aria-controls="panel"
+    data-testid="open-close-panel-toggle"
+  >
+    Show details
+  </button>
+  <div id="panel" class="panel" data-testid="open-close-panel-panel">
+    <div class="clip">
+      <p class="body">
+        The row grows from 0fr to 1fr, so the text below slides down instead of
+        jumping.
+      </p>
+    </div>
+  </div>
+  <p class="after">This line moves with the panel.</p>
+</section>
+<script src="open-close-panel.ts"></script>

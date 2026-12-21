@@ -1,10 +1,19 @@
 # Preserve Scoping
 
-Keep selected component attributes literal when an external system or browser API must see the original `id` or `class` values (or `name`, when a project opts in to scoping it). Preserving a value also stops Bascik from rewriting the references that point to it or sit beside it, so read the reference rules below before preserving an `id`.
+Keep selected component attributes literal when an external system or browser API must see the original `id` or `class` values (or `name`, when a project opts in to scoping it).
+
+Preserving a value also stops Bascik from rewriting the references that point to it or sit beside it, so read the reference rules below before preserving an `id`.
 
 ## How Preserve Works
 
-Bascik scopes `id` and `class` inside components so repeated instances never collide, and `name` too when `scoping.attributes.name` is on (it ships as written by default; see [Component Best Practices](/component-best-practices#name-form-controls-and-groups)). It also rewrites the references that follow those ids: `<label for>`, `aria-*` id lists, fragment-only `href` values on `<a>`, `<area>`, and `<use>`, SVG `url(#id)` values, and similar attributes.
+Bascik scopes `id` and `class` inside components so repeated instances never collide. It scopes `name` too when `scoping.attributes.name` is on (it ships as written by default; see [Component Best Practices](/component-best-practices#name-form-controls-and-groups)).
+
+It also rewrites the references that follow those ids:
+
+- `<label for>`
+- `aria-*` id lists
+- fragment-only `href` values on `<a>`, `<area>`, and `<use>`
+- SVG `url(#id)` values, and similar attributes
 
 Preserve removes a region from both halves of that process:
 
@@ -40,7 +49,9 @@ Fix it by preserving the target too, or by moving the link out of the preserved 
 <section id="target" data-bascik-preserve="id">Content</section>
 ```
 
-> **Skip links.** Preserving `id` on the link of a skip link is the usual way to hit the broken case. For a "Skip to main content" link, do not preserve the link. Put the target on the page shell instead, where ids are never scoped, as described in [Page Shells vs. Component Templates](/components#page-shells-vs-component-templates-landmarks-skip-links).
+> **Skip links.** Preserving `id` on the link of a skip link is the usual way to hit the broken case.
+>
+> For a "Skip to main content" link, do not preserve the link. Put the target on the page shell instead, where ids are never scoped, as described in [Page Shells vs. Component Templates](/components#page-shells-vs-component-templates-landmarks-skip-links).
 
 A `<label for>` outside a preserved region that points at a preserved input behaves the same way: the input keeps its literal id and the label stays literal, so the pair still works.
 
@@ -55,7 +66,9 @@ Add a bare `data-bascik-preserve` directive when a third-party script looks up a
 </script>
 ```
 
-The bare directive preserves `id`, `name`, and `class` on the element and every descendant. Bascik removes the directive from compiled output. An empty value, `data-bascik-preserve=""`, is the bare directive as DOM serializers and some formatters write it, and behaves the same.
+The bare directive preserves `id`, `name`, and `class` on the element and every descendant. Bascik removes the directive from compiled output.
+
+An empty value, `data-bascik-preserve=""`, is the bare directive as DOM serializers and some formatters write it, and behaves the same.
 
 ## External Form Endpoints
 
@@ -91,7 +104,9 @@ Values are space-separated. The valid tokens are `id`, `name`, and `class`:
 
 An unknown token produces a warning and is ignored. Valid tokens beside it still apply. The `name` token changes nothing unless the project opts in to name scoping.
 
-> **Radio groups.** With `name` as written, radios with one name and no `<form>` of their own are one group across every instance on the page. Give a component that holds a whole radio group its own `<form>`, or a name through a prop. The linter warns (`shared-name-group`) when such a component is used more than once on a page. See [Component Best Practices](/component-best-practices#radio-groups-per-component-instance).
+> **Radio groups.** With `name` as written, radios with one name and no `<form>` of their own are one group across every instance on the page. Give a component that holds a whole radio group its own `<form>`, or a name through a prop.
+>
+> The linter warns (`shared-name-group`) when such a component is used more than once on a page. See [Component Best Practices](/component-best-practices#radio-groups-per-component-instance).
 
 ## Hand-Authored SVG
 
@@ -118,7 +133,7 @@ export default defineConfig({
 });
 ```
 
-Configured tags use the same behavior as a bare directive. Their `id`, `name`, and `class` attributes, contents, and descendants remain unscoped. The default is `['code']`.
+Configured tags use the same behavior as a bare directive: their `id`, `name`, and `class` attributes, contents, and descendants remain unscoped. The default is `['code']`.
 
 Entries can also be wildcard patterns, which is useful for preserving an entire family of third-party web components at once. A `*` matches any run of tag-name characters:
 
@@ -130,15 +145,21 @@ export default defineConfig({
 });
 ```
 
-`vendor-*` preserves every tag whose name starts with `vendor-`, `*-widget` matches a suffix, and a bare `*` preserves every tag. A wildcard-matched tag behaves exactly like an exact-name entry.
+- `vendor-*` preserves every tag whose name starts with `vendor-`.
+- `*-widget` matches a suffix.
+- A bare `*` preserves every tag.
 
-Preserve affects attribute and content scoping only. It does not change component resolution: a component tag inside a preserved element still expands.
+A wildcard-matched tag behaves exactly like an exact-name entry.
+
+> **Component tags.** Preserve affects attribute and content scoping only. It does not change component resolution: a component tag inside a preserved element still expands.
 
 Preserve scopes are inherited and nesting only widens. A descendant can add preserved attribute types, but it cannot re-enable scoping disabled by an ancestor.
 
 ## Preserve Does Not Silence Unresolved-Tag Warnings
 
-A hyphenated tag with no component file prints `Unresolved component tag` during transpilation and appears in `bascik --check`, even when `scoping.preserve` matches it. Preserve and component resolution are separate. If a tag belongs to a browser custom element or a third-party library, declare it in [`components.external`](/configuration#componentsexternal):
+A hyphenated tag with no component file prints `Unresolved component tag` during transpilation and appears in `bascik --check`, even when `scoping.preserve` matches it. Preserve and component resolution are separate.
+
+If a tag belongs to a browser custom element or a third-party library, declare it in [`components.external`](/configuration#componentsexternal):
 
 ```ts
 export default defineConfig({

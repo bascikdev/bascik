@@ -1,0 +1,53 @@
+.panel {
+  display: grid;
+  /* minmax(0, ...) lets the column shrink below the field's own preferred width on a narrow screen. */
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 16px;
+  max-width: 34rem;
+  margin: 28px 0 36px;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+
+.lead {
+  margin: 0;
+  color: var(--text);
+}
+
+.go {
+  min-height: 44px;
+}
+
+.go:focus-visible {
+  outline: 2px solid light-dark(#18191b, #d3ff8d);
+  outline-offset: 2px;
+}
+
+.go:disabled {
+  cursor: progress;
+  filter: saturate(0.4);
+  opacity: 0.7;
+}
+
+/* .btn sets display, which would show a hidden button. */
+.go[hidden],
+.lead[hidden] {
+  display: none;
+}
+
+.status {
+  margin: 0;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.status:empty {
+  display: none;
+}
+
+.status[data-state="error"] {
+  color: light-dark(#a8201a, #ffa198);
+}

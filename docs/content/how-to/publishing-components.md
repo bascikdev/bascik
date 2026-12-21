@@ -16,7 +16,9 @@ A component package is a regular npm package with a **`bascik.components`** fiel
 }
 ```
 
-The directory path is relative to the package root. All component files (`.html`, paired `.css`, paired scripts) in that directory and its subdirectories are advertised for consumers to add.
+The directory path is relative to the package root.
+
+All component files (`.html`, paired `.css`, paired scripts) in that directory and its subdirectories are advertised for consumers to add.
 
 ## Recommended package layout
 
@@ -59,4 +61,6 @@ When publishing updates to a component package:
 - **Minor (`1.1.0`):** New components or backward-compatible props/slots additions.
 - **Major (`2.0.0`):** Breaking prop renames, slot changes, or tag name modifications.
 
-Consumers tracking your package via `bascik-lock.json` can re-run `bascik add <package>` to pull in new versions cleanly, while locally modified files are protected from accidental overwrites.
+Consumers tracking your package via `bascik-lock.json` can re-run `bascik add <package>` to pull in new versions cleanly.
+
+Locally modified files are protected from accidental overwrites.
