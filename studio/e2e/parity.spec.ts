@@ -1,6 +1,39 @@
 import { expect, test, type Page } from "@playwright/test";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { PARITY } from "../src/parity.ts";
-import { choose } from "./menu.ts";
+import { choose, openPages } from "./menu.ts";
+
+// A page with one of each kind of element that has settings (a link, an
+// image, a form field), so the inspector's Settings group is on screen.
+const SETTINGS = join(
+  process.env.STUDIO_E2E_PROJECT!,
+  "src",
+  "pages",
+  "parity-settings.html",
+);
+const SETTINGS_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Order a book</title>
+  </head>
+  <body>
+    <main>
+      <h1>Order a book</h1>
+      <p><a href="/about">About the shop</a></p>
+      <img src="/cover.svg" alt="The cover of Practical Type Systems" width="120" height="160" />
+      <form action="/api/order" method="post">
+        <label for="title">Title</label>
+        <input id="title" name="title" placeholder="Practical Type Systems" required />
+        <button type="submit">Order</button>
+      </form>
+    </main>
+  </body>
+</html>
+`;
+test.beforeAll(() => writeFileSync(SETTINGS, SETTINGS_HTML));
+test.afterAll(() => rmSync(SETTINGS, { force: true }));
 
 // Every control on screen is in src/parity.ts: it names the MCP tool that
 // does the same, or says why an agent needs none. This walks the studio
@@ -62,6 +95,7 @@ for (const mode of ["advanced", "simple"] as const) {
       (chosen) => localStorage.setItem("bascik-studio-mode", chosen),
       mode,
     );
+    await openPages(page, "parity-settings.html");
     await page.goto("/");
     await expect(page.locator("html")).toHaveAttribute("data-mode", mode);
     await expect(index(page).getByRole("heading", { level: 1 })).toBeVisible();
@@ -88,6 +122,29 @@ for (const mode of ["advanced", "simple"] as const) {
     await index(page).getByRole("heading", { level: 1 }).click();
     await expect(page.getByTestId("studio-inspector-heading")).toBeVisible();
     await check("plain text selected");
+    // Each kind of element with settings of its own.
+    const settings = page
+      .getByTestId("studio-frame")
+      .filter({
+        has: page.locator('iframe[title="parity-settings.html"]'),
+      })
+      .frameLocator("iframe");
+    for (const [what, tag, setting] of [
+      ["a link", "a", "href"],
+      ["an image", "img", "alt"],
+      ["a form field", "input", "name"],
+      ["a button", "button", "type"],
+      ["a form", "form", "method"],
+    ] as const) {
+      await expect(async () => {
+        await settings.locator(tag).first().click();
+        await expect(
+          page.getByTestId(`studio-inspector-setting-${setting}`),
+        ).toBeVisible({ timeout: 2000 });
+      }).toPass({ timeout: 15_000 });
+      await check(`${what} selected`);
+    }
+
     await index(page).getByTestId("book-card").first().click();
     await check("a component's tag selected");
     for (const menu of ["edit", "insert"]) {
