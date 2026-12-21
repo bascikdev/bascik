@@ -58,6 +58,7 @@ Each behavior has a rule and a reason. The tests named in "Tests" hold them, exc
 - **Gmail refusing one message** (400 or 413) marks that delivery `failed` and the rest go on.
 - **`sent` means Gmail accepted the message**, not that it arrived. An issue's status `sent` means its run is over; the counts say how it went.
 - **Every issue has an unsubscribe link, the `List-Unsubscribe` headers, no images (an image in the Markdown becomes its alt text) and no tracking.**
+- **No postal address, and no setting for one.** The footer ends with why the person gets the email and the unsubscribe link. Reason: the owner's decision (21 December 2026): there will never be a postal address.
 
 **Known limits**
 
@@ -217,5 +218,3 @@ Only the owner can do these: they need the Google Workspace and Cloudflare accou
 7. **Turn on deploys:** set the repository variable `NEWSLETTER_DEPLOY` to `true`, then run the Newsletter workflow on `main`. It migrates the database, deploys, and fails unless the live service confirms its database, Gmail credentials and Turnstile secret work.
 8. **Send yourself a test** (Newsletter Send, mode `test`) and check the From line and that it did not land in spam. `bascik.dev` already has SPF, DKIM and DMARC for Google mail if Gmail is its mail host; confirm in Google Admin → Apps → Gmail → Authenticate email.
 9. **Open sign-up** (done 21 December 2026, in the release that first deploys the service; with the deploy pending, step 7 runs from that merge): in one pull request, set `NEWSLETTER_API_URL` in `docs/src/lib/newsletter.ts` to `"https://newsletter.bascik.dev"` (with `TURNSTILE_SITE_KEY` there holding the site key from step 5), take "Sign-up is not open yet; once it is," out of the Newsletter section of `docs/content/privacy.md`, and add a line to `docs/content/releases.md` pointing to `/newsletter`. When it merges, the form appears on `/newsletter`.
-
-One setting to decide before step 9: `POSTAL_ADDRESS` in `wrangler.jsonc`. When set, it appears under every issue; some countries' laws require a postal address in bulk email.
