@@ -738,3 +738,11 @@ test("every new tool's description says what to tell the person after", () => {
     );
   }
 });
+
+test("set_tokens says how a design from another tool comes in: tokens first, never that tool's code", () => {
+  const tool = studioTools(testProject({})).find(
+    (each) => each.name === "set_tokens",
+  )!;
+  expect(tool.description).toContain("Given a design made in another tool");
+  expect(tool.description).toContain("never paste that tool's generated code");
+});
