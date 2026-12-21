@@ -112,6 +112,41 @@ test("a page an agent changes off-screen comes into view, its title marked chang
   }
 });
 
+test("what an agent changed is outlined and tagged where it is on the page, then cleared", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const about = frameOf(page, "about.html").frameLocator("iframe");
+  const tag = about.locator('[data-bascik-studio="changed-by-ai"]');
+  await expect(tag).toBeHidden();
+  try {
+    await changeAbout();
+    // The tag is on the paragraph the agent changed, after the frame
+    // loaded the change: its left edge at the paragraph's, just above it.
+    const paragraph = about.getByText("since 1998");
+    await expect(paragraph).toBeVisible({ timeout: 5_000 });
+    await expect(tag).toBeVisible({ timeout: 5_000 });
+    await expect(tag).toHaveText("AI");
+    await expect(async () => {
+      const on = (await paragraph.boundingBox())!;
+      const label = (await tag.boundingBox())!;
+      const scale = await zoomOf(page);
+      expect(Math.abs(label.x - on.x)).toBeLessThanOrEqual(4 * scale + 1);
+      expect(label.y).toBeLessThan(on.y);
+      expect(on.y - label.y).toBeLessThanOrEqual(28 * scale + 1);
+    }).toPass({ timeout: 3_000 });
+    // It takes no clicks: the paragraph under it is still selected by one.
+    await paragraph.click();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<p>",
+    );
+    // News, not a state: it goes with the title's "changed".
+    await expect(tag).toBeHidden({ timeout: 8_000 });
+  } finally {
+    await restoreAbout();
+  }
+});
+
 test("the view does not move while the person has something selected in another frame", async ({
   page,
 }) => {

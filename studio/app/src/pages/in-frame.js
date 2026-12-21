@@ -27,6 +27,8 @@
   let hovered = null;
   /** Set while a drag is past its start: { element, target, where }. */
   let drag = null;
+  /** What an agent just changed here: the marks, shown until `until`. */
+  let flagged = null;
   /** A drag ends with a click the page must not get as a selection. */
   let ignoreClick = false;
   /** The mark of the selected element when its text can be typed over in
@@ -114,9 +116,50 @@
     textCursor = typable;
   }
 
+  // The tag on what an agent changed: one small label, made once.
+  const tag = document.createElement("div");
+  tag.textContent = "AI";
+  tag.dataset.bascikStudio = "changed-by-ai";
+  tag.style.cssText = "display:none;";
+  layer.append(tag);
+
   function draw() {
     showTextCursor();
     let used = 0;
+    // What an agent changed: each element outlined, the first one tagged.
+    // No animation; it goes after a few seconds, as the frame's "changed"
+    // does. Shown with Click to edit on or off: it is news, not a tool.
+    if (flagged && Date.now() >= flagged.until) flagged = null;
+    let tagged = false;
+    if (flagged) {
+      for (const at of flagged.marks) {
+        for (const attribute of [USE_MARK, MARK]) {
+          const elements = document.querySelectorAll(
+            `[${attribute}="${CSS.escape(at)}"]`,
+          );
+          for (const element of elements) {
+            const rect = element.getBoundingClientRect();
+            if (rect.width === 0 && rect.height === 0) continue;
+            const box = boxAt(used++);
+            box.style.cssText =
+              `position:absolute;box-sizing:border-box;left:${rect.left - 3}px;top:${rect.top - 3}px;` +
+              `width:${rect.width + 6}px;height:${rect.height + 6}px;` +
+              `outline:2px dashed ${GREEN};box-shadow:0 0 0 2px ${LIME};border-radius:4px;`;
+            if (!tagged) {
+              tagged = true;
+              // Above the element's corner; inside it when it is at the top.
+              const top = rect.top - 3 >= 24 ? rect.top - 27 : rect.top + 3;
+              tag.style.cssText =
+                `position:absolute;left:${Math.max(0, rect.left - 3)}px;top:${top}px;` +
+                `padding:0 6px;font:600 13px/22px system-ui,sans-serif;` +
+                `color:${GREEN};background:${LIME};box-shadow:0 0 0 1px ${GREEN};border-radius:4px;`;
+            }
+          }
+          if (elements.length > 0) break;
+        }
+      }
+    }
+    if (!tagged) tag.style.cssText = "display:none;";
     const outline = (element, style) => {
       const rect = element.getBoundingClientRect();
       const box = boxAt(used++);
@@ -161,7 +204,9 @@
   // The page scrolls and reflows under the outlines, so they are redrawn
   // each frame while there is one to draw.
   function loop() {
-    if (design && (selected || hovered || drag)) draw();
+    // One more draw as a flag runs out, so its outline goes.
+    if (flagged || tag.style.display !== "none") draw();
+    else if (design && (selected || hovered || drag)) draw();
     requestAnimationFrame(loop);
   }
 
@@ -689,6 +734,18 @@
           ...about(),
         });
       }
+    } else if (message.type === "changed") {
+      // What an agent just changed, and for how long to show it (the
+      // canvas counts the time, so a frame that reloads shows the rest).
+      const marks = Array.isArray(message.marks)
+        ? message.marks.filter((each) => typeof each === "string").slice(0, 24)
+        : [];
+      const ms = Number(message.ms);
+      flagged =
+        marks.length > 0 && ms > 0
+          ? { marks, until: Date.now() + Math.min(ms, 10_000) }
+          : null;
+      draw();
     } else if (message.type === "editable") {
       editableAt =
         message.on === true && typeof message.at === "string"

@@ -137,6 +137,17 @@ export async function withSaves<T>(
   }
 }
 
+/**
+ * The files the running tool or change has written so far, with their text
+ * before and after, when it keeps them (`journal`); else none. Read by
+ * changes.ts to tell the canvas where on a page an agent worked.
+ */
+export const writtenSoFar = (): readonly {
+  path: string;
+  before: string | null;
+  after: string | null;
+}[] => context.getStore()?.journal ?? [];
+
 /** Call the save hook, if there is one, after a file was written. */
 export async function saved(
   path: string,

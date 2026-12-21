@@ -11,6 +11,8 @@
  * change shows on the pages it restyles). Any other file (a shared script)
  * names no page: the canvas shows nothing for it.
  */
+import { changedMarks } from "./changed-marks.ts";
+import { writtenSoFar } from "./saves.ts";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
@@ -27,6 +29,36 @@ export interface Change {
   at: string;
   /** The pages it changed, as page names (index.html). */
   pages: string[];
+  /**
+   * Where on those pages: the source positions of the elements it touched
+   * (changed-marks.ts), at most MAX_MARKS a file and MAX_CHANGE_MARKS in
+   * all. Empty when the tool's writes were not kept, or touched no element.
+   */
+  marks: string[];
+}
+
+/** The most positions one change names. */
+export const MAX_CHANGE_MARKS = 24;
+
+/** The positions the running tool's writes touched, in the files' order. */
+function marksOf(project: Project): string[] {
+  const marks: string[] = [];
+  for (const { path, before, after } of writtenSoFar()) {
+    if (!path.endsWith(".html") || before === null || after === null) continue;
+    try {
+      marks.push(
+        ...changedMarks(
+          before,
+          after,
+          relative(project.root, path).split(sep).join("/"),
+        ),
+      );
+    } catch {
+      // A source that cannot be read as HTML has no positions: the frame's
+      // title still says the page changed.
+    }
+  }
+  return [...new Set(marks)].slice(0, MAX_CHANGE_MARKS);
 }
 
 const changeFile = (project: Project): string =>
@@ -77,6 +109,7 @@ export async function noteChange(
     id: `${Date.now()}-${process.pid}-${count++}`,
     at: new Date().toISOString(),
     pages,
+    marks: marksOf(project),
   };
   const file = changeFile(project);
   await mkdir(dirname(file), { recursive: true });
@@ -109,9 +142,14 @@ export async function lastChange(project: Project): Promise<Change | null> {
   if (!existsSync(file)) return null;
   try {
     const change = JSON.parse(await readFile(file, "utf8")) as Change;
-    return typeof change.id === "string" && Array.isArray(change.pages)
-      ? change
-      : null;
+    if (typeof change.id !== "string" || !Array.isArray(change.pages)) {
+      return null;
+    }
+    // A file from before marks were kept has none.
+    const marks = Array.isArray(change.marks)
+      ? change.marks.filter((each): each is string => typeof each === "string")
+      : [];
+    return { ...change, marks: marks.slice(0, MAX_CHANGE_MARKS) };
   } catch {
     return null;
   }

@@ -98,6 +98,9 @@ async function callTool(
       tool.name,
       user,
       async () => tool.run(input as Record<string, unknown>),
+      // Its writes are kept while it runs, so the change it tells the
+      // canvas can say where on the page it worked (changes.ts).
+      () => undefined,
     );
     const said = warnings.map((warning) => `\n\nWarning: ${warning}`).join("");
     if (typeof answer === "string") return text(answer + said);

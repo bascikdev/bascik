@@ -319,6 +319,15 @@ const CHANGED_MS = 4000;
 /** The last change seen; undefined until the first read of the canvas. */
 let lastChangeId: string | null | undefined;
 
+/** The elements an agent just changed, and until when they are shown. */
+let flagged: { marks: string[]; until: number } | null = null;
+function tellFlagged(only?: Window): void {
+  const ms = flagged ? flagged.until - Date.now() : 0;
+  if (flagged && ms > 0) {
+    tell({ type: "changed", marks: flagged.marks, ms }, only);
+  }
+}
+
 /** Mark a frame's title "changed" for CHANGED_MS; a newer change restarts it. */
 function markChanged(id: string): void {
   const entry = shown.get(id);
@@ -369,7 +378,9 @@ function inView(frame: Frame): boolean {
  * already fitted, else the home page's, else the first. A change from
  * before the canvas was opened is not shown.
  */
-function showChange(change: { id: string; pages: string[] } | null): void {
+function showChange(
+  change: { id: string; pages: string[]; marks?: string[] } | null,
+): void {
   if (lastChangeId === undefined) {
     lastChangeId = change?.id ?? null;
     return;
@@ -382,6 +393,15 @@ function showChange(change: { id: string; pages: string[] } | null): void {
     (entry) => !entry.element.hidden && change.pages.includes(entry.frame.page),
   );
   for (const entry of changed) markChanged(entry.frame.id);
+  // Where on those pages: the elements it touched are outlined and tagged
+  // in the frames, for as long as the titles say "changed". A frame that
+  // loads again in that time (every save ends in a reload) is told the
+  // rest when it is ready.
+  flagged =
+    Array.isArray(change.marks) && change.marks.length > 0
+      ? { marks: change.marks, until: Date.now() + CHANGED_MS }
+      : null;
+  tellFlagged();
   if (changed.length === 0) return;
   const frames = changed.map((entry) => entry.frame);
   const target =
@@ -1167,6 +1187,8 @@ function tell(
     variant?: string | null;
     property?: string;
     value?: string;
+    marks?: string[];
+    ms?: number;
   },
   only?: Window,
 ): void {
@@ -1310,6 +1332,7 @@ window.addEventListener("message", (event) => {
       typeof message.pathname === "string" ? message.pathname : undefined;
     tell({ type: "design", on: design }, event.source as Window);
     tell({ type: "colors", ...pickColors() }, event.source as Window);
+    tellFlagged(event.source as Window);
     // A page loaded again (every save ends in a reload) is told again
     // which selected text can be typed over.
     if (editableAt !== null) {
