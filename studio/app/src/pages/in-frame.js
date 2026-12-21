@@ -676,10 +676,12 @@
    *   component draws one); for a variant, the roots of that component that
    *   pick the variant; for a token, the root element, where the page's own
    *   :root declaration is overridden so every var() follows.
-   * - Each message replaces the preview before it, and one without a color
-   *   only clears: the page never keeps a color that was not saved.
-   * - Only a hex color on a property name is taken, so a preview can set
-   *   nothing but a color.
+   * - Each message replaces the preview before it, and one without a value
+   *   only clears: the page never keeps a value that was not saved.
+   * - Only a short plain value on a property name is taken (a color, a
+   *   length, a number, a token): letters, digits, spaces and .%#(),/+*-,
+   *   never url( or image(. With no quote and no colon a value cannot name
+   *   a resource, so a preview loads nothing and sets one declaration.
    */
   function preview(message) {
     for (const [element, property, value, priority] of previewed) {

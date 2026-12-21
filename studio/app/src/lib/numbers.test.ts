@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { nudge, shorthandOf, sidesOf } from "./numbers.ts";
+import { isOneSide, nudge, shorthandOf, sidesOf } from "./numbers.ts";
 
 const up = (value: string, caret = value.length, size?: "big" | "fine") =>
   nudge(value, caret, 1, size)?.value ?? null;
@@ -61,8 +61,34 @@ test("digits that are not numbers are left alone", () => {
   expect(up("")).toBeNull();
   expect(up("h2")).toBeNull();
   expect(up("Inter2, sans-serif", 6)).toBeNull();
-  // The fallback after a token's name is a number.
+  // Anywhere inside var(), the fallback too: a token is picked, not stepped.
   expect(up("var(--gap, 8px)", 14)).toBeNull();
+});
+
+test("signs, joined numbers and numbers too large to write are left alone", () => {
+  expect(up("+0px", 2)).toBeNull();
+  expect(down("+5px")).toBeNull();
+  expect(up("1-2", 1)).toBeNull();
+  expect(up("99999999999999999999999px")).toBeNull();
+  expect(up("999999999999999px")).toBeNull();
+  expect(up("99999999999999px")).toBe("100000000000000px");
+  expect(up("1e3")).toBeNull();
+  expect(up("10PX")).toBe("11PX");
+  expect(up("var(--a) 8px")).toBe("var(--a) 9px");
+  expect(up("calc(var(--a) + 8px)", 19)).toBe("calc(var(--a) + 9px)");
+});
+
+test("a value marked !important has no sides, and one side is one part", () => {
+  expect(sidesOf("8px !important")).toBeNull();
+  expect(sidesOf("8px 4px!important")).toBeNull();
+  expect(isOneSide("8px")).toBe(true);
+  expect(isOneSide("")).toBe(true);
+  expect(isOneSide(" var(--space-3) ")).toBe(true);
+  expect(isOneSide("calc(1rem + 2px)")).toBe(true);
+  expect(isOneSide("1px 2px")).toBe(false);
+  expect(isOneSide("8px !important")).toBe(false);
+  expect(isOneSide("8px;")).toBe(false);
+  expect(isOneSide("1px/2px")).toBe(false);
 });
 
 test("a spacing value is read as its four sides", () => {

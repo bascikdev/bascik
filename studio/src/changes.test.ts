@@ -1,5 +1,9 @@
 import { expect, test } from "vitest";
 import { lastChange, noteChange, pagesOf } from "./changes.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { MAX_CHANGE_MARKS } from "./changes.ts";
+import { withSaves } from "./saves.ts";
 import { testProject } from "./test-project.ts";
 import { studioTools } from "./tools.ts";
 
@@ -51,4 +55,48 @@ test("an agent's write is recorded once per change, and a change to no page is n
   const second = await lastChange(p);
   expect(second?.pages).toEqual(["about.html", "index.html"]);
   expect(second?.id).not.toBe(first?.id);
+});
+
+test("a change names where on the page it was, when the tool's writes are kept", async () => {
+  const p = project();
+  const edit = studioTools(p).find((tool) => tool.name === "edit_page")!;
+  const run = async () =>
+    edit.run({
+      page: "about.html",
+      find: "<site-header>",
+      replace: '<site-header class="top">',
+    });
+  // As the MCP server runs a tool: its writes are kept while it runs.
+  await withSaves("edit_page", undefined, run, () => undefined);
+  const change = await lastChange(p);
+  expect(change?.pages).toEqual(["about.html"]);
+  expect(change?.marks).toHaveLength(1);
+  expect(change?.marks[0]).toMatch(/^src\/pages\/about\.html:\d+:\d+$/);
+  // Not kept (a tool run outside the server): the page is named, no place.
+  await edit.run({
+    page: "about.html",
+    find: '<site-header class="top">',
+    replace: "<site-header>",
+  });
+  expect((await lastChange(p))?.marks).toEqual([]);
+});
+
+test("a change file from before places were kept, or with too many, reads safely", async () => {
+  const p = project();
+  const file = join(p.root, ".bascik", "studio", "changed.json");
+  mkdirSync(join(p.root, ".bascik", "studio"), { recursive: true });
+  writeFileSync(file, JSON.stringify({ id: "1", at: "x", pages: ["a.html"] }));
+  expect((await lastChange(p))?.marks).toEqual([]);
+  writeFileSync(
+    file,
+    JSON.stringify({
+      id: "2",
+      at: "x",
+      pages: ["a.html"],
+      marks: [1, null, ...Array.from({ length: 60 }, (_, i) => `f:${i}:1`)],
+    }),
+  );
+  const marks = (await lastChange(p))!.marks;
+  expect(marks).toHaveLength(MAX_CHANGE_MARKS);
+  expect(marks[0]).toBe("f:0:1");
 });

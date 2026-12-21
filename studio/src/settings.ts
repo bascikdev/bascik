@@ -183,14 +183,17 @@ const RULES: Record<string, SettingRule[]> = {
   ],
 };
 
+/** A tag's rules; a tag named like an object's own key (constructor) has none. */
+const rulesFor = (tag: string): SettingRule[] =>
+  Object.hasOwn(RULES, tag.toLowerCase()) ? RULES[tag.toLowerCase()]! : [];
+
 /**
  * What a person who is not a developer calls an attribute of an element:
  * the setting's name ("Goes to" for a link's href), or null when it is not
  * one of the element's settings.
  */
 export const plainSetting = (tag: string, name: string): string | null =>
-  (RULES[tag.toLowerCase()] ?? []).find((rule) => rule.name === name)?.plain ??
-  null;
+  rulesFor(tag).find((rule) => rule.name === name)?.plain ?? null;
 
 /** The attribute that fills another from a prop: `data-bascik-attr-href`. */
 const BOUND = "data-bascik-attr-";
@@ -200,7 +203,7 @@ const attribute = (element: SourceElement, name: string): string | null =>
 
 /** The settings an element takes, each with what is written now. */
 export function settingsOf(element: SourceElement): Setting[] {
-  return (RULES[element.tag.toLowerCase()] ?? []).map((rule) => ({
+  return rulesFor(element.tag).map((rule) => ({
     ...rule,
     value: attribute(element, rule.name),
     prop: attribute(element, BOUND + rule.name),
@@ -235,9 +238,9 @@ export function checkedSetting(
   value: string | null,
 ): string | null {
   const tag = element.tag.toLowerCase();
-  const rule = (RULES[tag] ?? []).find((each) => each.name === name);
+  const rule = rulesFor(tag).find((each) => each.name === name);
   if (!rule) {
-    const known = (RULES[tag] ?? []).map((each) => each.name);
+    const known = rulesFor(tag).map((each) => each.name);
     throw new Error(
       known.length > 0
         ? `<${tag}> has no setting "${name}". Its settings: ${known.join(", ")}. Any other attribute is edited in the source.`

@@ -66,9 +66,27 @@ test("added is marked; removed marks the parent; two changes give two marks", ()
 
 test("a script or style draws nothing, so it is not marked", () => {
   const withScript = BASE.replace("</main>", "</main><script>one()</script>");
+  // A page's script: the dev server marks neither <html> nor <body>, so
+  // the page's top blocks stand for it.
   expect(marks(withScript.replace("one()", "two()"), withScript)).toEqual([
-    `${FILE}:2:1`,
+    `${FILE}:7:5`,
   ]);
+  // A block taken from the body: the blocks that are left.
+  expect(
+    changedMarks(
+      "<body>\n<p>a</p>\n<p>b</p>\n</body>",
+      "<body>\n<p>a</p>\n</body>",
+      FILE,
+    ),
+  ).toEqual([`${FILE}:2:1`]);
+  // A class on <body> and a block changed: the block, once.
+  expect(
+    changedMarks(
+      "<body>\n<p>a</p>\n</body>",
+      '<body class="dark">\n<p>b</p>\n</body>',
+      FILE,
+    ),
+  ).toEqual([`${FILE}:2:1`]);
   // A component: its style changed, so its root stands for the change.
   const card = `<style>\n  .card { color: red; }\n</style>\n<article class="card"><h2>Title</h2></article>\n`;
   expect(
@@ -106,4 +124,19 @@ test("values with $ tokens and unclosed markup do not throw", () => {
   expect(() => changedMarks("<div><p>a", "<div><p>b</div", FILE)).not.toThrow();
   expect(changedMarks("", "<p>a</p>", FILE)).toEqual([`${FILE}:1:1`]);
   expect(changedMarks("<p>a</p>", "", FILE)).toEqual([]);
+});
+
+test("looking stops at MAX_MARKS, and deep or wide markup is not looked into", () => {
+  // 5,000 nested elements: no stack overflow, one mark.
+  const deep = (word: string) =>
+    "<div>".repeat(5000) + word + "</div>".repeat(5000);
+  expect(changedMarks(deep("a"), deep("b"), FILE)).toHaveLength(1);
+  // A wide rewrite costs no more than its first marks.
+  const wide = (word: string) =>
+    Array.from(
+      { length: 300 },
+      (_, i) =>
+        `<section>${Array.from({ length: 300 }, (_, j) => `<p>${word} ${i} ${j}</p>`).join("")}</section>`,
+    ).join("\n");
+  expect(changedMarks(wide("old"), wide("new"), FILE)).toHaveLength(MAX_MARKS);
 });

@@ -5,7 +5,9 @@
 // The rules:
 // - A number is a CSS number with an optional unit that stands by itself:
 //   at the start, or after a space, "(", "," or "/". The digits in a name
-//   (var(--space-3)), a color (#1f4a00) or a word (h2) are not numbers.
+//   (var(--space-3)), a color (#1f4a00) or a word (h2) are not numbers,
+//   nor is one written with a plus sign (+5px), joined to another by a
+//   hyphen (1-2), or too large to write without an exponent.
 // - The step fits the unit: 1 for px, % and whole unitless numbers; 0.1
 //   for rem, em and unitless numbers written with a decimal point (1.5).
 //   Shift is 10 times the step, Alt a tenth of it.
@@ -14,9 +16,14 @@
 //   value a property does not take.
 // - A spacing value is 1 to 4 parts, split at spaces outside parentheses,
 //   as CSS reads them: all; top-bottom and sides; top, sides, bottom; top,
-//   right, bottom, left. Anything else has no sides here.
+//   right, bottom, left. Anything else has no sides here, and neither has
+//   a value marked !important (the mark is not a side).
+// - One side is one part: a side's field holding two ("1px 2px") is not
+//   written, since it would move the other sides or make five parts.
 
-const NUMBER = /(?<![\w#.-])-?(?:\d+\.?\d*|\.\d+)(?:[a-z%]+)?(?![\w.])/gi;
+const NUMBER = /(?<![\w#.+-])-?(?:\d+\.?\d*|\.\d+)(?:[a-z%]+)?(?![\w.-])/gi;
+/** Past this a number is written with an exponent, which CSS may not take. */
+const LARGEST = 1e15;
 const FINE_UNITS = new Set(["rem", "em", "lh", "rlh", "fr", "s"]);
 
 const tidy = (value: number): string =>
@@ -52,7 +59,9 @@ export function nudge(
       (unit === "" && digits!.includes("."));
     const step =
       (fine ? 0.1 : 1) * (size === "big" ? 10 : size === "fine" ? 0.1 : 1);
-    const next = tidy(Number(digits) + by * step) + unit;
+    const stepped = Number(digits) + by * step;
+    if (!Number.isFinite(stepped) || Math.abs(stepped) >= LARGEST) return null;
+    const next = tidy(stepped) + unit;
     return {
       value: before + next + value.slice(end),
       start,
@@ -86,6 +95,7 @@ export type Sides = [string, string, string, string];
 export function sidesOf(value: string): Sides | null {
   const [a, b, c, d, ...more] = parts(value);
   if (a === undefined || more.length > 0) return null;
+  if (value.includes("!")) return null;
   // A value with a slash or a comma is not a spacing value.
   if (/[\/,]/.test(value.replace(/\([^)]*\)/g, ""))) return null;
   if (b === undefined) return [a, a, a, a];
@@ -93,6 +103,10 @@ export function sidesOf(value: string): Sides | null {
   if (d === undefined) return [a, b, c, b];
   return [a, b, c, d];
 }
+
+/** True when a side's field holds one part, or nothing (which is 0). */
+export const isOneSide = (value: string): boolean =>
+  parts(value).length <= 1 && !/[!\/,;]/.test(value.replace(/\([^)]*\)/g, ""));
 
 /** Four sides as the shortest value that sets them. An empty side is 0. */
 export function shorthandOf(sides: Sides): string {

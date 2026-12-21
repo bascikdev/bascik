@@ -3,7 +3,13 @@ import { ARROW, markFile, movesFor, type Place } from "../../lib/moves.ts";
 import { elementName, humanize, pageName, styleName } from "../../lib/names.ts";
 import { mode, say } from "../../lib/words.ts";
 import { KIND_NAME, offersFor } from "../../lib/kinds.ts";
-import { nudge, shorthandOf, sidesOf, type Sides } from "../../lib/numbers.ts";
+import {
+  isOneSide,
+  nudge,
+  shorthandOf,
+  sidesOf,
+  type Sides,
+} from "../../lib/numbers.ts";
 
 interface Details {
   at: string;
@@ -660,11 +666,15 @@ function nudgeable(
   keep: (value: string) => Promise<boolean>,
 ): void {
   let stepped = false;
+  // True once a key was typed after a step: the field's own change then
+  // saves the value, so this does not save it a second time.
+  let typed = false;
   // Saved, the frames reload from the file: the preview is theirs to
   // drop, with no flash of the old value in between. Not saved, the
   // preview is cleared, so the canvas never shows what is not in the file.
   const save = async () => {
     stepped = false;
+    if (stepping?.testid === input.dataset.testid) stepping = null;
     previewing = false;
     document.dispatchEvent(new Event("studio:preview-saved"));
     if (!(await keep(input.value))) preview(null);
@@ -683,23 +693,46 @@ function nudgeable(
       input.value = next.value;
       input.setSelectionRange(next.start, next.end);
       stepped = true;
+      typed = false;
+      stepping = { testid: input.dataset.testid ?? "", value: input.value };
       input.dispatchEvent(new Event("input"));
       show(input.value);
-    } else if (event.key === "Enter" && stepped) {
+    } else if (event.key === "Enter" && stepped && !typed) {
       void save();
     } else if (event.key === "Escape" && stepped) {
       stepped = false;
+      stepping = null;
       input.value = written;
       input.dispatchEvent(new Event("input"));
       clearPreview();
     }
   });
   // Typed after stepping: the field's own change saves it, once.
-  input.addEventListener("change", () => (stepped = false));
+  input.addEventListener("input", (event) => {
+    if (event.isTrusted) typed = true;
+  });
+  input.addEventListener("change", () => {
+    stepped = false;
+    stepping = null;
+  });
   input.addEventListener("blur", () => {
-    if (stepped) void save();
+    if (stepped && !typed) void save();
+  });
+  // The panel was drawn again (another field's save came back) while this
+  // field held a step: draw() put the step back and resumes it here.
+  input.addEventListener("studio:resume-step", () => {
+    stepped = true;
+    typed = false;
+    show(input.value);
   });
 }
+
+/**
+ * The field holding a step that is not saved yet, by its test id, and the
+ * value stepped to. The panel's rows are made again after every save; a
+ * step made in another field meanwhile is put back by draw(), not lost.
+ */
+let stepping: { testid: string; value: string } | null = null;
 
 function addStyleRow(property: string, value: string, focus = false): void {
   const row = clone(field);
@@ -737,20 +770,21 @@ function addStyleRow(property: string, value: string, focus = false): void {
     );
     const NAMES = ["top", "right", "bottom", "left"];
     const composed = () => shorthandOf(boxes.map((box) => box.value) as Sides);
+    // One side is one part: two in a side's field would move the others.
+    const saveSides = (): Promise<boolean> => {
+      const wrong = boxes.findIndex((box) => !isOneSide(box.value));
+      if (wrong === -1) return saveStyle(property, composed());
+      tell(
+        `${property} ${NAMES[wrong]} takes one value, such as 8px or a token. "${boxes[wrong]!.value}" is more than one.`,
+      );
+      return Promise.resolve(false);
+    };
     boxes.forEach((box, index) => {
       box.value = sides[index]!;
       box.setAttribute("aria-label", `${property} ${NAMES[index]}`);
       box.dataset.testid = `studio-inspector-${property}-${NAMES[index]}`;
-      box.addEventListener(
-        "change",
-        () => void saveStyle(property, composed()),
-      );
-      nudgeable(
-        box,
-        sides[index]!,
-        () => show(composed()),
-        () => saveStyle(property, composed()),
-      );
+      box.addEventListener("change", () => void saveSides());
+      nudgeable(box, sides[index]!, () => show(composed()), saveSides);
     });
   }
   const remove = part<HTMLButtonElement>(row, "remove");
@@ -1046,6 +1080,18 @@ function draw(details: Details, pick: Pick): void {
     styles
       .querySelector<HTMLElement>(`[data-testid="${CSS.escape(focused)}"]`)
       ?.focus();
+  }
+  // A step made in a field while another field's save was on its way: the
+  // rows are new, so the step is put back in its field and goes on.
+  if (stepping) {
+    const field = styles.querySelector<HTMLInputElement>(
+      `[data-testid="${CSS.escape(stepping.testid)}"]`,
+    );
+    if (field) {
+      field.value = stepping.value;
+      field.focus();
+      field.dispatchEvent(new Event("studio:resume-step"));
+    } else stepping = null;
   }
   inspector.hidden = false;
   empty.hidden = true;

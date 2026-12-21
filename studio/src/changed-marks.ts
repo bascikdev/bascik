@@ -15,22 +15,46 @@
  * - Something removed leaves nothing to mark: its parent is marked.
  * - `<script>` and `<style>` are never marked (they draw nothing). When
  *   a change is only in one, the file's first drawn element stands for it:
- *   a component's root when its style changed, the whole page for a
- *   page's script.
+ *   a component's root when its style changed.
+ * - The dev server puts no mark on `<html>`, `<head>` and `<body>`, so a
+ *   mark that would land on one lands on the first marked elements inside
+ *   it: a page whose script changed, or that lost a block from its body,
+ *   shows its top blocks.
  * - At most MAX_MARKS positions: a rewrite of a whole page marks its first
  *   blocks, and the frame's title says the rest.
- * - A source with more than MAX_CHILDREN children in one element is not
- *   looked into there (the element is marked whole): matching is
- *   O(children of one times children of the other).
+ * - A source with more than MAX_CHILDREN children in one element, or
+ *   nested deeper than MAX_DEPTH, is not looked into there (the element
+ *   is marked whole): matching is O(children of one times children of the
+ *   other), and looking stops once MAX_MARKS are found.
  */
-import { parseSource, positionOf, type SourceElement } from "./source.ts";
+import {
+  parseSource,
+  positionOf,
+  UNMARKED,
+  type SourceElement,
+} from "./source.ts";
 
 export const MAX_MARKS = 12;
 const MAX_CHILDREN = 400;
+/** Deeper than this an element is marked whole, not looked into. */
+const MAX_DEPTH = 100;
 
 const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
 const drawn = (element: SourceElement): boolean =>
   element.tag !== "script" && element.tag !== "style";
+
+/**
+ * The elements that carry a mark for `element`: itself, or, when the dev
+ * server never marks its tag (html, head, body), the first marked elements
+ * inside it, so a change to the page's frame is shown on its content.
+ */
+function marked(element: SourceElement, depth = 0): SourceElement[] {
+  if (!UNMARKED.has(element.tag)) return [element];
+  if (depth > MAX_DEPTH) return [];
+  return element.children
+    .filter((child) => drawn(child) && child.tag !== "head")
+    .flatMap((child) => marked(child, depth + 1));
+}
 
 /** Pairs (index in a, index in b) of a longest common run of equal keys. */
 function matched(a: string[], b: string[]): [number, number][] {
@@ -76,8 +100,21 @@ export function changedMarks(
 
   /** Mark what differs among two lists of children; false when nothing
    * of the new list could be marked (only removals, scripts or styles). */
-  const within = (old: SourceElement[], now: SourceElement[]): boolean => {
-    if (old.length > MAX_CHILDREN || now.length > MAX_CHILDREN) return false;
+  const within = (
+    old: SourceElement[],
+    now: SourceElement[],
+    depth = 0,
+  ): boolean => {
+    // Enough found: the rest is not looked at (the frame's title says the
+    // page changed), so a large rewrite costs no more than a small one.
+    if (found.length >= MAX_MARKS) return true;
+    if (
+      depth > MAX_DEPTH ||
+      old.length > MAX_CHILDREN ||
+      now.length > MAX_CHILDREN
+    ) {
+      return false;
+    }
     const before0 = found.length;
     let removed = false;
     let quiet = false;
@@ -101,7 +138,7 @@ export function changedMarks(
         if (
           was.tag === is.tag &&
           startTag(before, was) === startTag(after, is) &&
-          within(was.children, is.children)
+          within(was.children, is.children, depth + 1)
         ) {
           continue;
         }
@@ -128,7 +165,9 @@ export function changedMarks(
     const first = roots.find(drawn);
     if (first) found.push(first);
   }
-  return [...new Set(found.map((each) => each.start))]
+  return [
+    ...new Set(found.flatMap((each) => marked(each)).map((each) => each.start)),
+  ]
     .sort((a, b) => a - b)
     .slice(0, MAX_MARKS)
     .map((start) => positionOf(after, file, start));

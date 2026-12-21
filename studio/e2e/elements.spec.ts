@@ -1245,6 +1245,30 @@ test("the arrow keys step a number, shown before it is saved; a spacing value op
       .poll(() => readFileSync(file, "utf8"))
       .toBe(before.replace("padding: 1rem;", "padding: 2rem 1.9rem 2rem 8px;"));
     expect(readFileSync(file, "utf8")).not.toContain("style=");
+
+    // Two values in one side's field are refused, said, and not written.
+    const written = readFileSync(file, "utf8");
+    const top = page.getByTestId("studio-inspector-padding-top");
+    await top.fill("1px 2px");
+    await top.press("Enter");
+    await expect(page.getByTestId("studio-inspector-note")).toContainText(
+      'padding top takes one value, such as 8px or a token. "1px 2px" is more than one.',
+    );
+    expect(readFileSync(file, "utf8")).toBe(written);
+    await top.fill("2rem");
+
+    // Step one side, Tab to the next and step it before leaving: both
+    // steps are kept, and the keyboard stays in the field it moved to.
+    await top.focus();
+    await top.press("ArrowUp");
+    await expect(top).toHaveValue("2.1rem");
+    await top.press("Tab");
+    const next = page.getByTestId("studio-inspector-padding-right");
+    await next.press("ArrowUp");
+    await next.press("Tab");
+    await expect
+      .poll(() => readFileSync(file, "utf8"))
+      .toContain("padding: 2.1rem 2rem 2rem 8px;");
     // A value that is not a spacing value has no sides to open.
     await expect(
       page.getByTestId("studio-inspector-border-radius-each"),
