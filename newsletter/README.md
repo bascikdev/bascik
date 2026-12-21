@@ -9,9 +9,9 @@ People sign up on [bascik.dev/newsletter](https://bascik.dev/newsletter) to get 
 
 ## Status
 
-**Not live.** The code is complete and tested on this machine against a made-up Gmail (below). It has never sent through the real Gmail API and has never been deployed. Steps 1 to 6 of the one-time setup at the end of this page were done on 19 December 2026: the Google OAuth client, the sending token, the D1 database, the Turnstile widget (its site key is already in `docs/src/lib/newsletter.ts`; the form stays closed until `NEWSLETTER_API_URL` is set), and the `newsletter-production` environment with all eight secrets. Steps 7 to 9 wait for the newsletter code to reach `main`, the only branch the environment deploys from.
+**Goes live with the release.** The code is tested on this machine against a made-up Gmail (below). Steps 1 to 7 and 9 of the one-time setup at the end of this page were done between 19 and 21 December 2026: the Google OAuth client, the sending token, the D1 database, the Turnstile widget, the `newsletter-production` environment with all eight secrets, the `NEWSLETTER_DEPLOY` repository variable, and the sign-up form on `/newsletter` and the home page. The service has never been deployed: the environment deploys only from `main`, so the merge that brings this code to `main` starts the deploy, which waits for the owner's approval. The docs deploy from the same merge needs no approval, so between the two the form is on the site but `newsletter.bascik.dev` does not answer yet: with JavaScript the form says sign-up is not reachable right now, and without it the browser shows its own error page. Approve the deploy right after the merge, then do step 8.
 
-Until then the docs site keeps the form off: `NEWSLETTER_API_URL` in `docs/src/lib/newsletter.ts` is empty, so `/newsletter` says sign-up is not open yet and no page posts anywhere.
+Branch previews of the docs (workers.dev URLs) carry the same form, posting to the production service. Sign-up cannot work there: the Turnstile widget and the service accept only `bascik.dev`. Try sign-up on `bascik.dev` only.
 
 ## What a Person Sees
 
@@ -58,6 +58,7 @@ Each behavior has a rule and a reason. The tests named in "Tests" hold them, exc
 - **Gmail refusing one message** (400 or 413) marks that delivery `failed` and the rest go on.
 - **`sent` means Gmail accepted the message**, not that it arrived. An issue's status `sent` means its run is over; the counts say how it went.
 - **Every issue has an unsubscribe link, the `List-Unsubscribe` headers, no images (an image in the Markdown becomes its alt text) and no tracking.**
+- **No postal address, and no setting for one.** The footer ends with why the person gets the email and the unsubscribe link. Reason: the owner's decision (21 December 2026): there will never be a postal address.
 
 **Known limits**
 
@@ -216,6 +217,4 @@ Only the owner can do these: they need the Google Workspace and Cloudflare accou
 
 7. **Turn on deploys:** set the repository variable `NEWSLETTER_DEPLOY` to `true`, then run the Newsletter workflow on `main`. It migrates the database, deploys, and fails unless the live service confirms its database, Gmail credentials and Turnstile secret work.
 8. **Send yourself a test** (Newsletter Send, mode `test`) and check the From line and that it did not land in spam. `bascik.dev` already has SPF, DKIM and DMARC for Google mail if Gmail is its mail host; confirm in Google Admin → Apps → Gmail → Authenticate email.
-9. **Open sign-up:** in one pull request, set `NEWSLETTER_API_URL` in `docs/src/lib/newsletter.ts` to `"https://newsletter.bascik.dev"` (with `TURNSTILE_SITE_KEY` there holding the site key from step 5), take "Sign-up is not open yet; once it is," out of the Newsletter section of `docs/content/privacy.md`, and add a line to `docs/content/releases.md` pointing to `/newsletter`. When it merges, the form appears on `/newsletter`.
-
-One setting to decide before step 9: `POSTAL_ADDRESS` in `wrangler.jsonc`. When set, it appears under every issue; some countries' laws require a postal address in bulk email.
+9. **Open sign-up** (done 21 December 2026, in the release that first deploys the service; with the deploy pending, step 7 runs from that merge): in one pull request, set `NEWSLETTER_API_URL` in `docs/src/lib/newsletter.ts` to `"https://newsletter.bascik.dev"` (with `TURNSTILE_SITE_KEY` there holding the site key from step 5), take "Sign-up is not open yet; once it is," out of the Newsletter section of `docs/content/privacy.md`, and add a line to `docs/content/releases.md` pointing to `/newsletter`. When it merges, the form appears on `/newsletter`.

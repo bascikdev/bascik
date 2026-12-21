@@ -17,7 +17,6 @@ const env = {
   API_ORIGIN: "https://api.test",
   MAIL_FROM: "no-reply@example.com",
   TOKEN_SECRET: "unit-test-secret",
-  POSTAL_ADDRESS: "",
 } as Env;
 const id = "0123456789abcdef0123456789abcdef";
 
@@ -97,15 +96,10 @@ test("the confirmation email links to the site's confirm page in both parts", as
   expect(mail.html).not.toMatch(/<img|<script/);
 });
 
-test("an issue carries the subscriber's unsubscribe link, the one-click headers, and the postal line when set", async () => {
+test("an issue carries the subscriber's unsubscribe link and the one-click headers, and no postal address", async () => {
   const issue = { subject: "News", html: "<p>Body</p>", text: "Body" };
   const token = await signToken(env.TOKEN_SECRET, "unsubscribe", id);
-  const mail = await issueMail(
-    { ...env, POSTAL_ADDRESS: "1 Example Way <Suite 2>" },
-    issue,
-    id,
-    "ada@example.com",
-  );
+  const mail = await issueMail(env, issue, id, "ada@example.com");
   expect(mail.headers).toEqual({
     "List-Unsubscribe": `<https://api.test/unsubscribe?token=${token}>`,
     "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
@@ -113,10 +107,9 @@ test("an issue carries the subscriber's unsubscribe link, the one-click headers,
   expect(mail.text).toContain(
     `Unsubscribe: https://site.test/newsletter/unsubscribe#${token}`,
   );
-  expect(mail.text).toContain("1 Example Way <Suite 2>");
-  expect(mail.html).toContain("1 Example Way &lt;Suite 2&gt;");
-  const plain = await issueMail(env, issue, id, "ada@example.com");
-  expect(plain.text.trimEnd().endsWith(token)).toBe(true);
+  // The footer ends at the unsubscribe link: issues carry no postal address (the owner's rule).
+  expect(mail.text.trimEnd().endsWith(token)).toBe(true);
+  expect(mail.html).toMatch(/>Unsubscribe<\/a>\s*</);
   const trial = await issueMail(env, issue, null, "me@example.com");
   expect(trial.subject).toBe("[Test] News");
   expect(trial.headers).toBeUndefined();

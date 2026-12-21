@@ -83,19 +83,14 @@ export async function issueMail(
   id: string | null,
   to: string,
 ): Promise<Mail> {
-  const postal = env.POSTAL_ADDRESS?.trim();
   if (id === null) {
     const note = "Test send. Subscribers get their own unsubscribe link here.";
     return {
       from: from(env),
       to,
       subject: `[Test] ${issue.subject}`,
-      text: `${issue.text.trimEnd()}\n\n--\n${note}${postal ? `\n${postal}` : ""}\n`,
-      html: frame(
-        issue.subject,
-        issue.html,
-        `${note}${postal ? `<br>${escapeHtml(postal)}` : ""}`,
-      ),
+      text: `${issue.text.trimEnd()}\n\n--\n${note}\n`,
+      html: frame(issue.subject, issue.html, note),
     };
   }
   const token = await signToken(env.TOKEN_SECRET, "unsubscribe", id);
@@ -105,11 +100,11 @@ export async function issueMail(
     from: from(env),
     to,
     subject: issue.subject,
-    text: `${issue.text.trimEnd()}\n\n--\n${why}\nUnsubscribe: ${page}${postal ? `\n${postal}` : ""}\n`,
+    text: `${issue.text.trimEnd()}\n\n--\n${why}\nUnsubscribe: ${page}\n`,
     html: frame(
       issue.subject,
       issue.html,
-      `${why} <a href="${escapeHtml(page)}" style="color:#475569;">Unsubscribe</a>${postal ? `<br>${escapeHtml(postal)}` : ""}`,
+      `${why} <a href="${escapeHtml(page)}" style="color:#475569;">Unsubscribe</a>`,
     ),
     headers: {
       "List-Unsubscribe": `<${env.API_ORIGIN}/unsubscribe?token=${token}>`,
