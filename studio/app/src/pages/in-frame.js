@@ -694,7 +694,11 @@
       typeof property !== "string" ||
       !/^(--[\w-]+|[a-z][a-z-]*)$/.test(property) ||
       typeof value !== "string" ||
-      !/^#[0-9a-f]{6}$/i.test(value)
+      // A color, or a short plain value being stepped (a length, a
+      // number, a token): no quotes, no colons and no url(), so a preview
+      // loads nothing and holds one declaration.
+      !/^[-\w\s.%#(),/+*]{1,200}$/.test(value) ||
+      /url\(|image\(/i.test(value)
     )
       return;
     let elements = [];

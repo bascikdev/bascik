@@ -385,6 +385,43 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
   }
   /* A row's remove button keeps a button's edge: without it, its fill is
      too near the panel's to read as a control (e2e/contrast.spec.ts). */
+  /* A spacing row's four sides: a small button under the field opens four
+     fields in one row, each named above it. */
+  /* Under its row's field, as a color row's swatches are. */
+  .spacing {
+    display: grid;
+    grid-column: 2 / -1;
+    gap: var(--space-1);
+    min-inline-size: 0;
+  }
+  .each {
+    justify-self: start;
+    min-block-size: 1.5rem;
+    padding: 0 var(--space-2);
+    font-size: var(--text-xs);
+  }
+  /* Two by two, so a token's name fits a side's field: top and right,
+     then bottom and left. */
+  .sides {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1);
+  }
+  .sides[hidden] {
+    display: none;
+  }
+  .side {
+    display: grid;
+    gap: 2px;
+    min-inline-size: 0;
+  }
+  .side > .label {
+    font-size: var(--text-xs);
+  }
+  .side > input {
+    min-inline-size: 0;
+    inline-size: 100%;
+  }
   .remove {
     inline-size: var(--control);
     padding: 0;
@@ -1279,6 +1316,37 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
             />
           </svg>
         </button>
+      </div>
+    </template>
+    <template id="sides">
+      <div class="spacing" data-testid="studio-inspector-sides">
+        <button
+          class="each"
+          type="button"
+          data-part="each"
+          aria-expanded="false"
+          hidden
+        >
+          Each side
+        </button>
+        <div class="sides" data-part="sides" hidden>
+          <label class="side"
+            ><span class="label">Top</span
+            ><input class="code" data-part="side-0" autocomplete="off"
+          /></label>
+          <label class="side"
+            ><span class="label">Right</span
+            ><input class="code" data-part="side-1" autocomplete="off"
+          /></label>
+          <label class="side"
+            ><span class="label">Bottom</span
+            ><input class="code" data-part="side-2" autocomplete="off"
+          /></label>
+          <label class="side"
+            ><span class="label">Left</span
+            ><input class="code" data-part="side-3" autocomplete="off"
+          /></label>
+        </div>
       </div>
     </template>
   </div>

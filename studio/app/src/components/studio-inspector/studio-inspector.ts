@@ -3,6 +3,7 @@ import { ARROW, markFile, movesFor, type Place } from "../../lib/moves.ts";
 import { elementName, humanize, pageName, styleName } from "../../lib/names.ts";
 import { mode, say } from "../../lib/words.ts";
 import { KIND_NAME, offersFor } from "../../lib/kinds.ts";
+import { nudge, shorthandOf, sidesOf, type Sides } from "../../lib/numbers.ts";
 
 interface Details {
   at: string;
@@ -121,6 +122,9 @@ const settingsGroup = byId<HTMLElement>(
   document.getElementById("settings-group"),
 );
 const settings = byId<HTMLElement>(document.getElementById("settings"));
+const sidesTemplate = byId<HTMLTemplateElement>(
+  document.getElementById("sides"),
+);
 const settingField = byId<HTMLTemplateElement>(
   document.getElementById("setting"),
 );
@@ -636,6 +640,67 @@ let saveStyle: (property: string, value: string) => Promise<boolean> = () =>
  * attached, and a remove button. A row the rule does not set yet (just
  * added) writes nothing until a value is committed.
  */
+/** The spacing rows whose four sides are open, kept across redraws. */
+const openSides = new Set<string>();
+/** The properties that set four sides, shown as four fields on request. */
+const SPACING = new Set(["padding", "margin"]);
+const NUDGE_HINT =
+  "Arrow up and down change the number (Shift: larger steps, Alt: smaller)";
+
+/**
+ * Let the arrow keys step the number the caret is on (lib/numbers.ts).
+ * The canvas shows each step as it is made (`show`); the value is saved
+ * (`keep`) when the field is left or Enter is pressed, and Escape puts
+ * back what was there. Typing is saved by the field's own change.
+ */
+function nudgeable(
+  input: HTMLInputElement,
+  written: string,
+  show: (value: string) => void,
+  keep: (value: string) => Promise<boolean>,
+): void {
+  let stepped = false;
+  // Saved, the frames reload from the file: the preview is theirs to
+  // drop, with no flash of the old value in between. Not saved, the
+  // preview is cleared, so the canvas never shows what is not in the file.
+  const save = async () => {
+    stepped = false;
+    previewing = false;
+    document.dispatchEvent(new Event("studio:preview-saved"));
+    if (!(await keep(input.value))) preview(null);
+  };
+  input.title = NUDGE_HINT;
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      const next = nudge(
+        input.value,
+        input.selectionStart ?? input.value.length,
+        event.key === "ArrowUp" ? 1 : -1,
+        event.shiftKey ? "big" : event.altKey ? "fine" : "step",
+      );
+      if (!next) return;
+      event.preventDefault();
+      input.value = next.value;
+      input.setSelectionRange(next.start, next.end);
+      stepped = true;
+      input.dispatchEvent(new Event("input"));
+      show(input.value);
+    } else if (event.key === "Enter" && stepped) {
+      void save();
+    } else if (event.key === "Escape" && stepped) {
+      stepped = false;
+      input.value = written;
+      input.dispatchEvent(new Event("input"));
+      clearPreview();
+    }
+  });
+  // Typed after stepping: the field's own change saves it, once.
+  input.addEventListener("change", () => (stepped = false));
+  input.addEventListener("blur", () => {
+    if (stepped) void save();
+  });
+}
+
 function addStyleRow(property: string, value: string, focus = false): void {
   const row = clone(field);
   const input = part<HTMLInputElement>(row, "value");
@@ -646,6 +711,48 @@ function addStyleRow(property: string, value: string, focus = false): void {
   input.value = value;
   input.dataset.testid = `studio-inspector-${property}`;
   input.addEventListener("change", () => void saveStyle(property, input.value));
+  const variantNow = shown?.variant?.current ?? null;
+  const show = (next: string) =>
+    preview({ property, variant: variantNow, value: next });
+  nudgeable(input, value, show, (next) => saveStyle(property, next));
+  // Padding and margin: the four sides, each in a field of its own.
+  const sides = SPACING.has(property) ? sidesOf(value) : null;
+  // Under the row, not in it: a row is one line (name, field, remove).
+  const under = sides ? clone(sidesTemplate) : null;
+  if (sides && under) {
+    const each = part<HTMLButtonElement>(under, "each");
+    const fields = part(under, "sides");
+    each.hidden = false;
+    each.dataset.testid = `studio-inspector-${property}-each`;
+    const open = (on: boolean) => {
+      each.setAttribute("aria-expanded", String(on));
+      fields.hidden = !on;
+      if (on) openSides.add(property);
+      else openSides.delete(property);
+    };
+    open(openSides.has(property));
+    each.addEventListener("click", () => open(!openSides.has(property)));
+    const boxes = [0, 1, 2, 3].map((side) =>
+      part<HTMLInputElement>(under, `side-${side}`),
+    );
+    const NAMES = ["top", "right", "bottom", "left"];
+    const composed = () => shorthandOf(boxes.map((box) => box.value) as Sides);
+    boxes.forEach((box, index) => {
+      box.value = sides[index]!;
+      box.setAttribute("aria-label", `${property} ${NAMES[index]}`);
+      box.dataset.testid = `studio-inspector-${property}-${NAMES[index]}`;
+      box.addEventListener(
+        "change",
+        () => void saveStyle(property, composed()),
+      );
+      nudgeable(
+        box,
+        sides[index]!,
+        () => show(composed()),
+        () => saveStyle(property, composed()),
+      );
+    });
+  }
   const remove = part<HTMLButtonElement>(row, "remove");
   remove.setAttribute("aria-label", `Remove ${property}`);
   remove.title = `Remove ${property}`;
@@ -657,6 +764,7 @@ function addStyleRow(property: string, value: string, focus = false): void {
     else {
       clearPreview();
       row.remove();
+      under?.remove();
       offerStyles();
     }
   });
@@ -683,6 +791,7 @@ function addStyleRow(property: string, value: string, focus = false): void {
     });
   }
   styles.append(row);
+  if (under) styles.append(under);
   addSwatches(row, property, value);
   if (focus) input.focus();
 }

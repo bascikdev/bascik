@@ -1162,3 +1162,94 @@ test("the design settings offered first fit what is selected", async ({
   // Nothing is hidden: a setting that is not a text one can still be added.
   await expect(add.locator('option[value="box-shadow"]')).toHaveCount(1);
 });
+
+test("the arrow keys step a number, shown before it is saved; a spacing value opens into its four sides", async ({
+  page,
+}) => {
+  const file = join(
+    PROJECT,
+    "src",
+    "components",
+    "book-card",
+    "book-card.html",
+  );
+  const before = readFileSync(file, "utf8");
+  const cards = shelf(page).getByTestId("book-card");
+  try {
+    await cards.first().click();
+    await page.getByTestId("studio-inspector-enter").click();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<article>",
+    );
+    const padding = page.getByTestId("studio-inspector-padding");
+    await expect(padding).toHaveValue("1rem");
+
+    // Up one step: every card shows it, and the file is not written yet.
+    await padding.focus();
+    await padding.press("ArrowUp");
+    await expect(padding).toHaveValue("1.1rem");
+    await expect(cards.nth(2)).toHaveCSS("padding-top", "17.6px");
+    expect(readFileSync(file, "utf8")).toBe(before);
+    // Escape puts back what was there, on the canvas too.
+    await padding.press("Escape");
+    await expect(padding).toHaveValue("1rem");
+    await expect(cards.nth(2)).toHaveCSS("padding-top", "16px");
+    expect(readFileSync(file, "utf8")).toBe(before);
+
+    // Shift is a larger step; Enter saves it, once, in the component.
+    await padding.press("Shift+ArrowUp");
+    await expect(padding).toHaveValue("2rem");
+    await padding.press("Enter");
+    await expect
+      .poll(() => readFileSync(file, "utf8"))
+      .toBe(before.replace("padding: 1rem;", "padding: 2rem;"));
+    await expect(cards.nth(2)).toHaveCSS("padding-top", "32px");
+
+    // Each side: four fields, read from the one value.
+    const each = page.getByTestId("studio-inspector-padding-each");
+    await expect(each).toHaveAttribute("aria-expanded", "false");
+    await each.click();
+    for (const side of ["top", "right", "bottom", "left"]) {
+      await expect(
+        page.getByTestId(`studio-inspector-padding-${side}`),
+      ).toHaveValue("2rem");
+    }
+    const left = page.getByTestId("studio-inspector-padding-left");
+    await left.fill("8px");
+    await left.press("Enter");
+    await expect
+      .poll(() => readFileSync(file, "utf8"))
+      .toBe(before.replace("padding: 1rem;", "padding: 2rem 2rem 2rem 8px;"));
+    // The panel is drawn again with the sides still open, and the one
+    // field shows the whole value.
+    await expect(
+      page.getByTestId("studio-inspector-padding-each"),
+    ).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByTestId("studio-inspector-padding")).toHaveValue(
+      "2rem 2rem 2rem 8px",
+    );
+    await expect(page.getByTestId("studio-inspector-padding-left")).toHaveValue(
+      "8px",
+    );
+    await expect(cards.nth(1)).toHaveCSS("padding-left", "8px");
+
+    // Stepping one side, then leaving the field, saves the whole value in
+    // its shortest form.
+    const right = page.getByTestId("studio-inspector-padding-right");
+    await right.focus();
+    await right.press("Home");
+    await right.press("ArrowDown");
+    await expect(right).toHaveValue("1.9rem");
+    await page.getByTestId("studio-inspector-heading").click();
+    await expect
+      .poll(() => readFileSync(file, "utf8"))
+      .toBe(before.replace("padding: 1rem;", "padding: 2rem 1.9rem 2rem 8px;"));
+    expect(readFileSync(file, "utf8")).not.toContain("style=");
+    // A value that is not a spacing value has no sides to open.
+    await expect(
+      page.getByTestId("studio-inspector-border-radius-each"),
+    ).toHaveCount(0);
+  } finally {
+    writeFileSync(file, before);
+  }
+});
