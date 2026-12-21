@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import {
@@ -160,14 +160,16 @@ test("a field keeps its kind, and a refused save writes nothing", async () => {
     { joined: "2021-02-30" },
     "joined is a real date written YYYY-MM-DD.",
   );
-  await refused({ order: "3" }, "order is a number.");
-  await refused({ order: Infinity }, "order is a number.");
+  await refused({ order: "3" }, "order is a number, written with digits only.");
+  await refused({ order: Infinity }, "order is a number");
+  await refused({ order: 1e21 }, "order is a number");
+  await refused({ name: "a\u2028b" }, "name is one line");
   await refused({ remote: "yes" }, "remote is true or false.");
   await refused(
     { name: "two\nlines" },
     "name is one line of at most 2000 characters.",
   );
-  await refused({ genres: ["a,b"] }, "genres is a list of at most 100 items");
+  await refused({ genres: [""] }, "genres is a list of at most 100 items");
   await refused({ genres: "fiction" }, "genres is a list of at most 100 items");
   await refused(
     { bio: "x" },
@@ -239,7 +241,7 @@ test("a new entry takes the collection's own fields, empty, with its title", asy
   const made = await newEntry(p, "team", "Cy Brandt", "2026-12-21");
   expect(made.slug).toBe("cy-brandt");
   expect(read(p, "content/team/cy-brandt.md")).toBe(
-    "---\nname: Cy Brandt\nrole:\norder: 0\njoined: 2026-12-21\nremote: false\ngenres: []\nlanguages: []\n---\n\n",
+    '---\nname: Cy Brandt\nrole: ""\norder: 0\njoined: 2026-12-21\nremote: false\ngenres: []\nlanguages: []\n---\n\n',
   );
   expect(
     (await readEntry(p, "team", "cy-brandt")).fields.map((f) => f.kind),
@@ -314,4 +316,132 @@ test("the MCP tools list, read, change and start entries", async () => {
   expect(
     (await run("new_entry", { collection: "team", title: "Dee Park" })).slug,
   ).toBe("dee-park");
+});
+
+test("only a value that would be written back the same way is a field", async () => {
+  const text = `---
+a: 2 # note
+b: "Hello" # c
+c: [x, y] # c
+d: "caf\\xe9"
+e: True
+f: yes
+g: ~
+h: 2021-03-04T10:00:00Z
+i: 007
+j: 1.0
+k: 1e3
+l: [[1, 2], [3]]
+m: [{a: 1}, b]
+n: [a, b,]
+o: "  padded "
+p: "line\\nbreak"
+q: 1
+q: 2
+r:
+  - a
+
+  - b
+s:
+  - a # first
+t: -5
+u: 'it''s'
+v: ["a, b", c, 2020, true]
+w:
+- x
+- 2021
+---
+Body`;
+  const p = testProject({ "content/odd/one.md": text });
+  const entry = await readEntry(p, "odd", "one");
+  expect(entry.fields).toEqual([
+    { key: "t", kind: "number", value: -5 },
+    { key: "u", kind: "text", value: "it's" },
+    { key: "v", kind: "list", value: ["a, b", "c", "2020", "true"] },
+    { key: "w", kind: "list", value: ["x", "2021"] },
+  ]);
+  // Items that stay are written as they were; only the new one is new.
+  await saveEntry(
+    p,
+    "odd",
+    "one",
+    {
+      fields: {
+        v: ["a, b", "2020", "true", "d, e"],
+        w: ["2021", "z"],
+        u: "",
+      },
+    },
+    entry.version,
+  );
+  expect(read(p, "content/odd/one.md")).toBe(
+    text
+      .replace(`v: ["a, b", c, 2020, true]`, `v: ["a, b", 2020, true, "d, e"]`)
+      .replace("w:\n- x\n- 2021\n", "w:\n- 2021\n- z\n")
+      .replace("u: 'it''s'", 'u: ""'),
+  );
+  expect((await readEntry(p, "odd", "one")).fields[1]).toEqual({
+    key: "u",
+    kind: "text",
+    value: "",
+  });
+});
+
+test("a save keeps a byte order mark and the closing line as written", async () => {
+  for (const text of [
+    "\uFEFF---\nname: A\n---\nBody\n",
+    "---\nname: A\n---",
+    "---\r\nname: A\r\n---\n\nBody.\n",
+    "---\n---\n",
+  ]) {
+    const p = testProject({ "content/odd/one.md": text });
+    const entry = await readEntry(p, "odd", "one");
+    expect(
+      (await saveEntry(p, "odd", "one", { fields: {} }, entry.version)).version,
+    ).toBe(entry.version);
+    if (entry.fields.length === 0) continue;
+    await saveEntry(p, "odd", "one", { fields: { name: "B" } }, entry.version);
+    expect(read(p, "content/odd/one.md")).toBe(text.replace("A", "B"));
+  }
+});
+
+test("a new entry's title is text, whatever the first entry wrote there", async () => {
+  const p = testProject({
+    "content/years/first.md": "---\ntitle: 2024\nrole: x\n---\n",
+    "content/people/first.md": "---\nrole: x\n---\n",
+  });
+  await newEntry(p, "years", "Hello", "2026-12-21");
+  expect(read(p, "content/years/hello.md")).toBe(
+    '---\ntitle: Hello\nrole: ""\n---\n\n',
+  );
+  await newEntry(p, "people", "Hello", "2026-12-21");
+  expect(read(p, "content/people/hello.md")).toBe(
+    '---\ntitle: Hello\nrole: ""\n---\n\n',
+  );
+  await expect(newEntry(p, "people", "a\u2028b", "2026-12-21")).rejects.toThrow(
+    "The title is one line",
+  );
+  await expect(newEntry(p, "people", "Ok", "2026-99-99")).rejects.toThrow(
+    "today is a real date",
+  );
+});
+
+test("links are not followed: a linked folder or file is not content", async () => {
+  const p = project();
+  const outside = testProject({ "x/secret.md": "---\ntitle: S\n---\n" });
+  symlinkSync(join(outside.root, "x"), join(p.root, "content/linked"));
+  symlinkSync(
+    join(outside.root, "x/secret.md"),
+    join(p.root, "content/team/secret.md"),
+  );
+  expect(
+    (await listCollections(p)).map((each) => each.collection),
+  ).not.toContain("linked");
+  await expect(listEntries(p, "linked")).rejects.toThrow("no content/linked");
+  expect((await listEntries(p, "team")).map((each) => each.slug)).not.toContain(
+    "secret",
+  );
+  await expect(readEntry(p, "team", "secret")).rejects.toThrow(
+    "must be a regular file",
+  );
 });

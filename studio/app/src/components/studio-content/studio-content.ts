@@ -107,6 +107,11 @@ let controls = new Map<string, HTMLInputElement>();
 let saving = false;
 let saveAgain = false;
 let leaveAsked = false;
+/** Counts each move to another view: an answer that comes back after the
+    person moved on is dropped, so a slow one never draws over a newer view. */
+let turn = 0;
+/** True while a new entry is being made: a second Enter waits. */
+let starting = false;
 
 async function ask<T>(url: string, send?: unknown): Promise<T> {
   const response = await fetch(
@@ -157,17 +162,18 @@ const same = (a: Value, b: Value): boolean =>
 
 /** The fields whose value is not the one the entry was opened with. */
 function changed(): Record<string, Value | null> {
-  const now: Record<string, Value | null> = {};
+  // By entries: a field may be named as something an object already has.
+  const now: [string, Value | null][] = [];
   for (const field of open?.fields ?? []) {
     const input = controls.get(field.key);
     if (!input) continue;
     const value = valueOf(field, input);
     // JSON has no NaN: null is refused as "is a number".
     if (!same(value, field.value)) {
-      now[field.key] = Number.isNaN(value) ? null : value;
+      now.push([field.key, Number.isNaN(value) ? null : value]);
     }
   }
-  return now;
+  return Object.fromEntries(now);
 }
 
 const dirty = (): boolean =>
@@ -290,6 +296,7 @@ function leave(): boolean {
 
 function closePanel(): void {
   if (!leave()) return;
+  turn++;
   root.hidden = true;
   open = null;
   collection = null;
@@ -345,12 +352,16 @@ function item(
 }
 
 async function drawCollections(): Promise<void> {
+  const mine = ++turn;
   collection = null;
   collectionsNote.textContent = "";
+  collections.replaceChildren();
+  show("collections");
   try {
     const { collections: found } = await ask<{
       collections: { collection: string; entries: number }[];
     }>("/api/content");
+    if (mine !== turn) return;
     only = found.length === 1;
     if (only) {
       collection = found[0]!.collection;
@@ -379,6 +390,7 @@ async function drawCollections(): Promise<void> {
     }
     close.focus();
   } catch (error) {
+    if (mine !== turn) return;
     show("collections");
     collectionsNote.textContent = problemOf(error);
   }
@@ -386,7 +398,9 @@ async function drawCollections(): Promise<void> {
 
 async function drawList(): Promise<void> {
   if (collection === null) return;
+  const mine = ++turn;
   show("list");
+  list.replaceChildren();
   listTitle.textContent = wordsOf(collection);
   folder.textContent = `content/${collection}`;
   up.textContent = only ? "Close" : "All content";
@@ -395,6 +409,7 @@ async function drawList(): Promise<void> {
     const { entries } = await ask<{ entries: Listing[] }>(
       `/api/content?${new URLSearchParams({ collection })}`,
     );
+    if (mine !== turn) return;
     list.replaceChildren(
       ...entries.map((entry) => {
         if (entry.title === null && entry.problem !== undefined) {
@@ -430,6 +445,7 @@ async function drawList(): Promise<void> {
     }
     newTitle.focus();
   } catch (error) {
+    if (mine !== turn) return;
     list.replaceChildren();
     listNote.textContent = problemOf(error);
   }
@@ -437,17 +453,18 @@ async function drawList(): Promise<void> {
 
 async function openEntry(slug: string): Promise<void> {
   if (collection === null) return;
+  const mine = ++turn;
   listNote.textContent = "";
   try {
-    fill(
-      await ask<Entry>(
-        `/api/content?${new URLSearchParams({ collection, slug })}`,
-      ),
+    const entry = await ask<Entry>(
+      `/api/content?${new URLSearchParams({ collection, slug })}`,
     );
+    if (mine !== turn) return;
+    fill(entry);
     show("edit");
     (fieldsBox.querySelector("input") ?? body).focus();
   } catch (error) {
-    listNote.textContent = problemOf(error);
+    if (mine === turn) listNote.textContent = problemOf(error);
   }
 }
 
@@ -459,6 +476,9 @@ const localDay = (): string => {
 
 newForm.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (starting || collection === null) return;
+  starting = true;
+  const mine = turn;
   void (async () => {
     listNote.textContent = "";
     try {
@@ -467,10 +487,14 @@ newForm.addEventListener("submit", (event) => {
         title: newTitle.value,
         today: localDay(),
       });
+      // Made, but the person moved on meanwhile: it is in the list.
+      if (mine !== turn) return;
       newTitle.value = "";
       await openEntry(made.slug);
     } catch (error) {
-      listNote.textContent = problemOf(error);
+      if (mine === turn) listNote.textContent = problemOf(error);
+    } finally {
+      starting = false;
     }
   })();
 });
@@ -484,6 +508,8 @@ async function saveEntry(): Promise<void> {
   }
   if (!open || !dirty()) return;
   saving = true;
+  // The entry this save is of: its answer is for that one only.
+  const entry = open;
   const fields = changed();
   const words = body.value;
   // Written back in the file's own shape (see `shape`).
@@ -494,25 +520,30 @@ async function saveEntry(): Promise<void> {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        collection: open.collection,
-        slug: open.slug,
+        collection: entry.collection,
+        slug: entry.slug,
         fields,
-        body: shape.crlf ? written.replace(/\n/g, "\r\n") : written,
-        version: open.version,
+        // Words that did not change are not sent: the file keeps its own.
+        ...(words === entry.body
+          ? {}
+          : { body: shape.crlf ? written.replace(/\n/g, "\r\n") : written }),
+        version: entry.version,
       }),
     });
     const data = (await response.json()) as {
       version?: string;
       error?: string;
     };
+    // Left for the list or another entry meanwhile: nothing here is its.
+    if (open !== entry) return;
     if (!response.ok || !data.version) {
       note.textContent =
         data.error ?? `The studio answered ${response.status}.`;
       return;
     }
     open = {
-      ...open,
-      fields: open.fields.map((field) =>
+      ...entry,
+      fields: entry.fields.map((field) =>
         Object.hasOwn(fields, field.key)
           ? { ...field, value: fields[field.key] as Value }
           : field,
@@ -524,8 +555,10 @@ async function saveEntry(): Promise<void> {
     drawTitle();
     drawDirty();
   } catch {
-    note.textContent =
-      "The studio's server is not answering. The entry was not saved.";
+    if (open === entry) {
+      note.textContent =
+        "The studio's server is not answering. The entry was not saved.";
+    }
   } finally {
     saving = false;
   }
@@ -533,13 +566,14 @@ async function saveEntry(): Promise<void> {
   // the version this one wrote (a refusal stops it).
   if (saveAgain) {
     saveAgain = false;
-    if (note.textContent === "Saved.") await saveEntry();
+    if (open !== null && note.textContent === "Saved.") await saveEntry();
   }
 }
 
 // Reloading or closing the studio with words not saved asks first.
 addEventListener("beforeunload", (event) => {
-  if (!root.hidden && dirty()) event.preventDefault();
+  // Also when another view has the panel: the words are still held here.
+  if (dirty()) event.preventDefault();
 });
 body.addEventListener("input", drawDirty);
 save.addEventListener("click", () => void saveEntry());

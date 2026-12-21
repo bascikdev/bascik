@@ -15,6 +15,7 @@ const original = readFileSync(MARA, "utf8");
 test.afterEach(() => {
   writeFileSync(MARA, original);
   rmSync(join(AUTHORS, "ines-okoye.md"), { force: true });
+  rmSync(join(AUTHORS, "ines-okoye-2.md"), { force: true });
 });
 
 test.beforeEach(async ({ page }) => {
@@ -130,7 +131,10 @@ test("a new entry starts with the collection's own fields", async ({
 }) => {
   await page.getByTestId("studio-content-collection-authors").click();
   await page.getByTestId("studio-content-new-title").fill("Ines Okoye");
-  await page.getByTestId("studio-content-start").click();
+  // Enter twice before the answer makes one entry, not two.
+  const title = page.getByTestId("studio-content-new-title");
+  await title.press("Enter");
+  await title.press("Enter");
   await expect(page.getByTestId("studio-content-field-name")).toHaveValue(
     "Ines Okoye",
   );
@@ -139,7 +143,35 @@ test("a new entry starts with the collection's own fields", async ({
     page.getByTestId("studio-content-field-featured"),
   ).not.toBeChecked();
   expect(existsSync(join(AUTHORS, "ines-okoye.md"))).toBe(true);
+  expect(existsSync(join(AUTHORS, "ines-okoye-2.md"))).toBe(false);
   expect(readFileSync(join(AUTHORS, "ines-okoye.md"), "utf8")).toMatch(
-    /^---\nname: Ines Okoye\nrole:\norder: 0\nsince: \d{4}-\d\d-\d\d\nfeatured: false\ngenres: \[\]\n---\n\n$/,
+    /^---\nname: Ines Okoye\nrole: ""\norder: 0\nsince: \d{4}-\d\d-\d\d\nfeatured: false\ngenres: \[\]\n---\n\n$/,
   );
+});
+
+test("a slow answer never draws over the view the person moved to", async ({
+  page,
+}) => {
+  // The authors' entries are held back until Events has been opened.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/content?collection=authors", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByTestId("studio-content-collection-authors").click();
+  await page.getByTestId("studio-content-up").click();
+  await page.getByTestId("studio-content-collection-events").click();
+  await expect(
+    page.getByTestId("studio-content-item-winter-reading-night"),
+  ).toBeVisible();
+  const answered = page.waitForResponse("**/api/content?collection=authors");
+  release();
+  await answered;
+  await expect(page.getByTestId("studio-content-list-title")).toHaveText(
+    "Events",
+  );
+  await expect(
+    page.getByTestId("studio-content-list").getByRole("button"),
+  ).toHaveText([/^Winter reading night/]);
 });

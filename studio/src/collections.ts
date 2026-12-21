@@ -15,7 +15,10 @@
  * - A field is a front matter line `key: value` whose value is one line:
  *   text, a number, true or false, a date (YYYY-MM-DD), or a list written
  *   `[a, b]` or as `- item` lines of one-line values. Its kind is read
- *   from how it is written.
+ *   from how it is written. Only a value this would write the same way
+ *   back is a field (readValue says which are not): a line with a comment
+ *   after its value, a key written twice, a list with a blank line or a
+ *   list inside it are not.
  * - Every other line of the front matter (a comment, a blank line, a
  *   nested map, text over several lines) is kept exactly as written and is
  *   not a field: it is edited in the file.
@@ -26,9 +29,10 @@
  * - A save names the version it read; when the file changed since, it is
  *   refused and nothing is written.
  * - A new entry takes the field names of the collection's first entry (by
- *   file name), each empty for its kind (a date is today), with its `title`
- *   (or `name`, when the collection has no title) set; a collection with
- *   no entry yet starts with `title`. Its file is named from the title.
+ *   file name), each empty for its kind (a date is today, a `draft` switch
+ *   on), with its `title` (or `name`, when the collection has no title)
+ *   set as text; with neither, a `title` is added first. Its file is named
+ *   from the title.
  */
 import { lstatSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
@@ -113,44 +117,151 @@ function isDate(value: string): boolean {
   );
 }
 
-/** One written value, as the starter reads it. */
-function scalar(raw: string): string | number | boolean {
+/** One line of at most `most` characters, with nothing a file's line
+    cannot hold: no line break (U+2028, U+2029 and U+0085 are ones to YAML)
+    and no control character. */
+const oneLine = (text: unknown, most: number): text is string =>
+  typeof text === "string" &&
+  text.length <= most &&
+  !/[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u0085\u2028\u2029]/.test(text);
+
+/** Words YAML reads as something other than text. */
+const RESERVED = /^(true|false|null|~|yes|no|on|off|y|n)$/i;
+/** A number as this writes one: what String() gives back for it. */
+const NUMBER = /^-?\d+(\.\d+)?$/;
+
+/**
+ * One written value, or null when it is not one this reads: then its line
+ * is kept as written and is not a field. Read: a double-quoted JSON string,
+ * a single-quoted string, true or false, a number written the way it would
+ * be written back, a real date, and plain text. Not read: a value with a
+ * comment after it, a quoted string with escapes JSON does not have, words
+ * YAML reads as null or a boolean in another spelling (yes, True, ~), a
+ * number in another form (007, 1.0, 1e3), a date with a time, text with
+ * spaces at its ends or a line break in it, and anything that starts a
+ * YAML structure. `item` is true inside `[ ]`, where a comma or a bracket
+ * ends a plain value.
+ */
+function readValue(
+  raw: string,
+  item: boolean,
+): string | number | boolean | null {
   const value = raw.trim();
-  if (/^".*"$/.test(value)) {
+  let text: string;
+  if (value.startsWith('"')) {
+    let read: unknown;
     try {
-      const read: unknown = JSON.parse(value);
-      if (typeof read === "string") return read;
+      read = JSON.parse(value);
     } catch {
-      // Not a JSON string: the text as written.
+      return null;
     }
+    if (typeof read !== "string") return null;
+    text = read;
+  } else if (value.startsWith("'")) {
+    if (!/^'(?:[^']|'')*'$/.test(value)) return null;
+    text = value.slice(1, -1).replaceAll("''", "'");
+  } else {
+    if (
+      value === "" ||
+      /^[#&*!|>{[\]}%@`,]/.test(value) ||
+      /^[-?](\s|$)/.test(value) ||
+      /\s#/.test(value) ||
+      /:(\s|$)/.test(value) ||
+      (item && /[,[\]{}]/.test(value))
+    ) {
+      return null;
+    }
+    if (value === "true" || value === "false") return value === "true";
+    if (RESERVED.test(value)) return null;
+    if (NUMBER.test(value)) {
+      return String(Number(value)) === value ? Number(value) : null;
+    }
+    // Another kind of number, or a date with more to it: not text either.
+    if (/^[-+]?(\d|\.\d)[\d._]*([eE][-+]?\d+)?$/.test(value)) return null;
+    if (/^0[xob]/i.test(value)) return null;
+    if (/^\d{4}-\d\d-\d\d/.test(value) && !isDate(value)) return null;
     return value;
   }
-  if (/^'.*'$/.test(value)) return value.slice(1, -1).replaceAll("''", "'");
-  if (value === "true" || value === "false") return value === "true";
-  if (/^-?\d+(\.\d+)?$/.test(value)) return Number(value);
-  return value;
+  return oneLine(text, MAX_TEXT) && text === text.trim() ? text : null;
 }
 
-/** A value's start that makes it more than one line, or not a plain value. */
-const NOT_ONE_LINE = /^[|>&*!{]/;
+/** The items of `a, "b, c", d`, as written; null when a quote is not closed
+    or an item is empty. O(characters). */
+function itemsOf(inner: string): string[] | null {
+  if (inner.trim() === "") return [];
+  const items: string[] = [];
+  let start = 0;
+  let quote = "";
+  for (let i = 0; i < inner.length; i++) {
+    const char = inner[i]!;
+    if (quote === '"' && char === "\\") i++;
+    else if (quote !== "") {
+      if (char === quote) quote = "";
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === ",") {
+      items.push(inner.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  if (quote !== "") return null;
+  items.push(inner.slice(start).trim());
+  return items.every((each) => each !== "") ? items : null;
+}
+
+/** A list's items as text, with how each is written; null when one is not
+    a value this reads. */
+function listOf(
+  raws: string[],
+  inline: boolean,
+): { value: string[]; raws: string[] } | null {
+  const value: string[] = [];
+  for (const raw of raws) {
+    const read = readValue(raw, inline);
+    if (read === null || !oneLine(String(read), 200)) return null;
+    value.push(String(read));
+  }
+  return { value, raws: raws.map((raw) => raw.trim()) };
+}
 
 /** A front matter line or run of lines: a field, or lines kept as written. */
 type Segment =
-  { field: Field; raw: string; dashes: boolean } | { field: null; raw: string };
+  | {
+      field: Field;
+      raw: string;
+      /** A list's items as written, and what starts a `- item` line. */
+      raws?: string[];
+      dash?: string;
+    }
+  | { field: null; raw: string };
 
 interface Parsed {
   segments: Segment[];
   body: string;
-  /** The front matter's opening line with its line ending. */
+  /** What comes before the fields, and after them, as written. */
+  head: string;
+  foot: string;
   eol: string;
 }
 
+const KEY = /^([A-Za-z0-9_-]+):(?:[ \t]+(.*))?[ \t]*$/;
+const UNDER = /^(\s+\S|-\s)/;
+const BETWEEN = /^\s*(#.*)?$/;
+
 function parse(text: string): Parsed {
-  const block = /^---(\r?\n)([\s\S]*?\r?\n)?---(?:\r?\n|$)/.exec(text);
+  const block = /^(\uFEFF?---(\r?\n))([\s\S]*?\r?\n)?(---(?:\r?\n|$))/.exec(
+    text,
+  );
   if (!block) {
     throw new Error("The entry needs front matter between two --- lines.");
   }
-  const lines = (block[2] ?? "").split(/(?<=\n)/).filter(Boolean);
+  const lines = (block[3] ?? "").split(/(?<=\n)/).filter(Boolean);
+  const bare = (raw: string) => raw.replace(/\r?\n$/, "");
+  // A key written twice: readers take the last, so no copy is a field.
+  const seen = new Map<string, number>();
+  for (const raw of lines) {
+    const key = KEY.exec(bare(raw))?.[1];
+    if (key !== undefined) seen.set(key, (seen.get(key) ?? 0) + 1);
+  }
   const segments: Segment[] = [];
   const keep = (raw: string) => {
     const last = segments.at(-1);
@@ -159,52 +270,65 @@ function parse(text: string): Parsed {
   };
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i]!;
-    const line = raw.replace(/\r?\n$/, "");
-    const pair = /^([A-Za-z0-9_-]+):(?:\s+(.*))?$/.exec(line);
+    const pair = KEY.exec(bare(raw));
     if (!pair) {
       keep(raw);
       continue;
     }
     const key = pair[1]!;
     const written = (pair[2] ?? "").trim();
-    // The lines that belong to this key: indented, or dash items.
+    // The lines that belong to this key: indented, or dash items, and any
+    // blank or comment lines between them.
     let j = i + 1;
-    while (j < lines.length && /^(\s+\S|-\s)/.test(lines[j]!)) j++;
+    let gaps = false;
+    for (;;) {
+      let k = j;
+      while (k < lines.length && BETWEEN.test(bare(lines[k]!))) k++;
+      if (k >= lines.length || !UNDER.test(lines[k]!)) break;
+      gaps ||= k > j;
+      j = k + 1;
+    }
     const under = lines.slice(i + 1, j);
     const whole = raw + under.join("");
-    const duplicate = segments.some((each) => each.field?.key === key);
-    let field: Field | null = null;
-    let dashes = false;
-    if (duplicate || NOT_ONE_LINE.test(written)) {
-      // A key written twice, or a value this does not read: kept.
-    } else if (written === "" && under.length > 0) {
-      const items = under.map((each) => /^\s*-\s+(.*?)\r?\n?$/.exec(each));
-      if (
-        items.every(
-          (item) =>
-            item && !NOT_ONE_LINE.test(item[1]!) && !/:\s/.test(item[1]!),
-        )
-      ) {
-        field = {
-          key,
-          kind: "list",
-          value: items.map((item) => String(scalar(item![1]!))),
+    i = j - 1;
+    let segment: Segment | null = null;
+    if (seen.get(key) !== 1 || gaps) {
+      // Kept as written.
+    } else if (under.length > 0) {
+      const items = under.map((each) => /^(\s*-\s+)(.*)$/.exec(bare(each)));
+      const list =
+        written === "" && items.every(Boolean)
+          ? listOf(
+              items.map((item) => item![2]!),
+              false,
+            )
+          : null;
+      if (list) {
+        segment = {
+          field: { key, kind: "list", value: list.value },
+          raw: whole,
+          raws: list.raws,
+          dash: items[0]![1]!,
         };
-        dashes = true;
       }
-    } else if (under.length === 0) {
-      if (/^\[.*\]$/.test(written)) {
-        const inner = written.slice(1, -1).trim();
-        field = {
-          key,
-          kind: "list",
-          value: inner
-            ? inner.split(",").map((part) => String(scalar(part)))
-            : [],
+    } else if (written === "") {
+      segment = { field: { key, kind: "text", value: "" }, raw: whole };
+    } else if (written.startsWith("[")) {
+      const inner = written.endsWith("]")
+        ? itemsOf(written.slice(1, -1))
+        : null;
+      const list = inner && listOf(inner, true);
+      if (list) {
+        segment = {
+          field: { key, kind: "list", value: list.value },
+          raw: whole,
+          raws: list.raws,
         };
-      } else {
-        const value = written === "" ? "" : scalar(written);
-        field =
+      }
+    } else {
+      const value = readValue(written, false);
+      if (value !== null) {
+        const field: Field =
           typeof value === "boolean"
             ? { key, kind: "switch", value }
             : typeof value === "number"
@@ -213,57 +337,66 @@ function parse(text: string): Parsed {
                 !/^["']/.test(written) && isDate(value)
                 ? { key, kind: "date", value }
                 : { key, kind: "text", value };
+        segment = { field, raw: whole };
       }
     }
-    if (field) segments.push({ field, raw: whole, dashes });
+    if (segment) segments.push(segment);
     else keep(whole);
-    i = j - 1;
   }
   return {
     segments,
     body: text.slice(block[0].length),
-    eol: block[1]!,
+    head: block[1]!,
+    foot: block[4]!,
+    eol: block[2]!,
   };
 }
 
-/** Text as YAML and the starter both read back as the same string. */
+/** Text as YAML and the starter both read back as the same string: bare
+    when it starts with a letter, holds only letters, digits, spaces and
+    . ' ! ? ( ) & / - and is not a word YAML reads as something else; in
+    double quotes otherwise (a comma too: bare, it would end a list's item). */
 function written(value: string): string {
-  return /^[A-Za-z]([A-Za-z0-9 .,'!?()&/-]*[A-Za-z0-9.,'!?()&/-])?$/.test(
+  return /^[A-Za-z]([A-Za-z0-9 .'!?()&/-]*[A-Za-z0-9.'!?()&/-])?$/.test(
     value,
-  ) && !/^(true|false|null|yes|no|on|off|y|n)$/i.test(value)
+  ) && !RESERVED.test(value)
     ? value
     : JSON.stringify(value);
 }
 
-function line(field: Field, dashes: boolean, eol: string): string {
+/** A field's lines. A list's item whose words did not change is written as
+    it was (`2021` stays a number to other readers), a new one as text. */
+function line(field: Field, eol: string, was?: Segment): string {
   const { key, kind, value } = field;
   if (kind === "list") {
-    const items = value as string[];
-    if (dashes && items.length > 0) {
-      return `${key}:${eol}${items.map((item) => `  - ${written(item)}${eol}`).join("")}`;
+    const before = was && was.field !== null ? was : undefined;
+    const old =
+      before?.field.kind === "list" ? (before.field.value as string[]) : [];
+    const raws = before?.raws ?? [];
+    const dash = before?.dash;
+    const items = (value as string[]).map((item) => {
+      const at = old.indexOf(item);
+      return raws[at] ?? written(item);
+    });
+    if (dash !== undefined && items.length > 0) {
+      return `${key}:${eol}${items.map((item) => `${dash}${item}${eol}`).join("")}`;
     }
-    return `${key}: [${items.map(written).join(", ")}]${eol}`;
+    return `${key}: [${items.join(", ")}]${eol}`;
   }
-  if (kind === "text") {
-    return `${key}:${value === "" ? "" : ` ${written(value as string)}`}${eol}`;
-  }
+  if (kind === "text") return `${key}: ${written(value as string)}${eol}`;
   return `${key}: ${String(value)}${eol}`;
 }
 
 /** Check a value against its field's kind, with the field's name in the reason. */
 function checked(field: Field, value: unknown): FieldValue {
   const { key, kind } = field;
-  const oneLine = (text: unknown, most: number): text is string =>
-    typeof text === "string" &&
-    text.length <= most &&
-    !/[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text);
   switch (kind) {
     case "switch":
       if (typeof value === "boolean") return value;
       throw new Error(`${key} is true or false.`);
     case "number":
-      if (typeof value === "number" && Number.isFinite(value)) return value;
-      throw new Error(`${key} is a number.`);
+      if (typeof value === "number" && NUMBER.test(String(value))) return value;
+      throw new Error(`${key} is a number, written with digits only.`);
     case "date":
       if (typeof value === "string" && isDate(value)) return value;
       throw new Error(`${key} is a real date written YYYY-MM-DD.`);
@@ -271,15 +404,12 @@ function checked(field: Field, value: unknown): FieldValue {
       if (
         Array.isArray(value) &&
         value.length <= MAX_ITEMS &&
-        value.every(
-          (item) =>
-            oneLine(item, 200) && item.trim() !== "" && !item.includes(","),
-        )
+        value.every((item) => oneLine(item, 200) && item.trim() !== "")
       ) {
         return value.map((item: string) => item.trim());
       }
       throw new Error(
-        `${key} is a list of at most ${MAX_ITEMS} items, each one line of at most 200 characters with no comma.`,
+        `${key} is a list of at most ${MAX_ITEMS} items, each one line of 1 to 200 characters.`,
       );
     case "text":
       if (oneLine(value, MAX_TEXT)) return value.trim();
@@ -407,7 +537,7 @@ export async function saveEntry(
     slug,
   );
   if (textHash(text) !== version) throw new Error(STALE);
-  const { segments, body, eol } = parse(text);
+  const { segments, body, head, foot, eol } = parse(text);
   const known = new Set(segments.flatMap((each) => each.field?.key ?? []));
   for (const key of Object.keys(change.fields)) {
     if (!known.has(key)) {
@@ -437,9 +567,9 @@ export async function saveEntry(
     const value = checked(field, given);
     front += same(value, field.value)
       ? segment.raw
-      : line({ ...field, value }, segment.dashes, eol);
+      : line({ ...field, value }, eol, segment);
   }
-  const after = `---${eol}${front}---${eol}${next}`;
+  const after = `${head}${front}${foot}${next}`;
   if (after === text) return { collection, slug, version };
   await writeIfUnchanged(path, text, after, STALE);
   return { collection, slug, version: textHash(after) };
@@ -464,14 +594,10 @@ export async function newEntry(
   today: string,
 ): Promise<{ collection: string; slug: string; version: string }> {
   const folder = collectionFolder(project, collection);
-  if (
-    typeof title !== "string" ||
-    !title.trim() ||
-    title.length > 200 ||
-    /[\r\n]/.test(title)
-  ) {
+  if (!oneLine(title, 200) || !title.trim()) {
     throw new Error("The title is one line of 1 to 200 characters.");
   }
+  if (!isDate(today)) throw new Error("today is a real date, YYYY-MM-DD.");
   const full = title
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -490,26 +616,26 @@ export async function newEntry(
     shape = (await readEntry(project, collection, listed.slug)).fields;
     break;
   }
+  // The field that takes the title: text, whatever the first entry wrote
+  // there (a title of 2024 reads as a number).
   const titled =
-    shape.find((field) => field.key === "title" && field.kind === "text") ??
-    shape.find((field) => field.key === "name" && field.kind === "text");
-  const fields: Field[] =
-    shape.length === 0
-      ? [{ key: "title", kind: "text", value: title.trim() }]
-      : shape.map((field) => ({
-          ...field,
-          value: field === titled ? title.trim() : emptyFor(field, today),
-        }));
-  // A collection whose entries have neither: the title is still kept.
-  if (shape.length > 0 && !titled) {
-    fields.unshift({ key: "title", kind: "text", value: title.trim() });
-  }
+    shape.find((field) => field.key === "title") ??
+    shape.find((field) => field.key === "name");
+  const fields: Field[] = (
+    titled
+      ? shape
+      : [{ key: "title", kind: "text", value: "" } as Field, ...shape]
+  ).map((field) =>
+    field === titled || (!titled && field.key === "title")
+      ? { key: field.key, kind: "text", value: title.trim() }
+      : { ...field, value: emptyFor(field, today) },
+  );
   // A new entry is not shown on the site until it is ready, where the
   // collection has a draft switch.
   for (const field of fields) {
     if (field.key === "draft" && field.kind === "switch") field.value = true;
   }
-  const text = `---\n${fields.map((field) => line(field, false, "\n")).join("")}---\n\n`;
+  const text = `---\n${fields.map((field) => line(field, "\n")).join("")}---\n\n`;
   for (let attempt = 1; attempt <= 50; attempt++) {
     const slug = attempt === 1 ? base : `${base}-${attempt}`;
     const path = join(folder, `${slug}.md`);

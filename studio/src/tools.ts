@@ -662,7 +662,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "read_entry",
       description:
-        "Read content/<collection>/<slug>.md: its fields (key, kind and value; a kind is text, number, switch, date or list, read from how the file writes it), its Markdown body and its version. Front matter that is not a one-line value or a list of them is not a field and is edited with edit_file. Pass this version to write_entry.",
+        "Read content/<collection>/<slug>.md: its fields (key, kind and value; a kind is text, number, switch, date or list, read from how the file writes it), its Markdown body and its version. Front matter the studio could not write back exactly as found (a nested map, multi-line text, a value with a comment after it, a key written twice) is not a field and is edited with edit_file. Pass this version to write_entry.",
       inputSchema: schema({ collection: COLLECTION, slug: ENTRY_SLUG }),
       run: async (input) =>
         json(
