@@ -9,7 +9,7 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
-## [Unreleased]
+## [1.3.0] - 2026-12-21
 
 ### Added
 
@@ -19,7 +19,6 @@ it is not `@bascik/bascik`.
 - `originMarkers`: set it to `true` and the dev server records on each element that a component, a slot or a script produced what produced it, as `data-bascik-origin`: `component src/components/book-card.html:3`, `slot book-card`, `build src/pages/blog.html:12`, `build-once …`, or, rendered on each request, `server src/pages/cart.html:40` and `stream …`. An element without one was written in the page itself. It is for tools that show what a page is made of, such as a visual editor or an agent driving the dev server. `bascik --build` and `bascik --server` never record origins: the built site is byte for byte the same with the setting on or off. Released in `@bascik/bascik` 1.3.0. See [Configuration](https://bascik.dev/configuration#originmarkers).
 - `devScripts`: load a tool's scripts on every compiled dev page, including custom 404 and 500 pages, without editing page files. URLs run in the configured order, and their origins are allowed in the dev CSP header. The "Building site" placeholder, builds, and the production server never add them. Released in `@bascik/bascik` 1.3.0. See [Configuration](https://bascik.dev/configuration#devscripts).
 - Agent skills and examples: a `select-field` example component, a labeled native `<select>` that draws its own chevron set in by the control's padding, cuts a long option with an ellipsis, and has light and dark themes. The starter site's stylesheet declares the `--select-chevron` token it reads, once per theme. Copy both with `add-example.mjs select-field` and `add-example.mjs starter-site/src/pages/css/styles.css`; the `bascik-components` skill's select rule points to them. See [Select Field](https://bascik.dev/example-components/select-field).
-
 - `bascik --graph --json` prints the route graph, one JSON document with a `version` field: every page and its URL, each page a `[slug]` template generates (with its params, and the entries its routes script returned that were skipped), the components each page uses directly or through other components, the API routes, and the `pipeline.exec` scripts. A routes script that throws is reported on its template instead of failing the command. The dev server serves the same document at `/__bascik/graph.json`, current after every save; `bascik --server` answers 404 there. For editors, agents and CI scripts that need to know what a site is made of without compiling it. The `bascik` agent skill points to it. Released in `@bascik/bascik` 1.3.0. See [Route graph](https://bascik.dev/cli#route-graph-with-bascik-graph).
 - `--allowed-hosts <list>` and `BASCIK_ALLOWED_HOSTS` set [`http.allowedHosts`](https://bascik.dev/configuration#http) for one run of the dev server or `bascik --server`, such as `--allowed-hosts local,preview.example.com`, so a tool that runs the server behind its own preview address does not have to edit your config. The list replaces the configured one (flag over variable over config), so keep `local` in it for `localhost`. An invalid entry stops the server before it listens.
 
@@ -308,6 +307,7 @@ Bascik is a build tool for HTML components with automatically scoped CSS and
 JavaScript and no runtime. Start a site with `npm create bascik`, and see
 [Getting Started](https://bascik.dev/getting-started) for the rest.
 
+[1.3.0]: https://github.com/bascikdev/bascik/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/bascikdev/bascik/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/bascikdev/bascik/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/bascikdev/bascik/compare/v1.0.1...v1.0.2
