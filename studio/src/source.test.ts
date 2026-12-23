@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  declaredProps,
   duplicateElement,
   editableText,
   elementAt,
@@ -15,6 +16,7 @@ import {
   offsetOf,
   positionOf,
   walk,
+  withoutComments,
   writeMark,
   type SourceElement,
 } from "./source.ts";
@@ -391,4 +393,34 @@ test("text a formatter wrapped reads as its words, and keeps its own lines when 
   expect(setText(html, find(html, "p"), "Ours.")).toBe(`<p>\n  Ours.\n</p>`);
   const pre = `<pre>a\n  b</pre>`;
   expect(editableText(pre, find(pre, "pre"))).toBe("a\n  b");
+});
+
+test("only comments are left out of a file's text", () => {
+  expect(withoutComments("<p>a</p>")).toBe("<p>a</p>");
+  const script = `<script>if (a <!--b) x = "<!-- no -->";</script>`;
+  expect(
+    withoutComments(`<!-- 1 -->\r\n\u{1F600}<b>x</b><!---->${script}<!--2`),
+  ).toBe(` \r\n\u{1F600}<b>x</b> ${script} `);
+  // What stood on both sides of a comment does not become a tag.
+  expect(withoutComments("<<!-- -->book-card>")).toBe("< book-card>");
+});
+
+test("a component's props are those its texts show and those its attributes are bound to", () => {
+  expect(
+    declaredProps(`<!-- <p data-bascik-attr-title="note"></p> -->
+<article>
+  <img alt="A book" data-bascik-attr-alt="title" data-bascik-attr-src="cover" />
+  <h2 data-bascik-prop-title>Untitled</h2>
+  <a href="/books" data-bascik-attr-href="bookLink">Read</a>
+  <p data-bascik-attr-id="" data-bascik-attr-title="not a name"></p>
+  <p data-bascik-attr-title=unquoted data-bascik-attr-="nothing"></p>
+  <p data-bascik-attr-lang = 'short_name'></p>
+</article>`),
+  ).toEqual({
+    // A prop that fills a text and an attribute has the text as default.
+    title: "Untitled",
+    cover: "",
+    booklink: "/books",
+    short_name: "",
+  });
 });

@@ -163,6 +163,29 @@ test("add_example copies the component and what it uses into the first component
   ]);
 });
 
+test("the props an example binds to attributes are listed, and one whose default is empty is left out of the tag to copy", async () => {
+  const project = testProject();
+  const add = tool(project, "add_example", EXAMPLES);
+  // An empty data-bascik-prop-disabled would turn the select off.
+  expect(
+    ((await add.run({ name: "select-field" })) as string).split("\n"),
+  ).toEqual(
+    expect.arrayContaining([
+      'Use it in a page as <select-field data-bascik-prop-label="Choose" /> (edit_page or write_page); what goes inside the tag fills its slot, if it has one.',
+      "It also takes data-bascik-prop-name, data-bascik-prop-disabled. Write one only with a value; its notes say what each is for.",
+    ]),
+  );
+  await add.run({ name: "copy-button" });
+  await add.run({ name: "tab-group" });
+  const listed = JSON.parse(
+    (await tool(project, "list_components").run({})) as string,
+  ) as { name: string; props: Record<string, string> }[];
+  const propsOf = (name: string) =>
+    listed.find((each) => each.name === name)!.props;
+  expect(propsOf("copy-button")).toEqual({ label: "Copy", text: "" });
+  expect(propsOf("tab-group")).toEqual({ label: "" });
+});
+
 test("add_example refuses a name the project already has, the same file or not, and writes nothing", async () => {
   const own = "<article>The project's own card</article>\n";
   const project = testProject({

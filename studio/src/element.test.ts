@@ -81,6 +81,20 @@ test("text and a prop are changed in the file, and nothing else", async () => {
   );
 });
 
+test("a prop named with an underscore or a digit first, as Bascik allows, is set", async () => {
+  const project = testProject({ [PAGE]: HTML });
+  for (const name of ["short_name", "2nd"]) {
+    const now = read(project.root);
+    await changeElement(
+      project,
+      markOf(now, "book-card", 1),
+      textHash(now),
+      readChange({ op: "prop", name, value: "x" }),
+    );
+    expect(read(project.root)).toContain(` data-bascik-prop-${name}="x"`);
+  }
+});
+
 test("a style is never written on a page's element", async () => {
   const project = testProject({ [PAGE]: HTML });
   for (const [tag, value] of [

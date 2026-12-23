@@ -19,7 +19,7 @@
  * - An empty value takes the attribute off, except an image's description:
  *   `alt=""` says the picture is decoration, and an image always has `alt`.
  */
-import type { SourceElement } from "./source.ts";
+import { BOUND, type SourceElement } from "./source.ts";
 
 export type SettingInput = "text" | "address" | "choice" | "switch";
 
@@ -194,9 +194,6 @@ const rulesFor = (tag: string): SettingRule[] =>
  */
 export const plainSetting = (tag: string, name: string): string | null =>
   rulesFor(tag).find((rule) => rule.name === name)?.plain ?? null;
-
-/** The attribute that fills another from a prop: `data-bascik-attr-href`. */
-const BOUND = "data-bascik-attr-";
 
 const attribute = (element: SourceElement, name: string): string | null =>
   element.attributes.find((each) => each.name === name)?.value ?? null;

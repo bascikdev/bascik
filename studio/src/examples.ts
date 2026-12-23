@@ -296,10 +296,18 @@ export async function addExample(
 
   const html =
     example.files.find((file) => file.path === `${name}.html`)?.content ?? "";
-  const props = Object.entries(declaredProps(html)).map(
-    ([prop, value]) =>
-      `data-bascik-prop-${prop}="${value.replaceAll('"', "&quot;")}"`,
-  );
+  // A prop whose default is empty stays out of the tag to copy: an empty one
+  // is a value too, and `disabled=""` turns a field off.
+  const declared = Object.entries(declaredProps(html));
+  const props = declared
+    .filter(([, value]) => value !== "")
+    .map(
+      ([prop, value]) =>
+        `data-bascik-prop-${prop}="${value.replaceAll('"', "&quot;")}"`,
+    );
+  const leftOut = declared
+    .filter(([, value]) => value === "")
+    .map(([prop]) => `data-bascik-prop-${prop}`);
   const others = [...new Set(plan.map((each) => each.component))].filter(
     (each) => each !== name,
   );
@@ -317,6 +325,11 @@ export async function addExample(
         ]
       : []),
     `Use it in a page as <${name}${props.map((prop) => ` ${prop}`).join("")} /> (edit_page or write_page); what goes inside the tag fills its slot, if it has one.`,
+    ...(leftOut.length > 0
+      ? [
+          `It also takes ${leftOut.join(", ")}. Write one only with a value; its notes say what each is for.`,
+        ]
+      : []),
     `Its own notes:\n${notesOf(html)}`,
     "Adapt it with edit_component rather than rewriting it: tokens first (list_tokens).",
   ];

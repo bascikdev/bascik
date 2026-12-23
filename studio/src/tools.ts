@@ -901,14 +901,14 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "list_components",
       description:
-        'List the project\'s components from every component folder its config names, each with its path, the props it takes and their default text, and the variants it defines (or why it cannot take one). A path starting with ../ is a folder shared with other sites: a change there reaches them too. A component named book-card is written in a page as <book-card data-bascik-prop-title="..." />, and one use picks a variant with data-variant="featured".',
+        'List the project\'s components from every component folder its config names, each with its path, the props it takes and their defaults (empty when there is no plain text to show), and the variants it defines (or why it cannot take one). A path starting with ../ is a folder shared with other sites: a change there reaches them too. A component named book-card is written in a page as <book-card data-bascik-prop-title="..." />, and one use picks a variant with data-variant="featured".',
       inputSchema: schema({}),
       run: async () =>
         json(
           await Promise.all(
             (await listComponents(project)).map(async (component) => ({
               ...component,
-              // Its props, with the text each shows when not written.
+              // Its props, each with what shows when it is not written.
               props: declaredProps(
                 await readComponent(project, component.name),
               ),

@@ -157,7 +157,7 @@ export interface ElementDetails {
   settings: Setting[];
   /**
    * For a component's tag: every prop the component's template declares,
-   * with the text it shows when the prop is not written.
+   * with what shows when it is not written (declaredProps).
    */
   defaults: Record<string, string>;
   /** Whether it is written in a page or in a component's template. */
@@ -455,7 +455,8 @@ export type ElementChange =
       componentVersion: string;
     };
 
-const PROP_NAME = /^[a-z][a-z0-9-]*$/;
+/** What Bascik takes as a prop's name, lowercase as a tag's attributes are read. */
+const PROP_NAME = /^[a-z0-9_-]+$/;
 const isText = (value: unknown): value is string => typeof value === "string";
 const textOrNull = (value: unknown): value is string | null =>
   value === null || isText(value);
