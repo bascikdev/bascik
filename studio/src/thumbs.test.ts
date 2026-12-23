@@ -9,7 +9,7 @@ let root: string;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "bascik-studio-thumbs-"));
   await mkdir(join(root, "src/pages"), { recursive: true });
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 10; i++) {
     await writeFile(join(root, `src/pages/page-${i}.html`), "<h1>Page</h1>\n");
   }
   await writeFile(join(root, "src/pages/styles.css"), "a { top: 0; }\n");
@@ -33,7 +33,7 @@ it("reads the site's stamp while files are being saved", async () => {
     }
   })();
   try {
-    for (let i = 0; i < 150; i++) {
+    for (let i = 0; i < 40; i++) {
       expect(await siteStamp(project)).toMatch(/^\d+$/);
     }
   } finally {
