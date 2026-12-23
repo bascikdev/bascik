@@ -618,9 +618,18 @@ export async function componentVariants(
   }
 }
 
+/** The component of the tag selected, whose variants are changed. */
+async function taggedComponent(project: Project, tag: string) {
+  const component = await variantComponent(project, tag);
+  if (component) return component;
+  throw new Error(
+    `<${tag}> is not one of the project's components, so it has no variants.`,
+  );
+}
+
 /**
- * Make a variant change: write the component when the change is to it, and
- * return the page with the tag's `data-variant` as it is to be. A new
+ * Pick or make a variant: return the page with the tag's `data-variant` as
+ * it is to be, and write a new variant's rule in the component. A new
  * variant's rule is written first: if the page then cannot be written, what
  * is left is a variant nothing picks yet, never a tag that picks a variant
  * that is not there.
@@ -628,18 +637,10 @@ export async function componentVariants(
 async function variantChange(
   project: Project,
   located: Located,
-  change: Extract<
-    ElementChange,
-    { op: "variant" | "new-variant" | "variant-style" }
-  >,
+  change: Extract<ElementChange, { op: "variant" | "new-variant" }>,
 ): Promise<string> {
   const { element, html } = located;
-  const component = await variantComponent(project, element.tag);
-  if (!component) {
-    throw new Error(
-      `<${element.tag}> is not one of the project's components, so it has no variants.`,
-    );
-  }
+  const component = await taggedComponent(project, element.tag);
   const names = variantsOf(component.html, component.base);
   const tag = `<${element.tag}>`;
   if (change.op === "variant") {
@@ -650,15 +651,25 @@ async function variantChange(
     }
     return setAttribute(html, element, VARIANT_ATTRIBUTE, change.name);
   }
-  if (change.op === "new-variant") {
-    await createVariant(
-      project,
-      element.tag,
-      change.name,
-      change.componentVersion,
-    );
-    return setAttribute(html, element, VARIANT_ATTRIBUTE, change.name);
-  }
+  await createVariant(
+    project,
+    element.tag,
+    change.name,
+    change.componentVersion,
+  );
+  return setAttribute(html, element, VARIANT_ATTRIBUTE, change.name);
+}
+
+/** Set a style of the variant a tag picks, in its component's file. Returns
+ * that file's version as written, never as someone else changed it since. */
+async function variantStyle(
+  project: Project,
+  { element }: Located,
+  change: Extract<ElementChange, { op: "variant-style" }>,
+): Promise<string> {
+  const component = await taggedComponent(project, element.tag);
+  const names = variantsOf(component.html, component.base);
+  const tag = `<${element.tag}>`;
   if (textHash(component.html) !== change.componentVersion) {
     throw new Error(
       `${component.file} changed since this was drawn. Select the element again.`,
@@ -677,18 +688,14 @@ async function variantChange(
       `This ${tag} now picks the variant "${current}", not "${change.variant}". The change was not made.`,
     );
   }
-  await writeChecked(
-    component.path,
-    component.file,
+  const after = setRule(
     component.html,
-    setRule(
-      component.html,
-      variantSelector(component.base, current),
-      change.property,
-      change.value,
-    ),
+    variantSelector(component.base, current),
+    change.property,
+    change.value,
   );
-  return html;
+  await writeChecked(component.path, component.file, component.html, after);
+  return textHash(after);
 }
 
 function apply(
@@ -757,6 +764,14 @@ function apply(
   }
 }
 
+/** What a change left: the element's new mark and its file's version. */
+interface Changed {
+  at: string | null;
+  version: string;
+  /** Its component file's version, when a style of a variant was set there. */
+  componentVersion?: string;
+}
+
 /**
  * Make a change. Returns the element's new mark, for the canvas to keep it
  * selected once the frame redraws, or null when the element is gone.
@@ -766,7 +781,7 @@ export function changeElement(
   at: string,
   version: string,
   change: ElementChange,
-): Promise<{ at: string | null; version: string }> {
+): Promise<Changed> {
   // One change at a time: two at once would both pass the check that the
   // file is as it was drawn, and the second would undo the first.
   const mine = turn.then(() => changeNow(project, at, version, change));
@@ -781,7 +796,7 @@ async function changeNow(
   at: string,
   version: string,
   change: ElementChange,
-): Promise<{ at: string | null; version: string }> {
+): Promise<Changed> {
   if (typeof version !== "string" || !/^[0-9a-f]{10}$/.test(version)) {
     throw new Error(
       "The file changed since this was drawn. Select the element again.",
@@ -801,12 +816,14 @@ async function changeNow(
   ) {
     throw new Error(`There is no component <${change.name}>.`);
   }
+  if (change.op === "variant-style") {
+    const componentVersion = await variantStyle(project, located, change);
+    return { at, version, componentVersion };
+  }
   const html =
     change.op === "extract"
       ? await extract(project, located, change.name)
-      : change.op === "variant" ||
-          change.op === "new-variant" ||
-          change.op === "variant-style"
+      : change.op === "variant" || change.op === "new-variant"
         ? await variantChange(project, located, change)
         : apply(located, change, target);
   if (html === located.html) return { at, version };

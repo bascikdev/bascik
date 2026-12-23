@@ -141,12 +141,15 @@ test("a new variant adds an empty rule to the component, then picks it on the ta
   const now = await describeElement(project, done.at!);
   expect(now.variant).toMatchObject({ current: "featured", style: {} });
   const page = read();
-  await changeElement(project, now.at, now.version, {
+  const styled = await changeElement(project, now.at, now.version, {
     op: "variant-style",
     property: "border-color",
     value: "var(--color-accent)",
     componentVersion: now.variant!.version,
   });
+  // The component's new version, which the next change of the variant needs.
+  expect(styled.componentVersion).toBe((await describe(0)).variant!.version);
+  expect(styled.componentVersion).not.toBe(now.variant!.version);
   expect(read()).toBe(page);
   expect(read(CARD_FILE)).toContain(
     '  .card[data-variant="featured"] {\n    border-color: var(--color-accent);\n  }',
