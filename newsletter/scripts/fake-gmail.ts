@@ -3,7 +3,7 @@
  * message it accepts so a test can read the email a person would get, and can be told to fail the way Google
  * does. It also stands in for Cloudflare Turnstile's siteverify, so a local sign-up never leaves the machine.
  *
- *   GET  /messages          the accepted messages, decoded: { to, subject, text, html, headers }
+ *   GET  /messages          the accepted messages, decoded: { to, subject, text, html, images, headers }
  *   POST /mode  {send, token, verify}   how the next requests are answered (see Mode)
  *   POST /reset             forget messages, back to normal
  *   POST /turnstile/v0/siteverify   accepts TURNSTILE_TEST_TOKEN with LOCAL_TURNSTILE_SECRET, nothing else
@@ -35,12 +35,32 @@ export interface CapturedMail {
   subject: string;
   text: string;
   html: string;
+  /** The pictures sent inside the email, by Content-ID, in base64. */
+  images: Record<string, string>;
   headers: Record<string, string>;
 }
 
 const decode = (value: string) => Buffer.from(value, "base64").toString("utf8");
 
-/** Reads the message the Worker built: headers, then the two base64 parts. */
+/** The parts of a multipart body, those of a nested multipart included, each as its headers and its body. */
+function readParts(contentType: string, body: string): [string, string][] {
+  const boundary = /boundary="([^"]+)"/.exec(contentType)?.[1];
+  if (!boundary) throw new Error(`no boundary in "${contentType}"`);
+  // What precedes the first boundary and what follows the closing one is not a part.
+  return body
+    .split(`--${boundary}`)
+    .slice(1, -1)
+    .flatMap((part): [string, string][] => {
+      const end = part.indexOf("\r\n\r\n");
+      const head = part.slice(0, end).trim();
+      const content = part.slice(end + 4);
+      return head.startsWith("Content-Type: multipart/")
+        ? readParts(head, content)
+        : [[head, content.replace(/\s+/g, "")]];
+    });
+}
+
+/** Reads the message the Worker built: headers, then the base64 parts. */
 export function parseRaw(raw: string): CapturedMail {
   const message = Buffer.from(raw, "base64url").toString("utf8");
   const [head, ...rest] = message.split("\r\n\r\n");
@@ -49,15 +69,17 @@ export function parseRaw(raw: string): CapturedMail {
     const colon = line.indexOf(":");
     headers[line.slice(0, colon).toLowerCase()] = line.slice(colon + 1).trim();
   }
-  const boundary =
-    /boundary="([^"]+)"/.exec(headers["content-type"] ?? "")?.[1] ?? "";
-  const parts = rest.join("\r\n\r\n").split(`--${boundary}`);
-  const bodyOf = (type: string) => {
-    const part =
-      parts.find((candidate) => candidate.includes(`Content-Type: ${type}`)) ??
-      "";
-    return decode(part.slice(part.indexOf("\r\n\r\n") + 4).replace(/\s+/g, ""));
-  };
+  const parts = readParts(headers["content-type"] ?? "", rest.join("\r\n\r\n"));
+  const bodyOf = (type: string) =>
+    decode(
+      parts.find(([head]) => head.startsWith(`Content-Type: ${type}`))?.[1] ??
+        "",
+    );
+  const images: Record<string, string> = {};
+  for (const [head, content] of parts) {
+    const id = /^Content-ID: <(.+)>$/m.exec(head)?.[1];
+    if (id) images[id] = content;
+  }
   const subject = headers.subject.replace(
     /=\?UTF-8\?B\?([^?]+)\?=\s*/g,
     (_, word) => decode(word),
@@ -67,6 +89,7 @@ export function parseRaw(raw: string): CapturedMail {
     subject,
     text: bodyOf("text/plain"),
     html: bodyOf("text/html"),
+    images,
     headers,
   };
 }

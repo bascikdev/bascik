@@ -11,6 +11,12 @@ it is not `@bascik/bascik`.
 
 ## [1.3.0] - 2026-12-21
 
+Most of 1.3.0 is for the tools you point at a Bascik site: editors, coding agents, CI steps. Until now a tool mostly had to read the terminal to know what Bascik was doing. Now it can ask. `bascik --graph --json` lists every page, route and component in a site, `--events` reports each rebuild and error as it happens, and two new settings make each element on a dev page say which file and line it came from. Neither setting changes the site you build.
+
+The rest makes the dev server easier to trust. Most of the fixes are for one kind of problem: you save a file and the page in front of you doesn't catch up. That could happen with a stylesheet saved while the page was loading, a helper file outside `src/`, a file saved while the server was starting, or a component that was empty for a moment. Pages also stop refreshing on their own when a proxy drops the live-reload connection.
+
+If you don't build tools, upgrade for the fixes. There is nothing to change in your project.
+
 ### Added
 
 - `--events <path|->` and `BASCIK_EVENTS`: the dev server and `bascik --build` write machine-readable events, one JSON object per line, to a file or to stdout (`-`, which moves everything else to stderr): `hello`, `ready` with the real URL, `rebuild`, `script`, `error` with a stable `code`, `exec`, and a closing `done` for a build. The dev server also streams them at `GET /__bascik/events` as server-sent events with ids, replaying the latest 500 to a new connection and only newer ones after `Last-Event-ID`. It is for an editor, CI step, or other tool that drives Bascik. Released in `@bascik/bascik` 1.3.0. See [Development Server](https://bascik.dev/development-server#machine-readable-events).
