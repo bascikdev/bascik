@@ -2,7 +2,8 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { deleteIfUnchanged } from "./project.ts";
+import { deleteIfUnchanged, writeIfUnchanged } from "./project.ts";
+import { History } from "./undo.ts";
 
 // Another process (an agent's MCP server, an editor) saves the file at the
 // worst moment of a delete: after it was read and found unchanged, just
@@ -11,6 +12,8 @@ const other = vi.hoisted(() => ({
   /** Run once, just before the nth rename or rm from now (0 is the next). */
   at: 0,
   save: null as (() => Promise<void>) | null,
+  /** Run once, just before the next copy. */
+  copy: null as (() => Promise<void>) | null,
 }));
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
@@ -25,6 +28,12 @@ vi.mock("node:fs/promises", async (original) => {
     rename: async (...args: Parameters<typeof real.rename>) => {
       await after();
       return real.rename(...args);
+    },
+    copyFile: async (...args: Parameters<typeof real.copyFile>) => {
+      const { copy } = other;
+      other.copy = null;
+      await copy?.();
+      return real.copyFile(...args);
     },
     rm: async (...args: Parameters<typeof real.rm>) => {
       await after();
@@ -47,6 +56,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   other.save = null;
+  other.copy = null;
   await rm(folder, { recursive: true, force: true });
 });
 
@@ -78,4 +88,71 @@ test("a file another process deleted first is said to be gone", async () => {
     "It is not there.",
   );
   expect(await readdir(folder)).toEqual([]);
+});
+
+test("put back, a file never takes the place of a newer one", async () => {
+  other.save = () => writeFile(path, "Saved by another");
+  other.copy = () => writeFile(path, "Newer still");
+  await expect(deleteIfUnchanged(path, "Opened", words)).rejects.toThrow(
+    "It changed.",
+  );
+  expect(await readFile(path, "utf8")).toBe("Newer still");
+  expect(await readdir(folder)).toEqual(["ink.md"]);
+});
+
+test("a file that cannot be put back is kept beside its place, and the error says where", async () => {
+  other.save = () => writeFile(path, "Saved by another");
+  other.copy = () => Promise.reject(new Error("no space left"));
+  const said = await deleteIfUnchanged(path, "Opened", words).then(
+    () => "",
+    (error: Error) => error.message,
+  );
+  const [left] = await readdir(folder);
+  expect(said).toContain(`Its words are in ${left}`);
+  expect(await readFile(join(folder, left!), "utf8")).toBe("Saved by another");
+});
+
+/** A history whose next redo deletes the file, or whose next undo brings it back. */
+async function deleted(ready: "undo" | "redo"): Promise<History> {
+  const history = new History();
+  history.record("delete", [{ path, before: "Opened", after: null }]);
+  await rm(path);
+  if (ready === "redo") await history.undo(folder);
+  return history;
+}
+
+test("a save at the same moment as a redo of a delete is kept, or refused", async () => {
+  for (let round = 0; round < 50; round++) {
+    await writeFile(path, "Opened");
+    const history = await deleted("redo");
+    const [saved, redone] = await Promise.allSettled([
+      writeIfUnchanged(path, "Opened", "Saved", "It changed."),
+      history.redo(folder),
+    ]);
+    expect([saved.status, redone.status].sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    if (saved.status === "fulfilled") {
+      expect(await readFile(path, "utf8")).toBe("Saved");
+    }
+    expect((await readdir(folder)).length).toBeLessThanOrEqual(1);
+  }
+});
+
+test("another process's save just before a redo of a delete stays, and it says so", async () => {
+  const history = await deleted("redo");
+  other.at = 0;
+  other.save = () => writeFile(path, "Saved by another");
+  await expect(history.redo(folder)).rejects.toThrow("Nothing was redone.");
+  expect(await readFile(path, "utf8")).toBe("Saved by another");
+  expect(await readdir(folder)).toEqual(["ink.md"]);
+});
+
+test("undoing a delete never takes the place of a file made there since", async () => {
+  const history = await deleted("undo");
+  other.copy = () => writeFile(path, "Made by another");
+  await expect(history.undo(folder)).rejects.toThrow("Nothing was undone.");
+  expect(await readFile(path, "utf8")).toBe("Made by another");
+  expect(await readdir(folder)).toEqual(["ink.md"]);
 });

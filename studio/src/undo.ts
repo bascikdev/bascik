@@ -15,15 +15,17 @@
  *   still holds exactly what the step wrote. When any file of the step
  *   changed since (an agent, an editor, another tab), nothing is written,
  *   the step is dropped, and the error says which file and why, so a
- *   change of someone else's is never lost to an undo.
+ *   change of someone else's is never lost to an undo. The studio's own
+ *   saves wait while the files are looked at and changed; should another
+ *   process save one in that moment, that file is left alone and the error
+ *   says whether files before it were already changed.
  * - Redo is the same in the other direction. A new step clears what could
  *   be redone, as in every editor.
  * - Undo and redo themselves are not steps (they move one between the two
  *   lists). One runs at a time.
  */
-import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, relative, sep } from "node:path";
+import { basename, relative, sep } from "node:path";
+import { changeIfHolds, inTurns, textOf } from "./project.ts";
 
 /** One file a step wrote. */
 export interface FileChange {
@@ -124,27 +126,38 @@ export class History {
       direction === "undo" ? file.after : file.before;
     const put = (file: FileChange) =>
       direction === "undo" ? file.before : file.after;
-    for (const file of step.files) {
-      if ((await textOf(file.path)) !== expect(file)) {
-        from.pop();
-        const name = relative(root, file.path).split(sep).join("/");
-        throw new Error(
-          `${name} changed after that (by your assistant, an editor or another window), so it was left as it is. Nothing was ${direction === "undo" ? "undone" : "redone"}.`,
-        );
-      }
-    }
+    const changed = (file: FileChange, some: boolean): Error => {
+      from.pop();
+      const name = relative(root, file.path).split(sep).join("/");
+      const done = direction === "undo" ? "undone" : "redone";
+      return new Error(
+        `${name} changed after that (by your assistant, an editor or another window), so it was left as it is. ${some ? `The rest was only partly ${done}.` : `Nothing was ${done}.`}`,
+      );
+    };
     // Last written first, so a file written twice ends as it began.
     const order = direction === "undo" ? [...step.files].reverse() : step.files;
-    for (const file of order) {
-      const text = put(file);
-      if (text === null) await rm(file.path, { force: true });
-      else {
-        await mkdir(dirname(file.path), { recursive: true });
-        const temporary = `${file.path}.${process.pid}.undo.tmp`;
-        await writeFile(temporary, text);
-        await rename(temporary, file.path);
+    const written: FileChange[] = [];
+    try {
+      await inTurns(
+        order.map((file) => file.path),
+        async () => {
+          for (const file of step.files) {
+            if ((await textOf(file.path)) !== expect(file)) {
+              throw changed(file, false);
+            }
+          }
+          for (const file of order) {
+            if (!(await changeIfHolds(file.path, expect(file), put(file)))) {
+              throw changed(file, written.length > 0);
+            }
+            written.push(file);
+          }
+        },
+      );
+    } finally {
+      for (const file of written) {
+        await onWrite?.(file.path, expect(file), put(file));
       }
-      await onWrite?.(file.path, expect(file), text);
     }
     from.pop();
     to.push(step);
@@ -158,15 +171,6 @@ export type OnWrite = (
   before: string | null,
   after: string | null,
 ) => Promise<void>;
-
-async function textOf(path: string): Promise<string | null> {
-  if (!existsSync(path)) return null;
-  try {
-    return await readFile(path, "utf8");
-  } catch {
-    return null;
-  }
-}
 
 /** The studio's one history, for the API's changes. */
 export const history = new History();

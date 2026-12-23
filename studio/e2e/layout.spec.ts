@@ -744,6 +744,16 @@ test.describe.serial("the layout holds at every width from 360 to 7680", () => {
     await page.getByTestId("studio-articles-item-staff-reading-list").click();
     await expect(page.getByTestId("studio-articles-title")).toBeVisible();
     expectNone(await sweep(page, "an article open"));
+    // Delete asks about unsaved words: a longer button, and a note above it.
+    const summary = page.getByTestId("studio-articles-description");
+    const held = await summary.inputValue();
+    await summary.fill("Six books.");
+    await page.getByTestId("studio-articles-delete").click();
+    await expect(page.getByTestId("studio-articles-delete")).toHaveText(
+      "Delete without saving",
+    );
+    expectNone(await sweep(page, "an article's delete asking"));
+    await summary.fill(held);
     await page.getByTestId("studio-articles-back").click();
     await page.getByTestId("studio-articles-close").click();
   });

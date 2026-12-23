@@ -287,12 +287,15 @@ export const temporaryName = (path: string): string =>
  */
 async function writeWhole(path: string, source: string): Promise<void> {
   checkSource(source);
-  await mkdir(dirname(path), { recursive: true });
-  const before = await textBefore(path);
   await writeWatch.getStore()?.(path);
-  const temporary = temporaryName(path);
-  await writeFile(temporary, source);
-  await rename(temporary, path);
+  const before = await inTurn(path, async () => {
+    await mkdir(dirname(path), { recursive: true });
+    const held = await textBefore(path);
+    const temporary = temporaryName(path);
+    await writeFile(temporary, source);
+    await rename(temporary, path);
+    return held;
+  });
   await saved(path, before, source);
 }
 
@@ -316,6 +319,19 @@ async function inTurn<T>(path: string, job: () => Promise<T>): Promise<T> {
     if (turns.get(path) === settled) turns.delete(path);
   }
 }
+
+/**
+ * Run `job` holding the turn of every file in `paths`. Only undo holds more
+ * than one, and one undo runs at a time, so two never wait for each other.
+ */
+export const inTurns = <T>(
+  paths: readonly string[],
+  job: () => Promise<T>,
+): Promise<T> =>
+  [...new Set(paths)].reduceRight<() => Promise<T>>(
+    (inner, path) => () => inTurn(path, inner),
+    job,
+  )();
 
 /**
  * Put `after` in the file at `path` in place of `before`, which is what was
@@ -392,17 +408,81 @@ export async function deleteIfUnchanged(
     }
     let problem = "";
     try {
-      if ((await readFile(aside)).equals(expected)) await rm(aside);
-      else problem = stale;
+      if (!(await removeAside(aside, path, expected))) problem = stale;
     } catch (error) {
       problem = `${name} could not be deleted (${(error as Error).message}). Nothing was changed.`;
     }
-    if (problem !== "") {
-      await putBack(aside, path);
-      throw new Error(problem);
-    }
+    if (problem !== "") throw new Error(problem);
   });
   await saved(path, before, null);
+}
+
+/** Remove the file moved from `path` to `aside` if it holds `expected`; if
+    not, a save got there first: put it back, and answer false. It is put
+    back when it cannot be removed, too. */
+async function removeAside(
+  aside: string,
+  path: string,
+  expected: Buffer,
+): Promise<boolean> {
+  let removed = false;
+  try {
+    if ((await readFile(aside)).equals(expected)) {
+      await rm(aside);
+      removed = true;
+    }
+  } finally {
+    if (!removed) await putBack(aside, path);
+  }
+  return removed;
+}
+
+/** A file's text, or null when there is none or it cannot be read. */
+export async function textOf(path: string): Promise<string | null> {
+  if (!existsSync(path)) return null;
+  try {
+    return await readFile(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Make the file at `path` hold `after` where it holds `before` (null: no
+ * file), or answer false and leave it. For undo, inside `inTurns`: nothing
+ * in this process can come between the look and the change. Of another
+ * process's save, a delete and a file put back lose nothing; a file
+ * replaced has the same moment `writeIfUnchanged` has.
+ */
+export async function changeIfHolds(
+  path: string,
+  before: string | null,
+  after: string | null,
+): Promise<boolean> {
+  if ((await textOf(path)) !== before) return false;
+  const temporary = temporaryName(path);
+  if (after === null) {
+    if (before === null) return true;
+    try {
+      await rename(path, temporary);
+    } catch (error) {
+      if (isMissing(error)) return false;
+      throw error;
+    }
+    return removeAside(temporary, path, Buffer.from(before));
+  }
+  await mkdir(dirname(path), { recursive: true });
+  try {
+    await writeFile(temporary, after);
+    if (before !== null) await rename(temporary, path);
+    else await copyFile(temporary, path, constants.COPYFILE_EXCL);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  } finally {
+    await rm(temporary, { force: true });
+  }
 }
 
 /** Move a file back to its name, unless a newer file has it. A copy, since

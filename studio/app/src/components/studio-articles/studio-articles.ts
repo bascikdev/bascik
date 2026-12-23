@@ -1,4 +1,4 @@
-import { AskedOnce } from "../../lib/asked-once.ts";
+import { AskedOnce, SETTLE_MS } from "../../lib/asked-once.ts";
 import { format, type Format } from "../../lib/markdown-format.ts";
 import { say } from "../../lib/words.ts";
 
@@ -452,6 +452,10 @@ async function removeArticle(press: MouseEvent): Promise<void> {
   }
   open = null;
   await drawList();
+  // The list is now where the button was: the rest of a double click is not
+  // a press on the article under it.
+  list.inert = true;
+  setTimeout(() => (list.inert = false), SETTLE_MS);
   // Before what drawList says itself (no articles left, no answer).
   listNote.textContent = [
     `Deleted “${name}”. To bring it back, choose Edit, Undo.`,
