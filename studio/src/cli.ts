@@ -126,6 +126,9 @@ function studioConfig(project: Project, studioUrl: string): string {
       "const http = Array.isArray(hosts) ? { http: { ...config.http, ...devConfig.http, allowedHosts: [...hosts, 'local'] } } : {};",
       "const studio = {",
       "  ...http,",
+      // The frames ask for each page by its route alone (/about), so a site
+      // published under a path (base: "/shop") is shown here at "/".
+      '  base: "/",',
       "  sourcePositions: true,",
       `  devScripts: [...(devConfig.devScripts ?? config.devScripts ?? []), ${JSON.stringify(`${studioUrl}/in-frame.js`)}],`,
       "  security: {",
