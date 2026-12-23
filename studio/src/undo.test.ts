@@ -662,11 +662,48 @@ test("writing what was there is no step, and what was undone can still be redone
   await change(history, "newest", "y", "1");
   await history.undo(root);
   await change(history, "same", "x", "1");
-  const thereAndBack = begin(history, "there and back");
-  await thereAndBack.write("x", "2");
-  await thereAndBack.write("x", "1");
-  await thereAndBack.end();
   expect(history.state()).toEqual({ undo: "older", redo: "newest" });
+});
+
+test.each(["a", "c"])(
+  "a change that put its file back is no step, but clears what could be redone (the undone step wrote %s)",
+  async (wrote) => {
+    const history = new History();
+    await writeFile(at("x"), "a");
+    const second = begin(history, "second");
+    const undone = history.undo(root);
+    const first = begin(history, "first");
+    await first.write("x", "b");
+    await second.write("x", wrote);
+    await second.end();
+    expect(await undone).toBe("second");
+    expect(await text("x")).toBe("b");
+    await first.write("x", "a");
+    await first.end();
+    // "second" was made on a text that is no longer there.
+    expect(history.state()).toEqual({ undo: null, redo: null });
+    expect(await text("x")).toBe("a");
+  },
+);
+
+test("a change that joins an older step during a redo still clears what could be redone", async () => {
+  const history = new History();
+  const older = begin(history, "older");
+  await older.write("x", "1");
+  await change(history, "undone", "y", "1");
+  const undone = history.undo(root);
+  const redone = history.redo(root);
+  const newer = begin(history, "newer");
+  await newer.write("x", "2");
+  await older.write("x", "3");
+  await older.end();
+  await undone;
+  // The redo is at work now: its step is in neither list.
+  while (history.undone.length > 0) await Promise.resolve();
+  await newer.write("y", "2");
+  await newer.end();
+  await expect(redone).rejects.toThrow("Nothing was redone: ");
+  expect(history.state()).toEqual({ undo: "older and newer", redo: null });
 });
 
 test("undo and redo pressed at once run one at a time, in the order pressed", async () => {

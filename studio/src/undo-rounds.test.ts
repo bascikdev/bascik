@@ -1,8 +1,9 @@
 /**
  * Undo under random use: rounds of overlapping changes, some failing part
- * way, with Undo and Redo pressed among them. After each round, undoing
- * everything gives the start and redoing it gives the end. A round is decided
- * by its seed, which a failure names: UNDO_SEED=17 runs that one alone.
+ * way, with Undo and Redo pressed among them. After each round, every Redo on
+ * offer works, undoing everything gives the start and redoing it gives the
+ * end. A round is decided by its seed, which a failure names: UNDO_SEED=17
+ * runs that one alone.
  */
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -128,6 +129,14 @@ async function round(project: Project, seed: number): Promise<string> {
   while (open.length > 0) running.push(end(open[0]!));
   await Promise.all(running);
 
+  // At most one for each change begun, so a Redo offered for ever ends too.
+  for (let left = begun; left > 0 && history.state().redo !== null; left--) {
+    const offered = history.state().redo;
+    const label = await history
+      .redo(project.root)
+      .catch(({ message }: Error) => message);
+    if (label !== offered) problems.push(`redo of ${offered}: ${label}`);
+  }
   const last = await texts();
   let undone = 0;
   for (let left = history.done.length; left > 0; left--) {

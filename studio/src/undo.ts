@@ -33,9 +33,11 @@
  *   one at a time: they become one step, with any step between them, as old
  *   as the oldest. So a change begun after Undo was pressed is taken back
  *   too when it joined a step begun before.
- * - Redo is the same in the other direction. A new step clears what could
- *   be redone, as in every editor, and a step undone while a newer change
- *   was made cannot be redone.
+ * - Redo is the same in the other direction. A change that wrote a file
+ *   clears what could be redone when it ends, as in every editor, also one
+ *   that left every file as it was and so is no step: what was undone may
+ *   have been made on a text it wrote. A step undone or redone while a newer
+ *   change was made is not put back among those that can be redone.
  * - Undo and redo are not steps themselves. One runs at a time, in the order
  *   pressed.
  * - Nothing waits for ever. A change waits for an undo only while its files
@@ -275,6 +277,8 @@ export class History {
   done: Step[] = [];
   undone: Step[] = [];
   #count = 0;
+  /** When the newest change that wrote a file and has ended began. */
+  #newest = 0;
   /** The changes in progress, each with a promise of its end. */
   #changing = new Map<Step, Promise<void>>();
   /** The step being undone or redone: in neither list meanwhile. */
@@ -317,11 +321,9 @@ export class History {
 
   #keep(step: Step): void {
     if (step.files.length === 0) return;
+    this.#newest = Math.max(this.#newest, step.begun);
+    this.undone = [];
     this.#place(step);
-    // Still there, by itself or joined to another: there is something new.
-    if (this.done.some((each) => each.files.includes(step.files[0]!))) {
-      this.undone = [];
-    }
   }
 
   #place(step: Step): void {
@@ -394,9 +396,7 @@ export class History {
     this.#taken = [step];
     const keep = (list: "undo" | "redo"): void => {
       if (list === "undo") this.#place(step);
-      else if (this.done.every((each) => each.begun <= pressed)) {
-        this.undone.push(step);
-      }
+      else if (this.#newest <= pressed) this.undone.push(step);
     };
     // Last written first, so the files go back the way they came.
     const changes = merged(step.files);
