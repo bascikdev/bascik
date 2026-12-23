@@ -9,7 +9,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { GATEWAY_HEADER, USER_HEADER } from "../../../src/gateway.ts";
 import { withSaves } from "../../../src/saves.ts";
-import { history, labelFor } from "../../../src/undo.ts";
+import { history, labelFor, type FileChange } from "../../../src/undo.ts";
 
 const same = (a: string, b: string): boolean =>
   a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -42,7 +42,8 @@ export function userOf(request: Request): string | undefined {
 /**
  * Run a change and answer with what it returns, or with why it failed. A
  * save hook's failure (src/saves.ts) is added as `warnings`: the change was
- * made. Every file it wrote is one step of Edit, Undo (src/undo.ts).
+ * made. The files it wrote are one step of Edit, Undo, which waits for a
+ * change still in progress (src/undo.ts).
  */
 export async function answer(
   request: Request,
@@ -64,13 +65,13 @@ export async function answer(
   }
   const tool = `${request.method} ${new URL(request.url).pathname}`;
   const fields = body as Record<string, unknown>;
+  const label = labelFor(tool, fields);
+  const run = (onWritten?: (file: FileChange) => void) =>
+    withSaves(tool, userOf(request), () => change(fields), onWritten);
   try {
-    const { value, warnings } = await withSaves(
-      tool,
-      userOf(request),
-      () => change(fields),
-      (files) => history.record(labelFor(tool, fields), files),
-    );
+    const { value, warnings } = await (label === null
+      ? run()
+      : history.change(label, run));
     const result = (value ?? {}) as object;
     return Response.json(warnings.length ? { ...result, warnings } : result);
   } catch (error) {
