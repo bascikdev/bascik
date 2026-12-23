@@ -49,6 +49,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
+import { leftOutFilesInOutput } from "./build-exclusions.ts";
 import { BascikConfig } from "./config.ts";
 import { getHttpPath } from "./paths.ts";
 import type { PageCspHashes } from "./types.ts";
@@ -903,4 +904,26 @@ export const finalizeOwnedArtifacts = async (
   if (!componentManifest && priorInventory?.owners[COMPONENTS_OWNER]) {
     await rm(componentManifestPath(outDir()), { force: true });
   }
+
+  if (options.forTargetedBuild)
+    warnAboutLeftOutFiles(leftOutFilesInOutput(Object.values(inv.owners)));
+};
+
+/** How many files the warning below names before it counts the rest. */
+const NAMED_LEFT_OUT_FILES = 5;
+
+/**
+ * A targeted build keeps what earlier builds wrote, so a page that
+ * `pages.excludeFromBuild` leaves out can still be in the output, ready to be
+ * deployed.
+ */
+const warnAboutLeftOutFiles = (files: string[]): void => {
+  if (files.length === 0) return;
+  const more = files.length - NAMED_LEFT_OUT_FILES;
+  const out = relative(process.cwd(), outDir()).replace(/\\/g, "/") || ".";
+  console.warn(
+    `[bascik] warning: "${out}" still holds files from an earlier build that pages.excludeFromBuild leaves out: ` +
+      `${files.slice(0, NAMED_LEFT_OUT_FILES).join(", ")}${more > 0 ? ` and ${more} more` : ""}. ` +
+      `A targeted build (--only) does not remove them. Run a full build (bascik --build) before you deploy.`,
+  );
 };

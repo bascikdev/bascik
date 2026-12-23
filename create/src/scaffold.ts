@@ -1758,9 +1758,22 @@ const assertDistinctPaths = (
   }
 };
 
+/**
+ * What the drafts folder is for. It is also the file that makes `drafts/**`
+ * match before the first draft and after the last one is published: the build
+ * warns about an entry that matches nothing.
+ */
+const DRAFTS_README = `# Drafts
+
+Save a page here while you work on it. \`spring-reads.html\` in this folder opens at \`/drafts/spring-reads\` in the dev server, and the build leaves it out. To publish it, move it up into \`src/pages/\`.
+
+Keep this file. With no file here, the build warns that \`drafts/**\` in \`bascik.config.ts\` matches nothing.
+`;
+
 /** The folders the default starter creates under `src/`. */
 const defaultDirectories = (): string[] => [
   "src/pages/css",
+  "src/pages/drafts",
   "src/components/site-meta",
   "src/components/site-header",
   "src/components/site-footer",
@@ -1797,6 +1810,7 @@ export default defineConfig({
     ["src/pages/about.html", aboutPage(siteName)],
     ["src/pages/contact.html", contactPage(siteName)],
     ["src/pages/404.html", notFoundPage(siteName)],
+    ["src/pages/drafts/README.md", DRAFTS_README],
 
     // With an adapter: the edge demo page, next to the shared /api/hello route
     ...(runtime

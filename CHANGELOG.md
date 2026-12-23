@@ -13,11 +13,11 @@ it is not `@bascik/bascik`.
 
 ### Added
 
-- `pages.excludeFromBuild`: pages that `bascik --build` leaves out and the dev server still serves. With `pages: { excludeFromBuild: ["drafts/**"] }`, everything in `src/pages/drafts/` opens in the dev server and is absent from the output, the sitemap, the manifest, a `--target` bundle, and what a `post` script reading `dist/` finds. An entry can also name one page, a `[slug]` template, or one page a template generates. See [`pages.excludeFromBuild`](https://bascik.dev/configuration#pagesexcludefrombuild).
+- `pages.excludeFromBuild`: pages that `bascik --build` leaves out and the dev server still serves. With `pages: { excludeFromBuild: ["drafts/**"] }`, everything in `src/pages/drafts/` opens in the dev server and is absent from the output, the sitemap, the manifest, a `--target` bundle, and what a `post` script reading `dist/` finds. An entry can also name one page, a `[slug]` template, or one page a template generates. The build warns about an entry that matches nothing. Released in `@bascik/bascik` 1.4.0. See [`pages.excludeFromBuild`](https://bascik.dev/configuration#pagesexcludefrombuild).
 
 ### Changed
 
-- `create-bascik` 1.2.0: the default starter sets `pages.excludeFromBuild: ["drafts/**"]`, so a page saved in `src/pages/drafts/` is not published. New projects depend on `@bascik/bascik` `^1.4.0`, the release that added the option.
+- `create-bascik` 1.2.0: the default starter sets `pages.excludeFromBuild: ["drafts/**"]`, so a page saved in `src/pages/drafts/` is not published. A `README.md` in that folder says how it works. New projects depend on `@bascik/bascik` `^1.4.0`, the release that added the option.
 
 ## [1.3.0] - 2026-12-21
 

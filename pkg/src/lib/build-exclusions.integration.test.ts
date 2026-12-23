@@ -318,7 +318,74 @@ describe("pages.excludeFromBuild", { timeout: TIMEOUT_MS }, () => {
     expect(await outputPages()).not.toContain("books/emma.html");
   });
 
-  it("warns about a name that matches nothing, and says so of a wildcard", async () => {
+  it("names the earlier copies --only leaves in the output, and a full build removes them", async () => {
+    await project({ "bascik.config.mjs": config({ pages: {} }) });
+    expect((await bascik("--build")).code).toBe(0);
+    await write({
+      "bascik.config.mjs": config({
+        pages: {
+          excludeFromBuild: ["drafts/**", "books/[slug].html"],
+        },
+      }),
+    });
+    const only = await bascik("--build", "--quiet", "--only", "index.html");
+    expect(only.code, only.output).toBe(0);
+    // The books are known only as what their left-out template generated.
+    const copies = [
+      "books/dune.html",
+      "books/unreleased.html",
+      "drafts/cover.svg",
+      "drafts/emma.html",
+      "drafts/index.html",
+      "drafts/live.html",
+    ];
+    expect(only.output).toContain(
+      `"dist" still holds files from an earlier build that pages.excludeFromBuild leaves out: ${copies.slice(0, 5).join(", ")} and 1 more. `,
+    );
+    expect(only.output).toContain("Run a full build (bascik --build)");
+    expect(await outputFiles()).toEqual(expect.arrayContaining(copies));
+
+    const full = await bascik("--build");
+    expect(full.code, full.output).toBe(0);
+    expect(full.output).not.toContain("still holds");
+    for (const file of await outputFiles()) expect(copies).not.toContain(file);
+    const clean = await bascik("--build", "--only", "index.html");
+    expect(clean.code, clean.output).toBe(0);
+    expect(clean.output).not.toContain("still holds");
+  });
+
+  it.each([[["--quiet"]], [["--log-level", "warn"]]])(
+    "warns about a misspelled folder with %s, which publishes the draft",
+    async (flags) => {
+      await project({
+        "bascik.config.mjs": config({
+          pages: { excludeFromBuild: ["draft/**", "abuot.html"] },
+        }),
+      });
+      const build = await bascik("--build", ...flags);
+      expect(build.code, build.output).toBe(0);
+      expect(await outputPages()).toContain("drafts/index.html");
+      for (const entry of ["draft/**", "abuot.html"])
+        expect(build.output).toContain(
+          `[bascik] warning: pages.excludeFromBuild "${entry}" matches nothing`,
+        );
+    },
+  );
+
+  it("does not warn about a folder whose only file is a README", async () => {
+    await project({
+      "bascik.config.mjs": config({
+        pages: { excludeFromBuild: ["later/**"] },
+      }),
+      "src/pages/later/README.md": "# Later",
+    });
+    const build = await bascik("--build");
+    expect(build.code, build.output).toBe(0);
+    expect(build.output).not.toContain("pages.excludeFromBuild");
+    expect(await outputFiles()).not.toContain("later/README.md");
+  });
+
+  it("warns about every entry that matches nothing, and no other", async () => {
     await project({
       "bascik.config.mjs": config({
         pages: {
@@ -339,14 +406,12 @@ describe("pages.excludeFromBuild", { timeout: TIMEOUT_MS }, () => {
     });
     const build = await bascik("--build");
     expect(build.code, build.output).toBe(0);
-    const about = (text: string) =>
-      [
-        ...build.output.matchAll(
-          new RegExp(`pages\\.excludeFromBuild "([^"]+)" ${text}`, "g"),
-        ),
-      ].map((match) => match[1]);
-    expect(about("matches nothing")).toEqual(["draft", ".", "Drafts"]);
-    expect(about("matched no files")).toEqual(["later/**"]);
+    const unmatched = [
+      ...build.output.matchAll(
+        /pages\.excludeFromBuild "([^"]+)" matches nothing/g,
+      ),
+    ].map((match) => match[1]);
+    expect(unmatched).toEqual(["draft", ".", "Drafts", "later/**"]);
   });
 
   it("says a linked stylesheet is left out, not inlined", async () => {

@@ -1573,9 +1573,9 @@ describe("scaffold", () => {
     expect(dirs.some((d) => d.includes("site-meta"))).toBe(true);
   });
 
-  it("writes all 32 expected files", async () => {
+  it("writes all 33 expected files", async () => {
     await scaffold("my-app", "/tmp");
-    expect(mockWriteFile.mock.calls.length).toBe(32);
+    expect(mockWriteFile.mock.calls.length).toBe(33);
   });
 
   it("writes E2E config and spec files", async () => {
@@ -1634,6 +1634,8 @@ describe("scaffold", () => {
     expect(writtenTo("bascik.config.ts")).toContain(
       "pages: { excludeFromBuild: ['drafts/**'] }",
     );
+    // The build warns about an entry that matches nothing, so the folder is never empty.
+    expect(writtenTo("src/pages/drafts/README.md")).toMatch(/^# Drafts\n/);
     expect(writtenTo("vite.config.ts")).toBeDefined();
     expect(writtenTo("vite.config.js")).toBeUndefined();
     expect(writtenTo(".gitignore")).toBeDefined();
@@ -1867,7 +1869,7 @@ describe("scaffold", () => {
       ]);
       await scaffold("my-app", "/tmp");
       expect(writtenTo("/tmp/my-app/package.json")).toBeDefined();
-      expect(mockWriteFile.mock.calls.length).toBe(32);
+      expect(mockWriteFile.mock.calls.length).toBe(33);
     });
   });
 
@@ -1927,8 +1929,8 @@ describe("scaffold", () => {
   describe("cloudflare template", () => {
     beforeEach(() => scaffold("my-app", "/tmp", { adapter: "cloudflare" }));
 
-    it("writes the 32 default files plus the edge page and API route", () => {
-      expect(mockWriteFile.mock.calls.length).toBe(34);
+    it("writes the 33 default files plus the edge page and API route", () => {
+      expect(mockWriteFile.mock.calls.length).toBe(35);
       const paths = allWrittenPaths();
       expect(paths).toContain("/tmp/my-app/src/pages/edge.html");
       expect(paths).toContain("/tmp/my-app/src/api/hello.ts");

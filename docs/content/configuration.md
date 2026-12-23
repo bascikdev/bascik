@@ -578,18 +578,18 @@ A wildcard entry matches files: for every `drafts` folder, write `**/drafts/**`,
 
 `[` and `]` are always literal, because in a page path they name a route parameter. An entry cannot start with `!`.
 
-A page that is left out is not compiled, so nothing after it can find it:
+A page that is left out is not compiled:
 
 - **Output:** it has no file in `directory.out`, and no entry in `sitemap.xml`, `manifest.json` or the server script and CSP hash files.
 - **`post` scripts:** a script that reads the finished output, such as one that writes a feed or `llms.txt`, does not see it. A script that reads `src/pages/` itself still does.
 - **Stylesheets:** with `assets.inlineStyles: true`, a stylesheet in a folder that is left out is not inlined into the other pages.
 - **Servers and hosts:** `bascik --server` answers `404` for it, and a `--target` bundle does not hold it. Adapter development (`bascik --target cloudflare`) serves a production build, so it leaves them out too.
 
-The build prints how many pages it left out. It names each entry that matches nothing, since a misspelled one would publish the page: as a warning, or as a plain line when the entry has a wildcard.
+The build prints how many pages it left out, and warns, with `--quiet` too, about each entry that matches nothing: a misspelled one would publish the page. An empty folder also matches nothing, so keep a `README.md` in it.
 
 `bascik --check` and [`bascik --graph`](/cli#route-graph-with-bascik-graph) still cover these pages. Links to them are not checked: a published page that links to one links to a `404`.
 
-> **Run a full build after changing it.** A targeted build (`--only`) keeps the output of earlier builds, so a page that was already in `directory.out` stays there until the next `bascik --build`.
+> **Run a full build after changing it.** A targeted build (`--only`) keeps the output of earlier builds. It warns when a page that is now left out is still there, and only a full `bascik --build` removes it.
 
 To keep a page published but out of `sitemap.xml`, use [the page's own tag](/sitemap#per-page-sitemap-exclusion) instead.
 

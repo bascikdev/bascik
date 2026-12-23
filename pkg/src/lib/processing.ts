@@ -1231,7 +1231,7 @@ registerExitStopper(
 );
 
 const reportLeftOutPages = (): void => {
-  const { count, unmatchedNames, unmatchedWildcards } = describeLeftOutPages();
+  const { count, unmatched } = describeLeftOutPages();
   if (count > 0)
     logInfo(
       `left out of the build: ${count} page${count === 1 ? "" : "s"} (pages.excludeFromBuild)`,
@@ -1239,12 +1239,13 @@ const reportLeftOutPages = (): void => {
   // A targeted build reads only some templates, so it cannot tell whether an
   // entry names a page another template generates.
   if (BascikConfig.only && BascikConfig.only.length > 0) return;
-  for (const entry of unmatchedWildcards)
-    logInfo(`pages.excludeFromBuild "${entry}" matched no files`);
-  for (const entry of unmatchedNames)
+  // A warning for a wildcard too, though its folder may only be waiting for a
+  // first draft: a misspelled "draft/**" looks the same and publishes pages.
+  for (const entry of unmatched)
     console.warn(
       `[bascik] warning: pages.excludeFromBuild "${entry}" matches nothing, so it leaves nothing out. ` +
-        `Write a path or glob relative to directory.pages, such as "drafts/**" or "about.html".`,
+        `Check its spelling and case: it is relative to directory.pages, such as "drafts/**" or "about.html". ` +
+        `An empty folder matches nothing either; a README.md in it is enough.`,
     );
 };
 

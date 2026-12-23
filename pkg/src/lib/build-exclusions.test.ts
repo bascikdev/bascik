@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { resolve } from "node:path";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 
 const { mockConfig } = vi.hoisted(() => ({
   mockConfig: {
-    directory: { pages: "src/pages" },
+    directory: { pages: "src/pages", out: "dist" },
     isBuild: true,
     pages: { excludeFromBuild: ["drafts/**"] } as
       { excludeFromBuild: string[] } | undefined,
@@ -15,6 +17,7 @@ import {
   entryNamesPath,
   isOutputLeftOutOfBuild,
   isSourceLeftOutOfBuild,
+  leftOutFilesInOutput,
 } from "./build-exclusions.ts";
 
 describe("entryNamesPath", () => {
@@ -97,5 +100,34 @@ describe("files left out of a build", () => {
     mockConfig.isBuild = false;
     expect(isSourceLeftOutOfBuild("src/pages/drafts/a.html")).toBe(false);
     expect(isOutputLeftOutOfBuild("pages/drafts/a.html")).toBe(false);
+  });
+
+  it("finds earlier copies in the output, not a file another page writes now", () => {
+    const out = mkdtempSync(join(tmpdir(), "bascik-left-out-"));
+    mockConfig.directory.out = out;
+    onTestFinished(() => {
+      mockConfig.directory.out = "dist";
+      rmSync(out, { recursive: true, force: true });
+    });
+    const files = ["index.html", "drafts/old.html", "books/dune.html"];
+    for (const file of [...files, "books/emma.html"]) {
+      mkdirSync(dirname(join(out, file)), { recursive: true });
+      writeFileSync(join(out, file), "");
+    }
+    mockConfig.pages = { excludeFromBuild: ["drafts/**", "books/[slug].html"] };
+    const owner = (relSource: string, ...outputs: string[]) => ({
+      relSource,
+      outputs: outputs.map((file) => ({ file, route: `/${file}` })),
+    });
+    expect(
+      leftOutFilesInOutput([
+        owner("pages/index.html", "index.html"),
+        owner("pages/drafts/old.html", "drafts/old.html"),
+        owner("pages/drafts/gone.html", "drafts/gone.html"),
+        owner("pages/books/[slug].html", "books/dune.html", "books/emma.html"),
+        // The page that replaced one the template generated.
+        owner("pages/books/emma.html", "books/emma.html"),
+      ]),
+    ).toEqual(["books/dune.html", "drafts/old.html"]);
   });
 });

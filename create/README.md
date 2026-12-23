@@ -37,7 +37,7 @@ my-site/
 │   └── settings.json               ← Stops false VS Code errors on pages with several scripts
 ├── src/
 │   ├── components/                 ← site-meta, site-header, site-footer, feature-card, my-counter, contact-form
-│   └── pages/                      ← index.html, about.html, contact.html, 404.html, css/styles.css
+│   └── pages/                      ← index.html, about.html, contact.html, 404.html, css/styles.css, drafts/README.md
 ├── package.json                    ← dev, build, lint, test, and e2e scripts
 └── .gitignore
 ```

@@ -1,5 +1,7 @@
-import { matchesGlob, relative, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { join, matchesGlob, relative, resolve } from "node:path";
 import { BascikConfig } from "./config.ts";
+import type { OwnershipEntry } from "./ownership.ts";
 import { pagesRelativeGlob } from "./targeted-build.ts";
 
 /**
@@ -67,7 +69,8 @@ const pagesRelativePath = (filePath: string): string =>
 export const isNamedInExcludeFromBuild = (filePath: string): boolean =>
   entriesNaming(pagesRelativePath(filePath)).length > 0;
 
-const leftOutPages = new Set<string>();
+/** Every file left out so far, relative to `directory.pages`. */
+const leftOutPaths = new Set<string>();
 const matchedEntries = new Set<string>();
 
 /** Whether this build leaves out a path relative to `directory.pages`. Always false outside a build. */
@@ -75,7 +78,7 @@ const isLeftOut = (path: string): boolean => {
   if (!BascikConfig.isBuild) return false;
   const matched = entriesNaming(path);
   for (const entry of matched) matchedEntries.add(entry);
-  if (matched.length > 0 && path.endsWith(".html")) leftOutPages.add(path);
+  if (matched.length > 0) leftOutPaths.add(path);
   return matched.length > 0;
 };
 
@@ -83,27 +86,53 @@ const isLeftOut = (path: string): boolean => {
 export const isSourceLeftOutOfBuild = (filePath: string): boolean =>
   isLeftOut(pagesRelativePath(filePath));
 
+/** A `pages/...` path, as page jobs and the ownership inventory write it, relative to `directory.pages`. */
+const withoutPagesPrefix = (path: string): string =>
+  path.replace(/\\/g, "/").replace(/^pages\//, "");
+
 /** For a page's output path (`pages/blog/hello.html`), so a page a template generates can be named too. */
 export const isOutputLeftOutOfBuild = (relativePagePath: string): boolean =>
-  isLeftOut(relativePagePath.replace(/\\/g, "/").replace(/^pages\//, ""));
+  isLeftOut(withoutPagesPrefix(relativePagePath));
 
 /**
  * What the build says once its pages are known: how many it left out, and each
  * entry that matched nothing, since a misspelled entry publishes the pages it
- * was meant to hold back. A name (`about.html`, `drafts`) that matches nothing
- * is a mistake; a wildcard may be waiting for a first draft, so it is apart.
+ * was meant to hold back.
  */
 export const describeLeftOutPages = (): {
   count: number;
-  unmatchedNames: string[];
-  unmatchedWildcards: string[];
-} => {
-  const unmatched = (BascikConfig.pages?.excludeFromBuild ?? []).filter(
+  unmatched: string[];
+} => ({
+  count: [...leftOutPaths].filter((path) => path.endsWith(".html")).length,
+  unmatched: (BascikConfig.pages?.excludeFromBuild ?? []).filter(
     (entry) => !matchedEntries.has(entry),
-  );
-  return {
-    count: leftOutPages.size,
-    unmatchedNames: unmatched.filter((entry) => !WILDCARD.test(entry)),
-    unmatchedWildcards: unmatched.filter((entry) => WILDCARD.test(entry)),
-  };
+  ),
+});
+
+/**
+ * The files an earlier build wrote that the option now leaves out and that are
+ * still in the output, sorted. Only a targeted build has any: a full build
+ * starts from an empty output folder. A page or asset has its source's path;
+ * what a left-out `[param]` template generated is known only to the ownership
+ * inventory. A file that another page writes now is not an earlier copy.
+ */
+export const leftOutFilesInOutput = (
+  owners: Pick<OwnershipEntry, "relSource" | "outputs">[],
+): string[] => {
+  const files = new Set(leftOutPaths);
+  const current = new Set<string>();
+  for (const { relSource, outputs } of owners) {
+    const sourceNamed = entriesNaming(withoutPagesPrefix(relSource)).length > 0;
+    for (const { file } of outputs)
+      (sourceNamed || entriesNaming(file).length > 0 ? files : current).add(
+        file,
+      );
+  }
+  return [...files]
+    .filter(
+      (file) =>
+        !current.has(file) &&
+        existsSync(join(BascikConfig.directory.out, file)),
+    )
+    .sort();
 };

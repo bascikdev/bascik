@@ -59,6 +59,8 @@ Running `npx create-bascik <name>` writes this structure:
       404.html
       css/
         styles.css
+      drafts/
+        README.md
     components/
       site-meta/
         site-meta.html
