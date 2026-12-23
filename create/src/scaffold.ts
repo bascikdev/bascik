@@ -169,7 +169,7 @@ export const PACKAGE_JSON = (
           ...(cloudflare && { "@bascik/adapter-cloudflare": "^1.0.0" }),
           ...(netlify && { "@bascik/adapter-netlify": "^1.0.0" }),
           "@bascik/language-server": LANGUAGE_SERVER_RANGE,
-          "@playwright/test": "^1.62.0",
+          "@playwright/test": "^1.63.0",
           "@types/node": "^24.0.0",
           "@vitest/coverage-v8": "^5.0.3",
           vitest: "^5.0.3",
@@ -271,7 +271,10 @@ export default defineConfig({
     // Playwright runs the command beside this config; the site is one up.
     cwd: '..',
     command: 'npx bascik --build && npx bascik --server --port 8080',
-    env: { BASCIK_SITE_URL: siteUrl },
+    // A handler that sends mail or calls a paid service can skip it when
+    // process.env.BASCIK_CHECKS is '1'. A server you started yourself on this
+    // port is reused as it is, without the variable: stop it first.
+    env: { BASCIK_SITE_URL: siteUrl, BASCIK_CHECKS: '1' },
     url: 'http://localhost:8080',
     reuseExistingServer: !process.env.CI,
   },

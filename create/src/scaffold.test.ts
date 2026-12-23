@@ -601,7 +601,7 @@ describe("PACKAGE_JSON", () => {
     expect(pkg.devDependencies["@bascik/language-server"]).toBeDefined();
     expect(pkg.devDependencies.vitest).toBeDefined();
     expect(pkg.devDependencies["@vitest/coverage-v8"]).toBeDefined();
-    expect(pkg.devDependencies["@playwright/test"]).toBeDefined();
+    expect(pkg.devDependencies["@playwright/test"]).toBe("^1.63.0");
   });
 
   it("includes Bascik as a dependency", () => {
@@ -841,7 +841,14 @@ describe("PLAYWRIGHT_CONFIG", () => {
     expect(PLAYWRIGHT_CONFIG).toContain("process.env.BASCIK_SITE_URL");
     expect(PLAYWRIGHT_CONFIG).toContain("new URL('../.env', import.meta.url)");
     expect(PLAYWRIGHT_CONFIG).toMatch(
-      /webServer:\s*\{[^}]*\benv:\s*\{\s*BASCIK_SITE_URL:\s*siteUrl\s*\}/,
+      /webServer:\s*\{[^}]*\benv:\s*\{[^}]*\bBASCIK_SITE_URL:\s*siteUrl\b/,
+    );
+  });
+
+  it("misuse: tells the server it starts that tests are running, so a handler can skip sending real mail", () => {
+    // The value is a string because Playwright passes it through the environment.
+    expect(PLAYWRIGHT_CONFIG).toMatch(
+      /webServer:\s*\{[^}]*\benv:\s*\{[^}]*\bBASCIK_CHECKS:\s*(['"])1\1/,
     );
   });
 });

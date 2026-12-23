@@ -51,6 +51,7 @@ Server, stream, and API logic: put it in a `.ts` module (beside the one page or 
 - Instances share their test ids. Pick one with `.filter({ hasText: "..." })`, or give it its own with `data-testid` on the usage tag in the test page, which replaces the root's.
 - Never use scoped names (`.bascik__my-card__title`), positional `.nth(N)` chains, or `locator('..')` traversal to reach an element.
 - Put two instances of a component on a test page and assert they act independently; that catches the class-selector pitfall.
+- Keep tests from sending real messages: set `BASCIK_CHECKS: "1"` in `webServer.env` (new projects have it), and skip only the call that sends mail or reaches a paid service when `process.env.BASCIK_CHECKS === "1"`. A server already running on the port is reused without it, so stop it first. Details: `read-doc.mjs /testing/e2e-testing`.
 - Test against the production build (`bascik --build` served statically, or `bascik --server`), not only the dev server: script placement and identifiers differ.
 
 ```ts

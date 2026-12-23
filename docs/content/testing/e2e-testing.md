@@ -39,12 +39,39 @@ export default defineConfig({
     // Playwright runs the command beside this config; the site is one up.
     cwd: "..",
     command: "npx bascik --build && npx bascik --server --port 8080",
-    env: { BASCIK_SITE_URL: siteUrl },
+    // A handler that sends mail or calls a paid service can skip it when
+    // process.env.BASCIK_CHECKS is "1". A server you started yourself on this
+    // port is reused as it is, without the variable: stop it first.
+    env: { BASCIK_SITE_URL: siteUrl, BASCIK_CHECKS: "1" },
     url: "http://localhost:8080",
     reuseExistingServer: !process.env.CI,
   },
 });
 ```
+
+## Keep Tests from Sending Real Messages
+
+The config above starts the site with `BASCIK_CHECKS=1`. Bascik itself does nothing with it; it is there for your code to read. In a handler that sends mail, charges a card, or calls another service, skip that one call and answer as usual, so the test still covers validation and the reply:
+
+```ts
+// src/api/contact.ts
+import { sendEmail } from "../lib/email.ts";
+
+export async function POST(request: Request) {
+  const form = await request.formData();
+  const email = String(form.get("email") ?? "");
+  if (!email.includes("@")) {
+    return Response.json({ error: "Enter an email address." }, { status: 400 });
+  }
+
+  if (process.env.BASCIK_CHECKS !== "1") await sendEmail({ email });
+  return Response.json({ ok: true });
+}
+```
+
+> **Stop your own server first.** Outside CI, Playwright reuses a server that already answers on port 8080, such as `npm run dev`. That server was started without `BASCIK_CHECKS`, so its handlers send for real. To make Playwright refuse instead of reusing it, set `reuseExistingServer: false`.
+
+Projects created with `create-bascik` 1.1.5 or newer have this setting. In an older one, add `BASCIK_CHECKS: "1"` to `webServer.env` in `e2e/playwright.config.ts`.
 
 ## Identifier Minification & Locator Strategy
 

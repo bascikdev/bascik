@@ -9,6 +9,12 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Changed
+
+- `create-bascik` 1.1.5: in a new project, `npm run e2e` starts the site with `BASCIK_CHECKS=1`, so an API route or server script that sends mail or calls a paid service can skip that call while tests run (`if (process.env.BASCIK_CHECKS !== "1") await sendEmail(...)`). Nothing is skipped unless your code reads it, and a server you already have running on port 8080 is reused without it, so stop that one first. New projects also ask for `@playwright/test` `^1.63.0`, the first release whose reporters get each step's details, such as the locator, apart from its title. For an existing project, add `BASCIK_CHECKS: "1"` to `webServer.env` in `e2e/playwright.config.ts`. The `bascik-testing` agent skill says the same. See [End-to-End Testing](https://bascik.dev/testing/e2e-testing#keep-tests-from-sending-real-messages).
+
 ## [1.3.0] - 2026-12-21
 
 ### Added
