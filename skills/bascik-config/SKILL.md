@@ -19,6 +19,7 @@ Create `bascik.config.ts` only after naming a concrete requirement that differs 
 - `pipeline.exec` for an existing lifecycle script (Tailwind, esbuild bundle, feed, search index)
 - `pipeline.watchPaths` for helpers or content outside pages and components
 - `base` for a subdirectory deployment
+- `pages.excludeFromBuild` for drafts and other pages only the dev server should serve
 - `sourcePositions` when a tool edits source from the rendered dev page (dev server only)
 - `sourceHashes` when a tool writes source files and must know the dev page it sees was compiled from its write (dev server only); see `/configuration#sourcehashes`
 - `originMarkers` when a tool shows what made each element of a dev page: a component, a slot, or a build, server or stream script, with file and line (dev server only); see `/configuration#originmarkers`
@@ -136,6 +137,7 @@ It lists every site with its component roots, import root, base, and Bascik vers
 
 - Everything public lives under `directory.pages` (images, fonts, downloads, standalone CSS and JS) and is copied to `dist/` with the same structure. CSS and JS there are minified by `--build` automatically.
 - Never copied: dotfiles and dot-directories (unless `security.hideDotfiles: false`), `node_modules`, `.html` (compiled instead), `.ts`, `.mjs`, `.cjs`, `.mts`, `.cts`, `.map`, `.md`, test and spec files, and inlined stylesheets. `assets.exclude` adds globs relative to `directory.pages`.
+- To keep a page out of production, use `pages: { excludeFromBuild: ['drafts/**'] }` (Bascik 1.4.0 or newer): `bascik --build` leaves out every page and asset the entries name, the sitemap and `post` scripts that read `dist/` never see them, and the dev server still serves them. Entries are relative to `directory.pages`, case matters, `[slug]` is literal, and `!` is rejected. A wildcard entry matches files, so write `**/drafts/**`, not `**/drafts`; a full build warns about every entry that matches nothing, so keep a `README.md` in a drafts folder that may be empty. Details: `read-doc.mjs /configuration`.
 - Exception: `src/pages/.well-known/` (top level only) is published to `/.well-known/` for RFC 8615 files such as `security.txt` or `assetlinks.json`. Dotfiles inside it stay private, the deny-list still applies to its files, and files need an extension to be served as assets.
 - `src/pages/404.html` becomes `dist/404.html`, which static hosts and both Bascik servers serve for unknown paths.
 - `src/pages/500.html` is used only by `bascik --server`. Do not port a 500 page into a static site.

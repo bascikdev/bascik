@@ -233,6 +233,16 @@ export interface ScopingOptions {
   deduplicateCss: boolean;
 }
 
+export interface PagesOptions {
+  /**
+   * Pages that `bascik --build` leaves out and the dev server still serves,
+   * such as `drafts/**`. Entries are files, folders or `node:path` globs
+   * relative to `directory.pages`; `[` and `]` are literal. Other files an
+   * entry names (an image in `drafts/`) are left out too. Default `[]`.
+   */
+  excludeFromBuild: string[];
+}
+
 export interface ComponentsOptions {
   /**
    * Hyphenated tags owned by a browser custom element or third-party library,
@@ -548,6 +558,7 @@ export interface ServerHooks {
 
 export interface BascikConfigOptions {
   directory: DirectoryOptions;
+  pages: PagesOptions;
   components: ComponentsOptions;
   scoping: ScopingOptions;
   minify: MinifyOptions;
@@ -599,6 +610,7 @@ export interface BascikConfigOptions {
 
 export type UserConfig = {
   directory?: DirectoryInput;
+  pages?: Partial<PagesOptions>;
   components?: {
     external?: string[];
     runtime?: string[];

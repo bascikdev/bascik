@@ -142,6 +142,10 @@ import {
 import { loadComponentJobs } from "./request-render-node.ts";
 import { generateSitemapFiles } from "./sitemap.ts";
 import { filterPagesByOnlyGlobs } from "./targeted-build.ts";
+import {
+  describeLeftOutPages,
+  isOutputLeftOutOfBuild,
+} from "./build-exclusions.ts";
 import type {
   ComponentList,
   RouteEntry,
@@ -1226,6 +1230,25 @@ registerExitStopper(
   { teardownOnly: true },
 );
 
+const reportLeftOutPages = (): void => {
+  const { count, unmatched } = describeLeftOutPages();
+  if (count > 0)
+    logInfo(
+      `left out of the build: ${count} page${count === 1 ? "" : "s"} (pages.excludeFromBuild)`,
+    );
+  // A targeted build reads only some templates, so it cannot tell whether an
+  // entry names a page another template generates.
+  if (BascikConfig.only && BascikConfig.only.length > 0) return;
+  // A warning for a wildcard too, though its folder may only be waiting for a
+  // first draft: a misspelled "draft/**" looks the same and publishes pages.
+  for (const entry of unmatched)
+    console.warn(
+      `[bascik] warning: pages.excludeFromBuild "${entry}" matches nothing, so it leaves nothing out. ` +
+        `Check its spelling and case: it is relative to directory.pages, such as "drafts/**" or "about.html". ` +
+        `An empty folder matches nothing either; a README.md in it is enough.`,
+    );
+};
+
 export const processAllPages = async (options?: { useWorkers?: boolean }) => {
   logInfo(colorOut.dim("Starting transpiling..."));
   resetModuleCheckerForBuild();
@@ -1358,6 +1381,15 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
   // list order, before anything is compiled or written.
   const pathToSource = new Map<string, string>();
   const allJobs = jobBatches.flat().filter((job) => {
+    // A page a template generates is known only now. Its template is still an
+    // owner, so a targeted build prunes the copy an earlier build wrote.
+    if (isOutputLeftOutOfBuild(job.relativePagePath)) {
+      ownershipTracker.recordOwner(
+        job.pagePath,
+        getRelativePath(job.pagePath, "pages"),
+      );
+      return false;
+    }
     const conflict = claimOutputPath(pathToSource, job);
     if (!conflict) return true;
     expansionErrors.push(
@@ -1539,6 +1571,7 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
 
   if (BascikConfig.isBuild) {
     await generateSitemapFiles(relativePaths);
+    reportLeftOutPages();
   }
 
   // The wall time covers every build-script child process, which no page line

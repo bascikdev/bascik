@@ -9,7 +9,7 @@
     "check": "bascik --check"
   },
   "dependencies": {
-    "@bascik/bascik": "^1.2.0",
+    "@bascik/bascik": "^1.4.0",
     "marked": "^18.0.14"
   },
   "devDependencies": {

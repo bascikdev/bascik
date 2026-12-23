@@ -107,6 +107,8 @@ Running `bascik --build` produces:
 - **CSS and JS**: page-adjacent files from `src/pages/`, processed by configured minifiers
 - **Static assets**: eligible images, fonts, downloads, and other files from `src/pages/`, preserving their relative paths
 
+To keep drafts out of the build and still see them in the dev server, name them in [`pages.excludeFromBuild`](/configuration#pagesexcludefrombuild).
+
 The output uses root-relative paths (e.g. `/css/styles.css`).
 
 > **No `file://`.** Files must be served from an HTTP server; opening them directly with `file://` will break asset loading.

@@ -32,6 +32,15 @@ Bascik guarantees strict, deterministic execution ordering across all compilatio
 
 This guarantee ensures that `pre` scripts can reliably generate source files or data dependencies needed by build scripts and components, while `post` scripts can safely inspect or transform final compiled assets in `dist/`.
 
+## Pages Left Out of a Build
+
+`pages.excludeFromBuild` is applied in two places, both through `lib/build-exclusions.ts`, and only when `isBuild` is set:
+
+- `readPagesDirectory` (`file-system.ts`) drops the source files an entry names. Page listing, the asset copy, inlined stylesheets and the sitemap all read the pages folder through it.
+- `processAllPages` (`processing.ts`) drops the page jobs whose output path an entry names, once route templates are expanded.
+
+A generated page that is left out still records its template as an owner, so a targeted build removes its earlier copy. It warns about any other copy.
+
 ## Artifact Accounting Ownership
 
 Artifact accounting has a **single owner**: the main-thread disk writer. Collector state is process-local, so worker-local collectors can never reach the main thread. Every emitted artifact funnels through one owner so serial and worker builds record identical manifest and CSP metadata.

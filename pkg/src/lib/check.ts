@@ -1118,7 +1118,7 @@ const checkProjectFiles = async (options: {
       items.push({
         category: "inlined-stylesheet-link",
         severity: "warning",
-        message: inlinedStylesheetLinkMessage(link.href),
+        message: inlinedStylesheetLinkMessage(link),
         locations: [
           {
             filePath: toDisplay(filePath),
@@ -1633,11 +1633,11 @@ const CATEGORY_META: Record<string, { title: string; description: string }> = {
       "Configuration keys, values, and path references that need correction.",
   },
   "inlined-stylesheet-link": {
-    title: "Links to a stylesheet assets.inlineStyles inlines",
+    title: "Links to a stylesheet that is not in the output",
     description:
-      "assets.inlineStyles puts these stylesheets into every page's <head> and does\n" +
-      'not copy them to the output, so a <link rel="stylesheet"> to one answers\n' +
-      "404. Remove the <link>; the styles are already in the page.",
+      "assets.inlineStyles puts a stylesheet into every page's <head> instead of\n" +
+      "copying it to the output, and pages.excludeFromBuild leaves one out. A\n" +
+      '<link rel="stylesheet"> to either answers 404. Each line says what to do.',
   },
   "missing-site-url": {
     title: "Missing site URL",

@@ -204,7 +204,7 @@ Press Enter, or pass `-y`, and they run the skills CLI for you. They install eve
 
 The skills come from the release tag of the Bascik version being set up, such as `bascikdev/bascik#v1.3.0`:
 
-- **`npm create bascik`:** a new project depends on `^1.2.0`, so npm installs the newest 1.x. `npm create bascik` asks the npm registry which release that is when it creates the project.
+- **`npm create bascik`:** a new project depends on `^1.4.0`, so npm installs the newest 1.x. `npm create bascik` asks the npm registry which release that is when it creates the project.
 - **`bascik init`:** uses the version it runs.
 
 When the registry cannot be reached, or the tag cannot be found, the skills come from the default branch.

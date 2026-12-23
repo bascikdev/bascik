@@ -182,6 +182,8 @@ export default {
 
 The build cannot produce absolute URLs without a base URL, and a warning on every zero-config build would train you to ignore Bascik warnings.
 
+Pages named in [`pages.excludeFromBuild`](/configuration#pagesexcludefrombuild) are not built, so they are never listed.
+
 ## Build-only
 
 Sitemap and robots.txt are only generated during a full `bascik --build`. The dev server does not write these files, and a targeted `--only` build skips them with a warning that the existing files may be stale.

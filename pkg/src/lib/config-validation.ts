@@ -139,6 +139,7 @@ export const DEFAULT_IMPORT_ROOT = "src";
 /** Nested map of every known config key. Leaf value is null. */
 const KNOWN_KEYS: Record<string, unknown> = {
   directory: { pages: null, components: null, out: null, api: null },
+  pages: { excludeFromBuild: null },
   components: {
     external: null,
     runtime: null,
@@ -273,6 +274,7 @@ const BUILD_TIME_ONLY_KEYS: readonly (readonly [string, string])[] = [
   ["security", "blockCodeBindings"],
   ["security", "stripDirectiveScripts"],
   ["components", "expansionLimits"],
+  ["pages", "excludeFromBuild"],
 ];
 
 const KNOWN_EXEC_ENTRY_KEYS = [
@@ -1149,6 +1151,33 @@ export const validateConfigShape = (
     }
   }
 
+  /* pages */
+  if (isPlainObject(raw.pages) && raw.pages.excludeFromBuild !== undefined) {
+    const excluded = raw.pages.excludeFromBuild;
+    if (!Array.isArray(excluded)) {
+      push(
+        "pages.excludeFromBuild",
+        excluded,
+        'expected an array of paths or globs like ["drafts/**"]',
+      );
+    } else {
+      excluded.forEach((entry, index) => {
+        if (!isPlausibleGlob(entry) || entry.trim() === "")
+          push(
+            `pages.excludeFromBuild[${index}]`,
+            entry,
+            'expected a page, folder or glob relative to directory.pages, like "drafts/**"',
+          );
+        else if (entry.startsWith("!"))
+          push(
+            `pages.excludeFromBuild[${index}]`,
+            entry,
+            'an entry cannot start with "!": list only what a build leaves out',
+          );
+      });
+    }
+  }
+
   /* components */
   if (isPlainObject(raw.components) && raw.components.external !== undefined) {
     const external = raw.components.external;
@@ -1274,6 +1303,7 @@ type Push = (key: string, value: unknown, message: string) => void;
 /** Top-level sections that only take an object (minify, security and contentSecurityPolicy check their own forms). */
 const OBJECT_SECTIONS = [
   "directory",
+  "pages",
   "components",
   "scoping",
   "assets",

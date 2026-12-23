@@ -25,6 +25,7 @@ In this repository the site lists `../components` as a second component folder t
 
 `bascik.config.ts`:
 
+- `pages.excludeFromBuild` keeps `src/pages/drafts/` for pages that are not ready: they open in the dev server and are left out of the build, the sitemap, and `llms.txt`. Move a page out of the folder to publish it.
 - `pipeline.watchPaths` rebuilds pages in the dev server when a post or a helper in `src/lib/` changes.
 - The blog pages and the home page call `getPosts()`, which reads a directory. The [build script cache](https://bascik.dev/scripts/build) keys only on files a script names literally, so those pages are excluded from it; otherwise a new post would not appear.
 - Two `post` exec scripts read the finished output: `scripts/feed.ts` writes `feed.xml`, and `scripts/llms-txt.ts` writes `llms.txt`.

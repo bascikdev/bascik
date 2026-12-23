@@ -30,6 +30,7 @@ export const KNOWN_DEFAULTS = {
   "directory.components": ["src/components"],
   "directory.out": "dist",
   "directory.api": "src/api",
+  "pages.excludeFromBuild": [],
   "components.external": [],
   "components.runtime": [],
   "components.expansionLimits.maxInstances": 10000,
