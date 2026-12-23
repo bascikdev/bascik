@@ -371,13 +371,12 @@ async function run(project: Project): Promise<BuildResult> {
     config,
     [
       "// Written by bascik-studio for its own build of the site. Do not edit.",
-      // Bascik has read the environment and .env before it loads this file,
-      // so an address set in either is kept. The project's config is
-      // imported after this line because it may read the address too.
-      `process.env.BASCIK_SITE_URL ||= ${JSON.stringify(PLACEHOLDER_SITE_URL)};`,
       own
-        ? `const original = await import(${JSON.stringify(pathToFileURL(own).href)});`
+        ? `import * as original from ${JSON.stringify(pathToFileURL(own).href)};`
         : "const original = {};",
+      // An address from the environment, .env or the project's own config is
+      // set by now and is kept; a blank one counts as none.
+      `process.env.BASCIK_SITE_URL ||= ${JSON.stringify(PLACEHOLDER_SITE_URL)};`,
       "const config = original.default ?? {};",
       "export default {",
       "  ...config,",

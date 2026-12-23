@@ -739,6 +739,13 @@ test("every new tool's description says what to tell the person after", () => {
   }
 });
 
+test("build_site says a site it builds may still need its web address to publish", () => {
+  const { tools } = setup();
+  expect(
+    tools.find((tool) => tool.name === "build_site")!.description,
+  ).toContain("publishing can still stop until BASCIK_SITE_URL is set");
+});
+
 test("set_tokens says how a design from another tool comes in: tokens first, never that tool's code", () => {
   const tool = studioTools(testProject({})).find(
     (each) => each.name === "set_tokens",

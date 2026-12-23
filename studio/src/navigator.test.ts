@@ -535,33 +535,41 @@ test(
 );
 
 test.each([
-  ["none", undefined, undefined, "http://localhost:8080"],
-  ["one in .env", undefined, "https://books.example", "https://books.example"],
+  ["none", {}, "http://localhost:8080"],
+  ["one in .env", { file: "https://books.example" }, "https://books.example"],
   [
     "one in the environment",
-    "https://shop.example",
-    "https://books.example",
+    { environment: "https://shop.example", file: "https://books.example" },
     "https://shop.example",
   ],
+  [
+    "one in the site's config",
+    { config: "https://mine.example" },
+    "https://mine.example",
+  ],
+  ["a blank one", { environment: "" }, "http://localhost:8080"],
 ])(
-  "build_site with %s set gives the site's config and scripts the right address",
+  "build_site with %s set gives the site's scripts the right address",
   { timeout: 120_000 },
-  async (_name, environment, inFile, expected) => {
-    vi.stubEnv("BASCIK_SITE_URL", environment);
+  async (
+    _name,
+    set: { environment?: string; file?: string; config?: string },
+    expected,
+  ) => {
+    vi.stubEnv("BASCIK_SITE_URL", set.environment);
     const project = testProject({
-      "bascik.config.ts": `import { writeFileSync } from "node:fs";
-writeFileSync("config-saw.txt", process.env.BASCIK_SITE_URL ?? "");
+      "bascik.config.ts": `${set.config ? `process.env.BASCIK_SITE_URL ||= "${set.config}";` : ""}
 export default { pipeline: { exec: [{ script: "scripts/address.ts", phase: "post" }] } };`,
       "scripts/address.ts": `import { writeFileSync } from "node:fs";
 writeFileSync("script-saw.txt", process.env.BASCIK_SITE_URL ?? "");`,
       "src/pages/index.html":
         "<!doctype html><html lang=en><head><title>Home</title></head><body><h1>Home</h1></body></html>",
-      ...(inFile ? { ".env": `BASCIK_SITE_URL=${inFile}\n` } : {}),
+      ...(set.file ? { ".env": `BASCIK_SITE_URL=${set.file}\n` } : {}),
     });
     const result = await buildSite(project);
     expect(result.ok, result.output).toBe(true);
-    for (const file of ["config-saw.txt", "script-saw.txt"]) {
-      expect(readFileSync(join(project.root, file), "utf8")).toBe(expected);
-    }
+    expect(readFileSync(join(project.root, "script-saw.txt"), "utf8")).toBe(
+      expected,
+    );
   },
 );
