@@ -186,7 +186,7 @@ Handlers parse bodies using standard WHATWG methods such as `await request.json(
 
 - **Streaming Size Enforcement (`http.maxBodySize`):** The maximum request body size defaults to `1048576` bytes (1 MB) and can be customized in `bascik.config.ts`. A value of `0` or less disables the limit. One route can have its own limit through [`http.apiRoutes`](/configuration#http), such as `{ "/api/upload": { maxBodySize: 26214400 } }`.
 - **Stream Counting:** Bytes are counted on the fly as they stream from the client. Bascik never buffers an unbounded payload in memory to measure it.
-- **Payload Rejection:** If the payload exceeds the limit, the handler's body stream errors and Bascik responds with `413 Payload Too Large`, on `bascik --server` with `Connection: close`.
+- **Payload Rejection:** If the payload exceeds the limit, the handler's body stream errors and Bascik responds with `413 Payload Too Large`, on `bascik --server` with `Connection: close`. A handler that catches the failed read sends its own answer, and one that never reads the body is not stopped when the client sent no `Content-Length`.
 - **Declared Length:** A `Content-Length` above the limit is answered `413` before the handler runs, even for a handler that never reads its body.
 - **Method Policy First:** a method the route does not export still gets `405` with `Allow`, and an automatic `OPTIONS` still gets `204`.
 - **Expect:** A client that sends `Expect: 100-continue` with such a length gets the `413` without a `100 Continue`, so it never uploads the body.

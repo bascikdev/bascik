@@ -1141,7 +1141,8 @@ export const dispatchApiHandler = async (
     const error = result.error ?? new Error("API route handler failed");
     const owned = options.classifyError?.(error);
     if (owned) return owned;
-    if ((error as { name?: unknown }).name === "PayloadTooLargeError")
+    // Only the limit's own error: a handler's error of that name is a 500.
+    if (maxBodySize > 0 && error instanceof PayloadTooLargeError)
       return text(PAYLOAD_TOO_LARGE_BODY, 413);
     if (result.timedOut) {
       options.onError?.(

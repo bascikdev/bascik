@@ -477,7 +477,7 @@ server.listen(port, () => console.log(`Listening on http://localhost:${port}`));
 What each part does:
 
 - **Paths.** The decoded pathname is refused when it is unsafe (`isUnsafePathname`) or names a dotfile (`hasHiddenSegment`), as on every Bascik host. This handler assumes the site's `base` is `/`; under another base, strip `graph.base` from the pathname before page lookup, as the Cloudflare adapter does.
-- **API routes.** `matchApiRoute` finds the route and its params; `dispatchApiHandler` applies the method rules (405 with `Allow`, derived `HEAD`, automatic `OPTIONS`), the `graph.apiTimeoutMs` deadline, the route's `maxBodySize` (413 for a larger request body, with or without a `Content-Length`; a `GET` or `HEAD` handler gets no body) and the generic 500.
+- **API routes.** `matchApiRoute` finds the route and its params; `dispatchApiHandler` applies the method rules (405 with `Allow`, derived `HEAD`, automatic `OPTIONS`), the `graph.apiTimeoutMs` deadline, the route's `maxBodySize` (413 for a larger request body, as the handler reads it when there is no `Content-Length`; a `GET` or `HEAD` handler gets no body) and the generic 500.
 - **Pages.** `pageLookupCandidates` tries every alias of a page path.
   - A page with no stream script, or a `HEAD` request, is composed in full with `composeBufferedResponse`.
   - Otherwise `streamComposedResponse` waits for the server scripts, so a failure there is still a 500 page, and then streams the rest.

@@ -11,6 +11,7 @@ import {
   composeBufferedResponse,
   streamComposedResponse,
   dispatchApiHandler,
+  PayloadTooLargeError,
   invokeWithDeadline,
   STREAM_LOOKAHEAD,
   type ExecutionPlan,
@@ -1177,7 +1178,7 @@ describe("dispatchApiHandler: maxBodySize", () => {
 
   /** A body of `chunks` chunks of 10 bytes that counts what is taken from it. */
   const source = (chunks: number) => {
-    const seen = { pulled: 0, cancelled: false };
+    const seen = { pulled: 0, canceled: false };
     const stream = new ReadableStream<Uint8Array>(
       {
         pull(controller) {
@@ -1186,7 +1187,7 @@ describe("dispatchApiHandler: maxBodySize", () => {
           controller.enqueue(new Uint8Array(10));
         },
         cancel() {
-          seen.cancelled = true;
+          seen.canceled = true;
         },
       },
       { highWaterMark: 0 },
@@ -1238,7 +1239,7 @@ describe("dispatchApiHandler: maxBodySize", () => {
         onError,
       });
       expect(res.status).toBe(413);
-      expect(seen).toEqual({ pulled: 3, cancelled: true });
+      expect(seen).toEqual({ pulled: 3, canceled: true });
       expect(onError).not.toHaveBeenCalled();
     },
   );
@@ -1308,7 +1309,7 @@ describe("dispatchApiHandler: maxBodySize", () => {
       maxBodySize: 20,
     });
     expect(res.status).toBe(200);
-    expect(seen).toEqual({ pulled: 0, cancelled: true });
+    expect(seen).toEqual({ pulled: 0, canceled: true });
   });
 
   it("a handler that catches the failed read gives its own answer", async () => {
@@ -1348,6 +1349,35 @@ describe("dispatchApiHandler: maxBodySize", () => {
       });
     expect((await at("PUT")).status).toBe(405);
     expect((await at("OPTIONS")).status).toBe(204);
+  });
+
+  it.each([[undefined], [0], [20]])(
+    "maxBodySize %s: a handler's own error named PayloadTooLargeError is a reported 500",
+    async (max) => {
+      const error = Object.assign(new Error("Cover image too large"), {
+        name: "PayloadTooLargeError",
+      });
+      const onError = vi.fn();
+      const POST = () => {
+        throw error;
+      };
+      const res = await dispatchApiHandler(
+        { POST },
+        post(source(1).stream),
+        ctx,
+        { maxBodySize: max, onError },
+      );
+      expect(res.status).toBe(500);
+      expect(onError).toHaveBeenCalledWith(expect.any(String), error);
+    },
+  );
+
+  it("without a limit, even a PayloadTooLargeError a handler throws is a 500", async () => {
+    const POST = () => {
+      throw new PayloadTooLargeError();
+    };
+    const res = await dispatchApiHandler({ POST }, post(source(1).stream), ctx);
+    expect(res.status).toBe(500);
   });
 
   it.each([[undefined], [0]])("maxBodySize %s is no limit", async (max) => {
