@@ -4,7 +4,13 @@ import { zoomKey } from "./zoom.ts";
 import { ARROW, markFile, movesFor } from "../../lib/moves.ts";
 import { deviceName, frameName, humanize, pageName } from "../../lib/names.ts";
 import { mode as wordsMode, say as words } from "../../lib/words.ts";
-import type { Command, MenuState, ViewSize } from "../../lib/menu.ts";
+import {
+  MENU_STALE,
+  type Command,
+  type MenuState,
+  type Opened,
+  type ViewSize,
+} from "../../lib/menu.ts";
 import {
   oneAtATime,
   READ_LIMIT_MS,
@@ -63,6 +69,12 @@ interface Place {
   last: boolean;
 }
 
+/** Something for the selected element's page to do, once. `version` is the
+ * file's as the page was drawn, when a right-click menu asked for it. */
+interface ToPicked extends Opened {
+  type: "enter" | "edit-text";
+}
+
 /** True while a state for the menu bar is waiting to be sent (publish). */
 let publishing = false;
 const VIEW_KEY = "bascik-studio-view";
@@ -105,6 +117,8 @@ const shown = new Map<
     /** True when it was loaded again RELOAD_TRIES times and is still not ready. */
     gaveUp?: boolean;
     pathname?: string;
+    /** What its page is told once it is ready (tellPicked). */
+    pending?: ToPicked;
     /** The origin this frame's page is served from, and speaks from. */
     origin: string;
   }
@@ -544,9 +558,12 @@ function add(frame: Frame, src: URL): HTMLElement {
  * frame whose page has not said it is ready is loaded again (ready.ts,
  * `reloadDelay`: after 2 seconds, 4, then 8, at most RELOAD_TRIES times).
  * A page that is still not ready then is left as it is, and the status says
- * so: a frame never reloads on its own forever.
+ * so: a frame never reloads on its own forever. A page that is loaded again
+ * later starts over, and the wait before it is forgotten.
  */
+const loadTimers = new Map<string, ReturnType<typeof setTimeout>>();
 function loadAgainUntilReady(id: string, tries = 0): void {
+  clearTimeout(loadTimers.get(id));
   const delay = reloadDelay(tries);
   if (delay === null) {
     const entry = shown.get(id);
@@ -556,13 +573,25 @@ function loadAgainUntilReady(id: string, tries = 0): void {
     }
     return;
   }
-  setTimeout(() => {
+  const timer = setTimeout(() => {
     const entry = shown.get(id);
     if (!entry || entry.ready) return;
     const view = part<HTMLIFrameElement>(entry.element, "view");
     view.src = view.src;
     loadAgainUntilReady(id, tries + 1);
   }, delay);
+  loadTimers.set(id, timer);
+}
+
+/**
+ * Until a frame's page says it is ready, in-frame.js is not running in it:
+ * the page cannot catch a pinch or Ctrl+wheel, a click would follow a link
+ * and a right click would open the browser's own menu. So the frame takes no
+ * pointer, and the canvas under it zooms instead of the browser.
+ */
+function waitForPage(id: string, element: HTMLElement): void {
+  element.dataset.waiting = "";
+  loadAgainUntilReady(id);
 }
 
 /**
@@ -621,15 +650,10 @@ async function readCanvas(): Promise<void> {
       ready: entry?.ready ?? false,
       gaveUp: entry?.gaveUp,
       pathname: entry?.pathname,
+      pending: entry?.pending,
       origin: entry?.origin ?? src.origin,
     });
-    if (!entry) {
-      // Until its page says it is ready, the page cannot catch a pinch or
-      // Ctrl+wheel (in-frame.js is not running yet), so the frame takes no
-      // pointer and the canvas under it zooms instead of the browser.
-      element.dataset.waiting = "";
-      loadAgainUntilReady(frame.id);
-    }
+    if (!entry) waitForPage(frame.id, element);
     drawFrame(frame, element);
   }
   for (const [id, { element }] of shown) {
@@ -1300,7 +1324,18 @@ function pick(next: Pick | null): void {
   publish();
 }
 
-const frameOfWindow = (page: MessageEventSource | null): string | null => {
+/**
+ * The frame a message came from. A page's last words (typed words, that it
+ * is leaving) can arrive once it is gone, and then name no window: they are
+ * taken by the address the page was served from, when one frame alone has it.
+ */
+const frameOf = (page: MessageEventSource | null, origin: string) => {
+  if (page === null) {
+    const [only, ...others] = [...shown].filter(
+      ([, entry]) => entry.origin === origin,
+    );
+    return only && others.length === 0 ? only[0] : null;
+  }
   for (const [id, { element }] of shown) {
     if (part<HTMLIFrameElement>(element, "view").contentWindow === page) {
       return id;
@@ -1337,7 +1372,7 @@ window.addEventListener("message", (event) => {
   // Only a page of the project, in one of the canvas's own frames, speaking
   // from that frame's own origin, is heard.
   if (event.data?.studio !== true) return;
-  const frame = frameOfWindow(event.source);
+  const frame = frameOf(event.source, event.origin);
   if (frame === null) return;
   const entry = shown.get(frame)!;
   if (event.origin !== entry.origin) return;
@@ -1382,6 +1417,19 @@ window.addEventListener("message", (event) => {
     );
     return;
   }
+  // Its page is being loaded again (every save ends in a reload). With
+  // Select off the person may have followed a link anywhere, so the frame is
+  // left alone.
+  if (message.type === "leaving") {
+    if (!entry.ready || !design) return;
+    entry.ready = false;
+    waitForPage(frame, entry.element);
+    return;
+  }
+  if (message.type === "changed-since") {
+    say("change", MENU_STALE);
+    return;
+  }
   if (message.type === "ready") {
     entry.ready = true;
     delete entry.element.dataset.waiting;
@@ -1391,6 +1439,8 @@ window.addEventListener("message", (event) => {
     tell({ type: "colors", ...pickColors() }, event.source as Window);
     tellFlagged(event.source as Window);
     tellMarked();
+    const { pending } = entry;
+    entry.pending = undefined;
     // A page loaded again (every save ends in a reload) is told again
     // which selected text can be typed over.
     if (editableAt !== null) {
@@ -1411,6 +1461,8 @@ window.addEventListener("message", (event) => {
     // A frame that has just drawn (or redrawn after a change) is told the
     // mode and the selection.
     tell({ type: "select", at: picked?.at ?? null }, event.source as Window);
+    if (pending && picked?.frame === frame && picked.at === pending.at)
+      tellPicked(pending);
   } else if (!onPage(entry)) {
     if (message.type === "select" || message.type === "move")
       say("change", navigatedNote);
@@ -1438,7 +1490,11 @@ window.addEventListener("message", (event) => {
     const y = number(message.y);
     if (x !== null && y !== null) {
       const at = onScreen(frame, x, y);
-      openContext(at.x, at.y);
+      openContext(
+        at.x,
+        at.y,
+        typeof message.version === "string" ? message.version : undefined,
+      );
     }
   } else if (
     message.type === "path" &&
@@ -1586,9 +1642,20 @@ document.addEventListener("studio:editable", (event) => {
   publish();
 });
 
-/** Tell the inspector to do something to the selected element. */
-const act = (detail: object) =>
-  document.dispatchEvent(new CustomEvent("studio:act", { detail }));
+/** Tell the inspector to do something to the selected element. `opened` is
+ * the element a right-click menu was opened on (openContext). */
+const act = (change: object, opened: Opened | null = null) =>
+  document.dispatchEvent(
+    new CustomEvent("studio:act", { detail: { change, opened } }),
+  );
+
+/** Show the panel's list of blocks to add below the selected element. */
+function focusInsert(opened: Opened | null = null): void {
+  openForSelection();
+  document.dispatchEvent(
+    new CustomEvent("studio:focus-insert", { detail: opened }),
+  );
+}
 
 /** Open a file in the side panel's source editor, at a line. */
 function openSource(at: string): void {
@@ -1609,20 +1676,26 @@ document.addEventListener("studio:open-file", (event) => {
   );
 });
 
-/** Select a component's own root, inside the frame, as a double click would. */
-function enter(at: string): void {
-  if (!picked) return;
-  const entry = shown.get(picked.frame);
-  const page = entry && part<HTMLIFrameElement>(entry.element, "view");
-  if (entry && page?.contentWindow) {
-    page.contentWindow.postMessage(
-      { studio: true, type: "enter", at },
-      entry.origin,
-    );
+/** Ask the selected element's page to do something once: `enter` selects a
+ * component's own root, as a double click would; `edit-text` starts typing.
+ * A page that is loading is asked when it is ready, so it is never lost. */
+function tellPicked(message: ToPicked): void {
+  const entry = picked ? shown.get(picked.frame) : undefined;
+  if (!entry) return;
+  if (!entry.ready) {
+    entry.pending = message;
+    return;
   }
+  part<HTMLIFrameElement>(entry.element, "view").contentWindow?.postMessage(
+    { studio: true, ...message },
+    entry.origin,
+  );
 }
 document.addEventListener("studio:enter", (event) =>
-  enter((event as CustomEvent<{ at: string }>).detail.at),
+  tellPicked({
+    type: "enter",
+    at: (event as CustomEvent<{ at: string }>).detail.at,
+  }),
 );
 
 /**
@@ -1630,10 +1703,17 @@ document.addEventListener("studio:enter", (event) =>
  * inspector; for a component's tag, go inside it or open its source; view
  * the element's source; move it (named for where it goes, moves.ts),
  * duplicate it, delete it. A move it cannot make is shown, off, with why.
+ *
+ * The rule: the menu stays open while its page is loaded again, and an item
+ * is carried out only on the element it was opened on. A mark is a line and
+ * a column, so once the file changed it may name another element: each item
+ * that acts on the element gives the file's version as the page was drawn
+ * from it (`version`), and is refused, in words, when the file has another.
  */
-function openContext(x: number, y: number): void {
+function openContext(x: number, y: number, version?: string): void {
   if (!picked) return;
   const at = picked.at;
+  const opened = { at, version };
   const inner = picked.inner ?? null;
   // The selected element's own step of the path (the path goes on to what
   // was under the pointer, inside it).
@@ -1673,7 +1753,9 @@ function openContext(x: number, y: number): void {
     ICONS.edit,
     () => {
       openForSelection();
-      document.dispatchEvent(new CustomEvent("studio:focus-inspector"));
+      document.dispatchEvent(
+        new CustomEvent("studio:focus-inspector", { detail: opened }),
+      );
     },
     "edit",
   );
@@ -1681,7 +1763,7 @@ function openContext(x: number, y: number): void {
     item(
       words("Type on the page", "Edit text in place"),
       ICONS.edit,
-      () => tell({ type: "edit-text", at }),
+      () => tellPicked({ type: "edit-text", ...opened }),
       "edit-text",
     );
   }
@@ -1689,7 +1771,7 @@ function openContext(x: number, y: number): void {
     item(
       words(`Edit the parts of ${humanize(name)}`, `Edit inside <${name}>`),
       ICONS.inside,
-      () => enter(at),
+      () => tellPicked({ type: "enter", ...opened }),
       "inside",
     );
     // The code is a developer's: in simple words it is not offered.
@@ -1710,7 +1792,7 @@ function openContext(x: number, y: number): void {
     item(
       move.label,
       ARROW[move.arrow],
-      () => act({ op: "step", by: move.by }),
+      () => act({ op: "step", by: move.by }, opened),
       `move-${move.by < 0 ? "back" : "ahead"}`,
       move.blocked,
     );
@@ -1718,16 +1800,16 @@ function openContext(x: number, y: number): void {
   item(
     words("Add a block below", "Add a component after"),
     ICONS.add,
-    () => COMMANDS["insert-block"](),
+    () => focusInsert(opened),
     "insert",
   );
   item(
     words("Make a copy", "Duplicate"),
     ICONS.duplicate,
-    () => act({ op: "duplicate" }),
+    () => act({ op: "duplicate" }, opened),
     "duplicate",
   );
-  item("Delete", ICONS.delete, () => act({ op: "remove" }), "delete");
+  item("Delete", ICONS.delete, () => act({ op: "remove" }, opened), "delete");
   context.replaceChildren(...(items as HTMLElement[]));
   context.showPopover();
   // At the pointer, kept inside the window.
@@ -2106,7 +2188,7 @@ const COMMANDS: Record<Command, () => void> = {
   "move-ahead": () => act({ op: "step", by: 1 }),
   "type-text": () => {
     if (picked && editableAt === picked.at) {
-      tell({ type: "edit-text", at: picked.at });
+      tellPicked({ type: "edit-text", at: picked.at });
     }
   },
   "click-to-edit": toggleDesign,
@@ -2132,10 +2214,7 @@ const COMMANDS: Record<Command, () => void> = {
     if (selected !== null) void send("DELETE", "/api/frame", { id: selected });
   },
   "new-page": openNewPage,
-  "insert-block": () => {
-    openForSelection();
-    document.dispatchEvent(new CustomEvent("studio:focus-insert"));
-  },
+  "insert-block": () => focusInsert(),
   "check-widths": () => void checkWidths(),
   "copy-page": () => void copyPage(),
   "compare-page": () => void comparePage(),

@@ -2,6 +2,7 @@ import { pickedValue, pickerFor, tokenOf, type Swatch } from "./color.ts";
 import { ARROW, markFile, movesFor, type Place } from "../../lib/moves.ts";
 import { elementName, humanize, pageName, styleName } from "../../lib/names.ts";
 import { mode, say } from "../../lib/words.ts";
+import { MENU_STALE, type Opened } from "../../lib/menu.ts";
 import { AskedOnce } from "../../lib/asked-once.ts";
 import { KIND_NAME, offersFor } from "../../lib/kinds.ts";
 import {
@@ -1382,10 +1383,29 @@ componentSource.addEventListener("click", () => {
 /** The reading of the selection in progress, which an action waits for. */
 let reading: Promise<void> = Promise.resolve();
 
+/**
+ * True when the panel's element, read from its file, is the one a
+ * right-click menu was opened on (always, for the menu bar and keys, which
+ * act on the selection as it is). Otherwise the note says it was not done:
+ * the file changed, so the same place may hold another element.
+ */
+function stillOpened(opened: Opened | null): boolean {
+  if (
+    !opened ||
+    (subject?.at === opened.at &&
+      (opened.version === undefined || subject.version === opened.version))
+  )
+    return true;
+  tell(MENU_STALE);
+  return false;
+}
+
 // The canvas's context menu and keys act on the element selected when they
 // were used, once it is read, and not on one selected while it was read.
 document.addEventListener("studio:act", (event) => {
-  const detail = (event as CustomEvent<Change>).detail;
+  const { change: wanted, opened } = (
+    event as CustomEvent<{ change: Change; opened: Opened | null }>
+  ).detail;
   const at = lastPick?.at;
   // The panel's own element: drawn for this selection, or given this place by
   // its change. Another one can sit where it was, so the place is not enough.
@@ -1394,25 +1414,30 @@ document.addEventListener("studio:act", (event) => {
     subject.at === at &&
     (lastPick === drawnPick || lastPick?.version === subject.version)
   ) {
-    void change(detail);
+    if (stillOpened(opened)) void change(wanted);
     return;
   }
   void selectionRead().then(() => {
-    if (subject?.at === at) void change(detail);
-    else if (subject)
+    if (subject?.at === at) {
+      if (stillOpened(opened)) void change(wanted);
+    } else if (subject)
       tell("The change was not made: another element was selected first.");
   });
 });
 // Insert, Block below this: the list of blocks to add, with the keyboard.
-document.addEventListener("studio:focus-insert", () => {
+document.addEventListener("studio:focus-insert", (event) => {
+  const { detail: opened } = event as CustomEvent<Opened | null>;
   void reading.then(() => {
-    if (!insert.hidden) insertName.focus({ preventScroll: false });
+    if (stillOpened(opened) && !insert.hidden)
+      insertName.focus({ preventScroll: false });
   });
 });
-document.addEventListener("studio:focus-inspector", () => {
-  void reading.then(() =>
-    (inspector.hidden ? empty : heading).focus({ preventScroll: false }),
-  );
+document.addEventListener("studio:focus-inspector", (event) => {
+  const { detail: opened } = event as CustomEvent<Opened | null>;
+  void reading.then(() => {
+    if (stillOpened(opened))
+      (inspector.hidden ? empty : heading).focus({ preventScroll: false });
+  });
 });
 document.addEventListener("studio:source", (event) => {
   void openEditor(

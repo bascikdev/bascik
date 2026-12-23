@@ -58,8 +58,16 @@ const selectCard = async (page: Page, author: string, title: string) => {
   }).toPass({ timeout: 15_000 });
 };
 
-/** Wait until the frame shows the file as it is now, not as it was. */
+/** Wait until the frame shows the file as it is now, not as it was, and its
+ * page answers a click: every save loads it again, and until the studio's
+ * script runs in it the frame takes no pointer. */
 const drawn = async (page: Page) => {
+  await showsFile(page);
+  await expect(shelfFrame(page)).not.toHaveAttribute("data-waiting");
+};
+
+/** Wait until the frame shows the file as it is now, ready or not. */
+const showsFile = async (page: Page) => {
   await expect(shelf(page).locator("main")).toHaveAttribute(
     "data-bascik-at",
     "src/pages/shelf.html:8:5",
@@ -550,11 +558,16 @@ const slow = async (page: Page) => {
   return asked;
 };
 
-/** Hold every change, or every reading, of an element until released. */
-const hold = async (page: Page, method: "POST" | "GET") => {
+/** Hold every change, or every reading, of an element (or of another
+ * address) until released. */
+const hold = async (
+  page: Page,
+  method: "POST" | "GET",
+  address = "**/api/element*",
+) => {
   let release = () => {};
   const held = new Promise<void>((done) => (release = done));
-  await page.route("**/api/element*", async (route) => {
+  await page.route(address, async (route) => {
     if (route.request().method() === method) await held;
     await route.continue();
   });
@@ -885,6 +898,8 @@ test("right-click opens a menu on the element with what can be done to it, from 
       "Shipping Small Changes",
       "Practical Type Systems",
     ]);
+  // The moved page first: the one before the move reads as the file will be.
+  await drawn(page);
   writeFileSync(SHELF, SHELF_HTML);
   await drawn(page);
 
@@ -897,6 +912,86 @@ test("right-click opens a menu on the element with what can be done to it, from 
   await expect(page.getByTestId("studio-inspector-where")).toContainText(
     "src/components/book-card/book-card.html",
   );
+});
+
+/** Load the frame's page again, as every save does, and hold the studio's
+ * script in it: the page is drawn, and not ready, until released. */
+const reloadHeld = async (page: Page) => {
+  const release = await hold(page, "GET", "**/in-frame.js*");
+  const asked = page.waitForRequest(/\/in-frame\.js/);
+  await shelf(page)
+    .locator("main")
+    .evaluate(() => location.reload());
+  await asked;
+  await showsFile(page);
+  return release;
+};
+
+test("a page being drawn again takes no click until the studio's script runs in it", async ({
+  page,
+}) => {
+  const release = await reloadHeld(page);
+  await expect(shelfFrame(page)).toHaveAttribute("data-waiting", "");
+  // A click on a link now would leave the page being edited.
+  const link = shelf(page).getByRole("link", { name: "About the shop" });
+  const box = (await link.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  release();
+  await drawn(page);
+  // Ready again: a right click opens the menu.
+  await shelf(page).getByText("Ada Okafor").click({ button: "right" });
+  await expect(page.getByTestId("studio-context-menu")).toBeVisible();
+  await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+    "Practical Type Systems",
+  );
+});
+
+test("an open right-click menu stays while its page is drawn again, and its items still work", async ({
+  page,
+}) => {
+  const menu = page.getByTestId("studio-context-menu");
+  await shelf(page).getByText("Ada Okafor").click({ button: "right" });
+  await expect(menu).toBeVisible();
+  const release = await reloadHeld(page);
+  await expect(menu).toBeVisible();
+  // Chosen while the page cannot hear it: done once it can.
+  await menu.getByTestId("studio-context-inside").click();
+  release();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<article>",
+  );
+});
+
+test("a right-click menu's item is refused when another element now has the place it was opened on", async ({
+  page,
+}) => {
+  const menu = page.getByTestId("studio-context-menu");
+  const stale = "That was not done: the page has changed";
+  await shelf(page).getByText("Ada Okafor").click({ button: "right" });
+  await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+    "Practical Type Systems",
+  );
+  // The file changes, and its page is drawn again, under the open menu: the
+  // Grace Lin card is now where the Ada Okafor card was.
+  const swapped = SHELF_HTML.replace(GRACE + ADA, ADA + GRACE);
+  writeFileSync(SHELF, swapped);
+  await drawn(page);
+  await menu.getByTestId("studio-context-inside").click();
+  await expect(page.getByTestId("studio-canvas-status")).toContainText(stale);
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<book-card>",
+  );
+
+  // And when the file changed before the menu was opened, on a page that has
+  // not been drawn again: the file's element there is not the one clicked.
+  await page.route("**/bascik-live-reload*", (route) => route.abort());
+  await page.reload();
+  await drawn(page);
+  writeFileSync(SHELF, SHELF_HTML);
+  await shelf(page).getByText("Grace Lin").click({ button: "right" });
+  await menu.getByTestId("studio-context-delete").click();
+  await expect(page.getByTestId("studio-inspector-note")).toContainText(stale);
+  expect(source()).toBe(SHELF_HTML);
 });
 
 test("a component's tag offers to go into the component: edit inside, its source, and its slots", async ({

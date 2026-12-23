@@ -142,6 +142,18 @@ export interface MenuItem {
   hint?: string;
 }
 
+/** The element a right-click menu was opened on: its mark, and the version
+ * of its file the page was drawn from, when the page says it. */
+export interface Opened {
+  at: string;
+  version?: string;
+}
+
+/** Said when an item of an element's right-click menu is not carried out
+ * because the element's file changed since the page it was opened on. */
+export const MENU_STALE =
+  "That was not done: the page has changed since the menu was opened. Right-click the element again.";
+
 export type Entry = MenuItem | "separator";
 
 export interface Menu {

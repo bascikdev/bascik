@@ -74,6 +74,16 @@
       .pop()
       .replace(/\.html$/, "") || "component";
 
+  /** The version of the file a mark names, as this page was drawn from it:
+   * the file's hash as the studio's server writes one (src/source.ts,
+   * textHash), or undefined when the page does not list the file. */
+  function versionOf(at) {
+    const list = document.querySelector("[data-bascik-source-hashes]");
+    if (!list) return undefined;
+    const hashes = JSON.parse(list.getAttribute("data-bascik-source-hashes"));
+    return hashes[at.replace(/:\d+:\d+$/, "")]?.slice(0, 10);
+  }
+
   /** The marks on an element and its ancestors, innermost first. */
   function marksFrom(target) {
     const found = [];
@@ -656,7 +666,13 @@
       if (!mark) return;
       event.preventDefault();
       pick(event.target, false);
-      send({ type: "menu", at: mark.at, x: event.clientX, y: event.clientY });
+      send({
+        type: "menu",
+        at: mark.at,
+        version: versionOf(mark.at),
+        x: event.clientX,
+        y: event.clientY,
+      });
     },
     true,
   );
@@ -730,8 +746,12 @@
   }
 
   // The page is going away (a reload after a save, a link): typed words
-  // are sent first, not dropped.
-  addEventListener("pagehide", () => stopEditing(true));
+  // are sent first, not dropped. Then the canvas is told, so no click
+  // reaches the next page before this script runs in it.
+  addEventListener("pagehide", () => {
+    stopEditing(true);
+    send({ type: "leaving" });
+  });
 
   window.addEventListener("message", (event) => {
     if (
@@ -741,6 +761,16 @@
     )
       return;
     const message = event.data;
+    // From a menu opened on this page as it was drawn before its file
+    // changed: the mark may name another element now, so nothing is done.
+    if (
+      typeof message.at === "string" &&
+      typeof message.version === "string" &&
+      message.version !== versionOf(message.at)
+    ) {
+      send({ type: "changed-since" });
+      return;
+    }
     if (message.type === "select") {
       if (editing && editing.at !== message.at) stopEditing(true);
       // Another element: whether its text is typable is told anew.
