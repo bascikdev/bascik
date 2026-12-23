@@ -76,7 +76,7 @@ export async function POST(request: Request) {
 
 ### Forms That Post to Another Host
 
-Code in the browser cannot read `BASCIK_CHECKS`. When a form posts straight to a form service, answer that request in the test so it never leaves the browser:
+Code in the browser cannot read `BASCIK_CHECKS`. When a form sends straight to a form service, answer that request in the test so it never leaves the browser. This answers every method except the ones that only read:
 
 ```ts
 // e2e/app.spec.ts
@@ -84,12 +84,12 @@ test.beforeEach(async ({ context, baseURL }) => {
   await context.route(
     (url) => url.origin !== new URL(baseURL!).origin,
     (route) =>
-      route.request().method() === "POST"
-        ? route.fulfill({
+      ["GET", "HEAD", "OPTIONS"].includes(route.request().method())
+        ? route.fallback()
+        : route.fulfill({
             json: { ok: true },
             headers: { "access-control-allow-origin": "*" },
-          })
-        : route.fallback(),
+          }),
   );
 });
 ```
@@ -104,7 +104,7 @@ When the other program answers `404`, Playwright does not count the address as u
 
 ### In an Existing Project
 
-Projects created with `create-bascik` 1.2.0 or newer have these settings, and the templates whose browser tests submit a form answer posts to other hosts. In an older project:
+Projects created with `create-bascik` 1.2.0 or newer have these settings, and the templates whose browser tests submit a form answer what it sends to another host. In an older project:
 
 - In `e2e/playwright.config.ts`, add `BASCIK_CHECKS: "1"` to `webServer.env` and set `webServer.reuseExistingServer` to `false`.
 - In `vite.config.ts`, add `env: { BASCIK_CHECKS: "1" }` to `test`.

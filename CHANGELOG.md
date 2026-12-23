@@ -19,7 +19,7 @@ it is not `@bascik/bascik`.
 ### Fixed
 
 - `create-bascik` 1.2.0: in the landing template with an adapter, adding your email provider where `src/api/waitlist.ts` says to no longer makes every `npm test` and `npm run e2e` send to it: the place for the call is now inside a `BASCIK_CHECKS` check. In an existing landing project, put your call inside `if (process.env.BASCIK_CHECKS !== "1") { ... }` and make the config changes above. The contact form of the starter site example has the same check.
-- `create-bascik` 1.2.0: the browser tests of the default, corporate, portfolio and landing templates submit a form. They now answer a `POST` to another host themselves, so a form connected to a form service sends nothing during `npm run e2e`.
+- `create-bascik` 1.2.0: the browser tests of the default, corporate, portfolio and landing templates submit a form. They now answer every request to another host except `GET`, `HEAD` and `OPTIONS` themselves, so a form connected to a form service sends nothing during `npm run e2e`.
 
 ## [1.3.0] - 2026-12-21
 

@@ -8,15 +8,16 @@
  */
 
 /** Goes in an `e2e/app.spec.ts` whose tests submit a form, after its imports. */
-export const ANSWER_OUTSIDE_POSTS = `// These tests submit forms. A POST to another host, such as a form service, is
-// answered here and never leaves the browser: it would send for real on every run.
+export const ANSWER_OUTSIDE_POSTS = `// These tests submit forms. A request that sends to another host, such as a form
+// service, is answered here and never leaves the browser: it would send for real on
+// every run. Only requests that read (GET, HEAD, OPTIONS) go through.
 test.beforeEach(async ({ context, baseURL }) => {
   await context.route(
     (url) => url.origin !== new URL(baseURL!).origin,
     (route) =>
-      route.request().method() === 'POST'
-        ? route.fulfill({ json: { ok: true }, headers: { 'access-control-allow-origin': '*' } })
-        : route.fallback(),
+      ['GET', 'HEAD', 'OPTIONS'].includes(route.request().method())
+        ? route.fallback()
+        : route.fulfill({ json: { ok: true }, headers: { 'access-control-allow-origin': '*' } }),
   );
 });
 `;

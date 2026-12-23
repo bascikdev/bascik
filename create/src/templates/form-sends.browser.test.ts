@@ -57,9 +57,13 @@ async function freePort(): Promise<number> {
 
 beforeAll(async () => {
   provider = createServer((request, response) => {
-    if (request.method === "POST") received.push(request.url ?? "");
+    // A browser asks with OPTIONS before a PUT to another host.
+    if (request.method !== "OPTIONS") received.push(request.url ?? "");
     request.resume();
-    response.writeHead(200, { "access-control-allow-origin": "*" });
+    response.writeHead(200, {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "PUT",
+    });
     response.end("{}");
   });
   providerUrl = `http://127.0.0.1:${await listen(provider)}/send`;
@@ -206,37 +210,52 @@ describe("landing template with an adapter: a provider added where the comment s
 });
 
 describe("templates whose form is sent from the browser: a form service on another host", () => {
-  const SEND = `await fetch("PROVIDER", { method: "POST", body: new FormData(form) })`;
+  const SEND = `await fetch("PROVIDER", { method: "METHOD", body: new FormData(form) })`;
   it.each([
     [
       "default",
+      "PUT",
+      "src/components/contact-form/contact-form.html",
+      "// Nothing receives the form yet:",
+      `void (async () => { ${SEND}; })();\n    //`,
+    ],
+    [
+      "default",
+      "POST",
       "src/components/contact-form/contact-form.html",
       "// Nothing receives the form yet:",
       `void (async () => { ${SEND}; })();\n    //`,
     ],
     [
       "corporate",
+      "POST",
       "src/components/contact-form/contact-form.ts",
       "// Nothing receives the form yet:",
       `void (async () => { ${SEND}; })();\n  //`,
     ],
     [
       "portfolio",
+      "POST",
       "src/components/contact-form/contact-form.html",
       "// Nothing receives the form yet:",
       `void (async () => { ${SEND}; })();\n    //`,
     ],
     [
       "landing",
+      "POST",
       "src/components/waitlist-signup/waitlist-signup.html",
       "const send = async (): Promise<string> => '';",
       `const send = async (): Promise<string> => { ${SEND}; return ''; };`,
     ],
   ])(
-    "misuse: the %s template's browser test submits the form and the service gets nothing",
-    async (template, file, from, to) => {
+    "misuse: the %s template's browser test submits the form with %s and the service gets nothing",
+    async (template, method, file, from, to) => {
       const { site } = await project(template);
-      await edit(join(site, file), from, to.replace("PROVIDER", providerUrl));
+      await edit(
+        join(site, file),
+        from,
+        to.replace("PROVIDER", providerUrl).replace("METHOD", method),
+      );
       const grep = "form (answers|says|reports|accepts)";
 
       const guarded = await e2e(site, grep);
