@@ -339,7 +339,7 @@ Important rules for targeted builds:
 - The glob is matched relative to `directory.pages`: `internals/*` builds `src/pages/internals/*.html`. A glob that starts with the pages folder itself (`src/pages/internals/*`) matches nothing, and the error names the glob to use instead.
 - Multiple `--only` flags union together.
 - `--only` is only valid with `--build`. Passing `--only` without `--build` is an error.
-- A glob that matches zero pages produces an error.
+- A glob that matches zero pages produces an error. Pages named in [`pages.excludeFromBuild`](/configuration#pagesexcludefrombuild) never match.
 - **The output directory is not cleaned:** existing pages in `dist/` are preserved so a targeted build does not destroy the rest of your site.
 - **Pages only:** `--only` scopes page transpilation, not static assets. Static assets are still copied and verified.
 - **Production base:** targeted builds require an existing successful full production build. Run `bascik --build` before the first targeted build.

@@ -206,6 +206,9 @@ export default defineConfig({
     out: "dist",
     api: "src/api",
   },
+  pages: {
+    excludeFromBuild: [], // pages only the dev server serves, such as "drafts/**"
+  },
   components: {
     external: [],
     runtime: [],
@@ -549,6 +552,45 @@ The following built-in exclusions always apply:
 
 Files in `directory.components` are source-only and are never copied directly.
 
+### `pages.excludeFromBuild`
+
+An array of pages that `bascik --build` leaves out and the dev server still serves, for drafts and other pages that are not ready to publish. Default `[]`.
+
+```ts
+export default defineConfig({
+  pages: { excludeFromBuild: ["drafts/**"] },
+});
+```
+
+With this setting, `src/pages/drafts/spring-reads.html` opens at `/drafts/spring-reads` in the dev server and is absent from a build. To publish it, move it out of `src/pages/drafts/`.
+
+Each entry is relative to `directory.pages`:
+
+| Entry                               | Leaves out                                                                                                      |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `drafts/**`, `drafts/`, or `drafts` | Everything in `src/pages/drafts/`, images and other assets included                                             |
+| `about.html`                        | One page                                                                                                        |
+| `**/*.draft.html`                   | Every page the glob matches, as Node's `path.matchesGlob` reads it                                              |
+| `authors/[slug].html`               | A [dynamic route](/scripts/dynamic-routes) template and every page it generates. Its routes script does not run |
+| `authors/ada-reyes.html`            | One page a template generates, named by its output file                                                         |
+
+`[` and `]` are always literal, because in a page path they name a route parameter. An entry cannot start with `!`.
+
+A page that is left out is not compiled, so nothing after it can find it:
+
+- **Output:** it has no file in `directory.out`, and no entry in `sitemap.xml`, `manifest.json` or the server script and CSP hash files.
+- **`post` scripts:** a script that reads the finished output, such as one that writes a feed or `llms.txt`, does not see it. A script that reads `src/pages/` itself still does.
+- **Stylesheets:** with `assets.inlineStyles: true`, a stylesheet in a folder that is left out is not inlined into the other pages.
+- **Servers and hosts:** `bascik --server` answers `404` for it, and a `--target` bundle does not hold it.
+
+The build prints how many pages it left out. It warns about an entry without a wildcard that matches nothing, since a misspelled name would publish the page.
+
+`bascik --check` and [`bascik --graph`](/cli#route-graph-with-bascik-graph) still cover these pages. Links to them are not checked: a published page that links to one links to a `404`.
+
+> **Run a full build after changing it.** A targeted build (`--only`) keeps the output of earlier builds, so a page that was already in `directory.out` stays there until the next `bascik --build`.
+
+To keep a page published but out of `sitemap.xml`, use [the page's own tag](/sitemap#per-page-sitemap-exclusion) instead.
+
 ### `components`
 
 ```ts
@@ -770,7 +812,7 @@ Asset pipeline configuration.
 ```ts
 assets: {
   inlineStyles: ['src/css/styles.css'], // global stylesheets to inline into <head>
-  exclude: ['drafts/**'],               // default: []; page-relative exclusion globs
+  exclude: ['**/*.psd'],                // default: []; page-relative exclusion globs
   symlink: false,                       // link unchanged page assets in development
 }
 ```

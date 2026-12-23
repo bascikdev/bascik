@@ -112,7 +112,7 @@ npx --prefer-offline -y skills@1.7.4 add bascikdev/bascik#v<version> -a universa
 
 The scaffold depends on two ranges, and npm installs the newest 1.x of each:
 
-- `@bascik/bascik` with `BASCIK_RANGE` (`^1.2.0`, the oldest release a new project should run, raised from `^1.0.0` for the security fixes in 1.2.0)
+- `@bascik/bascik` with `BASCIK_RANGE` (`^1.4.0`, the oldest release a new project should run, raised from `^1.2.0` for `pages.excludeFromBuild`, which the starter's config sets)
 - `@bascik/language-server` with `LANGUAGE_SERVER_RANGE` (`^1.0.0`, the oldest release the templates need)
 
 `<version>` is that release. `newestBascikVersion` in `npm.ts` asks the registry npm is set to use (`npm_config_registry`, which npm passes to `npm create`) for the `latest` version of `@bascik/bascik`, with a 5-second timeout, and keeps it only when `BASCIK_RANGE` admits it. The default branch is not a stand-in for that tag: it can carry skills for a release npm does not have yet.
