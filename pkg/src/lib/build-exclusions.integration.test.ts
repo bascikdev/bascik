@@ -301,18 +301,68 @@ describe("pages.excludeFromBuild", { timeout: TIMEOUT_MS }, () => {
     expect(pages).not.toContain("books/unreleased.html");
   });
 
-  it("warns about a name that matches nothing, and not about a wildcard", async () => {
+  it("removes the earlier copy when it was the only page its template generates", async () => {
+    await project({
+      "bascik.config.mjs": config({ pages: {} }),
+      "src/pages/books/[slug].html": template(["emma"]),
+    });
+    expect((await bascik("--build")).code).toBe(0);
+    expect(await outputPages()).toContain("books/emma.html");
+    await write({
+      "bascik.config.mjs": config({
+        pages: { excludeFromBuild: ["books/emma.html"] },
+      }),
+    });
+    const build = await bascik("--build", "--only", "books/**");
+    expect(build.code, build.output).toBe(0);
+    expect(await outputPages()).not.toContain("books/emma.html");
+  });
+
+  it("warns about a name that matches nothing, and says so of a wildcard", async () => {
     await project({
       "bascik.config.mjs": config({
-        pages: { excludeFromBuild: ["draft", "later/**"] },
+        pages: {
+          excludeFromBuild: [
+            "draft",
+            ".",
+            // The folder is "drafts": macOS and Windows would find it on disk.
+            "Drafts",
+            "later/**",
+            // Each of these matches: a page, an image, a generated page.
+            "drafts/index.html",
+            "drafts/cover.svg",
+            "books/unreleased.html",
+            "**/*.css",
+          ],
+        },
       }),
     });
     const build = await bascik("--build");
     expect(build.code, build.output).toBe(0);
-    expect(build.output).toContain(
-      'pages.excludeFromBuild "draft" matches nothing',
-    );
-    expect(build.output).not.toContain('"later/**" matches nothing');
+    const about = (text: string) =>
+      [
+        ...build.output.matchAll(
+          new RegExp(`pages\\.excludeFromBuild "([^"]+)" ${text}`, "g"),
+        ),
+      ].map((match) => match[1]);
+    expect(about("matches nothing")).toEqual(["draft", ".", "Drafts"]);
+    expect(about("matched no files")).toEqual(["later/**"]);
+  });
+
+  it("says a linked stylesheet is left out, not inlined", async () => {
+    await project({
+      "src/pages/index.html": page("Books").replace(
+        "</head>",
+        '<link rel="stylesheet" href="/drafts/draft.css"></head>',
+      ),
+    });
+    for (const command of ["--build", "--check"]) {
+      const { output } = await bascik(command);
+      expect(output, command).toContain(
+        "pages.excludeFromBuild leaves out of the build",
+      );
+      expect(output, command).not.toContain("Remove the <link>");
+    }
   });
 
   it("builds a site whose every page is left out", async () => {

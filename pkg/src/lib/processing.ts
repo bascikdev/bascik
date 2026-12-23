@@ -1231,7 +1231,7 @@ registerExitStopper(
 );
 
 const reportLeftOutPages = (): void => {
-  const { count, unmatched } = describeLeftOutPages();
+  const { count, unmatchedNames, unmatchedWildcards } = describeLeftOutPages();
   if (count > 0)
     logInfo(
       `left out of the build: ${count} page${count === 1 ? "" : "s"} (pages.excludeFromBuild)`,
@@ -1239,7 +1239,9 @@ const reportLeftOutPages = (): void => {
   // A targeted build reads only some templates, so it cannot tell whether an
   // entry names a page another template generates.
   if (BascikConfig.only && BascikConfig.only.length > 0) return;
-  for (const entry of unmatched)
+  for (const entry of unmatchedWildcards)
+    logInfo(`pages.excludeFromBuild "${entry}" matched no files`);
+  for (const entry of unmatchedNames)
     console.warn(
       `[bascik] warning: pages.excludeFromBuild "${entry}" matches nothing, so it leaves nothing out. ` +
         `Write a path or glob relative to directory.pages, such as "drafts/**" or "about.html".`,

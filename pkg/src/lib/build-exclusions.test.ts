@@ -24,6 +24,8 @@ describe("entryNamesPath", () => {
     ["drafts/**", "drafts/2026/new-books.html", true],
     ["drafts/**", "drafts/cover.webp", true],
     ["drafts/**", "drafts/.old/new-books.html", true],
+    ["drafts/**/", "drafts/new-books.html", true],
+    ["drafts/**/", "drafts/2026/new-books.html", true],
     ["drafts/", "drafts/new-books.html", true],
     ["drafts", "drafts/new-books.html", true],
     ["drafts/**", "drafts.html", false],
@@ -31,6 +33,7 @@ describe("entryNamesPath", () => {
     ["drafts/**", "blog/drafts/new-books.html", false],
     ["**/drafts/**", "blog/drafts/new-books.html", true],
     ["**/drafts/**", "drafts/new-books.html", true],
+    ["**/drafts", "drafts/new-books.html", false],
     ["blog/*/**", "blog/index.html", false],
     ["blog/*/**", "blog/hello/index.html", true],
     // A file.

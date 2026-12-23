@@ -8,6 +8,7 @@ const { config } = vi.hoisted(() => ({
     base: "/",
     directory: { pages: "" },
     assets: { inlineStyles: false as boolean | string[] },
+    pages: { excludeFromBuild: [] as string[] },
   },
 }));
 
@@ -34,6 +35,7 @@ beforeEach(() => {
   config.base = "/";
   config.directory.pages = pages;
   config.assets.inlineStyles = [join(pages, "css", "styles.css")];
+  config.pages.excludeFromBuild = [];
 });
 
 const hrefs = (html: string, fromFile?: string) =>
@@ -47,6 +49,7 @@ describe("findInlinedStylesheetLinks", () => {
         href: "/css/styles.css",
         offset: 6,
         filePath: join(pages, "css", "styles.css"),
+        leftOutOfBuild: false,
       },
     ]);
   });
@@ -114,9 +117,39 @@ describe("findInlinedStylesheetLinks", () => {
     ).toEqual([]);
   });
 
+  it("knows a stylesheet a build leaves out, and for which pages that matters", () => {
+    config.assets.inlineStyles = true;
+    config.pages.excludeFromBuild = ["blog/**"];
+    const leftOut = (href: string, fromFile?: string) =>
+      findInlinedStylesheetLinks(
+        `<link rel="stylesheet" href="${href}">`,
+        fromFile,
+      ).map((link) => link.leftOutOfBuild);
+    expect(leftOut("/blog/post.css", indexPage)).toEqual([true]);
+    // A component: any page may use it.
+    expect(leftOut("/blog/post.css")).toEqual([true]);
+    expect(leftOut("/css/styles.css", indexPage)).toEqual([false]);
+    // A page left out with its stylesheet is only served in dev, which inlines it.
+    expect(leftOut("/blog/post.css", blogPage)).toEqual([false]);
+    // A stylesheet listed by name is inlined whether or not it is left out.
+    config.assets.inlineStyles = [join(pages, "blog", "post.css")];
+    expect(leftOut("/blog/post.css", indexPage)).toEqual([false]);
+  });
+
   it("names the link and the fix in its message", () => {
-    expect(inlinedStylesheetLinkMessage("/css/styles.css")).toMatch(
+    const href = "/css/styles.css";
+    expect(
+      inlinedStylesheetLinkMessage({ href, leftOutOfBuild: false }),
+    ).toMatch(
       /<link rel="stylesheet" href="\/css\/styles\.css">.*assets\.inlineStyles.*404.*Remove the <link>/,
     );
+    const leftOut = inlinedStylesheetLinkMessage({
+      href,
+      leftOutOfBuild: true,
+    });
+    expect(leftOut).toMatch(
+      /<link rel="stylesheet" href="\/css\/styles\.css">.*pages\.excludeFromBuild.*404.*move the stylesheet/,
+    );
+    expect(leftOut).not.toContain("Remove the <link>");
   });
 });

@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { matchesGlob, relative, resolve } from "node:path";
 import { BascikConfig } from "./config.ts";
 import { pagesRelativeGlob } from "./targeted-build.ts";
@@ -36,7 +35,7 @@ const foldersAbove = (path: string): string[] => {
  * page path they name a route parameter (`blog/[slug].html`).
  */
 export const entryNamesPath = (entry: string, path: string): boolean => {
-  const name = entry.replace(/\/(\*\*)?$/, "");
+  const name = entry.replace(/\/(\*\*\/?)?$/, "");
   const candidates =
     name !== entry
       ? foldersAbove(path)
@@ -49,15 +48,32 @@ export const entryNamesPath = (entry: string, path: string): boolean => {
   );
 };
 
+/** The configured entries that name a path relative to `directory.pages`. */
+const entriesNaming = (path: string): string[] =>
+  (BascikConfig.pages?.excludeFromBuild ?? []).filter((entry) =>
+    entryNamesPath(normalizeEntry(entry), path),
+  );
+
+const pagesRelativePath = (filePath: string): string =>
+  relative(resolve(BascikConfig.directory.pages), resolve(filePath)).replace(
+    /\\/g,
+    "/",
+  );
+
+/**
+ * Whether the option names a source file, asked in dev and `--check` too,
+ * where nothing is left out but a warning can say what a build will do.
+ */
+export const isNamedInExcludeFromBuild = (filePath: string): boolean =>
+  entriesNaming(pagesRelativePath(filePath)).length > 0;
+
 const leftOutPages = new Set<string>();
 const matchedEntries = new Set<string>();
 
 /** Whether this build leaves out a path relative to `directory.pages`. Always false outside a build. */
 const isLeftOut = (path: string): boolean => {
   if (!BascikConfig.isBuild) return false;
-  const matched = (BascikConfig.pages?.excludeFromBuild ?? []).filter((entry) =>
-    entryNamesPath(normalizeEntry(entry), path),
-  );
+  const matched = entriesNaming(path);
   for (const entry of matched) matchedEntries.add(entry);
   if (matched.length > 0 && path.endsWith(".html")) leftOutPages.add(path);
   return matched.length > 0;
@@ -65,33 +81,29 @@ const isLeftOut = (path: string): boolean => {
 
 /** For a source file under `directory.pages`. */
 export const isSourceLeftOutOfBuild = (filePath: string): boolean =>
-  isLeftOut(
-    relative(resolve(BascikConfig.directory.pages), resolve(filePath)).replace(
-      /\\/g,
-      "/",
-    ),
-  );
+  isLeftOut(pagesRelativePath(filePath));
 
 /** For a page's output path (`pages/blog/hello.html`), so a page a template generates can be named too. */
 export const isOutputLeftOutOfBuild = (relativePagePath: string): boolean =>
   isLeftOut(relativePagePath.replace(/\\/g, "/").replace(/^pages\//, ""));
 
 /**
- * What the build says once its pages are known: how many it left out, and
- * each entry that names one file or folder and matched nothing, since a
- * misspelled name publishes the page it was meant to hold back. A wildcard
- * that matches nothing is not reported: `drafts/**` may wait for a first draft.
+ * What the build says once its pages are known: how many it left out, and each
+ * entry that matched nothing, since a misspelled entry publishes the pages it
+ * was meant to hold back. A name (`about.html`, `drafts`) that matches nothing
+ * is a mistake; a wildcard may be waiting for a first draft, so it is apart.
  */
 export const describeLeftOutPages = (): {
   count: number;
-  unmatched: string[];
-} => ({
-  count: leftOutPages.size,
-  unmatched: (BascikConfig.pages?.excludeFromBuild ?? []).filter(
-    (entry) =>
-      !WILDCARD.test(entry) &&
-      // Only a page a template generates has no source file of its name.
-      !matchedEntries.has(entry) &&
-      !existsSync(resolve(BascikConfig.directory.pages, normalizeEntry(entry))),
-  ),
-});
+  unmatchedNames: string[];
+  unmatchedWildcards: string[];
+} => {
+  const unmatched = (BascikConfig.pages?.excludeFromBuild ?? []).filter(
+    (entry) => !matchedEntries.has(entry),
+  );
+  return {
+    count: leftOutPages.size,
+    unmatchedNames: unmatched.filter((entry) => !WILDCARD.test(entry)),
+    unmatchedWildcards: unmatched.filter((entry) => WILDCARD.test(entry)),
+  };
+};

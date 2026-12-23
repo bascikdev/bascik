@@ -425,12 +425,17 @@ export const pagesDirectoryError = (error: unknown): Error => {
 
 /**
  * Every file under directory.pages matching `filter`, with a readable error.
- * A build does not see the files `pages.excludeFromBuild` names.
+ * A build does not see the files `pages.excludeFromBuild` names. Every file is
+ * asked about before `filter`, so listing the pages alone tells whether an
+ * entry that names an image matched.
  */
 export const readPagesDirectory = async (filter?: RegExp) => {
   try {
-    const files = await deepReadDirFlat(BascikConfig.directory.pages, filter);
-    return files.filter((filePath) => !isSourceLeftOutOfBuild(filePath));
+    const files = await deepReadDirFlat(BascikConfig.directory.pages);
+    return files.filter(
+      (filePath) =>
+        !isSourceLeftOutOfBuild(filePath) && (!filter || filter.test(filePath)),
+    );
   } catch (error) {
     throw pagesDirectoryError(error);
   }
