@@ -1264,6 +1264,53 @@ describe("dispatchApiHandler: maxBodySize", () => {
     });
   });
 
+  it("a declared length of exactly the limit is within it", async () => {
+    const request = post(source(2).stream, { "content-length": "20" });
+    const res = await dispatchApiHandler(size, request, ctx, {
+      maxBodySize: 20,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ bytes: 20 });
+  });
+
+  it.each(["GET", "HEAD"])(
+    "a %s handler gets no body, on a host whose requests carry one",
+    async (method) => {
+      // Node's Request refuses to be built with a GET body; workerd's has one.
+      const { seen, stream } = source(3);
+      const request = new Request("http://x/api/books", {
+        method,
+        headers: { "content-length": "30", "x-book": "Emma" },
+      });
+      Object.defineProperty(request, "body", { value: stream });
+      const handler = vi.fn(
+        async (req: Request) => new Response(await req.text()),
+      );
+      const res = await dispatchApiHandler({ default: handler }, request, ctx, {
+        maxBodySize: 20,
+      });
+      expect(res.status).toBe(200);
+      const handled = handler.mock.calls[0][0];
+      expect(handled.body).toBeNull();
+      expect(handled.method).toBe(method);
+      expect(handled.headers.get("x-book")).toBe("Emma");
+      expect(seen.pulled).toBe(0);
+    },
+  );
+
+  it("a handler that cancels the body cancels its source", async () => {
+    const { seen, stream } = source(3);
+    const POST = async (req: Request) => {
+      await req.body?.cancel();
+      return new Response("not wanted");
+    };
+    const res = await dispatchApiHandler({ POST }, post(stream), ctx, {
+      maxBodySize: 20,
+    });
+    expect(res.status).toBe(200);
+    expect(seen).toEqual({ pulled: 0, cancelled: true });
+  });
+
   it("a handler that catches the failed read gives its own answer", async () => {
     const { stream } = source(3);
     const POST = async (req: Request) => {

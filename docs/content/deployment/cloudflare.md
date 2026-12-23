@@ -868,7 +868,11 @@ Provider limits are deployment constraints, not Bascik defaults, and they change
   - as the handler reads, when the request has no `Content-Length` (a streamed or chunked body); the Worker stops reading at the limit
   - Cloudflare's own request body limit for your plan still applies above yours; see the [Workers limits](https://developers.cloudflare.com/workers/platform/limits/).
 
+  A `GET` or `HEAD` handler gets no request body (`request.body` is `null`), as on `bascik --server`, unless the route's limit is `0`.
+
   For uploads, raise the limit of that route only: `http: { apiRoutes: { "/api/upload": { maxBodySize: 26214400 } } }`. A body with a `Content-Length` within the limit reaches your handler as Cloudflare sent it, so `env.BUCKET.put(key, request.body)` works; R2 refuses a stream with no known length.
+
+  A body with no `Content-Length` reaches your handler as a plain stream, as on `bascik --server`, so `request.body.getReader({ mode: "byob" })` throws. Use `getReader()`, or set that route's `maxBodySize` to `0` and limit the size in the handler.
 
   If another Worker calls this one through a service binding with a body it changed, it must remove or correct the `Content-Length` it copied, because HTTP does not check that header between Workers.
 

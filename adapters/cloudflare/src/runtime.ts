@@ -231,13 +231,19 @@ export const cloudflareRemoteIp = (request: Request): string =>
  * body is all the client can send. Such a request reaches the handler
  * untouched, because R2's `put(key, request.body)` takes only a stream whose
  * length the platform knows, and a counted copy has none. Beside a
- * `Transfer-Encoding` the length frames nothing, so the body is counted.
+ * `Transfer-Encoding` the length frames nothing, so the body is counted. A GET
+ * or HEAD always gets the limit: under one, `dispatchApiHandler` drops the body.
  */
 export const bodyLimitToCount = (
   request: Request,
   maxBodySize: number | undefined,
 ): number | undefined => {
-  if (!maxBodySize || request.headers.has("transfer-encoding"))
+  if (
+    !maxBodySize ||
+    request.method === "GET" ||
+    request.method === "HEAD" ||
+    request.headers.has("transfer-encoding")
+  )
     return maxBodySize;
   const declared = declaredBodyLength(request.headers.get("content-length"));
   return declared !== undefined && declared <= maxBodySize

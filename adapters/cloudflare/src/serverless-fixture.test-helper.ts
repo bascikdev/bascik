@@ -88,7 +88,8 @@ export interface ServerlessFixtureOptions {
   renderLimits?: Record<string, number>;
   /**
    * `http` settings besides `apiTimeout` (2000). Also adds the routes the body
-   * limit tests post to (`/api/upload`, `/api/unread`, `/api/store`).
+   * limit tests send to (`/api/upload`, `/api/unread`, `/api/any`,
+   * `/api/byob`, `/api/byob-unlimited`, `/api/store`).
    */
   http?: Record<string, unknown>;
   /**
@@ -354,6 +355,23 @@ export const DELETE = async () => new Response(null, { status: 204 });`,
       `export const POST = () => new Response("not read");
 export const GET = () => new Response("get");`,
     );
+    // A default export answers every method, GET and HEAD included.
+    await write(
+      root,
+      "src/api/any.ts",
+      `export default async (req: Request) =>
+  Response.json({ body: req.body !== null, bytes: (await req.arrayBuffer()).byteLength });`,
+    );
+    for (const name of ["byob", "byob-unlimited"])
+      await write(
+        root,
+        `src/api/${name}.ts`,
+        `export const POST = async (req: Request) => {
+  const reader = req.body!.getReader({ mode: "byob" });
+  const { value } = await reader.read(new Uint8Array(100));
+  return Response.json({ bytes: value!.byteLength });
+};`,
+      );
     // R2 takes a stream only when it knows how long it is.
     await write(
       root,

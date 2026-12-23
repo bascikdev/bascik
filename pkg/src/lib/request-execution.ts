@@ -969,8 +969,9 @@ export interface DispatchOptions extends InvokeOptions {
    * The largest request body in bytes (`SiteGraphApiRoute.maxBodySize`);
    * absent or 0 for no limit. A larger body is answered 413: before the
    * handler runs when its `Content-Length` says so, otherwise when the
-   * handler reads past the limit. The Node server leaves it unset and counts
-   * in its own transport.
+   * handler reads past the limit. With a limit set, a GET or HEAD handler
+   * gets no body, which only some hosts pass on. The Node server leaves it
+   * unset and does both in its own transport.
    */
   maxBodySize?: number;
 }
@@ -1089,10 +1090,10 @@ export const allowHeaderFor = (mod: ApiHandlerModule): string => {
  * Method dispatch with the exact policy the Node runtime documents:
  * allowlist 405 + Allow, derived HEAD, auto OPTIONS 204 without CORS,
  * generic 500 for throws and non-Response returns, 413 for a body over
- * `maxBodySize`, 504 on deadline, 499 on upstream abort. A default export handles every allowlisted method the
- * module has no named export for, OPTIONS and HEAD included. No Node-only
- * headers (`Connection`, `Transfer-Encoding`) are added to the Web
- * `Response`; hosts add transport headers themselves.
+ * `maxBodySize`, 504 on deadline, 499 on upstream abort. A default export
+ * handles every allowlisted method the module has no named export for, OPTIONS
+ * and HEAD included. No Node-only headers (`Connection`, `Transfer-Encoding`)
+ * are added to the Web `Response`; hosts add transport headers themselves.
  */
 export const dispatchApiHandler = async (
   mod: ApiHandlerModule,
@@ -1118,11 +1119,18 @@ export const dispatchApiHandler = async (
 
   const maxBodySize = options.maxBodySize ?? 0;
   let handled = request;
-  if (maxBodySize > 0 && method !== "GET" && method !== "HEAD") {
-    const declared = declaredBodyLength(request.headers.get("content-length"));
-    if (declared !== undefined && declared > maxBodySize)
-      return text(PAYLOAD_TOO_LARGE_BODY, 413);
-    handled = withBodyLimit(request, maxBodySize);
+  if (maxBodySize > 0) {
+    if (method === "GET" || method === "HEAD") {
+      // Node's Request has no body here; workerd's has whatever was sent.
+      if (request.body) handled = new Request(request, { body: null });
+    } else {
+      const declared = declaredBodyLength(
+        request.headers.get("content-length"),
+      );
+      if (declared !== undefined && declared > maxBodySize)
+        return text(PAYLOAD_TOO_LARGE_BODY, 413);
+      handled = withBodyLimit(request, maxBodySize);
+    }
   }
 
   const result = await invokeWithDeadline(

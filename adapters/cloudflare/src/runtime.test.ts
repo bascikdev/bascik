@@ -1350,6 +1350,13 @@ describe("the request body limit (http.maxBodySize)", () => {
     expect((await answer(post({}))).res.status).toBe(200);
   });
 
+  it("a GET is counted whatever length it declares, so its body is dropped", () => {
+    const request = new Request("https://example.com/api/books", {
+      headers: { "content-length": "5" },
+    });
+    expect(bodyLimitToCount(request, 20)).toBe(20);
+  });
+
   it("bodyLimitToCount trusts a Content-Length only where it frames the body", () => {
     const count = (headers: RequestInit["headers"]) =>
       bodyLimitToCount(post(headers), 20);

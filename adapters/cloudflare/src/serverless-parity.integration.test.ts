@@ -2523,7 +2523,10 @@ describe("http.maxBodySize: Node oracle versus local workerd", () => {
     root = await createServerlessFixture("body-limit", {
       http: {
         maxBodySize: 1000,
-        apiRoutes: { "/api/upload": { maxBodySize: 5000 } },
+        apiRoutes: {
+          "/api/upload": { maxBodySize: 5000 },
+          "/api/byob-unlimited": { maxBodySize: 0 },
+        },
       },
     });
     await buildServerlessFixture(root, "cloudflare-workers");
@@ -2647,6 +2650,45 @@ describe("http.maxBodySize: Node oracle versus local workerd", () => {
     const r = await bothRaw(request);
     expect(r.node.status, "node").toBe(status);
     expect(r.cf.status, "cloudflare").toBe(status);
+  });
+
+  it.each([
+    [
+      "over the limit, declared",
+      head("GET", "/api/any", ["Content-Length: 5000"]) + "b".repeat(5000),
+    ],
+    [
+      "over the limit, with no length",
+      head("GET", "/api/any", [CHUNKED]) + chunk(5000) + END,
+    ],
+    [
+      "within the limit, declared",
+      head("GET", "/api/any", ["Content-Length: 5"]) + "b".repeat(5),
+    ],
+    [
+      "within the limit, with no length",
+      head("GET", "/api/any", [CHUNKED]) + chunk(5) + END,
+    ],
+  ])("a GET body never reaches the handler: %s", async (_name, request) => {
+    const r = await bothRaw(request);
+    for (const answer of [r.node, r.cf]) {
+      expect(answer.status).toBe(200);
+      expect(answer.text).toContain('{"body":false,"bytes":0}');
+    }
+  });
+
+  it("a BYOB reader needs a declared length, or a route with no limit", async () => {
+    const chunked = (path: string) =>
+      head("POST", path, [CHUNKED]) + chunk(5) + END;
+    const declared =
+      head("POST", "/api/byob", ["Content-Length: 5"]) + "b".repeat(5);
+    expect((await raw(cloudflare.url, declared)).status).toBe(200);
+    const unlimited = chunked("/api/byob-unlimited");
+    expect((await raw(cloudflare.url, unlimited)).status).toBe(200);
+    // A counted body is a plain stream on both hosts.
+    const counted = await bothRaw(chunked("/api/byob"));
+    expect(counted.node.status, "node").toBe(500);
+    expect(counted.cf.status, "cloudflare").toBe(500);
   });
 
   it("does not trust a Content-Length sent beside a chunked body", async () => {
