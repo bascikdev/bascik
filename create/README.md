@@ -38,11 +38,12 @@ my-site/
 ├── src/
 │   ├── components/                 ← site-meta, site-header, site-footer, feature-card, my-counter, contact-form
 │   └── pages/                      ← index.html, about.html, contact.html, 404.html, css/styles.css, drafts/README.md
+├── bascik.config.ts                ← Inlines the global CSS and leaves src/pages/drafts/ out of the build
 ├── package.json                    ← dev, build, lint, test, and e2e scripts
 └── .gitignore
 ```
 
-The starter does not include `bascik.config.ts` because it uses Bascik's built-in defaults. Add a config only when the project needs non-default behavior.
+The starter's `bascik.config.ts` sets two options: `assets.inlineStyles` puts `src/pages/css/styles.css` in each page's HTML, and `pages.excludeFromBuild` leaves the pages in `src/pages/drafts/` out of the build. Everything else uses Bascik's built-in defaults; see [Configuration](https://bascik.dev/configuration) for the other options.
 
 ## Agent skills
 
