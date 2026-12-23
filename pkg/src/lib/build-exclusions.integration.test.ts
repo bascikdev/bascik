@@ -359,13 +359,13 @@ describe("pages.excludeFromBuild", { timeout: TIMEOUT_MS }, () => {
     async (flags) => {
       await project({
         "bascik.config.mjs": config({
-          pages: { excludeFromBuild: ["draft/**", "abuot.html"] },
+          pages: { excludeFromBuild: ["draft/**", "about-uss.html"] },
         }),
       });
       const build = await bascik("--build", ...flags);
       expect(build.code, build.output).toBe(0);
       expect(await outputPages()).toContain("drafts/index.html");
-      for (const entry of ["draft/**", "abuot.html"])
+      for (const entry of ["draft/**", "about-uss.html"])
         expect(build.output).toContain(
           `[bascik] warning: pages.excludeFromBuild "${entry}" matches nothing`,
         );
