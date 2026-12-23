@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { invalidToolInput } from "./mcp.ts";
-import { readPage } from "./project.ts";
+import { forNewFile, readPage } from "./project.ts";
 import type { Project } from "./project.ts";
 import { notChecked, testProject } from "./test-project.ts";
 import {
@@ -801,11 +801,50 @@ test("a component root outside the project refuses names starting with . too", a
     "../shared//x.ts",
     "components/.env.json",
     "components/./x.ts",
+    "../shared/node_modules/x.ts",
   ]) {
     await expect(write.run({ path, source: "x" }), path).rejects.toThrow(
       /not a text file the studio can reach/,
     );
   }
+});
+
+test("every file list_files names in a component root outside the project can be read", async () => {
+  const project = testProject(
+    {
+      "src/pages/.well-known/security.txt": "x",
+      "../shared/hero-band/links.ts": "x",
+      "../shared/hero-band/dist/kept.ts": "x",
+      "../shared/hero-band/.storybook/main.ts": "x",
+      "../shared/.env.json": "{}",
+      "../shared/node_modules/left/index.js": "x",
+      "../shared/dist/index.js": "x",
+    },
+    ["../shared"],
+  );
+  const tools = studioTools(project);
+  const run = (name: string, input: Record<string, unknown>) =>
+    tools.find((each) => each.name === name)!.run(input);
+  for (const all of [false, true]) {
+    const listed: string[] = JSON.parse(
+      (await run("list_files", { all })) as string,
+    );
+    expect(listed.filter((file) => file.startsWith("../"))).toEqual([
+      "../shared/hero-band/dist/kept.ts",
+      "../shared/hero-band/links.ts",
+    ]);
+    expect(listed.join()).not.toContain(".well-known");
+    for (const path of listed) await run("read_file", { path });
+  }
+});
+
+test("write_file names a file by the folder the site reads, whatever its capitals", async () => {
+  const project = testProject({ "components/hero-band/hero-band.html": "a" }, [
+    "components",
+  ]);
+  expect(await forNewFile(project, "Components/hero-band/hero-band.html")).toBe(
+    "components/hero-band/hero-band.html",
+  );
 });
 
 test("explain_block says what made the selected block", async () => {
