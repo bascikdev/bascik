@@ -542,7 +542,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "build_site",
       description:
-        "Build the whole site the way publishing does (bascik --build), into the studio's own folder (.bascik/studio/build; the site's dist is not touched), so its dynamic pages (blog posts, tag pages) can be listed with list_routes and the person's navigator shows them. Takes seconds to a few minutes. Returns whether it worked, how long it took and, when it failed, the last lines it printed. Afterwards tell the person in plain words whether the site built, and if not, what failed.",
+        "Build the whole site the way publishing does (bascik --build), into the studio's own folder (.bascik/studio/build; the site's dist is not touched), so its dynamic pages (blog posts, tag pages) can be listed with list_routes and the person's navigator shows them. Takes seconds to a few minutes. Returns whether it worked, how long it took and, when it failed, the last lines it printed. A site with no web address yet is built here with http://localhost:8080 in its place; publishing can still stop until BASCIK_SITE_URL is set to the real address. Afterwards tell the person in plain words whether the site built, and if not, what failed.",
       inputSchema: schema({}),
       run: async () => {
         const result = await buildSite(project);

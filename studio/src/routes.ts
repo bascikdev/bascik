@@ -58,6 +58,13 @@ export interface Built {
   urls: string[];
 }
 
+/**
+ * The site's address in the studio's own build when the person has set none:
+ * the one a new project's Playwright config falls back to. That build is
+ * never published; a script that makes a feed only needs some address.
+ */
+const PLACEHOLDER_SITE_URL = "http://localhost:8080";
+
 /** The studio's own build folder, never the site's. */
 export const studioBuildFolder = (project: Project): string =>
   join(project.root, ".bascik", "studio", "build");
@@ -345,10 +352,11 @@ export interface BuildResult {
 /**
  * Build the site into the studio's own folder, to list its dynamic pages:
  * `bascik --build` with the project's config, its output folder moved to
- * `.bascik/studio/build` and the sitemap and robots off (they need the
- * site's address, and the list does not need them). The site's own output
- * folder is never touched. One build at a time: a second call while one
- * runs gets the same result. Stopped after BUILD_TIMEOUT_MS.
+ * `.bascik/studio/build` and the sitemap and robots off (the list does not
+ * need them). The site's scripts get its address as the person set it, else
+ * PLACEHOLDER_SITE_URL. The site's own output folder is never touched. One
+ * build at a time: a second call while one runs gets the same result.
+ * Stopped after BUILD_TIMEOUT_MS.
  */
 export function buildSite(project: Project): Promise<BuildResult> {
   building ??= run(project).finally(() => (building = null));
@@ -366,6 +374,9 @@ async function run(project: Project): Promise<BuildResult> {
       own
         ? `import * as original from ${JSON.stringify(pathToFileURL(own).href)};`
         : "const original = {};",
+      // An address from the environment, .env or the project's own config is
+      // set by now and is kept; a blank one counts as none.
+      `process.env.BASCIK_SITE_URL ||= ${JSON.stringify(PLACEHOLDER_SITE_URL)};`,
       "const config = original.default ?? {};",
       "export default {",
       "  ...config,",

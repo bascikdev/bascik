@@ -1,9 +1,17 @@
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { noteChange } from "./changes.ts";
 import { loadCanvas, openPage } from "./canvas.ts";
 import { liveKinds, pageTitle, pageTree, singular } from "./navigator.ts";
+import { openProject } from "./project.ts";
 import {
   BUILD_REREAD_MS,
   buildSite,
@@ -18,6 +26,8 @@ import {
 } from "./routes.ts";
 import { blockOrigin, scriptsIn, type OriginFacts } from "./origin.ts";
 import { testProject } from "./test-project.ts";
+
+afterEach(() => vi.unstubAllEnvs());
 
 /** A made-up bookshop journal: pages, a post template, tag pages, a 404. */
 const SHOP = {
@@ -496,6 +506,70 @@ test(
     expect(build!.urls).toContain("/journal/the-winter-list/");
     expect((await listRoutes(project, "journal/[slug]/index.html")).total).toBe(
       2,
+    );
+  },
+);
+
+test(
+  "build_site builds the starter site with no site address set",
+  { timeout: 120_000 },
+  async () => {
+    vi.stubEnv("BASCIK_SITE_URL", undefined);
+    // Beside a copy of the shared components its config names and the
+    // packages both import.
+    const { root } = testProject();
+    const examples = join(import.meta.dirname, "..", "..", "examples");
+    cpSync(join(examples, "starter-site"), root, { recursive: true });
+    cpSync(join(examples, "components"), join(root, "..", "components"), {
+      recursive: true,
+    });
+    symlinkSync(
+      join(import.meta.dirname, "..", "..", "node_modules"),
+      join(root, "..", "node_modules"),
+    );
+    const config = readFileSync(join(root, "bascik.config.ts"), "utf8");
+    const result = await buildSite(openProject(root));
+    expect(result.ok, result.output).toBe(true);
+    expect(readFileSync(join(root, "bascik.config.ts"), "utf8")).toBe(config);
+  },
+);
+
+test.each([
+  ["none", {}, "http://localhost:8080"],
+  ["one in .env", { file: "https://books.example" }, "https://books.example"],
+  [
+    "one in the environment",
+    { environment: "https://shop.example", file: "https://books.example" },
+    "https://shop.example",
+  ],
+  [
+    "one in the site's config",
+    { config: "https://mine.example" },
+    "https://mine.example",
+  ],
+  ["a blank one", { environment: "" }, "http://localhost:8080"],
+])(
+  "build_site with %s set gives the site's scripts the right address",
+  { timeout: 120_000 },
+  async (
+    _name,
+    set: { environment?: string; file?: string; config?: string },
+    expected,
+  ) => {
+    vi.stubEnv("BASCIK_SITE_URL", set.environment);
+    const project = testProject({
+      "bascik.config.ts": `${set.config ? `process.env.BASCIK_SITE_URL ||= "${set.config}";` : ""}
+export default { pipeline: { exec: [{ script: "scripts/address.ts", phase: "post" }] } };`,
+      "scripts/address.ts": `import { writeFileSync } from "node:fs";
+writeFileSync("script-saw.txt", process.env.BASCIK_SITE_URL ?? "");`,
+      "src/pages/index.html":
+        "<!doctype html><html lang=en><head><title>Home</title></head><body><h1>Home</h1></body></html>",
+      ...(set.file ? { ".env": `BASCIK_SITE_URL=${set.file}\n` } : {}),
+    });
+    const result = await buildSite(project);
+    expect(result.ok, result.output).toBe(true);
+    expect(readFileSync(join(project.root, "script-saw.txt"), "utf8")).toBe(
+      expected,
     );
   },
 );
