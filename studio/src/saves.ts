@@ -2,7 +2,7 @@
  * The save hook (`--save-hook ./on-save.mjs`): a function of the person's
  * own, called after every successful write of a project file the studio
  * makes (a page, a component, a file beside one, `studio.json`, a page
- * deleted), with `{ file, before, after, tool, user }`, for their own
+ * or an article deleted), with `{ file, before, after, tool, user }`, for their own
  * history, backup or git commits.
  *
  * The rules:
@@ -178,7 +178,7 @@ export async function saved(
       }),
     ]);
   } catch (error) {
-    const warning = `The save hook failed for ${file} (${error instanceof Error ? error.message : String(error)}). The file was written; the hook's own record of it may be missing.`;
+    const warning = `The save hook failed for ${file} (${error instanceof Error ? error.message : String(error)}). The file was ${after === null ? "deleted" : "written"}; the hook's own record of it may be missing.`;
     store?.warnings.push(warning);
     console.error(warning);
   } finally {

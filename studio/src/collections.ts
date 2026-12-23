@@ -89,7 +89,7 @@ const ARTICLES = "posts";
 function collectionFolder(project: Project, collection: string): string {
   if (collection === ARTICLES) {
     throw new Error(
-      "content/posts holds the site's articles: use Articles (list_posts, read_post, write_post, new_post).",
+      "content/posts holds the site's articles: use Articles (list_posts, read_post, write_post, new_post, delete_post).",
     );
   }
   const content = contentFolder(project);

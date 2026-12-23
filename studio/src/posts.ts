@@ -1,7 +1,12 @@
 import { lstatSync } from "node:fs";
-import { readdir, readFile, writeFile } from "node:fs/promises";
-import { join, sep } from "node:path";
-import { writeIfUnchanged, type Project } from "./project.ts";
+import { readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { basename, join, sep } from "node:path";
+import {
+  deleteIfUnchanged,
+  isMissing,
+  writeIfUnchanged,
+  type Project,
+} from "./project.ts";
 import { saved } from "./saves.ts";
 import { textHash } from "./source.ts";
 
@@ -18,6 +23,8 @@ export interface Post {
 const words = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const stale =
   "This article changed since you opened it. Copy your changes, close it and open it again.";
+const staleDelete =
+  "This article changed since you opened it, so it was not deleted. Open it again to see what changed, then delete it.";
 
 // Check both folders without following links: articles belong to this project only.
 function postsFolder(project: Project) {
@@ -35,6 +42,8 @@ function requireFolder(project: Project) {
   return folder;
 }
 
+const noArticle = (slug: string) => `There is no article named ${slug}.`;
+
 async function source(folder: string, slug: string) {
   // A slug becomes one URL segment and one file name, never a path.
   if (typeof slug !== "string" || slug.length > 80 || !words.test(slug))
@@ -43,10 +52,19 @@ async function source(folder: string, slug: string) {
     );
   const path = join(folder, `${slug}.md`);
   const entry = lstatSync(path, { throwIfNoEntry: false });
-  if (!entry) throw new Error(`There is no article named ${slug}.`);
+  if (!entry) throw new Error(noArticle(slug));
   if (!entry.isFile())
     throw new Error(`The article ${slug} must be a regular file.`);
-  return { path, text: await readFile(path, "utf8") };
+  try {
+    // A disk that ignores case finds Shelf.md as shelf.md: another name, which
+    // an undo or a write would bring back wrong.
+    if (basename(await realpath(path)) !== `${slug}.md`)
+      throw new Error(noArticle(slug));
+    return { path, text: await readFile(path, "utf8") };
+  } catch (error) {
+    // Deleted since the check above.
+    throw isMissing(error) ? new Error(noArticle(slug)) : error;
+  }
 }
 
 // Compare after parsing because Date accepts February 30 and rolls it into March.
@@ -252,6 +270,26 @@ export async function savePost(
   const after = serialize(post, parse(text).kept, eol);
   await writeIfUnchanged(path, text, after, stale);
   return { slug, version: textHash(after) };
+}
+
+/**
+ * Delete an article's file, only over the version that was read, as a save
+ * is: an article someone changed since is not deleted. Nothing else changes:
+ * links to it on other pages stay as they are (delete_page does the same).
+ */
+export async function deletePost(
+  project: Project,
+  slug: string,
+  version: string,
+) {
+  const { path, text } = await source(requireFolder(project), slug);
+  if (textHash(text) !== version) throw new Error(staleDelete);
+  await deleteIfUnchanged(path, text, {
+    name: `The article ${slug}`,
+    stale: staleDelete,
+    gone: noArticle(slug),
+  });
+  return { slug };
 }
 
 export async function newPost(project: Project, title: string, today: string) {

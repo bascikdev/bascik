@@ -99,6 +99,20 @@ test("a failing save hook never undoes the write; the tool's answer warns", asyn
   expect(await readPage(project, "index.html")).toBe("<h1>Books</h1>");
 });
 
+test("a failing save hook on a delete says the file was deleted, not written", async () => {
+  const project = testProject({ "src/pages/old.html": "<h1>Old</h1>" });
+  setSaveHook(() => Promise.reject(new Error("no space left")), project.root);
+  const reply = (await answer(
+    studioTools(project),
+    call(1, "delete_page", { page: "old.html" }),
+    SERVER,
+  )) as { result: { content: { text: string }[] } };
+  expect(reply.result.content[0].text).toContain(
+    "failed for src/pages/old.html (no space left). The file was deleted; the hook's own record of it may be missing.",
+  );
+  expect(reply.result.content[0].text).not.toContain("was written");
+});
+
 test("a save hook that never finishes is warned about after its time (10 s by default), and the tool answers", async () => {
   expect(SAVE_HOOK_MS).toBe(10_000);
   const project = testProject({ "src/pages/index.html": "<h1>Home</h1>" });

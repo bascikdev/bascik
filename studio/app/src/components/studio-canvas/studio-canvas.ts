@@ -1987,6 +1987,8 @@ async function undoOrRedo(action: "undo" | "redo"): Promise<void> {
     problem = `The studio's server is not answering. Nothing was ${action === "undo" ? "undone" : "redone"}.`;
   }
   say("change", problem);
+  // A panel that lists files reads them again.
+  document.dispatchEvent(new CustomEvent("studio:undone"));
   await refresh();
 }
 

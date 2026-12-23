@@ -9,8 +9,9 @@
  * there, replaced.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, realpathSync } from "node:fs";
+import { constants, existsSync, realpathSync } from "node:fs";
 import {
+  copyFile,
   mkdir,
   readdir,
   readFile,
@@ -20,7 +21,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { saved, textBefore } from "./saves.ts";
 import { routeOf, sortPages, TEMPLATE_NAME, isTemplate } from "./page-order.ts";
@@ -286,21 +287,63 @@ export const temporaryName = (path: string): string =>
  */
 async function writeWhole(path: string, source: string): Promise<void> {
   checkSource(source);
-  await mkdir(dirname(path), { recursive: true });
-  const before = await textBefore(path);
   await writeWatch.getStore()?.(path);
-  const temporary = temporaryName(path);
-  await writeFile(temporary, source);
-  await rename(temporary, path);
+  const before = await inTurn(path, async () => {
+    await mkdir(dirname(path), { recursive: true });
+    const held = await textBefore(path);
+    const temporary = temporaryName(path);
+    try {
+      await writeFile(temporary, source);
+      await rename(temporary, path);
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw error;
+    }
+    return held;
+  });
   await saved(path, before, source);
 }
+
+/** True when the error says the file is not there. */
+export const isMissing = (error: unknown): boolean =>
+  (error as NodeJS.ErrnoException).code === "ENOENT";
+
+const turns = new Map<string, Promise<unknown>>();
+/**
+ * Run `job` after the ones already changing the file at `path`, so in this
+ * process a save and a delete of the same file never overlap. Another
+ * process (an agent's MCP server, an editor) does not wait here.
+ */
+async function inTurn<T>(path: string, job: () => Promise<T>): Promise<T> {
+  const run = (turns.get(path) ?? Promise.resolve()).then(job);
+  const settled = run.catch(() => undefined);
+  turns.set(path, settled);
+  try {
+    return await run;
+  } finally {
+    if (turns.get(path) === settled) turns.delete(path);
+  }
+}
+
+/**
+ * Run `job` holding the turn of every file in `paths`. Only undo holds more
+ * than one, and one undo runs at a time, so two never wait for each other.
+ */
+export const inTurns = <T>(
+  paths: readonly string[],
+  job: () => Promise<T>,
+): Promise<T> =>
+  [...new Set(paths)].reduceRight<() => Promise<T>>(
+    (inner, path) => () => inTurn(path, inner),
+    job,
+  )();
 
 /**
  * Put `after` in the file at `path` in place of `before`, which is what was
  * read, through a temporary file, and only when the file still holds
- * `before`: an editor or another agent may have saved it while the change
- * was worked out. Otherwise nothing is written and the error is `stale`,
- * which says what to do.
+ * `before`: an editor or another agent may have saved or deleted it while
+ * the change was worked out. Otherwise nothing is written and the error is
+ * `stale`, which says what to do.
  */
 export async function writeIfUnchanged(
   path: string,
@@ -311,14 +354,160 @@ export async function writeIfUnchanged(
   checkSource(after);
   if (after === before) return;
   await writeWatch.getStore()?.(path);
-  const temporary = temporaryName(path);
-  await writeFile(temporary, after);
-  if ((await readFile(path, "utf8")) !== before) {
-    await rm(temporary, { force: true });
-    throw new Error(stale);
-  }
-  await rename(temporary, path);
+  await inTurn(path, async () => {
+    const temporary = temporaryName(path);
+    try {
+      await writeFile(temporary, after);
+      if ((await readFile(path, "utf8")) !== before) throw new Error(stale);
+      await rename(temporary, path);
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw isMissing(error) ? new Error(stale) : error;
+    }
+  });
   await saved(path, before, after);
+}
+
+/** What `deleteIfUnchanged` says: how a person knows the file, that it
+    changed since it was read, and that it is not there. */
+interface DeleteWords {
+  name: string;
+  stale: string;
+  gone: string;
+}
+
+/**
+ * Delete the file at `path`, only while it still holds `before`, which is
+ * what was read: otherwise nothing is deleted and the error is `stale`. A
+ * file that is not UTF-8 text is refused too: undo and the save hook keep
+ * its text, which could not bring it back byte for byte. The save hook, if
+ * any, hears of it after.
+ *
+ * The file is moved aside and read again there before it is deleted, so a
+ * save another process makes meanwhile is never deleted unseen: it is put
+ * back, unless a newer file has taken its place.
+ */
+export async function deleteIfUnchanged(
+  path: string,
+  before: string,
+  { name, stale, gone }: DeleteWords,
+): Promise<void> {
+  const expected = Buffer.from(before);
+  await inTurn(path, async () => {
+    const aside = temporaryName(path);
+    try {
+      const bytes = await readFile(path);
+      if (bytes.toString("utf8") !== before) throw new Error(stale);
+      if (!bytes.equals(expected)) {
+        throw new Error(
+          `${name} has characters that are not UTF-8 text, so Undo could not bring it back exactly. It was not deleted: delete the file by hand.`,
+        );
+      }
+      await rename(path, aside);
+    } catch (error) {
+      if (isMissing(error)) throw new Error(gone);
+      if ((error as NodeJS.ErrnoException).code === undefined) throw error;
+      throw new Error(
+        `${name} could not be deleted (${(error as Error).message}). Nothing was changed.`,
+      );
+    }
+    let problem = "";
+    try {
+      if (!(await removeAside(aside, path, expected))) problem = stale;
+    } catch (error) {
+      if (error instanceof NotPutBack) throw error;
+      problem = `${name} could not be deleted (${(error as Error).message}). Nothing was changed.`;
+    }
+    if (problem !== "") throw new Error(problem);
+  });
+  await saved(path, before, null);
+}
+
+/** Remove the file moved from `path` to `aside` if it holds `expected`; if
+    not, a save got there first: put it back, and answer false. It is put
+    back when it cannot be removed, too. */
+async function removeAside(
+  aside: string,
+  path: string,
+  expected: Buffer,
+): Promise<boolean> {
+  let removed = false;
+  try {
+    if ((await readFile(aside)).equals(expected)) {
+      await rm(aside);
+      removed = true;
+    }
+  } finally {
+    if (!removed) await putBack(aside, path);
+  }
+  return removed;
+}
+
+/** A file's text, or null when there is none or it cannot be read. */
+export async function textOf(path: string): Promise<string | null> {
+  if (!existsSync(path)) return null;
+  try {
+    return await readFile(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Make the file at `path` hold `after` where it holds `before` (null: no
+ * file), or answer false and leave it. For undo, inside `inTurns`: nothing
+ * in this process can come between the look and the change. Of another
+ * process's save, a delete and a file put back lose nothing; a file
+ * replaced has the same moment `writeIfUnchanged` has.
+ */
+export async function changeIfHolds(
+  path: string,
+  before: string | null,
+  after: string | null,
+): Promise<boolean> {
+  if ((await textOf(path)) !== before) return false;
+  const temporary = temporaryName(path);
+  if (after === null) {
+    if (before === null) return true;
+    try {
+      await rename(path, temporary);
+    } catch (error) {
+      if (isMissing(error)) return false;
+      throw error;
+    }
+    return removeAside(temporary, path, Buffer.from(before));
+  }
+  await mkdir(dirname(path), { recursive: true });
+  try {
+    await writeFile(temporary, after);
+    if (before !== null) await rename(temporary, path);
+    else await copyFile(temporary, path, constants.COPYFILE_EXCL);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+/** The one failure of a delete that leaves the file out of its place. */
+class NotPutBack extends Error {}
+
+/** Move a file back to its name, unless a newer file has it. A copy, since
+    a rename would replace that file. */
+async function putBack(aside: string, path: string): Promise<void> {
+  try {
+    await copyFile(aside, path, constants.COPYFILE_EXCL);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      throw new NotPutBack(
+        `${basename(path)} was not deleted, but it could not be put back in its place either (${(error as Error).message}). Its words are in ${basename(aside)}, beside it.`,
+      );
+    }
+  }
+  // The words are back in their place: a copy left behind loses nothing.
+  await rm(aside, { force: true }).catch(() => undefined);
 }
 
 export function pageExists(project: Project, page: string): boolean {
@@ -348,8 +537,11 @@ export async function deletePage(
 ): Promise<void> {
   const file = pageFile(project, page);
   if (!existsSync(file)) throw new Error(`There is no page ${page}.`);
-  const before = await textBefore(file);
-  await rm(file);
+  const before = await inTurn(file, async () => {
+    const held = await textBefore(file);
+    await rm(file);
+    return held;
+  });
   await saved(file, before, null);
 }
 

@@ -39,7 +39,7 @@ import {
 import { join } from "node:path";
 import type { Browser } from "playwright-core";
 import { launchChromium } from "./review/browser.ts";
-import { temporaryName, type Project } from "./project.ts";
+import { isMissing, temporaryName, type Project } from "./project.ts";
 
 export const THUMB_VIEWPORT = { width: 1280, height: 800 };
 /** Drawn at a quarter of the pixels: 320 × 200. */
@@ -62,8 +62,13 @@ async function newest(dirs: readonly string[]): Promise<number> {
     });
     for (const entry of entries) {
       if (!entry.isFile()) continue;
-      const { mtimeMs } = await stat(join(entry.parentPath, entry.name));
-      if (mtimeMs > latest) latest = mtimeMs;
+      try {
+        const { mtimeMs } = await stat(join(entry.parentPath, entry.name));
+        if (mtimeMs > latest) latest = mtimeMs;
+      } catch (error) {
+        // Gone since it was listed, as a save's temporary file is.
+        if (!isMissing(error)) throw error;
+      }
     }
   }
   return latest;

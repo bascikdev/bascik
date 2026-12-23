@@ -2,6 +2,7 @@ import { pickedValue, pickerFor, tokenOf, type Swatch } from "./color.ts";
 import { ARROW, markFile, movesFor, type Place } from "../../lib/moves.ts";
 import { elementName, humanize, pageName, styleName } from "../../lib/names.ts";
 import { mode, say } from "../../lib/words.ts";
+import { AskedOnce } from "../../lib/asked-once.ts";
 import { KIND_NAME, offersFor } from "../../lib/kinds.ts";
 import {
   isOneSide,
@@ -1487,14 +1488,14 @@ editorKeys.textContent = /Mac|iPhone|iPad/.test(navigator.platform)
  * what to do); closing with changes not saved asks once, in the note.
  */
 let open: { file: string; saved: string; version: string } | null = null;
-let closeAsked = false;
+const closeAsked = new AskedOnce(editorClose);
 
 const dirty = () => open !== null && editorText.value !== open.saved;
 
 function drawDirty(): void {
   editorUnsaved.hidden = !dirty();
   editorSave.disabled = !dirty();
-  closeAsked = false;
+  closeAsked.clear();
   editorClose.textContent = "Close";
 }
 
@@ -1619,9 +1620,8 @@ editorText.addEventListener("input", () => {
   drawLines();
 });
 editorSave.addEventListener("click", () => void saveEditor());
-editorClose.addEventListener("click", () => {
-  if (dirty() && !closeAsked) {
-    closeAsked = true;
+editorClose.addEventListener("click", (press) => {
+  if (dirty() && !closeAsked.confirms(press)) {
     editorClose.textContent = "Close without saving";
     editorNote.textContent =
       "Your changes are not saved. Save them, or close again to drop them.";
