@@ -297,7 +297,7 @@ __metadata:
     "@xterm/headless": "npm:^6.0.0"
     autoprefixer: "npm:^10.7.0"
     c8: "npm:^12.0.0"
-    chokidar: "npm:^6.0.0"
+    chokidar: "npm:^6.0.1"
     clinic: "npm:^13.0.0"
     css-tree: "npm:^3.2.1"
     dependency-cruiser: "npm:^18.9.0"
@@ -339,7 +339,7 @@ __metadata:
     typescript-6: "npm:typescript@^6.0.3"
     vite: "npm:^8.3.8"
     vitest: "npm:^5.1.1"
-    vscode-languageserver: "npm:^11.0.1"
+    vscode-languageserver: "npm:^11.0.2"
     vscode-languageserver-textdocument: "npm:^1.0.16"
   peerDependencies:
     typescript: ">=5.0 <7"
@@ -5506,7 +5506,7 @@ __metadata:
     esbuild: "npm:^0.28.2"
     handlebars: "npm:^4.7.10"
     lighthouse: "npm:^13.6.0"
-    marked: "npm:^18.3.0"
+    marked: "npm:^18.4.2"
     node-pty: "npm:^1.1.0"
     nunjucks: "npm:^3.2.4"
     opentype.js: "npm:^2.0.0"
@@ -5540,7 +5540,7 @@ __metadata:
     "@resvg/resvg-js": "npm:^2.6.2"
     "@types/node": "npm:^24.19.1"
     esbuild: "npm:^0.28.2"
-    marked: "npm:^18.3.0"
+    marked: "npm:^18.4.2"
     miniflare: "npm:4.20260730.0"
     typescript: "npm:^7.0.2"
     vite: "npm:^8.3.8"
@@ -5577,7 +5577,7 @@ __metadata:
     "@playwright/test": "npm:^1.65.1"
     "@types/node": "npm:^24.19.1"
     "@vitest/coverage-v8": "npm:^5.1.1"
-    marked: "npm:^18.3.0"
+    marked: "npm:^18.4.2"
     sharp: "npm:^0.35.5"
     typescript: "npm:^7.0.2"
     vite: "npm:^8.3.8"
@@ -6364,12 +6364,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"chokidar@npm:^6.0.0":
-  version: 6.0.0
-  resolution: "chokidar@npm:6.0.0"
+"chokidar@npm:^6.0.1":
+  version: 6.0.1
+  resolution: "chokidar@npm:6.0.1"
   dependencies:
     readdirp: "npm:^5.1.1"
-  checksum: 10c0/75651391e81b0cf7efa8ec373b68afaf1ad13283e8cae01737976bd0ff72fcb5afac75942ac3c07393d414269737229eb7648d74d32a1373764ecd0711b626b9
+  checksum: 10c0/ee86c3ff04447f367a59f9b2233f2d3940d53a3a634c4e48a681df0d7829b957dfe2d7b60328bea5553eb763a2a8785aa67f8b65ee70a085fe60050068dd3b7a
   languageName: node
   linkType: hard
 
@@ -12518,12 +12518,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"marked@npm:^18.3.0":
-  version: 18.3.0
-  resolution: "marked@npm:18.3.0"
+"marked@npm:^18.4.2":
+  version: 18.4.2
+  resolution: "marked@npm:18.4.2"
   bin:
     marked: bin/marked.js
-  checksum: 10c0/397a926e5ae58b66e1daf0edecdf7d7408889b782d79117a51cf59f36c01870a7b8b9734ff8eb6466ea05022b3e8acc767b4ec9c9be593098ecc415e57145e24
+  checksum: 10c0/e1ac4f2f9b5db5a3bed6ab63fc18d92ecf36af6e879f5d6caeb5828b07cc822c30bc4f4e9a92e533374c8345f681cd78ef89c314ce7af513ad5c66feb444124b
   languageName: node
   linkType: hard
 
@@ -18653,6 +18653,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"vscode-jsonrpc@npm:10.0.2":
+  version: 10.0.2
+  resolution: "vscode-jsonrpc@npm:10.0.2"
+  checksum: 10c0/de7dd49c8915ff99171eace13ded720189504e4a9aecbf5a085d0752db7feb7c342aa1a002e18222fda2122c39d02c79c09dc6c7f37c5d0c9ef3d3284790aac6
+  languageName: node
+  linkType: hard
+
 "vscode-languageclient@npm:^11.0.1":
   version: 11.0.1
   resolution: "vscode-languageclient@npm:11.0.1"
@@ -18675,6 +18682,16 @@ __metadata:
   languageName: node
   linkType: hard
 
+"vscode-languageserver-protocol@npm:3.18.7":
+  version: 3.18.7
+  resolution: "vscode-languageserver-protocol@npm:3.18.7"
+  dependencies:
+    vscode-jsonrpc: "npm:10.0.2"
+    vscode-languageserver-types: "npm:3.18.6"
+  checksum: 10c0/49d857e7a10700a7a8fc5f44db16a19d8701f825db49832b750fab4b202603b9e9b2366b5345a5112541d1c88288cd04cad294a42ef36ed553c0c2c5b08f211a
+  languageName: node
+  linkType: hard
+
 "vscode-languageserver-textdocument@npm:1.0.16, vscode-languageserver-textdocument@npm:^1.0.16":
   version: 1.0.16
   resolution: "vscode-languageserver-textdocument@npm:1.0.16"
@@ -18689,14 +18706,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vscode-languageserver@npm:^11.0.1":
-  version: 11.0.1
-  resolution: "vscode-languageserver@npm:11.0.1"
+"vscode-languageserver@npm:^11.0.2":
+  version: 11.0.2
+  resolution: "vscode-languageserver@npm:11.0.2"
   dependencies:
-    vscode-languageserver-protocol: "npm:3.18.6"
+    vscode-languageserver-protocol: "npm:3.18.7"
   bin:
     installServerIntoExtension: bin/installServerIntoExtension
-  checksum: 10c0/8e10bd00426d12fce6640c74f6c80ca0edfb3c34ba39a973ff1fbe146bf934ff6f2863abc6570a918789dfd053d95d6d959c387efde6acdb8f0bcd397e670f60
+  checksum: 10c0/cad4b33b31c3bba50c0ba1697c49f6bb925a81097175cd62bb14d6288da6440411d9f87d74363157191b5d7c97f3c3481b360b8ae362ca1e304a2207f9c507a3
   languageName: node
   linkType: hard
 
