@@ -413,11 +413,14 @@ test("a component's props are those its texts show and those its attributes are 
   <h2 data-bascik-prop-title>Untitled</h2>
   <a href="/books" data-bascik-attr-href="bookLink">Read</a>
   <p data-bascik-attr-id="" data-bascik-attr-title="not a name"></p>
+  <p data-bascik-attr-title=unquoted data-bascik-attr-="nothing"></p>
+  <p data-bascik-attr-lang = 'short_name'></p>
 </article>`),
   ).toEqual({
     // A prop that fills a text and an attribute has the text as default.
     title: "Untitled",
     cover: "",
     booklink: "/books",
+    short_name: "",
   });
 });

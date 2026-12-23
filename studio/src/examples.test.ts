@@ -163,7 +163,7 @@ test("add_example copies the component and what it uses into the first component
   ]);
 });
 
-test("the props an example binds to attributes are listed, and one with no default is not put empty in the tag to copy", async () => {
+test("the props an example binds to attributes are listed, and one whose default is empty is left out of the tag to copy", async () => {
   const project = testProject();
   const add = tool(project, "add_example", EXAMPLES);
   // An empty data-bascik-prop-disabled would turn the select off.
@@ -172,7 +172,7 @@ test("the props an example binds to attributes are listed, and one with no defau
   ).toEqual(
     expect.arrayContaining([
       'Use it in a page as <select-field data-bascik-prop-label="Choose" /> (edit_page or write_page); what goes inside the tag fills its slot, if it has one.',
-      "It also takes, with no default: data-bascik-prop-name, data-bascik-prop-disabled. Write one only with a value; its notes say what each is for.",
+      "It also takes data-bascik-prop-name, data-bascik-prop-disabled. Write one only with a value; its notes say what each is for.",
     ]),
   );
   await add.run({ name: "copy-button" });

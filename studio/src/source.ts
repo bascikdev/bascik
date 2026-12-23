@@ -323,7 +323,7 @@ export function setText(
   );
 }
 
-const ATTRIBUTE_NAME = /^[a-z][a-z0-9-]*$/;
+const ATTRIBUTE_NAME = /^[a-z][a-z0-9_-]*$/;
 
 /** Set an attribute's value, or remove it with null. */
 export function setAttribute(
@@ -511,7 +511,8 @@ export function insertAfter(
  */
 export function declaredProps(template: string): Record<string, string> {
   const props: Record<string, string> = {};
-  for (const element of walk(parseSource(template))) {
+  const elements = [...walk(parseSource(template))];
+  for (const element of elements) {
     for (const attribute of element.attributes) {
       if (!attribute.name.startsWith(PROP) || attribute.name === PROP) continue;
       props[attribute.name.slice(PROP.length)] ??=
@@ -519,15 +520,16 @@ export function declaredProps(template: string): Record<string, string> {
     }
   }
   // After every text, so a prop that fills both keeps its text as default.
-  for (const element of walk(parseSource(template))) {
+  for (const element of elements) {
     for (const attribute of element.attributes) {
       if (!attribute.name.startsWith(BOUND)) continue;
-      // Lowercase, as the attribute that sets it is read from a tag.
-      const prop = attribute.value.toLowerCase();
-      // Bascik ignores a binding to anything else.
-      if (!/^[a-z0-9_-]+$/.test(prop)) continue;
       const filled = attribute.name.slice(BOUND.length);
-      props[prop] ??=
+      // Bascik ignores a binding that names no attribute, or whose value is
+      // not a prop's name in quotes.
+      const written = template.slice(attribute.start, attribute.end);
+      if (filled === "" || !/=\s*(["'])[\w-]+\1$/.test(written)) continue;
+      // Lowercase, as the attribute that sets it is read from a tag.
+      props[attribute.value.toLowerCase()] ??=
         element.attributes.find((each) => each.name === filled)?.value ?? "";
     }
   }
