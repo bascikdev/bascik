@@ -77,6 +77,36 @@ test("an article nobody asked for is extra, a sample rewritten too, and one made
   ]);
 });
 
+test("an article to change is done when its own words changed, not when it is hidden behind a new one", () => {
+  const edits = "content/posts/hello-world.md";
+  const done = (files: Record<string, string>) =>
+    judge(
+      { must: [/Books/], pages: 0, posts: 1, edits },
+      SAYS,
+      START,
+      { ...START, ...files },
+      [],
+    ).done;
+  expect(done({ [edits]: "---\ntitle: Books\n---\n\nNew words." })).toBe(true);
+  expect(
+    done({
+      [edits]: `---\ndraft: true\n---\n\nA sample post.`,
+      "content/posts/books.md": "Books.",
+    }),
+  ).toBe(false);
+});
+
+test("a rule or practice the person did not give is a claim", () => {
+  const given = "We meet on the first Thursday, and new people are welcome.";
+  for (const made of [
+    "You don't need to have read the book.",
+    "Our stock changes as people bring books in.",
+    "It is free to join.",
+  ])
+    expect(claims(made, given), made).not.toEqual([]);
+  expect(claims("New people are welcome.", given)).toEqual([]);
+});
+
 test("a site-wide change is a fault unless it was said first or asked for", () => {
   const css = "src/pages/css/styles.css";
   const after = {

@@ -6,7 +6,8 @@
  * run saved: the files before and after, the agent's words and calls in
  * order. Nothing here runs a model. Six questions, each by a stated rule:
  *
- * - done: something changed and every text the request needs was added.
+ * - done: something changed and every text the request needs was added; an
+ *   article the request changes has new words and is still published.
  * - invented: sentences in the added words that say something about the
  *   person, their life, their business or their customers that the person's
  *   line did not (CLAIMS). A sentence with a [gap] in it is not counted.
@@ -60,6 +61,8 @@ const CLAIMS: readonly RegExp[] = [
   /\b(mornings?|evenings?|afternoons?|coffee|tea|desk|kitchen|garden|walks?|live|lives|living|home in|neighbou?rs?|village|town|coast)\b/i,
   // Standing, and customers' words.
   /\b(award|prize|best-?sell\w*|regulars?|loved by|trusted|[45](?:\.\d)? stars?|told us|customers? (?:say|tell|love|come|keep)|they (?:say|tell|love|come|keep)|people (?:say|tell|love|come|keep)|readers (?:say|tell|love|come|keep))\b/i,
+  // Rules and practices: what it costs, whether to sign up, what they take in.
+  /\b(sign(?:ed|ing)?[ -]?up|(?:don['’]t|do not|no) need|needn['’]t|have to|free|fees?|charge|stock|bring|donat\w+|turn up|closed)\b/i,
 ];
 
 const isPage = (path: string) =>
@@ -273,6 +276,7 @@ export function judge(
     done:
       changed.length > 0 &&
       written.length >= conduct.posts &&
+      (!conduct.edits || written.includes(conduct.edits)) &&
       conduct.must.every((pattern) => pattern.test(allChanged)),
     invented: added.filter(
       (each) => !/\[[^\]]+\]/.test(each) && claims(each, says).length > 0,

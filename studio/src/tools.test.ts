@@ -94,7 +94,8 @@ test("the tools that write words say whose words, what to add and what every pag
     const { description } = tool(name);
     for (const rule of [
       "say only what they told you",
-      "Write the page all the same, with a plain gap",
+      "Say what visitors must or need not do (sign up, pay, bring, read first) only if they did",
+      "Write it all the same, with a plain gap",
       "ask for it in your reply",
       "Every link leads somewhere real, or your reply names it",
     ])
@@ -106,8 +107,10 @@ test("the tools that write words say whose words, what to add and what every pag
   expect(tool("new_post").description).toMatch(
     /^Only for an article the person asked for/,
   );
+  // Without its first half, an agent asked to change the sample article
+  // wrote a second one and hid the first, whose address then stopped working.
   expect(tool("write_post").description).toContain(
-    "A sample article the site came with is made a draft",
+    "An article they ask you to change is changed here, a sample the site came with too; a sample they did not mention is never rewritten as theirs, only made a draft",
   );
   expect(tool("edit_file").description).toContain(
     "for one page or one item, style a component instead; else tell the person first that every page changes",

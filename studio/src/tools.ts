@@ -167,7 +167,7 @@ const ENTRY_SLUG = {
  * descriptions (README, "Build with your agent").
  */
 const TRUE_WORDS =
-  "Words about the person, their life, work or customers say only what they told you: no made-up story, habit, opinion or praise. Write the page all the same, with a plain gap such as [how you started] for what is missing, and ask for it in your reply. Every link leads somewhere real, or your reply names it.";
+  "Words about the person, their life, work or customers say only what they told you: no made-up story, habit, opinion or praise. Write it all the same, with a plain gap such as [how you started] for what is missing, and ask for it in your reply. Say what visitors must or need not do (sign up, pay, bring, read first) only if they did. Every link leads somewhere real, or your reply names it.";
 
 const ELEMENT_AT = {
   type: "string",
@@ -598,7 +598,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "write_post",
       description:
-        "Replace the title, description, date, updated date, tags, draft flag and Markdown body of content/posts/<slug>.md. A sample article the site came with is made a draft, not rewritten as theirs. Send all fields and the version from read_post. Refuses a changed file; read it again and reconcile edits. Returns slug and new version.",
+        "Replace the title, description, date, updated date, tags, draft flag and Markdown body of content/posts/<slug>.md. An article they ask you to change is changed here, a sample the site came with too; a sample they did not mention is never rewritten as theirs, only made a draft. Send all fields and the version from read_post. Refuses a changed file; read it again and reconcile edits. Returns slug and new version.",
       inputSchema: schema({
         slug: POST_SLUG,
         title: { type: "string", description: "1 to 200 characters." },
