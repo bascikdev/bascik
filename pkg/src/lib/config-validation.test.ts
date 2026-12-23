@@ -1894,6 +1894,40 @@ describe("components.external", () => {
   });
 });
 
+describe("pages.excludeFromBuild", () => {
+  it("accepts paths and globs, a route parameter included", () => {
+    expect(
+      validateConfigShape({
+        pages: {
+          excludeFromBuild: ["drafts/**", "about.html", "blog/[slug].html"],
+        },
+      }),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["drafts/**", "pages.excludeFromBuild", "expected an array"],
+    [[""], "pages.excludeFromBuild[0]", "relative to directory.pages"],
+    [["about.html", 4], "pages.excludeFromBuild[1]", "expected a page"],
+    [["blog/[slug.html"], "pages.excludeFromBuild[0]", "expected a page"],
+    [["!blog/**"], "pages.excludeFromBuild[0]", 'cannot start with "!"'],
+  ])("rejects %j", (excludeFromBuild, key, message) => {
+    const errors = validateConfigShape({ pages: { excludeFromBuild } });
+    expect(errors).toHaveLength(1);
+    expect(errors[0].key).toBe(key);
+    expect(errors[0].message).toContain(message);
+  });
+
+  it("rejects a section that is not an object, and an unknown key", () => {
+    expect(validateConfigShape({ pages: ["drafts/**"] })[0]).toMatchObject({
+      key: "pages",
+    });
+    expect(
+      validateConfigShape({ pages: { exclude: ["drafts/**"] } })[0],
+    ).toMatchObject({ key: "pages.exclude", unknownKey: true });
+  });
+});
+
 describe("scoping.preserve and assets.exclude", () => {
   it("rejects a malformed preserve entry", () => {
     const errors = validateConfigShape({

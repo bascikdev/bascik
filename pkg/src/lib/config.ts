@@ -150,6 +150,9 @@ export const defaultConfig: Omit<
     out: DEFAULT_DIRECTORY.out,
     api: DEFAULT_DIRECTORY.api,
   },
+  pages: {
+    excludeFromBuild: [],
+  },
   components: {
     external: [],
     runtime: [],
