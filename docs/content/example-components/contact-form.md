@@ -32,5 +32,5 @@ API routes need `bascik --server` or a serverless target such as the [Cloudflare
 
 ## Adapt It
 
-- To send email, call your provider's HTTP API in `POST` after validation and read the API key from `process.env`. Never put the key in browser code.
+- To send email, call your provider's HTTP API in `POST` after validation and read the API key from `process.env`. Never put the key in browser code. Keep the call inside the handler's `BASCIK_CHECKS` check, so a test run that sets the variable [does not send](/testing/e2e-testing#keep-tests-from-sending-real-messages).
 - For inline messages instead of the browser's bubbles, add a `<p id="email-error">` per field, point `aria-describedby` at it, and fill it from `input.validationMessage`. Bascik rewrites `aria-describedby` along with the IDs.

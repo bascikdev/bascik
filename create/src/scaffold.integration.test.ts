@@ -777,6 +777,7 @@ describe("scaffold-to-compiler integration", () => {
         env: Record<string, string>;
       };
       expect(webServer.env.BASCIK_SITE_URL).toBe(expected);
+      expect(webServer.env.BASCIK_CHECKS).toBe("1");
 
       // Run its build step where Playwright would, with webServer.env merged
       // over the environment, as Playwright does.

@@ -39,12 +39,76 @@ export default defineConfig({
     // Playwright runs the command beside this config; the site is one up.
     cwd: "..",
     command: "npx bascik --build && npx bascik --server --port 8080",
-    env: { BASCIK_SITE_URL: siteUrl },
+    // An API route or server script that sends mail or calls a paid service
+    // skips that call when process.env.BASCIK_CHECKS is "1".
+    env: { BASCIK_SITE_URL: siteUrl, BASCIK_CHECKS: "1" },
     url: "http://localhost:8080",
-    reuseExistingServer: !process.env.CI,
+    // Never test a server that is already running, such as `npm run dev`: it is
+    // not this production build, and its handlers would send for real.
+    reuseExistingServer: false,
   },
 });
 ```
+
+## Keep Tests from Sending Real Messages
+
+A test that submits a form runs the same code a visitor does, so it sends for real unless that code knows a test is running. The config above starts the site with `BASCIK_CHECKS=1` to say so, and the [Vitest config](/testing/unit-testing#setting-up-vitest) sets the same variable for tests that call a handler directly.
+
+Bascik itself does nothing with the variable: a handler that does not read it still sends. In an API route or server script that sends mail, charges a card, or calls another service, skip that one call and answer as usual, so the test still covers validation and the reply:
+
+```ts
+// src/api/contact.ts
+import { sendEmail } from "../lib/email.ts";
+
+export async function POST(request: Request) {
+  const form = await request.formData();
+  const email = String(form.get("email") ?? "");
+  if (!email.includes("@")) {
+    return Response.json({ error: "Enter an email address." }, { status: 400 });
+  }
+
+  if (process.env.BASCIK_CHECKS !== "1") await sendEmail({ email });
+  return Response.json({ ok: true });
+}
+```
+
+> **Not in build scripts.** Read `BASCIK_CHECKS` in API routes, server scripts and stream scripts only. The browser tests leave their build in `dist/`, so a build script that skipped something would leave its test output there for you to deploy. Do not set the variable on your host either: the live site would stop sending.
+
+### Forms That Post to Another Host
+
+Code in the browser cannot read `BASCIK_CHECKS`. When a form sends straight to a form service, answer that request in the test so it never leaves the browser. This answers every method except the ones that only read:
+
+```ts
+// e2e/app.spec.ts
+test.beforeEach(async ({ context, baseURL }) => {
+  await context.route(
+    (url) => url.origin !== new URL(baseURL!).origin,
+    (route) =>
+      ["GET", "HEAD", "OPTIONS"].includes(route.request().method())
+        ? route.fallback()
+        : route.fulfill({
+            json: { ok: true },
+            headers: { "access-control-allow-origin": "*" },
+          }),
+  );
+});
+```
+
+### Stop Your Own Server First
+
+With `reuseExistingServer: false`, Playwright does not test a server that is already running on port 8080, such as `npm run dev`. That server is not the production build, and it runs without `BASCIK_CHECKS`, so its handlers would send for real.
+
+Playwright stops before any test instead, usually with the message that `http://localhost:8080` is already used. Stop the other server and run the tests again. The message also offers `reuseExistingServer: true`; do not use it here.
+
+When the other program answers `404`, Playwright does not count the address as used and tries to start the site. The run then ends with another error about `config.webServer`: the process was not able to start, or the wait for it timed out. The fix is the same.
+
+### In an Existing Project
+
+Projects created with `create-bascik` 1.2.0 or newer have these settings, and the templates whose browser tests submit a form answer what it sends to another host. In an older project:
+
+- In `e2e/playwright.config.ts`, add `BASCIK_CHECKS: "1"` to `webServer.env` and set `webServer.reuseExistingServer` to `false`.
+- In `vite.config.ts`, add `env: { BASCIK_CHECKS: "1" }` to `test`.
+- In each handler that sends, skip the send when `process.env.BASCIK_CHECKS` is `"1"`. In a landing page with an adapter, that is where `src/api/waitlist.ts` calls your email provider.
 
 ## Identifier Minification & Locator Strategy
 

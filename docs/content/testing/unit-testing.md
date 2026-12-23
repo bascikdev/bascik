@@ -18,6 +18,9 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     include: ["src/**/*.test.ts"],
+    // An API route that sends mail or calls a paid service skips that call when
+    // process.env.BASCIK_CHECKS is "1", so a test can post to it.
+    env: { BASCIK_CHECKS: "1" },
     coverage: {
       provider: "v8",
       reporter: ["text", "json", "html"],
@@ -97,6 +100,8 @@ describe("POST /api/contact", () => {
   });
 });
 ```
+
+> **This runs the real handler.** If it sends mail or calls a paid service, so does the test. The config above sets `BASCIK_CHECKS` for the handler to read: see [Keep Tests from Sending Real Messages](/testing/e2e-testing#keep-tests-from-sending-real-messages). To test the send itself, turn the variable off with `vi.stubEnv("BASCIK_CHECKS", "")` and mock the provider.
 
 ## Property-Based Testing with fast-check
 

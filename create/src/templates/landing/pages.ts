@@ -137,8 +137,12 @@ export const POST = async (request: Request): Promise<Response> => {
   const result = validateSignup(input);
   if (!result.ok) return Response.json({ errors: result.errors }, { status: 422 });
 
-  // Save result.value with your email provider here. Keep its API key in the
-  // host's secrets, never in a component or a page.
+  // npm test and npm run e2e post real-looking addresses here with
+  // BASCIK_CHECKS=1, so the call to your email provider stays inside this if.
+  if (process.env.BASCIK_CHECKS !== "1") {
+    // Save result.value with your email provider here. Keep its API key in the
+    // host's secrets, never in a component or a page.
+  }
   return Response.json({ ok: true }, { status: 201 });
 };
 `;

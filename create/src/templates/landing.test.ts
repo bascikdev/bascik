@@ -339,6 +339,10 @@ describe("landing template: with and without an adapter", () => {
       expect(route).toContain("export const POST");
       expect(route).toContain("export function validateSignup");
       expect(route).toContain("status: 422");
+      // Its tests post valid addresses, so the place for the provider's call is inside the check.
+      expect(route).toMatch(
+        /if \(process\.env\.BASCIK_CHECKS !== "1"\) \{[^}]*Save result\.value with your email provider here\.[^}]*\}/,
+      );
       expect(files.has("src/api/waitlist.test.ts")).toBe(true);
       expect(files.get("e2e/app.spec.ts")).toContain(
         "request.post('/api/waitlist'",

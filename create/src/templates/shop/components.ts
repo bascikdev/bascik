@@ -991,6 +991,8 @@ form.addEventListener("submit", (event: SubmitEvent): void => {
   // (loadCart(books)) and new FormData(form) to your server, which prices the cart from the
   // catalog (priceCart in src/browser/cart.ts), creates the payment with your provider, and sends
   // the visitor to the provider's page. Empty the cart only once the provider confirms payment.
+  // e2e/app.spec.ts places an order here, so the server must skip the call to the provider when
+  // process.env.BASCIK_CHECKS is "1".
   saveCart([]);
   window.location.assign("/order-confirmed");
 });
