@@ -605,6 +605,8 @@ the script's submit handler.
       return;
     }
     // Nothing receives the form yet: send new FormData(form) to your own endpoint here.
+    // e2e/app.spec.ts submits this form, so a route in src/api/ must skip the real send
+    // when process.env.BASCIK_CHECKS is "1".
     status.setAttribute("data-state", "sent");
     status.textContent = "Thanks! This starter form does not send anything yet.";
   });

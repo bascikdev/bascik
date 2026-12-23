@@ -8,6 +8,7 @@
  */
 
 import { STYLES_CSS } from "../../scaffold.js";
+import { ANSWER_OUTSIDE_POSTS } from "../outside-posts.js";
 
 /** A page: the shared head and layout around its own head script and the tags inside `<main>`. */
 const page = (options: {
@@ -240,6 +241,7 @@ import { projects, featuredProjects } from "../src/lib/projects.ts";
 
 const [project] = projects;
 
+${ANSWER_OUTSIDE_POSTS.replaceAll("'", '"')}
 test.describe("Portfolio E2E Tests", () => {
   test("icon-only theme toggle persists and global styles are inline", async ({ page }) => {
     await page.goto("/");

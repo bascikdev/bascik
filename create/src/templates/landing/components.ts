@@ -1295,6 +1295,8 @@ export const WAITLIST_SEND_STATIC = `  const DONE = 'You are on the list. This s
   /**
    * Sends the sign-up. Nothing receives it yet: post the form to your own
    * endpoint here, and return what it says is wrong with the fields, or ''.
+   * e2e/app.spec.ts submits this form, so a route in src/api/ must skip the
+   * real send when process.env.BASCIK_CHECKS is '1'.
    */
   const send = async (): Promise<string> => '';`;
 

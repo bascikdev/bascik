@@ -11,6 +11,7 @@ import * as defaultIcons from "./default-icons.js";
 import { agentFilesReportLines, writeAgentFiles } from "./agent-setup.js";
 import { vscodeReportLines, writeVscodeFiles } from "./vscode-settings.js";
 import { LANDING_ICONS } from "./templates/landing/icons.js";
+import { ANSWER_OUTSIDE_POSTS } from "./templates/outside-posts.js";
 
 /**
  * The range a new project depends on `@bascik/bascik` with: the oldest release
@@ -237,6 +238,9 @@ export const VITE_CONFIG = `import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['src/**/*.test.ts'],
+    // An API route that sends mail or calls a paid service skips that call when
+    // process.env.BASCIK_CHECKS is '1', so a test can post to it.
+    env: { BASCIK_CHECKS: '1' },
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
@@ -270,9 +274,13 @@ export default defineConfig({
     // Playwright runs the command beside this config; the site is one up.
     cwd: '..',
     command: 'npx bascik --build && npx bascik --server --port 8080',
-    env: { BASCIK_SITE_URL: siteUrl },
+    // An API route or server script that sends mail or calls a paid service
+    // skips that call when process.env.BASCIK_CHECKS is '1'.
+    env: { BASCIK_SITE_URL: siteUrl, BASCIK_CHECKS: '1' },
     url: 'http://localhost:8080',
-    reuseExistingServer: !process.env.CI,
+    // Never test a server that is already running, such as \`npm run dev\`: it is
+    // not this production build, and its handlers would send for real.
+    reuseExistingServer: false,
   },
 });
 `;
@@ -282,6 +290,7 @@ const e2eAppSpec = (
   extraTests = "",
 ): string => `import { test, expect } from '@playwright/test';
 
+${ANSWER_OUTSIDE_POSTS}
 test.describe('Starter App E2E Tests', () => {
   test('navigates pages and checks titles', async ({ page }) => {
     await page.goto('/');
@@ -1164,6 +1173,8 @@ ${CONTACT_FORM_CSS}</style>
   const status = document.getElementById('contact-status') as HTMLParagraphElement;
   form.addEventListener('submit', (event: SubmitEvent): void => {
     // Nothing receives the form yet: send it to your own endpoint here.
+    // e2e/app.spec.ts submits this form, so a route in src/api/ must skip the
+    // real send when process.env.BASCIK_CHECKS is '1'.
     event.preventDefault();
     status.textContent = 'Thanks! This starter form does not send anything yet.';
     status.hidden = false;

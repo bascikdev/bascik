@@ -55,8 +55,11 @@ export const POST = async (request: Request): Promise<Response> => {
   if (!result.ok)
     return Response.json({ errors: result.errors }, { status: 422 });
 
-  // Replace this with your email or CRM provider. Keep API keys in process.env, never in client code.
-  console.log(`[contact] message from ${result.value.email}`);
+  // Tests post here too. Run them with BASCIK_CHECKS=1 and keep the real send inside this if.
+  if (process.env.BASCIK_CHECKS !== "1") {
+    // Replace this with your email or CRM provider. Keep API keys in process.env, never in client code.
+    console.log(`[contact] message from ${result.value.email}`);
+  }
 
   // A browser without JavaScript posted a normal form: send it back to the contact page on this origin.
   // Never trust the Referer header here, it would make this an open redirect.

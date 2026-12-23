@@ -37,7 +37,9 @@ For manual Vitest setup, install `vitest`, `@vitest/coverage-v8` and `vite` as d
 ```ts
 // vite.config.ts
 import { defineConfig } from "vitest/config";
-export default defineConfig({ test: { include: ["src/**/*.test.ts"] } });
+export default defineConfig({
+  test: { include: ["src/**/*.test.ts"], env: { BASCIK_CHECKS: "1" } },
+});
 ```
 
 Server, stream, and API logic: put it in a `.ts` module (beside the one page or component that uses it, or in `src/lib/` when several do or an API route calls it, since every file in `src/api/` is a route), keep its `*.test.ts` beside it, unit test the functions, and cover the HTTP layer with requests against the dev server or `bascik --server`. A function or handler that returns `html` from `@bascik/bascik/html` returns an object, not a string: assert on `String(output)` (`expect(String(output)).toContain("Seattle")`), and type a helper's return as `SafeHtml`, not `string`. For a server or stream script's default export, assert on `serverScriptOutput(await handler(request, context, { signal })).text` from `@bascik/bascik/runtime`: it prints the bytes the page gets (a returned array joined with no separator, where `String()` adds commas), and its `.error` names a return the page refuses (data, a `Response`, an `Error`, an array of Promises). Details: `read-doc.mjs /testing/server-scripts`.
@@ -51,6 +53,7 @@ Server, stream, and API logic: put it in a `.ts` module (beside the one page or 
 - Instances share their test ids. Pick one with `.filter({ hasText: "..." })`, or give it its own with `data-testid` on the usage tag in the test page, which replaces the root's.
 - Never use scoped names (`.bascik__my-card__title`), positional `.nth(N)` chains, or `locator('..')` traversal to reach an element.
 - Put two instances of a component on a test page and assert they act independently; that catches the class-selector pitfall.
+- Keep tests from sending real messages: set `BASCIK_CHECKS: "1"` in Playwright's `webServer.env` and in Vitest's `test.env`, and `reuseExistingServer: false` (new projects have all three). Nothing is skipped unless the code reads it, so in every API route, server script or stream script that sends mail or calls a paid service, put that one call inside `if (process.env.BASCIK_CHECKS !== "1")`. Never read it in a build script: the browser tests leave their build in `dist/`. A form that sends from the browser to another host cannot read it; answer that request in the spec with `context.route`, whatever its method (`POST`, `PUT`). Playwright refuses to start while `npm run dev` holds the port; stop that server rather than reuse it. Details: `read-doc.mjs /testing/e2e-testing`.
 - Test against the production build (`bascik --build` served statically, or `bascik --server`), not only the dev server: script placement and identifiers differ.
 
 ```ts

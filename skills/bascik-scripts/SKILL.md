@@ -168,6 +168,8 @@ export const POST = async (request: Request): Promise<Response> => {
 };
 ```
 
+Put a call that sends mail or reaches a paid service inside `if (process.env.BASCIK_CHECKS !== "1")`: the test configs of new projects set it, and their tests post to routes for real (`read-doc.mjs /testing/e2e-testing`).
+
 Every script file in `src/api/` is a route except `*.d.ts` and tests beside a route (`*.test.ts`, `*.spec.ts`), so keep shared helpers in `src/lib/` and import them with a relative path (`../lib/<name>.ts` from `src/api/contact.ts`). `@/lib/<name>.ts` in a route file fails in every mode: Node reads `@/lib` as a package name. Unexported methods, and any method other than `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` and `HEAD` (an exported `PURGE` is never called), return 405 with an `Allow` header; `HEAD` derives from `GET`; `OPTIONS` is automatic. Prefer named method exports. For a proxy, a webhook, or a mounted router, `export default (request, context) => Response` handles every one of the seven methods the file has no named export for, `OPTIONS` and `HEAD` included, so that handler answers CORS preflights and returns its own 405; read `/api-routes#one-handler-for-every-method`. Handlers receive `(request, { params, remoteIp, platform }, { signal })`. Details: `read-doc.mjs /api-routes`, `/scripts/server`, `/scripts/stream`. A handler that accepts both JSON and a no-JavaScript form post: `add-example.mjs starter-site/src/api/contact.ts`.
 
 ## Blogs and Markdown collections

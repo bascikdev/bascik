@@ -9,12 +9,14 @@ export const POST = async (request: Request): Promise<Response> => {
   if (!email) {
     return Response.json({ error: "email is required" }, { status: 400 });
   }
-  await sendEmail({ name, email });
+  if (process.env.BASCIK_CHECKS !== "1") await sendEmail({ name, email });
   return Response.json({ ok: true }, { status: 201 });
 };
 ```
 
 Handlers take a standard WHATWG `Request` and return a standard WHATWG `Response`.
+
+The `BASCIK_CHECKS` check [keeps tests from sending real messages](/testing/e2e-testing#keep-tests-from-sending-real-messages): the test configs `create-bascik` writes set it to `"1"`.
 
 There is no proprietary context wrapper, no middleware chain, and no custom decorator syntax. Server scripts and stream scripts receive this same `Request` object; see [Server Scripts](/scripts/server).
 
