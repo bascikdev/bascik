@@ -22,7 +22,7 @@
  *   out) at the end. With it, the switch is not in the bar.
  * - `action` (optional) is the one thing the host most wants a person to
  *   find, such as publishing the site: a link as above, drawn as a button
- *   with its words at the end of the bar. On a phone it is the first row of
+ *   with its words, before the assistant's status and the person icon. On a phone it is the first row of
  *   the menu. A link, not a command: what it does is the host's.
  * - `assistant` (optional) is how the host connects the person's own AI
  *   assistant, in place of the studio's own instructions: a `title` (1 to

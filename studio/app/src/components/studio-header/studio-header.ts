@@ -9,9 +9,9 @@
 // `assistant`) and the person icon. Without one, Advanced mode is an item
 // of View. On a phone (under PHONE px) or when anything does not fit, the
 // bar is the brand and the menu button, and the menu button opens the
-// account menu's sheet with the host's action, the menus as sections, the status, the
-// links and the account rows (UI rules 1 and 2). Measured, so a longer
-// label or more links collapse sooner.
+// account menu's sheet with the host's action, the status,
+// the menus as sections, the links and the account rows (UI rules 1 and
+// 2). Measured, so a longer label or more links collapse sooner.
 import { namesOf, onAssistant, watchAssistant } from "../../lib/assistant.ts";
 import type { AssistantState } from "../../lib/assistant.ts";
 import { brand as readBrand, type Brand, type Link } from "../../lib/brand.ts";
@@ -182,7 +182,7 @@ account.addEventListener("toggle", (event): void => {
   const opener = button.hidden ? person : button;
   opener.setAttribute("aria-expanded", String(open));
   if (open) {
-    // Its first row that is drawn (the menus, the status and the bar's
+    // Its first row that is drawn (the action, the menus, the status and the bar's
     // links are drawn only while the bar is collapsed).
     [...account.querySelectorAll<HTMLElement>("summary, a, button")]
       .find((row) => row.getClientRects().length > 0)
