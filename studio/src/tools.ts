@@ -829,7 +829,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
       run: async (input) => {
         const { shown, created } = await writeProjectFile(
           project,
-          forNewFile(project, input.path as string),
+          await forNewFile(project, input.path as string),
           input.source as string,
         );
         return told(

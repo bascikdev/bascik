@@ -376,9 +376,11 @@ test("a change to a template never says to run review_page on it, which refuses 
     source: "<book-card /><h1>An article</h1>",
   });
   expect(own).toContain(
-    "Not checked: blog/[slug]/index.html makes many pages, and none of them was checked: list_routes names them",
+    "Not checked: No page made by blog/[slug]/index.html was checked: list_routes names them",
   );
   expect(own).not.toContain("review_page");
+  // Nor that the canvas was not told: there is no one page to show.
+  expect(own).not.toContain("not told");
   expect(calls).toEqual(["url"]);
 
   const shared = await tool(
@@ -392,5 +394,14 @@ test("a change to a template never says to run review_page on it, which refuses 
   });
   expect(shared).toContain("Checked index.html after this change");
   expect(shared).toContain("not checked: about.html. Run review_page on them.");
-  expect(shared).toContain("blog/[slug]/index.html makes many pages");
+  expect(shared).toContain("No page made by blog/[slug]/index.html was");
+
+  // The plain page could not be checked either: both are said.
+  const stuck = await tool(
+    project,
+    fake(project, ["7"]).checker,
+    "edit_component",
+  ).run({ name: "book-card", find: "A book", replace: "Books" });
+  expect(stuck).toMatch(/Run review_page on about\.html, index\.html before/);
+  expect(stuck).toContain("No page made by blog/[slug]/index.html was");
 });

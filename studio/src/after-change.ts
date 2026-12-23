@@ -9,10 +9,10 @@
  *   every page using it), the home page (`index.html`) when it is one of
  *   them, else the first by name. A template (blog/[slug]/index.html) makes
  *   many pages and review_page takes one plain page, so it is never the one
- *   reviewed, and the answer says to open a page it makes. The other pages the change reaches are
- *   named as not checked. One review, whatever the change, is
- *   what keeps the cost flat (measured in the README, "Checked after every
- *   change").
+ *   reviewed, and the answer says to open a page it makes. The other pages
+ *   the change reaches are named as not checked. One review, whatever the
+ *   change, is what keeps the cost flat (measured in the README, "Checked
+ *   after every change").
  * - The review is of a build made after the change, not an older one:
  *   the page's build version (the number Bascik's dev server stamps on each
  *   compiled page) is read just before each file is written, and the review
@@ -206,7 +206,7 @@ export async function checked<T>(
   pages = pages.filter((page) => !isTemplate(page));
   const openOne =
     templates.length > 0
-      ? `${list(templates)} makes many pages, and none of them was checked: list_routes names them, and open_page shows one. Look at one before saying it is done.`
+      ? `No page made by ${list(templates)} was checked: list_routes names them, and open_page shows one. Look at one before saying it is done.`
       : "";
   if (pages.length === 0) return { value, note: `Not checked: ${openOne}` };
   const unchecked = (why: string): string =>

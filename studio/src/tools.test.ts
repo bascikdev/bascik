@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { invalidToolInput } from "./mcp.ts";
 import { readPage } from "./project.ts";
+import type { Project } from "./project.ts";
 import { notChecked, testProject } from "./test-project.ts";
 import {
   MAX_RENDERED_REPLY,
@@ -687,15 +688,44 @@ test("write_file creates and replaces files in the project's reach, and refuses 
   }
   // Without src/, a page, component or form handler still goes where the site
   // looks, and the answer names that file.
-  for (const path of ["pages/tours.html", "api/contact.ts"]) {
+  for (const [path, at] of [
+    ["pages/tours.html", "src/pages/tours.html"],
+    ["components/a-b/a-b.html", "src/components/a-b/a-b.html"],
+    ["api/contact.ts", "src/api/contact.ts"],
+    ["Pages/hours.html", "src/pages/hours.html"],
+  ] as const) {
     expect(await run("write_file", { path, source: "x" })).toContain(
-      `Created src/${path}.`,
+      `Created ${at}.`,
     );
     expect(existsSync(join(project.root, path)), path).toBe(false);
   }
   const files = JSON.parse(await run("list_files", { all: true }));
   expect(files).toContain("scripts/llms-txt.ts");
   expect(files).toContain("src/pages/index.html");
+});
+
+test("write_file leaves api and components at the top level of a project that keeps them there", async () => {
+  const write = (project: Project, path: string) =>
+    studioTools(project)
+      .find((each) => each.name === "write_file")!
+      .run({ path, source: "x" });
+  // Named in the config, with the folder not made yet.
+  const config = (key: string, value: unknown) => ({
+    "bascik.config.mjs": `export default { directory: { ${key}: ${JSON.stringify(value)} } };`,
+  });
+  expect(
+    await write(testProject(config("api", "api")), "api/contact.ts"),
+  ).toContain("Created api/contact.ts.");
+  expect(
+    await write(
+      testProject(config("components", ["components"]), ["components"]),
+      "components/a-b/a-b.html",
+    ),
+  ).toContain("Created components/a-b/a-b.html.");
+  // Not named, but there.
+  expect(
+    await write(testProject({ "api/old.ts": "" }), "api/contact.ts"),
+  ).toContain("Created api/contact.ts.");
 });
 
 test("explain_block says what made the selected block", async () => {

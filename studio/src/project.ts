@@ -1034,15 +1034,42 @@ export function fromProjectOrSrc(project: Project, path: string): string {
   return `src/${path}`;
 }
 
-/** The folders Bascik reads from `src`. */
-const SRC_FOLDER = /^(?:pages|components|api)\//;
+/** The folders Bascik reads from `src` unless the config says otherwise. */
+const SRC_FOLDER = /^(pages|components|api)\//i;
+
+/** `directory.api` as the config names it (`dev` first, as the dev server reads it), or undefined. */
+async function configuredApi(project: Project): Promise<unknown> {
+  const file = configFile(project.root);
+  if (!file) return undefined;
+  try {
+    const config = await import(pathToFileURL(file).href);
+    return config.dev?.directory?.api ?? config.default?.directory?.api;
+  } catch {
+    // A config that does not load is the dev server's error to show.
+    return undefined;
+  }
+}
 
 /**
- * Where write_file puts a path: as fromProjectOrSrc reads it when it starts
- * with one of Bascik's own folders in `src` (`pages/about.html` is
- * `src/pages/about.html`), so a page never lands where the site does not look;
- * any other path is from the project's folder, since `scripts/feed.ts` may be
- * its first file there.
+ * Where write_file puts a path. One that starts with a folder Bascik reads
+ * from `src` (`pages/about.html`) goes there, whatever its case, so a page
+ * never lands where the site does not look; unless the project has that folder
+ * at its top level, or its config names it there. Any other path is from the
+ * project's folder: `scripts/feed.ts` may be its first file there.
  */
-export const forNewFile = (project: Project, path: string): string =>
-  SRC_FOLDER.test(path) ? fromProjectOrSrc(project, path) : path;
+export async function forNewFile(
+  project: Project,
+  path: string,
+): Promise<string> {
+  const folder = SRC_FOLDER.exec(path)?.[1];
+  if (!folder) return path;
+  const top = join(project.root, folder);
+  if (existsSync(top)) return path;
+  const api = await configuredApi(project);
+  const named = [
+    ...project.componentRoots,
+    ...(typeof api === "string" ? [resolve(project.root, api)] : []),
+  ];
+  if (named.some((each) => each === top || isInside(top, each))) return path;
+  return `src/${folder.toLowerCase()}${path.slice(folder.length)}`;
+}
