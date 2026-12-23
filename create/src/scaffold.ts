@@ -272,11 +272,12 @@ export default defineConfig({
     cwd: '..',
     command: 'npx bascik --build && npx bascik --server --port 8080',
     // A handler that sends mail or calls a paid service can skip it when
-    // process.env.BASCIK_CHECKS is '1'. A server you started yourself on this
-    // port is reused as it is, without the variable: stop it first.
+    // process.env.BASCIK_CHECKS is '1'.
     env: { BASCIK_SITE_URL: siteUrl, BASCIK_CHECKS: '1' },
     url: 'http://localhost:8080',
-    reuseExistingServer: !process.env.CI,
+    // Never test a server that is already running, such as \`npm run dev\`: it is
+    // not this production build, and its handlers would send for real.
+    reuseExistingServer: false,
   },
 });
 `;

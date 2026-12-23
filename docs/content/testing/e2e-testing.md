@@ -40,11 +40,12 @@ export default defineConfig({
     cwd: "..",
     command: "npx bascik --build && npx bascik --server --port 8080",
     // A handler that sends mail or calls a paid service can skip it when
-    // process.env.BASCIK_CHECKS is "1". A server you started yourself on this
-    // port is reused as it is, without the variable: stop it first.
+    // process.env.BASCIK_CHECKS is "1".
     env: { BASCIK_SITE_URL: siteUrl, BASCIK_CHECKS: "1" },
     url: "http://localhost:8080",
-    reuseExistingServer: !process.env.CI,
+    // Never test a server that is already running, such as `npm run dev`: it is
+    // not this production build, and its handlers would send for real.
+    reuseExistingServer: false,
   },
 });
 ```
@@ -69,9 +70,9 @@ export async function POST(request: Request) {
 }
 ```
 
-> **Stop your own server first.** Outside CI, Playwright reuses a server that already answers on port 8080, such as `npm run dev`. That server was started without `BASCIK_CHECKS`, so its handlers send for real. To make Playwright refuse instead of reusing it, set `reuseExistingServer: false`.
+> **Stop your own server first.** While something else answers on port 8080, such as `npm run dev`, Playwright stops before any test and says that `http://localhost:8080` is already used. Stop that server and run the tests again. The message also offers `reuseExistingServer: true`; do not use it here. That server is not the production build, and it runs without `BASCIK_CHECKS`, so its handlers would send for real.
 
-Projects created with `create-bascik` 1.1.5 or newer have this setting. In an older one, add `BASCIK_CHECKS: "1"` to `webServer.env` in `e2e/playwright.config.ts`.
+Projects created with `create-bascik` 1.1.5 or newer have both settings. In an older one, change `webServer` in `e2e/playwright.config.ts`: add `BASCIK_CHECKS: "1"` to `env`, and set `reuseExistingServer: false`.
 
 ## Identifier Minification & Locator Strategy
 

@@ -851,6 +851,12 @@ describe("PLAYWRIGHT_CONFIG", () => {
       /webServer:\s*\{[^}]*\benv:\s*\{[^}]*\bBASCIK_CHECKS:\s*(['"])1\1/,
     );
   });
+
+  it("misuse: never tests a server that is already on the port, such as npm run dev, which would send real mail and is not the production build", () => {
+    expect(PLAYWRIGHT_CONFIG).toMatch(
+      /webServer:\s*\{[^}]*\{[^}]*\}[^}]*\breuseExistingServer:\s*false\b/,
+    );
+  });
 });
 
 describe("E2E_APP_SPEC", () => {
