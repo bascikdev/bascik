@@ -769,6 +769,45 @@ test("write_file puts pages, components and form handlers where the project keep
   }
 });
 
+test("write_file replaces the file a path already names, also beside the folder the site reads", async () => {
+  for (const [config, roots, path] of [
+    [
+      'export default { directory: { api: "api/v1" } };',
+      undefined,
+      "api/helpers.ts",
+    ],
+    ["", ["components/shared"], "components/tokens.ts"],
+  ] as [string, string[] | undefined, string][]) {
+    const project = testProject(
+      { ...(config ? { "bascik.config.mjs": config } : {}), [path]: "old" },
+      roots,
+    );
+    const answer = await studioTools(project)
+      .find((each) => each.name === "write_file")!
+      .run({ path, source: "new" });
+    expect(answer).toContain(`Replaced ${path}.`);
+    expect(readFileSync(join(project.root, path), "utf8")).toBe("new");
+  }
+});
+
+test("a component root outside the project refuses names starting with . too", async () => {
+  const project = testProject({}, ["../shared"]);
+  const write = studioTools(project).find(
+    (each) => each.name === "write_file",
+  )!;
+  for (const path of [
+    "../shared/.env.json",
+    "../shared/a/.git/x.json",
+    "../shared//x.ts",
+    "components/.env.json",
+    "components/./x.ts",
+  ]) {
+    await expect(write.run({ path, source: "x" }), path).rejects.toThrow(
+      /not a text file the studio can reach/,
+    );
+  }
+});
+
 test("explain_block says what made the selected block", async () => {
   const { project, run } = setup({
     "src/pages/about.html":

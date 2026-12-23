@@ -774,7 +774,9 @@ function sourceFile(
     const prefix = shownRoot(project, root) + "/";
     if (prefix.startsWith("src/") || !path.startsWith(prefix)) continue;
     const rest = path.slice(prefix.length);
-    if (rest.split("/").includes("..")) return refuse();
+    // No empty part, no . or .., and no name starting with . (.env, .git), as
+    // projectFile refuses them in the project.
+    if (rest.split("/").some((part) => /^(?:$|\.)/.test(part))) return refuse();
     return { file: linkInside(root, join(root, rest)), shown: path };
   }
   if (path.split("/").includes("..")) return refuse();
@@ -1059,8 +1061,8 @@ async function apiFolder(project: Project): Promise<string> {
  * Where write_file puts a path. The rule: `pages/`, `components/` and `api/`,
  * in any case, are where this project keeps those files (`pages/about.html`
  * is `src/pages/about.html`; a component goes in the first root), so a file
- * never lands where the site does not look. A path already in one of those
- * folders stays, and so does one in a folder of that name at the project's
+ * never lands where the site does not look. A path that names a file already
+ * there is that file. A path in one of those folders stays, and so does one in a folder of that name at the project's
  * top level that is something else (another tool's `api`). Any other path is
  * from the project's folder: `scripts/feed.ts` may be its first file there.
  */
@@ -1070,6 +1072,7 @@ export async function forNewFile(
 ): Promise<string> {
   const [, typed, rest] = SITE_FOLDER.exec(path) ?? [];
   if (typed === undefined || rest === undefined) return path;
+  if (existsSync(join(project.root, path))) return path;
   const name = typed.toLowerCase();
   const kept =
     name === "pages"
