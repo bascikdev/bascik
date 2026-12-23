@@ -350,12 +350,13 @@ The studio's header carries its brand and, from a host, the host's links. With n
 - `logo.svg` (optional), and any fonts or images the stylesheet names (`.css`, `.json`, `.svg`, `.woff2`, `.woff`, `.png`, at most 2 MiB each), served at `/api/theme/<path>` from inside the folder only.
 - `icon.svg` (optional): the browser tab's icon, square (a browser fits an icon into a square, so a wide logo shows as a thin strip). Without it the tab shows the theme's `logo.svg`, else the studio's own square icon; the page always names one (`/api/theme/icon.svg`), so the browser never asks for a missing `favicon.ico`.
 
-Two optional parts of `theme.json` let a host with accounts fit the studio into its product:
+Three optional parts of `theme.json` let a host with accounts fit the studio into its product:
 
 - `account`: `{ "label": "Account", "links": [ … ], "last": { "label": "Sign out", "href": … } }`. The header ends with one person icon button, named `label` (1 to 24 characters), that opens a menu: the `links` (at most 6, as above), the Simple/Advanced switch as one row showing its state, and `last`. The switch then leaves the bar.
+- `action`: `{ "label": 1 to 24 characters, "href": … }`, the one thing the host most wants a person to find, such as publishing. It is a button with its words in the header, before the assistant's status; on a phone it is the first row of the menu.
 - `assistant`: `{ "title": …, "status": …, "connect": …, "examples": [ … ] }`. It replaces the panel's instructions for connecting an agent with the host's own: the `title` (1 to 40 characters), whether the person's AI assistant is connected, and "Try asking" with the `examples` (4 to 6 requests, each at most 120 characters), each with a Copy button. `status` is an address on the host that answers `{ "connected": [{ "name": "…", "since": "…" }] }` for the signed-in person; the studio reads it with the person's cookies (so a host on another origin allows the studio's origin with credentials) when it starts and each time its tab comes back into view. A list with names shows "Connected: <names>" and a Manage link to `connect`; an empty list shows a "Connect your AI assistant" button to `connect`; any other answer (a refusal, the host down, another shape) says the studio could not check, never that nothing is connected. The header shows the same state as a small link before the person icon: "AI connected" with a dot, "Connect AI", or "AI assistant".
 
-A folder that breaks a rule stops the studio at start, with the reason. The header's links fold behind a menu button when they do not fit beside the brand; with an `account`, a window under 640px, or a bar that does not fit, shows the brand and the menu button only, and the menu holds the status, the links and the account menu's rows.
+A folder that breaks a rule stops the studio at start, with the reason. The header's links fold behind a menu button when they do not fit beside the brand; with an `account`, a window under 640px, or a bar that does not fit, shows the brand and the menu button only, and the menu holds the action, the status, the links and the account menu's rows.
 
 ## Simple and Advanced words
 

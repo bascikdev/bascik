@@ -20,6 +20,10 @@
  *   of the host's `links` (at most MAX_LINKS, each a link as above), the
  *   Simple/Advanced switch as one row, and `last` (a link, such as sign
  *   out) at the end. With it, the switch is not in the bar.
+ * - `action` (optional) is the one thing the host most wants a person to
+ *   find, such as publishing the site: a link as above, drawn as a button
+ *   with its words, before the assistant's status and the person icon. On a phone it is the first row of
+ *   the menu. A link, not a command: what it does is the host's.
  * - `assistant` (optional) is how the host connects the person's own AI
  *   assistant, in place of the studio's own instructions: a `title` (1 to
  *   40 characters), `status` (an address on the host that answers JSON
@@ -53,6 +57,7 @@ export interface Theme {
   home: string;
   links: Link[];
   mode: Mode;
+  action: Link | null;
   account: Account | null;
   assistant: Assistant | null;
 }
@@ -97,6 +102,7 @@ export interface Brand {
   home: string;
   links: Link[];
   mode: Mode;
+  action: Link | null;
   account: Account | null;
   assistant: Assistant | null;
 }
@@ -111,6 +117,7 @@ export const DEFAULT_BRAND: Brand = {
   home: "",
   links: [],
   mode: "advanced",
+  action: null,
   account: null,
   assistant: null,
 };
@@ -238,6 +245,7 @@ export function readTheme(folder: string): Theme {
     home = "",
     links = [],
     mode = "advanced",
+    action,
     account,
     assistant,
   } = (info ?? {}) as Record<string, unknown>;
@@ -263,6 +271,10 @@ export function readTheme(folder: string): Theme {
   if (checked.includes(null)) {
     fail(folder, `each of theme.json's "links" is ${LINK_RULE}.`);
   }
+  const button = action === undefined ? null : linkOf(action);
+  if (action !== undefined && button === null) {
+    fail(folder, `theme.json's "action" is ${LINK_RULE}.`);
+  }
   return {
     folder: real,
     name: (name as string).trim(),
@@ -271,6 +283,7 @@ export function readTheme(folder: string): Theme {
     home: home as string,
     mode: mode as Mode,
     links: checked as Link[],
+    action: button,
     account: accountOf(folder, account),
     assistant: assistantOf(folder, assistant),
   };
@@ -287,6 +300,7 @@ export const brandOf = (theme: Theme | null): Brand =>
         home: theme.home,
         links: theme.links,
         mode: theme.mode,
+        action: theme.action,
         account: theme.account,
         assistant: theme.assistant,
       };
