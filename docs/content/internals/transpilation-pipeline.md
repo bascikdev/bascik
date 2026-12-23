@@ -37,9 +37,9 @@ This guarantee ensures that `pre` scripts can reliably generate source files or 
 `pages.excludeFromBuild` is applied in two places, both through `lib/build-exclusions.ts`, and only when `isBuild` is set:
 
 - `readPagesDirectory` (`file-system.ts`) drops the source files an entry names. Page listing, the static asset copy, the stylesheets `assets.inlineStyles: true` collects, and the sitemap all read the pages folder through it.
-- `processAllPages` (`processing.ts`) drops the page jobs whose output path an entry names, after route templates are expanded, since a generated page has no source file of its own.
+- `processAllPages` (`processing.ts`) drops the page jobs whose output path an entry names, once route templates are expanded.
 
-No later stage needs a rule for these pages: they have no output, no server script and no ownership entry.
+A generated page that is left out still records its template as an owner, so a targeted build removes its earlier copy.
 
 ## Artifact Accounting Ownership
 
