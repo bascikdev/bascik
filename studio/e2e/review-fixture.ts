@@ -3,8 +3,8 @@
  * spec needs them, so the other specs see the fixture's two pages: a page
  * broken on purpose (a row of buttons that wraps under 400px, a 500px box,
  * low-contrast text, an image with no alt), a clean one, one with no cap
- * on its content, which is broken on a very wide screen only, and one whose
- * skip link cannot be read.
+ * on its content, which is broken on a very wide screen only, one whose
+ * skip link cannot be read, and one whose drawer opens on focus and stays open.
  */
 import { cpSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ const FILES = [
   "src/pages/review-clean.html",
   "src/pages/review-wide.html",
   "src/pages/review-skip.html",
+  "src/pages/review-drawer.html",
   "src/components/review-actions/review-actions.html",
 ];
 

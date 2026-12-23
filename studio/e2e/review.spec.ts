@@ -312,11 +312,38 @@ test("a skip link nobody can read once it has focus: found in light and in dark,
     ],
     [
       "contrast",
-      "390–768, 1440",
+      "360–5120",
       line,
-      "<a> “Skip to content” when it has keyboard focus, in the dark color scheme is #ff8a80 on #8ab0ff: 1.05:1, needs 4.5:1 (16px, weight 400) at 390px",
+      "<a> “Skip to content” when it has keyboard focus, in the dark color scheme is #ff8a80 on #8ab0ff: 1.05:1, needs 4.5:1 (16px, weight 400) at 360px",
     ],
   ]);
+});
+
+test("a drawer that focus opens and leaves open: closed in every screenshot, and while the rest is measured", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const result = await review(page, "review-drawer.html");
+  expect(result.findings).toEqual([]);
+  // The drawer's link only: measured at 360 as focus opened it, and not at
+  // the widths after that, where it was open. Had the drawer stayed open
+  // while the page was measured, the heading under it would be here too.
+  expect(result.notChecked[0]).toBe(
+    "Contrast of 1 element (1: outside the window).",
+  );
+  for (const { path } of result.screenshots as { path: string }[]) {
+    const png = readFileSync(join(PROJECT, path)).toString("base64");
+    // Down the left edge, where the open drawer is blue.
+    const color = await page.evaluate(async (data) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const context = document.createElement("canvas").getContext("2d")!;
+      context.drawImage(image, 4, 100, 1, 1, 0, 0, 1, 1);
+      return [...context.getImageData(0, 0, 1, 1).data];
+    }, png);
+    expect(color, path).toEqual([255, 255, 255, 255]);
+  }
 });
 
 test("review_page over MCP answers with the findings, compared with the last review, and three small screenshots under the budget", async () => {

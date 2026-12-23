@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { PROJECT_PORT } from "../playwright.config.ts";
 import { addReviewPages, removeReviewPages } from "./review-fixture.ts";
 import { collect } from "../src/review/measure.ts";
-import { detect, type Defect } from "../src/review/rules.ts";
+import { contrast, detect, type Defect } from "../src/review/rules.ts";
 import { heightFor } from "../src/review/widths.ts";
 import { openBuilt } from "../trials/looks.ts";
 
@@ -23,7 +23,7 @@ const fixture = (name: string) => readFileSync(join(HERE, name), "utf8");
 /** The defects of the rules under test at one width. */
 async function found(page: Page, width: number): Promise<Defect[]> {
   await page.setViewportSize({ width, height: 812 });
-  const snapshot = await page.evaluate(collect, width);
+  const snapshot = await page.evaluate(collect, { width });
   return detect(snapshot).defects.filter((defect) =>
     [
       "nav-no-collapse",
@@ -151,9 +151,9 @@ test("a theme switch that reads as text is found at every width; as an icon it i
 /** The links shown only on focus whose text cannot be read, in the page's color scheme. */
 async function unreadableOnFocus(page: Page, width = 1440): Promise<string[]> {
   await page.setViewportSize({ width, height: heightFor(width) });
-  return detect(await page.evaluate(collect, width))
-    .defects.filter((each) => each.fact.includes("keyboard focus"))
-    .map((each) => each.fact);
+  return contrast(
+    await page.evaluate(collect, { width, focusLinks: true }),
+  ).defects.map((each) => each.fact);
 }
 
 test("a link shown only on keyboard focus is measured focused, in either scheme; one focus does not show is not", async ({
@@ -205,12 +205,10 @@ test("the starter's skip link: readable as it ships, and found once every link i
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
       for (const width of EVERY_WIDTH) {
-        const all = await page.evaluate(collect, width);
+        const all = await page.evaluate(collect, { width, focusLinks: true });
         // It was measured, not passed over.
         expect(
-          all.colors
-            .filter((each) => each.focused)
-            .map((each) => [each.text, each.focused, each.why]),
+          all.colors.map((each) => [each.text, each.focused, each.why]),
         ).toEqual([["Skip to content", colorScheme, null]]);
         expect(await unreadableOnFocus(page, width)).toEqual([]);
       }
@@ -231,7 +229,7 @@ test("the starter's skip link: readable as it ships, and found once every link i
 /** Every defect at one width, at the height the review pairs with it. */
 async function everything(page: Page, width: number): Promise<Defect[]> {
   await page.setViewportSize({ width, height: heightFor(width) });
-  return detect(await page.evaluate(collect, width)).defects;
+  return detect(await page.evaluate(collect, { width })).defects;
 }
 const WIDE_RULES = ["long-line", "edge-content"];
 const EVERY_WIDTH = [360, 390, 768, 1440, 1920, 2560, 3840, 5120];

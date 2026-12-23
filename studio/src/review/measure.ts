@@ -75,8 +75,20 @@ export async function settle(): Promise<void> {
   }
 }
 
-/** Everything the rules need at the window's current width. */
-export function collect(width: number): Snapshot {
+/**
+ * Everything the rules need at the window's current width. With
+ * `focusLinks`, `colors` holds instead only the words of links shown while
+ * they have keyboard focus. Giving focus can change the page for good (a
+ * drawer a script opens on focus and leaves open), so ask for that after
+ * everything else that looks at the page.
+ */
+export function collect({
+  width,
+  focusLinks = false,
+}: {
+  width: number;
+  focusLinks?: boolean;
+}): Snapshot {
   const MARK = "data-bascik-at";
   const USED = "data-bascik-used-at";
   const root = document.documentElement;
@@ -547,11 +559,13 @@ export function collect(width: number): Snapshot {
       }
     }
   };
-  const measured = new Set<Element>();
-  const active = document.activeElement;
-  const hiddenLinks = [
-    ...document.body.querySelectorAll<HTMLAnchorElement>("a[href]"),
-  ].filter((link) => link.tabIndex >= 0 && away(link));
+  // The window or the color scheme has just changed, which can start one too.
+  if (focusLinks) still();
+  const hiddenLinks = focusLinks
+    ? [...document.body.querySelectorAll<HTMLAnchorElement>("a[href]")].filter(
+        (link) => link.tabIndex >= 0 && away(link),
+      )
+    : [];
   for (const link of hiddenLinks.slice(0, 50)) {
     link.focus({ preventScroll: true });
     // Not displayed, inert: the keyboard does not reach it either.
@@ -562,18 +576,15 @@ export function collect(width: number): Snapshot {
         if (SKIP.has(element.tagName) || element.closest("svg")) continue;
         if (!ownText(element) || away(element)) continue;
         measureColor(element, true);
-        measured.add(element);
       }
       scrollTo(0, 0);
     }
     link.blur();
     still();
   }
-  if (measured.size > 0 && active instanceof HTMLElement)
-    active.focus({ preventScroll: true });
 
-  for (const element of colorsOf.slice(0, 1000)) {
-    if (!measured.has(element)) measureColor(element, false);
+  if (!focusLinks) {
+    for (const element of colorsOf.slice(0, 1000)) measureColor(element, false);
   }
   scrollTo(0, 0);
 

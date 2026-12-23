@@ -19,6 +19,7 @@ import {
   contrast,
   detect,
   group,
+  keyOf,
   RULE_ORDER,
   RULES,
   uncheckedContrast,
@@ -437,21 +438,18 @@ async function reviewNow(
       ]),
     );
     const defects: Defect[] = [];
-    const unchecked: Unchecked[] = [];
+    let unchecked: Unchecked[] = [];
     const screenshots: Screenshot[] = [];
     const pngs: { png: Buffer; height: number }[] = [];
-    const shownOnFocus: number[] = [];
     let leftOut = 0;
     for (const { width } of matrix.widths) {
       await tab.setViewportSize({ width, height: heightFor(width) });
       await tab.evaluate(settle);
-      const snapshot = await tab.evaluate(collect, width);
+      const snapshot = await tab.evaluate(collect, { width });
       leftOut = Math.max(leftOut, snapshot.colorsLeftOut);
       const found = detect(snapshot);
       defects.push(...found.defects);
       unchecked.push(...found.unchecked);
-      if (shots.has(width) && snapshot.colors.some((each) => each.focused))
-        shownOnFocus.push(width);
       const label = takeScreenshots ? shots.get(width) : undefined;
       if (label) {
         const path = join(folder, `${width}.png`);
@@ -479,21 +477,27 @@ async function reviewNow(
         pngs.push({ png, height: Math.min(height, SHOT_MAX_HEIGHT) });
       }
     }
-    // Nobody sees such a link without the keyboard, in either scheme, so its
-    // contrast is measured in dark too: at the three screenshot widths, since
-    // every width would add 0.3 s to the check after a change.
-    if (shownOnFocus.length > 0)
-      await tab.emulateMedia({ colorScheme: "dark" });
-    for (const width of shownOnFocus) {
-      await tab.setViewportSize({ width, height: heightFor(width) });
+    // Links shown only while they have keyboard focus, last: focus can change
+    // the page for good, and a screenshot or a later width would show that.
+    // Nobody sees them without the keyboard, so they are measured in dark too.
+    for (const colorScheme of ["light", "dark"] as const) {
+      await tab.emulateMedia({ colorScheme });
       await tab.evaluate(settle);
-      const snapshot = await tab.evaluate(collect, width);
-      const found = contrast({
-        ...snapshot,
-        colors: snapshot.colors.filter((each) => each.focused),
-      });
-      defects.push(...found.defects);
-      unchecked.push(...found.unchecked);
+      for (const { width } of matrix.widths) {
+        await tab.setViewportSize({ width, height: heightFor(width) });
+        const snapshot = await tab.evaluate(collect, {
+          width,
+          focusLinks: true,
+        });
+        const found = contrast(snapshot);
+        defects.push(...found.defects);
+        // Measured now, so no longer "outside the window" at this width.
+        const now = new Set(snapshot.colors.map((each) => keyOf("", each)));
+        unchecked = unchecked.filter(
+          (each) => each.width !== width || !now.has(keyOf("", each.spot)),
+        );
+        unchecked.push(...found.unchecked);
+      }
     }
     const scaler = await context.newPage();
     for (const [i, shot] of screenshots.entries()) {

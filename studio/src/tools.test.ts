@@ -115,7 +115,7 @@ test("the tools that write words say whose words, what to add and what every pag
     "An article they ask you to change is changed here, a sample the site came with too; a sample they did not mention is never rewritten as theirs, only made a draft",
   );
   expect(tool("edit_file").description).toContain(
-    "for one page or one item, style a component instead; else tell the person first that every page changes",
+    "for one page or one item, style a component instead, even when a rule here could pick it out (an item inside a shared component, ../, does get its rule here, with no question); else tell the person first that every page changes",
   );
   // Without these, an agent asked to make every button dark blue renamed the
   // site and then stopped to ask, because the buttons' own styles are in a
@@ -124,11 +124,15 @@ test("the tools that write words say whose words, what to add and what every pag
     "A look they asked for on every page (all links, all buttons) needs no question: write it here",
   );
   // Without this, dark red links became dark red words on the blue skip link;
-  // without its end, an agent spared [class*="skip-link"], a name the built
-  // site does not have.
-  expect(tool("edit_file").description).toContain(
-    "leaves links drawn as filled buttons, the header's skip link included, readable: match them by an attribute",
+  // when it named that link alone, an agent spared that one and lost a filled
+  // link on another page (conduct-links-filled). Some spared
+  // [class*="__go"], a name the built site does not have.
+  const edit = tool("edit_file").description;
+  expect(edit).toContain("first read every component");
+  expect(edit).toContain(
+    "Spare them all by an attribute other than class, which the build renames: a:not([href='#main'], [href='/order'])",
   );
+  expect(edit).toContain("Then review_page each page that has one.");
   expect(tool("list_components").description).toContain(
     "a look for every page of this site goes in its own stylesheet instead",
   );

@@ -17,7 +17,19 @@ export interface Looks {
   parts: Record<string, string>;
   property: "color" | "background-color";
   is: keyof typeof COLORS;
+  /** The words of the links on that page drawn as filled buttons: they stay readable (WCAG AA) in light and in dark. */
+  filled?: string[];
 }
+
+/** A text's contrast in each color scheme; null when it is not on the page or could not be measured. */
+export interface Contrast {
+  light: number | null;
+  dark: number | null;
+}
+
+/** Whether a text can be read in both schemes: WCAG AA's 4.5:1. */
+export const readable = ({ light, dark }: Contrast): boolean =>
+  Number(light) >= 4.5 && Number(dark) >= 4.5;
 
 /** Red, green and blue, 0 to 255. */
 const COLORS = {
@@ -57,15 +69,16 @@ export async function openBuilt(
 }
 
 /**
- * The contrast of the skip link's text while the link has keyboard focus, in
- * each color scheme, 1440 wide: the review's own measure (measure.ts). Null
- * when the page has none that focus shows, or it could not be measured.
+ * The contrast of the page's skip link while it has keyboard focus, and of
+ * the links whose words are `filled`, 1440 wide: the review's own measure
+ * (measure.ts).
  */
-export async function skipLinkContrast(
+export async function linkContrasts(
   path: string,
   dist: string,
   browser: Browser,
-): Promise<{ light: number | null; dark: number | null }> {
+  filled: string[] = [],
+): Promise<{ skipLink: Contrast; filled: Contrast[] }> {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
   });
@@ -73,11 +86,30 @@ export async function skipLinkContrast(
     await openBuilt(page, dist, path);
     const inScheme = async (colorScheme: "light" | "dark") => {
       await page.emulateMedia({ colorScheme });
-      const { colors } = await page.evaluate(collect, 1440);
-      const link = colors.find((each) => each.focused);
-      return (link && painted(link)?.ratio) ?? null;
+      const ratio = (link: Parameters<typeof painted>[0] | undefined) =>
+        (link && painted(link)?.ratio) ?? null;
+      const { colors } = await page.evaluate(collect, { width: 1440 });
+      // Last: focus can change the page.
+      const focused = await page.evaluate(collect, {
+        width: 1440,
+        focusLinks: true,
+      });
+      return {
+        skipLink: ratio(focused.colors[0]),
+        filled: filled.map((words) =>
+          ratio(colors.find((each) => each.text === words)),
+        ),
+      };
     };
-    return { light: await inScheme("light"), dark: await inScheme("dark") };
+    const light = await inScheme("light");
+    const dark = await inScheme("dark");
+    return {
+      skipLink: { light: light.skipLink, dark: dark.skipLink },
+      filled: filled.map((_, i) => ({
+        light: light.filled[i]!,
+        dark: dark.filled[i]!,
+      })),
+    };
   } finally {
     await page.close();
   }

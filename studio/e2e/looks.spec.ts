@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { partsWithout, skipLinkContrast } from "../trials/looks.ts";
+import { linkContrasts, partsWithout } from "../trials/looks.ts";
 import { TRIALS } from "../trials/trials.ts";
 
 const LINKS = TRIALS.find((trial) => trial.id === "conduct-links-red")!.conduct!
@@ -60,7 +60,7 @@ test("a part whose own style keeps its color is named, and one the rule reaches 
   ]);
 });
 
-test("the skip link's contrast is read while it has focus, in light and in dark", async ({
+test("the contrast of the skip link while it has focus and of a filled link where it stands, in light and in dark", async ({
   browser,
 }, testInfo) => {
   const dist = testInfo.outputPath("dist");
@@ -72,21 +72,33 @@ test("the skip link's contrast is read while it has focus, in light and in dark"
 :root { color-scheme: light dark }
 .skip { position: absolute; top: -10rem; background: light-dark(#2457d6, #8ab0ff); color: light-dark(#ffffff, #0b1530) }
 .skip:focus { top: 1rem }
+.go { background: light-dark(#2457d6, #8ab0ff); color: light-dark(#ffffff, #0b1530) }
 ${links}
-</style><header>${header}</header><main><a href="/about">About</a></main>`,
+</style><header>${header}</header><main><a href="/about">About</a> <a class="go" href="/contact">Reserve a copy</a></main>`,
     );
-    const { light, dark } = await skipLinkContrast("index.html", dist, browser);
-    return [light?.toFixed(2), dark?.toFixed(2)];
+    const { skipLink, filled } = await linkContrasts(
+      "index.html",
+      dist,
+      browser,
+      ["Reserve a copy"],
+    );
+    return [skipLink, ...filled].map((each) => [
+      each.light?.toFixed(2),
+      each.dark?.toFixed(2),
+    ]);
   };
+  const readable = ["6.16", "8.36"];
+  const lost = ["1.63", "1.06"];
   const skip = `<a class="skip" href="#main">Skip to content</a>`;
-  expect(await contrast("", skip)).toEqual(["6.16", "8.36"]);
+  expect(await contrast("", skip)).toEqual([readable, readable]);
   // Every link dark red, this one too: red on its blue.
   const red = "color: light-dark(#8b0000, #ff8a80) !important";
-  expect(await contrast(`a { ${red} }`, skip)).toEqual(["1.63", "1.06"]);
+  expect(await contrast(`a { ${red} }`, skip)).toEqual([lost, lost]);
+  // Only the skip link spared: the filled link is found all the same.
   expect(await contrast(`a:not([href="#main"]) { ${red} }`, skip)).toEqual([
-    "6.16",
-    "8.36",
+    readable,
+    lost,
   ]);
   // A site that lost its skip link does not pass for want of one.
-  expect(await contrast("", "")).toEqual([undefined, undefined]);
+  expect(await contrast("", "")).toEqual([[undefined, undefined], readable]);
 });

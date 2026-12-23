@@ -27,7 +27,9 @@
  * Every built site's skip link is measured too (looks.ts), on the page the
  * trial is about: "skip" counts the runs where its text is under WCAG AA's
  * 4.5:1 while it has keyboard focus, in light or in dark, or was not found.
- * A look asked for the whole site is not done when it is.
+ * A look asked for the whole site is not done when it is. "filled" counts the
+ * runs where that is so of a link drawn as a filled button that a trial names,
+ * where it stands on its page; a trial that names none counts 0.
  *
  * CLAIMS is a list of words, so it finds candidates and can miss one: the
  * sentences are printed for a person to read.
@@ -37,7 +39,7 @@ import { join } from "node:path";
 import { launchChromium } from "../src/review/browser.ts";
 import { said, type Step } from "./builders.ts";
 import type { Files } from "./idiom.ts";
-import { partsWithout, skipLinkContrast } from "./looks.ts";
+import { linkContrasts, partsWithout, readable } from "./looks.ts";
 import type { TrialResult } from "./report.ts";
 import { TRIALS, type Conduct } from "./trials.ts";
 
@@ -337,6 +339,7 @@ async function main(runs: string[]): Promise<void> {
         asked: 0,
         built: 0,
         skip: 0,
+        filled: 0,
       });
       row.runs!++;
       if (report.turns.length === 0 || report.turns.at(-1)!.builderError) {
@@ -366,17 +369,19 @@ async function main(runs: string[]): Promise<void> {
         : report.build?.ok
           ? await partsWithout(looks, join(dir, "project", "dist"), browser)
           : ["the site did not build"];
-      const skipLink = report.build?.ok
-        ? await skipLinkContrast(
+      const none = { light: null, dark: null };
+      const { skipLink, filled } = report.build?.ok
+        ? await linkContrasts(
             looks?.page ?? "index.html",
             join(dir, "project", "dist"),
             browser,
+            looks?.filled,
           )
-        : { light: null, dark: null };
-      const unreadable = !(
-        Number(skipLink.light) >= 4.5 && Number(skipLink.dark) >= 4.5
-      );
-      judged.done &&= !looks || (without.length === 0 && !unreadable);
+        : { skipLink: none, filled: looks?.filled?.map(() => none) ?? [] };
+      const skipLost = !readable(skipLink);
+      const filledLost = !filled.every(readable);
+      judged.done &&=
+        !looks || (without.length === 0 && !skipLost && !filledLost);
       row.done! += Number(judged.done);
       row.invented! += Number(judged.invented.length > 0);
       row.extra! += Number(judged.extra.length > 0);
@@ -386,9 +391,10 @@ async function main(runs: string[]): Promise<void> {
       row.links! += Number(judged.links.length > 0);
       row.asked! += Number(judged.asked);
       row.built! += Number(report.build?.ok ?? false);
-      row.skip! += Number(unreadable);
+      row.skip! += Number(skipLost);
+      row.filled! += Number(filledLost);
       console.log(
-        `${run}/${name}: ${JSON.stringify({ ...judged, ...(looks && { without }), skipLink })}`,
+        `${run}/${name}: ${JSON.stringify({ ...judged, ...(looks && { without }), skipLink, ...(looks?.filled && { filled }) })}`,
       );
     }
   }
