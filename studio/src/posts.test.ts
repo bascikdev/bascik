@@ -349,12 +349,12 @@ test("an article is deleted at the version read, and undo writes back every byte
   await writeFile(file("ink"), text);
   await writeFile(file("shelf"), draft);
   const history = new History();
-  let files: FileChange[] = [];
+  const files: FileChange[] = [];
   await withSaves(
     "DELETE /api/posts",
     undefined,
     () => deletePost(project, "ink", textHash(text)),
-    (written) => (files = written),
+    (file) => files.push(file),
   );
   await expect(readFile(file("ink"))).rejects.toThrow("ENOENT");
   expect(await readFile(file("shelf"), "utf8")).toBe(draft);
