@@ -108,7 +108,9 @@ test("a file that cannot be put back is kept beside its place, and the error say
     (error: Error) => error.message,
   );
   const [left] = await readdir(folder);
-  expect(said).toContain(`Its words are in ${left}`);
+  expect(said).toBe(
+    `ink.md was not deleted, but it could not be put back in its place either (no space left). Its words are in ${left}, beside it.`,
+  );
   expect(await readFile(join(folder, left!), "utf8")).toBe("Saved by another");
 });
 

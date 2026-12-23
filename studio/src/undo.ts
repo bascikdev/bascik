@@ -23,6 +23,9 @@
  *   be redone, as in every editor.
  * - Undo and redo themselves are not steps (they move one between the two
  *   lists). One runs at a time.
+ * - A change can be made while one runs. Its step is the newest, so the next
+ *   undo takes it back: a step redone goes in before it, and a step undone
+ *   cannot be redone, as after any new step.
  */
 import { basename, relative, sep } from "node:path";
 import { changeIfHolds, inTurns, textOf } from "./project.ts";
@@ -111,8 +114,9 @@ export class History {
     onWrite?: OnWrite,
   ): Promise<string> {
     const from = direction === "undo" ? this.done : this.undone;
-    const to = direction === "undo" ? this.undone : this.done;
-    const step = from.at(-1);
+    // Off its list before anything is awaited: a step recorded meanwhile
+    // must never be the one taken off.
+    const step = from.pop();
     if (!step) {
       throw new Error(
         direction === "undo"
@@ -120,6 +124,12 @@ export class History {
           : "There is nothing to redo.",
       );
     }
+    const newest = this.done.at(-1);
+    const keep = (kept: "undo" | "redo"): void => {
+      if (kept === "undo") {
+        this.done.splice(this.done.lastIndexOf(newest!) + 1, 0, step);
+      } else if (this.done.at(-1) === newest) this.undone.push(step);
+    };
     // Each file must hold what this direction expects to find, or nothing
     // is written: a change made since is someone's work.
     const expect = (file: FileChange) =>
@@ -127,7 +137,7 @@ export class History {
     const put = (file: FileChange) =>
       direction === "undo" ? file.before : file.after;
     const changed = (file: FileChange, some: boolean): Error => {
-      from.pop();
+      dropped = true;
       const name = relative(root, file.path).split(sep).join("/");
       const done = direction === "undo" ? "undone" : "redone";
       return new Error(
@@ -137,6 +147,7 @@ export class History {
     // Last written first, so a file written twice ends as it began.
     const order = direction === "undo" ? [...step.files].reverse() : step.files;
     const written: FileChange[] = [];
+    let dropped = false;
     try {
       await inTurns(
         order.map((file) => file.path),
@@ -154,13 +165,15 @@ export class History {
           }
         },
       );
+      keep(direction === "undo" ? "redo" : "undo");
+    } catch (error) {
+      if (!dropped) keep(direction);
+      throw error;
     } finally {
       for (const file of written) {
         await onWrite?.(file.path, expect(file), put(file));
       }
     }
-    from.pop();
-    to.push(step);
     return step.label;
   }
 }

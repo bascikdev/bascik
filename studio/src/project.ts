@@ -292,8 +292,13 @@ async function writeWhole(path: string, source: string): Promise<void> {
     await mkdir(dirname(path), { recursive: true });
     const held = await textBefore(path);
     const temporary = temporaryName(path);
-    await writeFile(temporary, source);
-    await rename(temporary, path);
+    try {
+      await writeFile(temporary, source);
+      await rename(temporary, path);
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw error;
+    }
     return held;
   });
   await saved(path, before, source);
@@ -410,6 +415,7 @@ export async function deleteIfUnchanged(
     try {
       if (!(await removeAside(aside, path, expected))) problem = stale;
     } catch (error) {
+      if (error instanceof NotPutBack) throw error;
       problem = `${name} could not be deleted (${(error as Error).message}). Nothing was changed.`;
     }
     if (problem !== "") throw new Error(problem);
@@ -485,6 +491,9 @@ export async function changeIfHolds(
   }
 }
 
+/** The one failure of a delete that leaves the file out of its place. */
+class NotPutBack extends Error {}
+
 /** Move a file back to its name, unless a newer file has it. A copy, since
     a rename would replace that file. */
 async function putBack(aside: string, path: string): Promise<void> {
@@ -492,8 +501,8 @@ async function putBack(aside: string, path: string): Promise<void> {
     await copyFile(aside, path, constants.COPYFILE_EXCL);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-      throw new Error(
-        `${basename(path)} changed while it was being deleted, and could not be put back (${(error as Error).message}). Its words are in ${basename(aside)}, beside it.`,
+      throw new NotPutBack(
+        `${basename(path)} was not deleted, but it could not be put back in its place either (${(error as Error).message}). Its words are in ${basename(aside)}, beside it.`,
       );
     }
   }
@@ -528,8 +537,11 @@ export async function deletePage(
 ): Promise<void> {
   const file = pageFile(project, page);
   if (!existsSync(file)) throw new Error(`There is no page ${page}.`);
-  const before = await textBefore(file);
-  await rm(file);
+  const before = await inTurn(file, async () => {
+    const held = await textBefore(file);
+    await rm(file);
+    return held;
+  });
   await saved(file, before, null);
 }
 

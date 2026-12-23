@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -135,4 +135,80 @@ test("labels name the change in plain words", () => {
   expect(labelFor("PUT /api/page", {})).toBe("copy of a page");
   expect(labelFor("POST /api/posts", {})).toBe("article");
   expect(labelFor("DELETE /api/posts", {})).toBe("delete of an article");
+});
+
+// The panel promises "To bring it back, choose Edit, Undo", so a step made
+// while an undo or a redo is still at work must be the next one undone.
+test.each([
+  ["undo", "writing"],
+  ["undo", "telling"],
+  ["redo", "writing"],
+  ["redo", "telling"],
+] as const)(
+  "an article deleted during an %s (%s) is brought back by the next undo",
+  async (direction, when) => {
+    const history = new History();
+    await writeFile(at("a.html"), "two");
+    await writeFile(at("ink.md"), "Words");
+    history.record("older", [
+      { path: at("old.html"), before: null, after: "old" },
+    ]);
+    history.record("text change", [
+      { path: at("a.html"), before: "one", after: "two" },
+    ]);
+    if (direction === "redo") await history.undo(root);
+    const remove = async () => {
+      await rm(at("ink.md"));
+      history.record("delete of an article", [
+        { path: at("ink.md"), before: "Words", after: null },
+      ]);
+    };
+    // While its files are written, and while the save hook hears of them.
+    if (when === "writing") {
+      const running = history[direction](root);
+      await Promise.resolve();
+      await Promise.all([running, remove()]);
+    } else await history[direction](root, remove);
+    expect(history.done.map((step) => step.label)).toEqual(
+      direction === "undo"
+        ? ["older", "delete of an article"]
+        : ["older", "text change", "delete of an article"],
+    );
+    expect(history.state().redo).toBeNull();
+    expect(await history.undo(root)).toBe("delete of an article");
+    expect(await text("ink.md")).toBe("Words");
+  },
+);
+
+test("a step whose files could not be written stays, and a newer one stays newest", async () => {
+  const history = new History();
+  await writeFile(at("a.html"), "two");
+  history.record("text change", [
+    { path: at("a.html"), before: "one", after: "two" },
+  ]);
+  await chmod(root, 0o500);
+  const undone = history.undo(root);
+  await Promise.resolve();
+  history.record("newer", [
+    { path: at("b.html"), before: "one", after: "two" },
+  ]);
+  await expect(undone).rejects.toThrow("EACCES");
+  await chmod(root, 0o700);
+  expect(history.done.map((step) => step.label)).toEqual([
+    "text change",
+    "newer",
+  ]);
+});
+
+test("undone files whose save hook fails can still be redone", async () => {
+  const history = new History();
+  await writeFile(at("a.html"), "two");
+  history.record("text change", [
+    { path: at("a.html"), before: "one", after: "two" },
+  ]);
+  await expect(
+    history.undo(root, () => Promise.reject(new Error("Not saved."))),
+  ).rejects.toThrow("Not saved.");
+  expect(await text("a.html")).toBe("one");
+  expect(history.state()).toEqual({ undo: null, redo: "text change" });
 });
