@@ -23,12 +23,20 @@ const selectionFile = (project: Project): string =>
 export async function saveSelection(
   project: Project,
   selection: Selection | null,
+  person?: string,
 ): Promise<void> {
   if (selection?.at) {
     if (typeof selection.version !== "string") {
       throw new Error("Select the element again before saving its selection.");
     }
-    await describeElement(project, selection.at, selection.version);
+    // Where it is now, when the person's own change moved it (element.ts).
+    const { at, version } = await describeElement(
+      project,
+      selection.at,
+      selection.version,
+      person,
+    );
+    selection = { frame: selection.frame, at, version };
   }
   const file = selectionFile(project);
   await mkdir(dirname(file), { recursive: true });

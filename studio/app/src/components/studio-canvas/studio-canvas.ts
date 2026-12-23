@@ -55,6 +55,8 @@ interface Pick extends Drawn {
   frame: string;
   /** True for the same element, followed through a change or a redraw. */
   follows?: true;
+  /** Where it was before the person's own changes, newest first (places). */
+  before?: Drawn[];
   /** Its ancestors' marks and its own, outermost first. */
   path: (Drawn & { tag: string })[];
   /** How it sits among its siblings (in-frame.js `placeOf`), or null. */
@@ -73,8 +75,7 @@ interface Place {
 /** Something for a frame's page to do, once: to the selected element, or
  * (`pick`) select the one a list names, which the page then says as a click
  * does, with the version it was drawn from. */
-type ToPage =
-  ({ type: "enter" | "edit-text" } & Drawn) | { type: "pick"; at: string };
+type ToPage = { type: "enter" | "edit-text" } | { type: "pick"; at: string };
 
 /** True while a state for the menu bar is waiting to be sent (publish). */
 let publishing = false;
@@ -663,7 +664,7 @@ async function readCanvas(): Promise<void> {
     shown.delete(id);
     if (picked?.frame === id) pick(null);
     // Its page is gone, and the words typed in it with it.
-    if (typing?.frame === id) setTyping(null);
+    stopTyping(id);
   }
   showSizes();
   select(selected);
@@ -1268,7 +1269,7 @@ function tell(
   message: {
     type: string;
     at?: string | null;
-    version?: string;
+    places?: Drawn[];
     on?: boolean;
     variant?: string | null;
     property?: string;
@@ -1320,16 +1321,42 @@ function remember(read: boolean): void {
     });
 }
 
+/**
+ * Every place the selected element has had since it was selected, newest
+ * first, each in the version of its file it was there in. The person's own
+ * changes move it on at once, and each frame is drawn again a moment later:
+ * until then a page finds the element by the place it had in that page's own
+ * version, and what the page says of it is known here by the same place. No
+ * other change to the file moves it on, so another element is never meant.
+ */
+const places = (): Drawn[] =>
+  picked
+    ? [{ at: picked.at, version: picked.version }, ...(picked.before ?? [])]
+    : [];
+const isPicked = (at: unknown, version: string): boolean =>
+  places().some((each) => each.at === at && each.version === version);
+/** A frame is one redraw behind, or a few when changes come fast. */
+const MAX_PLACES = 20;
+/** The selected element is somewhere else now, in its file's new version. */
+function moveOn(at: string, version: string): void {
+  if (!picked || (picked.at === at && picked.version === version)) return;
+  const before = places().slice(0, MAX_PLACES);
+  picked = { ...picked, at, version, before };
+}
+
 /** Tell every frame, or one, which element is selected. */
 const tellSelected = (only?: Window): void =>
-  tell(
-    { type: "select", at: picked?.at ?? null, version: picked?.version },
-    only,
-  );
+  tell({ type: "select", places: places() }, only);
 
-/** Select an element, or none. Every frame shows it, and the inspector. */
+/** Select an element, or none. Every frame shows it, and the inspector.
+ * What was asked for the one before, a menu open on it too, goes with it. */
 function pick(next: Pick | null): void {
   picked = next;
+  if (!next?.follows) {
+    for (const entry of shown.values())
+      if (entry.pending?.type !== "pick") entry.pending = undefined;
+    if (context.matches(":popover-open")) context.hidePopover();
+  }
   tellSelected();
   document.dispatchEvent(new CustomEvent("studio:pick", { detail: next }));
   if (next) openForSelection();
@@ -1463,9 +1490,7 @@ window.addEventListener("message", (event) => {
     entry.pending = undefined;
     // A page loaded again (every save ends in a reload) is told again
     // which selected text can be typed over.
-    if (editable !== null) {
-      tell({ type: "editable", ...editable, on: true }, event.source as Window);
-    }
+    tellEditable(event.source as Window);
     // A color picked and not saved yet is shown again on the new page.
     if (previewed !== null) {
       tell({ type: "preview", ...previewed }, event.source as Window);
@@ -1478,12 +1503,7 @@ window.addEventListener("message", (event) => {
     // A frame that has just drawn (or redrawn after a change) is told the
     // mode and the selection.
     tellSelected(event.source as Window);
-    if (
-      pending &&
-      (pending.type === "pick" ||
-        (picked?.frame === frame && picked.at === pending.at))
-    )
-      tellPage(frame, pending);
+    if (pending) tellPage(frame, pending);
   } else if (!onPage(entry)) {
     if (message.type === "select" || message.type === "move")
       say("change", navigatedNote);
@@ -1542,62 +1562,50 @@ window.addEventListener("message", (event) => {
     publish();
   } else if (message.type === "editing" && typeof message.at === "string") {
     // Typing starts only on the selected element, with Select on, when it
-    // was offered for typing: a page's script cannot write other text. What
+    // was offered for typing: a page's script cannot write other text. It may
+    // start in any frame that shows the element, since each offers it. What
     // is typed is kept with the version the page was drawn from, so the
     // words are saved even when the selection moves or Select goes off
     // before they arrive. The frame sends the words before it says typing stopped.
-    setTyping(
+    if (
       message.on === true &&
-        design &&
-        frame === picked?.frame &&
-        message.at === picked.at &&
-        typeable()
-        ? { frame, at: message.at, version }
-        : null,
-    );
-  } else if (
-    message.type === "text" &&
-    typing !== null &&
-    frame === typing.frame &&
-    message.at === typing.at &&
-    typeof message.text === "string"
-  ) {
-    const { at, version } = typing;
+      design &&
+      isPicked(message.at, version) &&
+      typeable()
+    )
+      startTyping(frame, { at: message.at, version });
+    else stopTyping(frame);
+  } else if (message.type === "text" && typeof message.text === "string") {
+    const from = typing.get(frame);
     const words = message.text;
-    setTyping(null);
-    if (words.length > 10000) {
-      say("change", TOO_LONG);
-    } else {
-      // Refused (the file changed, the server is down): the frame loads
-      // its page again, so it shows the words the file holds, not words
-      // that were never saved. The note says why, with the words.
-      void change({ at, version }, { op: "text", text: words }).then(
-        (problem) => {
-          if (problem === "") return;
-          say("change", withTyped(problem, words));
-          const entry = shown.get(frame);
-          if (!entry) return;
-          const view = part<HTMLIFrameElement>(entry.element, "view");
-          view.src = view.src;
-        },
-      );
-    }
-  } else if (
-    message.type === "text-too-long" &&
-    typing !== null &&
-    frame === typing.frame &&
-    message.at === typing.at
-  ) {
-    setTyping(null);
+    stopTyping(frame);
+    // Not saved (typing was not started here, the file changed, the server
+    // is down): the frame loads its page again, so it shows the words the
+    // file holds, not words that were never saved. The note says why, with
+    // the words.
+    const notSaved = (why: string) => {
+      say("change", withTyped(why, words.slice(0, 10_000)));
+      const entry = shown.get(frame);
+      if (!entry) return;
+      const view = part<HTMLIFrameElement>(entry.element, "view");
+      view.src = view.src;
+    };
+    if (from === undefined || from.at !== message.at) notSaved(PAGE_STALE);
+    else if (words.length > 10_000) say("change", TOO_LONG);
+    else
+      void change(from, { op: "text", text: words }).then((problem) => {
+        if (problem !== "") notSaved(problem);
+      });
+  } else if (message.type === "text-too-long" && typing.has(frame)) {
+    stopTyping(frame);
     say("change", TOO_LONG);
   } else if (
     message.type === "move" &&
     // Only the selected element moves, and only with Select on: a page's
     // own script cannot move anything else by saying so.
     design &&
-    frame === picked?.frame &&
-    message.at === picked?.at &&
     typeof message.at === "string" &&
+    isPicked(message.at, version) &&
     typeof message.target === "string" &&
     (message.where === "before" || message.where === "after")
   ) {
@@ -1643,48 +1651,43 @@ function icon(path: string): SVGSVGElement {
     inspector says so once it has read the element from its file. */
 let editable: Drawn | null = null;
 const typeable = (): boolean =>
-  picked !== null &&
-  editable?.at === picked.at &&
-  editable.version === picked.version;
-/** The element being typed into, as its page was drawn: set when its frame
-    says typing started, used once by its words. */
-let typing: (Drawn & { frame: string }) | null = null;
-/** Typing starts or stops: the frame being typed in carries `data-typing`
-    while it lasts, so a test can wait until the canvas knows. */
-function setTyping(next: typeof typing): void {
-  if (typing) delete shown.get(typing.frame)?.element.dataset.typing;
-  typing = next;
-  if (typing) {
-    const element = shown.get(typing.frame)?.element;
-    if (element) element.dataset.typing = "";
-  }
+  editable !== null && isPicked(editable.at, editable.version);
+const tellEditable = (only?: Window): void =>
+  tell({ type: "editable", places: typeable() ? places() : [] }, only);
+/** The element being typed into in each frame, as its page was drawn: set
+    when the frame says typing started, used once by its words. A click in
+    another frame can start there before this one's words arrive. */
+const typing = new Map<string, Drawn>();
+/** The frame being typed in carries `data-typing` while it lasts, so a test
+    can wait until the canvas knows. */
+function startTyping(frame: string, element: Drawn): void {
+  typing.set(frame, element);
+  shown.get(frame)!.element.dataset.typing = "";
+}
+function stopTyping(frame: string): void {
+  if (typing.delete(frame)) delete shown.get(frame)?.element.dataset.typing;
 }
 // Reloading or closing the studio while words are being typed on the page
 // asks first: the frame's page goes with it, and the words are not saved.
 addEventListener("beforeunload", (event) => {
-  if (typing !== null) event.preventDefault();
+  if (typing.size > 0) event.preventDefault();
 });
 const TOO_LONG =
   "Those words are over 10,000 characters, so they were not saved. Put long text in the source.";
 document.addEventListener("studio:editable", (event) => {
   editable = (event as CustomEvent<Drawn | null>).detail;
-  tell({ type: "editable", ...editable, on: editable !== null });
+  tellEditable();
   publish();
 });
 
-/** Tell the inspector to do something to the selected element. `opened` is
- * the element a right-click menu was opened on (openContext). */
-const act = (change: object, opened: Drawn | null = null) =>
-  document.dispatchEvent(
-    new CustomEvent("studio:act", { detail: { change, opened } }),
-  );
+/** Tell the inspector to do something to the selected element. */
+const act = (change: object) =>
+  document.dispatchEvent(new CustomEvent("studio:act", { detail: change }));
 
 /** Show the panel's list of blocks to add below the selected element. */
-function focusInsert(opened: Drawn | null = null): void {
+function focusInsert(): void {
   openForSelection();
-  document.dispatchEvent(
-    new CustomEvent("studio:focus-insert", { detail: opened }),
-  );
+  document.dispatchEvent(new CustomEvent("studio:focus-insert"));
 }
 
 /** Open a file in the side panel's source editor, at a line. */
@@ -1718,16 +1721,14 @@ function tellPage(frame: string, message: ToPage): void {
     return;
   }
   part<HTMLIFrameElement>(entry.element, "view").contentWindow?.postMessage(
-    { studio: true, ...message },
+    { studio: true, places: places(), ...message },
     entry.origin,
   );
 }
 const tellPicked = (message: ToPage): void => {
   if (picked) tellPage(picked.frame, message);
 };
-document.addEventListener("studio:enter", (event) =>
-  tellPicked({ type: "enter", ...(event as CustomEvent<Drawn>).detail }),
-);
+document.addEventListener("studio:enter", () => tellPicked({ type: "enter" }));
 
 /**
  * The menu for the selected element, at a point on screen: edit it in the
@@ -1735,19 +1736,15 @@ document.addEventListener("studio:enter", (event) =>
  * the element's source; move it (named for where it goes, moves.ts),
  * duplicate it, delete it. A move it cannot make is shown, off, with why.
  *
- * The rule: the menu stays open while its page is loaded again, and an item
- * changes only the element it was opened on (lib/menu.ts, Drawn). Edit
- * inside and Edit text in place are refused by the page when it is drawn
- * from another version now; move, duplicate and delete by the panel or the
- * server. Edit in the inspector and Add a component after change nothing
- * yet: they go to the panel, which still holds the element the menu was
- * opened on, and what is changed there is refused in the same way. View and
- * Open source only open a file.
+ * The rule: the menu stays open while its page is loaded again and closes
+ * when anything else is selected (pick), so its items always act on the
+ * element it was opened on, which is the selection, as the menu bar and the
+ * keys do (lib/menu.ts, Drawn, says when that is refused). View and Open
+ * source only open a file.
  */
 function openContext(x: number, y: number): void {
   if (!picked) return;
-  const { at, version } = picked;
-  const opened = { at, version };
+  const { at } = picked;
   const inner = picked.inner ?? null;
   // The selected element's own step of the path (the path goes on to what
   // was under the pointer, inside it).
@@ -1787,9 +1784,7 @@ function openContext(x: number, y: number): void {
     ICONS.edit,
     () => {
       openForSelection();
-      document.dispatchEvent(
-        new CustomEvent("studio:focus-inspector", { detail: opened }),
-      );
+      document.dispatchEvent(new CustomEvent("studio:focus-inspector"));
     },
     "edit",
   );
@@ -1797,7 +1792,7 @@ function openContext(x: number, y: number): void {
     item(
       words("Type on the page", "Edit text in place"),
       ICONS.edit,
-      () => tellPicked({ type: "edit-text", ...opened }),
+      () => tellPicked({ type: "edit-text" }),
       "edit-text",
     );
   }
@@ -1805,7 +1800,7 @@ function openContext(x: number, y: number): void {
     item(
       words(`Edit the parts of ${humanize(name)}`, `Edit inside <${name}>`),
       ICONS.inside,
-      () => tellPicked({ type: "enter", ...opened }),
+      () => tellPicked({ type: "enter" }),
       "inside",
     );
     // The code is a developer's: in simple words it is not offered.
@@ -1826,7 +1821,7 @@ function openContext(x: number, y: number): void {
     item(
       move.label,
       ARROW[move.arrow],
-      () => act({ op: "step", by: move.by }, opened),
+      () => act({ op: "step", by: move.by }),
       `move-${move.by < 0 ? "back" : "ahead"}`,
       move.blocked,
     );
@@ -1834,16 +1829,16 @@ function openContext(x: number, y: number): void {
   item(
     words("Add a block below", "Add a component after"),
     ICONS.add,
-    () => focusInsert(opened),
+    () => focusInsert(),
     "insert",
   );
   item(
     words("Make a copy", "Duplicate"),
     ICONS.duplicate,
-    () => act({ op: "duplicate" }, opened),
+    () => act({ op: "duplicate" }),
     "duplicate",
   );
-  item("Delete", ICONS.delete, () => act({ op: "remove" }, opened), "delete");
+  item("Delete", ICONS.delete, () => act({ op: "remove" }), "delete");
   context.replaceChildren(...(items as HTMLElement[]));
   context.showPopover();
   // At the pointer, kept inside the window.
@@ -1908,14 +1903,16 @@ async function change({ at, version }: Drawn, body: object): Promise<string> {
   return problem;
 }
 
-/** A change was made to `was`: when it is still the selected element (not
- * another one selected meanwhile, also where the changed one was), the
- * selection goes to its new place and version, or to none when it is gone. */
+/** The person's change to `was` is made: when that is still the selected
+ * element, the selection goes to its new place and version, or to none when
+ * it is gone. Another one selected meanwhile is read again, which says where
+ * the change put it (studio:described). */
 function followed(was: Drawn, at: string | null, version: string): void {
-  if (picked?.at !== was.at || picked.version !== was.version) return;
-  pick(
-    at === null ? null : { ...picked, at, version, path: [], follows: true },
-  );
+  if (!picked) return;
+  if (!isPicked(was.at, was.version)) return pick({ ...picked, follows: true });
+  if (at === null) return pick(null);
+  moveOn(at, version);
+  pick({ ...picked, path: [], follows: true });
 }
 
 document.addEventListener("studio:changed", (event) => {
@@ -1931,11 +1928,14 @@ document.addEventListener("studio:changed", (event) => {
   followed({ at: from, version: was }, at, version);
 });
 document.addEventListener("studio:described", (event) => {
-  const { frame, at, version } = (
-    event as CustomEvent<{ frame: string; at: string; version: string }>
-  ).detail;
-  if (picked?.frame !== frame || picked.at !== at) return;
-  if (picked.version === version) remember(true);
+  // The element was selected as `was`; the person's own changes since its
+  // page was drawn have put it at `now`.
+  const { was, now } = (event as CustomEvent<{ was: Drawn; now: Drawn }>)
+    .detail;
+  if (!isPicked(was.at, was.version)) return;
+  moveOn(now.at, now.version);
+  tellSelected();
+  remember(true);
 });
 document.addEventListener("studio:repick", (event) => {
   const at = (event as CustomEvent<{ at: string }>).detail.at;
@@ -1943,7 +1943,13 @@ document.addEventListener("studio:repick", (event) => {
   const step = picked.path.find((each) => each.at === at);
   // The path was read from a page that is drawn again since.
   if (!step) return say("change", PAGE_STALE);
-  pick({ ...picked, at, version: step.version, follows: undefined });
+  pick({
+    ...picked,
+    at,
+    version: step.version,
+    follows: undefined,
+    before: undefined,
+  });
 });
 
 type Preview = {
@@ -2079,7 +2085,7 @@ function setHistory(next: typeof history): void {
  */
 async function undoOrRedo(action: "undo" | "redo"): Promise<void> {
   // Words being typed on the page are kept first, as Enter would.
-  if (typing !== null) {
+  if (typing.size > 0) {
     say("change", "Finish typing (Enter) before you undo.");
     return;
   }
@@ -2222,13 +2228,7 @@ const COMMANDS: Record<Command, () => void> = {
   "move-back": () => act({ op: "step", by: -1 }),
   "move-ahead": () => act({ op: "step", by: 1 }),
   "type-text": () => {
-    if (picked && typeable()) {
-      tellPicked({
-        type: "edit-text",
-        at: picked.at,
-        version: picked.version,
-      });
-    }
+    if (typeable()) tellPicked({ type: "edit-text" });
   },
   "click-to-edit": toggleDesign,
   "view-source": () => {

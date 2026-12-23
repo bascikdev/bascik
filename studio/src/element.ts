@@ -4,6 +4,11 @@
  * change is made to the author's file, and only when that file still has the
  * version the change carries (the one the page it was seen on was drawn from,
  * or an agent read); otherwise it is refused, never guessed.
+ *
+ * `person`, given by the canvas's own requests and never by an agent's, is
+ * who makes the change ("" when the studio knows no names). Their own changes
+ * since that version are not someone else's: the element is followed through
+ * them (own-changes.ts), and every other change is still refused.
  */
 import { existsSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
@@ -38,6 +43,12 @@ import {
   type Project,
 } from "./project.ts";
 import {
+  followPlace,
+  onlyOwnChanges,
+  rememberChange,
+  type Arrange,
+} from "./own-changes.ts";
+import {
   duplicateElement,
   editableText,
   declaredProps,
@@ -54,6 +65,7 @@ import {
   setAttribute,
   setText,
   textHash,
+  writeMark,
   type Mark,
   type SourceElement,
 } from "./source.ts";
@@ -76,8 +88,9 @@ async function locate(
   project: Project,
   at: string,
   version?: string,
+  person?: string,
 ): Promise<Located> {
-  const mark = readMark(at);
+  let mark = readMark(at);
   // The mark names the file from the project's folder, with `/`; a
   // component root outside the project gives `../`.
   if (!mark.file.endsWith(".html") || mark.file.includes("\\")) {
@@ -104,8 +117,17 @@ async function locate(
       `${mark.file} is not UTF-8 text, so the studio does not change it.`,
     );
   }
-  const start = offsetOf(html, mark);
-  if ((version !== undefined && textHash(html) !== version) || start === -1) {
+  const now = textHash(html);
+  const drawnAt = `${mark.line}:${mark.column}`;
+  const place =
+    version !== undefined && person !== undefined
+      ? followPlace(person, path, drawnAt, version, now)
+      : version === undefined || version === now
+        ? drawnAt
+        : null;
+  if (place !== null) mark = readMark(`${mark.file}:${place}`);
+  const start = place === null ? -1 : offsetOf(html, mark);
+  if (start === -1) {
     throw new Error(
       `${mark.file} changed since this was drawn. Select the element again.`,
     );
@@ -209,12 +231,13 @@ export async function describeElement(
   project: Project,
   at: string,
   version?: string,
+  person?: string,
 ): Promise<ElementDetails> {
-  const located = await locate(project, at, version);
+  const located = await locate(project, at, version, person);
   const { mark, html, element } = located;
   const source = html.slice(element.start, element.end);
   return {
-    at,
+    at: writeMark(mark),
     version: textHash(html),
     tag: element.tag,
     file: mark.file,
@@ -564,6 +587,20 @@ async function extract(
   );
 }
 
+/** True when a component's file is as it was drawn, but for what the person
+ * changed. Its variants are found by name, so no place is followed. */
+const isDrawn = (
+  { path, html }: VariantComponent,
+  version: string,
+  person?: string,
+): boolean => {
+  const now = textHash(html);
+  return (
+    version === now ||
+    (person !== undefined && onlyOwnChanges(person, path, version, now))
+  );
+};
+
 /**
  * Add an empty variant to a component: the rule
  * `<root rule>[data-variant="<variant>"]` at the end of its style block (a
@@ -575,10 +612,11 @@ export async function createVariant(
   name: string,
   variant: string,
   version?: string,
+  person?: string,
 ): Promise<string> {
   const component = await variantComponent(project, name);
   if (!component) throw new Error(`There is no component <${name}>.`);
-  if (version !== undefined && textHash(component.html) !== version) {
+  if (version !== undefined && !isDrawn(component, version, person)) {
     throw new Error(
       `${component.file} changed since this was drawn. Select the element again.`,
     );
@@ -599,6 +637,7 @@ export async function createVariant(
     component.file,
     component.html,
     addRule(component.html, selector),
+    person,
   );
   return selector;
 }
@@ -633,6 +672,7 @@ async function variantChange(
     ElementChange,
     { op: "variant" | "new-variant" | "variant-style" }
   >,
+  person?: string,
 ): Promise<string> {
   const { element, html } = located;
   const component = await variantComponent(project, element.tag);
@@ -657,10 +697,11 @@ async function variantChange(
       element.tag,
       change.name,
       change.componentVersion,
+      person,
     );
     return setAttribute(html, element, VARIANT_ATTRIBUTE, change.name);
   }
-  if (textHash(component.html) !== change.componentVersion) {
+  if (!isDrawn(component, change.componentVersion, person)) {
     throw new Error(
       `${component.file} changed since this was drawn. Select the element again.`,
     );
@@ -688,15 +729,12 @@ async function variantChange(
       change.property,
       change.value,
     ),
+    person,
   );
   return html;
 }
 
-function apply(
-  located: Located,
-  change: ElementChange,
-  target?: Located,
-): string {
+function apply(located: Located, change: ElementChange): string {
   const { html, element } = located;
   switch (change.op) {
     case "text":
@@ -729,33 +767,75 @@ function apply(
     case "duplicate":
       return duplicateElement(html, element);
     case "move":
-      return moveElement(html, element, target!.element, change.where);
-    case "step": {
-      // Scripts and styles beside it are not places on the page.
-      const siblings = (
-        element.parent ? element.parent.children : parseSource(html)
-      ).filter(
-        (each) => each.start === element.start || !UNMARKED.has(each.tag),
-      );
-      const beside =
-        siblings[
-          siblings.findIndex((each) => each.start === element.start) + change.by
-        ];
-      if (!beside) {
-        throw new Error(
-          change.by < 0
-            ? "It is already the first."
-            : "It is already the last.",
-        );
-      }
-      return moveElement(
-        html,
-        element,
-        beside,
-        change.by < 0 ? "before" : "after",
-      );
-    }
+    case "step":
+      throw new Error("A move is made beside what besideOf() finds.");
   }
+}
+
+/** What a move or a step goes beside: a step's is the sibling next to it. */
+async function besideOf(
+  project: Project,
+  located: Located,
+  change: ElementChange,
+  version: string,
+  person?: string,
+): Promise<{ target: SourceElement; where: "before" | "after" } | null> {
+  if (change.op === "move") {
+    if (readMark(change.target).file !== located.mark.file) {
+      throw new Error("An element moves only within its own file.");
+    }
+    const target = await locate(project, change.target, version, person);
+    return { target: target.element, where: change.where };
+  }
+  if (change.op !== "step") return null;
+  const { element, html } = located;
+  // Scripts and styles beside it are not places on the page.
+  const siblings = (
+    element.parent ? element.parent.children : parseSource(html)
+  ).filter((each) => each.start === element.start || !UNMARKED.has(each.tag));
+  const target =
+    siblings[
+      siblings.findIndex((each) => each.start === element.start) + change.by
+    ];
+  if (!target) {
+    throw new Error(
+      change.by < 0 ? "It is already the first." : "It is already the last.",
+    );
+  }
+  return { target, where: change.by < 0 ? "before" : "after" };
+}
+
+/** Where a change puts the elements of its file (own-changes.ts): every one
+ * it does not add, move or take out stays in its order. O(elements). */
+function arrangedBy(
+  { element }: Located,
+  change: ElementChange,
+  beside: Awaited<ReturnType<typeof besideOf>>,
+): Arrange {
+  const within = (outer: SourceElement) => (each: SourceElement) =>
+    each.start >= outer.start && each.end <= outer.end;
+  return (old) => {
+    const own = old.filter(within(element));
+    const first = old.findIndex(within(element));
+    const before = old.slice(0, first);
+    const after = old.slice(first + own.length);
+    if (beside) {
+      const rest = [...before, ...after];
+      const at =
+        beside.where === "before"
+          ? rest.findIndex(within(beside.target))
+          : rest.findLastIndex(within(beside.target)) + 1;
+      return rest.toSpliced(at, 0, ...own);
+    }
+    if (change.op === "remove") return [...before, ...after];
+    // The component's tag has the element's place; what was in it is in the
+    // component's file now.
+    if (change.op === "extract") return [...before, own[0]!, ...after];
+    if (change.op === "insert") return [...before, ...own, null, ...after];
+    if (change.op === "duplicate")
+      return [...before, ...own, ...own.map(() => null), ...after];
+    return old;
+  };
 }
 
 /**
@@ -767,10 +847,11 @@ export function changeElement(
   at: string,
   version: string,
   change: ElementChange,
+  person?: string,
 ): Promise<{ at: string | null; version: string }> {
   // One change at a time: two at once would both pass the check that the
   // file is as it was drawn, and the second would undo the first.
-  const mine = turn.then(() => changeNow(project, at, version, change));
+  const mine = turn.then(() => changeNow(project, at, version, change, person));
   turn = mine.catch(() => undefined);
   return mine;
 }
@@ -782,20 +863,15 @@ async function changeNow(
   at: string,
   version: string,
   change: ElementChange,
+  person?: string,
 ): Promise<{ at: string | null; version: string }> {
   if (typeof version !== "string" || !/^[0-9a-f]{10}$/.test(version)) {
     throw new Error(
       "The file changed since this was drawn. Select the element again.",
     );
   }
-  const located = await locate(project, at, version);
-  let target: Located | undefined;
-  if (change.op === "move") {
-    if (readMark(change.target).file !== located.mark.file) {
-      throw new Error("An element moves only within its own file.");
-    }
-    target = await locate(project, change.target, version);
-  }
+  const located = await locate(project, at, version, person);
+  const beside = await besideOf(project, located, change, version, person);
   if (
     change.op === "insert" &&
     !(await listComponents(project)).some((each) => each.name === change.name)
@@ -808,26 +884,47 @@ async function changeNow(
       : change.op === "variant" ||
           change.op === "new-variant" ||
           change.op === "variant-style"
-        ? await variantChange(project, located, change)
-        : apply(located, change, target);
-  if (html === located.html) return { at, version };
-  await writeChecked(located.path, located.mark.file, located.html, html);
+        ? await variantChange(project, located, change, person)
+        : beside
+          ? moveElement(
+              located.html,
+              located.element,
+              beside.target,
+              beside.where,
+            )
+          : apply(located, change);
+  if (html === located.html)
+    return { at: writeMark(located.mark), version: textHash(html) };
+  await writeChecked(
+    located.path,
+    located.mark.file,
+    located.html,
+    html,
+    person,
+    arrangedBy(located, change, beside),
+  );
   return { at: markAfter(located, change, html), version: textHash(html) };
 }
 
-/** `writeIfUnchanged`, for a change drawn from a selection. */
-const writeChecked = (
+/** `writeIfUnchanged`, for a change drawn from a selection. A person's own is
+ * remembered, with what it does to the file's elements. */
+function writeChecked(
   path: string,
   file: string,
   before: string,
   after: string,
-): Promise<void> =>
-  writeIfUnchanged(
+  person?: string,
+  arrange: Arrange = (old) => old,
+): Promise<void> {
+  if (person !== undefined)
+    rememberChange(person, path, before, after, arrange);
+  return writeIfUnchanged(
     path,
     before,
     after,
     `${file} changed since this was drawn. Select the element again.`,
   );
+}
 
 /**
  * Where the changed element is in the new text. A change to its own start

@@ -150,7 +150,9 @@ export interface MenuItem {
  * the page, dragging): a mark is a line and a column, so once the file
  * changed it may name another element. Each change therefore carries the
  * version the page was drawn from, never one read from the file later, and
- * is refused, in words, when the file has another.
+ * is refused, in words, when someone else has changed the file since. The
+ * person's own changes are followed instead (src/own-changes.ts): the server
+ * finds the element where they put it.
  */
 export interface Drawn {
   at: string;

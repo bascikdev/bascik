@@ -87,6 +87,16 @@
       ?.getAttribute("data-bascik-source-hashes") ?? "{}",
   );
 
+  /** Where the selected element is on this page, or null when it is not. The
+   * canvas says every place the element has had, each with its version, since
+   * the person's own changes move it on before each page is drawn again: the
+   * one in the version this page was drawn from is its place here. */
+  const here = (places) =>
+    (Array.isArray(places) ? places : []).find(
+      (each) =>
+        typeof each?.at === "string" && each.version === versionOf(each.at),
+    )?.at ?? null;
+
   /** The marks on an element and its ancestors, innermost first. */
   function marksFrom(target) {
     const found = [];
@@ -297,8 +307,9 @@
    * - Enter or a click elsewhere keeps the words: the page sends them and
    *   the canvas saves them to the file as a "text" change, which writes
    *   only the words, escaped. Escape puts back the words from before.
-   * - The words are saved over the version this page was drawn from, or
-   *   refused: then the canvas says why, with the words.
+   * - The words are saved over the element this page was drawn with, or
+   *   refused: then the canvas says why, with the words, and loads the page
+   *   again.
    * - Nothing typed is sent when the words did not change.
    */
   function editableElement() {
@@ -789,19 +800,14 @@
     )
       return;
     const message = event.data;
-    // The mark names the same element here only when this page was drawn
-    // from the version of the file the canvas knows it by.
-    const known =
-      typeof message.at === "string" &&
-      message.version === versionOf(message.at);
+    const at = here(message.places);
     if (message.type === "select") {
-      if (editing && editing.at !== message.at) stopEditing(true);
+      if (editing && editing.at !== at) stopEditing(true);
       // Another element: whether its text is typable is told anew.
-      if (message.at !== editableAt) editableAt = null;
-      // Drawn from another version (a change is saved and this page is not
-      // drawn again yet, or the file changed): nothing is outlined, rather
-      // than another element.
-      selected = known ? markAt(message.at) : null;
+      if (at !== editableAt) editableAt = null;
+      // Drawn from a version the element was not selected in (someone else
+      // changed the file): nothing is outlined, rather than another element.
+      selected = at === null ? null : markAt(at);
       // Tell the canvas the element's path as this page draws it now.
       const [element] = elementsOf(selected);
       if (element) {
@@ -836,15 +842,15 @@
         : [];
       draw();
     } else if (message.type === "editable") {
-      editableAt = message.on === true && known ? message.at : null;
+      editableAt = at;
     } else if (
       (message.type === "edit-text" || message.type === "enter") &&
-      !known
+      at === null
     ) {
       send({ type: "changed-since" });
     } else if (message.type === "edit-text") {
       const typable = editableElement();
-      if (typable && message.at === selected?.at) startEditing(typable);
+      if (typable && at === selected?.at) startEditing(typable);
     } else if (message.type === "pick" && typeof message.at === "string") {
       // An element named by a list (a review's findings, a comparison): the
       // canvas selects what this page shows there, at this page's version.
@@ -852,9 +858,7 @@
       pickMark(mark, elementsOf(mark)[0]);
     } else if (message.type === "enter") {
       // Into a component: select its own root, as a double click would.
-      const tag = document.querySelector(
-        `[${USE_MARK}="${CSS.escape(message.at)}"]`,
-      );
+      const tag = document.querySelector(`[${USE_MARK}="${CSS.escape(at)}"]`);
       if (tag) pick(tag, true);
     } else if (message.type === "preview") {
       preview(message);

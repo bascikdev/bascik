@@ -2,7 +2,7 @@ import { pickedValue, pickerFor, tokenOf, type Swatch } from "./color.ts";
 import { ARROW, markFile, movesFor, type Place } from "../../lib/moves.ts";
 import { elementName, humanize, pageName, styleName } from "../../lib/names.ts";
 import { mode, say } from "../../lib/words.ts";
-import { PAGE_STALE, withTyped, type Drawn } from "../../lib/menu.ts";
+import { withTyped, type Drawn } from "../../lib/menu.ts";
 import { AskedOnce } from "../../lib/asked-once.ts";
 import { KIND_NAME, offersFor } from "../../lib/kinds.ts";
 import {
@@ -961,12 +961,54 @@ function drawVariant(details: Details): void {
       );
 }
 
+/** Tell the canvas whether the element's words can be typed on the page. */
+const sayEditable = ({ text, at, version }: Details): void => {
+  document.dispatchEvent(
+    new CustomEvent("studio:editable", {
+      detail: text === null ? null : { at, version },
+    }),
+  );
+};
+
+/**
+ * The field being typed in, until its words are saved or put back. Another
+ * change's answer draws the panel again at any moment, so the rule: for the
+ * same element, a field being typed in is never drawn over (its own save
+ * draws the panel), and otherwise the field with the keyboard keeps it.
+ */
+let typingIn: EventTarget | null = null;
+inspector.addEventListener("input", (event) => {
+  const field = event.target as HTMLElement;
+  // A step made with the arrow keys is kept by `stepping`, a color by its
+  // own swatch.
+  if (event.isTrusted && field.matches("textarea, input:not([type=color])"))
+    typingIn = field;
+});
+for (const type of ["change", "focusout"])
+  inspector.addEventListener(type, () => (typingIn = null), true);
+
 function draw(details: Details, pick: Pick): void {
+  const same = drawnFor === selections;
   shown = details;
   if (subject?.at !== details.at || subject.version !== details.version)
     subject = { at: details.at, version: details.version };
   subject.component = details.variant?.version;
-  drawnPick = pick;
+  drawnFor = selections;
+  sayEditable(details);
+  if (same && typingIn) return;
+  const active = document.activeElement;
+  const held =
+    same &&
+    (active instanceof HTMLInputElement ||
+      active instanceof HTMLTextAreaElement ||
+      active instanceof HTMLSelectElement) &&
+    inspector.contains(active)
+      ? active
+      : null;
+  const caret =
+    held instanceof HTMLInputElement
+      ? ([held.selectionStart, held.selectionEnd] as const)
+      : null;
   // Simple words name it as a visitor sees it; advanced, by its tag.
   heading.textContent = say(
     elementName(details.tag, details.component !== null),
@@ -1001,15 +1043,6 @@ function draw(details: Details, pick: Pick): void {
   path.scrollLeft = path.scrollWidth;
 
   textGroup.hidden = details.text === null;
-  // Whether its words can be typed on the page (studio-canvas.ts).
-  document.dispatchEvent(
-    new CustomEvent("studio:editable", {
-      detail:
-        details.text === null
-          ? null
-          : { at: details.at, version: details.version },
-    }),
-  );
   text.value = details.text ?? "";
 
   props.replaceChildren();
@@ -1046,12 +1079,6 @@ function draw(details: Details, pick: Pick): void {
   drawComponent(details);
   drawMoves(pick.place);
   drawAlign(details);
-  // The rows are drawn again after every save: a swatch that had the
-  // keyboard gets it back, so a pick made from the keyboard does not lose
-  // its place.
-  const focused = styles.contains(document.activeElement)
-    ? (document.activeElement as HTMLElement).dataset.testid
-    : undefined;
   // A swatch that is taken away mid-pick can no longer commit or lose the
   // keyboard, so a preview it left unsaved is cleared with it.
   clearPreview();
@@ -1108,10 +1135,16 @@ function draw(details: Details, pick: Pick): void {
       change({ op: "style", property, value }),
     );
   }
-  if (focused?.includes("-pick")) {
-    styles
-      .querySelector<HTMLElement>(`[data-testid="${CSS.escape(focused)}"]`)
-      ?.focus();
+  // The fields are drawn again after every save: the one that had the
+  // keyboard gets it back, with its caret, so what is typed next goes on.
+  if (held && !held.isConnected && held.dataset.testid) {
+    const again = inspector.querySelector<HTMLElement>(
+      `[data-testid="${CSS.escape(held.dataset.testid)}"]`,
+    );
+    again?.focus({ preventScroll: true });
+    // A swatch, a switch and a list have no caret.
+    if (again instanceof HTMLInputElement && caret?.[0] != null)
+      again.setSelectionRange(...caret);
   }
   // A step made in a field while another field's save was on its way: the
   // rows are new, so the step is put back in its field and goes on.
@@ -1210,7 +1243,7 @@ const sayInsertable = (): void => {
 function hide(): void {
   shown = null;
   subject = null;
-  drawnPick = null;
+  drawnFor = NONE;
   document.dispatchEvent(new CustomEvent("studio:editable", { detail: null }));
   extract.hidden = true;
   insert.hidden = true;
@@ -1221,8 +1254,12 @@ function hide(): void {
 
 /** The selection as the canvas last gave it, to read it again. */
 let lastPick: Pick | null = null;
-/** The selection the panel is drawn for. */
-let drawnPick: Pick | null = null;
+/** Counts the selections, not the same element read again in its new place
+ * or version: which one the panel is drawn for tells its element from another
+ * that has the place now. */
+let selections = 0;
+const NONE = -1;
+let drawnFor = NONE;
 
 // The words changed (Simple or Advanced): the selection is drawn again in
 // them, from what was read; nothing is fetched.
@@ -1259,10 +1296,12 @@ async function show(pick: Pick | null): Promise<void> {
     const data = (await response.json()) as Details & { error?: string };
     if (mine !== turn) return;
     tokens = read;
+    // Words being typed stay, to be saved or refused with what they were.
+    if (!response.ok && typingIn && drawnFor === selections) return;
     if (!response.ok) {
-      // The file changed since the page was drawn (an agent, an editor, or
-      // a click in the moment before the frame redrew). Say so: a click that
-      // selects nothing without a word looks broken. What a refused change
+      // Someone else changed the file since the page was drawn (an agent, an
+      // editor). Say so: a click that selects nothing without a word looks
+      // broken. What a refused change
       // said stays: it may hold the words that were typed.
       hide();
       note.textContent =
@@ -1270,12 +1309,16 @@ async function show(pick: Pick | null): Promise<void> {
       return;
     }
     note.textContent = notice;
-    draw(data, pick);
+    // Where the person's own changes since the page was drawn have put it.
+    const was = { at: pick.at, version: pick.version };
+    const now = { at: data.at, version: data.version };
+    if (subject?.at === was.at && subject.version === was.version)
+      Object.assign(subject, now);
+    lastPick = { ...pick, ...now };
     document.dispatchEvent(
-      new CustomEvent("studio:described", {
-        detail: { frame: pick.frame, at: data.at, version: data.version },
-      }),
+      new CustomEvent("studio:described", { detail: { was, now } }),
     );
+    draw(data, lastPick);
   } catch {
     if (mine === turn) {
       note.textContent = "The studio's server is not answering.";
@@ -1291,6 +1334,7 @@ document.addEventListener("studio:pick", (event) => {
     ? next.follows === true && (!subject || subject.at === next.at)
     : subject?.at === null;
   if (!same && !holdsTyped) notice = "";
+  if (!next?.follows) selections++;
   reading = show(next);
 });
 
@@ -1395,16 +1439,7 @@ viewSource.addEventListener("click", () => {
   if (shown) void openEditor(markFile(shown.at));
 });
 enterButton.addEventListener("click", () => {
-  if (shown) {
-    document.dispatchEvent(
-      new CustomEvent("studio:enter", {
-        detail: {
-          at: subject?.at ?? shown.at,
-          version: subject?.version ?? shown.version,
-        },
-      }),
-    );
-  }
+  if (shown) document.dispatchEvent(new CustomEvent("studio:enter"));
 });
 componentSource.addEventListener("click", () => {
   if (shown?.component)
@@ -1414,63 +1449,35 @@ componentSource.addEventListener("click", () => {
 /** The reading of the selection in progress, which an action waits for. */
 let reading: Promise<void> = Promise.resolve();
 
-/**
- * True when the panel's element is the one a right-click menu was opened on
- * (always, for the menu bar and keys, which act on the selection as it is).
- * Otherwise the note says it was not done.
- */
-function stillOpened(opened: Drawn | null): boolean {
-  if (
-    !opened ||
-    (subject?.at === opened.at && subject.version === opened.version)
-  )
-    return true;
-  tell(PAGE_STALE);
-  return false;
-}
-
-// The canvas's context menu and keys act on the element selected when they
-// were used, once it is read, and not on one selected while it was read.
+// The canvas's menus and keys act on the element selected when they were
+// used, once it is read, and not on one selected while it was read.
 document.addEventListener("studio:act", (event) => {
-  const { change: wanted, opened } = (
-    event as CustomEvent<{ change: Change; opened: Drawn | null }>
-  ).detail;
-  const at = lastPick?.at;
-  // The panel's own element: drawn for this selection, or given this place by
-  // its change. Another one can sit where it was, so the place is not enough.
-  if (
-    subject &&
-    subject.at === at &&
-    (lastPick === drawnPick || lastPick?.version === subject.version)
-  ) {
-    if (stillOpened(opened)) void change(wanted);
+  const wanted = (event as CustomEvent<Change>).detail;
+  if (drawnFor === selections) {
+    void change(wanted);
     return;
   }
+  const mine = selections;
   void selectionRead().then(() => {
-    if (subject?.at === at) {
-      if (stillOpened(opened)) void change(wanted);
-    } else if (subject)
-      tell("The change was not made: another element was selected first.");
+    if (mine === selections && subject) void change(wanted);
     // The selection could not be read, so nothing is selected: the note
     // says why, and that the change was not made.
-    else if (lastPick?.at === at)
-      tell(opened ? PAGE_STALE : `That was not done. ${note.textContent}`);
+    else if (mine === selections)
+      tell(`That was not done. ${note.textContent}`);
+    else if (subject)
+      tell("The change was not made: another element was selected first.");
   });
 });
 // Insert, Block below this: the list of blocks to add, with the keyboard.
-document.addEventListener("studio:focus-insert", (event) => {
-  const { detail: opened } = event as CustomEvent<Drawn | null>;
+document.addEventListener("studio:focus-insert", () => {
   void reading.then(() => {
-    if (stillOpened(opened) && !insert.hidden)
-      insertName.focus({ preventScroll: false });
+    if (!insert.hidden) insertName.focus({ preventScroll: false });
   });
 });
-document.addEventListener("studio:focus-inspector", (event) => {
-  const { detail: opened } = event as CustomEvent<Drawn | null>;
-  void reading.then(() => {
-    if (stillOpened(opened))
-      (inspector.hidden ? empty : heading).focus({ preventScroll: false });
-  });
+document.addEventListener("studio:focus-inspector", () => {
+  void reading.then(() =>
+    (inspector.hidden ? empty : heading).focus({ preventScroll: false }),
+  );
 });
 document.addEventListener("studio:source", (event) => {
   void openEditor(
