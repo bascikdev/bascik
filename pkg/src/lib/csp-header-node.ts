@@ -23,6 +23,7 @@ import {
 import {
   contentSecurityPolicyHeader,
   widenCspRouteHashes,
+  type ContentSecurityPolicyConfig,
   type CspRouteHashes,
 } from "./content-security-policy.ts";
 import { getHttpPath } from "./paths.ts";
@@ -57,6 +58,40 @@ const hashesOf = (manifest: ComponentManifest): CspRouteHashes => {
   return hashes;
 };
 
+const withDevScriptSources = (
+  policy: ContentSecurityPolicyConfig,
+): ContentSecurityPolicyConfig => {
+  if (
+    BascikConfig.isBuild ||
+    BascikConfig.isProdServer ||
+    !BascikConfig.devScripts?.length
+  )
+    return policy;
+  const origins = BascikConfig.devScripts.map((url) =>
+    url.startsWith("/") ? "'self'" : new URL(url).origin,
+  );
+  const directives = Object.fromEntries(
+    Object.entries(policy.directives).map(([name, sources]) => [
+      name.toLowerCase(),
+      sources,
+    ]),
+  );
+  for (const name of ["script-src", "script-src-elem"]) {
+    const sources =
+      directives[name] ??
+      (name === "script-src" ? directives["default-src"] : undefined);
+    // An unrestricted script policy must not become restrictive in dev.
+    if (sources === undefined) continue;
+    directives[name] = [
+      ...new Set([
+        ...sources.filter((source) => source.toLowerCase() !== "'none'"),
+        ...origins,
+      ]),
+    ];
+  }
+  return { ...policy, directives };
+};
+
 /** The CSP header for an HTML page response, or {} when the option is unset. */
 export const cspHeadersForPage = (
   page: Pick<
@@ -81,7 +116,7 @@ export const cspHeadersForPage = (
       ? hashesOf(page.componentManifest)
       : undefined;
   const { name, value } = contentSecurityPolicyHeader(
-    policy,
+    withDevScriptSources(policy),
     widenCspRouteHashes(own, extra),
   );
   return { [name]: value };

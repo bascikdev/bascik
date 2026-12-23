@@ -160,6 +160,8 @@ yarn workspace @bascik/bascik profile:workload --tools bubbleprof --scenarios ht
 
 Tool choices are `control`, `doctor`, `bubbleprof`, `heapprofiler`, `0x`, and `cpu`. Rounds must be between 1 and 100.
 
+Both copies of 0x in the tree (the top-level one and the one inside Clinic Flame) carry a Yarn patch, `.yarn/patches/0x-npm-*.patch`. Unpatched, a second warning from V8's log preprocess (`Could not find SFI …`) killed the conversion, and 0x then hid the error behind a `path` argument error. `pkg/src/lib/profile-0x.integration.test.ts` fails without the patch. When a 0x update stops the patch applying, re-create it with `yarn patch 0x@npm:<version>` and keep the root `resolutions` entry pointing only at that version.
+
 The `cpu` tool profiles the main subject through `profile-main.ts`, an `--import` preload, instead of native `--cpu-prof`. Native `--cpu-prof` samples from bootstrap, and on Node 24/macOS a sampled thread that takes OpenSSL's provider-store lock for the first time can block on it forever: `import "node:http"` reaches `crypto.getCiphers()` through undici, http2, and tls, and about 5% of 200 concurrent processes stalled there, which a loaded test run reported as `capture deadline exceeded`. The preload warms that state, the default and system CA stores, and the builtins unsampled (`profile-warmup.ts`), starts the inspector profiler at the native 1 ms interval, and writes the profile at exit under the native main-thread name (`CPU.<date>.<time>.<pid>.0.001.cpuprofile`). `profile-isolate.ts` warms the same state before it samples a page worker or script child. The profile leaves out only the warm-up.
 
 ### What makes a capture valid

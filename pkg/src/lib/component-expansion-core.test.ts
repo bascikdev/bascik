@@ -851,6 +851,89 @@ describe.each([true, false])(
       expect(plain.transpiledHtmlBody).not.toContain("aria-label");
     });
 
+    it("records on the root where the instance was written, with or without inheritance", () => {
+      const html = `<inner-box data-bascik-at="src/pages/a.html:3:5" class="user">x</inner-box><inner-box>y</inner-box>`;
+      for (const inheritAttributes of [true, false]) {
+        const result = viaCore(html, componentList(), PAGE_PATH, freshState(), {
+          inheritAttributes,
+        }).transpiledHtmlBody;
+        // Once: the usage without a position gets none.
+        expect(result.split("data-bascik-used-at").length).toBe(2);
+        expect(result).toMatch(
+          /^<article [^>]*data-bascik-used-at="src\/pages\/a\.html:3:5"/,
+        );
+        // The usage tag's own position is not carried over as the root's.
+        expect(result).not.toContain('data-bascik-at="src/pages/a.html:3:5"');
+      }
+    });
+
+    it("marks slot content with the innermost slot it fills, only with originMarkers", () => {
+      const list: ComponentList = {
+        "outer-x": {
+          fileName: "src/components/outer-x.html",
+          fileContent:
+            '<section data-bascik-origin="component src/components/outer-x.html:1"><div data-bascik-slot></div></section>',
+        },
+        "inner-y": {
+          fileName: "src/components/inner-y.html",
+          fileContent:
+            '<article data-bascik-origin="component src/components/inner-y.html:1"><div data-bascik-slot></div><footer data-bascik-slot="foot"></footer></article>',
+        },
+      } as unknown as ComponentList;
+      // A build script's output in the slot keeps its own origin; an
+      // author's attribute after the tag name is shadowed by the marker.
+      const html =
+        '<outer-x><inner-y><p>hi</p><span data-bascik-slot="foot"><i>f</i></span></inner-y>' +
+        '<em class="x" data-bascik-origin="mine">outer</em>' +
+        '<ul data-bascik-origin="build src/pages/a.html:4"><li data-bascik-origin="build src/pages/a.html:4">b</li></ul>text</outer-x>';
+      const on = viaCore(html, list, PAGE_PATH, freshState(), {
+        originMarkers: true,
+      }).transpiledHtmlBody;
+      const origin = (tag: string) =>
+        new RegExp(`<${tag} data-bascik-origin="([^"]*)"`).exec(on)?.[1];
+      expect(origin("section")).toBe("component src/components/outer-x.html:1");
+      expect(origin("article")).toBe("component src/components/inner-y.html:1");
+      expect(origin("p")).toBe("slot inner-y");
+      expect(origin("i")).toBe("slot inner-y foot");
+      expect(origin("em")).toBe("slot outer-x");
+      expect(origin("ul")).toBe("build src/pages/a.html:4");
+      expect(origin("li")).toBe("build src/pages/a.html:4");
+      // One marker per element: the slot further out was replaced.
+      expect(
+        on.match(/<p [^>]*/)?.[0].split("data-bascik-origin"),
+      ).toHaveLength(2);
+      const off = viaCore(html, list, PAGE_PATH).transpiledHtmlBody;
+      expect(off).not.toContain('"slot ');
+      expect(on.replace(/ data-bascik-origin="slot [^"]*"/g, "")).toBe(off);
+    });
+
+    it("names forwarded slot content after the usage the page wrote", () => {
+      const list: ComponentList = {
+        "outer-x": {
+          fileName: "src/components/outer-x.html",
+          fileContent:
+            '<section data-bascik-origin="component src/components/outer-x.html:1"><inner-y data-bascik-origin="component src/components/outer-x.html:1"><b data-bascik-origin="component src/components/outer-x.html:1">own</b><div data-bascik-slot></div></inner-y></section>',
+        },
+        "inner-y": {
+          fileName: "src/components/inner-y.html",
+          fileContent:
+            '<article data-bascik-origin="component src/components/inner-y.html:1"><div data-bascik-slot></div></article>',
+        },
+      } as unknown as ComponentList;
+      const on = viaCore(
+        "<outer-x><p>page text</p></outer-x>",
+        list,
+        PAGE_PATH,
+        freshState(),
+        { originMarkers: true },
+      ).transpiledHtmlBody;
+      const origin = (tag: string) =>
+        new RegExp(`<${tag} data-bascik-origin="([^"]*)"`).exec(on)?.[1];
+      expect(origin("p")).toBe("slot outer-x");
+      expect(origin("b")).toBe("component src/components/outer-x.html:1");
+      expect(origin("article")).toBe("component src/components/inner-y.html:1");
+    });
+
     it("leaves the tag unexpanded when scope returns null", () => {
       const html = `<inner-box>kept</inner-box><glow-card></glow-card>`;
       const result = viaCore(html, componentList(), PAGE_PATH, freshState(), {

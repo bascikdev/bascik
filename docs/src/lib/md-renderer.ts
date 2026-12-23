@@ -453,6 +453,28 @@ export async function extractDemoBlock(
   return highlightCode(block.code, block.lang);
 }
 
+/**
+ * How many characters of inline code fit on one line of a list item at a 360px screen: about 300px at 0.84em of
+ * the monospace font (8.1px a character), less the code's 14px of padding.
+ */
+const PHONE_LINE_CODE_CHARS = 30;
+
+/**
+ * Wraps the words of inline code that a browser could break inside, those with a hyphen or a slash before another
+ * character (`--adapter`, `my-site`, `src/pages`), in a `.code-word` span, keeping everything else as it is. A word
+ * of letters, digits and dots has no break point of its own, so it needs no span. Code of at most
+ * PHONE_LINE_CODE_CHARS characters fits on a phone's line and already moves to the next line whole (its `code` is an
+ * inline block), so it is left as it is. Both keep the long reference pages under their size budget
+ * (e2e/dist-budget.spec.ts).
+ */
+export function wrapCodeWords(code: string): string {
+  if (unescapeCode(code).length <= PHONE_LINE_CODE_CHARS) return code;
+  return code.replace(
+    /[^ ]*[-/][^ /-][^ ]*/g,
+    (word) => `<span class="code-word">${word}</span>`,
+  );
+}
+
 /** Escapes source code for a <code-block> slot. */
 export { escapeCode };
 
@@ -674,6 +696,15 @@ function _transformMd(
     /<pre><code>([\s\S]*?)<\/code><\/pre>/g,
     (_, code) =>
       `<code-block data-bascik-prop-lang="text">${code}</code-block>\n`,
+  );
+
+  // Inline code with spaces in it (a command, an error message): each word with a hyphen or slash in it goes in a
+  // .code-word span, which the stylesheet keeps whole, so a line breaks between the words and never inside one
+  // (`-- --adapter` splitting as `-- --` / `adapter`). The spans add no characters, so copying the code copies the
+  // same text.
+  html = html.replace(
+    /<code>([^<]* [^<]*)<\/code>/g,
+    (_, code: string) => `<code>${wrapCodeWords(code)}</code>`,
   );
 
   // Wrap all prose code-blocks in a spacing div so global CSS can add margin-bottom

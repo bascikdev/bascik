@@ -35,6 +35,8 @@ import {
   trimmedStartPosition,
 } from "./directive-source.ts";
 import { ServerScriptError } from "./build-error.ts";
+import { elapsedMs, emitEvent, eventsRecorded } from "./event-stream.ts";
+import { stripColors } from "./colors.ts";
 import {
   serverScriptPagePath,
   serverSidecarRegistry,
@@ -56,6 +58,12 @@ import {
 import { getImportRoot } from "./import-root.ts";
 import { installDataUrlResolveHook } from "./data-url-resolve-hook.ts";
 import { scriptJobOutput } from "./script-output-policy.ts";
+import { markScriptOutput } from "./element-origin.ts";
+import {
+  originMarkersOn,
+  scriptOrigin,
+  scriptOriginFromTag,
+} from "./dev-origin-markers.ts";
 import { isWrappedNonErrorThrow } from "./thrown-value.ts";
 import { createNodeRenderHost } from "./request-render-node.ts";
 import { prepareRenderer, wrapRunner } from "./request-render.ts";
@@ -527,6 +535,95 @@ export const runServerScriptJobOutput = async (
   filePath?: string,
   signal?: AbortSignal,
 ): Promise<ScriptJobOutput> => {
+  const failure: ServerScriptFailure = { failed: false };
+  const invoke = () =>
+    invokeServerScriptJob(
+      job,
+      request,
+      context,
+      timeoutMs,
+      failure,
+      filePath,
+      signal,
+    );
+  if (!eventsRecorded()) return invoke();
+  // A `script` event when the job settles: for a script that yields, when
+  // its last value is pulled (or the response stops pulling). `ok` is false
+  // when the script failed, whatever onServerScriptError made of it.
+  const startedAt = performance.now();
+  const containingFile = job.sourceFile ?? filePath;
+  const file = containingFile
+    ? relative(process.cwd(), containingFile).replace(/\\/g, "/")
+    : new URL(request.url).pathname;
+  // A failure is also an `error` event, as a compile failure is: its file
+  // and line are where the description first names this script's file.
+  const report = (thrown?: unknown): void => {
+    emitEvent({
+      kind: "script",
+      type: job.mode,
+      file,
+      ms: elapsedMs(startedAt),
+      ok: !failure.failed,
+    });
+    if (!failure.failed) return;
+    emitEvent({
+      kind: "error",
+      code: "server-script",
+      message: stripColors(
+        failure.message ??
+          (thrown instanceof Error ? thrown.message : String(thrown)),
+      ),
+      file: failure.file ?? file,
+      ...(failure.line !== undefined ? { line: failure.line } : {}),
+      ...(failure.column !== undefined ? { column: failure.column } : {}),
+    });
+  };
+  let output: ScriptJobOutput;
+  try {
+    output = await invoke();
+  } catch (error) {
+    failure.failed = true;
+    report(error);
+    throw error;
+  }
+  if (typeof output === "string") {
+    report();
+    return output;
+  }
+  const chunks = output;
+  let thrown: unknown;
+  return (async function* () {
+    try {
+      yield* chunks;
+    } catch (error) {
+      failure.failed = true;
+      thrown = error;
+      throw error;
+    } finally {
+      report(thrown);
+    }
+  })();
+};
+
+/** What a failed server script said, for its `error` event. */
+interface ServerScriptFailure {
+  failed: boolean;
+  message?: string;
+  file?: string;
+  line?: number;
+  column?: number;
+}
+
+/** {@link runServerScriptJobOutput} without its events; `failure` is filled in when the script fails. */
+const invokeServerScriptJob = async (
+  job: ScriptJob,
+  request: Request,
+  context: ServerScriptContext,
+  timeoutMs: number,
+  failure: ServerScriptFailure,
+  filePath?: string,
+  signal?: AbortSignal,
+): Promise<ScriptJobOutput> => {
   const importRoot = getImportRoot();
   let codeToExecute = job.scriptContent.trim();
   let moduleFilePath: string | undefined;
@@ -671,8 +768,27 @@ export const runServerScriptJobOutput = async (
   // script that yields has each value and each failed pull settled the same
   // way. What is Node's own is named here.
   const startsAt = `${originalSourcePath}:${lineOffset}:${columnOffset + 1}`;
+  // What the failure said, and the first place in this file it names, for
+  // the `error` event (event-stream.ts).
+  const noteFailure = (description: string): string => {
+    failure.failed = true;
+    failure.message = description;
+    failure.file = originalSourcePath;
+    const at = description.indexOf(`${originalSourcePath}:`);
+    const place =
+      at === -1
+        ? null
+        : /^(\d+):(\d+)/.exec(
+            description.slice(at + originalSourcePath.length + 1),
+          );
+    if (place) {
+      failure.line = Number(place[1]);
+      failure.column = Number(place[2]);
+    }
+    return description;
+  };
   const ownerLine = job.sourceLine ?? job.startLine;
-  return scriptJobOutput(invoked, {
+  const output = scriptJobOutput(invoked, {
     onServerScriptError: BascikConfig.scripts?.onServerScriptError ?? "error",
     // In development a value that is not markup is a server-script failure
     // like a throw (the 500 page, or the stream error log after commit). In
@@ -740,10 +856,10 @@ export const runServerScriptJobOutput = async (
         // `export default`: Node's text names the module, which for an inline
         // script is a URL-encoded data: URL. Name where the script starts and
         // what it needs instead (audit 159 finding 134).
-        return (
+        return noteFailure(
           `The server script that starts at ${startsAt} has no default export. ` +
-          "Export a function that returns the markup, for example " +
-          '`export default () => "<p>Hello</p>";` (see /scripts/server).'
+            "Export a function that returns the markup, for example " +
+            '`export default () => "<p>Hello</p>";` (see /scripts/server).',
         );
       }
       // A thrown string, `null` or an empty rejection has no stack to map
@@ -754,10 +870,30 @@ export const runServerScriptJobOutput = async (
           isWrappedNonErrorThrow(err)) &&
         !cleanedMsg.includes(`${originalSourcePath}:`)
       )
-        return `${cleanedMsg}\n    in the script that starts at ${startsAt}`;
-      return cleanedMsg;
+        return noteFailure(
+          `${cleanedMsg}\n    in the script that starts at ${startsAt}`,
+        );
+      return noteFailure(cleanedMsg);
     },
   });
+  // Dev `originMarkers`: every element the script printed names it.
+  const origin = recordedScriptOrigin(job);
+  return origin ? markScriptOutput(output, origin, job.mode) : output;
+};
+
+/**
+ * `server <file>:<line>` or `stream <file>:<line>` for a job, when markers
+ * are on and where its script was written was recorded when its file was
+ * read: on its sidecar entry, or on an inline tag. A line measured later in
+ * transformed HTML is not where the author wrote it, so it names nothing.
+ */
+const recordedScriptOrigin = (job: ScriptJob): string | undefined => {
+  if (!originMarkersOn()) return undefined;
+  const entry = job.placeholderId
+    ? serverSidecarRegistry.getScript(job.placeholderId)
+    : undefined;
+  if (entry) return scriptOrigin(job.mode, entry.sourceFile, entry.sourceLine);
+  return scriptOriginFromTag(job.mode, job.openTag);
 };
 
 /**

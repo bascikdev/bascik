@@ -168,6 +168,70 @@ describe("cli helper tests", () => {
     });
   });
 
+  describe("--graph", () => {
+    it("resolves --graph --json to the graph action", () => {
+      const decision = resolveCliAction(["--graph", "--json"]);
+      expect(decision.action).toBe("graph");
+      expect(decision.flags.json).toBe(true);
+      expect(resolveCliAction(["--json", "--graph"]).action).toBe("graph");
+    });
+
+    it("rejects --graph without --json: there is no human listing", () => {
+      const decision = resolveCliAction(["--graph"]);
+      expect(decision.action).toBe("error");
+      expect(decision.errorMessage).toBe(
+        "Error: --graph prints one JSON document and needs --json: `bascik --graph --json`.",
+      );
+    });
+
+    it("rejects --graph with another mode, naming it", () => {
+      for (const other of ["--build", "--server", "--check"]) {
+        const decision = resolveCliAction(["--graph", "--json", other]);
+        expect(decision.action).toBe("error");
+        expect(decision.errorMessage).toBe(
+          `Error: --graph cannot be combined with ${other}. Run \`bascik --graph --json\` on its own.`,
+        );
+      }
+    });
+
+    it("rejects the --check-only flags with --graph", () => {
+      for (const flag of ["--strict", "--fix", "--typescript"]) {
+        const decision = resolveCliAction(["--graph", "--json", flag]);
+        expect(decision.action).toBe("error");
+        expect(decision.errorMessage).toContain(
+          `${flag} only applies to --check`,
+        );
+      }
+    });
+
+    it("still rejects --json with a mode it does not apply to", () => {
+      const decision = resolveCliAction(["--build", "--json"]);
+      expect(decision.action).toBe("error");
+      expect(decision.errorMessage).toBe(
+        "Error: --json only applies to --check and --graph.",
+      );
+    });
+
+    it("rejects --port and --host with --graph: it starts no server", () => {
+      for (const [flag, value] of [
+        ["--port", "4000"],
+        ["--host", "localhost"],
+      ]) {
+        const decision = resolveCliAction(["--graph", "--json", flag, value]);
+        expect(decision.action).toBe("error");
+        expect(decision.errorMessage).toContain(
+          `${flag} does not apply to --graph: it starts no server.`,
+        );
+      }
+    });
+
+    it("suggests --graph for a typo", () => {
+      expect(resolveCliAction(["--grap", "--json"]).errorMessage).toContain(
+        'Did you mean "--graph"',
+      );
+    });
+  });
+
   describe("conflicting flags", () => {
     it("rejects --build --server, naming both flags", () => {
       const decision = resolveCliAction(["--build", "--server"]);
@@ -540,6 +604,51 @@ describe("cli helper tests", () => {
     });
   });
 
+  describe("--allowed-hosts", () => {
+    it("parses a comma-separated list in both forms", () => {
+      for (const args of [
+        ["--allowed-hosts", "local, preview.example.test"],
+        ["--allowed-hosts=local,preview.example.test"],
+        ["--server", "--allowed-hosts", "*"],
+      ]) {
+        const decision = resolveCliAction(args);
+        expect(decision.action, args.join(" ")).not.toBe("error");
+        expect(decision.flags.allowedHosts!.length).toBeGreaterThan(0);
+      }
+      expect(
+        resolveCliAction(["--allowed-hosts", "local, preview.example.test"])
+          .flags.allowedHosts,
+      ).toEqual(["local", "preview.example.test"]);
+    });
+
+    it.each([
+      ["https://preview.example.test", "https://preview.example.test"],
+      ["local,preview.example.test:8080", "preview.example.test:8080"],
+    ])("rejects %s, naming the bad entry", (value, bad) => {
+      const decision = resolveCliAction(["--allowed-hosts", value]);
+      expect(decision.action).toBe("error");
+      expect(decision.errorMessage).toContain("--allowed-hosts");
+      expect(decision.errorMessage).toContain(JSON.stringify(bad));
+    });
+
+    it("rejects a list with no hosts", () => {
+      const decision = resolveCliAction(["--allowed-hosts", " , "]);
+      expect(decision.action).toBe("error");
+      expect(decision.errorMessage).toContain("at least one hostname");
+    });
+
+    it.each([["--build"], ["--check"]])(
+      "only applies to the dev server and --server, not %s",
+      (mode) => {
+        const decision = resolveCliAction([mode, "--allowed-hosts", "local"]);
+        expect(decision.action).toBe("error");
+        expect(decision.errorMessage).toBe(
+          "Error: --allowed-hosts only applies to the dev server and --server.",
+        );
+      },
+    );
+  });
+
   describe("--no-pin", () => {
     it("is accepted by the dev server", () => {
       expect(resolveCliAction(["--no-pin"])).toMatchObject({
@@ -566,6 +675,65 @@ describe("cli helper tests", () => {
     it("is suggested for a near miss", () => {
       expect(resolveCliAction(["--build", "--nopin"]).errorMessage).toContain(
         'Did you mean "--no-pin"?',
+      );
+    });
+  });
+
+  describe("--events", () => {
+    it("takes a path for the dev server and --build", () => {
+      expect(resolveCliAction(["--events", "events.ndjson"]).flags.events).toBe(
+        "events.ndjson",
+      );
+      const build = resolveCliAction(["--build", "--events=out.ndjson"]);
+      expect(build.action).toBe("build");
+      expect(build.flags.events).toBe("out.ndjson");
+    });
+
+    it("takes - (stdout) in both forms, the one value that starts with a dash", () => {
+      expect(resolveCliAction(["--events", "-"]).flags.events).toBe("-");
+      expect(resolveCliAction(["--build", "--events=-"]).flags.events).toBe(
+        "-",
+      );
+      expect(resolveCliAction(["--events", "-", "--build"]).action).toBe(
+        "build",
+      );
+    });
+
+    it("refuses a missing value, also when the next token is another flag", () => {
+      expect(resolveCliAction(["--build", "--events"]).errorMessage).toBe(
+        "Error: --events requires a value.",
+      );
+      expect(resolveCliAction(["--events", "--build"]).errorMessage).toBe(
+        "Error: --events requires a value.",
+      );
+      expect(resolveCliAction(["--events="]).errorMessage).toBe(
+        "Error: --events requires a value.",
+      );
+    });
+
+    it("is refused where no events are written", () => {
+      for (const args of [
+        ["--server", "--events", "e.ndjson"],
+        ["--check", "--events", "e.ndjson"],
+      ])
+        expect(resolveCliAction(args).errorMessage).toBe(
+          "Error: --events only applies to the dev server and --build.",
+        );
+      expect(
+        resolveCliAction(["--target", "cloudflare", "--events", "e.ndjson"])
+          .errorMessage,
+      ).toBe(
+        "Error: --events does not apply to adapter dev mode (--target without --build).",
+      );
+      expect(
+        resolveCliAction(["--build", "--target", "cloudflare", "--events", "-"])
+          .action,
+      ).toBe("build");
+    });
+
+    it("suggests itself for a typo", () => {
+      expect(resolveCliAction(["--event", "x"]).errorMessage).toContain(
+        'Did you mean "--events"?',
       );
     });
   });

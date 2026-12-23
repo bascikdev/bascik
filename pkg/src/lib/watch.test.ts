@@ -64,7 +64,11 @@ const {
   const mockClearBuildScriptCaches = vi.fn();
   const mockGetImportRoot = vi.fn().mockReturnValue("/project/src");
   const mockExistsSync = vi.fn().mockReturnValue(true);
-  const makeWatcher = () => {
+  // `add` is optional so a test's own watcher stub may leave it out.
+  const makeWatcher = (): {
+    on: ReturnType<typeof vi.fn>;
+    add?: ReturnType<typeof vi.fn>;
+  } => {
     const w = {
       on: vi.fn(function (
         this: { on: ReturnType<typeof vi.fn> },
@@ -76,6 +80,7 @@ const {
         }
         return this;
       }),
+      add: vi.fn(),
     };
     watchers.push(w);
     return w;
@@ -188,8 +193,16 @@ vi.mock("./build-scripts.js", () => ({
   clearBuildScriptCaches: mockClearBuildScriptCaches,
 }));
 
+// A file's modified time, for the helper watcher (no file by default).
+const mockStatSync = vi.hoisted(() =>
+  vi.fn((_path: string): { mtimeMs: number } => {
+    throw new Error("ENOENT");
+  }),
+);
 vi.mock("node:fs", () => ({
   existsSync: mockExistsSync,
+  statSync: mockStatSync,
+  realpathSync: (path: string) => path,
 }));
 
 // The pages folder is there unless a test says otherwise; its removal is
@@ -276,6 +289,11 @@ import { BascikConfig } from "./config.ts";
 import { eventEmitter } from "./events.ts";
 import { clearBootFailure, getBootFailure } from "./boot-failure.ts";
 import {
+  _resetEventStreamForTesting,
+  startEventBacklog,
+  subscribeEvents,
+} from "./event-stream.ts";
+import {
   PageProcessingError,
   reportComponentLoadFailure,
 } from "./page-diagnostics.ts";
@@ -305,12 +323,13 @@ const getHandler = (
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Default dev-mode watcher count: pages assets, pages html, components,
-// import root, api (installed even before the api folder exists, F079).
+// import root, request-time helpers outside every source folder, api
+// (installed even before the api folder exists, F079).
 // Extra watchers (watchPaths, config) are opt-in and asserted separately.
-const DEV_WATCHER_COUNT = 5;
+const DEV_WATCHER_COUNT = 6;
 
 describe("watchFiles – watcher setup", () => {
-  it("calls chokidar.watch five times in dev mode with default config", async () => {
+  it("calls chokidar.watch six times in dev mode with default config", async () => {
     await watchFiles();
     expect(mockWatch).toHaveBeenCalledTimes(DEV_WATCHER_COUNT);
   });
@@ -384,6 +403,88 @@ describe("watchFiles – watcher setup", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 // Import root watcher (watcher 3, dev-only, dependency-gated)
 // ─────────────────────────────────────────────────────────────────────────────
+
+describe("watchFiles – request-time helpers outside every source folder", () => {
+  // The helper watcher is the one chokidar.watch starts with no paths; it
+  // is given each helper the dev module graph records, one file at a time.
+  // Absolute on this machine, as the dev server makes them: on Windows,
+  // resolve("/project/x") is "D:\\project\\x".
+  const abs = (path: string): string => resolve(path);
+  const helperWatcherIndex = (): number =>
+    mockWatch.mock.calls.findIndex(
+      (c) => Array.isArray(c[0]) && c[0].length === 0,
+    );
+
+  afterEach(async () => {
+    const { moduleGraph } = await import("./module-graph.ts");
+    moduleGraph.clear();
+  });
+
+  it("watches a helper the graph records outside the source folders, and not one inside them or in the output", async () => {
+    const { moduleGraph } = await import("./module-graph.ts");
+    const { pathToFileURL } = await import("node:url");
+    const before = pathToFileURL(abs("/project/lib/before.ts")).href;
+    moduleGraph.track(before);
+    await watchFiles();
+    const index = helperWatcherIndex();
+    expect(index).toBeGreaterThanOrEqual(0);
+    const add = mockWatch.mock.results[index]!.value.add as ReturnType<
+      typeof vi.fn
+    >;
+    // A helper already imported before the watchers started is watched too.
+    expect(add).toHaveBeenCalledWith(abs("/project/lib/before.ts"));
+
+    moduleGraph.recordEdge(
+      pathToFileURL(abs("/shared/helper.ts")).href,
+      pathToFileURL(abs("/project/src/api/route.ts")).href,
+    );
+    moduleGraph.track(pathToFileURL(abs("/project/src/lib/inside.ts")).href);
+    moduleGraph.track(pathToFileURL(abs("/project/src/pages/page.ts")).href);
+    moduleGraph.track(
+      pathToFileURL(resolve(process.cwd(), "dist/out.js")).href,
+    );
+    expect(add.mock.calls.map((c) => c[0])).toEqual([
+      abs("/project/lib/before.ts"),
+      abs("/shared/helper.ts"),
+    ]);
+  });
+
+  it("reloads a helper edited between its first import and the moment its watch starts, and not one left as it was", async () => {
+    const { moduleGraph } = await import("./module-graph.ts");
+    const { pathToFileURL } = await import("node:url");
+    await watchFiles();
+    const index = helperWatcherIndex();
+    mockScriptRegistryInvalidate.mockReturnValue(false);
+    // Seen by the graph at modified time 1, then edited (2) before the
+    // watcher reports that it watches the file.
+    mockStatSync.mockReturnValue({ mtimeMs: 1 });
+    moduleGraph.track(pathToFileURL(abs("/shared/edited.ts")).href);
+    mockStatSync.mockReturnValue({ mtimeMs: 2 });
+    getHandler(index, "add")?.(abs("/shared/edited.ts"));
+    // Seen and watched with no edit between.
+    mockStatSync.mockReturnValue({ mtimeMs: 5 });
+    moduleGraph.track(pathToFileURL(abs("/shared/kept.ts")).href);
+    getHandler(index, "add")?.(abs("/shared/kept.ts"));
+    // An add the graph never asked for (a file that appears) reloads nothing.
+    getHandler(index, "add")?.(abs("/shared/other.ts"));
+    expect(mockScriptRegistryInvalidate.mock.calls).toEqual([
+      [abs("/shared/edited.ts")],
+    ]);
+    mockStatSync.mockReset();
+  });
+
+  it("reloads the modules that import a watched helper when it changes or is deleted", async () => {
+    await watchFiles();
+    const index = helperWatcherIndex();
+    mockScriptRegistryInvalidate.mockReturnValue(false);
+    getHandler(index, "change")?.(abs("/shared/helper.ts"));
+    getHandler(index, "unlink")?.(abs("/shared/helper.ts"));
+    expect(mockScriptRegistryInvalidate.mock.calls).toEqual([
+      [abs("/shared/helper.ts")],
+      [abs("/shared/helper.ts")],
+    ]);
+  });
+});
 
 describe("watchFiles – import root watcher (watcher 3)", () => {
   beforeEach(async () => {
@@ -491,8 +592,8 @@ describe("watchFiles – import root watcher (watcher 3)", () => {
     mockWatch.mockClear();
     mockExistsSync.mockReturnValue(false);
     await watchFiles();
-    // pages assets, pages html, components, api: no import-root watcher.
-    expect(mockWatch).toHaveBeenCalledTimes(4);
+    // pages assets, pages html, components, helpers, api: no import-root watcher.
+    expect(mockWatch).toHaveBeenCalledTimes(5);
     expect(
       mockWatch.mock.calls.some(
         (c) => Array.isArray(c[0]) && c[0].includes(mockGetImportRoot()),
@@ -983,17 +1084,38 @@ describe("watchFiles – ignored predicates", () => {
 // add before ready (initialScanDone = false)
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Records a watcher handler. A second listener for the same event (watchFiles
+ * also listens for each watcher's `ready`, to know its first scan is done)
+ * runs after the first, as chokidar would run both.
+ */
+const capture = (
+  handlers: Record<string, (...args: any[]) => any>,
+  event: string,
+  handler: (...args: any[]) => any,
+): void => {
+  const earlier = handlers[event];
+  handlers[event] = earlier
+    ? async (...args: any[]) => {
+        await earlier(...args);
+        return handler(...args);
+      }
+    : handler;
+};
+
 describe("watchFiles – add before ready (initialScanDone = false)", () => {
   it("does NOT call pageProcessing when initialScanDone is false", async () => {
     const captured: Record<string, (...args: any[]) => any> = {};
     const deferredWatcher = {
       on: vi.fn(function (this: any, event: string, handler: any) {
-        captured[event] = handler;
+        capture(captured, event, handler);
         return this;
       }),
     };
+    // Its first scan is done as soon as `ready` is listened for.
     const simpleWatcher = {
-      on: vi.fn(function (this: any) {
+      on: vi.fn(function (this: any, event: string, handler: any) {
+        if (event === "ready") void handler();
         return this;
       }),
     };
@@ -1022,7 +1144,7 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
     const captured: Record<string, (...args: any[]) => any> = {};
     const pagesWatcher = {
       on: vi.fn(function (this: any, event: string, handler: any) {
-        captured[event] = handler;
+        capture(captured, event, handler);
         return this;
       }),
     };
@@ -1030,17 +1152,29 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
     const assetWatcher = {
       on: vi.fn(function (this: any, event: string, handler: any) {
         assetCaptured[event] = handler;
+        if (event === "ready") void handler();
         return this;
       }),
     };
+    const componentCaptured: Record<string, (...args: any[]) => any> = {};
+    const componentWatcher = {
+      on: vi.fn(function (this: any, event: string, handler: any) {
+        componentCaptured[event] = handler;
+        if (event === "ready") void handler();
+        return this;
+      }),
+    };
+    // Its first scan is done as soon as `ready` is listened for.
     const simpleWatcher = {
-      on: vi.fn(function (this: any) {
+      on: vi.fn(function (this: any, event: string, handler: any) {
+        if (event === "ready") void handler();
         return this;
       }),
     };
     mockWatch
       .mockImplementationOnce(() => assetWatcher)
       .mockImplementationOnce(() => pagesWatcher)
+      .mockImplementationOnce(() => componentWatcher)
       .mockImplementation(() => simpleWatcher);
     const bootCompileRunning = Promise.withResolvers<void>();
     const releaseBootCompile = Promise.withResolvers<void>();
@@ -1052,7 +1186,13 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
     await new Promise((r) => setTimeout(r, 0));
     await captured["ready"]?.();
     await bootCompileRunning.promise;
-    return { captured, assetCaptured, releaseBootCompile, watchPromise };
+    return {
+      captured,
+      assetCaptured,
+      componentCaptured,
+      releaseBootCompile,
+      watchPromise,
+    };
   };
 
   it("compiles a page added after ready but during the boot compile, once boot ends", async () => {
@@ -1114,6 +1254,83 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
     }
   });
 
+  // A component written while the boot compile runs may have been read
+  // before the write; the dependency graph does not know its pages yet, so
+  // the edit is recorded and covered by one full rebuild after boot.
+  it("arms the components watcher before the boot compile, and folds a component edit, add or delete during it into one rebuild after it", async () => {
+    const { componentCaptured, releaseBootCompile, watchPromise } =
+      await bootWithPausedCompile();
+    expect(componentCaptured["change"]).toBeDefined();
+    await componentCaptured["change"]?.("/project/src/components/nav.html");
+    await componentCaptured["add"]?.("/project/src/components/footer.html");
+    await componentCaptured["unlink"]?.("/project/src/components/old.html");
+    expect(selectivelyProcessPages).not.toHaveBeenCalled();
+    expect(processAllPages).toHaveBeenCalledTimes(1);
+    releaseBootCompile.resolve();
+    await watchPromise;
+    expect(processAllPages).toHaveBeenCalledTimes(2);
+    expect(clearBuildScriptCaches).toHaveBeenCalledWith(
+      "/project/src/components/nav.html",
+    );
+  });
+
+  // The event stream's `rebuild` says the work a change started has ended.
+  // For a change made during the boot compile that work is the one rebuild
+  // after it, so the event waits for it.
+  it("sends the rebuild event of a component edited during the boot compile only after the rebuild that covers it", async () => {
+    startEventBacklog({
+      kind: "hello",
+      version: 1,
+      bascik: "0.0.0",
+      mode: "dev",
+    });
+    const rebuilds: { files: string[]; fullRebuilds: number }[] = [];
+    const unsubscribe = subscribeEvents((event) => {
+      if (event.kind === "rebuild")
+        rebuilds.push({
+          files: event.files,
+          fullRebuilds: mockProcessAllPages.mock.calls.length,
+        });
+    });
+    try {
+      const { componentCaptured, releaseBootCompile, watchPromise } =
+        await bootWithPausedCompile();
+      await componentCaptured["change"]?.("/project/src/components/nav.html");
+      // Recorded, not rebuilt: no event yet.
+      expect(rebuilds).toEqual([]);
+      releaseBootCompile.resolve();
+      await watchPromise;
+      expect(rebuilds).toHaveLength(1);
+      expect(rebuilds[0]!.files[0]).toMatch(/src\/components\/nav\.html$/);
+      // Sent once the rebuild after boot (the second full compile) ran.
+      expect(rebuilds[0]!.fullRebuilds).toBe(2);
+    } finally {
+      unsubscribe();
+      _resetEventStreamForTesting();
+    }
+  });
+
+  it("recovers from a boot compile that failed on a component when the component was saved while it ran", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { componentCaptured, releaseBootCompile, watchPromise } =
+        await bootWithPausedCompile();
+      const failure = new Error("[bascik] nav.html is broken");
+      reportComponentLoadFailure(failure);
+      await componentCaptured["change"]?.("/project/src/components/nav.html");
+      releaseBootCompile.reject(failure);
+      await watchPromise;
+      // The failed boot compile, then the recovery rebuild for the edit,
+      // which succeeds and clears the failure.
+      expect(processAllPages).toHaveBeenCalledTimes(2);
+      expect(errorSpy).toHaveBeenCalledWith(failure.message);
+      expect(getBootFailure()).toBeUndefined();
+    } finally {
+      errorSpy.mockRestore();
+      clearBootFailure();
+    }
+  });
+
   it("rebuilds nothing extra when no page was added or removed during boot", async () => {
     const { releaseBootCompile, watchPromise } = await bootWithPausedCompile();
     releaseBootCompile.resolve();
@@ -1125,12 +1342,14 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
     const captured: Record<string, (...args: any[]) => any> = {};
     const deferredWatcher = {
       on: vi.fn(function (this: any, event: string, handler: any) {
-        captured[event] = handler;
+        capture(captured, event, handler);
         return this;
       }),
     };
+    // Its first scan is done as soon as `ready` is listened for.
     const simpleWatcher = {
-      on: vi.fn(function (this: any) {
+      on: vi.fn(function (this: any, event: string, handler: any) {
+        if (event === "ready") void handler();
         return this;
       }),
     };
@@ -1159,7 +1378,40 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
     expect(processAllPages).toHaveBeenCalledTimes(1);
   });
 
-  it("installs component and watchPaths watchers only after bootCompile returns, outside the publisher scope", async () => {
+  it("leaves an edit to a watched path during the boot compile to the one rebuild after it", async () => {
+    (BascikConfig as any).pipeline = { watchPaths: ["/extra/watch/path"] };
+    let watchPathChangeHandler: ((path: string) => Promise<void>) | undefined;
+    mockWatch.mockImplementation((path: string | string[]) => {
+      const watched = Array.isArray(path) ? path : [path];
+      return {
+        on: vi.fn(function (this: any, event: string, handler: any) {
+          if (watched.includes("/extra/watch/path") && event === "change")
+            watchPathChangeHandler = handler;
+          if (event === "ready") void handler();
+          return this;
+        }),
+      };
+    });
+    const bootCompileRunning = Promise.withResolvers<void>();
+    const releaseBootCompile = Promise.withResolvers<void>();
+    mockProcessAllPages.mockImplementationOnce(async () => {
+      bootCompileRunning.resolve();
+      await releaseBootCompile.promise;
+    });
+    const watchPromise = watchFiles();
+    await bootCompileRunning.promise;
+    // No page is known to read the file yet.
+    await watchPathChangeHandler?.("/extra/watch/path/early.md");
+    expect(selectivelyProcessPagesForWatchPath).not.toHaveBeenCalled();
+    releaseBootCompile.resolve();
+    await watchPromise;
+    expect(processAllPages).toHaveBeenCalledTimes(2);
+  });
+
+  // On macOS every added folder watch restarts the process's one FSEvents
+  // stream, and a change made during the restart is lost: every watcher is
+  // added before the boot compile, none while it runs or after it.
+  it("installs every watcher before bootCompile, outside the publisher scope", async () => {
     (BascikConfig as any).pipeline = { watchPaths: ["/extra/watch/path"] };
     const bootCompilePaused = Promise.withResolvers<void>();
     const releaseBootCompile = Promise.withResolvers<void>();
@@ -1221,17 +1473,17 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
 
     await bootCompilePaused.promise;
     const watchedBeforeBootReturns = mockWatch.mock.calls.map(([path]) => path);
-    expect(watchedBeforeBootReturns).not.toContainEqual([
+    expect(watchedBeforeBootReturns).toContainEqual([
       "/project/src/components",
     ]);
-    expect(watchedBeforeBootReturns).not.toContainEqual(["/extra/watch/path"]);
+    expect(watchedBeforeBootReturns).toContainEqual(["/extra/watch/path"]);
+    expect(watchedBeforeBootReturns).toContainEqual(["/project/src"]);
 
     releaseBootCompile.resolve();
     await watchPromise;
 
     const watchedAfterBootReturns = mockWatch.mock.calls.map(([path]) => path);
-    expect(watchedAfterBootReturns).toContainEqual(["/project/src/components"]);
-    expect(watchedAfterBootReturns).toContainEqual(["/extra/watch/path"]);
+    expect(watchedAfterBootReturns).toEqual(watchedBeforeBootReturns);
     expect(registrationPublisherStates).toEqual([false, false]);
 
     mockSelectivelyProcessPages.mockImplementation(async () => {
@@ -1333,7 +1585,7 @@ describe("watchFiles – extra watch paths (watcher 3)", () => {
     (BascikConfig as any).pipeline = { watchPaths: [] };
   });
 
-  it("creates a fifth watcher when watch paths are set", () => {
+  it("creates one more watcher when watch paths are set", () => {
     expect(mockWatch).toHaveBeenCalledTimes(DEV_WATCHER_COUNT + 1);
   });
 
@@ -1846,8 +2098,9 @@ describe("watchFiles – chokidar 6 contract", () => {
   it("registers an error listener on every dev watcher", async () => {
     await withEveryWatcher(async () => {
       await watchFiles();
-      // pages assets, pages html, components, watchPaths, import root, api, config
-      expect(mockWatch).toHaveBeenCalledTimes(7);
+      // pages assets, pages html, components, watchPaths, import root,
+      // helpers, api, config
+      expect(mockWatch).toHaveBeenCalledTimes(8);
       for (let i = 0; i < mockWatch.mock.calls.length; i++) {
         expect(
           getHandler(i, "error"),
@@ -1898,6 +2151,36 @@ describe("watchFiles – chokidar 6 contract", () => {
       return watcher;
     });
     await expect(watchFiles()).rejects.toBe(failure);
+  });
+
+  it("logs an error from another watcher before its first scan ends, and still boots once that scan ends", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failure = new Error("EMFILE: too many open files, watch");
+    let created = 0;
+    mockWatch.mockImplementation(() => {
+      // The third watcher is the components watcher. Chokidar 6 still emits
+      // `ready` after an error during the first scan.
+      const fails = ++created === 3;
+      const handlers = new Map<string, (...args: any[]) => any>();
+      const watcher = {
+        on: vi.fn((event: string, handler: (...args: any[]) => any) => {
+          handlers.set(event, handler);
+          if (event === "ready")
+            queueMicrotask(() => {
+              if (fails) handlers.get("error")?.(failure);
+              handler();
+            });
+          return watcher;
+        }),
+      };
+      return watcher;
+    });
+    try {
+      await expect(watchFiles()).resolves.toBeUndefined();
+      expect(errorSpy).toHaveBeenCalledWith("[bascik] watch error:", failure);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it("passes chokidar 6 option validation and uses no deprecated alias", async () => {

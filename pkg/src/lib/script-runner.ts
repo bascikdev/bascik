@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
+import { EVENTS_ENV_VAR } from "./event-stream.ts";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { cpus, totalmem, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -451,6 +452,9 @@ export const runModule = async (
   }
   // Never forward a stale pointer from the parent's own environment.
   delete childEnv[SPILLED_ENV_FILE_VAR];
+  // Events are the parent's to write; a script that runs Bascik again does
+  // not write into the same stream (event-stream.ts).
+  delete childEnv[EVENTS_ENV_VAR];
 
   await semaphore.acquire();
   let cleanupSpill: () => Promise<void> = async () => {};

@@ -20,7 +20,12 @@ import { existsSync, statSync, accessSync, constants } from "node:fs";
 import { relative, resolve } from "node:path";
 import { SITE_URL_ENV_VAR, validateSiteUrl } from "./environment.ts";
 import { LOG_LEVELS } from "./log-level.ts";
-import { hostnameExpectation, isPlausibleHostname } from "./server-address.ts";
+import {
+  ALLOWED_HOST_ENTRY_EXPECTATION,
+  hostnameExpectation,
+  isPlausibleHostname,
+  isValidAllowedHostEntry,
+} from "./server-address.ts";
 import {
   CSP_DIRECTIVES,
   CSP_KEYWORDS,
@@ -202,6 +207,10 @@ const KNOWN_KEYS: Record<string, unknown> = {
     staticApiRouteWarning: null,
   },
   base: null,
+  sourcePositions: null,
+  sourceHashes: null,
+  originMarkers: null,
+  devScripts: null,
   contentSecurityPolicy: {
     directives: null,
     hashes: { scripts: null, styles: null },
@@ -717,20 +726,11 @@ export const validateConfigShape = (
         );
       } else {
         allowedHosts.forEach((entry, index) => {
-          if (
-            typeof entry !== "string" ||
-            !(
-              entry === "local" ||
-              entry === "*" ||
-              /^(\*\.)?[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*\.?$/.test(entry) ||
-              (/^\[?[0-9a-fA-F:.]+\]?$/.test(entry) &&
-                (entry.match(/:/g)?.length ?? 0) >= 2)
-            )
-          ) {
+          if (!isValidAllowedHostEntry(entry)) {
             push(
               `http.allowedHosts[${index}]`,
               entry,
-              'expected a hostname without scheme or port, such as "frontdesk.lan", "*.example.com", "local" or "*" (any host)',
+              `expected ${ALLOWED_HOST_ENTRY_EXPECTATION}`,
             );
           }
         });
@@ -949,6 +949,47 @@ export const validateConfigShape = (
     !VALID_MINIFY_ERROR_VALUES.has(raw.onMinifyError as string)
   ) {
     push("onMinifyError", raw.onMinifyError, 'expected "warn" or "error"');
+  }
+
+  if (
+    raw.sourcePositions !== undefined &&
+    typeof raw.sourcePositions !== "boolean"
+  ) {
+    push("sourcePositions", raw.sourcePositions, "expected true or false");
+  }
+
+  if (raw.sourceHashes !== undefined && typeof raw.sourceHashes !== "boolean") {
+    push("sourceHashes", raw.sourceHashes, "expected true or false");
+  }
+
+  if (
+    raw.originMarkers !== undefined &&
+    typeof raw.originMarkers !== "boolean"
+  ) {
+    push("originMarkers", raw.originMarkers, "expected true or false");
+  }
+
+  if (raw.devScripts !== undefined) {
+    if (!Array.isArray(raw.devScripts)) {
+      push("devScripts", raw.devScripts, "expected an array of script URLs");
+    } else {
+      for (const [index, url] of raw.devScripts.entries()) {
+        if (
+          typeof url !== "string" ||
+          /["<>\s\\\u0000-\u001f\u007f]/.test(url) ||
+          !(
+            (url.startsWith("/") && !url.startsWith("//")) ||
+            (/^https?:\/\/[^/]/i.test(url) && URL.canParse(url))
+          )
+        ) {
+          push(
+            `devScripts[${index}]`,
+            url,
+            'expected an absolute HTTP(S) URL or a root-relative path starting with / (not //), without ", <, >, whitespace, control characters, or backslashes',
+          );
+        }
+      }
+    }
   }
 
   if (raw.hooks !== undefined) {

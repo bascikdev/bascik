@@ -12,7 +12,13 @@ Run this from the root of your project:
 npx skills add bascikdev/bascik
 ```
 
-The [skills CLI](https://skills.sh) detects the assistants you use and installs the skills where each one looks for them. Choose skills interactively, or use a command from the table below to install one. To install all skills without prompts, run `npx skills add bascikdev/bascik --skill '*' -y`.
+The [skills CLI](https://skills.sh) detects the assistants you use and installs the skills where each one looks for them. Choose skills interactively, or use a command from the table below to install one.
+
+To install all skills without prompts:
+
+```sh
+npx skills add bascikdev/bascik --skill '*' -y
+```
 
 To install a skill from the docs site instead, use `npx skills add https://bascik.dev --skill <skill-name>`. For example, install the opt-in `bascik-refactor` skill with `npx skills add https://bascik.dev --skill bascik-refactor`.
 
@@ -33,11 +39,23 @@ To install a skill from the docs site instead, use `npx skills add https://basci
 
 New projects created with `npm create bascik` or `bascik init` offer to install the general-purpose skills automatically. Add `bascik-refactor` separately when you need the workflow in [Migrating with Coding Agents](/how-to/agent-migration).
 
-The skills hold only what an assistant must not get wrong: target per-instance elements with `id` and `getElementById`, keep props to text and use slots for markup, do not create a config file without a reason, and never write generated files into `src/`. For everything else they point to the page on this site that explains it, and `read-doc.mjs` prints that page, so the skills and the docs never disagree.
+The skills hold only what an assistant must not get wrong:
+
+- Target per-instance elements with `id` and `getElementById`.
+- Keep props to text and use slots for markup.
+- Do not create a config file without a reason.
+- Never write generated files into `src/`.
+
+For everything else they point to the page on this site that explains it, and `read-doc.mjs` prints that page, so the skills and the docs never disagree.
 
 ## Scripts the Assistant Runs
 
-The skills include Node.js scripts (Node 24.21 or newer). The assistant runs them from the project root, and they use the project's own installed Bascik. Most need no extra dependencies. The `bascik-images` WebP helper loads Sharp from your project; [Optimizing Images](/how-to/optimizing-images) shows how agents generate files locally, wire up native HTML and CSS, and prevent first-paint flashes. The `bascik-refactor` scripts also load Playwright and sharp from your project, so install them as dev dependencies when you use those scripts. [Migrating with Coding Agents](/how-to/agent-migration) shows the scripts in order.
+The skills include Node.js scripts (Node 24.21 or newer). The assistant runs them from the project root, and they use the project's own installed Bascik. Most need no extra dependencies.
+
+These load packages from your project:
+
+- **`bascik-images`:** the WebP helper loads Sharp. [Optimizing Images](/how-to/optimizing-images) shows how agents generate files locally, wire up native HTML and CSS, and prevent first-paint flashes.
+- **`bascik-refactor`:** the scripts also load Playwright and sharp, so install them as dev dependencies when you use those scripts. [Migrating with Coding Agents](/how-to/agent-migration) shows the scripts in order.
 
 | Script                                               | What it does                                                                                                                                                                                                                                                                    |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -85,7 +103,24 @@ For example, after writing a component the assistant can confirm that two instan
 node .agents/skills/bascik/scripts/preview.mjs '<like-button data-bascik-prop-label="Like" />' --count 2 --body
 ```
 
-`new-component.mjs`, `add-example.mjs`, and `new-post.mjs` write to your project. The image skill's `responsive-webp.mjs` writes images into `--out` and its manifest into `--manifest` (by default, `--out/manifest.json`). The `bascik-refactor` scripts that produce files also write: `breakpoint-matrix.mjs --out`, `geometry-diff.mjs --out`, `compare-route.mjs`, `run-checks.mjs` and the parity checks it runs (reports and screenshots under `artifacts/`), `review-page.mjs` (pages under `artifacts/review/`, and a sign-off in `docs/migration/review/` with `--sign`), `production-defects.mjs` (rows appended to `docs/migration/decisions.md`), `capture-baselines.mjs` (baselines under `artifacts/baselines/`), `interaction-crawl.mjs --discover` (a draft at `docs/migration/interactions.draft.json`), and `llms-txt.mjs` (`dist/llms.txt` only). The other scripts only read. `preview.mjs` builds into a temporary folder under `node_modules/.cache/bascik/` and deletes it afterward, so your `dist/` is never touched. The docs scripts read the public search index at `https://bascik.dev/assets/search-index.json`.
+### Which Scripts Write Files
+
+`new-component.mjs`, `add-example.mjs`, and `new-post.mjs` write to your project. The image skill's `responsive-webp.mjs` writes images into `--out` and its manifest into `--manifest` (by default, `--out/manifest.json`).
+
+The `bascik-refactor` scripts that produce files also write:
+
+- `breakpoint-matrix.mjs --out`, `geometry-diff.mjs --out`, `compare-route.mjs`, `run-checks.mjs` and the parity checks it runs (reports and screenshots under `artifacts/`)
+- `review-page.mjs` (pages under `artifacts/review/`, and a sign-off in `docs/migration/review/` with `--sign`)
+- `production-defects.mjs` (rows appended to `docs/migration/decisions.md`)
+- `capture-baselines.mjs` (baselines under `artifacts/baselines/`)
+- `interaction-crawl.mjs --discover` (a draft at `docs/migration/interactions.draft.json`)
+- `llms-txt.mjs` (`dist/llms.txt` only)
+
+The other scripts only read.
+
+`preview.mjs` builds into a temporary folder under `node_modules/.cache/bascik/` and deletes it afterward, so your `dist/` is never touched.
+
+The docs scripts read the public search index at `https://bascik.dev/assets/search-index.json`.
 
 ## Example Components
 
@@ -104,7 +139,9 @@ With the skills CLI, update everything it installed:
 npx skills update
 ```
 
-`npx skills update` keeps the version a skill was installed from. Skills that a new project installed at a release tag stay at that tag, so after upgrading `@bascik/bascik` run the install again with the new version, as the project's `AGENTS.md` shows:
+`npx skills update` keeps the version a skill was installed from. Skills that a new project installed at a release tag stay at that tag.
+
+After upgrading `@bascik/bascik`, run the install again with the new version, as the project's `AGENTS.md` shows:
 
 ```sh
 npx skills add bascikdev/bascik#v<version> -a universal -a claude-code --copy -y --skill bascik bascik-compatibility bascik-components bascik-config bascik-images bascik-migrate bascik-scripts bascik-seo bascik-testing
@@ -163,19 +200,38 @@ After setting up the files, `npm create bascik` and `bascik init` ask:
 Install the Bascik agent skills for coding assistants (Claude Code, Copilot, Cursor, Codex...)? (Y/n)
 ```
 
-Press Enter, or pass `-y`, and they run the skills CLI for you. They install every skill except the opt-in `bascik-refactor` into `.agents/skills/` and `.claude/skills/` and record them in `skills-lock.json`. The skills come from the release tag of the Bascik version being set up, such as `bascikdev/bascik#v1.2.0`. A new project from `npm create bascik` depends on `^1.2.0`, so npm installs the newest 1.x; `npm create bascik` asks the npm registry which release that is when it creates the project. `bascik init` uses the version it runs. When the registry cannot be reached, or the tag cannot be found, the skills come from the default branch.
+Press Enter, or pass `-y`, and they run the skills CLI for you. They install every skill except the opt-in `bascik-refactor` into `.agents/skills/` and `.claude/skills/` and record them in `skills-lock.json`.
+
+The skills come from the release tag of the Bascik version being set up, such as `bascikdev/bascik#v1.3.0`:
+
+- **`npm create bascik`:** a new project depends on `^1.2.0`, so npm installs the newest 1.x. `npm create bascik` asks the npm registry which release that is when it creates the project.
+- **`bascik init`:** uses the version it runs.
+
+When the registry cannot be reached, or the tag cannot be found, the skills come from the default branch.
 
 Answer `n`, or pass `--no-skills`, to skip it. When you skip it, or the install fails, for example offline, the project is still created and the command to run later is printed, pinned to the same release tag when there is one:
 
 ```sh
-npx skills add bascikdev/bascik#v1.2.0 -a universal -a claude-code --copy -y --skill bascik bascik-compatibility bascik-components bascik-config bascik-images bascik-migrate bascik-scripts bascik-seo bascik-testing
+npx skills add bascikdev/bascik#v1.3.0 -a universal -a claude-code --copy -y --skill bascik bascik-compatibility bascik-components bascik-config bascik-images bascik-migrate bascik-scripts bascik-seo bascik-testing
 ```
 
-If that tag is not found, run the same command without `#v1.2.0` to install from the default branch.
+If that tag is not found, run the same command without `#v1.3.0` to install from the default branch.
 
 ### Project Brief
 
-New projects also get an `AGENTS.md` at the root, a short brief that GitHub Copilot, Cursor, Codex, and other assistants read before they start: the commands to run (`npm run dev`, `npm run build` and the site URL it needs, `npx bascik --check`, and a preview), the house rules (pages that read like a list of component tags without splitting too far, TypeScript for new code including browser scripts, `html` from `@bascik/bascik/html` for visitor data, semantic HTML, `data-testid` on component roots and controls, and `bascik --check` before calling work done), and where the skills live. It links to these docs instead of repeating them.
+New projects also get an `AGENTS.md` at the root, a short brief that GitHub Copilot, Cursor, Codex, and other assistants read before they start. It holds:
+
+- **Commands:** `npm run dev`, `npm run build` and the site URL it needs, `npx bascik --check`, and a preview.
+- **House rules:**
+  - Pages that read like a list of component tags without splitting too far.
+  - TypeScript for new code, including browser scripts.
+  - `html` from `@bascik/bascik/html` for visitor data.
+  - Semantic HTML.
+  - `data-testid` on component roots and controls.
+  - `bascik --check` before calling work done.
+- Where the skills live.
+
+It links to these docs instead of repeating them.
 
 Claude Code reads `CLAUDE.md` and skips `AGENTS.md` when both exist, so new projects also get a `CLAUDE.md` whose first line imports the brief:
 
@@ -183,7 +239,13 @@ Claude Code reads `CLAUDE.md` and skips `AGENTS.md` when both exist, so new proj
 @AGENTS.md
 ```
 
-Both commands add to files you already have instead of replacing them: an existing `AGENTS.md` gets a `## Bascik` section appended, and an existing `CLAUDE.md` gets the `@AGENTS.md` line. When `bascik init` finds `dev` or `build` scripts that run another tool, it keeps them and the brief names `npx bascik` and `npx bascik --build` instead. Running them again changes nothing. Add notes only Claude Code needs below the import line in `CLAUDE.md`.
+Both commands add to files you already have instead of replacing them:
+
+- An existing `AGENTS.md` gets a `## Bascik` section appended.
+- An existing `CLAUDE.md` gets the `@AGENTS.md` line.
+- When `bascik init` finds `dev` or `build` scripts that run another tool, it keeps them and the brief names `npx bascik` and `npx bascik --build` instead.
+
+Running them again changes nothing. Add notes only Claude Code needs below the import line in `CLAUDE.md`.
 
 ### Single file
 

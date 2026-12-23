@@ -39,7 +39,9 @@ Bascik automatically monitors standard project locations without requiring confi
 | `pipeline.watchPaths`                              | User-defined          | Extra content directories, JSON fixtures, external assets.                                                                       |
 | `pipeline.exec[].watch`                            | Source inputs         | Selects matching lifecycle scripts and rebuilds associated pages in one phase-ordered cycle.                                     |
 
-Add shared build helpers and inlined stylesheets outside the source directories to `pipeline.watchPaths`, unless an exec source watch already covers them. `scripts.importRoot` and `assets.inlineStyles` do not implicitly opt them into compilation watching. A dependency graph entry selects affected pages after an observed source change, but does not create a watcher.
+Add shared build helpers and inlined stylesheets outside the source directories to `pipeline.watchPaths`, unless an exec source watch already covers them.
+
+> **Opt in.** `scripts.importRoot` and `assets.inlineStyles` do not implicitly opt them into compilation watching. A dependency graph entry selects affected pages after an observed source change, but does not create a watcher.
 
 ## Glob Patterns & Path Syntax
 
@@ -57,13 +59,27 @@ pipeline: {
 }
 ```
 
-Chokidar does not expand globs, so Bascik watches the folder a pattern starts in (the part before its first wildcard) and keeps only the files the pattern matches. A pattern with no folder before its wildcard, such as `'**/*.md'` or `'*.json'`, starts in the project root. Below any watched folder, Bascik never descends into `node_modules` or `.git`, and it ignores the output directory and its private `.bascik` folder, so a root-level glob does not walk every installed package. To watch files inside a package, name a folder inside `node_modules` as the pattern's start (`'node_modules/@books/reader-ui/dist/'`). A bare `@` or `+` in a folder name is literal; only `@(`, `+(` and `!(` are extglob operators.
+Chokidar does not expand globs, so Bascik watches the folder a pattern starts in (the part before its first wildcard) and keeps only the files the pattern matches. A pattern with no folder before its wildcard, such as `'**/*.md'` or `'*.json'`, starts in the project root.
+
+Below any watched folder, Bascik never descends into `node_modules` or `.git`, and it ignores the output directory and its private `.bascik` folder, so a root-level glob does not walk every installed package.
+
+To watch files inside a package, name a folder inside `node_modules` as the pattern's start (`'node_modules/@books/reader-ui/dist/'`).
+
+> **Extglob characters.** A bare `@` or `+` in a folder name is literal; only `@(`, `+(` and `!(` are extglob operators.
 
 ### Overlapping Paths
 
-Listing a source in both `pipeline.watchPaths` and `pipeline.exec[].watch` creates one phase-ordered rebuild, not independent actions. Matching pre scripts finish before compilation; parallel starts alongside compilation; post starts after compilation and disk writes complete. Only matching scripts rerun. Exec-only source edits can rebuild associated pages without duplicate `pipeline.watchPaths` entries. See [Exec Scripts](/exec-scripts#watching-source-inputs).
+Listing a source in both `pipeline.watchPaths` and `pipeline.exec[].watch` creates one phase-ordered rebuild, not independent actions:
 
-Never watch generated outputs, including individual files such as `dist/catalog.json`. Exec scripts must write artifacts only to the output directory, not sources or watched paths. Completion and output writes do not trigger compilation. Bascik does not hide legitimate edits using self-write or loop-suppression heuristics.
+- Matching `pre` scripts finish before compilation.
+- `parallel` starts alongside compilation.
+- `post` starts after compilation and disk writes complete.
+
+Only matching scripts rerun. Exec-only source edits can rebuild associated pages without duplicate `pipeline.watchPaths` entries. See [Exec Scripts](/exec-scripts#watching-source-inputs).
+
+> **Never watch generated outputs**, including individual files such as `dist/catalog.json`. Exec scripts must write artifacts only to the output directory, not sources or watched paths.
+
+Completion and output writes do not trigger compilation. Bascik does not hide legitimate edits using self-write or loop-suppression heuristics.
 
 ## How It Works in Development
 
@@ -73,6 +89,10 @@ When you run `bascik` or `npm run dev`:
 2. **Change Detection:** On an observed add, change, or deletion, Bascik identifies dependent pages.
 3. **Phase Ordering:** Matching pre scripts finish before dependency-content memoization is invalidated. Result caching stays enabled and rechecks dependency bytes. Parallel starts alongside compilation.
 4. **Selective Re-Transpile:** Known dependents rebuild. An extra watch path with no known dependents falls back to all pages.
-5. **Live Reload:** When a `post` script matches the edit, every page reload waits until compilation and that script succeed. When none matches, a page open in a browser reloads as soon as it is compiled, ahead of the pages still compiling, and the other reloads follow when the cycle ends. Failures publish errors instead of the held reloads. Exec completion alone emits none; later source edits retry failed paths.
+5. **Live Reload:**
+   - When a `post` script matches the edit, every page reload waits until compilation and that script succeed.
+   - When none matches, a page open in a browser reloads as soon as it is compiled, ahead of the pages still compiling, and the other reloads follow when the cycle ends.
+
+Failures publish errors instead of the held reloads. Exec completion alone emits none; later source edits retry failed paths.
 
 > **Testing and Verifying:** To test watch paths locally, start `npx bascik`, edit a watched Markdown or JSON file in another terminal, and observe the re-transpile log in the server console.

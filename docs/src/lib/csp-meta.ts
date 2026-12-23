@@ -15,6 +15,12 @@
  * compile directive expressions with `new Function`. Cloudflare injects its analytics beacon after the
  * build, so its origin is always allowed, without granting it `'unsafe-eval'`.
  *
+ * The newsletter sign-up form adds Cloudflare Turnstile's script at runtime, the first time someone uses the
+ * form, so no `<script src>` names it. A page whose markup has the form's `data-turnstile-sitekey` attribute
+ * allows TURNSTILE_ORIGIN, without `'unsafe-eval'`: Turnstile's CSP page asks only for its origin in script-src
+ * and frame-src (https://developers.cloudflare.com/turnstile/reference/content-security-policy/), and frame-src
+ * is not restricted on this site. Every other page keeps it out.
+ *
  * The hash is computed from the emitted bytes, so this must run after every step that edits inline script
  * text. It runs in the `post` phase.
  */
@@ -57,7 +63,17 @@ export interface PageScripts {
   hashes: string[];
   /** Origins that external `<script src>` tags load from, other than the page's own. */
   origins: string[];
+  /** Whether the page has the newsletter form, which loads Turnstile at runtime. */
+  turnstile?: boolean;
 }
+
+export const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";
+
+/**
+ * An element carrying the attribute, not text that mentions it: a code sample on a page is escaped (`&lt;`),
+ * so it never matches.
+ */
+const TURNSTILE_FORM_RE = /<[a-z][^<>]*\sdata-turnstile-sitekey\s*=/i;
 
 /** Collects the inline script hashes and third-party script origins of a built page. */
 export function collectPageScripts(html: string): PageScripts {
@@ -75,7 +91,11 @@ export function collectPageScripts(html: string): PageScripts {
     if (!EXECUTABLE_TYPES.has(type)) continue;
     hashes.add(sha256Source(match[2] ?? ""));
   }
-  return { hashes: [...hashes].sort(), origins: [...origins].sort() };
+  return {
+    hashes: [...hashes].sort(),
+    origins: [...origins].sort(),
+    turnstile: TURNSTILE_FORM_RE.test(html),
+  };
 }
 
 /** The policy text for a page: hashed inline scripts, same-origin files, no inline allowance. */
@@ -86,8 +106,11 @@ export function pagePolicy(scripts: PageScripts): string {
     ...scripts.hashes,
     "https://static.cloudflareinsights.com",
   ];
+  // Only for libraries that compile expressions at runtime; Turnstile is not one of them.
   if (scripts.origins.length > 0) sources.push("'unsafe-eval'");
-  return `script-src ${sources.join(" ")}; object-src 'none'; base-uri 'self'`;
+  if (scripts.turnstile) sources.push(TURNSTILE_ORIGIN);
+  // A Set keeps the first of each source, so an origin the page already loads from is listed once.
+  return `script-src ${[...new Set(sources)].join(" ")}; object-src 'none'; base-uri 'self'`;
 }
 
 /**

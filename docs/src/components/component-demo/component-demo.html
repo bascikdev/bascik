@@ -60,7 +60,7 @@ Interactive demo box with Preview, Source, and Output panes and per-language tab
         <span>Output</span>
       </label>
     </form>
-    <div class="meta" data-bascik-prop-file></div>
+    <div class="meta" data-testid="demo-file" data-bascik-prop-file></div>
   </div>
 
   <div class="panes">
@@ -178,10 +178,15 @@ Interactive demo box with Preview, Source, and Output panes and per-language tab
         </form>
         <label
           class="info-button"
-          aria-label="Output formatting information"
           title="Show output format details"
+          data-testid="demo-info-button"
         >
-          <input type="checkbox" class="info-toggle" hidden />
+          <input
+            type="checkbox"
+            class="info-toggle"
+            data-testid="demo-info-toggle"
+            aria-label="Show output format details"
+          />
           <svg
             width="14"
             height="14"
@@ -199,9 +204,13 @@ Interactive demo box with Preview, Source, and Output panes and per-language tab
           </svg>
         </label>
       </div>
-      <div class="info-notice">
-        Output is shown unminified (HTML, CSS, JS, and identifier names) for
-        readability.
+      <div class="info-notice" data-testid="demo-info-notice">
+        <div class="info-clip">
+          <p class="info-text">
+            Output is shown unminified (HTML, CSS, JS, and identifier names) for
+            readability.
+          </p>
+        </div>
       </div>
       <div class="language-pane" data-language-pane="html">
         <div data-bascik-slot="output-html"></div>
@@ -288,7 +297,7 @@ Interactive demo box with Preview, Source, and Output panes and per-language tab
     }
 
     .tab:hover:not(:has(.radio:checked))::before {
-      background: var(--elevated);
+      background: var(--hover);
     }
   }
 
@@ -301,12 +310,16 @@ Interactive demo box with Preview, Source, and Output panes and per-language tab
     background: var(--accent);
   }
 
+  /* The file path gives way to the tabs on a narrow screen and ends in an ellipsis instead of being cut mid-word. */
   .meta {
     font-size: 0.75rem;
     color: var(--text-muted);
     font-family: var(--mono);
     white-space: nowrap;
-    flex-shrink: 0;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     padding-left: 16px;
   }
 
@@ -403,7 +416,7 @@ Interactive demo box with Preview, Source, and Output panes and per-language tab
   }
 
   .language-tab:hover:not(:has(.language-radio:checked))::before {
-    background: var(--elevated);
+    background: var(--hover);
   }
 
   .language-tab:has(.language-radio:checked) {
@@ -596,6 +609,7 @@ Interactive demo box with Preview, Source, and Output panes and per-language tab
   }
 
   .info-button {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -618,19 +632,55 @@ Interactive demo box with Preview, Source, and Output panes and per-language tab
 
   .info-button:hover {
     color: var(--text);
-    background: var(--elevated);
+    background: var(--hover);
   }
 
+  /* The checkbox stays in the tab order with no box of its own; the label shows its focus ring. */
+  .info-toggle {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .info-button:has(.info-toggle:focus-visible) {
+    outline: 2px solid var(--accent-fg);
+    outline-offset: 2px;
+  }
+
+  /* On: the accent tint, so it reads as pressed and not as hovered. */
   .info-button:has(.info-toggle:checked) {
-    color: var(--text);
-    background: var(--elevated);
+    color: var(--accent-fg);
+    background: var(--accent-dim);
   }
 
-  .pane:not(:has(.info-toggle:checked)) .info-notice {
-    display: none;
-  }
-
+  /* Opens and closes by animating the row from 0fr to 1fr, so the code below slides instead of jumping. The row's
+     only item, .info-clip, has no padding or border and may shrink to 0 (min-height: 0) and clips what overflows;
+     the paragraph inside it carries the padding and border, which could not shrink. visibility keeps the
+     closed note out of the accessibility tree and out of the tab order; it flips at the end of a close and the
+     start of an open, because a transition on visibility holds the visible value while it runs. */
   .info-notice {
+    display: grid;
+    grid-template-rows: 0fr;
+    visibility: hidden;
+    transition:
+      grid-template-rows var(--duration-open, 0.25s) var(--ease, ease),
+      visibility var(--duration-open, 0.25s);
+  }
+
+  .pane:has(.info-toggle:checked) .info-notice {
+    grid-template-rows: 1fr;
+    visibility: visible;
+  }
+
+  .info-clip {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .info-text {
+    margin: 0;
     padding: 10px 16px;
     font-size: 0.75rem;
     color: var(--text-muted);

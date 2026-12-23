@@ -32,6 +32,13 @@
   top: 16px;
 }
 
+/* One focus ring for every control: 2px in the accent text color (lime on dark, near-black on light), 2px clear of
+   the control. Components with their own ring (code-block, showcase-card, video-link) keep it. */
+:focus-visible {
+  outline: 2px solid var(--accent-fg);
+  outline-offset: 2px;
+}
+
 :root {
   color-scheme: dark;
   --bg: #18191b;
@@ -41,9 +48,32 @@
   --border-hover: rgba(211, 255, 141, 0.35);
   --accent: #d3ff8d;
   --accent-dim: rgba(211, 255, 141, 0.12);
+  /* Text and rings drawn on a solid accent fill, in either theme. */
+  --on-accent: #18191b;
   --text: #f0f1f2;
+  /* Three text tiers: headings and labels in --text, running prose in --text-body, metadata and chrome in
+     --text-muted. Prose one step below the headings keeps them in front; prose in the muted color reads as
+     secondary and tires the eye over a long page. */
+  --text-body: #c9ccd3;
   --text-muted: #8d929e;
   --pillar-text: #9aa0ae;
+  /* Surfaces: --bg is the canvas; --surface and --elevated sit on it, each one step closer to the reader, so a
+     raised panel is lighter than what it sits on in both themes. --hover is the fill a row or tab takes under
+     the pointer; it is not a surface and stays visible on every surface. */
+  --hover: rgba(255, 255, 255, 0.06);
+  /* The article column's width: running text, code, demos, and tables all stop here, so the column reads as one
+     block centered between the sidebar and "On this page" (Cloudflare's docs use the same 43.5rem; about 80
+     characters a line at the body size). */
+  --measure: 43.5rem;
+  /* The sticky header's height (its 60px bar and 1px bottom border) and the space above the first line of each
+     column. The sidebar and "On this page" columns stick at --header-height and start --column-top below it, the
+     same as the content, so the three columns' first lines sit on one line. */
+  --header-height: 61px;
+  --column-top: 38px;
+  /* The curve and duration for a panel that opens or closes. Color and fill changes elsewhere run 0.15s with the
+     browser's default ease, written where they are set. */
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --duration-open: 0.25s;
   --mono:
     "SF Mono", "Fira Code", Menlo, Monaco, Consolas, "Liberation Mono",
     monospace;
@@ -51,7 +81,11 @@
   --r: 10px;
   --r-sm: 6px;
   --r-lg: 16px;
-  --site-max-width: 1440px;
+  /* The docs run the full width of the screen up to 1920px, then the whole layout centers, so the side rails never
+     drift away from the content on a very wide screen. The home page sets its own, narrower, cap. --gutter is the
+     space between the screen edge and the header, sidebar and footer. */
+  --site-max-width: 1920px;
+  --gutter: 24px;
   --scroll-margin-h2: 84px;
   --scroll-margin-h3: 122px;
   --anchor-scroll-offset: 154px;
@@ -117,13 +151,15 @@ html[data-theme="light"],
 [data-demo-theme="light"] {
   color-scheme: light;
   --bg: #f2f3f0;
-  --surface: #eaebe8;
-  --elevated: #e2e3e0;
-  --border: rgba(0, 0, 0, 0.09);
+  --surface: #f8f8f6;
+  --elevated: #ffffff;
+  --hover: rgba(24, 25, 27, 0.06);
+  --border: rgba(0, 0, 0, 0.1);
   --border-hover: rgba(211, 255, 141, 0.65);
   --accent: #d3ff8d;
   --accent-dim: rgba(211, 255, 141, 0.28);
   --text: #18191b;
+  --text-body: #33373d;
   --text-muted: #475569;
   --pillar-text: var(--text-muted);
   --nav-bg: rgba(242, 243, 240, 0.92);
@@ -221,8 +257,10 @@ body {
   --pagination-label: #d3ff8d;
   --pagination-border-hover: rgba(211, 255, 141, 0.35);
   --text: #f0f1f2;
+  --text-body: #c9ccd3;
   --text-muted: #8d929e;
   --pillar-text: #9aa0ae;
+  --hover: rgba(255, 255, 255, 0.06);
   --pre-bg: #0d0e0f;
   --bg-muted: #1e2022;
   color: var(--text);
@@ -249,6 +287,7 @@ body {
   --space-6: 4rem;
   --radius: 0.5rem;
   --content-width: 70rem;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23e8e9ec' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
 
   position: relative;
   flex: 1;
@@ -319,7 +358,7 @@ body {
   }
 
   .tab-btn:hover:not(.active)::before {
-    background: var(--elevated);
+    background: var(--hover);
   }
 }
 
@@ -336,19 +375,28 @@ body {
 .container {
   max-width: var(--site-max-width);
   margin: 0 auto;
-  padding: 0 32px;
+  padding: 0 var(--gutter);
 }
 
+/* The sidebar and "On this page" rails keep to the edges of the layout; the article is one --measure wide column
+   centered between them, so its first letter sits near the middle of the screen rather than against the sidebar. */
 .docs-layout {
   display: grid;
-  grid-template-columns: 232px minmax(0, 920px) 208px;
-  justify-content: space-between;
+  grid-template-columns: clamp(232px, 16vw, 276px) minmax(0, 1fr) clamp(
+      208px,
+      15vw,
+      264px
+    );
   min-height: 80vh;
 }
 
 .docs-content {
   grid-column: 2;
-  padding: 38px 48px 80px;
+  justify-self: center;
+  width: 100%;
+  --article-gutter: clamp(24px, 3vw, 48px);
+  max-width: calc(var(--measure) + 2 * var(--article-gutter));
+  padding: var(--column-top) var(--article-gutter) 80px;
   min-width: 0;
   overflow-x: hidden;
 }
@@ -365,11 +413,13 @@ h4 {
 
 h1 {
   font-size: clamp(1.8rem, 4vw, 2.6rem);
+  letter-spacing: -0.02em;
   margin-bottom: 12px;
 }
 
 h2 {
   font-size: 1.5rem;
+  letter-spacing: -0.01em;
   margin: 48px 0 12px;
   border-top: 1px solid var(--border);
   padding-top: 40px;
@@ -430,6 +480,23 @@ h3 {
 p {
   margin-top: 0;
   color: var(--text-muted);
+}
+
+/* Running prose (the Markdown's own paragraphs and lists, at any depth of list) takes the body tier and the reading
+   measure. Only the content's direct children qualify, and only unclassed ones: paragraphs inside components, cards,
+   and callouts keep their own colors and widths, the section label keeps its accent, a styled list such as
+   .steps keeps the full column for its code blocks, and a paragraph that holds an image or video keeps the full
+   column for it. A callout box stops at the measure too, so its lines are no longer than the prose around it (no
+   callout holds a code block or a table). */
+.docs-content > p:not([class]),
+.docs-content > :is(ul, ol):not([class]) :is(li, li > p) {
+  color: var(--text-body);
+}
+
+.docs-content > p:not([class], :has(img, picture, video)),
+.docs-content > :is(ul, ol):not([class]),
+.docs-content > .callout {
+  max-width: var(--measure);
 }
 
 .docs-content strong,
@@ -494,6 +561,17 @@ code {
   padding: 2px 7px;
   color: var(--accent-fg);
   overflow-wrap: break-word;
+}
+
+/* Inline code moves to the next line whole rather than splitting at a hyphen (`--no-dev`, a path, a file name):
+   as an inline box it wraps to a new line when it fits there, and breaks inside only when it is wider than the
+   line on its own. In code with spaces in it, each word with a hyphen or slash is in a .code-word span
+   (md-renderer.ts), kept whole the same way, so a long command breaks between its words. */
+:not(pre) > code,
+code > .code-word {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: baseline;
 }
 
 h1 code,
@@ -795,8 +873,7 @@ pre code {
 /* ── Responsive ── */
 @media (max-width: 1200px) {
   .docs-layout {
-    grid-template-columns: 232px minmax(0, 920px);
-    justify-content: start;
+    grid-template-columns: 232px minmax(0, 1fr);
   }
 }
 
@@ -809,10 +886,6 @@ pre code {
 
   .docs-layout {
     display: block;
-  }
-
-  .container {
-    padding: 0 24px;
   }
 
   .docs-content {
@@ -838,7 +911,9 @@ pre code {
     --accent-dim: #f0f7e6;
     --accent-border: #b2d98a;
     --text: #111;
+    --text-body: #111;
     --text-muted: #444;
+    --hover: #f5f5f5;
     --pillar-text: #444;
     --pre-bg: #f5f5f5;
     --pre-text: #111;
@@ -878,6 +953,7 @@ pre code {
     --color-accent: #2457d6;
     --color-accent-contrast: #fff;
     --color-danger: #b42318;
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%231b1d21' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
   }
 
   body {

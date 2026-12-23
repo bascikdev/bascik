@@ -8,6 +8,7 @@ import { getProjectPath, getRelativePath } from "./file-system.ts";
 import { locateBuildError } from "./build-error.ts";
 import { BascikConfig } from "./config.ts";
 import { eventEmitter } from "./events.ts";
+import { errorCodeOf } from "./event-stream.ts";
 import { sourceFileOpenAt } from "./source-file-markers.ts";
 
 export const getFilePosition = (
@@ -170,13 +171,19 @@ export const publishBuildError = (err: PageProcessingError): void => {
   // A build script carries where it was written (which may be a component, not the page),
   // named as the terminal names it, so the overlay and the terminal agree.
   const located = locateBuildError(err);
+  const code = errorCodeOf(err);
   if (located) {
-    eventEmitter.emit("build-error", { message: err.message, ...located });
+    eventEmitter.emit("build-error", {
+      message: err.message,
+      code,
+      ...located,
+    });
     return;
   }
   const position = getFilePosition(err.pagePath, err.message, undefined);
   eventEmitter.emit("build-error", {
     message: err.message,
+    code,
     file: getProjectPath(err.pagePath),
     line: position?.line,
     column: position?.character,
@@ -211,6 +218,7 @@ export const reportComponentLoadFailure = (error: unknown): void => {
   const location = locateBuildError(error);
   eventEmitter.emit("build-error", {
     message: error instanceof Error ? error.message : String(error),
+    code: errorCodeOf(error),
     ...(location ?? {}),
   });
 };

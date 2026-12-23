@@ -1,15 +1,21 @@
 # Theming
 
-Bascik styles a site in two layers: one global stylesheet that declares design tokens and base styles, and component CSS that uses those tokens. This page covers the token stylesheet, light and dark themes, a theme toggle with no flash on load, and web fonts. The [starter site](https://github.com/bascikdev/bascik/tree/main/examples/starter-site) in the Bascik repository uses all of it.
+Bascik styles a site in two layers: one global stylesheet that declares design tokens and base styles, and component CSS that uses those tokens.
+
+This page covers the token stylesheet, light and dark themes, a theme toggle with no flash on load, and web fonts. The [starter site](https://github.com/bascikdev/bascik/tree/main/examples/starter-site) in the Bascik repository uses all of it.
+
+How to layer surfaces, space a page, and animate panels with those tokens is in [Surfaces, Spacing & Motion](/how-to/surfaces-spacing-motion).
 
 ## Two Layers
 
-| Layer     | Where                                                                                                      | Holds                                                                                                                        |
-| --------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Global    | One stylesheet under `src/pages/`, such as `src/pages/css/styles.css`, linked from a shared head component | Design tokens (`--color-*`, `--space-*`, `--font-*`), the reset, base element styles, `@font-face`, and a few helper classes |
-| Component | Each component's `<style>` block or companion `.css` file                                                  | The layout and look of that component, written with the tokens                                                               |
+- **Global:** one stylesheet under `src/pages/`, such as `src/pages/css/styles.css`, linked from a shared head component. It holds the design tokens (`--color-*`, `--space-*`, `--font-*`), the reset, base element styles, `@font-face`, and a few helper classes.
+- **Component:** each component's `<style>` block or companion `.css` file. It holds the layout and look of that component, written with the tokens.
 
-**Declare tokens once, globally, and only read them in components.** A custom property a component declares is renamed to that component (`--brand` becomes `--bascik__card__brand`), so declaring a token inside a component makes a private copy the rest of the site cannot see. A token a component only reads with `var()` is left alone and resolves to the global value. See [Scoped Styles](/scoped-styles#using-global-design-tokens-in-a-component).
+**Declare tokens once, globally, and only read them in components.**
+
+A custom property a component declares is renamed to that component (`--brand` becomes `--bascik__card__brand`), so declaring a token inside a component makes a private copy the rest of the site cannot see.
+
+A token a component only reads with `var()` is left alone and resolves to the global value. See [Scoped Styles](/scoped-styles#using-global-design-tokens-in-a-component).
 
 - Do not set site-wide tokens with `:root {}` or `html {}` inside a component. The selector stays global, but the property names inside it are still renamed.
 - Give components that may be reused elsewhere a fallback: `var(--color-border, currentColor)`.
@@ -38,11 +44,15 @@ Name tokens by their role, not their value, so a theme change never renames anyt
 }
 ```
 
-Keep the list short. A component that needs a one-off value can write the value directly. Derive shades with `color-mix()` instead of adding tokens: `color-mix(in srgb, var(--color-accent) 12%, transparent)`.
+Keep the list short. A component that needs a one-off value can write the value directly.
+
+Derive shades with `color-mix()` instead of adding tokens: `color-mix(in srgb, var(--color-accent) 12%, transparent)`.
 
 ## Light and Dark Themes
 
-`light-dark()` returns its first value when the element's `color-scheme` is light and its second when it is dark. With `color-scheme: light dark` the operating system decides. Two rules let a visitor's choice override it:
+`light-dark()` returns its first value when the element's `color-scheme` is light and its second when it is dark.
+
+With `color-scheme: light dark` the operating system decides. Two rules let a visitor's choice override it:
 
 ```css
 :root[data-theme="light"] {
@@ -53,7 +63,9 @@ Keep the list short. A component that needs a one-off value can write the value 
 }
 ```
 
-Setting `data-theme` on `<html>` is then the whole theme switch: every token follows, and `color-scheme` also themes form controls, scrollbars, and the page background. `light-dark()` reached Baseline in 2024. To support older browsers, repeat the tokens inside `@media (prefers-color-scheme: dark)` and `:root[data-theme="dark"]` blocks instead.
+Setting `data-theme` on `<html>` is then the whole theme switch: every token follows, and `color-scheme` also themes form controls, scrollbars, and the page background.
+
+`light-dark()` reached Baseline in 2024. To support older browsers, repeat the tokens inside `@media (prefers-color-scheme: dark)` and `:root[data-theme="dark"]` blocks instead.
 
 When a component needs a theme-specific rule that a token cannot express, target `html`, which Bascik never renames:
 
@@ -72,7 +84,9 @@ Both blocks are needed, one for a saved dark choice and one for a dark system se
 
 ## A Toggle Without a Flash
 
-The saved choice has to be applied before the page renders, or the page flashes the wrong theme. A small script in `<head>` reads `localStorage` and sets `data-theme` synchronously; a button elsewhere changes and saves it. Both are shown working in [Theme Toggle](/example-components/theme-toggle).
+The saved choice has to be applied before the page renders, or the page flashes the wrong theme.
+
+A small script in `<head>` reads `localStorage` and sets `data-theme` synchronously; a button elsewhere changes and saves it. Both are shown working in [Theme Toggle](/example-components/theme-toggle).
 
 - Put the head script in a component used inside `<head>`. Bascik keeps that component's script in `<head>`, where it runs before the body renders.
 - Keep it tiny and free of imports: anything in `<head>` delays rendering.
@@ -108,6 +122,8 @@ To offer system, light, and dark, use a `<select>` and remove the saved value fo
 </script>
 ```
 
+To style the select, copy the [Select Field](/example-components/select-field) example: it replaces the browser's arrow with a chevron from a `--select-chevron` token declared once per theme.
+
 ## Images in Dark Mode
 
 ```html
@@ -126,7 +142,9 @@ To offer system, light, and dark, use a `<select>` and remove the saved value fo
 
 ## Fonts
 
-Start with a system font stack: it costs nothing to load. To add a web font, self-host it and declare it once in the global stylesheet:
+Start with a system font stack: it costs nothing to load.
+
+To add a web font, self-host it and declare it once in the global stylesheet:
 
 ```css
 @font-face {
@@ -150,8 +168,19 @@ Start with a system font stack: it costs nothing to load. To add a web font, sel
 
 ## Inline the Global Stylesheet
 
-`assets: { inlineStyles: ['src/pages/css/styles.css'] }` injects the file into every page's `<head>` as a `<style>` block, so the first paint needs no stylesheet request. The file is then no longer copied to `dist/`, so remove the `<link>` to it in the same change. A `<link rel="stylesheet">` to an inlined file left in a page or a component would answer 404: `bascik --build` and `bascik` warn with the page and the link, and `bascik --check` reports it as `inlined-stylesheet-link`. See [Lighthouse Performance](/lighthouse/performance).
+`assets: { inlineStyles: ['src/pages/css/styles.css'] }` injects the file into every page's `<head>` as a `<style>` block, so the first paint needs no stylesheet request.
+
+> **Remove the link in the same change.** The file is then no longer copied to `dist/`, so a `<link rel="stylesheet">` to an inlined file left in a page or a component would answer 404.
+
+The tools catch a leftover link:
+
+- `bascik --build` and `bascik` warn with the page and the link.
+- `bascik --check` reports it as `inlined-stylesheet-link`.
+
+See [Lighthouse Performance](/lighthouse/performance).
 
 ## Tailwind
 
-Tailwind runs as a `pre` [exec script](/exec-scripts), with `scoping.attributes.class: false` so its utility classes are never renamed. See [JavaScript Libraries](/libraries#tailwind-css). Tokens and Tailwind can coexist; keep one source of truth for colors.
+Tailwind runs as a `pre` [exec script](/exec-scripts), with `scoping.attributes.class: false` so its utility classes are never renamed. See [JavaScript Libraries](/libraries#tailwind-css).
+
+Tokens and Tailwind can coexist; keep one source of truth for colors.

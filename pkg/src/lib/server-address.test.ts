@@ -11,6 +11,8 @@ import {
   hasPortSuffix,
   hostnameExpectation,
   isPlausibleHostname,
+  isValidAllowedHostEntry,
+  parseAllowedHostsList,
   parsePort,
 } from "./server-address.ts";
 
@@ -146,5 +148,35 @@ describe("parsePort", () => {
     [undefined, undefined],
   ])("reads %j as %j", (raw, port) => {
     expect(parsePort(raw)).toBe(port);
+  });
+});
+
+describe("parseAllowedHostsList (--allowed-hosts, BASCIK_ALLOWED_HOSTS)", () => {
+  it("splits on commas, trims, and drops empty entries", () => {
+    expect(parseAllowedHostsList("local, preview.example.test ,")).toEqual({
+      hosts: ["local", "preview.example.test"],
+    });
+    expect(parseAllowedHostsList("*")).toEqual({ hosts: ["*"] });
+    expect(parseAllowedHostsList("*.example.test,[::1],::1")).toEqual({
+      hosts: ["*.example.test", "[::1]", "::1"],
+    });
+    expect(parseAllowedHostsList(" , ,")).toEqual({ hosts: [] });
+    expect(parseAllowedHostsList("")).toEqual({ hosts: [] });
+  });
+
+  it.each([
+    ["https://preview.example.test", "https://preview.example.test"],
+    ["local,preview.example.test:8080", "preview.example.test:8080"],
+    ["a b", "a b"],
+    ["example.test/path", "example.test/path"],
+  ])("names the first invalid entry in %s", (raw, invalid) => {
+    expect(parseAllowedHostsList(raw)).toEqual({ invalid });
+  });
+
+  it("uses the same entry rule as http.allowedHosts", () => {
+    for (const ok of ["local", "*", "frontdesk.lan", "*.example.com", "::1"])
+      expect(isValidAllowedHostEntry(ok), ok).toBe(true);
+    for (const bad of ["", "http://x", "x:80", 42, null])
+      expect(isValidAllowedHostEntry(bad), String(bad)).toBe(false);
   });
 });

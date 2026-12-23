@@ -4,6 +4,7 @@ const { config } = vi.hoisted(() => ({
   config: {
     isBuild: false,
     isProdServer: false,
+    devScripts: [] as string[],
     directory: { out: "/project/dist", pages: "/project/src/pages" },
     contentSecurityPolicy: undefined as
       { directives: Record<string, string[]> } | undefined,
@@ -30,12 +31,58 @@ const headerOf = (page: Parameters<typeof cspHeadersForPage>[0]): string =>
   )?.[1] ?? "";
 
 beforeEach(() => {
+  config.isBuild = false;
   config.isProdServer = false;
+  config.devScripts = [];
   config.contentSecurityPolicy = { directives: { "default-src": ["'self'"] } };
   cspHashCollector.clear();
 });
 
 describe("cspHeadersForPage on the dev server", () => {
+  it("allows dev script origins and self without mutating the configured policy", () => {
+    const directives = {
+      "default-src": ["'none'"],
+      "SCRIPT-SRC-ELEM": ["https://tools.example"],
+    };
+    config.contentSecurityPolicy = { directives };
+    config.devScripts = [
+      "/studio.js",
+      "https://tools.example/first.js",
+      "https://tools.example/second.js",
+      "http://localhost:4321/studio.js",
+    ];
+    const header = headerOf({ relativePagePath: "pages/index.html" });
+    expect(header).toContain(
+      "script-src 'self' https://tools.example http://localhost:4321",
+    );
+    expect(header).toContain(
+      "script-src-elem https://tools.example 'self' http://localhost:4321",
+    );
+    expect(directives).toEqual({
+      "default-src": ["'none'"],
+      "SCRIPT-SRC-ELEM": ["https://tools.example"],
+    });
+  });
+
+  it.each(["isBuild", "isProdServer"] as const)(
+    "does not widen CSP when %s is true",
+    (mode) => {
+      config[mode] = true;
+      config.devScripts = ["https://tools.example/studio.js"];
+      expect(headerOf({ relativePagePath: "pages/index.html" })).toBe(
+        "default-src 'self'",
+      );
+    },
+  );
+
+  it("does not restrict scripts when neither script-src nor default-src is configured", () => {
+    config.contentSecurityPolicy = { directives: { "img-src": ["'self'"] } };
+    config.devScripts = ["/studio.js"];
+    expect(headerOf({ relativePagePath: "pages/index.html" })).toBe(
+      "img-src 'self'",
+    );
+  });
+
   it("sends no header when contentSecurityPolicy is unset", () => {
     config.contentSecurityPolicy = undefined;
     expect(

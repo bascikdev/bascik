@@ -2,11 +2,17 @@
 
 Slots let you pass inner HTML content into a component at the usage site. Bascik supports a default slot, named slots, and slot fallback content.
 
-Slot content is the raw-markup path for components. Elements remain HTML and may include nested Bascik components. Bascik adds scoped class names only to elements in the component's own template, so the component's CSS cannot target a class on slotted markup, and an element selector such as `footer a` never reaches a slotted element. Style slotted content with `:is()` under a scoped wrapper class (see the example below), or from the page's own CSS. Prop values are escaped text instead; see [Props](/props).
+Slot content is the raw-markup path for components. Elements remain HTML and may include nested Bascik components. Prop values are escaped text instead; see [Props](/props).
+
+Bascik adds scoped class names only to elements in the component's own template, so the component's CSS cannot target a class on slotted markup, and an element selector such as `footer a` never reaches a slotted element.
+
+Style slotted content with `:is()` under a scoped wrapper class (see the example below), or from the page's own CSS.
 
 ## Default slots and fallback content
 
-Add `data-bascik-slot` (no value) to any element in your component template to mark where inner content should be inserted. The element itself is replaced by the slot content, unless it is the component's root element: then the root stays and the content (or the fallback) goes inside it, so the root keeps its own class and receives the attributes written on the component tag.
+Add `data-bascik-slot` (no value) to any element in your component template to mark where inner content should be inserted.
+
+The element itself is replaced by the slot content, unless it is the component's root element: then the root stays and the content (or the fallback) goes inside it, so the root keeps its own class and receives the attributes written on the component tag.
 
 Place default content inside the marker and it renders whenever the component tag has no inner content.
 
@@ -67,7 +73,11 @@ Slotted content can also be read by the component's script. The [Tab Group](/exa
 >
 > **A name the template does not declare is dropped.** Content wrapped for a slot name with no matching `data-bascik-slot="name"` in the template does not render, and the build and dev server print a warning naming the component, the slot, and the file the usage is in. Names match in any letter case.
 >
-> **The wrapper is removed.** The usage-site element that carries `data-bascik-slot="name"` only names the zone. Bascik keeps what is inside it and drops the element, with its tag and attributes. Writing `<a data-bascik-slot="actions" href="/docs">Docs</a>` leaves the text `Docs` with no link. Put the real element inside the wrapper: `<div data-bascik-slot="actions"><a href="/docs">Docs</a></div>`. A component tag is the exception: it is kept and rendered (see the next section).
+> **The wrapper is removed.** The usage-site element that carries `data-bascik-slot="name"` only names the zone. Bascik keeps what is inside it and drops the element, with its tag and attributes.
+>
+> Writing `<a data-bascik-slot="actions" href="/docs">Docs</a>` leaves the text `Docs` with no link. Put the real element inside the wrapper: `<div data-bascik-slot="actions"><a href="/docs">Docs</a></div>`.
+>
+> A component tag is the exception: it is kept and rendered (see the next section).
 
 ### A component as named slot content
 
@@ -81,13 +91,22 @@ When the content for a named slot is a single component, put the attribute on th
 </book-shelf>
 ```
 
-`<book-filter>` renders in the shelf's `toolbar` slot and the first `<book-card>` in its `featured` slot. Each keeps its own props, attributes, and children. The second `<book-card>` has no slot name, so it goes to the default slot. The result is the same as wrapping each tag in `<span data-bascik-slot="toolbar">`: a component tag is never treated as the wrapper, so it is not removed, and the attribute itself does not reach the page.
+- `<book-filter>` renders in the shelf's `toolbar` slot and the first `<book-card>` in its `featured` slot. Each keeps its own props, attributes, and children.
+- The second `<book-card>` has no slot name, so it goes to the default slot.
 
-> **The name belongs to the component around the tag.** `data-bascik-slot="toolbar"` on `<book-filter>` names a slot of `<book-shelf>`, the nearest component the tag sits inside, even when `<book-filter>` declares a `toolbar` slot of its own. To fill a slot of `<book-filter>`, write a wrapper or a tagged component between its tags. The same holds in a component template: a tagged component between another component's tags fills that component's slot.
+The result is the same as wrapping each tag in `<span data-bascik-slot="toolbar">`: a component tag is never treated as the wrapper, so it is not removed, and the attribute itself does not reach the page.
+
+> **The name belongs to the component around the tag.** `data-bascik-slot="toolbar"` on `<book-filter>` names a slot of `<book-shelf>`, the nearest component the tag sits inside, even when `<book-filter>` declares a `toolbar` slot of its own.
 >
-> **One fill per slot name.** When two elements between a component's tags name the same slot, wrappers or component tags, only the last one reaches the slot and the build warns that the others were dropped. To put two components in one slot, wrap them in one element that carries the attribute: `<span data-bascik-slot="toolbar"><book-filter /><book-sort /></span>`.
+> To fill a slot of `<book-filter>`, write a wrapper or a tagged component between its tags. The same holds in a component template: a tagged component between another component's tags fills that component's slot.
 >
-> **Where the attribute does nothing.** A component tag with `data-bascik-slot="name"` that sits inside no other component's tags (on a page, or directly in a component template) renders where it is written and declares no slot. Inside a wrapper that already names a slot, the wrapper decides: the component renders with the wrapper's content. A valueless `data-bascik-slot` on a component tag names no slot, so the component stays in the default slot.
+> **One fill per slot name.** When two elements between a component's tags name the same slot, wrappers or component tags, only the last one reaches the slot and the build warns that the others were dropped.
+>
+> To put two components in one slot, wrap them in one element that carries the attribute: `<span data-bascik-slot="toolbar"><book-filter /><book-sort /></span>`.
+>
+> **Where the attribute does nothing.** A component tag with `data-bascik-slot="name"` that sits inside no other component's tags (on a page, or directly in a component template) renders where it is written and declares no slot.
+>
+> Inside a wrapper that already names a slot, the wrapper decides: the component renders with the wrapper's content. A valueless `data-bascik-slot` on a component tag names no slot, so the component stays in the default slot.
 
 ## Forwarding a Slot into a Nested Component
 
@@ -108,11 +127,18 @@ A component template can use another component. To pass the outer component's de
 
 The `<p>` becomes the inner component's default slot content. When the outer tag is empty, the marker's own content is used. Each instance forwards its own content.
 
-Only the default slot is forwarded. A named wrapper written between the inner component's tags (`<div data-bascik-slot="head">`) fills the inner component's named slot, and the outer component's named slots are filled separately by the outer usage. Forwarding works through any depth of nesting. A named marker inside such a wrapper, or inside another named placeholder's fallback, is no slot of either component: the outer component does not declare it, so content passed for it is dropped with the "does not declare" warning, and the marker element is replaced by its own content, as an unfilled placeholder is.
+Only the default slot is forwarded. Forwarding works through any depth of nesting.
+
+- A named wrapper written between the inner component's tags (`<div data-bascik-slot="head">`) fills the inner component's named slot, and the outer component's named slots are filled separately by the outer usage.
+- A named marker inside such a wrapper, or inside another named placeholder's fallback, is no slot of either component.
+  - The outer component does not declare it, so content passed for it is dropped with the "does not declare" warning.
+  - The marker element is replaced by its own content, as an unfilled placeholder is.
 
 ## Whitespace Handling
 
-Leading and trailing whitespace is trimmed from all slot content at build time, default and named alike. This means you can write component usage on multiple lines without worrying about stray newlines or indentation appearing in the output:
+Leading and trailing whitespace is trimmed from all slot content at build time, default and named alike.
+
+This means you can write component usage on multiple lines without worrying about stray newlines or indentation appearing in the output:
 
 ```html
 <!-- these two usages produce identical output -->
@@ -124,7 +150,9 @@ Leading and trailing whitespace is trimmed from all slot content at build time, 
 </my-card>
 ```
 
-Whitespace _within_ slot content is preserved exactly as written. A named slot wrapper (`<div data-bascik-slot="actions">`) is trimmed the same way: the newline and indentation inside the wrapper never reach the output, so a wrapper written on several lines renders the same as one written on a single line.
+Whitespace _within_ slot content is preserved exactly as written.
+
+A named slot wrapper (`<div data-bascik-slot="actions">`) is trimmed the same way: the newline and indentation inside the wrapper never reach the output, so a wrapper written on several lines renders the same as one written on a single line.
 
 > **Code examples stay literal by default.** Bascik skips transpilation inside `<code>` elements by default, so slot trimming only applies to regular component resolution. If you configure `scoping.preserve: ['code', 'pre']`, raw `<pre>` content is preserved too.
 
@@ -289,4 +317,6 @@ footer {
 }
 ```
 
-> **Why `.actions :is(a)` and not `footer a`.** The link comes from the usage site, so Bascik never adds a scoped class to it. A selector like `footer a` is rewritten to need that class and matches nothing. `:is(a)` leaves the element name alone, so the rule reaches the slotted link, while `.actions` stays scoped to this component. `.body` has no rule in the CSS, so it stays unscoped. See [Element selector vs. slotted content](/compatibility#selectors).
+> **Why `.actions :is(a)` and not `footer a`.** The link comes from the usage site, so Bascik never adds a scoped class to it. A selector like `footer a` is rewritten to need that class and matches nothing.
+>
+> `:is(a)` leaves the element name alone, so the rule reaches the slotted link, while `.actions` stays scoped to this component. `.body` has no rule in the CSS, so it stays unscoped. See [Element selector vs. slotted content](/compatibility#selectors).

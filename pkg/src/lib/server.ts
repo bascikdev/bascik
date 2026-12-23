@@ -1,6 +1,12 @@
 import { stat } from "node:fs/promises";
 import { listenError } from "./listen-errors.ts";
 import { liveReloadVersionOf } from "./live-reload.ts";
+import {
+  EVENT_STREAM_PATH,
+  attachEventStreamClient,
+  closeEventStreamClients,
+  eventStreamAtCapacity,
+} from "./event-stream.ts";
 import { pipeline } from "node:stream/promises";
 import http2 from "node:http2";
 import { basename, extname, resolve, sep } from "node:path";
@@ -33,6 +39,7 @@ import {
 import { createResponseSink } from "./response-sink.ts";
 import { getBootPageHtml } from "./boot-page.ts";
 import { getBootFailure } from "./boot-failure.ts";
+import { devRouteGraphResponse, ROUTE_GRAPH_PATH } from "./route-graph-dev.ts";
 import {
   contentRange,
   ifRangeAllows,
@@ -102,6 +109,9 @@ export {
   isHealthEndpoint,
   handleHealthCheck,
 };
+
+/** The event stream's clients are closed at shutdown; registered with the first one. */
+let eventStreamShutdownRegistered = false;
 
 // ─── SSE live-reload manager ──────────────────────────────────────────────────
 // Constructed lazily so its heartbeat timer is never created as an import-time
@@ -613,6 +623,8 @@ export const createRequestHandler = () => {
       const cleanPath = req.path?.split(/[?#]/)[0];
       if (cleanPath === withBasePath("/bascik-live-reload", BascikConfig.base))
         return;
+      if (cleanPath === withBasePath(EVENT_STREAM_PATH, BascikConfig.base))
+        return;
       if (isHealthEndpoint(cleanPath ?? "")) return;
       console.log(
         `${colorOut.bold(String(method))} ${accessLogPath(req.path)} ${colorStatus(responseStatus)} ${colorOut.dim(formatDuration(elapsed))}`,
@@ -861,6 +873,22 @@ export const createRequestHandler = () => {
         });
         res.end("Method Not Allowed");
         return;
+      }
+
+      // ── Route graph (dev only) ───────────────────────────────────────────
+      // Before the static asset lookup, which would answer a `.json` path.
+      // After the host guard, like every other dev response.
+      if (pathname === ROUTE_GRAPH_PATH) {
+        const graph = BascikConfig.isProdServer
+          ? {
+              status: 404,
+              headers: { "content-type": "text/plain; charset=utf-8" },
+              body: "Not Found",
+            }
+          : await devRouteGraphResponse();
+        responseStatus = graph.status;
+        res.respond(graph.status, { ...graph.headers, ...secHeaders });
+        return res.end(isHead ? undefined : graph.body);
       }
 
       // ── Static asset (has extension, not .html) ──────────────────────────
@@ -1113,6 +1141,52 @@ export const createRequestHandler = () => {
         cleanPathname === "/index"
           ? "/"
           : cleanPathname.replace(/\/index$/, "/");
+
+      // ── Event stream SSE (event-stream.ts) ───────────────────────────────
+      // Dev only, behind the host guard like every route. A `hello`, the
+      // backlog (after a `Last-Event-ID`, only what is newer), then each new event. A client that disconnects or falls more
+      // than EVENT_CLIENT_BUFFER_LIMIT_BYTES behind is dropped without error.
+      if (pathname === EVENT_STREAM_PATH) {
+        if (BascikConfig.isProdServer) {
+          responseStatus = 404;
+          res.respond(404, {
+            "content-type": "text/plain; charset=utf-8",
+            ...secHeaders,
+          });
+          return res.end("Not Found");
+        }
+        const eventStreamHeaders = {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache",
+          ...secHeaders,
+        };
+        if (req.method === "HEAD") {
+          responseStatus = 200;
+          res.respond(200, eventStreamHeaders);
+          return res.end();
+        }
+        // Refused before the 200 is committed, as for live reload.
+        if (eventStreamAtCapacity()) {
+          responseStatus = 503;
+          res.respond(503, {
+            "content-type": "text/plain; charset=utf-8",
+            ...secHeaders,
+          });
+          return res.end("Too Many Event Stream Connections");
+        }
+        if (!eventStreamShutdownRegistered) {
+          eventStreamShutdownRegistered = true;
+          registerShutdownHandler(closeEventStreamClients);
+        }
+        responseStatus = 200;
+        res.respond(200, eventStreamHeaders);
+        const lastEventId = req.headers["last-event-id"];
+        attachEventStreamClient(
+          res,
+          typeof lastEventId === "string" ? lastEventId : undefined,
+        );
+        return;
+      }
 
       // ── Live-reload SSE ──────────────────────────────────────────────────
       if (pathname === "/bascik-live-reload") {

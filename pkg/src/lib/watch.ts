@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import type { Stats } from "node:fs";
 import { relative, resolve } from "node:path";
 import { isSameOrInside } from "./path-containment.ts";
@@ -31,6 +31,7 @@ import { CONFIG_FILE_NAMES, findConfigFile } from "./config-file-names.ts";
 import { eventEmitter, registerShutdownHandler } from "./events.ts";
 import { apiRouteRegistry } from "./server-api.ts";
 import { scriptRegistry } from "./script-registry.ts";
+import { moduleGraph } from "./module-graph.ts";
 import { getImportRoot } from "./import-root.ts";
 import { watchSourceCycles } from "./watch-source.ts";
 import { createSourceWatchIgnore, sourceWatchRoot } from "./watch-root.ts";
@@ -43,6 +44,7 @@ import {
   PageProcessingError,
 } from "./page-diagnostics.ts";
 import { locateBuildError } from "./build-error.ts";
+import { elapsedMs, emitEvent, eventsRecorded } from "./event-stream.ts";
 import {
   clearBootFailure,
   getBootFailure,
@@ -166,7 +168,19 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
         : `[bascik] module invalidated: ${changed}`,
     );
   };
+  /** A folder's realpath, as the module graph records its files (macOS
+      puts /tmp under /private/tmp), or the path itself when it is missing. */
+  const realpathOrSelf = (path: string): string => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return path;
+    }
+  };
   const chokidar = await loadChokidar();
+  // A change made while the boot compile runs is recorded and handled by the
+  // one rebuild after it: its `rebuild` event waits for that (see `rebuilt`).
+  heldRebuilds = [];
   const watchers: FSWatcher[] = [];
   // Chokidar 6 reports scan and watch failures (an unreadable folder, EMFILE)
   // as `error` events, and an `error` event without a listener throws, which
@@ -178,11 +192,19 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
   const unreadableFolders = createUnreadableWatchFolders({
     onWatchedAgain: (folder) => onFolderWatchedAgain(folder),
   });
+  // Each watcher's first scan, done once it emits `ready`. Until then a file
+  // written in a folder it has not reached yet is taken as already there and
+  // never reported. `watchFiles` returns, and so the dev server says it is
+  // ready, only once every watcher has finished its first scan.
+  const scansDone: Promise<void>[] = [];
   const w = <T extends FSWatcher>(
     watcher: T,
     onError: (error: unknown) => void = onWatchError,
   ) => {
     watchers.push(watcher);
+    scansDone.push(
+      new Promise<void>((done) => watcher.on("ready", () => done())),
+    );
     watcher.on("error", (error: unknown) => {
       if (!unreadableFolders.handle(watcher, error)) onError(error);
     });
@@ -205,11 +227,15 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
     persistent: !BascikConfig.isBuild,
   };
   let compileInitialSources: (() => Promise<void>) | undefined;
+  // The boot compile runs last, once every watcher below is armed (see
+  // `scansDone` above, and the end of this function).
+  let bootCompile: () => Promise<void>;
 
   // When exec entries watch sources, one observer owns compilation and exec
   // selection. Independent observers would race and duplicate the same edit.
   if (BascikConfig.pipeline?.exec?.some((entry) => !!entry.watch)) {
-    await watchSourceCycles(invalidateRuntimeModule, options.bootCompile);
+    bootCompile = () =>
+      watchSourceCycles(invalidateRuntimeModule, options.bootCompile);
   } else {
     let initialScanDone = false;
     // `rm -rf src` (a folder above the pages folder), and putting it back,
@@ -302,6 +328,7 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
           persistent: !BascikConfig.isBuild,
         })
         .on("add", async (path) => {
+          const startedAt = performance.now();
           try {
             if (isUnpublishedScriptSource(path)) {
               await onPageScriptSource(path);
@@ -318,9 +345,12 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
             }
           } catch (err) {
             onWatchError(err);
+          } finally {
+            rebuilt(path, startedAt);
           }
         })
         .on("change", async (path) => {
+          const startedAt = performance.now();
           try {
             if (isUnpublishedScriptSource(path)) {
               await onPageScriptSource(path);
@@ -339,9 +369,12 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
             }
           } catch (err) {
             onWatchError(err);
+          } finally {
+            rebuilt(path, startedAt);
           }
         })
         .on("unlink", (path) => {
+          const startedAt = performance.now();
           const operation = isUnpublishedScriptSource(path)
             ? onPageScriptSource(path)
             : isInlineStylesheet(path)
@@ -349,7 +382,9 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
               : deleteDistFile(path).then(() =>
                   processPagesImportingStylesheet(path),
                 );
-          operation.catch(onWatchError);
+          void operation
+            .catch(onWatchError)
+            .finally(() => rebuilt(path, startedAt));
         })
         .on("unlinkDir", handleUnlinkDir)
         .on("addDir", () => {
@@ -392,7 +427,10 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
             // A page replaced by delete and create (an editor, a checkout)
             // arrives as unlink then add: its old content may be memoized.
             if (pagesWatcherReady) clearBuildScriptCaches(path);
-            if (initialScanDone) void rebuildAllPages();
+            if (initialScanDone) {
+              const startedAt = performance.now();
+              void rebuildAllPages().finally(() => rebuilt(path, startedAt));
+            }
             // Before `ready` an add is the initial scan, which the boot
             // compile already covers.
             else if (pagesWatcherReady) rebuildAfterBoot = true;
@@ -402,15 +440,20 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
             // content into its cache key through the build-script content
             // memo, so the edited page's memoized content must go first.
             clearBuildScriptCaches(path);
-            pageProcessing(path).catch(onWatchError);
+            const startedAt = performance.now();
+            void pageProcessing(path)
+              .catch(onWatchError)
+              .finally(() => rebuilt(path, startedAt));
           })
           .on("unlink", (path: string, _stats?: Stats) => {
             clearBuildScriptCaches(path);
             const bootRunning = !initialScanDone;
             if (bootRunning) pagesRemovedDuringBoot.add(path);
-            removePage(path)
+            const startedAt = performance.now();
+            void removePage(path)
               .then(() => (bootRunning ? undefined : rebuildAllPages()))
-              .catch(onWatchError);
+              .catch(onWatchError)
+              .finally(() => rebuilt(path, startedAt));
           })
           .on("unlinkDir", (path: string, _stats?: Stats) =>
             handleUnlinkDir(path),
@@ -430,28 +473,13 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
       );
     });
 
-    try {
-      if (compileInitialSources && options.bootCompile) {
-        await options.bootCompile(compileInitialSources);
-      } else if (compileInitialSources) {
-        await compileInitialSources();
-      }
-    } catch (error) {
-      // A component that does not compile used to end `bascik` with exit
-      // code 1, before the components watcher below existed, so fixing the
-      // file did nothing (audit 159 finding 43). The dev server stays up:
-      // the error is printed once, page requests get the boot page with the
-      // overlay, and the next component edit rebuilds every page. Any other
-      // boot failure (a missing pages directory) still ends the process.
-      if (!isComponentLoadFailure(error)) throw error;
-      recordBootFailure(error);
-      initialScanDone = true;
-    }
-
     // Transpile pages if components change. Every configured root is watched;
     // symlinks are followed here (and only here) so a linked shared directory
     // inside a root triggers rebuilds. Chokidar reports link paths, which is
-    // what selectivelyProcessPages expects.
+    // what selectivelyProcessPages expects. The watcher is armed before the
+    // boot compile, as the pages watcher is: a component written while the
+    // boot compile runs may have been read before the write, so it is
+    // recorded and handled by the one rebuild after the boot compile.
     w(
       chokidar
         .watch([...BascikConfig.directory.components], {
@@ -465,36 +493,72 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
         })
         // If you add a component, how will we know what pages to update unless we go and look
         .on("add", async (path) => {
+          const startedAt = performance.now();
           invalidateRuntimeModule(path);
           try {
             clearBuildScriptCaches(path);
-            await rebuildAllPages();
+            await rebuildAllPagesOnceBooted();
           } catch (err) {
             onWatchError(err);
+          } finally {
+            rebuilt(path, startedAt);
           }
         })
         // For changes and deletion of components we can be selective
         .on("change", async (path) => {
+          const startedAt = performance.now();
           invalidateRuntimeModule(path);
           try {
             clearBuildScriptCaches(path);
-            if (getBootFailure()) await recoverFromBootFailure();
+            if (!initialScanDone) rebuildAfterBoot = true;
+            else if (getBootFailure()) await recoverFromBootFailure();
             else await selectivelyProcessPages(path);
           } catch (err) {
             onWatchError(err);
+          } finally {
+            rebuilt(path, startedAt);
           }
         })
         .on("unlink", async (path) => {
+          const startedAt = performance.now();
           invalidateRuntimeModule(path);
           try {
             clearBuildScriptCaches(path);
-            if (getBootFailure()) await recoverFromBootFailure();
+            if (!initialScanDone) rebuildAfterBoot = true;
+            else if (getBootFailure()) await recoverFromBootFailure();
             else await selectivelyProcessPages(path);
           } catch (err) {
             onWatchError(err);
+          } finally {
+            rebuilt(path, startedAt);
           }
         }),
     );
+
+    bootCompile = async (): Promise<void> => {
+      try {
+        if (compileInitialSources && options.bootCompile) {
+          await options.bootCompile(compileInitialSources);
+        } else if (compileInitialSources) {
+          await compileInitialSources();
+        }
+      } catch (error) {
+        // A component that does not compile used to end `bascik` with exit
+        // code 1, before the components watcher above existed, so fixing the
+        // file did nothing (audit 159 finding 43). The dev server stays up:
+        // the error is printed once, page requests get the boot page with the
+        // overlay, and the next component edit rebuilds every page. Any other
+        // boot failure (a missing pages directory) still ends the process.
+        if (!isComponentLoadFailure(error)) throw error;
+        recordBootFailure(error);
+        initialScanDone = true;
+        // A component saved while the failing boot compile ran may be the fix.
+        if (rebuildAfterBoot) {
+          rebuildAfterBoot = false;
+          await recoverFromBootFailure().catch(onWatchError);
+        }
+      }
+    };
 
     // Compilation watches are independent of exec.watch and exec completion.
     const watchPaths = BascikConfig.pipeline?.watchPaths ?? [];
@@ -503,12 +567,24 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
       // only the files a pattern matches.
       const onWatchPathEvent = async (path: string) => {
         if (!execWatchCoversPath(watchPaths, path)) return;
+        const startedAt = performance.now();
         try {
+          // A helper here may be imported at request time (an API route, a
+          // src= server script): those reload too, not only the pages.
+          invalidateRuntimeModule(path);
           clearBuildScriptCaches(path);
+          // During the boot compile no page is known to read the file yet:
+          // the one rebuild after the boot compile covers it.
+          if (!initialScanDone) {
+            rebuildAfterBoot = true;
+            return;
+          }
           await selectivelyProcessPagesForWatchPath(path);
           eventEmitter.emit("watch-path-processed", { path });
         } catch (err) {
           onWatchError(err);
+        } finally {
+          rebuilt(path, startedAt);
         }
       };
       const watchPathRoots = [...new Set(watchPaths.map(sourceWatchRoot))];
@@ -581,6 +657,89 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
           }
         }),
     );
+  }
+
+  // Request-time helpers no other watcher covers: a module an API route or
+  // a server script imports from anywhere the dev module graph tracks (the
+  // project, the import root, a component root, a pipeline.watchPaths
+  // folder), such as a root-level lib/. Each is watched by itself once the
+  // graph first records it, so editing it reloads the routes that import it,
+  // as with a helper under the import root. O(1) per newly imported file.
+  if (!BascikConfig.isBuild) {
+    const apiRoot = resolve(
+      process.cwd(),
+      BascikConfig.directory?.api ?? "src/api",
+    );
+    const helperOut = resolve(process.cwd(), BascikConfig.directory.out);
+    // Folders another watcher owns, and generated output, which is never a
+    // source to watch.
+    const covered = [
+      helperOut,
+      privateDirFor(helperOut),
+      resolve(process.cwd(), BascikConfig.directory.pages),
+      ...BascikConfig.directory.components.map((root) =>
+        resolve(process.cwd(), root),
+      ),
+      importRoot,
+      apiRoot,
+      ...(BascikConfig.pipeline?.watchPaths ?? []).map((pattern) =>
+        resolve(process.cwd(), sourceWatchRoot(pattern)),
+      ),
+    ].map(realpathOrSelf);
+    // Chokidar starts watching an added file a moment later (it stats it
+    // first), and an edit in that moment would never be reported. So the
+    // file's modified time is noted when the graph first sees it, and the
+    // watcher's own "add" (it reports each file once it watches it) compares:
+    // a different time means the file was edited in between.
+    const seenAt = new Map<string, number>();
+    const modifiedAt = (path: string): number | undefined => {
+      try {
+        return statSync(path).mtimeMs;
+      } catch {
+        return undefined;
+      }
+    };
+    const helperWatcher = chokidar
+      .watch([], { ...watchOptions, ignoreInitial: false, persistent: true })
+      .on("add", (path) => {
+        const before = seenAt.get(path);
+        seenAt.delete(path);
+        if (before === undefined || modifiedAt(path) === before) return;
+        try {
+          invalidateRuntimeModule(path);
+        } catch (err) {
+          onWatchError(err);
+        }
+      })
+      .on("change", (path) => {
+        try {
+          invalidateRuntimeModule(path);
+        } catch (err) {
+          onWatchError(err);
+        }
+      })
+      .on("unlink", (path) => {
+        try {
+          invalidateRuntimeModule(path);
+        } catch (err) {
+          onWatchError(err);
+        }
+      });
+    w(helperWatcher);
+    const watchHelper = (key: string): void => {
+      if (!key.startsWith("file:")) return;
+      const url = new URL(key);
+      url.search = "";
+      url.hash = "";
+      const path = fileURLToPath(url);
+      if (covered.some((root) => isSameOrInside(path, root))) return;
+      const at = modifiedAt(path);
+      if (at !== undefined) seenAt.set(path, at);
+      helperWatcher.add(path);
+    };
+    for (const key of moduleGraph.keys()) watchHelper(key);
+    const stop = moduleGraph.onNewKey(watchHelper);
+    registerShutdownHandler(stop);
   }
 
   // Watch the API routes directory in dev mode, whether or not it exists
@@ -656,4 +815,45 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
         }),
     );
   }
+
+  // Every watcher has finished its first scan before the boot compile reads
+  // a file. Also a precaution: on macOS, Node runs a process's folder watches
+  // through one FSEvents stream and restarts it whenever a watch is added,
+  // and a change made during a restart may be lost (not proven). Adding every
+  // watch first, before the dev server says it is ready, keeps those
+  // restarts out of the time in which anyone edits.
+  try {
+    await Promise.all(scansDone);
+    await bootCompile();
+  } finally {
+    const held = heldRebuilds ?? [];
+    heldRebuilds = null;
+    for (const { path, startedAt } of held) rebuilt(path, startedAt);
+  }
+};
+
+/**
+ * `rebuild` events of changes made while `watchFiles` boots. Such a change is
+ * only recorded (the dependency graph does not know its pages yet) and its
+ * work is the one rebuild after the boot compile, so its event is sent when
+ * boot ends, not when its handler returns. Null once boot is over.
+ */
+let heldRebuilds: { path: string; startedAt: number }[] | null = null;
+
+/**
+ * Record a `rebuild` event (event-stream.ts): the work a change to `path`
+ * started has ended, `startedAt` (performance.now()) ago, whether or not it
+ * failed. A failure is its own `error` event.
+ */
+const rebuilt = (path: string, startedAt: number): void => {
+  if (!eventsRecorded()) return;
+  if (heldRebuilds !== null) {
+    heldRebuilds.push({ path, startedAt });
+    return;
+  }
+  emitEvent({
+    kind: "rebuild",
+    files: [relative(process.cwd(), path).replace(/\\/g, "/")],
+    ms: elapsedMs(startedAt),
+  });
 };

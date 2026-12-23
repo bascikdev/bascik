@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <docs-head />
+    <script data-bascik-build>
+      import { canonical } from "@/lib/canonical.ts";
+      export default async () => await canonical();
+    </script>
+    <script data-bascik-build>
+      import { openGraph } from "@/lib/open-graph.ts";
+      export default async () => await openGraph();
+    </script>
+    <!-- Reached from a form or an email link, never from search. -->
+    <meta name="robots" content="noindex" />
+    <meta name="bascik-sitemap" content="exclude" />
+    <meta
+      name="description"
+      content="Unsubscribe from the Bascik newsletter."
+    />
+    <title>Unsubscribe - Bascik Docs</title>
+  </head>
+
+  <body>
+    <docs-nav />
+
+    <div class="container">
+      <div class="docs-layout">
+        <docs-sidebar />
+
+        <main class="docs-content" id="main-content">
+          <h1>Unsubscribe</h1>
+          <script data-bascik-build>
+            import { actionMarkup } from "@/lib/newsletter.ts";
+            export default () => actionMarkup("unsubscribe");
+          </script>
+        </main>
+      </div>
+    </div>
+
+    <docs-footer />
+  </body>
+</html>

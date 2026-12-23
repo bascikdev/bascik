@@ -50,20 +50,30 @@ test.describe("Content Security Policy", () => {
     });
   }
 
-  test("the policy never allows inline scripts, data:, or a broad source", async ({
-    page,
-  }) => {
-    await page.goto("/");
-    const policy = await page
-      .locator('meta[http-equiv="Content-Security-Policy"]')
-      .getAttribute("content");
-    expect(policy).toMatch(/script-src 'self' 'sha256-/);
-    expect(policy).toContain("object-src 'none'");
-    expect(policy).not.toMatch(/unsafe-inline|unsafe-eval|data:|\*/);
-    expect(policy?.match(/https:\/\/[^\s;]+/g)).toEqual([
-      "https://static.cloudflareinsights.com",
-    ]);
-  });
+  // The home page carries the newsletter form, so its policy also names Turnstile's host; a page without the
+  // form names only the analytics beacon.
+  for (const [path, hosts] of [
+    [
+      "/",
+      [
+        "https://static.cloudflareinsights.com",
+        "https://challenges.cloudflare.com",
+      ],
+    ],
+    ["/components", ["https://static.cloudflareinsights.com"]],
+  ] as const)
+    test(`the policy on ${path} never allows inline scripts, data:, or a broad source`, async ({
+      page,
+    }) => {
+      await page.goto(path);
+      const policy = await page
+        .locator('meta[http-equiv="Content-Security-Policy"]')
+        .getAttribute("content");
+      expect(policy).toMatch(/script-src 'self' 'sha256-/);
+      expect(policy).toContain("object-src 'none'");
+      expect(policy).not.toMatch(/unsafe-inline|unsafe-eval|data:|\*/);
+      expect(policy?.match(/https:\/\/[^\s;]+/g)).toEqual([...hosts]);
+    });
 
   test("allows the analytics beacon injected after the build", async ({
     page,

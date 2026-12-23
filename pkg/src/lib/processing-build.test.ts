@@ -331,6 +331,7 @@ describe("processAllPages – worker failures in dev", () => {
     const { eventEmitter } = await import("./events.ts");
     expect(eventEmitter.emit).toHaveBeenCalledWith("build-error", {
       message: `transpile page: ${message}`,
+      code: "build-script",
       file: "components/site-footer.html",
       line: 7,
       column: 3,

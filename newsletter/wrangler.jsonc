@@ -1,0 +1,47 @@
+// The Bascik newsletter service (README.md). Deployed by .github/workflows/newsletter.yml, never by hand.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "bascik-newsletter",
+  "main": "src/index.ts",
+  "account_id": "8572c3fcc06b71dbf05fe590e8b3f74e",
+  "compatibility_date": "2026-08-23",
+  "workers_dev": false,
+  "preview_urls": false,
+  // The service's own log lines (fixed codes and numbers) are kept. Cloudflare's per-request log is off: it
+  // would record each request's address, and with it the token in a mail app's one-click unsubscribe request.
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+  },
+  // A custom domain of its own, so nothing here sits in front of the docs site: if this Worker is down,
+  // bascik.dev is not.
+  "routes": [{ "pattern": "newsletter.bascik.dev", "custom_domain": true }],
+  // Every minute: deliver up to 20 queued issue emails and delete what has expired (src/issues.ts).
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": {
+    "SITE_ORIGIN": "https://bascik.dev",
+    "API_ORIGIN": "https://newsletter.bascik.dev",
+    "MAIL_FROM": "no-reply@bascik.dev",
+    // Google Workspace allows 2,000 emails a day per account. 1,200 + 300 leaves 500 for anything else the
+    // account sends.
+    "ISSUE_DAILY_LIMIT": "1200",
+    "CONFIRM_DAILY_LIMIT": "300",
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "bascik-newsletter",
+      // Filled in when the database is created (README.md, "First-time setup").
+      "database_id": "2682f15d-96fc-45c3-9cae-0f1a0b38c099",
+      "migrations_dir": "migrations",
+    },
+  ],
+  // Five sign-up requests a minute per visitor address, counted per Cloudflare location.
+  "ratelimits": [
+    {
+      "name": "SIGNUP_RATE",
+      "namespace_id": "2001",
+      "simple": { "limit": 5, "period": 60 },
+    },
+  ],
+}

@@ -18,7 +18,7 @@ const videos = [
 ] as const;
 
 for (const width of [1280, 390]) {
-  test(`the hero links both videos under its stats at ${width}px`, async ({
+  test(`the hero links both videos at ${width}px: beside the headline on a desktop, under the stats on a phone`, async ({
     page,
   }) => {
     const thirdParty: string[] = [];
@@ -56,8 +56,10 @@ for (const width of [1280, 390]) {
       ).toBeGreaterThan(0);
     }
 
-    // Under the stats, inside the hero, and small.
+    // Beside the headline from 1200px (right of it, above the stats row), under the stats on a phone; inside the
+    // hero and small either way.
     const stats = (await page.getByTestId("hero-stats").boundingBox())!;
+    const title = (await page.locator(".hero-title").boundingBox())!;
     const boxes = await links.evaluateAll((elements) =>
       elements.map((element) => {
         const { x, y, width, height } = element.getBoundingClientRect();
@@ -65,7 +67,12 @@ for (const width of [1280, 390]) {
       }),
     );
     for (const box of boxes) {
-      expect(box.y).toBeGreaterThanOrEqual(stats.y + stats.height);
+      if (width >= 1200) {
+        expect(box.x).toBeGreaterThanOrEqual(title.x + title.width);
+        expect(box.y + box.height).toBeLessThanOrEqual(stats.y);
+      } else {
+        expect(box.y).toBeGreaterThanOrEqual(stats.y + stats.height);
+      }
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
       expect(box.width).toBeLessThanOrEqual(340);
