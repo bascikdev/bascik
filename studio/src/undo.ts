@@ -18,17 +18,23 @@
  * - An undo happens whole or changes nothing (`putFiles`): every new text is
  *   written beside its file before the first file is replaced, and a file
  *   replaced before a later one fails is put back (one that cannot be is
- *   named in the error). The step stays, so the same undo works once the
- *   cause is gone.
+ *   named in the error). At most an empty folder made for a file stays. The
+ *   step stays, so the same undo works once the cause is gone.
  * - Redo is the same in the other direction. A new step clears what could
  *   be redone, as in every editor.
  * - Undo takes back the newest change begun before it was pressed. It waits
  *   for the changes in progress at that moment, whose save hooks may still
  *   be running, and never for one begun later. When a later one has already
  *   written the same file, nothing is undone and both steps stay: the next
- *   undo takes back the later one.
+ *   undo takes back the later one. A change that ends without having
+ *   written anything (it was refused) is no step, so an undo that waited for
+ *   it takes back the change before it; Redo makes that one again.
  * - Steps are in the order their first file was written, not the order they
- *   finished: a slow save hook does not make a change newer.
+ *   finished: a slow save hook does not make a change newer. But a step that
+ *   wrote over a file of another always comes after it, whichever began
+ *   first, or the other's undo would find its file changed. Two changes that
+ *   each wrote over the other cannot be taken back one at a time: they
+ *   become one step, with any step between them.
  * - Undo and redo themselves are not steps (they move one between the two
  *   lists). One runs at a time, in the order pressed. A step undone while a
  *   newer change was made cannot be redone.
@@ -49,7 +55,7 @@ import {
   writeBeside,
 } from "./project.ts";
 
-/** One file a step wrote. */
+/** One file, and what was or will be written to it. */
 export interface FileChange {
   /** Absolute. */
   path: string;
@@ -57,14 +63,19 @@ export interface FileChange {
   after: string | null;
 }
 
+/** One write of a step. `at` is when: a place in the history's own count,
+    not a time. */
+interface Write extends FileChange {
+  at: number;
+}
+
 export interface Step {
   /** What it was, in plain words, for "Undo typing", "Redo move". */
   label: string;
-  files: FileChange[];
-  /** When the change began, and when it wrote its first file: places in the
-      history's own count, not times. */
+  /** Every write, in order: a file written twice is here twice. */
+  files: Write[];
+  /** When the change began, in the same count. */
   begun: number;
-  wrote: number;
 }
 
 /** What Edit offers now: the labels, or null when there is nothing. */
@@ -101,11 +112,68 @@ function shownName(root: string, path: string): string {
 }
 
 /**
+ * What the writes did to each file: its first `before` and last `after`. A
+ * file left as it was is not in it. One that somebody else wrote between two
+ * of the writes is in it twice, which `putFiles` refuses. O(writes).
+ */
+function merged(writes: readonly Write[]): FileChange[] {
+  const files: FileChange[] = [];
+  const latest = new Map<string, FileChange>();
+  for (const { path, before, after } of writes) {
+    const known = latest.get(path);
+    if (known?.after === before) known.after = after;
+    else {
+      const file = { path, before, after };
+      files.push(file);
+      latest.set(path, file);
+    }
+  }
+  return files.filter((file) => file.before !== file.after);
+}
+
+/**
+ * Put a step among the others, by the rule on their order above.
+ * O(the writes of all steps).
+ */
+function place(steps: Step[], step: Step): void {
+  const first = new Map<string, number>();
+  const last = new Map<string, number>();
+  for (const { path, at } of step.files) {
+    if (!first.has(path)) first.set(path, at);
+    last.set(path, at);
+  }
+  // After every step it wrote over, and before every step that wrote over it.
+  const lowest =
+    steps.findLastIndex((each) =>
+      each.files.some(({ path, at }) => at < (last.get(path) ?? 0)),
+    ) + 1;
+  const over = steps.findIndex((each) =>
+    each.files.some(({ path, at }) => at > (first.get(path) ?? Infinity)),
+  );
+  const highest = over === -1 ? steps.length : over;
+  if (lowest <= highest) {
+    const wrote = step.files[0]!.at;
+    const byTime = steps.findLastIndex((each) => each.files[0]!.at < wrote) + 1;
+    steps.splice(Math.min(Math.max(byTime, lowest), highest), 0, step);
+    return;
+  }
+  const joined = [...steps.slice(highest, lowest), step].sort(
+    (a, b) => a.files[0]!.at - b.files[0]!.at,
+  );
+  steps.splice(highest, lowest - highest, {
+    label: [...new Set(joined.map((each) => each.label))].join(" and "),
+    files: joined.flatMap((each) => each.files).sort((a, b) => a.at - b.at),
+    begun: Math.min(...joined.map((each) => each.begun)),
+  });
+}
+
+/**
  * Make every file hold its `after` where it holds its `before`, or change
  * nothing: all are looked at, then all new texts are written beside their
  * files, then each is put in place. A file that already holds its `after` is
- * skipped. The caller tells the save hook of `written`. `done` is the word
- * for what is being done. O(files).
+ * skipped, and one listed twice counts as changed by someone else (`merged`).
+ * The caller tells the save hook of `written`. `done` is the word for what is
+ * being done. O(files).
  */
 export function putFiles(
   root: string,
@@ -124,7 +192,10 @@ export function putFiles(
       let problem: string;
       let changed: string | null = null;
       try {
+        const seen = new Set<string>();
         for (file of files) {
+          if (seen.has(file.path)) throw new ChangedSince();
+          seen.add(file.path);
           const held = await textOf(file.path);
           if (held === file.after) continue;
           if (held !== file.before) throw new ChangedSince();
@@ -148,7 +219,7 @@ export function putFiles(
         const name = shownName(root, file.path);
         if (error instanceof ChangedSince) {
           changed = file.path;
-          problem = `${name} changed after that (by a newer change, your assistant or an editor), so it was left as it is.`;
+          problem = `${name} has been changed since (by a newer change, your assistant or an editor), so it was left as it is.`;
         } else if (error instanceof NotPutBack) problem = error.message;
         else problem = `${name} could not be ${what} (${reasonOf(error)}).`;
       }
@@ -157,13 +228,16 @@ export function putFiles(
       }
 
       const left: FileChange[] = [];
+      // Where the words of a file out of its place are.
+      let kept = "";
       for (const file of written.reverse()) {
         const { path, before, after } = file;
         try {
           const temporary = await writeBeside(path, before ?? "");
           if (await putInPlace(temporary, path, after, before)) continue;
-        } catch {
-          // Said below, by name.
+        } catch (error) {
+          // Any other failure is said below, by the file's name.
+          if (error instanceof NotPutBack) kept += ` ${error.message}`;
         }
         left.push(file);
       }
@@ -171,7 +245,7 @@ export function putFiles(
       return {
         written: left,
         problem: names
-          ? `Only partly ${done}: ${problem} Already ${done} and not put back: ${names}.`
+          ? `Only partly ${done}: ${problem} Already ${done} and not put back: ${names}.${kept}`
           : `Nothing was ${done}: ${problem}`,
         changed,
       };
@@ -195,65 +269,53 @@ export class History {
     label: string,
     run: (onWritten: (file: FileChange) => void) => Promise<T>,
   ): Promise<T> {
-    const step: Step = { label, files: [], begun: ++this.#count, wrote: 0 };
+    const step: Step = { label, files: [], begun: ++this.#count };
     let ended = (): void => undefined;
     this.#changing.set(step, new Promise((resolve) => (ended = resolve)));
     try {
-      return await run((file) => {
-        if (basename(file.path) !== CANVAS_FILE) step.wrote ||= ++this.#count;
-        step.files.push(file);
-      });
+      return await run((file) => this.#wrote(step, file));
     } finally {
       this.#changing.delete(step);
-      this.record(label, step.files, step.begun, step.wrote);
+      this.#keep(step);
       ended();
     }
   }
 
-  /**
-   * Keep a step. The files are merged per path (first `before`, last
-   * `after`), the canvas's file is left out, and a step that wrote nothing
-   * (or wrote back what was there) is not kept.
-   */
-  record(
-    label: string,
-    files: readonly FileChange[],
-    begun = ++this.#count,
-    wrote = begun,
-  ): void {
-    const merged = new Map<string, FileChange>();
-    for (const file of files) {
-      if (basename(file.path) === CANVAS_FILE) continue;
-      const known = merged.get(file.path);
-      merged.set(
-        file.path,
-        known ? { ...known, after: file.after } : { ...file },
-      );
-    }
-    const kept = [...merged.values()].filter(
-      (file) => file.before !== file.after,
-    );
-    if (kept.length === 0) return;
-    this.#place({ label, files: kept, begun, wrote });
+  /** Keep a change already made as a step. */
+  record(label: string, files: readonly FileChange[]): void {
+    const step: Step = { label, files: [], begun: ++this.#count };
+    for (const file of files) this.#wrote(step, file);
+    this.#keep(step);
+  }
+
+  /** The canvas's own file is left out. */
+  #wrote(step: Step, file: FileChange): void {
+    if (basename(file.path) === CANVAS_FILE) return;
+    step.files.push({ ...file, at: ++this.#count });
+  }
+
+  /** A step that wrote nothing, or wrote back what was there, is not kept. */
+  #keep(step: Step): void {
+    if (merged(step.files).length === 0) return;
+    this.#place(step);
     this.undone = [];
   }
 
-  /** Put a step among the done ones, in the order written. O(MAX_STEPS). */
   #place(step: Step): void {
-    const older = this.done.findLastIndex((each) => each.wrote < step.wrote);
-    this.done.splice(older + 1, 0, step);
+    place(this.done, step);
     if (this.done.length > MAX_STEPS) this.done.shift();
   }
 
   /** A change in progress counts once it has written: undo would wait for
       it and take it back, and there will be nothing to redo. */
   state(): HistoryState {
-    const writing = [...this.#changing.keys()].filter((step) => step.wrote > 0);
-    const newest = [...this.done.slice(-1), ...writing].sort(
-      (a, b) => a.wrote - b.wrote,
+    const writing = [...this.#changing.keys()].filter(
+      (step) => step.files.length > 0,
     );
+    const steps = [...this.done];
+    for (const step of writing) place(steps, step);
     return {
-      undo: newest.at(-1)?.label ?? null,
+      undo: steps.at(-1)?.label ?? null,
       redo: writing.length > 0 ? null : (this.undone.at(-1)?.label ?? null),
     };
   }
@@ -296,21 +358,22 @@ export class History {
     const step = from.splice(at, 1)[0]!;
     const keep = (list: "undo" | "redo"): void => {
       if (list === "undo") this.#place(step);
-      else if ((this.done.at(-1)?.wrote ?? 0) < step.wrote) {
+      else if (this.done.every((each) => each.begun <= pressed)) {
         this.undone.push(step);
       }
     };
     // Last written first, so the files go back the way they came.
+    const changes = merged(step.files);
     const files =
       direction === "undo"
-        ? step.files
+        ? changes
             .map(({ path, before, after }) => ({
               path,
               before: after,
               after: before,
             }))
             .reverse()
-        : step.files;
+        : changes;
     const { written, problem, changed } = await putFiles(
       root,
       files,
@@ -318,7 +381,7 @@ export class History {
     );
     const byNewerChange = [...this.done, ...this.#changing.keys()].some(
       (each) =>
-        each.begun > pressed && each.files.some(({ path }) => path === changed),
+        each.files.some(({ path, at }) => path === changed && at > pressed),
     );
     if (problem === null) keep(direction === "undo" ? "redo" : "undo");
     else if (changed === null || byNewerChange) keep(direction);

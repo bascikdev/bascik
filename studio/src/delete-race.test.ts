@@ -216,3 +216,32 @@ test("a file that cannot be put back is named, and the save hook hears of it", a
   expect(heard).toEqual([a]);
   expect((await readdir(folder)).sort()).toEqual(["a.md", "b.md"]);
 });
+
+test("a file that is out of its place after a failed undo is named, with where its words are", async () => {
+  const [a, b] = [join(folder, "a.md"), join(folder, "b.md")];
+  await rm(path);
+  await writeFile(b, "two");
+  const history = new History();
+  history.record("move", [
+    { path: b, before: "one", after: "two" },
+    { path: a, before: "one", after: null },
+  ]);
+  // a.md is brought back and its temporary file removed; b.md's rename fails.
+  other.at = 1;
+  other.save = async () => {
+    // Then b.md's temporary file is removed, and a.md is moved aside again.
+    other.at = 1;
+    other.save = () => writeFile(a, "Saved by another");
+    other.copy = () => Promise.reject(new Error("no space left"));
+    throw inUse();
+  };
+  const said = await history.undo(folder).then(
+    () => "",
+    (error: Error) => error.message,
+  );
+  const left = (await readdir(folder)).find((name) => name !== "b.md")!;
+  expect(said).toBe(
+    `Only partly undone: b.md could not be written (another program is using it). Already undone and not put back: a.md. a.md was not deleted, but it could not be put back in its place either (no space left). Its words are in ${left}, beside it.`,
+  );
+  expect(await readFile(join(folder, left), "utf8")).toBe("Saved by another");
+});

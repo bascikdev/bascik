@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GATEWAY_HEADER, USER_HEADER } from "../../../src/gateway.ts";
+import { promoteDraft } from "../../../src/compare.ts";
 import { openProject, writePage } from "../../../src/project.ts";
 import {
   saved,
@@ -168,7 +169,10 @@ function slowProject(timeoutMs?: number) {
       answer(request("/api/page"), () =>
         writePage(project, page, text).then(then),
       ),
-    build: (run: () => Promise<unknown>) => answer(request("/api/build"), run),
+    /** Any other change, as the studio's API makes it. */
+    change: (path: string, run: () => Promise<unknown>) =>
+      answer(request(path), run),
+    project,
     /** As POST /api/undo does it. */
     undo: async () =>
       (
@@ -227,6 +231,65 @@ test("several changes at once are taken back in the order they wrote, not the or
   expect(studio.read()).toBe("A");
 });
 
+test("typing in a draft while it replaces its page loses no step", async () => {
+  const studio = slowProject();
+  const { project, read } = studio;
+  await studio.save("PAGE", "about.html");
+  await studio.save("DRAFT", "drafts/about.html");
+  const hook = gate();
+  studio.heard.length = 0;
+  studio.slow.set("DRAFT", hook.closed);
+  const using = studio.change("/api/compare", () =>
+    promoteDraft(project, "drafts/about.html", [], "about.html"),
+  );
+  await studio.onDisk("DRAFT");
+  await studio.save("DRAFT typed", "drafts/about.html");
+  hook.open();
+  expect((await using).status).toBe(200);
+  expect(read("drafts/about.html")).toBeNull();
+
+  const seen: (string | null)[][] = [];
+  while (history.state().undo !== null) {
+    await studio.undo();
+    seen.push([read("about.html"), read("drafts/about.html")]);
+  }
+  expect(seen).toEqual([
+    ["PAGE", "DRAFT typed"],
+    ["PAGE", "DRAFT"],
+    ["PAGE", null],
+    [null, null],
+  ]);
+});
+
+test("a change begun after Undo was pressed, between two writes of the one meant, loses no step", async () => {
+  const studio = slowProject();
+  const { project } = studio;
+  await studio.save("A");
+  const [b, c] = [gate(), gate()];
+  studio.slow.set("B", b.closed);
+  studio.slow.set("C", c.closed);
+  const twice = studio.change("/api/page", async () => {
+    await writePage(project, "a.html", "B");
+    await writePage(project, "a.html", "B again");
+  });
+  await studio.onDisk("B");
+  const refused = expect(studio.undo()).rejects.toThrow(
+    "Nothing was undone: A has been changed since",
+  );
+  const later = studio.save("C");
+  await studio.onDisk("C");
+  b.open();
+  await twice;
+  await refused;
+  expect(studio.read()).toBe("B again");
+  c.open();
+  await later;
+  // Each wrote over the other, so they are one step.
+  await studio.undo();
+  expect(studio.read()).toBe("A");
+  expect(history.done).toHaveLength(1);
+});
+
 test("a change begun after Undo was pressed is neither waited for nor taken back", async () => {
   const studio = slowProject();
   const [b, c] = [gate(), gate()];
@@ -259,7 +322,7 @@ test("a later change to the same file is never undone in place of the one meant,
   const saving = studio.save("B");
   await studio.onDisk("B");
   const refused = expect(studio.undo()).rejects.toThrow(
-    "Nothing was undone: A changed after that (by a newer change",
+    "Nothing was undone: A has been changed since (by a newer change",
   );
   const later = studio.save("C");
   await studio.onDisk("C");
@@ -340,7 +403,7 @@ test("Undo does not wait for a build", async () => {
   const studio = slowProject();
   await studio.save("A");
   const [begun, site] = [gate(), gate()];
-  const building = studio.build(() => {
+  const building = studio.change("/api/build", () => {
     begun.open();
     return site.closed;
   });

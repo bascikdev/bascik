@@ -11,7 +11,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { History, labelFor, MAX_STEPS, putFiles } from "./undo.ts";
+import {
+  type FileChange,
+  History,
+  labelFor,
+  MAX_STEPS,
+  putFiles,
+} from "./undo.ts";
 
 let root: string;
 const at = (name: string) => join(root, name);
@@ -65,11 +71,10 @@ test("a file written twice in one step ends as it began", async () => {
     { path: at("a.html"), before: "one", after: "two" },
     { path: at("a.html"), before: "two", after: "three" },
   ]);
-  expect(history.done[0]!.files).toEqual([
-    { path: at("a.html"), before: "one", after: "three" },
-  ]);
-  await history.undo(root);
+  const heard: unknown[] = [];
+  await history.undo(root, async (...event) => void heard.push(event));
   expect(await text("a.html")).toBe("one");
+  expect(heard).toEqual([[at("a.html"), "three", "one"]]);
 });
 
 test("a change made since is never overwritten: nothing is written and the step goes", async () => {
@@ -82,7 +87,7 @@ test("a change made since is never overwritten: nothing is written and the step 
   ]);
   await writeFile(at("b.html"), "the assistant's");
   await expect(history.undo(root)).rejects.toThrow(
-    /^Nothing was undone: b\.html changed after that /,
+    /^Nothing was undone: b\.html has been changed since /,
   );
   expect(await text("a.html")).toBe("two");
   expect(await text("b.html")).toBe("the assistant's");
@@ -381,4 +386,156 @@ test("two jobs that want the same files in opposite orders both finish", async (
   ]);
   expect([first.problem, second.problem]).toEqual([null, null]);
   expect([await text("a.html"), await text("b.html")]).toEqual(["3", "3"]);
+});
+
+/**
+ * Changes at the same time: each word is one write, the change's number and
+ * the file ("2x"). A change begins with its first write and ends after its
+ * last, or in the order `ends` names.
+ */
+async function overlapping(script: string, ends = ""): Promise<History> {
+  const history = new History();
+  const writes = script.split(" ");
+  const running = new Map<
+    string,
+    { write: (file: string) => Promise<void>; end: () => Promise<void> }
+  >();
+  const begin = async (change: string) => {
+    const [begun, ended] = [gate(), gate()];
+    const finished = history.change(change, async (onWritten) => {
+      running.set(change, {
+        write: async (file) => {
+          const before = await text(file).catch(() => null);
+          const after = `${before ?? ""}${change}`;
+          await writeFile(at(file), after);
+          onWritten({ path: at(file), before, after });
+        },
+        end: async () => {
+          ended.open();
+          await finished;
+        },
+      });
+      begun.open();
+      await ended.closed;
+    });
+    await begun.closed;
+  };
+  for (const [index, [change, file]] of writes.entries()) {
+    if (!running.has(change!)) await begin(change!);
+    await running.get(change!)!.write(file!);
+    const more = writes.slice(index + 1).some((each) => each[0] === change);
+    if (!ends && !more) await running.get(change!)!.end();
+  }
+  for (const change of ends) await running.get(change)!.end();
+  return history;
+}
+/** A promise and what ends it. */
+function gate() {
+  let open = (): void => undefined;
+  const closed = new Promise<void>((resolve) => (open = resolve));
+  return { closed, open };
+}
+const held = async () =>
+  Promise.all(["x", "y"].map((file) => text(file).catch(() => null)));
+
+test.each([
+  ["a slow change that later writes over a quicker one", "1x 2y 1y", "", "1,2"],
+  [
+    "a slow change that wrote first and goes on elsewhere",
+    "1x 2x 1y",
+    "",
+    "2,1",
+  ],
+  ["changes that end in another order", "1x 2x 3x", "312", "3,2,1"],
+  ["two that wrote over each other's file", "1x 2x 2y 1y", "", "1 and 2"],
+  ["one that wrote before and after the other", "1x 2x 1x", "", "1 and 2"],
+  [
+    "two such, with a later one on the same file",
+    "1x 2x 1x 3x",
+    "",
+    "3,1 and 2",
+  ],
+])(
+  "every step can be undone and redone: %s",
+  async (_, script, ends, undone) => {
+    const history = await overlapping(script, ends);
+    const last = await held();
+    const labels: string[] = [];
+    while (history.state().undo !== null) {
+      const offered = history.state().undo;
+      labels.push(await history.undo(root));
+      expect(labels.at(-1)).toBe(offered);
+    }
+    expect(labels.join()).toBe(undone);
+    expect(await held()).toEqual([null, null]);
+    while (history.state().redo !== null) await history.redo(root);
+    expect(await held()).toEqual(last);
+  },
+);
+
+test("a file someone else wrote between two writes of one step is left as it is", async () => {
+  const history = new History();
+  await writeFile(at("a.html"), "three");
+  history.record("change", [
+    { path: at("a.html"), before: "one", after: "two" },
+    { path: at("a.html"), before: "theirs", after: "three" },
+  ]);
+  await expect(history.undo(root)).rejects.toThrow(
+    /^Nothing was undone: a\.html has been changed since /,
+  );
+  expect(await text("a.html")).toBe("three");
+});
+
+test("a reason with no plain words of its own still says what refused it", async () => {
+  const history = new History();
+  await writeFile(at("folder"), "a file where the folder was");
+  history.record("text change", [
+    { path: at("folder/a.html"), before: "one", after: "two" },
+  ]);
+  await expect(history.undo(root)).rejects.toThrow(
+    /^Nothing was undone: folder\/a\.html could not be read \(the disk refused it, error ENOTDIR\)\.$/,
+  );
+});
+
+test("a step is kept when the change that wrote over it joins an older step meanwhile", async () => {
+  const history = new History();
+  const write = async (
+    onWritten: (file: FileChange) => void,
+    name: string,
+    after: string,
+  ) => {
+    const before = await text(name).catch(() => null);
+    await writeFile(at(name), after);
+    onWritten({ path: at(name), before, after });
+  };
+  const [firstGoesOn, laterEnds] = [gate(), gate()];
+  const [firstWrote, laterWrote] = [gate(), gate()];
+  const first = history.change("first", async (onWritten) => {
+    await write(onWritten, "y", "1");
+    firstWrote.open();
+    await firstGoesOn.closed;
+    await write(onWritten, "y", "1 again");
+  });
+  await firstWrote.closed;
+  await history.change("meant", (onWritten) => write(onWritten, "x", "2"));
+  const refused = expect(history.undo(root)).rejects.toThrow(
+    "Nothing was undone: x has been changed since",
+  );
+  const later = history.change("later", async (onWritten) => {
+    await write(onWritten, "y", "3");
+    await write(onWritten, "x", "3");
+    laterWrote.open();
+    await laterEnds.closed;
+  });
+  await laterWrote.closed;
+  firstGoesOn.open();
+  await first;
+  // The undo has taken "meant" off the list and is reading its file.
+  while (history.done.length > 1) await Promise.resolve();
+  laterEnds.open();
+  await Promise.all([later, refused]);
+  expect(await history.undo(root)).toBe("first and later");
+  expect(await held()).toEqual(["2", null]);
+  expect(await history.undo(root)).toBe("meant");
+  expect(await held()).toEqual([null, null]);
 });

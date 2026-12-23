@@ -322,7 +322,7 @@ const REFUSALS: Record<string, string> = {
 export function reasonOf(error: unknown): string {
   const { code, message } = error as NodeJS.ErrnoException;
   if (code === undefined) return message;
-  return REFUSALS[code] ?? `error ${code}`;
+  return REFUSALS[code] ?? `the disk refused it, error ${code}`;
 }
 
 const turns = new Map<string, Promise<unknown>>();
