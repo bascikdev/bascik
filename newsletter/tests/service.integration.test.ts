@@ -787,7 +787,7 @@ test("issue emails stop at the daily budget and continue when it frees up", asyn
     status: "sent",
     deliveries: { sent: 5, queued: 0 },
   });
-}, 60_000);
+});
 
 test("someone who unsubscribes while an issue is queued does not get it", async () => {
   await seedConfirmed(2);
@@ -816,7 +816,7 @@ test("someone who unsubscribes while an issue is queued does not get it", async 
   });
   // Their record of the first issue went with them.
   expect(await status("first")).toMatchObject({ deliveries: { sent: 2 } });
-}, 60_000);
+});
 
 test("issue input is checked", async () => {
   expect((await admin("PUT", "/issues/Bad_Key", issue)).status).toBe(404);

@@ -17,7 +17,8 @@ Every release goes through one pull request and then `yarn release`:
    Open the section with a lead of one to three short paragraphs, above the first `###`:
    what this release is about and who should care, in plain words, naming only things the
    bullets below describe. An agent may draft it; the owner approves it before the merge.
-   The release email, `/releases` and the GitHub Release all start with it.
+   The release email, `/releases` and the GitHub Release all start with it, so it has to
+   be there before `yarn release`.
    `yarn release` uses this section as the GitHub Release notes and refuses to push
    any tag when it is missing. The VS Code extension's own section is named
    `## [VS Code extension <version>]`.

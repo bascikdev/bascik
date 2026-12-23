@@ -19,18 +19,20 @@ const SITE = "https://bascik.dev";
  */
 function body(markdown: string): string {
   const html = marked.parse(markdown, { async: false, gfm: true });
-  return html
-    .replace(/<img\b[^>]*?\balt="([^"]*)"[^>]*>/gi, "$1")
-    .replace(/<img\b[^>]*>/gi, "")
-    .replace(/href="\/(?!\/)/g, `href="${SITE}/`)
-    .replace(/<a /g, '<a style="color:#18191b;" ')
-    // The title sits at the top of the email's white panel, which has its own padding.
-    .replace(/<h1>/g, '<h1 style="margin:0 0 12px;line-height:1.3;">')
-    .replace(/<(h[2-6])>/g, '<$1 style="margin:24px 0 8px;line-height:1.3;">')
-    .replace(
-      /<code>/g,
-      '<code style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:0.9em;">',
-    );
+  return (
+    html
+      .replace(/<img\b[^>]*?\balt="([^"]*)"[^>]*>/gi, "$1")
+      .replace(/<img\b[^>]*>/gi, "")
+      .replace(/href="\/(?!\/)/g, `href="${SITE}/`)
+      .replace(/<a /g, '<a style="color:#18191b;" ')
+      // The title sits at the top of the email's white panel, which has its own padding.
+      .replace(/<h1>/g, '<h1 style="margin:0 0 12px;line-height:1.3;">')
+      .replace(/<(h[2-6])>/g, '<$1 style="margin:24px 0 8px;line-height:1.3;">')
+      .replace(
+        /<code>/g,
+        '<code style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:0.9em;">',
+      )
+  );
 }
 
 /** The `## [version] - date` section of the changelog, without its heading. Null when there is none. */
