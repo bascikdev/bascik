@@ -1,7 +1,7 @@
 <!-- @bascik
-The studio's top bar: the brand (logo, and its label while there is room), the menu bar (Edit, View, Insert, Site: `lib/menu.ts` states every item's rules, `menubar.ts` draws them and follows the WAI-ARIA menubar pattern), the host's links, the canvas's zoom as a small readout (a click zooms to 100%) and the button that shows or hides the panel. With no theme it is Bascik Studio's logo and no links, and Advanced mode is an item of View. A theme (`--theme`, `src/theme.ts`) names the brand, where the logo leads (`home`), and links. A theme with an `account` puts one person icon button at the end of the bar, opening the account menu (the host's links, the Simple/Advanced switch as one row showing its state, and the host's last item, such as sign-out); Advanced mode then lives there, not in View. A theme with an `assistant` adds a small status link before it: a dot and "AI connected", "Connect AI", or "AI assistant" when the studio could not check (`lib/assistant.ts`, the same state as the panel's section).
+The studio's top bar: the brand (logo, and its label while there is room), the menu bar (Edit, View, Insert, Site: `lib/menu.ts` states every item's rules, `menubar.ts` draws them and follows the WAI-ARIA menubar pattern), the host's links, the canvas's zoom as a small readout (a click zooms to 100%) and the button that shows or hides the panel. With no theme it is Bascik Studio's logo and no links, and Advanced mode is an item of View. A theme (`--theme`, `src/theme.ts`) names the brand, where the logo leads (`home`), and links. A theme with an `account` puts one person icon button at the end of the bar, opening the account menu (the host's links, the Simple/Advanced switch as one row showing its state, and the host's last item, such as sign-out); Advanced mode then lives there, not in View. A theme with an `action` (such as Publish) puts it in the bar as a button with its words, before the status and the person icon. A theme with an `assistant` adds a small status link before the person icon: a dot and "AI connected", "Connect AI", or "AI assistant" when the studio could not check (`lib/assistant.ts`, the same state as the panel's section).
 
-The bar is one row at every width (UI rule 1): on a phone (under 640px), or whenever it does not fit, it shows only the brand and a menu button, whose sheet holds the menus as sections (each opens in place), then the status, the host's links and the account menu's rows (UI rule 2). Measured, not set by breakpoints.
+The bar is one row at every width (UI rule 1): on a phone (under 640px), or whenever it does not fit, it shows only the brand and a menu button, whose sheet holds the host's action, the status, the menus as sections (each opens in place), the host's links and the account menu's rows (UI rule 2). Measured, not set by breakpoints.
 
 Events, on `document`: it sends `studio:command` (`{ command }`, a `Command` of `lib/menu.ts`) when an item is chosen or its shortcut pressed, and listens for `studio:menu-state` (part of a `MenuState`: what the canvas knows, such as the selection, the zoom and what Undo would take back) and `studio:menu-key` (a key pressed in a frame's page, to run its shortcut). It sends `studio:menu-ask` once at start, for the canvas to send its state.
 
@@ -212,6 +212,13 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
     border-block-end: 1px solid
       color-mix(in srgb, var(--border-strong) 40%, transparent);
   }
+  /* And one between the host's action and the status, and the menus. */
+  .row.collapsed-only:not([hidden]) ~ .sections {
+    margin-block-start: var(--space-1);
+    padding-block-start: var(--space-1);
+    border-block-start: 1px solid
+      color-mix(in srgb, var(--border-strong) 40%, transparent);
+  }
   .sections [data-part="summary"] {
     display: flex;
     align-items: center;
@@ -293,6 +300,25 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
   }
   .chip:hover {
     background: var(--pressed);
+  }
+  /* The host's action: a button like the bar's others, with its words. Not
+     the accent: that is for the panel's one primary action (UI rule 8). */
+  .action {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    min-block-size: var(--control);
+    padding-inline: var(--space-3);
+    border: var(--line) solid var(--border-strong);
+    border-radius: var(--r-control);
+    background: var(--button);
+    color: var(--text);
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .action:hover {
+    background: var(--elevated);
   }
   .chip-mark {
     display: inline-flex;
@@ -401,6 +427,10 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
   }
   .row:focus-visible {
     outline-offset: -2px;
+  }
+  /* The host's action reads as strongly as the menus' names. */
+  .row.menu-action {
+    font-weight: 600;
   }
   .separator {
     block-size: 1px;
@@ -596,6 +626,7 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
         <path d="M10 3v10" stroke="currentColor" stroke-width="1.5" />
       </svg>
     </button>
+    <a class="action" id="action" hidden data-testid="studio-header-action"></a>
     <a
       class="chip"
       id="chip"
@@ -649,13 +680,19 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
   <div class="menus" id="menus" data-testid="studio-menus"></div>
   <!-- The account menu (a theme's `account`): the person icon opens it.
        Collapsed (a phone, or a bar that does not fit) the menu button opens
-       it, and the status, the menus and the links are its first rows. -->
+       it, and the action, the status, the menus and the links are its first rows. -->
   <div
     class="account"
     id="account"
     popover
     data-testid="studio-header-account-menu"
   >
+    <a
+      class="row menu-action collapsed-only"
+      id="menu-action"
+      hidden
+      data-testid="studio-header-menu-action"
+    ></a>
     <a
       class="row collapsed-only"
       id="menu-assistant"

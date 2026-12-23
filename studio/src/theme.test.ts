@@ -35,6 +35,7 @@ describe("readTheme", () => {
       home: "",
       links: [],
       mode: "advanced",
+      action: null,
       account: null,
       assistant: null,
     });
@@ -46,6 +47,27 @@ describe("readTheme", () => {
     "Check every page at phone width",
     "Write a short About page",
   ];
+
+  it("reads the host's action, and refuses one that is not a link", () => {
+    const withAction = (action: unknown) =>
+      folder({
+        ...good,
+        "theme.json": JSON.stringify({ name: "Acme Studio", action }),
+      });
+    const publish = { label: " Publish ", href: "/site" };
+    expect(brandOf(readTheme(withAction(publish))).action).toEqual({
+      label: "Publish",
+      href: "/site",
+    });
+    for (const action of [
+      null,
+      "Publish",
+      { label: "", href: "/site" },
+      { label: "Publish", href: "javascript:alert(1)" },
+    ]) {
+      expect(() => readTheme(withAction(action))).toThrow(/"action" is/);
+    }
+  });
 
   it("reads the host's account menu: its icon's name, its links and its last item", () => {
     const theme = readTheme(

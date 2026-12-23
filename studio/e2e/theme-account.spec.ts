@@ -53,6 +53,7 @@ test.beforeAll(async () => {
       label: "Acme Sites",
       home: "https://acme.example.test/",
       mode: "simple",
+      action: { label: "Publish", href: `${HOST}/publish` },
       account: {
         label: "Your account",
         links: [{ label: "Account", href: `${HOST}/account` }],
@@ -172,11 +173,17 @@ test("connected: the bar has the status and one person icon; its menu holds the 
   const box = (await person.boundingBox())!;
   expect(box.width).toBeGreaterThanOrEqual(44);
   expect(box.height).toBeGreaterThanOrEqual(44);
-  const [brand, status, icon] = await middles(page, [
+  // The host's action: a button with its words, on the same center line.
+  const action = page.getByTestId("studio-header-action");
+  await expect(action).toHaveText("Publish");
+  await expect(action).toHaveAttribute("href", `${HOST}/publish`);
+  const [brand, publish, status, icon] = await middles(page, [
     "studio-brand",
+    "studio-header-action",
     "studio-header-assistant",
     "studio-header-account-button",
   ]);
+  expect(Math.abs(brand - publish)).toBeLessThanOrEqual(1);
   expect(Math.abs(brand - status)).toBeLessThanOrEqual(1);
   expect(Math.abs(brand - icon)).toBeLessThanOrEqual(1);
   await expect(page.getByTestId("studio-header-menu-button")).toBeHidden();
@@ -219,6 +226,7 @@ test("connected: the bar has the status and one person icon; its menu holds the 
   const menu = page.getByTestId("studio-header-account-menu");
   await expect(menu).toBeVisible();
   await expect(page.getByTestId("studio-header-menu-assistant")).toBeHidden();
+  await expect(page.getByTestId("studio-header-menu-action")).toBeHidden();
   const account = page.getByTestId("studio-header-account-link-0");
   await expect(account).toHaveText("Account");
   await expect(account).toBeFocused();
@@ -295,6 +303,7 @@ test("on a phone the bar is the brand and the menu button; the menu holds the st
     const button = page.getByTestId("studio-header-menu-button");
     await expect(button, `${width}`).toBeVisible();
     await expect(page.getByTestId("studio-header-assistant")).toBeHidden();
+    await expect(page.getByTestId("studio-header-action")).toBeHidden();
     await expect(page.getByTestId("studio-header-account-button")).toBeHidden();
     await expect(page.getByTestId("studio-menubar")).toBeHidden();
     const [brand, menu] = await middles(page, [
@@ -307,7 +316,10 @@ test("on a phone the bar is the brand and the menu button; the menu holds the st
     const status = page.getByTestId("studio-header-menu-assistant");
     await expect(status).toBeVisible();
     await expect(status).toHaveText("AI connected");
-    await expect(status).toBeFocused();
+    const publish = page.getByTestId("studio-header-menu-action");
+    await expect(publish).toHaveText("Publish");
+    await expect(publish).toHaveAttribute("href", `${HOST}/publish`);
+    await expect(publish).toBeFocused();
     await expect(
       page.getByTestId("studio-header-account-link-0"),
     ).toBeVisible();
@@ -459,6 +471,7 @@ for (const scheme of ["light", "dark"] as const) {
     );
     await page.getByTestId("studio-header-account-button").click();
     const found = await contrasts(page, [
+      "studio-header-action",
       "studio-header-assistant",
       "studio-header-account-link-0",
       "studio-header-menu-mode",
@@ -475,6 +488,7 @@ for (const scheme of ["light", "dark"] as const) {
     ).toBeVisible();
     found.push(
       ...(await contrasts(page, [
+        "studio-header-menu-action",
         "studio-header-menu-assistant",
         "studio-header-account-link-0",
         "studio-header-menu-mode",
