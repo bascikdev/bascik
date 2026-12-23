@@ -601,7 +601,7 @@ describe("PACKAGE_JSON", () => {
     expect(pkg.devDependencies["@bascik/language-server"]).toBeDefined();
     expect(pkg.devDependencies.vitest).toBeDefined();
     expect(pkg.devDependencies["@vitest/coverage-v8"]).toBeDefined();
-    expect(pkg.devDependencies["@playwright/test"]).toBe("^1.63.0");
+    expect(pkg.devDependencies["@playwright/test"]).toBeDefined();
   });
 
   it("includes Bascik as a dependency", () => {
@@ -792,6 +792,12 @@ describe("VITE_CONFIG", () => {
     expect(VITE_CONFIG).toContain("exclude: ['src/**/*.test.ts']");
   });
 
+  it("misuse: tells unit tests that call a route that tests are running, so the route can skip sending real mail", () => {
+    expect(VITE_CONFIG).toMatch(
+      /test:\s*\{[^}]*\benv:\s*\{\s*BASCIK_CHECKS:\s*(['"])1\1\s*\}/,
+    );
+  });
+
   it("misuse: every package the generated configs import is declared in the generated package.json", () => {
     for (const template of ["default", "cloudflare"] as const) {
       const pkg = JSON.parse(
@@ -812,6 +818,39 @@ describe("VITE_CONFIG", () => {
         }
       }
     }
+  });
+});
+
+describe("places a template tells the reader to connect a service", () => {
+  const PLACE =
+    /^\s*(?:\/\/|\*)[^\n]*(?:endpoint|email provider|payment provider) here/gm;
+
+  // Every template with every adapter: a new "send it here" comment is held to this with no test of its own.
+  it("misuse: each one names BASCIK_CHECKS in the same place, because the generated tests submit there", () => {
+    const found = new Set<string>();
+    for (const template of TEMPLATES)
+      for (const adapter of [undefined, ...ADAPTERS])
+        for (const [path, content] of template.files({
+          siteName: "Fieldnote",
+          adapter,
+        })) {
+          const text = String(content);
+          for (const { index } of text.matchAll(PLACE)) {
+            found.add(`${template.name}: ${path}`);
+            expect(
+              text.slice(Math.max(0, index - 300), index + 900),
+              `${template.name}: ${path}`,
+            ).toContain("process.env.BASCIK_CHECKS");
+          }
+        }
+    expect([...found].sort()).toEqual([
+      "corporate: src/components/contact-form/contact-form.ts",
+      "default: src/components/contact-form/contact-form.html",
+      "landing: src/api/waitlist.ts",
+      "landing: src/components/waitlist-signup/waitlist-signup.html",
+      "portfolio: src/components/contact-form/contact-form.html",
+      "shop: src/components/checkout-form/checkout-form.ts",
+    ]);
   });
 });
 

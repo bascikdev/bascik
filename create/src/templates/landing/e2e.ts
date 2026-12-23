@@ -4,6 +4,8 @@
  * The landing template's Playwright spec.
  */
 
+import { ANSWER_OUTSIDE_POSTS } from "../outside-posts.js";
+
 /** The tests a project with an adapter adds: its `/api/waitlist` route answers under `bascik --server`. */
 export const E2E_API_TESTS = `
   test('waitlist API checks the address again on the server', async ({ request }) => {
@@ -29,6 +31,7 @@ export const E2E_API_TESTS = `
 export const e2eAppSpec = (extraTests = ""): string =>
   `import { test, expect } from '@playwright/test';
 
+${ANSWER_OUTSIDE_POSTS}
 test.describe('Landing page E2E tests', () => {
   for (const width of [1440, 375]) {
     for (const colorScheme of ['light', 'dark'] as const) {

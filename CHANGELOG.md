@@ -13,7 +13,13 @@ it is not `@bascik/bascik`.
 
 ### Changed
 
-- `create-bascik` 1.1.5: in a new project, `npm run e2e` starts the site with `BASCIK_CHECKS=1`, so an API route or server script that sends mail or calls a paid service can skip that call while tests run (`if (process.env.BASCIK_CHECKS !== "1") await sendEmail(...)`). Nothing is skipped unless your code reads it. `npm run e2e` also no longer tests a server that is already running on port 8080, such as `npm run dev`, which is not the production build and would send for real: Playwright stops and says the address is already used, so stop your own server first. New projects also ask for `@playwright/test` `^1.63.0`, the first release whose reporters get each step's details, such as the locator, apart from its title. For an existing project, add `BASCIK_CHECKS: "1"` to `webServer.env` and set `webServer.reuseExistingServer` to `false` in `e2e/playwright.config.ts`. The `bascik-testing` agent skill says the same. See [End-to-End Testing](https://bascik.dev/testing/e2e-testing#keep-tests-from-sending-real-messages).
+- `create-bascik` 1.2.0: the tests of a new project can be told not to send real email. `npm test` and `npm run e2e` run with `BASCIK_CHECKS=1`, so an API route or server script can skip the one call that sends mail or reaches a paid service (`if (process.env.BASCIK_CHECKS !== "1") await sendEmail(...)`). Nothing is skipped unless your code reads it; read it in API routes and server scripts, not in build scripts, because the browser tests leave their build in `dist/`. For an existing project, add `BASCIK_CHECKS: "1"` to `webServer.env` in `e2e/playwright.config.ts` and to `test.env` in `vite.config.ts`. The `bascik-testing` and `bascik-scripts` agent skills say the same. See [Keep Tests from Sending Real Messages](https://bascik.dev/testing/e2e-testing#keep-tests-from-sending-real-messages).
+- `create-bascik` 1.2.0: `npm run e2e` no longer tests a server that is already running on port 8080, such as `npm run dev`, which is not the production build and would send for real. Playwright stops before any test, so stop your own server first. For an existing project, set `webServer.reuseExistingServer` to `false` in `e2e/playwright.config.ts`.
+
+### Fixed
+
+- `create-bascik` 1.2.0: in the landing template with an adapter, adding your email provider where `src/api/waitlist.ts` says to no longer makes every `npm test` and `npm run e2e` send to it: the place for the call is now inside a `BASCIK_CHECKS` check. In an existing landing project, put your call inside `if (process.env.BASCIK_CHECKS !== "1") { ... }` and make the config changes above. The contact form of the starter site example has the same check.
+- `create-bascik` 1.2.0: the browser tests of the default, corporate, portfolio and landing templates submit a form. They now answer a `POST` to another host themselves, so a form connected to a form service sends nothing during `npm run e2e`.
 
 ## [1.3.0] - 2026-12-21
 

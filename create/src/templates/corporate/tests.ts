@@ -4,6 +4,7 @@
  */
 
 import type { TemplateFile } from "../../scaffold.js";
+import { ANSWER_OUTSIDE_POSTS } from "../outside-posts.js";
 
 export const TEST_FILES: TemplateFile[] = [
   [
@@ -44,6 +45,7 @@ it("names its icon-only dark-mode button and exposes pressed state", async () =>
 const structuredData = async (page: Page): Promise<Record<string, unknown>[]> =>
   (await page.locator('script[type="application/ld+json"]').allTextContents()).map((text) => JSON.parse(text));
 
+${ANSWER_OUTSIDE_POSTS}
 test.describe('Company site E2E Tests', () => {
   test('home page shows the hero, services, figures, clients and testimonials', async ({ page }) => {
     await page.goto('/');

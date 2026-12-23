@@ -11,6 +11,7 @@ import * as defaultIcons from "./default-icons.js";
 import { agentFilesReportLines, writeAgentFiles } from "./agent-setup.js";
 import { vscodeReportLines, writeVscodeFiles } from "./vscode-settings.js";
 import { LANDING_ICONS } from "./templates/landing/icons.js";
+import { ANSWER_OUTSIDE_POSTS } from "./templates/outside-posts.js";
 
 /**
  * The range a new project depends on `@bascik/bascik` with: the oldest release
@@ -169,7 +170,7 @@ export const PACKAGE_JSON = (
           ...(cloudflare && { "@bascik/adapter-cloudflare": "^1.0.0" }),
           ...(netlify && { "@bascik/adapter-netlify": "^1.0.0" }),
           "@bascik/language-server": LANGUAGE_SERVER_RANGE,
-          "@playwright/test": "^1.63.0",
+          "@playwright/test": "^1.62.0",
           "@types/node": "^24.0.0",
           "@vitest/coverage-v8": "^5.0.3",
           vitest: "^5.0.3",
@@ -238,6 +239,9 @@ export const VITE_CONFIG = `import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['src/**/*.test.ts'],
+    // An API route that sends mail or calls a paid service skips that call when
+    // process.env.BASCIK_CHECKS is '1', so a test can post to it.
+    env: { BASCIK_CHECKS: '1' },
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
@@ -271,8 +275,8 @@ export default defineConfig({
     // Playwright runs the command beside this config; the site is one up.
     cwd: '..',
     command: 'npx bascik --build && npx bascik --server --port 8080',
-    // A handler that sends mail or calls a paid service can skip it when
-    // process.env.BASCIK_CHECKS is '1'.
+    // An API route or server script that sends mail or calls a paid service
+    // skips that call when process.env.BASCIK_CHECKS is '1'.
     env: { BASCIK_SITE_URL: siteUrl, BASCIK_CHECKS: '1' },
     url: 'http://localhost:8080',
     // Never test a server that is already running, such as \`npm run dev\`: it is
@@ -287,6 +291,7 @@ const e2eAppSpec = (
   extraTests = "",
 ): string => `import { test, expect } from '@playwright/test';
 
+${ANSWER_OUTSIDE_POSTS}
 test.describe('Starter App E2E Tests', () => {
   test('navigates pages and checks titles', async ({ page }) => {
     await page.goto('/');
@@ -1169,6 +1174,8 @@ ${CONTACT_FORM_CSS}</style>
   const status = document.getElementById('contact-status') as HTMLParagraphElement;
   form.addEventListener('submit', (event: SubmitEvent): void => {
     // Nothing receives the form yet: send it to your own endpoint here.
+    // e2e/app.spec.ts submits this form, so a route in src/api/ must skip the
+    // real send when process.env.BASCIK_CHECKS is '1'.
     event.preventDefault();
     status.textContent = 'Thanks! This starter form does not send anything yet.';
     status.hidden = false;

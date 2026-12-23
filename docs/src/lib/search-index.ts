@@ -60,7 +60,7 @@ export const SEARCH_TEXT_FILE_PATTERN = /^search-text\.[0-9a-f]{10}\.json$/;
  * The outline is what every first search waits for, so its bound is tight: it measures 39,900 bytes. Raise it
  * only for new pages and headings, never to put text into it.
  *
- * The text loads in the background: it measures 477,929 bytes. Raise its bound
+ * The text loads in the background: it measures 481,641 bytes. Raise its bound
  * only for new content, never to fit a format that wastes space. It was raised from 470,000 to 477,000 on
  * 13 Dec 2026, when the docs copy was split into short paragraphs, lists and subheadings: the text went from
  * 466,658 to 473,854 bytes (+1.5%) and the prose from 274,956 to 277,257 words (+0.8%), after a pass that cut
@@ -68,12 +68,14 @@ export const SEARCH_TEXT_FILE_PATTERN = /^search-text\.[0-9a-f]{10}\.json$/;
  * Raised again to 481,000 on 14 Dec 2026, when the docs release took in the Bascik release's new pages and
  * sections (the route graph, origin markers, --allowed-hosts, shared-helper reloading): the text went from
  * 473,854 to 477,929 bytes (+0.9%), all of it new content.
+ * Raised again to 484,000 on 23 Dec 2026: 1.3.0 had brought the text to 480,201 bytes, and the sections on
+ * keeping tests from sending real messages add 1,440.
  *
  * Before the index was split, one bound on the raw size of a single file was raised about fifteen times, from
  * 1.33 MB to 1.52 MB, as the docs grew; every visitor downloaded all of it before seeing a result.
  */
 export const SEARCH_INDEX_MAX_COMPRESSED_BYTES = 45_000;
-export const SEARCH_TEXT_MAX_COMPRESSED_BYTES = 481_000;
+export const SEARCH_TEXT_MAX_COMPRESSED_BYTES = 484_000;
 
 /** The size of a file as a host sends it. */
 export const compressedSize = (json: string): number =>
