@@ -234,3 +234,10 @@ test("an image in an issue's Markdown becomes its alt text", async () => {
   expect(issue.html).toContain("A chart");
   expect(issue.html).toContain('href="https://bascik.dev/docs"');
 });
+
+test("short code in an issue stays on one line; long code may wrap", () => {
+  const long = "add-example.mjs starter-site/src/pages/css/styles.css";
+  const { html } = fileIssue(`# Notes\n\n\`--events\` and \`${long}\``, "n");
+  expect(html).toMatch(/<code style="[^"]*white-space:nowrap;">--events</);
+  expect(html).toContain(`font-size:0.9em;">${long}<`);
+});

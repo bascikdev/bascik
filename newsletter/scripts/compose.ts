@@ -28,9 +28,11 @@ function body(markdown: string): string {
       // The title sits at the top of the email's white panel, which has its own padding.
       .replace(/<h1>/g, '<h1 style="margin:0 0 12px;line-height:1.3;">')
       .replace(/<(h[2-6])>/g, '<$1 style="margin:24px 0 8px;line-height:1.3;">')
+      // Short code stays on one line, or a phone splits `--events` between its dashes. Longer code may wrap.
+      .replace(/<code>(?=[^<]{1,24}<)/g, '<code style="white-space:nowrap;">')
       .replace(
-        /<code>/g,
-        '<code style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:0.9em;">',
+        /<code(?: style="([^"]*)")?>/g,
+        '<code style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:0.9em;$1">',
       )
   );
 }
