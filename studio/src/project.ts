@@ -1034,42 +1034,58 @@ export function fromProjectOrSrc(project: Project, path: string): string {
   return `src/${path}`;
 }
 
-/** The folders Bascik reads from `src` unless the config says otherwise. */
-const SRC_FOLDER = /^(pages|components|api)\//i;
+/** What a path written without the project's own folders may start with. */
+const SITE_FOLDER = /^(pages|components|api)\/(.*)$/is;
 
-/** `directory.api` as the config names it (`dev` first, as the dev server reads it), or undefined. */
-async function configuredApi(project: Project): Promise<unknown> {
+/** The folder of form handlers, absolute: `directory.api` (`dev` first, as the dev server reads it), else `src/api`. */
+async function apiFolder(project: Project): Promise<string> {
   const file = configFile(project.root);
-  if (!file) return undefined;
-  try {
-    const config = await import(pathToFileURL(file).href);
-    return config.dev?.directory?.api ?? config.default?.directory?.api;
-  } catch {
-    // A config that does not load is the dev server's error to show.
-    return undefined;
+  let named: unknown;
+  if (file) {
+    try {
+      const config = await import(pathToFileURL(file).href);
+      named = config.dev?.directory?.api ?? config.default?.directory?.api;
+    } catch {
+      // A config that does not load is the dev server's error to show.
+    }
   }
+  return resolve(
+    project.root,
+    typeof named === "string" && named ? named : "src/api",
+  );
 }
 
 /**
- * Where write_file puts a path. One that starts with a folder Bascik reads
- * from `src` (`pages/about.html`) goes there, whatever its case, so a page
- * never lands where the site does not look; unless the project has that folder
- * at its top level, or its config names it there. Any other path is from the
- * project's folder: `scripts/feed.ts` may be its first file there.
+ * Where write_file puts a path. The rule: `pages/`, `components/` and `api/`,
+ * in any case, are where this project keeps those files (`pages/about.html`
+ * is `src/pages/about.html`; a component goes in the first root), so a file
+ * never lands where the site does not look. A path already in one of those
+ * folders stays, and so does one in a folder of that name at the project's
+ * top level that is something else (another tool's `api`). Any other path is
+ * from the project's folder: `scripts/feed.ts` may be its first file there.
  */
 export async function forNewFile(
   project: Project,
   path: string,
 ): Promise<string> {
-  const folder = SRC_FOLDER.exec(path)?.[1];
-  if (!folder) return path;
-  const top = join(project.root, folder);
-  if (existsSync(top)) return path;
-  const api = await configuredApi(project);
-  const named = [
-    ...project.componentRoots,
-    ...(typeof api === "string" ? [resolve(project.root, api)] : []),
-  ];
-  if (named.some((each) => each === top || isInside(top, each))) return path;
-  return `src/${folder.toLowerCase()}${path.slice(folder.length)}`;
+  const [, typed, rest] = SITE_FOLDER.exec(path) ?? [];
+  if (typed === undefined || rest === undefined) return path;
+  const name = typed.toLowerCase();
+  const kept =
+    name === "pages"
+      ? [project.pagesDir]
+      : name === "components"
+        ? project.componentRoots
+        : [await apiFolder(project)];
+  const file = join(project.root, name, rest);
+  if (kept.some((folder) => isInside(folder, file))) return `${name}/${rest}`;
+  const top = join(project.root, name);
+  if (
+    existsSync(join(project.root, typed)) &&
+    !kept.some((folder) => isInside(top, folder))
+  ) {
+    return path;
+  }
+  const folder = relative(project.root, kept[0]!).split(sep).join("/");
+  return `${folder}/${rest}`;
 }

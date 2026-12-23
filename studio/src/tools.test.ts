@@ -704,28 +704,69 @@ test("write_file creates and replaces files in the project's reach, and refuses 
   expect(files).toContain("src/pages/index.html");
 });
 
-test("write_file leaves api and components at the top level of a project that keeps them there", async () => {
-  const write = (project: Project, path: string) =>
-    studioTools(project)
+test("write_file puts pages, components and form handlers where the project keeps them", async () => {
+  const directory = (named: object) =>
+    `export default { directory: ${JSON.stringify(named)} };`;
+  const contact = "api/contact.ts";
+  const band = "components/hero-band/hero-band.html";
+  for (const [config, roots, there, path, at] of [
+    // Named at the top level, with the folder not made yet.
+    [directory({ api: "api" }), undefined, [], contact, contact],
+    [directory({ api: "api" }), undefined, [], "API/contact.ts", contact],
+    ["", ["components"], [], band, band],
+    ["", ["components"], [], `C${band.slice(1)}`, band],
+    // Under another name.
+    [
+      directory({ api: "handlers" }),
+      undefined,
+      [],
+      contact,
+      "handlers/contact.ts",
+    ],
+    ["", ["widgets"], [], band, "widgets/hero-band/hero-band.html"],
+    ["", ["../shared"], [], band, "../shared/hero-band/hero-band.html"],
+    // The dev server reads the dev export first.
+    [
+      `export const dev = { directory: { api: "api" } };\n${directory({ api: "src/api" })}`,
+      undefined,
+      [],
+      contact,
+      contact,
+    ],
+    // A root inside a folder of that name: only what is in the root stays.
+    ["", ["src/components", "components/shared"], [], band, `src/${band}`],
+    [
+      "",
+      ["src/components", "components/shared"],
+      ["components/shared/a-b/a-b.html"],
+      band,
+      `src/${band}`,
+    ],
+    [
+      "",
+      ["src/components", "components/shared"],
+      [],
+      "components/shared/c-d/c-d.html",
+      "components/shared/c-d/c-d.html",
+    ],
+    // A folder of that name that is something else is left alone.
+    ["", undefined, ["api/old.ts"], contact, contact],
+    // A config that does not load is the dev server's error to show.
+    ["throw new Error('x');", undefined, [], contact, `src/${contact}`],
+  ] as [string, string[] | undefined, string[], string, string][]) {
+    const project = testProject(
+      Object.fromEntries([
+        ...(config ? [["bascik.config.mjs", config]] : []),
+        ...there.map((file) => [file, ""]),
+      ]),
+      roots,
+    );
+    const answer = await studioTools(project)
       .find((each) => each.name === "write_file")!
       .run({ path, source: "x" });
-  // Named in the config, with the folder not made yet.
-  const config = (key: string, value: unknown) => ({
-    "bascik.config.mjs": `export default { directory: { ${key}: ${JSON.stringify(value)} } };`,
-  });
-  expect(
-    await write(testProject(config("api", "api")), "api/contact.ts"),
-  ).toContain("Created api/contact.ts.");
-  expect(
-    await write(
-      testProject(config("components", ["components"]), ["components"]),
-      "components/a-b/a-b.html",
-    ),
-  ).toContain("Created components/a-b/a-b.html.");
-  // Not named, but there.
-  expect(
-    await write(testProject({ "api/old.ts": "" }), "api/contact.ts"),
-  ).toContain("Created api/contact.ts.");
+    expect(answer, `${config} ${roots} ${path}`).toContain(`Created ${at}.`);
+    expect(existsSync(join(project.root, at)), at).toBe(true);
+  }
 });
 
 test("explain_block says what made the selected block", async () => {
