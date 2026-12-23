@@ -521,13 +521,13 @@ The scheduler described above is not Node code. `pkg/src/lib/request-execution.t
 - the two-phase streamer with its bounded lookahead (`streamComposedResponse`);
 - deadline-bounded invocation (`invokeWithDeadline`, which with `chunks: true` turns a returned generator into a `ScriptChunkSource` pulled under the same deadline and signal);
 - the adapter from that source to a job's chunked output (`scriptChunkOutput`);
-- API method dispatch (`dispatchApiHandler`: a named method export, then `HEAD` derived from `GET`, then the route's default export).
+- API method dispatch (`dispatchApiHandler`: a named method export, then `HEAD` derived from `GET`, then the route's default export; with `maxBodySize`, a `413` for a larger request body).
 
 It never imports `node:*`, the config, the filesystem, or the module registry; `serverless-contract.test.ts` bundles it for `platform: "browser"` and fails on any Node resolution error.
 
 Hosts adapt onto it:
 
-- The Node server (`server-scripts.ts`, `api-runtime.ts`) supplies a `ScriptJobRunner` that resolves each job through `ScriptRegistry`, a `StreamWriter` over the backpressure-aware response sink, and a `classifyError` hook that maps Node transport failures (`PayloadTooLargeError` to 413, socket resets to 499) before the generic 500. The pure route matcher lives in `route-matching.ts`; `api-routes.ts` re-exports it and adds only the filesystem scanner.
+- The Node server (`server-scripts.ts`, `api-runtime.ts`) supplies a `ScriptJobRunner` that resolves each job through `ScriptRegistry`, a `StreamWriter` over the backpressure-aware response sink, and a `classifyError` hook that maps Node transport failures (`PayloadTooLargeError` to 413 once the body limit has tripped, socket resets to 499) before the generic 500. The pure route matcher lives in `route-matching.ts`; `api-routes.ts` re-exports it and adds only the filesystem scanner.
 - The Cloudflare adapter (`adapters/cloudflare/src/runtime.ts`) supplies a runner over the compiled module graph, returns `streamComposedResponse(...).toReadableStream()` as a `Response` body before the body completes (the stream is demand-gated, so returning early is required, not optional), and maps `env` and `ctx.waitUntil` onto `context.platform`.
 
 Every handler receives `context.platform` (`{ name: "node" }` on the built-in server; `{ name: "cloudflare", env, waitUntil }` in a Worker). It is additive: a handler that never reads it runs unchanged on both.

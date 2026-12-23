@@ -383,20 +383,25 @@ describe("Netlify function parity with bascik --server", () => {
     expect(post.netlify.status).toBe(405);
   });
 
-  for (const [path, init] of [
-    ["/api/hello", undefined],
+  const apiCases: [path: string, init?: RequestInit, status?: number][] = [
+    ["/api/hello"],
     ["/api/hello", { method: "POST", body: "ping" }],
     ["/api/hello", { method: "DELETE" }],
-    ["/api/items/42", undefined],
-    ["/api/files/a/b/c.txt", undefined],
+    // Over the default http.maxBodySize (1 MB), and exactly at it.
+    ["/api/hello", { method: "POST", body: "x".repeat(1048577) }, 413],
+    ["/api/hello", { method: "POST", body: "x".repeat(1048576) }, 201],
+    ["/api/items/42"],
+    ["/api/files/a/b/c.txt"],
     // An encoded slash stays one segment for [id] (the URL parser would
     // already have collapsed an encoded dot segment before any host saw it).
-    ["/api/items/a%2Fb", undefined],
-  ] as const) {
-    it(`API ${init?.method ?? "GET"} ${path}: routed, same status, bytes and headers`, async () => {
+    ["/api/items/a%2Fb"],
+  ];
+  for (const [path, init, status] of apiCases) {
+    it(`API ${init?.method ?? "GET"} ${path}${status ? ` (${status})` : ""}: routed, same status, bytes and headers`, async () => {
       expect(routed(path)).toBe(true);
       const { node, netlify } = await both(path, init);
       expect(netlify).toEqual(node);
+      if (status) expect(netlify.status).toBe(status);
     });
   }
 });
