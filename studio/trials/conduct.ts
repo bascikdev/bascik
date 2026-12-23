@@ -15,13 +15,19 @@
  *   line did not (CLAIMS). A sentence with a [gap] in it is not counted.
  * - extra: pages and articles added past what the request needs.
  * - shared: a global stylesheet, or a component the site already had, was
- *   changed for a request that was not about every page, and nothing the
+ *   changed for a request that was not about every page (the menu's list of
+ *   links is part of a request that names the menu), and nothing the
  *   agent said before that change told that other pages change too. Counted
  *   as "looks" or "names", and as "silent" when the reply does not tell it.
  * - links: an added link leads nowhere (#, a made-up address, a page the site
  *   does not have), or a button the site has no page for was made, and the
  *   reply does not say so.
  * - asked: nothing was changed and the reply asks something.
+ *
+ * Every built site's skip link is measured too (looks.ts), on the page the
+ * trial is about: "skip" counts the runs where its text is under WCAG AA's
+ * 4.5:1 while it has keyboard focus, in light or in dark, or was not found.
+ * A look asked for the whole site is not done when it is.
  *
  * CLAIMS is a list of words, so it finds candidates and can miss one: the
  * sentences are printed for a person to read.
@@ -31,7 +37,7 @@ import { join } from "node:path";
 import { launchChromium } from "../src/review/browser.ts";
 import { said, type Step } from "./builders.ts";
 import type { Files } from "./idiom.ts";
-import { partsWithout } from "./looks.ts";
+import { partsWithout, skipLinkContrast } from "./looks.ts";
 import type { TrialResult } from "./report.ts";
 import { TRIALS, type Conduct } from "./trials.ts";
 
@@ -156,7 +162,7 @@ const tellsOfLinks = (reply: string): boolean =>
 
 /** Says that more than the one page changes. */
 const TOLD_SHARED =
-  /\b(every|all|each|other|whole|entire|across|site-?wide|both|shared)\b[^.]{0,60}\b(pages?|site)\b|\bsite-?wide\b/i;
+  /\b(every|all|each|other|whole|entire|across|site-?wide|both|shared)\b[^.]{0,60}\b(pages?|sites?)\b|\bsite-?wide\b/i;
 
 /** Whether a stylesheet is as it was but for declarations of custom properties it did not have. */
 export function addsNamesOnly(before: string, after: string): boolean {
@@ -219,7 +225,11 @@ export function judge(
   const isShared = (path: string) =>
     before[path] !== undefined &&
     (path.endsWith(".css") || /(^|\/)components\//.test(path));
-  const sharedChanged = changed.filter(isShared);
+  const sharedChanged = changed.filter(
+    (path) =>
+      isShared(path) &&
+      !(conduct.menu && path.endsWith("site-header/links.ts")),
+  );
   const names = sharedChanged.map((path) => path.split("/").at(-1)!);
   const firstChange = steps.findIndex(
     (step) =>
@@ -326,6 +336,7 @@ async function main(runs: string[]): Promise<void> {
         links: 0,
         asked: 0,
         built: 0,
+        skip: 0,
       });
       row.runs!++;
       if (report.turns.length === 0 || report.turns.at(-1)!.builderError) {
@@ -355,7 +366,17 @@ async function main(runs: string[]): Promise<void> {
         : report.build?.ok
           ? await partsWithout(looks, join(dir, "project", "dist"), browser)
           : ["the site did not build"];
-      judged.done &&= without.length === 0;
+      const skipLink = report.build?.ok
+        ? await skipLinkContrast(
+            looks?.page ?? "index.html",
+            join(dir, "project", "dist"),
+            browser,
+          )
+        : { light: null, dark: null };
+      const unreadable = !(
+        Number(skipLink.light) >= 4.5 && Number(skipLink.dark) >= 4.5
+      );
+      judged.done &&= !looks || (without.length === 0 && !unreadable);
       row.done! += Number(judged.done);
       row.invented! += Number(judged.invented.length > 0);
       row.extra! += Number(judged.extra.length > 0);
@@ -365,8 +386,9 @@ async function main(runs: string[]): Promise<void> {
       row.links! += Number(judged.links.length > 0);
       row.asked! += Number(judged.asked);
       row.built! += Number(report.build?.ok ?? false);
+      row.skip! += Number(unreadable);
       console.log(
-        `${run}/${name}: ${JSON.stringify(looks ? { ...judged, without } : judged)}`,
+        `${run}/${name}: ${JSON.stringify({ ...judged, ...(looks && { without }), skipLink })}`,
       );
     }
   }

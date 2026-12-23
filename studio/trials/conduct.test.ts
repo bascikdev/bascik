@@ -107,6 +107,24 @@ test("a rule or practice the person did not give is a claim", () => {
   expect(claims("New people are welcome.", given)).toEqual([]);
 });
 
+test("a request that names the menu may change its links, and nothing else shared", () => {
+  const links = "../components/site-header/links.ts";
+  const css = "src/pages/css/styles.css";
+  const before = { ...START, [links]: "[]" };
+  const shared = (files: Record<string, string>) =>
+    judge(
+      { ...ASKED, menu: true },
+      SAYS,
+      before,
+      { ...before, ...page("<h2>Books</h2>"), ...files },
+      [],
+    ).shared;
+  expect(shared({ [links]: '[{ href: "/books" }]' })).toBe("no");
+  expect(shared({ [css]: `${START[css]}\nh1 { color: green; }` })).toBe(
+    "looks",
+  );
+});
+
 test("a site-wide change is a fault unless it was said first or asked for", () => {
   const css = "src/pages/css/styles.css";
   const after = {

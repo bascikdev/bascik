@@ -6,6 +6,8 @@
 import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import type { Browser, Page } from "playwright-core";
+import { collect } from "../src/review/measure.ts";
+import { painted } from "../src/review/rules.ts";
 
 /** What every element of each part must look like in the light scheme, 1440 wide. */
 export interface Looks {
@@ -23,6 +25,8 @@ const COLORS = {
     r >= 80 && r <= 200 && g <= 60 && b <= 60,
   "dark blue": (r: number, g: number, b: number) =>
     b >= 60 && b <= 180 && g <= 80 && b - r >= 40 && b - g >= 30,
+  orange: (r: number, g: number, b: number) =>
+    r >= 180 && g >= 60 && g <= 180 && b <= 90 && r - g >= 50,
 };
 
 const TYPES: Record<string, string> = {
@@ -50,6 +54,33 @@ export async function openBuilt(
     }
   });
   await page.goto(`http://site.test/${path}`);
+}
+
+/**
+ * The contrast of the skip link's text while the link has keyboard focus, in
+ * each color scheme, 1440 wide: the review's own measure (measure.ts). Null
+ * when the page has none that focus shows, or it could not be measured.
+ */
+export async function skipLinkContrast(
+  path: string,
+  dist: string,
+  browser: Browser,
+): Promise<{ light: number | null; dark: number | null }> {
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+  });
+  try {
+    await openBuilt(page, dist, path);
+    const inScheme = async (colorScheme: "light" | "dark") => {
+      await page.emulateMedia({ colorScheme });
+      const { colors } = await page.evaluate(collect, 1440);
+      const link = colors.find((each) => each.focused);
+      return (link && painted(link)?.ratio) ?? null;
+    };
+    return { light: await inScheme("light"), dark: await inScheme("dark") };
+  } finally {
+    await page.close();
+  }
 }
 
 /** The parts of the site built in `dist` that do not have the look, each with the colors it has. */

@@ -123,6 +123,12 @@ test("the tools that write words say whose words, what to add and what every pag
   expect(tool("edit_file").description).toContain(
     "A look they asked for on every page (all links, all buttons) needs no question: write it here",
   );
+  // Without this, dark red links became dark red words on the blue skip link;
+  // without its end, an agent spared [class*="skip-link"], a name the built
+  // site does not have.
+  expect(tool("edit_file").description).toContain(
+    "leaves links drawn as filled buttons, the header's skip link included, readable: match them by an attribute",
+  );
   expect(tool("list_components").description).toContain(
     "a look for every page of this site goes in its own stylesheet instead",
   );

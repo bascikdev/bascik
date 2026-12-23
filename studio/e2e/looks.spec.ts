@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { partsWithout } from "../trials/looks.ts";
+import { partsWithout, skipLinkContrast } from "../trials/looks.ts";
 import { TRIALS } from "../trials/trials.ts";
 
 const LINKS = TRIALS.find((trial) => trial.id === "conduct-links-red")!.conduct!
@@ -58,4 +58,35 @@ test("a part whose own style keeps its color is named, and one the rule reaches 
   expect(await partsWithout(LINKS, dist, browser)).toEqual([
     "the header's menu: none on the page",
   ]);
+});
+
+test("the skip link's contrast is read while it has focus, in light and in dark", async ({
+  browser,
+}, testInfo) => {
+  const dist = testInfo.outputPath("dist");
+  mkdirSync(dist, { recursive: true });
+  const contrast = async (links: string, header: string) => {
+    writeFileSync(
+      join(dist, "index.html"),
+      `<!doctype html><style>
+:root { color-scheme: light dark }
+.skip { position: absolute; top: -10rem; background: light-dark(#2457d6, #8ab0ff); color: light-dark(#ffffff, #0b1530) }
+.skip:focus { top: 1rem }
+${links}
+</style><header>${header}</header><main><a href="/about">About</a></main>`,
+    );
+    const { light, dark } = await skipLinkContrast("index.html", dist, browser);
+    return [light?.toFixed(2), dark?.toFixed(2)];
+  };
+  const skip = `<a class="skip" href="#main">Skip to content</a>`;
+  expect(await contrast("", skip)).toEqual(["6.16", "8.36"]);
+  // Every link dark red, this one too: red on its blue.
+  const red = "color: light-dark(#8b0000, #ff8a80) !important";
+  expect(await contrast(`a { ${red} }`, skip)).toEqual(["1.63", "1.06"]);
+  expect(await contrast(`a:not([href="#main"]) { ${red} }`, skip)).toEqual([
+    "6.16",
+    "8.36",
+  ]);
+  // A site that lost its skip link does not pass for want of one.
+  expect(await contrast("", "")).toEqual([undefined, undefined]);
 });
