@@ -202,6 +202,8 @@ studio's `/api/posts` route and the studio's tokens from `style.css`.
     min-inline-size: 0;
   }
   .remove > button {
+    /* A double click presses it; it does not select its words. */
+    user-select: none;
     flex: none;
     /* Scrolled into view with the panel's padding under it. */
     scroll-margin-block: var(--space-3);
@@ -495,7 +497,7 @@ studio's `/api/posts` route and the studio's tokens from `style.css`.
     <div class="remove">
       <span class="hint"
         ><span data-words="simple"
-          >Deletes the article and its words. Edit, Undo brings it back.</span
+          >Deletes the article. Edit, Undo brings it back as last saved.</span
         ><span data-words="advanced"
           >Deletes the file. Edit, Undo writes it back.</span
         ></span
