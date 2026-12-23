@@ -159,12 +159,13 @@ export const PARITY: Record<string, Parity> = {
   "studio-source-text": { tool: "edit_file" },
   "studio-source-save": { tool: "edit_file" },
   "studio-source-close": { view: VIEW.panel },
-  // Articles: list, start, read and save (src/posts.ts).
+  // Articles: list, start, read, save and delete (src/posts.ts).
   "studio-articles-new": { tool: "new_post", container: true },
   "studio-articles-list": { tool: "read_post", container: true },
   "studio-articles-close": { view: VIEW.panel },
   "studio-articles-back": { view: VIEW.panel },
   "studio-articles-edit": { tool: "write_post", container: true },
+  "studio-articles-delete": { tool: "delete_post" },
   // Content: the collections, their entries, and one entry (src/collections.ts).
   "studio-content-collections": { tool: "list_entries", container: true },
   "studio-content-new": { tool: "new_entry", container: true },

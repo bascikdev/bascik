@@ -1,7 +1,11 @@
 import { lstatSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
-import { writeIfUnchanged, type Project } from "./project.ts";
+import {
+  deleteIfUnchanged,
+  writeIfUnchanged,
+  type Project,
+} from "./project.ts";
 import { saved } from "./saves.ts";
 import { textHash } from "./source.ts";
 
@@ -18,6 +22,8 @@ export interface Post {
 const words = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const stale =
   "This article changed since you opened it. Copy your changes, close it and open it again.";
+const staleDelete =
+  "This article changed since you opened it, so it was not deleted. Open it again to see what changed, then delete it.";
 
 // Check both folders without following links: articles belong to this project only.
 function postsFolder(project: Project) {
@@ -252,6 +258,22 @@ export async function savePost(
   const after = serialize(post, parse(text).kept, eol);
   await writeIfUnchanged(path, text, after, stale);
   return { slug, version: textHash(after) };
+}
+
+/**
+ * Delete an article's file, only over the version that was read, as a save
+ * is: an article someone changed since is not deleted. Nothing else changes:
+ * links to it on other pages stay as they are (delete_page does the same).
+ */
+export async function deletePost(
+  project: Project,
+  slug: string,
+  version: string,
+) {
+  const { path, text } = await source(requireFolder(project), slug);
+  if (textHash(text) !== version) throw new Error(staleDelete);
+  await deleteIfUnchanged(path, text, `The article ${slug}`, staleDelete);
+  return { slug };
 }
 
 export async function newPost(project: Project, title: string, today: string) {

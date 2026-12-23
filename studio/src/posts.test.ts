@@ -9,9 +9,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { invalidToolInput } from "./mcp.ts";
+import { answer, invalidToolInput } from "./mcp.ts";
 import {
   articleRoute,
+  deletePost,
   listPosts,
   newPost,
   readPost,
@@ -19,7 +20,9 @@ import {
   type Post,
 } from "./posts.ts";
 import { openProject, watchingWrites, type Project } from "./project.ts";
+import { saved, setSaveHook, withSaves, type SaveEvent } from "./saves.ts";
 import { textHash } from "./source.ts";
+import { History, type FileChange } from "./undo.ts";
 import { studioTools } from "./tools.ts";
 
 let root: string;
@@ -336,4 +339,132 @@ test("a file written with \\r\\n keeps \\r\\n on every line it saves", async () 
   await savePost(project, "ink", { ...post, title: "Ink" }, post.version);
   const saved = await readFile(file("ink"), "utf8");
   expect(saved.replace(/\r\n/g, "")).not.toContain("\n");
+});
+
+test("an article is deleted at the version read, and undo writes back every byte", async () => {
+  // A byte order mark, mixed line endings, no final newline, words outside ASCII.
+  const text =
+    `\uFEFF${book}`.replace("\n\n", "\r\n\n") + "Caf\u00e9 \u{1F4DA}";
+  await writeFile(file("ink"), text);
+  await writeFile(file("shelf"), draft);
+  const history = new History();
+  let files: FileChange[] = [];
+  await withSaves(
+    "DELETE /api/posts",
+    undefined,
+    () => deletePost(project, "ink", textHash(text)),
+    (written) => (files = written),
+  );
+  await expect(readFile(file("ink"))).rejects.toThrow("ENOENT");
+  expect(await readFile(file("shelf"), "utf8")).toBe(draft);
+  history.record("delete of an article", files);
+  await history.undo(project.root, saved);
+  expect((await readFile(file("ink"))).equals(Buffer.from(text))).toBe(true);
+});
+
+test("deletes nothing when the article changed, is not there, or could not be brought back", async () => {
+  await writeFile(file("ink"), book);
+  const { version } = await readPost(project, "ink");
+  await writeFile(file("ink"), draft);
+  await expect(deletePost(project, "ink", version)).rejects.toThrow(
+    "This article changed since you opened it, so it was not deleted. Open it again to see what changed, then delete it.",
+  );
+  await expect(deletePost(project, "ink", "")).rejects.toThrow("changed since");
+  expect(await readFile(file("ink"), "utf8")).toBe(draft);
+  await expect(deletePost(project, "gone", version)).rejects.toThrow(
+    "There is no article named gone.",
+  );
+  // Latin-1: as text it would come back with other bytes.
+  const latin = Buffer.concat([Buffer.from(book), Buffer.from([0xe9])]);
+  await writeFile(file("ink"), latin);
+  await expect(
+    deletePost(project, "ink", (await readPost(project, "ink")).version),
+  ).rejects.toThrow("not UTF-8 text");
+  expect((await readFile(file("ink"))).equals(latin)).toBe(true);
+  await rm(folder, { recursive: true });
+  await expect(deletePost(project, "ink", version)).rejects.toThrow(
+    "no content/posts folder",
+  );
+});
+
+test("a delete never leaves content/posts, by name or by link", async () => {
+  const outside = join(root, "book.md");
+  await writeFile(outside, book);
+  const version = textHash(book);
+  for (const slug of ["../../book", "..", "", "/book", "a\\b", "Ink", "ink.md"])
+    await expect(deletePost(project, slug, version)).rejects.toThrow(
+      "file name",
+    );
+  await symlink(outside, file("ink"));
+  await expect(deletePost(project, "ink", version)).rejects.toThrow(
+    "regular file",
+  );
+  await mkdir(file("shelf"));
+  await expect(deletePost(project, "shelf", version)).rejects.toThrow(
+    "regular file",
+  );
+  // The folder itself a link to one elsewhere.
+  await rm(folder, { recursive: true });
+  await mkdir(join(root, "elsewhere"));
+  await writeFile(join(root, "elsewhere/ink.md"), book);
+  await symlink(join(root, "elsewhere"), folder);
+  await expect(deletePost(project, "ink", version)).rejects.toThrow(
+    "no content/posts folder",
+  );
+  expect(await readFile(outside, "utf8")).toBe(book);
+  expect(await readFile(join(root, "elsewhere/ink.md"), "utf8")).toBe(book);
+});
+
+test("delete_post deletes over MCP, and the save hook hears the file is gone", async () => {
+  await writeFile(file("ink"), book);
+  const events: SaveEvent[] = [];
+  setSaveHook((event) => void events.push(event), project.root);
+  const call = async (version: string) =>
+    (await answer(
+      studioTools(project),
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "delete_post", arguments: { slug: "ink", version } },
+      },
+      { name: "x", version: "1" },
+      "ada",
+    )) as { result: { isError: boolean; content: { text: string }[] } };
+  try {
+    const refused = await call("old");
+    expect(refused.result.isError).toBe(true);
+    expect(refused.result.content[0]!.text).toContain("was not deleted");
+    expect(events).toEqual([]);
+    const done = await call(textHash(book));
+    expect(done.result).toEqual({
+      isError: false,
+      content: [{ type: "text", text: "Deleted content/posts/ink.md." }],
+    });
+  } finally {
+    setSaveHook(null, "/");
+  }
+  expect(events).toEqual([
+    {
+      file: "content/posts/ink.md",
+      before: book,
+      after: null,
+      tool: "delete_post",
+      user: "ada",
+    },
+  ]);
+  expect((await listPosts(project)).posts).toEqual([]);
+});
+
+test("what delete_post tells an agent to do brings the article back exactly", async () => {
+  const tools = studioTools(project);
+  const run = (name: string, input: Record<string, unknown>) =>
+    tools.find((tool) => tool.name === name)!.run(input);
+  await writeFile(file("ink"), book.replace(/\n/g, "\r\n"));
+  const path = "content/posts/ink.md";
+  const source = await run("read_file", { path });
+  const { version } = await readPost(project, "ink");
+  await run("delete_post", { slug: "ink", version });
+  await run("write_file", { path, source });
+  expect(await readFile(file("ink"), "utf8")).toBe(book.replace(/\n/g, "\r\n"));
 });

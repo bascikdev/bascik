@@ -4,7 +4,8 @@ articles (Markdown in content/posts), starts a new one as a draft, and edits
 one: its title, summary, date, tags and draft setting as fields, its words
 in a plain text box with a formatting bar that writes Markdown, saved with a
 button or Ctrl/Cmd+S only over the version it opened (src/posts.ts states
-the rules), and a preview of the article's page as last saved.
+the rules), a preview of the article's page as last saved, and a quiet
+Delete under it all, which Edit, Undo takes back.
 
 Props and slots: none. Around it: the inspector's panel (`studio-panel`),
 which it fills while open (`data-editing="articles"` on the panel). Opened by
@@ -13,6 +14,9 @@ studio's `/api/posts` route and the studio's tokens from `style.css`.
 -->
 <style>
   .articles {
+    /* As tall as what it holds: shrunk to the panel, it would spill over the
+       panel's padding and end flush with the window's edge. */
+    flex: none;
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
@@ -185,6 +189,32 @@ studio's `/api/posts` route and the studio's tokens from `style.css`.
     flex: none;
     padding-inline: var(--space-3);
   }
+  /* Delete: apart from Save, under a line, as words and not a filled button. */
+  .remove {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding-block-start: var(--space-3);
+    border-block-start: var(--line) solid var(--border);
+  }
+  .remove > .hint {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+  .remove > button {
+    flex: none;
+    /* Scrolled into view with the panel's padding under it. */
+    scroll-margin-block: var(--space-3);
+    padding-inline: 0;
+    border-color: transparent;
+    background: none;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  .remove > button:hover:not(:disabled) {
+    background: none;
+    text-decoration-thickness: 2px;
+  }
 </style>
 <section
   class="articles"
@@ -231,8 +261,13 @@ studio's `/api/posts` route and the studio's tokens from `style.css`.
         </button>
       </div>
     </form>
+    <p
+      class="note"
+      id="list-note"
+      role="status"
+      data-testid="studio-articles-list-note"
+    ></p>
     <ul class="list" id="list" data-testid="studio-articles-list"></ul>
-    <p class="note" id="list-note" role="status"></p>
   </div>
 
   <!-- One article. -->
@@ -455,6 +490,18 @@ studio's `/api/posts` route and the studio's tokens from `style.css`.
         data-testid="studio-articles-save"
       >
         Save
+      </button>
+    </div>
+    <div class="remove">
+      <span class="hint"
+        ><span data-words="simple"
+          >Takes the article off your site. Edit, Undo brings it back.</span
+        ><span data-words="advanced"
+          >Deletes the file. Edit, Undo writes it back.</span
+        ></span
+      >
+      <button type="button" id="remove" data-testid="studio-articles-delete">
+        Delete article
       </button>
     </div>
   </div>

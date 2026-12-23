@@ -1,9 +1,11 @@
 // /api/posts: the articles panel. GET lists the articles in content/posts
 // (with where an article is shown, for its preview); GET ?slug= reads one
 // with its version. POST { slug, post, version } saves one only over that
-// version; POST { title } starts a new draft. src/posts.ts states the rules.
+// version; POST { title } starts a new draft. DELETE { slug, version }
+// deletes one, only at that version. src/posts.ts states the rules.
 import {
   articleRoute,
+  deletePost,
   listPosts,
   newPost,
   readPost,
@@ -65,3 +67,8 @@ export const POST = (request: Request): Promise<Response> =>
       String(body.version ?? ""),
     );
   });
+
+export const DELETE = (request: Request): Promise<Response> =>
+  answer(request, (body) =>
+    deletePost(project, String(body.slug ?? ""), String(body.version ?? "")),
+  );

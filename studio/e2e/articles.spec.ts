@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { choose } from "./menu.ts";
 
@@ -164,4 +164,93 @@ test("a new article starts as a draft with today's date, and shows in the list",
     page.getByTestId("studio-articles-item-a-quiet-month-of-mysteries"),
   ).toContainText("Draft");
   expect(readFileSync(file, "utf8")).not.toContain("Three new finds.");
+});
+
+test("an article is deleted, and Edit, Undo brings it back byte for byte", async ({
+  page,
+}) => {
+  const text = original.replace(/\r?\n/g, "\r\n") + "No final newline";
+  writeFileSync(LIST, text);
+  const item = page.getByTestId("studio-articles-item-staff-reading-list");
+  await item.click();
+  const remove = page.getByTestId("studio-articles-delete");
+  await expect(remove).toHaveText("Delete article");
+  await remove.click();
+  const said = page.getByTestId("studio-articles-list-note");
+  await expect(said).toHaveText(
+    /^Deleted “The staff reading list”\. To bring it back, choose Edit, Undo\./,
+  );
+  await expect(item).toHaveCount(0);
+  expect(existsSync(LIST)).toBe(false);
+
+  // The keyboard keeps a place in the panel, and not in a text field, whose
+  // own undo would take the keys.
+  await expect(page.getByTestId("studio-articles-close")).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(item).toBeVisible();
+  await expect(said).toBeEmpty();
+  expect(readFileSync(LIST).equals(Buffer.from(text))).toBe(true);
+
+  // Redo deletes it again, and the menu names what it takes back.
+  await choose(page, "edit", "redo");
+  await expect(item).toHaveCount(0);
+  expect(existsSync(LIST)).toBe(false);
+  await page.getByTestId("studio-menu-edit").click();
+  await expect(page.getByTestId("studio-menu-item-undo")).toContainText(
+    "Undo delete of an article",
+  );
+  await page.getByTestId("studio-menu-item-undo").click();
+  await expect(item).toBeVisible();
+  expect(readFileSync(LIST).equals(Buffer.from(text))).toBe(true);
+});
+
+test("an article changed since it was opened is not deleted, and unsaved words are asked about once", async ({
+  page,
+}) => {
+  await page.getByTestId("studio-articles-item-staff-reading-list").click();
+  const remove = page.getByTestId("studio-articles-delete");
+  const note = page.getByTestId("studio-articles-note");
+  // Changed only once the panel has read it.
+  await expect(remove).toBeVisible();
+  const theirs = original.replace("Our booksellers", "Our six booksellers");
+  writeFileSync(LIST, theirs);
+  await remove.click();
+  await expect(note).toContainText("so it was not deleted");
+  expect(readFileSync(LIST, "utf8")).toBe(theirs);
+  await expect(page.getByTestId("studio-articles-title")).toBeEditable();
+
+  await page.getByTestId("studio-articles-back").click();
+  await page.getByTestId("studio-articles-item-staff-reading-list").click();
+  await page.getByTestId("studio-articles-description").fill("Six books.");
+  await remove.click();
+  await expect(note).toContainText("Undo cannot bring them back");
+  await expect(remove).toHaveText("Delete without saving");
+  // Its question does not push it out of sight.
+  await expect(remove).toBeInViewport({ ratio: 1 });
+  // Typing on takes the question back.
+  await page.getByTestId("studio-articles-description").fill("Seven books.");
+  await expect(remove).toHaveText("Delete article");
+  await remove.click();
+  expect(existsSync(LIST)).toBe(true);
+  await remove.click();
+  await expect(page.getByTestId("studio-articles-list-note")).toContainText(
+    "Deleted",
+  );
+  expect(existsSync(LIST)).toBe(false);
+});
+
+test("a delete with no answer says so, and keeps the article and its words on screen", async ({
+  page,
+}) => {
+  await page.getByTestId("studio-articles-item-staff-reading-list").click();
+  await page.route("**/api/posts", (route) => route.abort());
+  await page.getByTestId("studio-articles-delete").click();
+  await expect(page.getByTestId("studio-articles-note")).toContainText(
+    "is not answering, so the article may not be deleted",
+  );
+  await expect(page.getByTestId("studio-articles-body")).toHaveValue(
+    /Our booksellers/,
+  );
+  await expect(page.getByTestId("studio-articles-body")).toBeEditable();
+  expect(readFileSync(LIST, "utf8")).toBe(original);
 });

@@ -3,7 +3,7 @@
  *
  * The rules:
  * - A step is one change made through the studio's own API (a text typed on
- *   the page, a block moved, a page added, an article saved): every project
+ *   the page, a block moved, a page added, an article saved or deleted): every project
  *   file it wrote, with the text it held before and the text written
  *   (null for a file that was new, or deleted). Steps are kept in the
  *   studio's server, newest last, at most MAX_STEPS; they end when the
@@ -198,6 +198,7 @@ export function labelFor(tool: string, body: Record<string, unknown>): string {
   if (tool === "PUT /api/page") return "copy of a page";
   if (tool === "POST /api/compare") return "use of a draft";
   if (tool === "POST /api/new-page") return "new page";
+  if (tool === "DELETE /api/posts") return "delete of an article";
   if (tool.endsWith("/api/posts")) return "article";
   if (tool === "POST /api/file") return "source edit";
   if (tool.endsWith("/api/tokens")) return "design change";

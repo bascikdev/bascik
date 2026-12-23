@@ -321,6 +321,37 @@ export async function writeIfUnchanged(
   await saved(path, before, after);
 }
 
+/**
+ * Delete the file at `path`, only while it still holds `before`, which is
+ * what was read: otherwise nothing is deleted and the error is `stale`. A
+ * file that is not UTF-8 text is refused too: undo and the save hook keep
+ * its text, which could not bring it back byte for byte. `name` is how a
+ * person knows the file, for the errors. The save hook, if any, hears of it
+ * after.
+ */
+export async function deleteIfUnchanged(
+  path: string,
+  before: string,
+  name: string,
+  stale: string,
+): Promise<void> {
+  const bytes = await readFile(path);
+  if (bytes.toString("utf8") !== before) throw new Error(stale);
+  if (!bytes.equals(Buffer.from(before))) {
+    throw new Error(
+      `${name} has characters that are not UTF-8 text, so Undo could not bring it back exactly. It was not deleted: delete the file by hand.`,
+    );
+  }
+  try {
+    await rm(path);
+  } catch (error) {
+    throw new Error(
+      `${name} could not be deleted (${(error as Error).message}). Nothing was changed.`,
+    );
+  }
+  await saved(path, before, null);
+}
+
 export function pageExists(project: Project, page: string): boolean {
   return existsSync(pageFile(project, page));
 }

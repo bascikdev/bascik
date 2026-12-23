@@ -134,4 +134,5 @@ test("labels name the change in plain words", () => {
   expect(labelFor("POST /api/new-page", {})).toBe("new page");
   expect(labelFor("PUT /api/page", {})).toBe("copy of a page");
   expect(labelFor("POST /api/posts", {})).toBe("article");
+  expect(labelFor("DELETE /api/posts", {})).toBe("delete of an article");
 });

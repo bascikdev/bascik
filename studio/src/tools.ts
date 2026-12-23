@@ -46,7 +46,7 @@ import { styleWarnings, withWarnings } from "./style-warnings.ts";
 import { noteOpen, told } from "./changes.ts";
 import { pageTree } from "./navigator.ts";
 import { buildSite, listRoutes, PAGE_OF_ROUTES } from "./routes.ts";
-import { listPosts, newPost, readPost, savePost } from "./posts.ts";
+import { deletePost, listPosts, newPost, readPost, savePost } from "./posts.ts";
 import {
   listCollections,
   listEntries,
@@ -642,6 +642,21 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
           new Date().toISOString().slice(0, 10),
         );
         return told(project, [`content/posts/${result.slug}.md`], json(result));
+      },
+    },
+    {
+      name: "delete_post",
+      description:
+        "Delete the article content/posts/<slug>.md, only when the person asked for it. Send the version from read_post; a file changed since is refused: read it again. Links to it on other pages stay, so look for them and fix them. To only take an article off the published site, set draft with write_post instead. The studio's Edit, Undo takes back a delete the person makes in the Articles panel, not one made with this tool: call read_file on content/posts/<slug>.md first and keep the text, and write_file with that text to the same path brings the article back.",
+      inputSchema: schema({ slug: POST_SLUG, version: { type: "string" } }),
+      run: async (input) => {
+        const { slug } = await deletePost(
+          project,
+          input.slug as string,
+          input.version as string,
+        );
+        const file = `content/posts/${slug}.md`;
+        return told(project, [file], `Deleted ${file}.`);
       },
     },
     {

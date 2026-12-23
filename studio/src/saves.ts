@@ -2,7 +2,7 @@
  * The save hook (`--save-hook ./on-save.mjs`): a function of the person's
  * own, called after every successful write of a project file the studio
  * makes (a page, a component, a file beside one, `studio.json`, a page
- * deleted), with `{ file, before, after, tool, user }`, for their own
+ * or an article deleted), with `{ file, before, after, tool, user }`, for their own
  * history, backup or git commits.
  *
  * The rules:
