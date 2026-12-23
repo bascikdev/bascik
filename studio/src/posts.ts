@@ -1,8 +1,9 @@
 import { lstatSync } from "node:fs";
-import { readdir, readFile, writeFile } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { basename, join, sep } from "node:path";
 import {
   deleteIfUnchanged,
+  isMissing,
   writeIfUnchanged,
   type Project,
 } from "./project.ts";
@@ -41,6 +42,8 @@ function requireFolder(project: Project) {
   return folder;
 }
 
+const noArticle = (slug: string) => `There is no article named ${slug}.`;
+
 async function source(folder: string, slug: string) {
   // A slug becomes one URL segment and one file name, never a path.
   if (typeof slug !== "string" || slug.length > 80 || !words.test(slug))
@@ -49,10 +52,19 @@ async function source(folder: string, slug: string) {
     );
   const path = join(folder, `${slug}.md`);
   const entry = lstatSync(path, { throwIfNoEntry: false });
-  if (!entry) throw new Error(`There is no article named ${slug}.`);
+  if (!entry) throw new Error(noArticle(slug));
   if (!entry.isFile())
     throw new Error(`The article ${slug} must be a regular file.`);
-  return { path, text: await readFile(path, "utf8") };
+  try {
+    // A disk that ignores case finds Shelf.md as shelf.md: another name, which
+    // an undo or a write would bring back wrong.
+    if (basename(await realpath(path)) !== `${slug}.md`)
+      throw new Error(noArticle(slug));
+    return { path, text: await readFile(path, "utf8") };
+  } catch (error) {
+    // Deleted since the check above.
+    throw isMissing(error) ? new Error(noArticle(slug)) : error;
+  }
 }
 
 // Compare after parsing because Date accepts February 30 and rolls it into March.
@@ -272,7 +284,11 @@ export async function deletePost(
 ) {
   const { path, text } = await source(requireFolder(project), slug);
   if (textHash(text) !== version) throw new Error(staleDelete);
-  await deleteIfUnchanged(path, text, `The article ${slug}`, staleDelete);
+  await deleteIfUnchanged(path, text, {
+    name: `The article ${slug}`,
+    stale: staleDelete,
+    gone: noArticle(slug),
+  });
   return { slug };
 }
 

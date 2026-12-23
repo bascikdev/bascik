@@ -1,3 +1,4 @@
+import { SETTLE_MS } from "../app/src/lib/asked-once.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
 import {
@@ -447,6 +448,10 @@ test("View source opens the file beside the canvas; Ctrl or Cmd+S saves it, and 
     await expect(page.getByTestId("studio-source-close")).toHaveText(
       "Close without saving",
     );
+    // A double click is not the answer (app/src/lib/asked-once.ts).
+    await page.getByTestId("studio-source-close").click({ clickCount: 2 });
+    await expect(editor).toBeVisible();
+    await page.waitForTimeout(SETTLE_MS);
     await page.getByTestId("studio-source-close").click();
     await expect(editor).toBeHidden();
     expect(readFileSync(file, "utf8")).toBe(theirs);

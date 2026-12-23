@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { SETTLE_MS } from "../app/src/lib/asked-once.ts";
 import { choose } from "./menu.ts";
 
 // The content panel: the project's collections (folders of Markdown entries
@@ -119,9 +120,11 @@ test("a file changed since it was opened is not written over; leaving unsaved wo
   );
   expect(readFileSync(MARA, "utf8")).toContain("role: Novelist");
   const back = page.getByTestId("studio-content-back");
-  await back.click();
+  // The double click's second press is not the answer.
+  await back.dblclick();
   await expect(back).toHaveText("Leave without saving");
   await expect(page.getByTestId("studio-content-edit")).toBeVisible();
+  await page.waitForTimeout(SETTLE_MS);
   await back.click();
   await expect(page.getByTestId("studio-content-list")).toBeVisible();
 });

@@ -1,3 +1,4 @@
+import { AskedOnce } from "../../lib/asked-once.ts";
 import { format, type Format } from "../../lib/markdown-format.ts";
 import { say } from "../../lib/words.ts";
 
@@ -11,8 +12,12 @@ import { say } from "../../lib/words.ts";
 //   words in the panel. Leaving an article with unsaved changes asks once.
 // - Delete works as deleting a block does: at once, and Edit, Undo brings the
 //   article back. Undo cannot bring back words that were never saved, so
-//   with unsaved changes it asks once. Only the version that was opened is
-//   deleted; a refusal says why and leaves the article open.
+//   with unsaved changes it asks once (lib/asked-once.ts: a double click is
+//   not the answer). Only the version that was opened is deleted; a refusal
+//   says why and leaves the article open.
+// - After Edit, Undo or Redo the open article is read again. With nothing
+//   unsaved the panel shows what the file holds now, or the list when it is
+//   gone; unsaved words are kept, and the note says what happened.
 // - The preview shows the article's page as last saved (drafts show on the
 //   dev server), and only when the server found the one page that shows
 //   articles; otherwise there is no Preview button.
@@ -102,10 +107,15 @@ const problemOf = (error: unknown): string =>
     : NO_ANSWER;
 const NO_ANSWER =
   "The studio's server is not answering. Reload the studio, then try again.";
+/** The open article's file is gone: the server names it by its file. */
+const GONE =
+  "This article is already deleted. Copy any words you want to keep, then go back to all articles.";
+const refusalOf = (error: string): string =>
+  error.startsWith("There is no article named") ? GONE : error;
 /** Asked once before unsaved words are left behind. */
-let leaveAsked = false;
+const leaveAsked = new AskedOnce(back, close);
 /** Asked once before unsaved words are deleted with their article. */
-let removeAsked = false;
+const removeAsked = new AskedOnce(remove);
 /** A delete on its way: nothing is typed or saved until it is answered. */
 let removing = false;
 
@@ -141,9 +151,9 @@ const dirty = (): boolean => {
 function drawDirty(): void {
   unsaved.hidden = !dirty();
   save.disabled = !dirty();
-  leaveAsked = false;
+  leaveAsked.clear();
   back.textContent = "All articles";
-  removeAsked = false;
+  removeAsked.clear();
   remove.textContent = "Delete article";
 }
 
@@ -191,8 +201,8 @@ async function openPanel(): Promise<void> {
   (open ? title : newTitle).focus();
 }
 
-function closePanel(): void {
-  if (!leave()) return;
+function closePanel(press: MouseEvent): void {
+  if (!leave(press)) return;
   root.hidden = true;
   open = null;
   show("list");
@@ -202,9 +212,8 @@ function closePanel(): void {
 
 /** Leave the open article: true when there is nothing unsaved, or the
     person was told once and asks again. */
-function leave(): boolean {
-  if (!dirty() || leaveAsked) return true;
-  leaveAsked = true;
+function leave(press: MouseEvent): boolean {
+  if (!dirty() || leaveAsked.confirms(press)) return true;
   note.textContent =
     "Your changes are not saved. Save them, or go again to drop them.";
   back.textContent = "Leave without saving";
@@ -221,8 +230,8 @@ if (host) {
   }).observe(host, { attributes: true, attributeFilter: ["data-editing"] });
 }
 close.addEventListener("click", closePanel);
-back.addEventListener("click", () => {
-  if (!leave()) return;
+back.addEventListener("click", (press) => {
+  if (!leave(press)) return;
   open = null;
   show("list");
   void drawList();
@@ -371,8 +380,9 @@ async function saveArticle(): Promise<void> {
       error?: string;
     };
     if (!response.ok || !data.version) {
-      note.textContent =
-        data.error ?? `The studio answered ${response.status}.`;
+      note.textContent = refusalOf(
+        data.error ?? `The studio answered ${response.status}.`,
+      );
       return;
     }
     open = { ...open, ...post, version: data.version };
@@ -396,10 +406,9 @@ async function saveArticle(): Promise<void> {
 
 /* ---- Deleting ---- */
 
-async function removeArticle(): Promise<void> {
+async function removeArticle(press: MouseEvent): Promise<void> {
   if (!open || saving || removing) return;
-  if (dirty() && !removeAsked) {
-    removeAsked = true;
+  if (dirty() && !removeAsked.confirms(press)) {
     note.textContent =
       "Your changes are not saved, and Undo cannot bring them back. Save them, or delete again to drop them too.";
     remove.textContent = "Delete without saving";
@@ -425,7 +434,9 @@ async function removeArticle(): Promise<void> {
     };
     warnings = data.warnings ?? [];
     if (!response.ok) {
-      problem = data.error ?? `The studio answered ${response.status}.`;
+      problem = refusalOf(
+        data.error ?? `The studio answered ${response.status}.`,
+      );
     }
   } catch {
     // No answer is not a refusal: the file may be gone.
@@ -453,10 +464,53 @@ async function removeArticle(): Promise<void> {
   // a text field, whose own undo would take the Undo keys.
   close.focus();
 }
-remove.addEventListener("click", () => void removeArticle());
-// Undo or redo may have brought an article back, or taken one away.
+remove.addEventListener("click", (press) => void removeArticle(press));
+
+/* ---- After Edit, Undo or Redo ---- */
+
+let rereads = 0;
+/** Undo or redo may have changed the open article, taken it away or
+    brought it back: read it again. */
+async function readAgain(): Promise<void> {
+  if (!open || saving || removing) return;
+  const { slug, version, title: name } = open;
+  const turn = ++rereads;
+  let status = 0;
+  let now: Article;
+  try {
+    const response = await fetch(`/api/posts?${new URLSearchParams({ slug })}`);
+    status = response.status;
+    now = (await response.json()) as Article;
+  } catch {
+    // No answer: the canvas says so, and what is on screen stays.
+    return;
+  }
+  // A later read, a save, a delete or another article came first.
+  if (turn !== rereads || saving || removing) return;
+  if (open?.slug !== slug || open.version !== version) return;
+  if (status === 404) {
+    if (dirty()) {
+      note.textContent = GONE;
+      return;
+    }
+    open = null;
+    await drawList();
+    listNote.textContent = `“${name}” was deleted. ${listNote.textContent}`;
+    if (!root.hidden) close.focus();
+  } else if (status === 200 && now.version === version) {
+    // As it was opened: what an earlier undo or redo said no longer holds.
+    note.textContent = "";
+    drawDirty();
+  } else if (status === 200 && !dirty()) {
+    fill(now);
+  } else {
+    note.textContent =
+      "This article changed since you opened it. Copy your changes, close it and open it again.";
+  }
+}
 document.addEventListener("studio:undone", () => {
-  if (!root.hidden && !open) void drawList();
+  if (open) void readAgain();
+  else if (!root.hidden) void drawList();
 });
 
 // Reloading or closing the studio with words not saved asks first.

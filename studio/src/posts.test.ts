@@ -1,6 +1,7 @@
 import {
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   symlink,
@@ -467,4 +468,64 @@ test("what delete_post tells an agent to do brings the article back exactly", as
   await run("delete_post", { slug: "ink", version });
   await run("write_file", { path, source });
   expect(await readFile(file("ink"), "utf8")).toBe(book.replace(/\n/g, "\r\n"));
+});
+
+test("a save and a delete at once: one is refused, and nothing is left behind", async () => {
+  for (let i = 0; i < 50; i++) {
+    await writeFile(file("ink"), book);
+    const post = await readPost(project, "ink");
+    const edited = { ...post, title: "New Ink" };
+    const jobs = [
+      () => savePost(project, "ink", edited, post.version),
+      () => deletePost(project, "ink", post.version),
+      () => deletePost(project, "ink", post.version),
+    ];
+    if (i % 2) jobs.reverse();
+    const results = await Promise.allSettled(jobs.map((job) => job()));
+    expect(results.filter((each) => each.status === "fulfilled")).toHaveLength(
+      1,
+    );
+    for (const each of results)
+      if (each.status === "rejected")
+        expect(each.reason.message).toMatch(
+          /^(This article changed since|There is no article named ink\.$)/,
+        );
+    // Whichever came first is what the disk holds, with no .tmp beside it.
+    const saved =
+      results[i % 2 ? results.length - 1 : 0]!.status === "fulfilled";
+    expect(await readdir(folder)).toEqual(saved ? ["ink.md"] : []);
+    if (saved)
+      expect(await readFile(file("ink"), "utf8")).toContain("title: New Ink");
+    await rm(file("ink"), { force: true });
+  }
+});
+
+test("a save whose article was deleted while it was worked out is refused in plain words, and leaves no file", async () => {
+  await writeFile(file("ink"), book);
+  const post = await readPost(project, "ink");
+  await expect(
+    watchingWrites(
+      (path) => rm(path),
+      () =>
+        savePost(project, "ink", { ...post, title: "New Ink" }, post.version),
+    ),
+  ).rejects.toThrow("This article changed since you opened it.");
+  expect(await readdir(folder)).toEqual([]);
+});
+
+test("a name in another case is not the article, even on a disk that ignores case", async () => {
+  await writeFile(file("Shelf"), draft);
+  const none = "There is no article named shelf.";
+  await expect(readPost(project, "shelf")).rejects.toThrow(none);
+  await expect(deletePost(project, "shelf", textHash(draft))).rejects.toThrow(
+    none,
+  );
+  expect(await readdir(folder)).toEqual(["Shelf.md"]);
+});
+
+test("delete_post says how to delete an article read_post cannot read", async () => {
+  const { description } = studioTools(project).find(
+    (tool) => tool.name === "delete_post",
+  )!;
+  expect(description).toContain("repair its front matter with write_file");
 });

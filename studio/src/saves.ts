@@ -178,7 +178,7 @@ export async function saved(
       }),
     ]);
   } catch (error) {
-    const warning = `The save hook failed for ${file} (${error instanceof Error ? error.message : String(error)}). The file was written; the hook's own record of it may be missing.`;
+    const warning = `The save hook failed for ${file} (${error instanceof Error ? error.message : String(error)}). The file was ${after === null ? "deleted" : "written"}; the hook's own record of it may be missing.`;
     store?.warnings.push(warning);
     console.error(warning);
   } finally {

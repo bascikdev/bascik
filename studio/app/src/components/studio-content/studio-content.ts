@@ -1,3 +1,4 @@
+import { AskedOnce } from "../../lib/asked-once.ts";
 import { format, type Format } from "../../lib/markdown-format.ts";
 import { say } from "../../lib/words.ts";
 
@@ -106,7 +107,7 @@ let shape = { crlf: false, lead: "" };
 let controls = new Map<string, HTMLInputElement>();
 let saving = false;
 let saveAgain = false;
-let leaveAsked = false;
+const leaveAsked = new AskedOnce(back, close);
 /** Counts each move to another view: an answer that comes back after the
     person moved on is dropped, so a slow one never draws over a newer view. */
 let turn = 0;
@@ -183,7 +184,7 @@ const dirty = (): boolean =>
 function drawDirty(): void {
   unsaved.hidden = !dirty();
   save.disabled = !dirty();
-  leaveAsked = false;
+  leaveAsked.clear();
   back.textContent = "All entries";
 }
 
@@ -285,17 +286,16 @@ async function openPanel(): Promise<void> {
 
 /** Leave the open entry: true when there is nothing unsaved, or the person
     was told once and asks again. */
-function leave(): boolean {
-  if (!dirty() || leaveAsked) return true;
-  leaveAsked = true;
+function leave(press: MouseEvent): boolean {
+  if (!dirty() || leaveAsked.confirms(press)) return true;
   note.textContent =
     "Your changes are not saved. Save them, or go again to drop them.";
   back.textContent = "Leave without saving";
   return false;
 }
 
-function closePanel(): void {
-  if (!leave()) return;
+function closePanel(press: MouseEvent): void {
+  if (!leave(press)) return;
   turn++;
   root.hidden = true;
   open = null;
@@ -315,12 +315,12 @@ if (host) {
   }).observe(host, { attributes: true, attributeFilter: ["data-editing"] });
 }
 close.addEventListener("click", closePanel);
-up.addEventListener("click", () => {
-  if (only) closePanel();
+up.addEventListener("click", (press) => {
+  if (only) closePanel(press);
   else void drawCollections();
 });
-back.addEventListener("click", () => {
-  if (!leave()) return;
+back.addEventListener("click", (press) => {
+  if (!leave(press)) return;
   open = null;
   void drawList();
 });
