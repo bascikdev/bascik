@@ -65,11 +65,11 @@
     "vscode-languageserver-textdocument": "^1.0.16"
   },
   "devDependencies": {
-    "@types/node": "^24.19.1",
+    "@types/node": "^24.19.5",
     "@vitest/coverage-v8": "^5.1.1",
     "typescript": "^7.0.2",
     "typescript-6": "npm:typescript@^6.0.3",
-    "vite": "^8.3.8",
+    "vite": "^8.4.4",
     "vitest": "^5.1.1"
   },
   "peerDependencies": {
