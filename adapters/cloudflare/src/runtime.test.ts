@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, vi } from "vitest";
 import {
+  bodyLimitToCount,
   createCloudflareWorker,
   stripBase,
   type CloudflareEnv,
@@ -1295,5 +1296,69 @@ describe("createCloudflareWorker: the exact bytes of a report (shared output pol
     expect(await kept.text()).toBe(
       "<main><b>\u001b[31mred\u001b[0m</b></main>",
     );
+  });
+});
+
+describe("the request body limit (http.maxBodySize)", () => {
+  const post = (headers: RequestInit["headers"], body = "x".repeat(30)) =>
+    new Request("https://example.com/api/books", {
+      method: "POST",
+      headers,
+      body,
+    });
+  const answer = async (request: Request, maxBodySize?: number) => {
+    let handled: Request | undefined;
+    const w = worker(
+      graphOf({
+        apiRoutes: [
+          {
+            path: "/api/books",
+            filePath: "src/api/books.ts",
+            paramNames: [],
+            isDynamic: false,
+            load: async () => ({
+              POST: async (req: Request) => {
+                handled = req;
+                return new Response(await req.text());
+              },
+            }),
+            maxBodySize,
+          },
+        ],
+      }),
+    );
+    const res = await w.fetch(request, {}, ctx());
+    return { res, handled };
+  };
+
+  it("413, with the security headers, for a body over the route's limit", async () => {
+    for (const headers of [{}, { "content-length": "30" }]) {
+      const { res } = await answer(post(headers as RequestInit["headers"]), 20);
+      expect(res.status).toBe(413);
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(await res.text()).toBe("Payload Too Large");
+    }
+  });
+
+  it("a request framed by a Content-Length within the limit reaches the handler untouched", async () => {
+    const request = post({ "content-length": "30" });
+    expect((await answer(request, 30)).handled).toBe(request);
+  });
+
+  it("without a limit, or without one in the graph, nothing is refused", async () => {
+    expect((await answer(post({}), 0)).res.status).toBe(200);
+    expect((await answer(post({}))).res.status).toBe(200);
+  });
+
+  it("bodyLimitToCount trusts a Content-Length only where it frames the body", () => {
+    const count = (headers: RequestInit["headers"]) =>
+      bodyLimitToCount(post(headers), 20);
+    expect(count({ "content-length": "20" })).toBeUndefined();
+    expect(count({ "content-length": "21" })).toBe(20);
+    expect(count({ "content-length": "abc" })).toBe(20);
+    expect(count({})).toBe(20);
+    expect(
+      count({ "content-length": "5", "transfer-encoding": "chunked" }),
+    ).toBe(20);
   });
 });

@@ -16,7 +16,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import http from "node:http";
 import {
   access,
@@ -2508,3 +2508,162 @@ describe.each(Object.keys(TOGGLE_CASES) as (keyof typeof TOGGLE_CASES)[])(
     });
   },
 );
+
+/**
+ * `http.maxBodySize` (and its per-route override) on both hosts. Bodies go
+ * over a raw socket: `fetch` sets the framing itself, and these cases are
+ * about the framing, a length that is absent, wrong, or never reached.
+ */
+describe("http.maxBodySize: Node oracle versus local workerd", () => {
+  let root: string;
+  let node: NodeOracle;
+  let cloudflare: Harness;
+
+  beforeAll(async () => {
+    root = await createServerlessFixture("body-limit", {
+      http: {
+        maxBodySize: 1000,
+        apiRoutes: { "/api/upload": { maxBodySize: 5000 } },
+      },
+    });
+    await buildServerlessFixture(root, "cloudflare-workers");
+    node = await startNodeServer(root);
+    cloudflare = await startHarness({
+      projectRoot: root,
+      target: "cloudflare-workers",
+      r2Buckets: ["COVERS"],
+    });
+  }, 180_000);
+
+  afterAll(async () => {
+    await cloudflare?.dispose();
+    await node?.stop();
+    if (root) await cleanupServerlessFixture(root);
+  });
+
+  /** Send `request` as written and resolve with the status line's code and the text received by then. */
+  const raw = (
+    base: URL,
+    request: string,
+  ): Promise<{ status: number; text: string }> =>
+    new Promise((done, fail) => {
+      const socket = connect(Number(base.port), base.hostname);
+      let text = "";
+      const watchdog = setTimeout(() => {
+        socket.destroy();
+        fail(new Error(`no answer within 10 s; received: ${text}`));
+      }, 10_000);
+      socket.setEncoding("utf8");
+      socket.on("data", (data: string) => {
+        text += data;
+        // The head and the start of the body are all these cases read; the
+        // connection may stay open.
+        const status = /^HTTP\/1\.1 (\d{3})/.exec(text);
+        if (!status || !/\r\n\r\n[^]+/.test(text)) return;
+        clearTimeout(watchdog);
+        socket.destroy();
+        done({ status: Number(status[1]), text });
+      });
+      socket.on("error", (err) => {
+        clearTimeout(watchdog);
+        fail(err);
+      });
+      socket.write(request);
+    });
+
+  const head = (method: string, path: string, headers: string[]): string =>
+    [`${method} ${path} HTTP/1.1`, "Host: localhost", ...headers, "", ""].join(
+      "\r\n",
+    );
+  const chunk = (size: number): string =>
+    `${size.toString(16)}\r\n${"b".repeat(size)}\r\n`;
+  const CHUNKED = "Transfer-Encoding: chunked";
+  const END = "0\r\n\r\n";
+
+  const bothRaw = async (request: string) => ({
+    node: await raw(node.url, request),
+    cf: await raw(cloudflare.url, request),
+  });
+
+  it.each([
+    [
+      "a declared length over the limit",
+      head("POST", "/api/echo", ["Content-Length: 1001"]) + "b".repeat(1001),
+    ],
+    [
+      "a declared length over the limit, of which nothing is sent",
+      head("POST", "/api/echo", ["Content-Length: 1001"]),
+    ],
+    [
+      "a declared length over the limit, for a handler that never reads",
+      head("POST", "/api/unread", ["Content-Length: 1001"]) + "b".repeat(1001),
+    ],
+    [
+      "no length, over the limit",
+      head("POST", "/api/echo", [CHUNKED]) + chunk(600) + chunk(401) + END,
+    ],
+    [
+      "no length, over the limit, and the body never ends",
+      head("POST", "/api/echo", [CHUNKED]) + chunk(600) + chunk(401),
+    ],
+    [
+      "over the route's own limit, with no length",
+      head("POST", "/api/upload", [CHUNKED]) + chunk(5001) + END,
+    ],
+  ])("answers 413 on both hosts: %s", async (_name, request) => {
+    const r = await bothRaw(request);
+    expect(r.node.status, "node").toBe(413);
+    expect(r.cf.status, "cloudflare").toBe(413);
+    expect(r.cf.text).toContain("Payload Too Large");
+  });
+
+  it.each([
+    [
+      "exactly the limit, declared",
+      head("POST", "/api/echo", ["Content-Length: 1000"]) + "b".repeat(1000),
+      201,
+    ],
+    [
+      "exactly the limit, with no length",
+      head("POST", "/api/echo", [CHUNKED]) + chunk(600) + chunk(400) + END,
+      201,
+    ],
+    [
+      "under the route's own limit and over the global one",
+      head("POST", "/api/upload", [CHUNKED]) + chunk(5000) + END,
+      200,
+    ],
+    [
+      "no length, over the limit, for a handler that never reads",
+      head("POST", "/api/unread", [CHUNKED]) + chunk(1001) + END,
+      200,
+    ],
+    [
+      "a method the route does not export stays 405",
+      head("PUT", "/api/echo", ["Content-Length: 1001"]) + "b".repeat(1001),
+      405,
+    ],
+  ])("agrees with Node: %s", async (_name, request, status) => {
+    const r = await bothRaw(request);
+    expect(r.node.status, "node").toBe(status);
+    expect(r.cf.status, "cloudflare").toBe(status);
+  });
+
+  it("does not trust a Content-Length sent beside a chunked body", async () => {
+    // Node refuses the pair as malformed; workerd passes both headers on
+    // and frames the body by its chunks.
+    const request =
+      head("POST", "/api/echo", ["Content-Length: 5", CHUNKED]) +
+      chunk(1001) +
+      END;
+    expect((await raw(cloudflare.url, request)).status).toBe(413);
+  });
+
+  it("a body with a declared length can still go straight to R2", async () => {
+    const res = await cloudflare.fetch("/api/store", {
+      method: "POST",
+      body: "b".repeat(900),
+    });
+    expect(await res.json()).toEqual({ stored: 900 });
+  });
+});

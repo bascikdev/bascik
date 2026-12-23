@@ -9,6 +9,20 @@ Entries cover every Bascik package: `@bascik/bascik`, `create-bascik`,
 the VS Code extension, and the public agent skills. A bullet names its package when
 it is not `@bascik/bascik`.
 
+## [Unreleased]
+
+### Added
+
+- Custom adapters: each API route in the `SiteGraph` has `maxBodySize`, its `http.apiRoutes` entry or else `http.maxBodySize`, and `dispatchApiHandler` takes a `maxBodySize` option that answers `413` for a larger body. Pass `api.route.maxBodySize` to it so your host applies the site's limit; without it nothing changes. Released in `@bascik/bascik` 1.4.0. See [Custom Adapters](https://bascik.dev/deployment/custom-adapters#reference-sitegraph).
+
+### Changed
+
+- `@bascik/adapter-cloudflare` 1.1.0 and `@bascik/adapter-netlify` 1.1.0 require `@bascik/bascik` `^1.4.0` (their peer range was `^1.2.0`), for the body limit below. Update `@bascik/bascik` with the adapter.
+
+### Fixed
+
+- `@bascik/adapter-cloudflare` 1.1.0 and `@bascik/adapter-netlify` 1.1.0: [`http.maxBodySize`](https://bascik.dev/configuration#http), and a route's own `maxBodySize` in `http.apiRoutes`, now apply to API routes on Cloudflare and Netlify as they do on `bascik --server`. A larger request body gets `413 Payload Too Large`, also when the client sends no length, and Bascik stops reading at the limit. Before, neither host applied them. The default is 1 MB, so if a deployed route takes larger bodies, such as uploads, give it a limit before you update: `http: { apiRoutes: { "/api/upload": { maxBodySize: 26214400 } } }`.
+
 ## [1.3.0] - 2026-12-21
 
 ### Added

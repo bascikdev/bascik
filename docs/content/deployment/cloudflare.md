@@ -863,7 +863,14 @@ Provider limits are deployment constraints, not Bascik defaults, and they change
 - **Client disconnects during a stream.** Local workerd does not report a disconnect while a streamed slot is still waiting, so an abandoned stream job, or a component script nested in one, runs until `scripts.timeout`; `bascik --server` aborts it at once. Pass the `signal` to your I/O anyway, and keep `scripts.timeout` short.
 - **Database connections.** Use HTTP-based drivers or Cloudflare's connection products; a raw TCP pool that assumes a long-lived process does not fit the model.
 - **No per-IP rate limit.** `http.rateLimit` is part of `bascik --server`; the Worker does not limit requests per IP. Use Cloudflare's [WAF rate limiting rules](https://developers.cloudflare.com/waf/rate-limiting-rules/) for the routes that need one, such as API routes and pages with server scripts.
-- **No `http.maxBodySize`.** The Worker does not apply `http.maxBodySize` to API request bodies; Cloudflare's request body limit for your plan applies instead (see the [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)). For a smaller cap, check the `content-length` header in your handler and answer 413, or add a WAF rule.
+- **Request body size.** [`http.maxBodySize`](/configuration#http) (1 MB by default) and a route's own `maxBodySize` in `http.apiRoutes` apply in the Worker as they do on `bascik --server`. A larger body gets `413 Payload Too Large`:
+  - before the handler runs, when the request's `Content-Length` is over the limit
+  - as the handler reads, when the request has no `Content-Length` (a streamed or chunked body); the Worker stops reading at the limit
+  - Cloudflare's own request body limit for your plan still applies above yours; see the [Workers limits](https://developers.cloudflare.com/workers/platform/limits/).
+
+  For uploads, raise the limit of that route only: `http: { apiRoutes: { "/api/upload": { maxBodySize: 26214400 } } }`. A body with a `Content-Length` within the limit reaches your handler as Cloudflare sent it, so `env.BUCKET.put(key, request.body)` works; R2 refuses a stream with no known length.
+
+  If another Worker calls this one through a service binding with a body it changed, it must remove or correct the `Content-Length` it copied, because HTTP does not check that header between Workers.
 
 ## Streaming and caching behavior
 
