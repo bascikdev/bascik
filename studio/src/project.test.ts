@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -25,6 +26,7 @@ import {
   listPages,
   MAX_SOURCE_BYTES,
   openProject,
+  pageExists,
   readComponent,
   readPage,
   routeOf,
@@ -339,4 +341,39 @@ test("a config whose roots cannot be read stops the start with why", async () =>
       withConfig("bascik.config.mjs", "export default {"),
     ),
   ).rejects.toThrow(/bascik\.config\.mjs could not be read: /);
+});
+
+test("a write that fails removes its temporary file", async () => {
+  const project = testProject();
+  // A folder where the file should go: the last step, the rename, fails.
+  mkdirSync(join(project.pagesDir, "taken.html"));
+  const before = readdirSync(project.pagesDir);
+  await expect(writePage(project, "taken.html", "words")).rejects.toThrow();
+  expect(readdirSync(project.pagesDir)).toEqual(before);
+});
+
+test("a delete waits for a save of the same page already begun, so the page is gone after both", async () => {
+  const project = testProject();
+  for (let round = 0; round < 20; round++) {
+    await writePage(project, "ink.html", "old");
+    const saving = writePage(project, "ink.html", "new");
+    await Promise.resolve();
+    await Promise.all([saving, deletePage(project, "ink.html")]);
+    expect(pageExists(project, "ink.html")).toBe(false);
+  }
+});
+
+test("a page that cannot be deleted says why in plain words", async () => {
+  const project = testProject();
+  await writePage(project, "drafts/ink.html", "words");
+  const folder = join(project.pagesDir, "drafts");
+  chmodSync(folder, 0o500);
+  try {
+    await expect(deletePage(project, "drafts/ink.html")).rejects.toThrow(
+      /^drafts\/ink\.html could not be deleted \(no permission\)\.$/,
+    );
+  } finally {
+    chmodSync(folder, 0o700);
+  }
+  expect(await readPage(project, "drafts/ink.html")).toBe("words");
 });

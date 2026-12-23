@@ -308,6 +308,23 @@ async function writeWhole(path: string, source: string): Promise<void> {
 export const isMissing = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException).code === "ENOENT";
 
+/** Why the disk refused, in plain words. */
+const REFUSALS: Record<string, string> = {
+  EACCES: "no permission",
+  EPERM: "no permission",
+  EROFS: "the disk is read-only",
+  ENOSPC: "the disk is full",
+  EDQUOT: "the disk is full",
+  EBUSY: "another program is using it",
+};
+
+/** A failed read, write or delete's reason, for a person's message. */
+export function reasonOf(error: unknown): string {
+  const { code, message } = error as NodeJS.ErrnoException;
+  if (code === undefined) return message;
+  return REFUSALS[code] ?? `error ${code}`;
+}
+
 const turns = new Map<string, Promise<unknown>>();
 /**
  * Run `job` after the ones already changing the file at `path`, so in this
@@ -326,17 +343,19 @@ async function inTurn<T>(path: string, job: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Run `job` holding the turn of every file in `paths`. Only undo holds more
- * than one, and one undo runs at a time, so two never wait for each other.
+ * Run `job` holding the turn of every file in `paths`. They are taken in one
+ * order, whoever asks, so two such jobs never wait for each other.
  */
 export const inTurns = <T>(
   paths: readonly string[],
   job: () => Promise<T>,
 ): Promise<T> =>
-  [...new Set(paths)].reduceRight<() => Promise<T>>(
-    (inner, path) => () => inTurn(path, inner),
-    job,
-  )();
+  [...new Set(paths)]
+    .sort()
+    .reduceRight<() => Promise<T>>(
+      (inner, path) => () => inTurn(path, inner),
+      job,
+    )();
 
 /**
  * Put `after` in the file at `path` in place of `before`, which is what was
@@ -408,7 +427,7 @@ export async function deleteIfUnchanged(
       if (isMissing(error)) throw new Error(gone);
       if ((error as NodeJS.ErrnoException).code === undefined) throw error;
       throw new Error(
-        `${name} could not be deleted (${(error as Error).message}). Nothing was changed.`,
+        `${name} could not be deleted (${reasonOf(error)}). Nothing was changed.`,
       );
     }
     let problem = "";
@@ -416,7 +435,7 @@ export async function deleteIfUnchanged(
       if (!(await removeAside(aside, path, expected))) problem = stale;
     } catch (error) {
       if (error instanceof NotPutBack) throw error;
-      problem = `${name} could not be deleted (${(error as Error).message}). Nothing was changed.`;
+      problem = `${name} could not be deleted (${reasonOf(error)}). Nothing was changed.`;
     }
     if (problem !== "") throw new Error(problem);
   });
@@ -443,56 +462,70 @@ async function removeAside(
   return removed;
 }
 
-/** A file's text, or null when there is none or it cannot be read. */
+/** A file's text, or null when there is no file. */
 export async function textOf(path: string): Promise<string | null> {
-  if (!existsSync(path)) return null;
   try {
     return await readFile(path, "utf8");
-  } catch {
-    return null;
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
   }
 }
 
 /**
- * Make the file at `path` hold `after` where it holds `before` (null: no
- * file), or answer false and leave it. For undo, inside `inTurns`: nothing
- * in this process can come between the look and the change. Of another
- * process's save, a delete and a file put back lose nothing; a file
- * replaced has the same moment `writeIfUnchanged` has.
+ * Write `text` to a temporary file beside `path`, making the folder when it
+ * is not there, and answer its name. `path` itself is not touched.
  */
-export async function changeIfHolds(
+export async function writeBeside(path: string, text: string): Promise<string> {
+  const temporary = temporaryName(path);
+  await mkdir(dirname(path), { recursive: true });
+  try {
+    await writeFile(temporary, text);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  return temporary;
+}
+
+/**
+ * Make the file at `path` hold `after` where it holds `before` (null: no
+ * file), or answer false and leave it. `temporary` is what `writeBeside`
+ * made: it holds `after` (nothing, for a delete), and is gone afterwards.
+ * For undo, inside `inTurns`: nothing in this process can come between the
+ * look and the change. Of another process's save, a delete and a file put
+ * back lose nothing; a file replaced has the same moment `writeIfUnchanged`
+ * has.
+ */
+export async function putInPlace(
+  temporary: string,
   path: string,
   before: string | null,
   after: string | null,
 ): Promise<boolean> {
-  if ((await textOf(path)) !== before) return false;
-  const temporary = temporaryName(path);
-  if (after === null) {
-    if (before === null) return true;
-    try {
-      await rename(path, temporary);
-    } catch (error) {
-      if (isMissing(error)) return false;
-      throw error;
-    }
-    return removeAside(temporary, path, Buffer.from(before));
-  }
-  await mkdir(dirname(path), { recursive: true });
+  let movedAside = false;
   try {
-    await writeFile(temporary, after);
-    if (before !== null) await rename(temporary, path);
+    if ((await textOf(path)) !== before) return false;
+    if (after === null) {
+      await rename(path, temporary);
+      movedAside = true;
+    } else if (before !== null) await rename(temporary, path);
     else await copyFile(temporary, path, constants.COPYFILE_EXCL);
-    return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "EEXIST" || (after === null && isMissing(error))) return false;
     throw error;
   } finally {
-    await rm(temporary, { force: true });
+    // Moved aside, it is the person's own file: removeAside looks after it.
+    if (!movedAside) {
+      await rm(temporary, { force: true }).catch(() => undefined);
+    }
   }
+  return !movedAside || removeAside(temporary, path, Buffer.from(before ?? ""));
 }
 
 /** The one failure of a delete that leaves the file out of its place. */
-class NotPutBack extends Error {}
+export class NotPutBack extends Error {}
 
 /** Move a file back to its name, unless a newer file has it. A copy, since
     a rename would replace that file. */
@@ -502,7 +535,7 @@ async function putBack(aside: string, path: string): Promise<void> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
       throw new NotPutBack(
-        `${basename(path)} was not deleted, but it could not be put back in its place either (${(error as Error).message}). Its words are in ${basename(aside)}, beside it.`,
+        `${basename(path)} was not deleted, but it could not be put back in its place either (${reasonOf(error)}). Its words are in ${basename(aside)}, beside it.`,
       );
     }
   }
@@ -539,7 +572,15 @@ export async function deletePage(
   if (!existsSync(file)) throw new Error(`There is no page ${page}.`);
   const before = await inTurn(file, async () => {
     const held = await textBefore(file);
-    await rm(file);
+    try {
+      await rm(file);
+    } catch (error) {
+      throw new Error(
+        isMissing(error)
+          ? `There is no page ${page}.`
+          : `${page} could not be deleted (${reasonOf(error)}).`,
+      );
+    }
     return held;
   });
   await saved(file, before, null);

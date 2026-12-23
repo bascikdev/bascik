@@ -1,9 +1,17 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { History, labelFor, MAX_STEPS } from "./undo.ts";
+import { History, labelFor, MAX_STEPS, putFiles } from "./undo.ts";
 
 let root: string;
 const at = (name: string) => join(root, name);
@@ -74,7 +82,7 @@ test("a change made since is never overwritten: nothing is written and the step 
   ]);
   await writeFile(at("b.html"), "the assistant's");
   await expect(history.undo(root)).rejects.toThrow(
-    /b\.html changed after that .* Nothing was undone\./,
+    /^Nothing was undone: b\.html changed after that /,
   );
   expect(await text("a.html")).toBe("two");
   expect(await text("b.html")).toBe("the assistant's");
@@ -133,6 +141,8 @@ test("labels name the change in plain words", () => {
   expect(labelFor("POST /api/element", { op: "something new" })).toBe("change");
   expect(labelFor("POST /api/new-page", {})).toBe("new page");
   expect(labelFor("PUT /api/page", {})).toBe("copy of a page");
+  expect(labelFor("POST /api/build", {})).toBeNull();
+  expect(labelFor("POST /api/frame", {})).toBeNull();
   expect(labelFor("POST /api/posts", {})).toBe("article");
   expect(labelFor("DELETE /api/posts", {})).toBe("delete of an article");
 });
@@ -192,7 +202,9 @@ test("a step whose files could not be written stays, and a newer one stays newes
   history.record("newer", [
     { path: at("b.html"), before: "one", after: "two" },
   ]);
-  await expect(undone).rejects.toThrow("EACCES");
+  await expect(undone).rejects.toThrow(
+    /^Nothing was undone: a\.html could not be written \(no permission\)\.$/,
+  );
   await chmod(root, 0o700);
   expect(history.done.map((step) => step.label)).toEqual([
     "text change",
@@ -211,4 +223,162 @@ test("undone files whose save hook fails can still be redone", async () => {
   ).rejects.toThrow("Not saved.");
   expect(await text("a.html")).toBe("one");
   expect(history.state()).toEqual({ undo: null, redo: "text change" });
+});
+
+/** src/pages/index.html, and about/index.html in a folder of its own: one
+    step wrote both, about first, so undo writes Home first. */
+async function twoPages(): Promise<{ home: string; about: string }> {
+  const home = at("src/pages/index.html");
+  const about = at("src/pages/about/index.html");
+  await mkdir(at("src/pages/about"), { recursive: true });
+  await writeFile(home, "two");
+  await writeFile(about, "two");
+  return { home, about };
+}
+
+test.each(["undo", "redo"] as const)(
+  "an %s changes nothing when one of its files cannot be written, and works once it can",
+  async (direction) => {
+    const { home, about } = await twoPages();
+    const history = new History();
+    history.record("move", [
+      {
+        path: direction === "undo" ? about : home,
+        before: "one",
+        after: "two",
+      },
+      {
+        path: direction === "undo" ? home : about,
+        before: "one",
+        after: "two",
+      },
+    ]);
+    if (direction === "redo") await history.undo(root);
+    const [now, then] = direction === "undo" ? ["two", "one"] : ["one", "two"];
+    const folder = at("src/pages/about");
+    await chmod(folder, 0o500);
+    try {
+      await expect(history[direction](root)).rejects.toThrow(
+        `Nothing was ${direction === "undo" ? "undone" : "redone"}: About could not be written (no permission).`,
+      );
+    } finally {
+      await chmod(folder, 0o700);
+    }
+    expect(await readFile(home, "utf8")).toBe(now);
+    expect(await readFile(about, "utf8")).toBe(now);
+    expect(await readdir(at("src/pages"))).toEqual(["about", "index.html"]);
+    expect(await readdir(folder)).toEqual(["index.html"]);
+
+    expect(await history[direction](root)).toBe("move");
+    expect(await readFile(home, "utf8")).toBe(then);
+    expect(await readFile(about, "utf8")).toBe(then);
+  },
+);
+
+test("the page that could not be written is named as the person knows it", async () => {
+  const { home } = await twoPages();
+  const history = new History();
+  history.record("text change", [{ path: home, before: "one", after: "two" }]);
+  await chmod(at("src/pages"), 0o500);
+  try {
+    await expect(history.undo(root)).rejects.toThrow(
+      /^Nothing was undone: Home could not be written \(no permission\)\.$/,
+    );
+  } finally {
+    await chmod(at("src/pages"), 0o700);
+  }
+});
+
+test("a file in a folder that cannot be written is not deleted, and no other file changes", async () => {
+  const { home, about } = await twoPages();
+  const history = new History();
+  history.record("new page", [
+    { path: about, before: null, after: "two" },
+    { path: home, before: "one", after: "two" },
+  ]);
+  await chmod(at("src/pages/about"), 0o500);
+  try {
+    await expect(history.undo(root)).rejects.toThrow(
+      "Nothing was undone: About could not be deleted (no permission).",
+    );
+  } finally {
+    await chmod(at("src/pages/about"), 0o700);
+  }
+  expect(await readFile(home, "utf8")).toBe("two");
+  expect(await readFile(about, "utf8")).toBe("two");
+});
+
+test("a file that cannot be read is not called changed, and its step stays", async () => {
+  const history = new History();
+  await writeFile(at("a.html"), "two");
+  history.record("text change", [
+    { path: at("a.html"), before: "one", after: "two" },
+  ]);
+  await chmod(at("a.html"), 0o000);
+  await expect(history.undo(root)).rejects.toThrow(
+    "Nothing was undone: a.html could not be read (no permission).",
+  );
+  await chmod(at("a.html"), 0o600);
+  expect(await history.undo(root)).toBe("text change");
+});
+
+test("a file that already holds the wanted text is skipped, and the save hook does not hear of it", async () => {
+  const history = new History();
+  await writeFile(at("a.html"), "one");
+  await writeFile(at("b.html"), "two");
+  history.record("move", [
+    { path: at("a.html"), before: "one", after: "two" },
+    { path: at("b.html"), before: "one", after: "two" },
+  ]);
+  const heard: string[] = [];
+  await history.undo(root, async (path) => void heard.push(path));
+  expect(await text("b.html")).toBe("one");
+  expect(heard).toEqual([at("b.html")]);
+});
+
+test("at most MAX_STEPS steps are kept when a step goes back in", async () => {
+  const history = new History();
+  for (let i = 0; i < MAX_STEPS; i++) {
+    await writeFile(at(`${i}.html`), "x");
+    history.record(`step ${i}`, [
+      { path: at(`${i}.html`), before: null, after: "x" },
+    ]);
+  }
+  await history.undo(root);
+  // "newer" is made once the redo has begun, so the step goes in before it.
+  const redone = history.redo(root);
+  while (history.undone.length > 0) await Promise.resolve();
+  history.record("newer", [{ path: at("n.html"), before: null, after: "n" }]);
+  await redone;
+  history.record("newest", [{ path: at("m.html"), before: null, after: "m" }]);
+  expect(history.done).toHaveLength(MAX_STEPS);
+  expect(history.done.slice(-3).map((step) => step.label)).toEqual([
+    `step ${MAX_STEPS - 1}`,
+    "newer",
+    "newest",
+  ]);
+});
+
+test("two jobs that want the same files in opposite orders both finish", async () => {
+  await writeFile(at("a.html"), "1");
+  await writeFile(at("b.html"), "1");
+  const change = (name: string, before: string, after: string) => ({
+    path: at(name),
+    before,
+    after,
+  });
+  const [first, second] = await Promise.all([
+    putFiles(
+      root,
+      [change("a.html", "1", "2"), change("b.html", "1", "2")],
+      "undone",
+    ),
+    putFiles(
+      root,
+      [change("b.html", "2", "3"), change("a.html", "2", "3")],
+      "undone",
+    ),
+  ]);
+  expect([first.problem, second.problem]).toEqual([null, null]);
+  expect([await text("a.html"), await text("b.html")]).toEqual(["3", "3"]);
 });

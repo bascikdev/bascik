@@ -50,8 +50,17 @@ interface Context {
   tool: string;
   user?: string;
   warnings: string[];
-  /** Every file written, for undo (undo.ts), when the change keeps them. */
-  journal?: { path: string; before: string | null; after: string | null }[];
+  /** Every file written so far, when the change keeps them. */
+  journal?: Written[];
+  /** Told of each of them, at once. */
+  onWritten?: (file: Written) => void;
+}
+
+/** A file written, with its text before and after (null: no file). */
+interface Written {
+  path: string;
+  before: string | null;
+  after: string | null;
 }
 const context = new AsyncLocalStorage<Context>();
 
@@ -112,29 +121,25 @@ export async function textBefore(path: string): Promise<string | null> {
 
 /**
  * Run a tool or an API change, collecting the save hook's warnings for its
- * answer. With `journal`, every file it writes is collected too, with its
- * text before and after, for undo; they are handed to `journal` whether
- * the change finished or failed part way, so what was written can be taken
- * back.
+ * answer. With `onWritten`, every file it writes is kept too, with its text
+ * before and after, and `onWritten` hears of each as soon as it is written,
+ * before the save hook does. Undo needs that: the hook may take its whole
+ * time, and what was written before a failure must be taken back too.
  */
 export async function withSaves<T>(
   tool: string,
   user: string | undefined,
   run: () => Promise<T>,
-  journal?: (files: NonNullable<Context["journal"]>) => void,
+  onWritten?: (file: Written) => void,
 ): Promise<{ value: T; warnings: string[] }> {
   const store: Context = {
     tool,
     user,
     warnings: [],
-    ...(journal ? { journal: [] } : {}),
+    ...(onWritten ? { journal: [], onWritten } : {}),
   };
-  try {
-    const value = await context.run(store, run);
-    return { value, warnings: store.warnings };
-  } finally {
-    if (journal && store.journal!.length > 0) journal(store.journal!);
-  }
+  const value = await context.run(store, run);
+  return { value, warnings: store.warnings };
 }
 
 /**
@@ -142,11 +147,8 @@ export async function withSaves<T>(
  * before and after, when it keeps them (`journal`); else none. Read by
  * changes.ts to tell the canvas where on a page an agent worked.
  */
-export const writtenSoFar = (): readonly {
-  path: string;
-  before: string | null;
-  after: string | null;
-}[] => context.getStore()?.journal ?? [];
+export const writtenSoFar = (): readonly Written[] =>
+  context.getStore()?.journal ?? [];
 
 /** Call the save hook, if there is one, after a file was written. */
 export async function saved(
@@ -156,6 +158,7 @@ export async function saved(
 ): Promise<void> {
   const store = context.getStore();
   store?.journal?.push({ path, before, after });
+  store?.onWritten?.({ path, before, after });
   if (!hooked) return;
   const file = relative(hooked.root, path).split(sep).join("/");
   const event: SaveEvent = {
