@@ -903,7 +903,7 @@ The linter reports `API route method export "get" must be uppercase ("GET")` and
 
 ### 413 Payload Too Large
 
-The request body exceeded `http.maxBodySize` (1 MB by default). Bascik answers with a plain-text `Payload Too Large` body and `Connection: close`. Raise the limit in `bascik.config.ts` if the payload is legitimate. See [Request Body Handling and Streaming](/api-routes#request-body-handling-and-streaming).
+The request body exceeded `http.maxBodySize` (1 MB by default). Bascik answers with a plain-text `Payload Too Large` body, on `bascik --server` with `Connection: close`. Raise the limit in `bascik.config.ts` if the payload is legitimate. See [Request Body Handling and Streaming](/api-routes#request-body-handling-and-streaming).
 
 ### 504 Gateway Timeout
 

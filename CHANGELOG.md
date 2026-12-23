@@ -11,17 +11,30 @@ it is not `@bascik/bascik`.
 
 ## [Unreleased]
 
+### Added
+
+- Custom adapters: each API route in the `SiteGraph` has `maxBodySize`, its `http.apiRoutes` entry or else `http.maxBodySize`, and `dispatchApiHandler` takes a `maxBodySize` option that answers `413` for a larger body and gives a `GET` or `HEAD` handler no body. Pass `api.route.maxBodySize` to it so your host applies the site's limit; without it nothing changes. Released in `@bascik/bascik` 1.4.0. See [Custom Adapters](https://bascik.dev/deployment/custom-adapters#reference-sitegraph).
+
 ### Changed
 
+- `@bascik/adapter-cloudflare` 1.1.0 and `@bascik/adapter-netlify` 1.1.0 require `@bascik/bascik` `^1.4.0` (their peer range was `^1.2.0`), for the body limit below. Update `@bascik/bascik` with the adapter.
 - `create-bascik` 1.2.0: the tests of a new project can be told not to send real email. `npm test` and `npm run e2e` run with `BASCIK_CHECKS=1`, so an API route or server script can skip the one call that sends mail or reaches a paid service (`if (process.env.BASCIK_CHECKS !== "1") await sendEmail(...)`). Nothing is skipped unless your code reads it; read it in API routes and server scripts, not in build scripts, because the browser tests leave their build in `dist/`. For an existing project, add `BASCIK_CHECKS: "1"` to `webServer.env` in `e2e/playwright.config.ts` and to `test.env` in `vite.config.ts`. The `bascik-testing` and `bascik-scripts` agent skills say the same. See [Keep Tests from Sending Real Messages](https://bascik.dev/testing/e2e-testing#keep-tests-from-sending-real-messages).
 - `create-bascik` 1.2.0: `npm run e2e` no longer tests a server that is already running on port 8080, such as `npm run dev`, which is not the production build and would send for real. Playwright stops before any test, so stop your own server first. For an existing project, set `webServer.reuseExistingServer` to `false` in `e2e/playwright.config.ts`.
 
 ### Fixed
 
+- `bascik --server` and the dev server: an error an API route handler throws itself that happens to be named `PayloadTooLargeError` is now logged and answered `500`, like any other error. Before, it was answered `413` and not logged, even when the request body was within `http.maxBodySize`. Released in `@bascik/bascik` 1.4.0.
+- `@bascik/adapter-cloudflare` 1.1.0 and `@bascik/adapter-netlify` 1.1.0: [`http.maxBodySize`](https://bascik.dev/configuration#http), and a route's own `maxBodySize` in `http.apiRoutes`, now apply to API routes on Cloudflare and Netlify as they do on `bascik --server`. A larger request body gets `413 Payload Too Large`; when the client sends no length, that happens as the handler reads the body, and Bascik stops reading at the limit. Before, neither host applied them. Two more things now match `bascik --server` on Cloudflare: a `GET` or `HEAD` handler gets no request body, and a body sent without a `Content-Length` is a plain stream, so `getReader({ mode: "byob" })` on it throws (use `getReader()`). A route with `maxBodySize: 0` keeps the old behavior. The default is 1 MB, so if a deployed route takes larger bodies, such as uploads, give it a limit before you update: `http: { apiRoutes: { "/api/upload": { maxBodySize: 26214400 } } }`.
 - `create-bascik` 1.2.0: in the landing template with an adapter, adding your email provider where `src/api/waitlist.ts` says to no longer makes every `npm test` and `npm run e2e` send to it: the place for the call is now inside a `BASCIK_CHECKS` check. In an existing landing project, put your call inside `if (process.env.BASCIK_CHECKS !== "1") { ... }` and make the config changes above. The contact form of the starter site example has the same check.
 - `create-bascik` 1.2.0: the browser tests of the default, corporate, portfolio and landing templates submit a form. They now answer every request to another host except `GET`, `HEAD` and `OPTIONS` themselves, so a form connected to a form service sends nothing during `npm run e2e`.
 
 ## [1.3.0] - 2026-12-21
+
+Most of what is new in 1.3.0 is for the tools you point at a Bascik site: editors, coding agents, CI steps. Until now a tool mostly had to read the terminal to know what Bascik was doing. Now it can ask. `bascik --graph --json` lists every page, route and component in a site. `--events` reports each rebuild and error as it happens. Two new settings, `sourcePositions` and `originMarkers`, mark the elements on a dev page with where they were written and what produced them. Neither changes the site you build.
+
+The dev server is also easier to trust. Most of its fixes are for one kind of problem: you save a file and the page in front of you doesn't catch up. That could happen with a stylesheet saved while the page was loading, a helper file outside `src/`, a file saved while the server was starting, or a component that was empty for a moment. And behind a proxy that closes idle connections, open pages no longer keep reloading when nothing has changed.
+
+If you don't build tools, upgrade for those fixes. The upgrade needs no changes to your project. If you began with the starter site, its new phone menu is a separate copy step, described under Fixed.
 
 ### Added
 

@@ -1184,7 +1184,7 @@ Each value is checked like its global counterpart, and a key must start with `/a
 
 The limits are set in the config rather than in the route module because Bascik applies them before it loads the module: the body limit is enforced as the body arrives, and the timeout also covers loading the module.
 
-They apply to the dev server and `bascik --server`; the serverless adapters use the global `apiTimeout` for every route.
+They apply to the dev server and `bascik --server`. The Cloudflare and Netlify adapters apply `maxBodySize` the same way, and use the global `apiTimeout` for every route.
 
 #### Allowed Hosts
 

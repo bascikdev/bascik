@@ -35,6 +35,7 @@ import { componentExecution } from "./component-host.js";
 import {
   collectScriptJobOutput,
   composeBufferedResponse,
+  declaredBodyLength,
   dispatchApiHandler,
   invokeLoadedWithDeadline,
   scriptJobOutput,
@@ -123,6 +124,8 @@ export interface GraphPage {
 }
 
 export interface GraphApiRoute extends ApiRouteDefinition {
+  /** The route's request body limit in bytes, from the build. Absent or 0: none. */
+  maxBodySize?: number;
   load: () => Promise<ApiHandlerModule>;
 }
 
@@ -221,6 +224,32 @@ export const stripBase = (pathname: string, base: string): string | null => {
 /** Derive the client IP from Cloudflare's trusted header; never from X-Forwarded-For. */
 export const cloudflareRemoteIp = (request: Request): string =>
   request.headers.get("cf-connecting-ip") ?? "";
+
+/**
+ * The body limit the runtime has to enforce for this request, or `undefined`
+ * when HTTP already does: a `Content-Length` within the limit that frames the
+ * body is all the client can send. Such a request reaches the handler
+ * untouched, because R2's `put(key, request.body)` takes only a stream whose
+ * length the platform knows, and a counted copy has none. Beside a
+ * `Transfer-Encoding` the length frames nothing, so the body is counted. A GET
+ * or HEAD always gets the limit: under one, `dispatchApiHandler` drops the body.
+ */
+export const bodyLimitToCount = (
+  request: Request,
+  maxBodySize: number | undefined,
+): number | undefined => {
+  if (
+    !maxBodySize ||
+    request.method === "GET" ||
+    request.method === "HEAD" ||
+    request.headers.has("transfer-encoding")
+  )
+    return maxBodySize;
+  const declared = declaredBodyLength(request.headers.get("content-length"));
+  return declared !== undefined && declared <= maxBodySize
+    ? undefined
+    : maxBodySize;
+};
 
 const isHttps = (request: Request): boolean =>
   new URL(request.url).protocol === "https:";
@@ -575,6 +604,7 @@ export const createCloudflareWorker = (
       };
       const response = await dispatchApiHandler(mod, request, context, {
         timeoutMs: graph.apiTimeoutMs,
+        maxBodySize: bodyLimitToCount(request, route.maxBodySize),
         signal: request.signal,
         onError: (message, error) =>
           log(

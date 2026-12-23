@@ -68,6 +68,7 @@
     "newsletter:integration": "yarn workspace bascik-newsletter integration",
     "newsletter:gmail-auth": "yarn workspace bascik-newsletter gmail:auth",
     "newsletter:issue": "yarn workspace bascik-newsletter issue",
+    "newsletter:logo": "yarn workspace bascik-newsletter logo",
     "pkg:build": "yarn workspace @bascik/bascik build",
     "pkg:map": "yarn workspace @bascik/bascik code-map",
     "pkg:bench": "yarn workspace @bascik/bascik bench",
