@@ -521,7 +521,7 @@ The scheduler described above is not Node code. `pkg/src/lib/request-execution.t
 - the two-phase streamer with its bounded lookahead (`streamComposedResponse`);
 - deadline-bounded invocation (`invokeWithDeadline`, which with `chunks: true` turns a returned generator into a `ScriptChunkSource` pulled under the same deadline and signal);
 - the adapter from that source to a job's chunked output (`scriptChunkOutput`);
-- API method dispatch (`dispatchApiHandler`: a named method export, then `HEAD` derived from `GET`, then the route's default export).
+- API method dispatch (`dispatchApiHandler`: a named method export, then `HEAD` derived from `GET`, then the route's default export; with `maxBodySize`, a `413` for a larger request body).
 
 It never imports `node:*`, the config, the filesystem, or the module registry; `serverless-contract.test.ts` bundles it for `platform: "browser"` and fails on any Node resolution error.
 

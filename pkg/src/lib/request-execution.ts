@@ -965,7 +965,64 @@ export interface DispatchOptions extends InvokeOptions {
    * socket reset to 499 here); return `undefined` to fall through.
    */
   classifyError?: (error: unknown) => Response | undefined;
+  /**
+   * The largest request body in bytes (`SiteGraphApiRoute.maxBodySize`);
+   * absent or 0 for no limit. A larger body is answered 413: before the
+   * handler runs when its `Content-Length` says so, otherwise when the
+   * handler reads past the limit. The Node server leaves it unset and counts
+   * in its own transport.
+   */
+  maxBodySize?: number;
 }
+
+export const PAYLOAD_TOO_LARGE_BODY = "Payload Too Large";
+
+/** What reading a request body rejects with once it passes its size limit. */
+export class PayloadTooLargeError extends Error {
+  constructor(message = PAYLOAD_TOO_LARGE_BODY) {
+    super(message);
+    this.name = "PayloadTooLargeError";
+  }
+}
+
+/** The length a `Content-Length` header states, or `undefined` for anything but a plain decimal. */
+export const declaredBodyLength = (header: unknown): number | undefined =>
+  typeof header === "string" && /^\d+$/.test(header.trim())
+    ? Number(header.trim())
+    : undefined;
+
+/**
+ * The same request with its body counted as the handler reads it, whatever
+ * its headers say. Nothing is read ahead: a chunk is pulled only when the
+ * handler asks for one, and the first that passes `maxBytes` cancels the
+ * source and fails the read.
+ */
+const withBodyLimit = (request: Request, maxBytes: number): Request => {
+  if (!request.body) return request;
+  const reader = request.body.getReader();
+  let received = 0;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const { done, value } = await reader.read();
+        if (done) return controller.close();
+        received += value.byteLength;
+        if (received > maxBytes) {
+          reader.cancel().catch(() => {});
+          throw new PayloadTooLargeError(
+            `Request body exceeded ${maxBytes} bytes.`,
+          );
+        }
+        controller.enqueue(value);
+      },
+      cancel: (reason) => reader.cancel(reason),
+    },
+    { highWaterMark: 0 },
+  );
+  // Node requires `duplex` for a streamed body; other hosts ignore it.
+  const init = { body, duplex: "half" as const };
+  return new Request(request, init);
+};
 
 const text = (
   body: string,
@@ -1031,8 +1088,8 @@ export const allowHeaderFor = (mod: ApiHandlerModule): string => {
 /**
  * Method dispatch with the exact policy the Node runtime documents:
  * allowlist 405 + Allow, derived HEAD, auto OPTIONS 204 without CORS,
- * generic 500 for throws and non-Response returns, 504 on deadline, 499 on
- * upstream abort. A default export handles every allowlisted method the
+ * generic 500 for throws and non-Response returns, 413 for a body over
+ * `maxBodySize`, 504 on deadline, 499 on upstream abort. A default export handles every allowlisted method the
  * module has no named export for, OPTIONS and HEAD included. No Node-only
  * headers (`Connection`, `Transfer-Encoding`) are added to the Web
  * `Response`; hosts add transport headers themselves.
@@ -1059,14 +1116,25 @@ export const dispatchApiHandler = async (
   }
   const { handler, stripBody } = resolved;
 
+  const maxBodySize = options.maxBodySize ?? 0;
+  let handled = request;
+  if (maxBodySize > 0 && method !== "GET" && method !== "HEAD") {
+    const declared = declaredBodyLength(request.headers.get("content-length"));
+    if (declared !== undefined && declared > maxBodySize)
+      return text(PAYLOAD_TOO_LARGE_BODY, 413);
+    handled = withBodyLimit(request, maxBodySize);
+  }
+
   const result = await invokeWithDeadline(
-    ({ signal }) => handler(request, context, { signal }),
+    ({ signal }) => handler(handled, context, { signal }),
     options,
   );
   if (!result.ok) {
     const error = result.error ?? new Error("API route handler failed");
     const owned = options.classifyError?.(error);
     if (owned) return owned;
+    if ((error as { name?: unknown }).name === "PayloadTooLargeError")
+      return text(PAYLOAD_TOO_LARGE_BODY, 413);
     if (result.timedOut) {
       options.onError?.(
         `API route handler timed out (${method} ${new URL(request.url).pathname}) after ${options.timeoutMs}ms`,

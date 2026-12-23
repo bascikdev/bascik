@@ -1167,3 +1167,149 @@ describe("dispatchApiHandler: a fired deadline wins", () => {
     expect(await res.text()).toBe("in time");
   });
 });
+
+describe("dispatchApiHandler: maxBodySize", () => {
+  const ctx = {
+    params: {},
+    remoteIp: "",
+    platform: { name: "test" },
+  } as unknown as Parameters<typeof dispatchApiHandler>[2];
+
+  /** A body of `chunks` chunks of 10 bytes that counts what is taken from it. */
+  const source = (chunks: number) => {
+    const seen = { pulled: 0, cancelled: false };
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (seen.pulled === chunks) return controller.close();
+          seen.pulled++;
+          controller.enqueue(new Uint8Array(10));
+        },
+        cancel() {
+          seen.cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return { seen, stream };
+  };
+  const post = (
+    body: ReadableStream<Uint8Array>,
+    headers: Record<string, string> = {},
+    method = "POST",
+  ) =>
+    new Request("http://x/api/books", {
+      method,
+      headers,
+      body,
+      duplex: "half",
+    } as RequestInit);
+  const size = {
+    POST: async (req: Request) =>
+      Response.json({ bytes: (await req.arrayBuffer()).byteLength }),
+  };
+
+  it("a declared length over the limit is a 413 with the handler never run and nothing read", async () => {
+    const POST = vi.fn();
+    const { seen, stream } = source(5);
+    const res = await dispatchApiHandler(
+      { POST },
+      post(stream, { "content-length": "21" }),
+      ctx,
+      { maxBodySize: 20 },
+    );
+    expect(res.status).toBe(413);
+    expect(await res.text()).toBe("Payload Too Large");
+    expect(POST).not.toHaveBeenCalled();
+    expect(seen.pulled).toBe(0);
+  });
+
+  it.each([
+    ["no length", {}],
+    ["a length smaller than the body", { "content-length": "5" }],
+    ["a malformed length", { "content-length": "1e1" }],
+  ])(
+    "%s: reading stops at the chunk that passes the limit, and the answer is 413",
+    async (_name, headers) => {
+      const onError = vi.fn();
+      const { seen, stream } = source(Number.POSITIVE_INFINITY);
+      const res = await dispatchApiHandler(size, post(stream, headers), ctx, {
+        maxBodySize: 20,
+        onError,
+      });
+      expect(res.status).toBe(413);
+      expect(seen).toEqual({ pulled: 3, cancelled: true });
+      expect(onError).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a body of exactly the limit is read whole, with the request's headers and URL", async () => {
+    const { stream } = source(2);
+    const POST = async (req: Request) =>
+      Response.json({
+        bytes: (await req.arrayBuffer()).byteLength,
+        url: req.url,
+        header: req.headers.get("x-book"),
+      });
+    const res = await dispatchApiHandler(
+      { POST },
+      post(stream, { "x-book": "Emma" }),
+      ctx,
+      { maxBodySize: 20 },
+    );
+    expect(await res.json()).toEqual({
+      bytes: 20,
+      url: "http://x/api/books",
+      header: "Emma",
+    });
+  });
+
+  it("a handler that catches the failed read gives its own answer", async () => {
+    const { stream } = source(3);
+    const POST = async (req: Request) => {
+      try {
+        await req.text();
+      } catch (err) {
+        return new Response((err as Error).name, { status: 400 });
+      }
+      return new Response("read");
+    };
+    const res = await dispatchApiHandler({ POST }, post(stream), ctx, {
+      maxBodySize: 20,
+    });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toBe("PayloadTooLargeError");
+  });
+
+  it("a handler that never reads the body runs, and nothing is read for it", async () => {
+    const { seen, stream } = source(5);
+    const res = await dispatchApiHandler(
+      { POST: () => new Response("ok") },
+      post(stream),
+      ctx,
+      { maxBodySize: 20 },
+    );
+    expect(res.status).toBe(200);
+    expect(seen.pulled).toBe(0);
+  });
+
+  it("the method policy comes first: 405 and the automatic OPTIONS answer", async () => {
+    const headers = { "content-length": "21" };
+    const at = (method: string) =>
+      dispatchApiHandler(size, post(source(3).stream, headers, method), ctx, {
+        maxBodySize: 20,
+      });
+    expect((await at("PUT")).status).toBe(405);
+    expect((await at("OPTIONS")).status).toBe(204);
+  });
+
+  it.each([[undefined], [0]])("maxBodySize %s is no limit", async (max) => {
+    const request = post(source(5).stream, { "content-length": "50" });
+    const POST = vi.fn(size.POST);
+    const res = await dispatchApiHandler({ POST }, request, ctx, {
+      maxBodySize: max,
+    });
+    expect(await res.json()).toEqual({ bytes: 50 });
+    expect(POST.mock.calls[0][0]).toBe(request);
+  });
+});

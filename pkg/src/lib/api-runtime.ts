@@ -17,8 +17,7 @@
 import { Readable, PassThrough } from "node:stream";
 import { scriptRegistry } from "./script-registry.ts";
 import { BascikConfig } from "./config.ts";
-import { withBasePath } from "./base-path.ts";
-import type { ApiRouteLimits } from "./types.ts";
+import { apiRouteLimits, resolveMaxBodySize } from "./api-route-limits.ts";
 import { isNetworkResetError, type BascikRequest } from "./server.ts";
 import {
   nativeClock,
@@ -28,14 +27,23 @@ import {
 import {
   ALLOWED_METHODS,
   NODE_PLATFORM,
+  PAYLOAD_TOO_LARGE_BODY,
+  PayloadTooLargeError,
   createAbortGate,
+  declaredBodyLength,
   dispatchApiHandler,
   resolveApiHandler,
   type ApiHandlerContext,
   type HttpMethod,
 } from "./request-execution.ts";
 
-export { ALLOWED_METHODS, NODE_PLATFORM };
+export {
+  ALLOWED_METHODS,
+  NODE_PLATFORM,
+  PayloadTooLargeError,
+  apiRouteLimits,
+  resolveMaxBodySize,
+};
 export type { HttpMethod };
 
 export type ApiRouteContext = ApiHandlerContext;
@@ -84,13 +92,6 @@ export interface ExecuteApiRouteOptions {
    * blames the handler (audit 159 finding 39).
    */
   isBodyPending?: () => boolean;
-}
-
-export class PayloadTooLargeError extends Error {
-  constructor(message = "Payload Too Large") {
-    super(message);
-    this.name = "PayloadTooLargeError";
-  }
 }
 
 /**
@@ -223,35 +224,6 @@ export const requestOrigin = (
 };
 
 /**
- * The `http.apiRoutes` entry for a route, by its path as the route table
- * holds it (with `base`). Keys are written without `base`.
- */
-export const apiRouteLimits = (routePath: string): ApiRouteLimits => {
-  const map = BascikConfig.http?.apiRoutes;
-  if (!map) return {};
-  for (const [route, limits] of Object.entries(map)) {
-    if (withBasePath(route, BascikConfig.base) === routePath)
-      return limits ?? {};
-  }
-  return {};
-};
-
-/**
- * The effective `http.maxBodySize`; 0 means unlimited. Config validation
- * rejects anything but a whole number of bytes; a value that reaches here
- * anyway keeps the 1 MB default, since a string or NaN compares false both
- * ways and would turn the limit off.
- */
-export const resolveMaxBodySize = (): number => {
-  const configured: unknown = BascikConfig.http?.maxBodySize;
-  return typeof configured === "number" && !Number.isNaN(configured)
-    ? configured
-    : 1048576;
-};
-
-const PAYLOAD_TOO_LARGE_BODY = "Payload Too Large";
-
-/**
  * True when a request that may carry a body declares a `Content-Length` over
  * `http.maxBodySize`: the length alone proves it too large, before a byte is
  * read. Only a plain decimal counts; anything malformed is left to the
@@ -264,10 +236,8 @@ export const declaresBodyOverLimit = (
 ): boolean => {
   const upper = method?.toUpperCase();
   if (limit <= 0 || upper === "GET" || upper === "HEAD") return false;
-  const declared = headers["content-length"];
-  if (typeof declared !== "string" || !/^\d+$/.test(declared.trim()))
-    return false;
-  return Number(declared.trim()) > limit;
+  const declared = declaredBodyLength(headers["content-length"]);
+  return declared !== undefined && declared > limit;
 };
 
 /**
