@@ -335,6 +335,15 @@ test("a page's build version is the one on its last live-reload script, and null
       "<script data-bascik-live-reload data-bascik-live-reload-version=12></script>",
     ],
     "/plain": [200, "<h1>No script</h1>"],
+    // The site's own not-found page, served for a page not built yet.
+    "/new": [
+      404,
+      '<script data-bascik-live-reload data-bascik-live-reload-version="9"></script>',
+    ],
+    "/404": [
+      404,
+      '<script data-bascik-live-reload data-bascik-live-reload-version="9"></script>',
+    ],
   };
   const server = createServer((request, response) => {
     const [status, body] = pages[request.url ?? ""] ?? [404, "Not found"];
@@ -350,6 +359,38 @@ test("a page's build version is the one on its last live-reload script, and null
   expect(await buildVersion(url, "about.html")).toBe("12");
   expect(await buildVersion(url, "plain.html")).toBeNull();
   expect(await buildVersion(url, "gone.html")).toBeNull();
+  expect(await buildVersion(url, "new.html")).toBeNull();
+  expect(await buildVersion(url, "404.html")).toBe("9");
   // Nothing listens: an error, not "no build".
   await expect(buildVersion(URL, "index.html")).rejects.toThrow();
+});
+
+test("a change to a template never says to run review_page on it, which refuses templates", async () => {
+  const project = testProject({
+    ...SITE,
+    "src/pages/blog/[slug]/index.html": "<book-card /><h1>Article</h1>",
+  });
+  const { checker, calls } = fake(project, ["7", "8"]);
+  const own = await tool(project, checker, "write_file").run({
+    path: "src/pages/blog/[slug]/index.html",
+    source: "<book-card /><h1>An article</h1>",
+  });
+  expect(own).toContain(
+    "Not checked: blog/[slug]/index.html makes many pages, and none of them was checked: list_routes names them",
+  );
+  expect(own).not.toContain("review_page");
+  expect(calls).toEqual(["url"]);
+
+  const shared = await tool(
+    project,
+    fake(project, ["7", "8"]).checker,
+    "edit_component",
+  ).run({
+    name: "book-card",
+    find: "Book",
+    replace: "A book",
+  });
+  expect(shared).toContain("Checked index.html after this change");
+  expect(shared).toContain("not checked: about.html. Run review_page on them.");
+  expect(shared).toContain("blog/[slug]/index.html makes many pages");
 });

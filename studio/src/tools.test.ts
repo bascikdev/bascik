@@ -13,7 +13,7 @@ import {
 import type { Review, ReviewFinding } from "./review/review.ts";
 import { describeElement } from "./element.ts";
 import { saveSelection } from "./selection.ts";
-import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 function setup(files: Record<string, string> = {}) {
@@ -684,6 +684,14 @@ test("write_file creates and replaces files in the project's reach, and refuses 
       run("write_file", { path, source: "x" }),
       path,
     ).rejects.toThrow(/not a (text )?file the studio can reach/);
+  }
+  // Without src/, a page, component or form handler still goes where the site
+  // looks, and the answer names that file.
+  for (const path of ["pages/tours.html", "api/contact.ts"]) {
+    expect(await run("write_file", { path, source: "x" })).toContain(
+      `Created src/${path}.`,
+    );
+    expect(existsSync(join(project.root, path)), path).toBe(false);
   }
   const files = JSON.parse(await run("list_files", { all: true }));
   expect(files).toContain("scripts/llms-txt.ts");

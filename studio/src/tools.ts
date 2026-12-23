@@ -65,6 +65,7 @@ import {
   listComponents,
   listFiles,
   listProjectFiles,
+  forNewFile,
   fromProjectOrSrc,
   projectFile,
   readProjectFile,
@@ -821,14 +822,14 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
         path: {
           type: "string",
           description:
-            "The path from the project's folder, such as scripts/feed.ts.",
+            "The path from the project's folder, such as scripts/feed.ts or src/api/contact.ts. The answer names the file written.",
         },
         source: { type: "string", description: "The whole file." },
       }),
       run: async (input) => {
         const { shown, created } = await writeProjectFile(
           project,
-          input.path as string,
+          forNewFile(project, input.path as string),
           input.source as string,
         );
         return told(

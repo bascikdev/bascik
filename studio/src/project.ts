@@ -1033,3 +1033,16 @@ export function fromProjectOrSrc(project: Project, path: string): string {
   }
   return `src/${path}`;
 }
+
+/** The folders Bascik reads from `src`. */
+const SRC_FOLDER = /^(?:pages|components|api)\//;
+
+/**
+ * Where write_file puts a path: as fromProjectOrSrc reads it when it starts
+ * with one of Bascik's own folders in `src` (`pages/about.html` is
+ * `src/pages/about.html`), so a page never lands where the site does not look;
+ * any other path is from the project's folder, since `scripts/feed.ts` may be
+ * its first file there.
+ */
+export const forNewFile = (project: Project, path: string): string =>
+  SRC_FOLDER.test(path) ? fromProjectOrSrc(project, path) : path;
