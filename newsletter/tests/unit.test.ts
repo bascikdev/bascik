@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test } from "vitest";
 import { parseRaw } from "../scripts/fake-gmail.ts";
@@ -8,7 +9,13 @@ import {
 } from "../scripts/compose.ts";
 import type { Env } from "../src/env.ts";
 import { confirmationMail, escapeHtml, issueMail } from "../src/emails.ts";
-import { buildMessage, encodeHeaderText, rawMessage } from "../src/mime.ts";
+import { LOGO } from "../src/logo.ts";
+import {
+  buildMessage,
+  encodeHeaderText,
+  LOGO_ID,
+  rawMessage,
+} from "../src/mime.ts";
 import { normalizeEmail } from "../src/subscribers.ts";
 import { readToken, sameText, signToken } from "../src/tokens.ts";
 
@@ -93,7 +100,40 @@ test("the confirmation email links to the site's confirm page in both parts", as
     `href="https://site.test/newsletter/confirm#${token}"`,
   );
   expect(mail.headers).toBeUndefined();
-  expect(mail.html).not.toMatch(/<img|<script/);
+  expect(mail.html).not.toContain("<script");
+});
+
+test("both emails show the logo from inside the message, and load nothing from a server", async () => {
+  const issue = { subject: "News", html: "<p>Body</p>", text: "Body" };
+  for (const mail of [
+    await confirmationMail(env, id, "ada@example.com"),
+    await issueMail(env, issue, id, "ada@example.com"),
+    await issueMail(env, issue, null, "ada@example.com"),
+  ]) {
+    const { html, images } = parseRaw(rawMessage(mail));
+    expect(html.match(/<img\b[^>]*>/g)).toEqual([
+      expect.stringContaining(`src="cid:${LOGO_ID}" alt="Bascik"`),
+    ]);
+    expect(html).not.toMatch(/\bsrc="(?!cid:)|url\(|<link/);
+    expect(images).toEqual({ [LOGO_ID]: LOGO.png });
+  }
+  const png = Buffer.from(LOGO.png, "base64");
+  expect(png.subarray(1, 4).toString()).toBe("PNG");
+  // Width and height, at three pixels per CSS pixel.
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([
+    LOGO.width * 3,
+    LOGO.height * 3,
+  ]);
+});
+
+test("the emails' logo is drawn from the site's current one", async () => {
+  const svg = await readFile(
+    new URL("../../docs/src/pages/assets/bascik-logo.svg", import.meta.url),
+  );
+  expect(
+    createHash("sha256").update(svg).digest("hex"),
+    "the logo changed: run yarn newsletter:logo",
+  ).toBe(LOGO.source);
 });
 
 test("an issue carries the subscriber's unsubscribe link and the one-click headers, and no postal address", async () => {
@@ -184,7 +224,7 @@ test("the sign-up limit counts an IPv6 home range as one visitor", async () => {
   expect(visitorKey("::1")).toBe("0:0:0:0");
 });
 
-test("an issue carries no images: one in the Markdown becomes its alt text", async () => {
+test("an image in an issue's Markdown becomes its alt text", async () => {
   const { fileIssue } = await import("../scripts/compose.ts");
   const issue = fileIssue(
     '# Notes\n\n![A chart](/assets/chart.png)\n\n<img src="https://example.com/pixel.gif">\n\n[Docs](/docs)',
@@ -193,4 +233,11 @@ test("an issue carries no images: one in the Markdown becomes its alt text", asy
   expect(issue.html).not.toMatch(/<img/i);
   expect(issue.html).toContain("A chart");
   expect(issue.html).toContain('href="https://bascik.dev/docs"');
+});
+
+test("short code in an issue stays on one line; long code may wrap", () => {
+  const long = "add-example.mjs starter-site/src/pages/css/styles.css";
+  const { html } = fileIssue(`# Notes\n\n\`--events\` and \`${long}\``, "n");
+  expect(html).toMatch(/<code style="[^"]*white-space:nowrap;">--events</);
+  expect(html).toContain(`font-size:0.9em;">${long}<`);
 });

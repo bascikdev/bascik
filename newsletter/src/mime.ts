@@ -1,7 +1,13 @@
 /**
  * Builds the RFC 5322 message Gmail sends: a text part and an HTML part, both UTF-8 in base64, so no line is
- * too long and no character needs escaping.
+ * too long and no character needs escaping. Every email also carries the logo, which its HTML shows with
+ * `cid:${LOGO_ID}`.
  */
+import { LOGO } from "./logo.ts";
+
+/** The logo's Content-ID (RFC 2392): how the HTML part names the picture sent beside it. */
+export const LOGO_ID = "logo@bascik.dev";
+
 export interface Mail {
   from: string;
   to: string;
@@ -49,6 +55,7 @@ export function encodeHeaderText(value: string): string {
 
 export function buildMessage(mail: Mail): string {
   const boundary = `bascik-${crypto.randomUUID()}`;
+  const related = `bascik-${crypto.randomUUID()}`;
   const headers = [
     `From: ${oneLine(mail.from)}`,
     `To: ${oneLine(mail.to)}`,
@@ -60,8 +67,11 @@ export function buildMessage(mail: Mail): string {
     `Content-Type: multipart/alternative;\r\n boundary="${boundary}"`,
   ];
   const part = (type: string, body: string) =>
-    `--${boundary}\r\nContent-Type: ${type}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${wrap(base64(body))}\r\n`;
-  return `${headers.join("\r\n")}\r\n\r\n${part("text/plain", mail.text)}${part("text/html", mail.html)}--${boundary}--\r\n`;
+    `Content-Type: ${type}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${wrap(base64(body))}\r\n`;
+  // The HTML and its logo travel together (RFC 2387), as the richer alternative to the text.
+  const logo = `Content-Type: image/png; name="bascik.png"\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <${LOGO_ID}>\r\nContent-Disposition: inline; filename="bascik.png"\r\n\r\n${wrap(LOGO.png)}\r\n`;
+  const html = `Content-Type: multipart/related; type="text/html";\r\n boundary="${related}"\r\n\r\n--${related}\r\n${part("text/html", mail.html)}--${related}\r\n${logo}--${related}--\r\n`;
+  return `${headers.join("\r\n")}\r\n\r\n--${boundary}\r\n${part("text/plain", mail.text)}--${boundary}\r\n${html}--${boundary}--\r\n`;
 }
 
 /** Gmail's `raw` field: the whole message in base64url. */
