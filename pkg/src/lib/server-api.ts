@@ -467,6 +467,7 @@ export class ApiRouteRegistry {
             webReq.bodyUsed &&
             req.rawStream != null &&
             req.rawStream.readableEnded !== true,
+          isBodyOverLimit: () => lingering,
         }),
         aborted.then(() => null),
       ]);

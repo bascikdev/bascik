@@ -57,7 +57,7 @@ Each behavior has a rule and a reason. The tests named in "Tests" hold them, exc
 - **When Gmail sends nothing for a reason that is not the message** (a limit, a fault, refused credentials), the delivery goes back in the queue and the run ends. It waits for as long as that lasts. Reason: a problem with the account must never use up the list.
 - **Gmail refusing one message** (400 or 413) marks that delivery `failed` and the rest go on.
 - **`sent` means Gmail accepted the message**, not that it arrived. An issue's status `sent` means its run is over; the counts say how it went.
-- **Every issue has an unsubscribe link, the `List-Unsubscribe` headers, no images (an image in the Markdown becomes its alt text) and no tracking.**
+- **Every issue has an unsubscribe link, the `List-Unsubscribe` headers, and no tracking.** The one picture in any email is the logo, sent inside the message, so opening an email asks no server for anything. An image in the Markdown becomes its alt text, because a picture on a server tells that server the email was opened. After the site's logo changes, `yarn newsletter:logo` redraws the emails' copy; a unit test fails until then.
 - **No postal address, and no setting for one.** The footer ends with why the person gets the email and the unsubscribe link. Reason: the owner's decision (21 December 2026): there will never be a postal address.
 
 **Known limits**

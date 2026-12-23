@@ -264,5 +264,6 @@ Identity, OAuth, database and payments are separate application integrations and
 ## Limits
 
 - Netlify's function limits apply to `bascik-pages`: execution time, response size, and memory. See [Netlify Functions](https://docs.netlify.com/build/functions/overview/).
+- [`http.maxBodySize`](/configuration#http) (1 MB by default) and a route's own `maxBodySize` in `http.apiRoutes` apply to API routes as they do on `bascik --server`: a larger request body gets `413 Payload Too Large`, as the handler reads it when the request has no `Content-Length`. Netlify's own request size limit still applies above yours.
 - A streamed page's static prefix and each fragment reach the browser as they resolve. A buffered page (no stream scripts, or a `HEAD` request) is sent whole with a `content-length`.
 - Dynamic pages are `cache-control: private, no-store` by default (`security.privateDynamicPages`), so Netlify's CDN does not cache them.

@@ -139,7 +139,7 @@ export function entrySource(
     });
   const routeLiterals = (graph.apiRoutes ?? []).map(
     (r) =>
-      `{ path: ${JSON.stringify(r.path)}, filePath: ${JSON.stringify(relative(projectRoot, r.filePath).replace(/\\/g, "/"))}, paramNames: ${JSON.stringify(r.paramNames)}, isDynamic: ${r.isDynamic}, load: () => import(${String(json(r.filePath))}) }`,
+      `{ path: ${JSON.stringify(r.path)}, filePath: ${JSON.stringify(relative(projectRoot, r.filePath).replace(/\\/g, "/"))}, paramNames: ${JSON.stringify(r.paramNames)}, isDynamic: ${r.isDynamic}, ${r.maxBodySize === undefined ? "" : `maxBodySize: ${Number(r.maxBodySize)}, `}load: () => import(${String(json(r.filePath))}) }`,
   );
 
   lines.push("const graph = {");

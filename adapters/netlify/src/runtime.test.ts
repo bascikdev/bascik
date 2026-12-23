@@ -627,3 +627,44 @@ describe("createNetlifyHandler: the exact bytes of a report (shared output polic
     ).toBe("<p><b>\u001b[31mred\u001b[0m</b></p>");
   });
 });
+
+describe("the request body limit (http.maxBodySize)", () => {
+  const post = (headers: RequestInit["headers"]) =>
+    get("/api/books", { method: "POST", headers, body: "x".repeat(30) });
+  const answer = (request: Request, maxBodySize?: number) =>
+    createNetlifyHandler(
+      graph(page(), {
+        apiRoutes: [
+          {
+            path: "/api/books",
+            filePath: "src/api/books.ts",
+            paramNames: [],
+            isDynamic: false,
+            maxBodySize,
+            load: async () => ({
+              POST: async (req: Request) => new Response(await req.text()),
+            }),
+          },
+        ],
+      }),
+      { logEvent: () => {}, log: () => {} },
+    )(request);
+
+  it("413 for a body over the route's limit, whatever its Content-Length says", async () => {
+    for (const headers of [
+      {},
+      { "content-length": "30" },
+      { "content-length": "5" },
+    ]) {
+      const res = await answer(post(headers as RequestInit["headers"]), 20);
+      expect(res.status).toBe(413);
+      expect(res.headers.get("x-bascik-handler")).toBe("bascik-pages");
+      expect(await res.text()).toBe("Payload Too Large");
+    }
+  });
+
+  it("a body within the limit, and any body without one, is read whole", async () => {
+    for (const limit of [30, 0, undefined])
+      expect(await (await answer(post({}), limit)).text()).toHaveLength(30);
+  });
+});

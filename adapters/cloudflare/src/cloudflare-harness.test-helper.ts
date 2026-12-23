@@ -47,6 +47,8 @@ export interface HarnessOptions {
   target: DeployTarget;
   /** Text bindings made available on `env`. */
   bindings?: Record<string, string>;
+  /** Names of empty in-memory R2 buckets made available on `env`. */
+  r2Buckets?: string[];
   /** Service bindings resolved on demand. */
   gate?: Gate;
   /** Override the invocation route list (fault injection). */
@@ -198,6 +200,7 @@ export const startHarness = async (
     compatibilityDate: options.compatibilityDate ?? settings.compatibilityDate,
     compatibilityFlags: settings.compatibilityFlags,
     bindings: options.bindings ?? {},
+    r2Buckets: options.r2Buckets ?? [],
     serviceBindings: gate
       ? {
           GATE: async () => {
