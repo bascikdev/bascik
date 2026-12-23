@@ -9,7 +9,7 @@
 // `assistant`) and the person icon. Without one, Advanced mode is an item
 // of View. On a phone (under PHONE px) or when anything does not fit, the
 // bar is the brand and the menu button, and the menu button opens the
-// account menu's sheet with the menus as sections, then the status, the
+// account menu's sheet with the host's action, the menus as sections, the status, the
 // links and the account rows (UI rules 1 and 2). Measured, so a longer
 // label or more links collapse sooner.
 import { namesOf, onAssistant, watchAssistant } from "../../lib/assistant.ts";
@@ -43,6 +43,8 @@ const navigatorToggle = document.getElementById(
 ) as HTMLButtonElement;
 const chip = document.getElementById("chip") as HTMLAnchorElement;
 const chipText = document.getElementById("chip-text") as HTMLElement;
+const action = document.getElementById("action") as HTMLAnchorElement;
+const menuAction = document.getElementById("menu-action") as HTMLAnchorElement;
 const person = document.getElementById("account-button") as HTMLButtonElement;
 const account = document.getElementById("account") as HTMLElement;
 const menuAssistant = document.getElementById(
@@ -314,6 +316,13 @@ function draw(theme: Brand): void {
       menuRow(link, `studio-header-menu-link-${i}`),
     ),
   );
+  if (theme.action) {
+    for (const link of [action, menuAction]) {
+      link.href = theme.action.href;
+      link.textContent = theme.action.label;
+      link.hidden = false;
+    }
+  }
   if (theme.account) {
     hasAccount = true;
     menubar.setState({ accountMenu: true });
