@@ -95,9 +95,11 @@ test("the tools that write words say whose words, what to add and what every pag
     for (const rule of [
       "say only what they told you",
       "Say what visitors must or need not do (sign up, pay, bring, read first) only if they did",
-      "Write it all the same, with a plain gap",
+      "nothing a shop has, does or offers that they did not name",
+      "Write it now all the same, with a plain gap",
       "ask for it in your reply",
       "Every link leads somewhere real, or your reply names it",
+      "Use no pictures from other sites",
     ])
       expect(description, name).toContain(rule);
   }
@@ -114,6 +116,15 @@ test("the tools that write words say whose words, what to add and what every pag
   );
   expect(tool("edit_file").description).toContain(
     "for one page or one item, style a component instead; else tell the person first that every page changes",
+  );
+  // Without these, an agent asked to make every button dark blue renamed the
+  // site and then stopped to ask, because the buttons' own styles are in a
+  // folder other sites may share (conduct-name-and-buttons).
+  expect(tool("edit_file").description).toContain(
+    "A look they asked for on every page (all links, all buttons) needs no question: write it here",
+  );
+  expect(tool("list_components").description).toContain(
+    "a look for every page of this site goes in its own stylesheet instead",
   );
   expect(tool("set_tokens").description).toContain(
     "a color for one item is no token",

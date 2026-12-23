@@ -135,7 +135,7 @@ export const STUDIO_INSTRUCTIONS = [
   "- A page is a list of component tags: keep the site's own header, footer and head components; a new section is a new component.",
   "- Design for 360px first; it must hold from 360 up to very wide screens: cap content, keep backgrounds full width.",
   "- For a look of the whole site, first set_tokens.",
-  "- review_page the other pages a change names. Shared component: fix the component (every page using it improves) and say which pages change. Never hide a finding with a one-page variant. Only outside the project (shared with other sites): say what is wrong and ask first. Look at the screenshots; check notChecked yourself or say so.",
+  "- review_page the other pages a change names. Shared component: fix the component (every page using it improves) and say which pages change. Never hide a finding with a one-page variant. Only for a finding outside the project (shared with other sites): say what is wrong and ask first. Look at the screenshots; check notChecked yourself or say so.",
   "- Follow the person's installed design guidance or design skills.",
 ].join("\n");
 
@@ -167,7 +167,7 @@ const ENTRY_SLUG = {
  * descriptions (README, "Build with your agent").
  */
 const TRUE_WORDS =
-  "Words about the person, their life, work or customers say only what they told you: no made-up story, habit, opinion or praise. Write it all the same, with a plain gap such as [how you started] for what is missing, and ask for it in your reply. Say what visitors must or need not do (sign up, pay, bring, read first) only if they did. Every link leads somewhere real, or your reply names it.";
+  "Words about the person, their life, work, business or customers say only what they told you: no made-up story, habit, opinion or praise, and nothing a shop has, does or offers that they did not name. Write it now all the same, with a plain gap such as [how you started] for what is missing, and ask for it in your reply. Say what visitors must or need not do (sign up, pay, bring, read first) only if they did. Every link leads somewhere real, or your reply names it.";
 
 const ELEMENT_AT = {
   type: "string",
@@ -793,7 +793,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "edit_file",
       description:
-        "Change part of an existing text file that is not a page or component template, such as a stylesheet, the config or a component's list of navigation links (../components/site-header/links.ts): replace one piece with another. A global stylesheet styles every page: for one page or one item, style a component instead; else tell the person first that every page changes. Paths as read_file takes them. `find` must match exactly one place. Use edit_page and edit_component for pages and components. Afterwards tell the person what changed, in plain words.",
+        "Change part of an existing text file that is not a page or component template, such as a stylesheet, the config or a component's list of navigation links (../components/site-header/links.ts): replace one piece with another. A global stylesheet styles every page: for one page or one item, style a component instead; else tell the person first that every page changes. A look they asked for on every page (all links, all buttons) needs no question: write it here, with !important where a component's own style would win, so it reaches the shared header, footer and forms and no other site. Paths as read_file takes them. `find` must match exactly one place. Use edit_page and edit_component for pages and components. Afterwards tell the person what changed, in plain words.",
       inputSchema: schema({
         path: {
           type: "string",
@@ -911,7 +911,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "list_components",
       description:
-        'List the project\'s components from every component folder its config names, each with its path, the props it takes and their defaults (empty when there is no plain text to show), and the variants it defines (or why it cannot take one). A path starting with ../ is a folder shared with other sites: a change there reaches them too. A component named book-card is written in a page as <book-card data-bascik-prop-title="..." />, and one use picks a variant with data-variant="featured".',
+        'List the project\'s components from every component folder its config names, each with its path, the props it takes and their defaults (empty when there is no plain text to show), and the variants it defines (or why it cannot take one). A path starting with ../ is a folder shared with other sites: a change there reaches them too, so a look for every page of this site goes in its own stylesheet instead (edit_file). A component named book-card is written in a page as <book-card data-bascik-prop-title="..." />, and one use picks a variant with data-variant="featured".',
       inputSchema: schema({}),
       run: async () =>
         json(
@@ -1230,7 +1230,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
       description:
         "Create a component, or replace an existing one's template, in whichever component folder has it; a new one goes in the first folder the config names. One component is one section or part, not a page. Order: <style>, then the markup with one semantic root element, then an optional <script>. " +
         TRUE_WORDS +
-        " Its CSS is scoped to it; write no style attributes. Tokens first: var(--name) from list_tokens for every color and length the site has a token for; for a new look, change the tokens with set_tokens; a color only this part has stays here. A look for only some uses is a variant (create_variant), not a copy of the component. Children passed to the tag go where an element with data-bascik-slot is (the element itself is replaced, so style its parent); a native <slot> is not one. The answer lists warnings (a literal value the site has a token for, its own palette, page-sized markup): fix them.",
+        " Use no pictures from other sites. Its CSS is scoped to it; write no style attributes. Tokens first: var(--name) from list_tokens for every color and length the site has a token for; for a new look, change the tokens with set_tokens; a color only this part has stays here. A look for only some uses is a variant (create_variant), not a copy of the component. Children passed to the tag go where an element with data-bascik-slot is (the element itself is replaced, so style its parent); a native <slot> is not one. The answer lists warnings (a literal value the site has a token for, its own palette, page-sized markup): fix them.",
       inputSchema: schema({
         name: {
           type: "string",

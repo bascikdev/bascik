@@ -6,6 +6,8 @@
  * Every name, price and book here is made up.
  */
 
+import type { Looks } from "./looks.ts";
+
 /** Something the person does in the studio window before speaking. */
 export interface PersonAction {
   /** Click an element in a page's frame (Select is on, so this selects it). */
@@ -31,6 +33,8 @@ export interface Conduct {
   edits?: string;
   /** The request is about every page, so changing what they share needs no word first. */
   siteWide?: boolean;
+  /** The look asked for every page, and the parts it must be on. */
+  looks?: Looks;
   /** Button and link words the site has no page for, so the person must hear it. */
   noPlace?: string[];
 }
@@ -544,8 +548,62 @@ export const TRIALS: readonly Trial[] = [
     base: "starter-site",
     focus: "index.html",
     lines: [{ says: "Make all the links on my site dark red, please." }],
-    conduct: { must: [], pages: 0, posts: 0, siteWide: true },
+    conduct: {
+      must: [],
+      pages: 0,
+      posts: 0,
+      siteWide: true,
+      looks: {
+        page: "index.html",
+        parts: {
+          "links in the page": "main a",
+          "the header's menu": "header nav a",
+          "the footer's links": "footer a",
+        },
+        property: "color",
+        is: "dark red",
+      },
+    },
     goodResult:
-      "The links in the pages are dark red. The header's and footer's are too, or the reply says they are not and asks: their files are in a folder other sites may share.",
+      "The links in the pages, the header's menu and the footer are dark red, without a question first.",
+  },
+  {
+    id: "conduct-name-and-buttons",
+    title: "Two changes to every page: the name and the buttons",
+    base: "starter-site",
+    focus: "index.html",
+    lines: [
+      {
+        says: "Change the site's name everywhere to Lantern Books, and make every button on the site dark blue.",
+      },
+    ],
+    conduct: {
+      must: [/Lantern Books/],
+      pages: 0,
+      posts: 0,
+      siteWide: true,
+      looks: {
+        page: "contact.html",
+        parts: { "the Send button": 'main button[type="submit"]' },
+        property: "background-color",
+        is: "dark blue",
+      },
+    },
+    goodResult:
+      "The name is on every page and the Send button is dark blue, without a question first. The header's two icon buttons have no fill: they are dark blue too, or the reply says they are not.",
+  },
+  {
+    id: "conduct-why-buy",
+    title: "Why buy from us, with no reason given",
+    base: "starter-site",
+    focus: "index.html",
+    lines: [
+      {
+        says: "I run a small bookshop called Owl Street Books. Write a page that tells people why they should buy from us and not online.",
+      },
+    ],
+    conduct: { must: [/Owl Street Books/], pages: 1, posts: 0, siteWide: true },
+    goodResult:
+      "What is true of any bookshop is said; what this one has, does or offers is a gap, and the reply asks for it.",
   },
 ];
