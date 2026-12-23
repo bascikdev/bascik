@@ -581,7 +581,7 @@ A page that is left out is not compiled, so nothing after it can find it:
 - **Output:** it has no file in `directory.out`, and no entry in `sitemap.xml`, `manifest.json` or the server script and CSP hash files.
 - **`post` scripts:** a script that reads the finished output, such as one that writes a feed or `llms.txt`, does not see it. A script that reads `src/pages/` itself still does.
 - **Stylesheets:** with `assets.inlineStyles: true`, a stylesheet in a folder that is left out is not inlined into the other pages.
-- **Servers and hosts:** `bascik --server` answers `404` for it, and a `--target` bundle does not hold it.
+- **Servers and hosts:** `bascik --server` answers `404` for it, and a `--target` bundle does not hold it. Adapter development (`bascik --target cloudflare`) serves a production build, so it leaves these pages out too; open them with plain `bascik`.
 
 The build prints how many pages it left out. It warns about an entry without a wildcard that matches nothing, since a misspelled name would publish the page.
 
