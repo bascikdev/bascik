@@ -92,6 +92,12 @@ export interface ExecuteApiRouteOptions {
    * blames the handler (audit 159 finding 39).
    */
   isBodyPending?: () => boolean;
+  /**
+   * Whether the request body passed its limit as the handler read it. Only
+   * then is a `PayloadTooLargeError` from the handler a 413; a handler's own
+   * error of that name is a 500, as in `dispatchApiHandler`.
+   */
+  isBodyOverLimit?: () => boolean;
 }
 
 /**
@@ -392,6 +398,7 @@ export const executeApiRoute = async (
     clock = nativeClock,
     onDeclaredBodyTooLarge,
     isBodyPending,
+    isBodyOverLimit,
   } = options;
   const method = request.method.toUpperCase() as HttpMethod;
 
@@ -483,7 +490,7 @@ export const executeApiRoute = async (
       // Node transport failures the core cannot know about.
       classifyError: (err) => {
         if (
-          err instanceof PayloadTooLargeError ||
+          isBodyOverLimit?.() &&
           (err as { name?: string })?.name === "PayloadTooLargeError"
         ) {
           return payloadTooLargeResponse();
@@ -517,13 +524,6 @@ export const executeApiRoute = async (
     }
     return response;
   } catch (err) {
-    if (
-      err instanceof PayloadTooLargeError ||
-      (err as any)?.name === "PayloadTooLargeError"
-    ) {
-      return payloadTooLargeResponse();
-    }
-
     if (isNetworkResetError(err)) {
       return new Response("Client Closed Request", { status: 499 });
     }

@@ -21,6 +21,7 @@ it is not `@bascik/bascik`.
 
 ### Fixed
 
+- `bascik --server` and the dev server: an error an API route handler throws itself that happens to be named `PayloadTooLargeError` is now logged and answered `500`, like any other error. Before, it was answered `413` and not logged, even when the request body was within `http.maxBodySize`. Released in `@bascik/bascik` 1.4.0.
 - `@bascik/adapter-cloudflare` 1.1.0 and `@bascik/adapter-netlify` 1.1.0: [`http.maxBodySize`](https://bascik.dev/configuration#http), and a route's own `maxBodySize` in `http.apiRoutes`, now apply to API routes on Cloudflare and Netlify as they do on `bascik --server`. A larger request body gets `413 Payload Too Large`; when the client sends no length, that happens as the handler reads the body, and Bascik stops reading at the limit. Before, neither host applied them. Two more things now match `bascik --server` on Cloudflare: a `GET` or `HEAD` handler gets no request body, and a body sent without a `Content-Length` is a plain stream, so `getReader({ mode: "byob" })` on it throws (use `getReader()`). A route with `maxBodySize: 0` keeps the old behavior. The default is 1 MB, so if a deployed route takes larger bodies, such as uploads, give it a limit before you update: `http: { apiRoutes: { "/api/upload": { maxBodySize: 26214400 } } }`.
 
 ## [1.3.0] - 2026-12-21

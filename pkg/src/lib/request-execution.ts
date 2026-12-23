@@ -996,9 +996,13 @@ export const declaredBodyLength = (header: unknown): number | undefined =>
  * The same request with its body counted as the handler reads it, whatever
  * its headers say. Nothing is read ahead: a chunk is pulled only when the
  * handler asks for one, and the first that passes `maxBytes` cancels the
- * source and fails the read.
+ * source, calls `onExceeded` and fails the read.
  */
-const withBodyLimit = (request: Request, maxBytes: number): Request => {
+const withBodyLimit = (
+  request: Request,
+  maxBytes: number,
+  onExceeded: () => void,
+): Request => {
   if (!request.body) return request;
   const reader = request.body.getReader();
   let received = 0;
@@ -1009,6 +1013,7 @@ const withBodyLimit = (request: Request, maxBytes: number): Request => {
         if (done) return controller.close();
         received += value.byteLength;
         if (received > maxBytes) {
+          onExceeded();
           reader.cancel().catch(() => {});
           throw new PayloadTooLargeError(
             `Request body exceeded ${maxBytes} bytes.`,
@@ -1119,6 +1124,7 @@ export const dispatchApiHandler = async (
 
   const maxBodySize = options.maxBodySize ?? 0;
   let handled = request;
+  let overLimit = false;
   if (maxBodySize > 0) {
     if (method === "GET" || method === "HEAD") {
       // Node's Request has no body here; workerd's has whatever was sent.
@@ -1129,7 +1135,9 @@ export const dispatchApiHandler = async (
       );
       if (declared !== undefined && declared > maxBodySize)
         return text(PAYLOAD_TOO_LARGE_BODY, 413);
-      handled = withBodyLimit(request, maxBodySize);
+      handled = withBodyLimit(request, maxBodySize, () => {
+        overLimit = true;
+      });
     }
   }
 
@@ -1141,8 +1149,13 @@ export const dispatchApiHandler = async (
     const error = result.error ?? new Error("API route handler failed");
     const owned = options.classifyError?.(error);
     if (owned) return owned;
-    // Only the limit's own error: a handler's error of that name is a 500.
-    if (maxBodySize > 0 && error instanceof PayloadTooLargeError)
+    // Only once the limit has tripped: a handler's own error of that name is a
+    // 500. The name, not the class: workerd rebuilds an error that passes
+    // through its native streams, and only the name and message survive.
+    if (
+      overLimit &&
+      (error as { name?: unknown }).name === "PayloadTooLargeError"
+    )
       return text(PAYLOAD_TOO_LARGE_BODY, 413);
     if (result.timedOut) {
       options.onError?.(

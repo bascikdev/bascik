@@ -1372,6 +1372,23 @@ describe("dispatchApiHandler: maxBodySize", () => {
     },
   );
 
+  it("answers 413 when the runtime rebuilt the limit's error and kept only its name", async () => {
+    const POST = async (req: Request) => {
+      await req.text().catch((error: Error) => {
+        throw Object.assign(new Error(error.message), { name: error.name });
+      });
+    };
+    const res = await dispatchApiHandler(
+      { POST },
+      post(source(3).stream),
+      ctx,
+      {
+        maxBodySize: 20,
+      },
+    );
+    expect(res.status).toBe(413);
+  });
+
   it("without a limit, even a PayloadTooLargeError a handler throws is a 500", async () => {
     const POST = () => {
       throw new PayloadTooLargeError();

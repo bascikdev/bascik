@@ -89,7 +89,8 @@ export interface ServerlessFixtureOptions {
   /**
    * `http` settings besides `apiTimeout` (2000). Also adds the routes the body
    * limit tests send to (`/api/upload`, `/api/unread`, `/api/any`,
-   * `/api/byob`, `/api/byob-unlimited`, `/api/store`).
+   * `/api/byob`, `/api/byob-unlimited`, `/api/store`,
+   * `/api/store-sized`, `/api/compress`, `/api/own-error`).
    */
   http?: Record<string, unknown>;
   /**
@@ -379,6 +380,33 @@ export const GET = () => new Response("get");`,
       `export const POST = async (req: Request, context: any) => {
   const stored = await context.platform.env.COVERS.put("cover", req.body);
   return Response.json({ stored: stored.size });
+};`,
+    );
+    // A body with no length, given one: only workerd has FixedLengthStream.
+    await write(
+      root,
+      "src/api/store-sized.ts",
+      `export const POST = async (req: Request, context: any) => {
+  const sized = new (globalThis as any).FixedLengthStream(Number(req.headers.get("x-size")));
+  const stored = await context.platform.env.COVERS.put("cover", req.body!.pipeThrough(sized));
+  return Response.json({ stored: stored.size });
+};`,
+    );
+    await write(
+      root,
+      "src/api/compress.ts",
+      `export const POST = async (req: Request) => {
+  const zipped = req.body!.pipeThrough(new CompressionStream("gzip"));
+  await new Response(zipped).arrayBuffer();
+  return Response.json({ compressed: true });
+};`,
+    );
+    await write(
+      root,
+      "src/api/own-error.ts",
+      `export const POST = async (req: Request) => {
+  await req.text();
+  throw Object.assign(new Error("Cover image too large"), { name: "PayloadTooLargeError" });
 };`,
     );
   }

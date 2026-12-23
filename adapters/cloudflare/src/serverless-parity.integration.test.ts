@@ -2708,4 +2708,43 @@ describe("http.maxBodySize: Node oracle versus local workerd", () => {
     });
     expect(await res.json()).toEqual({ stored: 900 });
   });
+
+  // workerd rebuilds an error that passes through its native streams: the
+  // name survives and the class does not.
+  it("answers 413 when the handler reads the body through CompressionStream", async () => {
+    const send = (last: number) =>
+      bothRaw(
+        head("POST", "/api/compress", [CHUNKED]) +
+          chunk(600) +
+          chunk(last) +
+          END,
+      );
+    const within = await send(400);
+    expect(within.node.status, "node").toBe(200);
+    expect(within.cf.status, "cloudflare").toBe(200);
+    const over = await send(401);
+    expect(over.node.status, "node").toBe(413);
+    expect(over.cf.status, "cloudflare").toBe(413);
+  });
+
+  it("answers 413 when the handler sends the body through FixedLengthStream to R2", async () => {
+    const send = (last: number) =>
+      raw(
+        cloudflare.url,
+        head("POST", "/api/store-sized", [CHUNKED, `X-Size: ${600 + last}`]) +
+          chunk(600) +
+          chunk(last) +
+          END,
+      );
+    expect((await send(400)).text).toContain('{"stored":1000}');
+    expect((await send(401)).status).toBe(413);
+  });
+
+  it("a handler's own error named PayloadTooLargeError is a 500 on both hosts", async () => {
+    const r = await bothRaw(
+      head("POST", "/api/own-error", ["Content-Length: 5"]) + "b".repeat(5),
+    );
+    expect(r.node.status, "node").toBe(500);
+    expect(r.cf.status, "cloudflare").toBe(500);
+  });
 });
