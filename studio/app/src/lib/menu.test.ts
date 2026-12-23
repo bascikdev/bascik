@@ -8,6 +8,7 @@ import {
   shortcutText,
   type KeyPress,
   type MenuState,
+  withTyped,
 } from "./menu.ts";
 
 const state = (change: Partial<MenuState> = {}): MenuState => ({
@@ -267,4 +268,12 @@ describe("shortcuts", () => {
       commandForKey(press("Backspace", { shiftKey: true }), selected),
     ).toBeNull();
   });
+});
+
+test("a refusal repeats the words that were typed, whole, and nothing when there were none", () => {
+  const words = "Our picks\n" + "a".repeat(5000);
+  expect(withTyped("It changed.", words)).toBe(
+    `It changed. What you typed: ${words}`,
+  );
+  expect(withTyped("It changed.", "  ")).toBe("It changed.");
 });

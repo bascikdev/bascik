@@ -76,13 +76,16 @@
 
   /** The version of the file a mark names, as this page was drawn from it:
    * the file's hash as the studio's server writes one (src/source.ts,
-   * textHash), or undefined when the page does not list the file. */
-  function versionOf(at) {
-    const list = document.querySelector("[data-bascik-source-hashes]");
-    if (!list) return undefined;
-    const hashes = JSON.parse(list.getAttribute("data-bascik-source-hashes"));
-    return hashes[at.replace(/:\d+:\d+$/, "")]?.slice(0, 10);
-  }
+   * textHash), or "", which no file has, when the page does not list the
+   * file. Everything the canvas is told about an element carries it, and
+   * every change made from it (lib/menu.ts, Drawn, states the rule). */
+  const versionOf = (at) =>
+    hashes[at.replace(/:\d+:\d+$/, "")]?.slice(0, 10) ?? "";
+  const hashes = JSON.parse(
+    document
+      .querySelector("[data-bascik-source-hashes]")
+      ?.getAttribute("data-bascik-source-hashes") ?? "{}",
+  );
 
   /** The marks on an element and its ancestors, innermost first. */
   function marksFrom(target) {
@@ -119,6 +122,14 @@
           ),
         ]
       : [];
+
+  /** A mark the canvas names, with the attribute that carries it here. */
+  const markAt = (at) => ({
+    at,
+    attribute: document.querySelector(`[${USE_MARK}="${CSS.escape(at)}"]`)
+      ? USE_MARK
+      : MARK,
+  });
 
   /** The element whose text can be typed over shows a text cursor, the
       cue that a second click types into it. Only in this frame's live
@@ -252,17 +263,27 @@
   function pick(target, deep) {
     const marks = marksFrom(target);
     const mark = deep ? marks[0] : shallow(marks);
-    if (!mark) return;
-    selected = { at: mark.at, attribute: mark.attribute };
+    if (mark) pickMark(mark, target);
+  }
+
+  /** Select a mark; `target` is what its path is read from, if anything. */
+  function pickMark({ at, attribute }, target) {
+    selected = { at, attribute };
     draw();
     send({
       type: "select",
-      at: mark.at,
-      // Outermost first, for the inspector's path.
-      path: marks.map(({ at, tag }) => ({ at, tag })).reverse(),
+      at,
+      version: versionOf(at),
+      path: pathOf(target),
       ...about(),
     });
   }
+
+  /** An element's path for the inspector, outermost first. */
+  const pathOf = (target) =>
+    marksFrom(target)
+      .map(({ at, tag }) => ({ at, tag, version: versionOf(at) }))
+      .reverse();
 
   /* ---- Typing on the page ----
    * The rules:
@@ -276,6 +297,8 @@
    * - Enter or a click elsewhere keeps the words: the page sends them and
    *   the canvas saves them to the file as a "text" change, which writes
    *   only the words, escaped. Escape puts back the words from before.
+   * - The words are saved over the version this page was drawn from, or
+   *   refused: then the canvas says why, with the words.
    * - Nothing typed is sent when the words did not change.
    */
   function editableElement() {
@@ -304,7 +327,12 @@
     element.addEventListener("keyup", ownKey);
     element.addEventListener("input", ownKey);
     element.addEventListener("blur", keepEdit);
-    send({ type: "editing", at: editing.at, on: true });
+    send({
+      type: "editing",
+      at: editing.at,
+      version: versionOf(editing.at),
+      on: true,
+    });
   }
 
   function stopEditing(keep) {
@@ -488,6 +516,7 @@
           send({
             type: "move",
             at: selected.at,
+            version: versionOf(selected.at),
             target: siblingMark(target),
             where,
           });
@@ -669,7 +698,6 @@
       send({
         type: "menu",
         at: mark.at,
-        version: versionOf(mark.at),
         x: event.clientX,
         y: event.clientY,
       });
@@ -761,41 +789,27 @@
     )
       return;
     const message = event.data;
-    // From a menu opened on this page as it was drawn before its file
-    // changed: the mark may name another element now, so nothing is done.
-    if (
+    // The mark names the same element here only when this page was drawn
+    // from the version of the file the canvas knows it by.
+    const known =
       typeof message.at === "string" &&
-      typeof message.version === "string" &&
-      message.version !== versionOf(message.at)
-    ) {
-      send({ type: "changed-since" });
-      return;
-    }
+      message.version === versionOf(message.at);
     if (message.type === "select") {
       if (editing && editing.at !== message.at) stopEditing(true);
       // Another element: whether its text is typable is told anew.
       if (message.at !== editableAt) editableAt = null;
-      // The canvas names the mark; which attribute carries it is found here.
-      selected =
-        typeof message.at === "string"
-          ? {
-              at: message.at,
-              attribute: document.querySelector(
-                `[${USE_MARK}="${CSS.escape(message.at)}"]`,
-              )
-                ? USE_MARK
-                : MARK,
-            }
-          : null;
+      // Drawn from another version (a change is saved and this page is not
+      // drawn again yet, or the file changed): nothing is outlined, rather
+      // than another element.
+      selected = known ? markAt(message.at) : null;
       // Tell the canvas the element's path as this page draws it now.
       const [element] = elementsOf(selected);
       if (element) {
         send({
           type: "path",
           at: selected.at,
-          path: marksFrom(element)
-            .map(({ at, tag }) => ({ at, tag }))
-            .reverse(),
+          version: versionOf(selected.at),
+          path: pathOf(element),
           ...about(),
         });
       }
@@ -822,14 +836,21 @@
         : [];
       draw();
     } else if (message.type === "editable") {
-      editableAt =
-        message.on === true && typeof message.at === "string"
-          ? message.at
-          : null;
+      editableAt = message.on === true && known ? message.at : null;
+    } else if (
+      (message.type === "edit-text" || message.type === "enter") &&
+      !known
+    ) {
+      send({ type: "changed-since" });
     } else if (message.type === "edit-text") {
       const typable = editableElement();
       if (typable && message.at === selected?.at) startEditing(typable);
-    } else if (message.type === "enter" && typeof message.at === "string") {
+    } else if (message.type === "pick" && typeof message.at === "string") {
+      // An element named by a list (a review's findings, a comparison): the
+      // canvas selects what this page shows there, at this page's version.
+      const mark = markAt(message.at);
+      pickMark(mark, elementsOf(mark)[0]);
+    } else if (message.type === "enter") {
       // Into a component: select its own root, as a double click would.
       const tag = document.querySelector(
         `[${USE_MARK}="${CSS.escape(message.at)}"]`,

@@ -2,7 +2,7 @@ import { pickedValue, pickerFor, tokenOf, type Swatch } from "./color.ts";
 import { ARROW, markFile, movesFor, type Place } from "../../lib/moves.ts";
 import { elementName, humanize, pageName, styleName } from "../../lib/names.ts";
 import { mode, say } from "../../lib/words.ts";
-import { MENU_STALE, type Opened } from "../../lib/menu.ts";
+import { PAGE_STALE, withTyped, type Drawn } from "../../lib/menu.ts";
 import { AskedOnce } from "../../lib/asked-once.ts";
 import { KIND_NAME, offersFor } from "../../lib/kinds.ts";
 import {
@@ -83,11 +83,11 @@ interface Tokens {
   fits: Record<string, string[]>;
 }
 
-interface Pick {
+/** The selection, as the page it was made on was drawn (studio-canvas). */
+interface Pick extends Drawn {
   frame: string;
-  at: string;
-  version?: string;
-  path: { at: string; tag: string }[];
+  follows?: true;
+  path: (Drawn & { tag: string })[];
   place?: Place | null;
   inner?: string | null;
 }
@@ -202,12 +202,15 @@ const part = <T extends HTMLElement>(element: HTMLElement, name: string): T =>
 /**
  * What the last change has to say: why it was not made, or what a save hook
  * said (it was saved; its backup or history may be missing). It stays through
- * the readings that follow, until the next change or another selection.
+ * the readings that follow, until the next change or another selection; with
+ * words that were typed and not saved (`typed`), until the next change.
  */
 let notice = "";
-function tell(words: string): void {
-  notice = words;
-  note.textContent = words;
+let holdsTyped = false;
+function tell(words: string, typed = ""): void {
+  notice = withTyped(words, typed);
+  holdsTyped = notice !== words;
+  note.textContent = notice;
 }
 
 /**
@@ -215,6 +218,12 @@ function tell(words: string): void {
  * was made for, and the server's answer moves the subject to the element's
  * new place and version, so a change that waited is made to that element and
  * never to the one selected since. `at` is null once the element is gone.
+ * Its first version is the one the page was drawn from (lib/menu.ts, Drawn).
+ *
+ * A component's file read for a tag's looks (`component`) is the one
+ * exception: a look is named, not found by its place, so a change to it
+ * carries the version the panel shows its values from, which may be newer
+ * than the page.
  */
 interface Subject {
   at: string | null;
@@ -267,6 +276,17 @@ function change(body: Change): Promise<boolean> {
   return sent;
 }
 
+/** The words a change writes, which a refusal repeats: an element's text, a
+ * prop, a setting that is not a switch. A style value or a name is short and
+ * stays in its field, so it is not repeated. */
+function typedIn({ op, text, value }: Change): string {
+  if (op === "text") return String(text);
+  if (op !== "prop" && op !== "setting") return "";
+  return typeof value === "string" && value !== "on" && value !== "off"
+    ? value
+    : "";
+}
+
 /** Send a change for an element, and tell the canvas its new mark. */
 async function send(target: Subject, body: Change): Promise<boolean> {
   const { at: from, version } = target;
@@ -276,6 +296,7 @@ async function send(target: Subject, body: Change): Promise<boolean> {
     if (!(target.removed && body.op === "remove"))
       tell(
         "The last change was not made. Select the element again, then try once more.",
+        typedIn(body),
       );
     return false;
   }
@@ -285,6 +306,7 @@ async function send(target: Subject, body: Change): Promise<boolean> {
       target === subject
         ? why
         : `The change to the element selected before was not made. ${why}`,
+      typedIn(body),
     );
     return false;
   };
@@ -982,7 +1004,10 @@ function draw(details: Details, pick: Pick): void {
   // Whether its words can be typed on the page (studio-canvas.ts).
   document.dispatchEvent(
     new CustomEvent("studio:editable", {
-      detail: { at: details.at, on: details.text !== null },
+      detail:
+        details.text === null
+          ? null
+          : { at: details.at, version: details.version },
     }),
   );
   text.value = details.text ?? "";
@@ -1186,6 +1211,7 @@ function hide(): void {
   shown = null;
   subject = null;
   drawnPick = null;
+  document.dispatchEvent(new CustomEvent("studio:editable", { detail: null }));
   extract.hidden = true;
   insert.hidden = true;
   sayInsertable();
@@ -1225,7 +1251,7 @@ async function show(pick: Pick | null): Promise<void> {
   try {
     const [response, read] = await Promise.all([
       fetch(
-        `/api/element?${new URLSearchParams({ at: pick.at, ...(pick.version ? { version: pick.version } : {}) })}`,
+        `/api/element?${new URLSearchParams({ at: pick.at, version: pick.version })}`,
         { signal: AbortSignal.timeout(READ_MS) },
       ),
       readTokens(),
@@ -1234,11 +1260,13 @@ async function show(pick: Pick | null): Promise<void> {
     if (mine !== turn) return;
     tokens = read;
     if (!response.ok) {
-      // The file changed under the selection (an agent, an editor, or a
-      // click in the moment before the frame redrew). Say so: a click that
-      // selects nothing without a word looks broken.
+      // The file changed since the page was drawn (an agent, an editor, or
+      // a click in the moment before the frame redrew). Say so: a click that
+      // selects nothing without a word looks broken. What a refused change
+      // said stays: it may hold the words that were typed.
       hide();
-      note.textContent = data.error ?? "That could not be selected.";
+      note.textContent =
+        notice || (data.error ?? "That could not be selected.");
       return;
     }
     note.textContent = notice;
@@ -1258,11 +1286,11 @@ async function show(pick: Pick | null): Promise<void> {
 document.addEventListener("studio:pick", (event) => {
   const next = (event as CustomEvent<Pick | null>).detail;
   // A selection the person made answers what was said; the same element in its
-  // new place (a change's answer, which gives its version) does not.
+  // new place (a change's answer, a redraw) does not.
   const same = next
-    ? next.version !== undefined && (!subject || subject.at === next.at)
+    ? next.follows === true && (!subject || subject.at === next.at)
     : subject?.at === null;
-  if (!same) notice = "";
+  if (!same && !holdsTyped) notice = "";
   reading = show(next);
 });
 
@@ -1370,7 +1398,10 @@ enterButton.addEventListener("click", () => {
   if (shown) {
     document.dispatchEvent(
       new CustomEvent("studio:enter", {
-        detail: { at: subject?.at ?? shown.at },
+        detail: {
+          at: subject?.at ?? shown.at,
+          version: subject?.version ?? shown.version,
+        },
       }),
     );
   }
@@ -1384,19 +1415,17 @@ componentSource.addEventListener("click", () => {
 let reading: Promise<void> = Promise.resolve();
 
 /**
- * True when the panel's element, read from its file, is the one a
- * right-click menu was opened on (always, for the menu bar and keys, which
- * act on the selection as it is). Otherwise the note says it was not done:
- * the file changed, so the same place may hold another element.
+ * True when the panel's element is the one a right-click menu was opened on
+ * (always, for the menu bar and keys, which act on the selection as it is).
+ * Otherwise the note says it was not done.
  */
-function stillOpened(opened: Opened | null): boolean {
+function stillOpened(opened: Drawn | null): boolean {
   if (
     !opened ||
-    (subject?.at === opened.at &&
-      (opened.version === undefined || subject.version === opened.version))
+    (subject?.at === opened.at && subject.version === opened.version)
   )
     return true;
-  tell(MENU_STALE);
+  tell(PAGE_STALE);
   return false;
 }
 
@@ -1404,7 +1433,7 @@ function stillOpened(opened: Opened | null): boolean {
 // were used, once it is read, and not on one selected while it was read.
 document.addEventListener("studio:act", (event) => {
   const { change: wanted, opened } = (
-    event as CustomEvent<{ change: Change; opened: Opened | null }>
+    event as CustomEvent<{ change: Change; opened: Drawn | null }>
   ).detail;
   const at = lastPick?.at;
   // The panel's own element: drawn for this selection, or given this place by
@@ -1422,18 +1451,22 @@ document.addEventListener("studio:act", (event) => {
       if (stillOpened(opened)) void change(wanted);
     } else if (subject)
       tell("The change was not made: another element was selected first.");
+    // The selection could not be read, so nothing is selected: the note
+    // says why, and that the change was not made.
+    else if (lastPick?.at === at)
+      tell(opened ? PAGE_STALE : `That was not done. ${note.textContent}`);
   });
 });
 // Insert, Block below this: the list of blocks to add, with the keyboard.
 document.addEventListener("studio:focus-insert", (event) => {
-  const { detail: opened } = event as CustomEvent<Opened | null>;
+  const { detail: opened } = event as CustomEvent<Drawn | null>;
   void reading.then(() => {
     if (stillOpened(opened) && !insert.hidden)
       insertName.focus({ preventScroll: false });
   });
 });
 document.addEventListener("studio:focus-inspector", (event) => {
-  const { detail: opened } = event as CustomEvent<Opened | null>;
+  const { detail: opened } = event as CustomEvent<Drawn | null>;
   void reading.then(() => {
     if (stillOpened(opened))
       (inspector.hidden ? empty : heading).focus({ preventScroll: false });

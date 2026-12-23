@@ -2,7 +2,8 @@
  * One element of the project, named by the mark it is drawn with: what the
  * inspector shows for it, and the changes the canvas makes to it. Every
  * change is made to the author's file, and only when that file still has the
- * version the inspector read; otherwise it is refused, never guessed.
+ * version the change carries (the one the page it was seen on was drawn from,
+ * or an agent read); otherwise it is refused, never guessed.
  */
 import { existsSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";

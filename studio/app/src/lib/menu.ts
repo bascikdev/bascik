@@ -142,17 +142,30 @@ export interface MenuItem {
   hint?: string;
 }
 
-/** The element a right-click menu was opened on: its mark, and the version
- * of its file the page was drawn from, when the page says it. */
-export interface Opened {
+/**
+ * An element as a page shows it: its mark, and the version of its file the
+ * page was drawn from ("" when the page does not say, which no file has).
+ *
+ * The rule for every way of editing (the menus, a key, the panel, typing on
+ * the page, dragging): a mark is a line and a column, so once the file
+ * changed it may name another element. Each change therefore carries the
+ * version the page was drawn from, never one read from the file later, and
+ * is refused, in words, when the file has another.
+ */
+export interface Drawn {
   at: string;
-  version?: string;
+  version: string;
 }
 
-/** Said when an item of an element's right-click menu is not carried out
- * because the element's file changed since the page it was opened on. */
-export const MENU_STALE =
-  "That was not done: the page has changed since the menu was opened. Right-click the element again.";
+/** Said when something asked of an element is not done because its file is
+ * not the one the page was drawn from. */
+export const PAGE_STALE =
+  "That was not done: the page has changed since it was drawn. Select the element again.";
+
+/** Why typed words were not saved, with the words, so they can be copied:
+ * the page or the panel that held them shows the file's again. */
+export const withTyped = (why: string, typed: string): string =>
+  typed.trim() === "" ? why : `${why} What you typed: ${typed}`;
 
 export type Entry = MenuItem | "separator";
 
