@@ -165,8 +165,15 @@ const freePort = () =>
     });
   });
 
+/**
+ * Another program can take the port between freePort's pick and the server's
+ * bind. The server then says the port is in use and exits: pick another, at
+ * most START_ATTEMPTS times. Any other exit is a real failure.
+ */
+const START_ATTEMPTS = 5;
 async function startOracle(
   root: string,
+  attempt = 1,
 ): Promise<{ url: URL; stop: () => Promise<void> }> {
   const port = await freePort();
   const child: ChildProcess = spawn(
@@ -178,15 +185,25 @@ async function startOracle(
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
+  const closed = new Promise((done) => child.once("close", done));
   const stderr: string[] = [];
   child.stderr?.on("data", (d) => stderr.push(String(d)));
   const url = new URL(`http://127.0.0.1:${port}/`);
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null)
-      throw new Error(`bascik --server exited: ${stderr.join("")}`);
+    if (child.exitCode !== null) {
+      await closed; // Its last words are in.
+      const said = stderr.join("");
+      if (attempt < START_ATTEMPTS && said.includes("already in use"))
+        return startOracle(root, attempt + 1);
+      throw new Error(`bascik --server exited: ${said}`);
+    }
     try {
-      if ((await fetch(new URL("/_health/ready", url))).status === 200) break;
+      // Limited: a program that took the port may never answer.
+      const ready = await fetch(new URL("/_health/ready", url), {
+        signal: AbortSignal.timeout(1000),
+      });
+      if (ready.status === 200) break;
     } catch {
       // Not listening yet.
     }
