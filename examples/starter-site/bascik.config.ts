@@ -6,6 +6,8 @@ export default defineConfig({
     // contact-form). add-example.mjs copies those components into your own src/components, so leave it out.
     components: ["src/components", "../components"],
   },
+  // Pages in src/pages/drafts/ open in the dev server and are left out of `bascik --build`.
+  pages: { excludeFromBuild: ["drafts/**"] },
   pipeline: {
     // Rebuild pages in dev when a post or a build helper changes.
     watchPaths: ["content/", "src/lib/"],
