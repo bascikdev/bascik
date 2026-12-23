@@ -110,7 +110,7 @@ export const RULES: Readonly<Record<RuleId, Rule>> = {
   contrast: {
     message: "Text contrast is below WCAG AA (4.5:1, or 3:1 for large text).",
     definition:
-      "For each element with text of its own: the text color against the colors painted under it at its first line, found with the browser's hit test, composited (translucent colors included; a page with no background is white). Large is 24px or more, or 18.66px (14pt) and bold (700). Not checked, and counted: text over an image, a gradient or media, under a translucent ancestor (opacity), a filter or blend mode, covered by another element, outside the window, or whose own color is fully transparent. Disabled controls are exempt (WCAG 1.4.3).",
+      "For each element with text of its own: the text color against the colors painted under it at its first line, found with the browser's hit test, composited (translucent colors included; a page with no background is white, or the browser's near-black in a dark color scheme). Large is 24px or more, or 18.66px (14pt) and bold (700). Not checked, and counted: text over an image, a gradient or media, under a translucent ancestor (opacity), a filter or blend mode, covered by another element, outside the window, or whose own color is fully transparent. Disabled controls are exempt (WCAG 1.4.3). A link that is hidden or off the page until it has keyboard focus, as a skip link is, is given focus and measured then, in the light color scheme at every width and in the dark one at 390, 768 and 1440px (the first 50 such links).",
   },
   "input-name": {
     message: "A form field has no accessible name.",
@@ -210,6 +210,8 @@ export interface Snapshot {
     why: string | null;
     fontSize: number;
     fontWeight: number;
+    /** For a link shown only while it has focus: the color scheme it was measured in, focused. Else null. */
+    focused: "light" | "dark" | null;
   })[];
   /** Text elements past the most the page measures for contrast. */
   colorsLeftOut: number;
@@ -643,6 +645,21 @@ const WHITE: Rgba = [255, 255, 255, 1];
 export const isLarge = (fontSize: number, fontWeight: number): boolean =>
   fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
 
+/** A text color as painted over the colors under it, and their contrast; null when it could not be measured. */
+export function painted(each: {
+  color: Rgba;
+  layers: readonly Rgba[] | null;
+}): { text: Rgba; background: Rgba; ratio: number } | null {
+  if (each.layers === null || each.color[3] === 0) return null;
+  // Paint from the bottom up, over white.
+  let background: Rgba = WHITE;
+  for (const layer of [...each.layers].reverse()) {
+    background = composite(layer, background);
+  }
+  const text = composite(each.color, background);
+  return { text, background, ratio: contrastRatio(text, background) };
+}
+
 export function contrast(snapshot: Snapshot): {
   defects: Defect[];
   unchecked: Unchecked[];
@@ -650,7 +667,8 @@ export function contrast(snapshot: Snapshot): {
   const defects: Defect[] = [];
   const unchecked: Unchecked[] = [];
   for (const each of snapshot.colors) {
-    if (each.layers === null || each.color[3] === 0) {
+    const paint = painted(each);
+    if (!paint) {
       unchecked.push({
         width: snapshot.width,
         spot: each,
@@ -658,16 +676,14 @@ export function contrast(snapshot: Snapshot): {
       });
       continue;
     }
-    // Paint from the bottom up, over the white of a page with no background.
-    let background: Rgba = WHITE;
-    for (const layer of [...each.layers].reverse()) {
-      background = composite(layer, background);
-    }
-    const text = composite(each.color, background);
-    const ratio = contrastRatio(text, background);
+    const { text, background, ratio } = paint;
     const needed = isLarge(each.fontSize, each.fontWeight) ? 3 : 4.5;
     // WCAG does not round: 4.49:1 fails 4.5:1.
     if (ratio >= needed) continue;
+    // The same colors in both schemes are one finding, said for light.
+    const when = each.focused
+      ? ` when it has keyboard focus${each.focused === "dark" ? ", in the dark color scheme" : ""}`
+      : "";
     const hex = (color: Rgba) =>
       `#${color
         .slice(0, 3)
@@ -677,8 +693,12 @@ export function contrast(snapshot: Snapshot): {
       rule: "contrast",
       width: snapshot.width,
       spot: each,
-      fact: `${nameOf(each)} is ${hex(text)} on ${hex(background)}: ${Math.floor(ratio * 100) / 100}:1, needs ${needed}:1 (${round(each.fontSize, 1)}px, weight ${each.fontWeight})`,
-      key: keyOf("contrast", each),
+      fact: `${nameOf(each)}${when} is ${hex(text)} on ${hex(background)}: ${Math.floor(ratio * 100) / 100}:1, needs ${needed}:1 (${round(each.fontSize, 1)}px, weight ${each.fontWeight})`,
+      key: keyOf(
+        "contrast",
+        each,
+        each.focused ? `|focused ${hex(text)} ${hex(background)}` : "",
+      ),
     });
   }
   return { defects, unchecked };

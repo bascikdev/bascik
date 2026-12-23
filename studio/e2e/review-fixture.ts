@@ -2,8 +2,9 @@
  * The pages the review is tested on, added to the project copy only while a
  * spec needs them, so the other specs see the fixture's two pages: a page
  * broken on purpose (a row of buttons that wraps under 400px, a 500px box,
- * low-contrast text, an image with no alt), a clean one, and one with no cap
- * on its content, which is broken on a very wide screen only.
+ * low-contrast text, an image with no alt), a clean one, one with no cap
+ * on its content, which is broken on a very wide screen only, and one whose
+ * skip link cannot be read.
  */
 import { cpSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -13,6 +14,7 @@ const FILES = [
   "src/pages/review-broken.html",
   "src/pages/review-clean.html",
   "src/pages/review-wide.html",
+  "src/pages/review-skip.html",
   "src/components/review-actions/review-actions.html",
 ];
 

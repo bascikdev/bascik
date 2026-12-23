@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Links shown on focus</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        margin: 0;
+        padding: 4rem 1rem;
+        font: 16px sans-serif;
+        overflow-x: hidden;
+      }
+      a {
+        color: light-dark(#8b0000, #ff8a80);
+      }
+      .fill {
+        background: #2457d6;
+      }
+      .white {
+        color: #ffffff;
+      }
+      .above {
+        position: absolute;
+        top: -10rem;
+        transition: top 5s;
+      }
+      .above:focus {
+        top: 1rem;
+      }
+      .faded {
+        opacity: 0;
+        transition: opacity 5s;
+      }
+      .faded:focus-visible {
+        opacity: 1;
+      }
+      .hidden:not(:focus) {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+      .dark-only {
+        background: light-dark(#ffffff, #ff8a80);
+      }
+      .menu {
+        position: fixed;
+        inset: 0 auto 0 0;
+        width: 10rem;
+        transform: translateX(-100%);
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Cannot be read once focused, hidden in three ways. -->
+    <a class="above fill" href="#main">Red skip link</a>
+    <a class="hidden fill" href="#main"><span>Red hidden link</span></a>
+    <!-- Can be read in light, not in dark. -->
+    <a class="hidden dark-only" href="#main">Pink on pink</a>
+    <!-- Can be read. -->
+    <a class="above fill white" href="#main">White skip link</a>
+    <a class="hidden" href="#main">Red on the page</a>
+    <!-- Focus does not show these: nobody sees them so. -->
+    <nav class="menu"><a class="fill" href="/">In a closed menu</a></nav>
+    <a class="fill" href="/" hidden>Not displayed</a>
+    <a class="above fill" href="/" tabindex="-1">Not in the Tab order</a>
+    <main id="main">
+      <h1>Books</h1>
+      <p>By Grace Lin. <a class="faded fill" href="#main">Red faded link</a></p>
+    </main>
+  </body>
+</html>

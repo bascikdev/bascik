@@ -1,13 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PROJECT_PORT } from "../playwright.config.ts";
 import { addReviewPages, removeReviewPages } from "./review-fixture.ts";
 import { collect } from "../src/review/measure.ts";
 import { detect, type Defect } from "../src/review/rules.ts";
 import { heightFor } from "../src/review/widths.ts";
+import { openBuilt } from "../trials/looks.ts";
 
 // The review's nav-no-collapse, default-control, select-arrow and theme-switch rules,
+// and contrast's for links shown only on keyboard focus,
 // measured in a real browser on pages that have them and pages that must
 // not: the starter's home as it was on 11 Dec 2026, a header that collapses
 // into a menu, a page with a plain button, a page of selects, and the
@@ -143,6 +146,86 @@ test("a theme switch that reads as text is found at every width; as an icon it i
   expect(await facts(390)).toEqual([
     ["theme-switch", "it sits in the bar beside a menu button"],
   ]);
+});
+
+/** The links shown only on focus whose text cannot be read, in the page's color scheme. */
+async function unreadableOnFocus(page: Page, width = 1440): Promise<string[]> {
+  await page.setViewportSize({ width, height: heightFor(width) });
+  return detect(await page.evaluate(collect, width))
+    .defects.filter((each) => each.fact.includes("keyboard focus"))
+    .map((each) => each.fact);
+}
+
+test("a link shown only on keyboard focus is measured focused, in either scheme; one focus does not show is not", async ({
+  page,
+}) => {
+  await page.setContent(fixture("focus-links.html"));
+  const names = async () =>
+    (await unreadableOnFocus(page)).map((fact) => /“(.*?)”/.exec(fact)![1]);
+  expect(await names()).toEqual([
+    "Red skip link",
+    "Red hidden link",
+    "Red faded link",
+  ]);
+  // Left as it was found.
+  expect(await page.evaluate(() => document.activeElement?.localName)).toBe(
+    "body",
+  );
+  await page.emulateMedia({ colorScheme: "dark" });
+  expect(await names()).toEqual([
+    "Red skip link",
+    "Red hidden link",
+    "Pink on pink",
+    "Red faded link",
+  ]);
+});
+
+test("the starter's skip link: readable as it ships, and found once every link is made dark red", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  const examples = join(import.meta.dirname, "..", "..", "examples");
+  const site = testInfo.outputPath("starter-site");
+  for (const folder of ["starter-site", "components"])
+    cpSync(join(examples, folder), testInfo.outputPath(folder), {
+      recursive: true,
+    });
+  execFileSync(
+    process.execPath,
+    [
+      join(import.meta.dirname, "..", "..", "pkg", "bin", "bascik.js"),
+      "--build",
+      "--site-url",
+      "https://example.com",
+    ],
+    { cwd: site, stdio: "pipe" },
+  );
+  for (const file of ["index.html", "about.html", "contact.html"]) {
+    await openBuilt(page, join(site, "dist"), file);
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      for (const width of EVERY_WIDTH) {
+        const all = await page.evaluate(collect, width);
+        // It was measured, not passed over.
+        expect(
+          all.colors
+            .filter((each) => each.focused)
+            .map((each) => [each.text, each.focused, each.why]),
+        ).toEqual([["Skip to content", colorScheme, null]]);
+        expect(await unreadableOnFocus(page, width)).toEqual([]);
+      }
+    }
+    await page.addStyleTag({
+      content: "a { color: light-dark(#8b0000, #ff8a80) !important }",
+    });
+    expect(await unreadableOnFocus(page)).toEqual([
+      expect.stringMatching(/dark color scheme is #ff8a80 on #8ab0ff: 1\.0/),
+    ]);
+    await page.emulateMedia({ colorScheme: "light" });
+    expect(await unreadableOnFocus(page)).toEqual([
+      "<a> “Skip to content” when it has keyboard focus is #8b0000 on #2457d6: 1.62:1, needs 4.5:1 (16px, weight 400)",
+    ]);
+  }
 });
 
 /** Every defect at one width, at the height the review pairs with it. */

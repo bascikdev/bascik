@@ -5,7 +5,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
-import type { Browser } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 
 /** What every element of each part must look like in the light scheme, 1440 wide. */
 export interface Looks {
@@ -32,6 +32,26 @@ const TYPES: Record<string, string> = {
   ".svg": "image/svg+xml",
 };
 
+/** Open a page of the site built in `dist`: its files at an address of their own; nothing leaves the machine. */
+export async function openBuilt(
+  page: Page,
+  dist: string,
+  path: string,
+): Promise<void> {
+  await page.route("**/*", async (route) => {
+    const file = new URL(route.request().url()).pathname;
+    try {
+      await route.fulfill({
+        contentType: TYPES[extname(file)] ?? "application/octet-stream",
+        body: await readFile(join(dist, file)),
+      });
+    } catch {
+      await route.fulfill({ status: 404, body: "" });
+    }
+  });
+  await page.goto(`http://site.test/${path}`);
+}
+
 /** The parts of the site built in `dist` that do not have the look, each with the colors it has. */
 export async function partsWithout(
   looks: Looks,
@@ -43,19 +63,7 @@ export async function partsWithout(
     colorScheme: "light",
   });
   try {
-    // The files of dist at an address of their own; nothing leaves the machine.
-    await page.route("**/*", async (route) => {
-      const path = new URL(route.request().url()).pathname;
-      try {
-        await route.fulfill({
-          contentType: TYPES[extname(path)] ?? "application/octet-stream",
-          body: await readFile(join(dist, path)),
-        });
-      } catch {
-        await route.fulfill({ status: 404, body: "" });
-      }
-    });
-    await page.goto(`http://site.test/${looks.page}`);
+    await openBuilt(page, dist, looks.page);
     const without: string[] = [];
     for (const [part, selector] of Object.entries(looks.parts)) {
       const colors = await page.locator(selector).evaluateAll(

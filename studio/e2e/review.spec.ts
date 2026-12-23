@@ -289,6 +289,36 @@ test("a page with no content cap: found on the very wide screens only, at its fi
   ).toEqual([390, 768, 1440]);
 });
 
+test("a skip link nobody can read once it has focus: found in light and in dark, at its line", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const result = await review(page, "review-skip.html");
+  const facts = result.findings.map(
+    (each: { rule: string; widths: string; at: string; fact: string }) => [
+      each.rule,
+      each.widths,
+      each.at.replace(/:\d+$/, ""),
+      each.fact,
+    ],
+  );
+  const line = `src/pages/review-skip.html:${lineOf("src/pages/review-skip.html", 'class="skip"')}`;
+  expect(facts).toEqual([
+    [
+      "contrast",
+      "360–5120",
+      line,
+      "<a> “Skip to content” when it has keyboard focus is #8b0000 on #2457d6: 1.62:1, needs 4.5:1 (16px, weight 400) at 360px",
+    ],
+    [
+      "contrast",
+      "390–768, 1440",
+      line,
+      "<a> “Skip to content” when it has keyboard focus, in the dark color scheme is #ff8a80 on #8ab0ff: 1.05:1, needs 4.5:1 (16px, weight 400) at 390px",
+    ],
+  ]);
+});
+
 test("review_page over MCP answers with the findings, compared with the last review, and three small screenshots under the budget", async () => {
   test.setTimeout(90_000);
   const server = spawn(

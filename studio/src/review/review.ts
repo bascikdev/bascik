@@ -16,6 +16,7 @@ import type { Page } from "playwright-core";
 import { launchChromium } from "./browser.ts";
 import { collect, readMediaQueries, settle } from "./measure.ts";
 import {
+  contrast,
   detect,
   group,
   RULE_ORDER,
@@ -46,9 +47,9 @@ const LOAD_TIMEOUT_MS = 15_000;
 /** What is never looked at, whatever the page. */
 const NEVER_CHECKED = [
   "Heights other than the one paired with each width (812px under 768 wide, 1024px under 1024, 900px under 2560, 1440px from 2560).",
-  "States after an interaction: open menus and dialogs, hover and focus styles, form errors.",
+  "States after an interaction: open menus and dialogs, hover and focus styles (but for the contrast of a link shown only while it has focus), form errors.",
   "Keyboard order, focus visibility, headings and reading order.",
-  "The dark color scheme (pages are loaded with prefers-color-scheme: light).",
+  "The dark color scheme (pages are loaded with prefers-color-scheme: light), but for the contrast of a link shown only while it has focus.",
   "Wrapping in grid containers, and in rows that hold anything other than controls.",
   "Overlap of inline text, and of elements that are positioned (absolute, fixed, sticky), which overlap by design.",
   "On very wide screens (2560px and up), beyond long lines and content against the window's edge: whether a picture or drawing grows out of scale with the text, how far apart the columns of a band sit, whether a decoration hangs from the content or from the window's edge, whether a repeating ribbon or pattern reaches the far edge, and anything inside a header, nav, footer or aside. No screenshot is taken there.",
@@ -156,21 +157,21 @@ export function report(input: {
   for (const finding of all.slice(MAX_FINDINGS)) {
     byRule[finding.rule] = (byRule[finding.rule] ?? 0) + 1;
   }
-  const contrast = uncheckedContrast(input.unchecked);
+  const notMeasured = uncheckedContrast(input.unchecked);
   const notChecked = [...input.notes];
-  if (contrast.elements > 0) {
-    const reasons = Object.entries(contrast.reasons)
+  if (notMeasured.elements > 0) {
+    const reasons = Object.entries(notMeasured.reasons)
       .map(([why, count]) => `${count}: ${why}`)
       .join("; ");
     notChecked.unshift(
-      `Contrast of ${contrast.elements} element${contrast.elements === 1 ? "" : "s"} (${reasons}).`,
+      `Contrast of ${notMeasured.elements} element${notMeasured.elements === 1 ? "" : "s"} (${reasons}).`,
     );
   }
   notChecked.push(...NEVER_CHECKED);
   return {
     page: input.page,
     url: input.url,
-    summary: summarize(all.length, matrix.length, contrast.elements),
+    summary: summarize(all.length, matrix.length, notMeasured.elements),
     findings: findings.map((finding) => ({
       ...finding,
       scope: "this page",
@@ -439,6 +440,7 @@ async function reviewNow(
     const unchecked: Unchecked[] = [];
     const screenshots: Screenshot[] = [];
     const pngs: { png: Buffer; height: number }[] = [];
+    const shownOnFocus: number[] = [];
     let leftOut = 0;
     for (const { width } of matrix.widths) {
       await tab.setViewportSize({ width, height: heightFor(width) });
@@ -448,6 +450,8 @@ async function reviewNow(
       const found = detect(snapshot);
       defects.push(...found.defects);
       unchecked.push(...found.unchecked);
+      if (shots.has(width) && snapshot.colors.some((each) => each.focused))
+        shownOnFocus.push(width);
       const label = takeScreenshots ? shots.get(width) : undefined;
       if (label) {
         const path = join(folder, `${width}.png`);
@@ -474,6 +478,22 @@ async function reviewNow(
         // Its small copy is made after the matrix, in another tab.
         pngs.push({ png, height: Math.min(height, SHOT_MAX_HEIGHT) });
       }
+    }
+    // Nobody sees such a link without the keyboard, in either scheme, so its
+    // contrast is measured in dark too: at the three screenshot widths, since
+    // every width would add 0.3 s to the check after a change.
+    if (shownOnFocus.length > 0)
+      await tab.emulateMedia({ colorScheme: "dark" });
+    for (const width of shownOnFocus) {
+      await tab.setViewportSize({ width, height: heightFor(width) });
+      await tab.evaluate(settle);
+      const snapshot = await tab.evaluate(collect, width);
+      const found = contrast({
+        ...snapshot,
+        colors: snapshot.colors.filter((each) => each.focused),
+      });
+      defects.push(...found.defects);
+      unchecked.push(...found.unchecked);
     }
     const scaler = await context.newPage();
     for (const [i, shot] of screenshots.entries()) {
