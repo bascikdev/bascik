@@ -63,8 +63,14 @@ const TEXT_MODES: Record<
   plaintext: TokenizerMode.PLAINTEXT,
 };
 
-/** The top-level elements of `html`, each with its descendants. O(length). */
-export function parseSource(html: string): SourceElement[] {
+/**
+ * The top-level elements of `html`, each with its descendants. O(length).
+ * `onComment` hears where each comment starts and ends.
+ */
+export function parseSource(
+  html: string,
+  onComment: (start: number, end: number) => void = () => {},
+): SourceElement[] {
   const roots: SourceElement[] = [];
   const open: SourceElement[] = [];
   const close = (element: SourceElement, at: number, endsAt: number) => {
@@ -121,7 +127,9 @@ export function parseSource(html: string): SourceElement[] {
       onCharacter: sawText,
       onNullCharacter: sawText,
       onWhitespaceCharacter() {},
-      onComment() {},
+      onComment({ location }: Token.CommentToken) {
+        onComment(location!.startOffset, location!.endOffset);
+      },
       onDoctype() {},
       onEof() {},
     },
@@ -129,6 +137,23 @@ export function parseSource(html: string): SourceElement[] {
   tokenizer.write(html, true);
   for (const element of open) close(element, html.length, html.length);
   return roots;
+}
+
+/**
+ * `html` with a space in place of each comment. A `<!--` in a script, a
+ * style or an attribute's value is text there, not a comment, and stays.
+ */
+export function withoutComments(html: string): string {
+  // Most pages have none, and a large site has a thousand pages to parse.
+  if (!html.includes("<!--")) return html;
+  const kept: string[] = [];
+  let from = 0;
+  parseSource(html, (start, end) => {
+    kept.push(html.slice(from, start));
+    from = end;
+  });
+  kept.push(html.slice(from));
+  return kept.join(" ");
 }
 
 /** Every element, parents before children, in the order of the text. */
@@ -479,7 +504,11 @@ export function insertAfter(
   return insertBeside(html, element, "after", text);
 }
 
-/** The props a component's template declares, with their default text. */
+/**
+ * The props a component's template declares, each with what shows when it is
+ * not written: the text of the element it fills, else the value of the
+ * attribute it fills, else nothing.
+ */
 export function declaredProps(template: string): Record<string, string> {
   const props: Record<string, string> = {};
   for (const element of walk(parseSource(template))) {
@@ -487,6 +516,19 @@ export function declaredProps(template: string): Record<string, string> {
       if (!attribute.name.startsWith(PROP) || attribute.name === PROP) continue;
       props[attribute.name.slice(PROP.length)] ??=
         editableText(template, element) ?? "";
+    }
+  }
+  // After every text, so a prop that fills both keeps its text as default.
+  for (const element of walk(parseSource(template))) {
+    for (const attribute of element.attributes) {
+      if (!attribute.name.startsWith(BOUND)) continue;
+      // Lowercase, as the attribute that sets it is read from a tag.
+      const prop = attribute.value.toLowerCase();
+      // Bascik ignores a binding to anything else.
+      if (!/^[a-z0-9_-]+$/.test(prop)) continue;
+      const filled = attribute.name.slice(BOUND.length);
+      props[prop] ??=
+        element.attributes.find((each) => each.name === filled)?.value ?? "";
     }
   }
   return props;
@@ -531,6 +573,9 @@ export function moveElement(
 }
 
 const PROP = "data-bascik-prop-";
+
+/** The attribute that fills another from a prop: `data-bascik-attr-href`. */
+export const BOUND = "data-bascik-attr-";
 
 /** What a text is called when its element has no class to name it. */
 const PROP_FOR_TAG: Record<string, string> = {

@@ -86,3 +86,41 @@ test("a component used by several pages is shared, with how many", async () => {
     ),
   ).toEqual({ scope: "shared", usedByPages: 3 });
 });
+
+test("a tag in a comment is not a use; one a build script returns, or in a template, is", async () => {
+  const p = testProject({
+    "src/pages/index.html": `<!-- <book-card /> was here -->
+<!--
+  <template><book-card /></template>
+-->
+<page-shell />`,
+    "src/pages/list.html": `<script data-bascik-build>
+  return books.map((book) => \`<book-card data-bascik-prop-title="\${book}" />\`).join("");
+</script>`,
+    "src/pages/later.html": "<template><book-card /></template>",
+    // The note at the top of a component names its own tag and others.
+    "src/components/page-shell/page-shell.html":
+      "<!-- @bascik\nGoes well with <book-card />.\n-->\n<main></main>",
+    "src/components/book-card/book-card.html": "<article>Book</article>",
+  });
+  const using = await pagesUsing(p);
+  expect([...using.get("book-card")!].sort()).toEqual([
+    "later.html",
+    "list.html",
+  ]);
+  expect([...using.get("page-shell")!]).toEqual(["index.html"]);
+});
+
+test("a <!-- in a script, a style or an attribute hides nothing after it", async () => {
+  const p = testProject({
+    "src/pages/script.html": `<script>const open = "<!--";</script><book-card /><!-- end -->`,
+    "src/pages/style.html": `<style>p::before { content: "<!--"; }</style><book-card /><!-- end -->`,
+    "src/pages/attribute.html": `<p title="<!--"></p><book-card /><!-- end -->`,
+    "src/components/book-card/book-card.html": "<article>Book</article>",
+  });
+  expect([...(await pagesUsing(p)).get("book-card")!].sort()).toEqual([
+    "attribute.html",
+    "script.html",
+    "style.html",
+  ]);
+});

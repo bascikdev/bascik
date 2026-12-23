@@ -901,7 +901,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "list_components",
       description:
-        'List the project\'s components from every component folder its config names, each with its path, the props it takes and their default text, and the variants it defines (or why it cannot take one). A path starting with ../ is a folder shared with other sites: a change there reaches them too. A component named book-card is written in a page as <book-card data-bascik-prop-title="..." />, and one use picks a variant with data-variant="featured".',
+        'List the project\'s components from every component folder its config names, each with its path, the props it takes and their defaults (empty when it has none), and the variants it defines (or why it cannot take one). A path starting with ../ is a folder shared with other sites: a change there reaches them too. A component named book-card is written in a page as <book-card data-bascik-prop-title="..." />, and one use picks a variant with data-variant="featured".',
       inputSchema: schema({}),
       run: async () =>
         json(

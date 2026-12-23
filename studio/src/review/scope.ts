@@ -26,14 +26,19 @@ import {
   sitePageFile,
   type Project,
 } from "../project.ts";
+import { withoutComments } from "../source.ts";
 
 export type Scope = "this page" | "shared" | "outside the project";
 
 /** A component tag: lowercase words joined by hyphens, at least two. */
 const TAG = /<([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\b/g;
 
+/**
+ * The component tags a file uses. A tag in a comment is a note, not a use.
+ * One in a script counts: a build script returns the tags it draws.
+ */
 const tagsIn = (source: string): Set<string> =>
-  new Set([...source.matchAll(TAG)].map((match) => match[1]!));
+  new Set([...withoutComments(source).matchAll(TAG)].map((match) => match[1]!));
 
 /**
  * For each component, the pages that use it, directly or through other
