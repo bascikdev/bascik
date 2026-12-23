@@ -388,52 +388,64 @@ test("two jobs that want the same files in opposite orders both finish", async (
   expect([await text("a.html"), await text("b.html")]).toEqual(["3", "3"]);
 });
 
+/** Begin a change that writes and ends when told to. */
+function begin(history: History, label: string) {
+  let onWritten!: (file: FileChange) => void;
+  let finish!: () => void;
+  const ended = history.change(label, (hear) => {
+    onWritten = hear;
+    return new Promise<void>((resolve) => (finish = resolve));
+  });
+  return {
+    write: async (name: string, after: string) => {
+      const before = await text(name).catch(() => null);
+      await writeFile(at(name), after);
+      onWritten({ path: at(name), before, after });
+    },
+    end: () => {
+      finish();
+      return ended;
+    },
+  };
+}
+/** One whole change of one file. */
+async function change(
+  history: History,
+  label: string,
+  name: string,
+  after: string,
+): Promise<void> {
+  const { write, end } = begin(history, label);
+  await write(name, after);
+  await end();
+}
+
 /**
  * Changes at the same time: each word is one write, the change's number and
  * the file ("2x"). A change begins with its first write and ends after its
- * last, or in the order `ends` names.
+ * last, or in the order `ends` names. Its label is its number, or its place
+ * in `labels`.
  */
-async function overlapping(script: string, ends = ""): Promise<History> {
+async function overlapping(
+  script: string,
+  ends = "",
+  labels: string[] = [],
+): Promise<History> {
   const history = new History();
   const writes = script.split(" ");
-  const running = new Map<
-    string,
-    { write: (file: string) => Promise<void>; end: () => Promise<void> }
-  >();
-  const begin = async (change: string) => {
-    const [begun, ended] = [gate(), gate()];
-    const finished = history.change(change, async (onWritten) => {
-      running.set(change, {
-        write: async (file) => {
-          const before = await text(file).catch(() => null);
-          const after = `${before ?? ""}${change}`;
-          await writeFile(at(file), after);
-          onWritten({ path: at(file), before, after });
-        },
-        end: async () => {
-          ended.open();
-          await finished;
-        },
-      });
-      begun.open();
-      await ended.closed;
-    });
-    await begun.closed;
-  };
-  for (const [index, [change, file]] of writes.entries()) {
-    if (!running.has(change!)) await begin(change!);
-    await running.get(change!)!.write(file!);
-    const more = writes.slice(index + 1).some((each) => each[0] === change);
-    if (!ends && !more) await running.get(change!)!.end();
+  const running = new Map<string, ReturnType<typeof begin>>();
+  for (const [index, [number, file]] of writes.entries()) {
+    if (!running.has(number!)) {
+      const label = labels[Number(number) - 1] ?? number!;
+      running.set(number!, begin(history, label));
+    }
+    const before = await text(file!).catch(() => "");
+    await running.get(number!)!.write(file!, `${before}${number}`);
+    const more = writes.slice(index + 1).some((each) => each[0] === number);
+    if (!ends && !more) await running.get(number!)!.end();
   }
-  for (const change of ends) await running.get(change)!.end();
+  for (const number of ends) await running.get(number)!.end();
   return history;
-}
-/** A promise and what ends it. */
-function gate() {
-  let open = (): void => undefined;
-  const closed = new Promise<void>((resolve) => (open = resolve));
-  return { closed, open };
 }
 const held = async () =>
   Promise.all(["x", "y"].map((file) => text(file).catch(() => null)));
@@ -499,43 +511,265 @@ test("a reason with no plain words of its own still says what refused it", async
 
 test("a step is kept when the change that wrote over it joins an older step meanwhile", async () => {
   const history = new History();
-  const write = async (
-    onWritten: (file: FileChange) => void,
-    name: string,
-    after: string,
-  ) => {
-    const before = await text(name).catch(() => null);
-    await writeFile(at(name), after);
-    onWritten({ path: at(name), before, after });
-  };
-  const [firstGoesOn, laterEnds] = [gate(), gate()];
-  const [firstWrote, laterWrote] = [gate(), gate()];
-  const first = history.change("first", async (onWritten) => {
-    await write(onWritten, "y", "1");
-    firstWrote.open();
-    await firstGoesOn.closed;
-    await write(onWritten, "y", "1 again");
-  });
-  await firstWrote.closed;
-  await history.change("meant", (onWritten) => write(onWritten, "x", "2"));
+  const first = begin(history, "first");
+  await first.write("y", "1");
+  await change(history, "meant", "x", "2");
   const refused = expect(history.undo(root)).rejects.toThrow(
     "Nothing was undone: x has been changed since",
   );
-  const later = history.change("later", async (onWritten) => {
-    await write(onWritten, "y", "3");
-    await write(onWritten, "x", "3");
-    laterWrote.open();
-    await laterEnds.closed;
-  });
-  await laterWrote.closed;
-  firstGoesOn.open();
-  await first;
+  const later = begin(history, "later");
+  await later.write("y", "3");
+  await later.write("x", "3");
+  await first.write("y", "1 again");
+  await first.end();
   // The undo has taken "meant" off the list and is reading its file.
   while (history.done.length > 1) await Promise.resolve();
-  laterEnds.open();
-  await Promise.all([later, refused]);
+  await Promise.all([later.end(), refused]);
   expect(await history.undo(root)).toBe("first and later");
   expect(await held()).toEqual(["2", null]);
   expect(await history.undo(root)).toBe("meant");
   expect(await held()).toEqual([null, null]);
+});
+
+// The text alone cannot tell that a file changed since: a newer change may
+// have written the very text the undo wants.
+test.each([
+  ["a switch set on, then off", "off", ["on"], "off"],
+  ["red, blue, green, then blue", "red", ["blue", "green"], "blue"],
+])(
+  "an undo that waited says so when a newer change wrote the text it wants: %s",
+  async (_, start, texts, newer) => {
+    const history = new History();
+    await writeFile(at("x"), start);
+    const slow = begin(history, "slow");
+    await slow.write("y", "slow");
+    for (const each of texts) await change(history, `to ${each}`, "x", each);
+    const refused = expect(history.undo(root)).rejects.toThrow(
+      "Nothing was undone: x has been changed since (by a newer change,",
+    );
+    await change(history, "newer", "x", newer);
+    await Promise.all([slow.end(), refused]);
+    expect(await text("x")).toBe(newer);
+
+    expect(await history.undo(root)).toBe("newer");
+    expect(await text("x")).toBe(texts.at(-1));
+    while (history.state().undo !== null) await history.undo(root);
+    expect(await held()).toEqual([start, null]);
+    while (history.state().redo !== null) await history.redo(root);
+    expect(await held()).toEqual([newer, "slow"]);
+  },
+);
+
+test("a redo says so when a newer change wrote the text it wants", async () => {
+  const history = new History();
+  await writeFile(at("x"), "off");
+  await change(history, "older", "x", "on");
+  const newer: ReturnType<typeof begin>[] = [];
+  const undone = history.undo(root, async () => {
+    newer.push(begin(history, "newer"));
+    await newer[0]!.write("x", "on");
+  });
+  const refused = expect(history.redo(root)).rejects.toThrow(
+    "Nothing was redone: x has been changed since",
+  );
+  await Promise.all([undone, refused]);
+  await newer[0]!.end();
+  expect(history.state()).toEqual({ undo: "newer", redo: null });
+  await history.undo(root);
+  expect(await text("x")).toBe("off");
+});
+
+test("a write after Undo was pressed, by a change begun before it, is no newer change", async () => {
+  const history = new History();
+  const older = begin(history, "older");
+  const newest = begin(history, "newest");
+  const undone = history.undo(root);
+  await older.write("x", "1");
+  await newest.write("x", "2");
+  await Promise.all([older.end(), newest.end()]);
+  expect(await undone).toBe("newest");
+  expect(await text("x")).toBe("1");
+});
+
+test("a step goes when someone outside changed a file that only older steps wrote too", async () => {
+  const history = new History();
+  await change(history, "older", "x", "1");
+  await change(history, "newest", "x", "2");
+  await writeFile(at("x"), "the assistant's");
+  await expect(history.undo(root)).rejects.toThrow("Nothing was undone: x has");
+  expect(history.done.map((step) => step.label)).toEqual(["older"]);
+});
+
+test("a file a step left as it was counts when a newer change wrote it", async () => {
+  const history = new History();
+  await writeFile(at("x"), "a");
+  const first = begin(history, "first");
+  await first.write("x", "b");
+  await first.write("y", "1");
+  const refused = expect(history.undo(root)).rejects.toThrow(
+    "Nothing was undone: x has been changed since",
+  );
+  const second = begin(history, "second");
+  await second.write("x", "c");
+  await second.write("x", "b");
+  await first.write("x", "a");
+  await Promise.all([first.end(), refused]);
+  await second.write("x", "c");
+  await second.end();
+  expect(await history.undo(root)).toBe("first and second");
+  expect(await held()).toEqual(["a", null]);
+});
+
+test("a change that brought its file back is one step with the change made between", async () => {
+  const history = new History();
+  await writeFile(at("x"), "a");
+  const first = begin(history, "first");
+  const second = begin(history, "second");
+  await first.write("x", "b");
+  await second.write("x", "c");
+  await second.write("x", "b");
+  await first.write("x", "a");
+  await first.end();
+  await second.write("x", "c");
+  await second.end();
+  expect(await history.undo(root)).toBe("first and second");
+  expect(await text("x")).toBe("a");
+});
+
+test("so is one that ends while the other is being undone", async () => {
+  const history = new History();
+  await writeFile(at("x"), "a");
+  const first = begin(history, "first");
+  await first.write("x", "b");
+  const refused = expect(history.undo(root)).rejects.toThrow(
+    "Nothing was undone: x has been changed since",
+  );
+  const second = begin(history, "second");
+  await second.write("x", "c");
+  await first.write("x", "b");
+  await first.write("x", "c");
+  await second.write("x", "b");
+  await first.end();
+  while (history.done.length > 0) await Promise.resolve();
+  await Promise.all([second.end(), refused]);
+  expect(await history.undo(root)).toBe("first and second");
+  expect(await text("x")).toBe("a");
+});
+
+test("writing what was there is no step, and what was undone can still be redone", async () => {
+  const history = new History();
+  await change(history, "older", "x", "1");
+  await change(history, "newest", "y", "1");
+  await history.undo(root);
+  await change(history, "same", "x", "1");
+  const thereAndBack = begin(history, "there and back");
+  await thereAndBack.write("x", "2");
+  await thereAndBack.write("x", "1");
+  await thereAndBack.end();
+  expect(history.state()).toEqual({ undo: "older", redo: "newest" });
+});
+
+test("undo and redo pressed at once run one at a time, in the order pressed", async () => {
+  const history = new History();
+  await change(history, "change", "x", "1");
+  const pressed = [history.undo(root), history.redo(root), history.undo(root)];
+  expect(await Promise.all(pressed)).toEqual(["change", "change", "change"]);
+  expect(await held()).toEqual([null, null]);
+});
+
+test("a change that joins an older step is taken back with it, though begun after Undo was pressed", async () => {
+  const history = new History();
+  const first = begin(history, "first");
+  await first.write("x", "1");
+  const undone = history.undo(root);
+  const second = begin(history, "second");
+  await second.write("x", "2");
+  await second.end();
+  await first.write("x", "3");
+  await first.end();
+  expect(await undone).toBe("first and second");
+  expect(await held()).toEqual([null, null]);
+});
+
+test("a change in progress is offered only once it has written", async () => {
+  const history = new History();
+  await change(history, "older", "x", "1");
+  await change(history, "newer", "x", "2");
+  await history.undo(root);
+  const running = begin(history, "running");
+  expect(history.state()).toEqual({ undo: "older", redo: "newer" });
+  await running.write("y", "1");
+  expect(history.state()).toEqual({ undo: "running", redo: null });
+  await running.end();
+});
+
+test("a file listed twice is left as it is, though each time it holds a text expected", async () => {
+  await writeFile(at("a.html"), "one");
+  const { written, problem } = await putFiles(
+    root,
+    [
+      { path: at("a.html"), before: "one", after: "two" },
+      { path: at("a.html"), before: "theirs", after: "one" },
+    ],
+    "undone",
+  );
+  expect(problem).toMatch(
+    /^Nothing was undone: a\.html has been changed since /,
+  );
+  expect(written).toEqual([]);
+  expect(await text("a.html")).toBe("one");
+});
+
+test("a joined step names each change once, also when it is joined again", async () => {
+  const labels = ["use of a draft", "text change", "text change"];
+  const history = await overlapping("1x 3y 2x 1x 1y 3y", "", labels);
+  expect(history.state().undo).toBe("use of a draft and text change");
+  await history.undo(root);
+  expect(await held()).toEqual([null, null]);
+});
+
+test("a write of the text already there joins no steps", async () => {
+  const history = new History();
+  const first = begin(history, "first");
+  const same = begin(history, "same");
+  await first.write("x", "1");
+  await same.write("x", "1");
+  await first.write("x", "2");
+  await Promise.all([same.end(), first.end()]);
+  expect(await history.undo(root)).toBe("first");
+});
+
+test("a file a step left as it was does not stop its undo when someone outside changed it", async () => {
+  const history = new History();
+  await writeFile(at("x"), "1");
+  await writeFile(at("y"), "1");
+  const both = begin(history, "both");
+  await both.write("x", "2");
+  await both.write("y", "2");
+  await both.write("x", "1");
+  await both.end();
+  await writeFile(at("x"), "the assistant's");
+  expect(await history.undo(root)).toBe("both");
+  expect(await held()).toEqual(["the assistant's", "1"]);
+});
+
+test("a change that brought its file back is no step once the step it was kept for is dropped", async () => {
+  const history = new History();
+  await writeFile(at("x"), "a");
+  const first = begin(history, "first");
+  await first.write("x", "b");
+  const refused = expect(history.undo(root)).rejects.toThrow(
+    "Nothing was undone: y has been changed since",
+  );
+  const second = begin(history, "second");
+  await second.write("x", "c");
+  await first.write("x", "b");
+  await first.write("x", "c");
+  await second.write("x", "b");
+  await first.write("y", "1");
+  await writeFile(at("y"), "the assistant's");
+  await first.end();
+  while (history.done.length > 0) await Promise.resolve();
+  await Promise.all([second.end(), refused]);
+  expect(history.state()).toEqual({ undo: null, redo: null });
 });
