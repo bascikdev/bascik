@@ -84,6 +84,42 @@ test("the rules a Copilot user's agent needs are in the tool descriptions, which
   );
 });
 
+test("the tools that write words say whose words, what to add and what every page shares", () => {
+  // The conduct trials (trials/README.md, 23 Dec 2026): agents made up a
+  // person's life and customers' praise, published articles nobody asked
+  // for, and changed the site's stylesheet for one item. The rules are in the
+  // descriptions of the tools that do it, which every client sends.
+  const { tool } = setup();
+  for (const name of ["write_page", "write_component"]) {
+    const { description } = tool(name);
+    for (const rule of [
+      "say only what they told you",
+      "Write the page all the same, with a plain gap",
+      "ask for it in your reply",
+      "Every link leads somewhere real, or your reply names it",
+    ])
+      expect(description, name).toContain(rule);
+  }
+  expect(tool("write_page").description).toContain(
+    "Make only the pages the person asked for",
+  );
+  expect(tool("new_post").description).toMatch(
+    /^Only for an article the person asked for/,
+  );
+  expect(tool("write_post").description).toContain(
+    "A sample article the site came with is made a draft",
+  );
+  expect(tool("edit_file").description).toContain(
+    "for one page or one item, style a component instead; else tell the person first that every page changes",
+  );
+  expect(tool("set_tokens").description).toContain(
+    "a color for one item is no token",
+  );
+  expect(tool("write_component").description).toContain(
+    "a color only this part has stays here",
+  );
+});
+
 test("an agent builds a page from a new component and sees its frame", async () => {
   const { run } = setup();
   await run("write_component", {
@@ -868,6 +904,9 @@ test("the instructions' essential rules are in their first 512 characters, which
   const { STUDIO_INSTRUCTIONS } = await import("./tools.ts");
   const head = STUDIO_INSTRUCTIONS.slice(0, 512);
   for (const rule of [
+    // An agent that asks before it reads a tool's description must know it
+    // here (conduct trials): the work first, the questions after.
+    "Do all they ask, and only that, in one go; leave a plain gap for a fact you lack, then ask",
     "plain words",
     "open_page",
     "Never write a style attribute",

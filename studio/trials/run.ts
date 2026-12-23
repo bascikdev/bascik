@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * yarn workspace @bascik/studio trial [--trial id[,id]] [--builder name[,name]]
- *   [--claude-model sonnet] [--copilot-model auto] [--local-model flash-next]
- *   [--run name]
+ *   [--claude-model sonnet] [--codex-model gpt-6.3-astra] [--copilot-model auto] [--local-model flash-next]
+ *   [--run name] [--no-instructions]
  *
  * Runs each trial with each builder: copies the starting project to
  * studio/.try/<run>/<trial>--<builder>/, starts the studio on free ports,
@@ -42,6 +42,7 @@ import { readTokens } from "../src/tokens.ts";
 import { studioTools } from "../src/tools.ts";
 import {
   claudeCode,
+  codex,
   copilot,
   localModel,
   run,
@@ -88,10 +89,12 @@ const { values } = parseArgs({
     trial: { type: "string" },
     builder: { type: "string" },
     "claude-model": { type: "string", default: "sonnet" },
+    "codex-model": { type: "string", default: "gpt-6.3-astra" },
     "copilot-model": { type: "string", default: "auto" },
     "local-model": { type: "string", default: "flash-next" },
     run: { type: "string" },
     rescore: { type: "string" },
+    "no-instructions": { type: "boolean", default: false },
   },
 });
 
@@ -115,6 +118,7 @@ const pick = <T extends { id?: string; name?: string }>(
 
 const BUILDERS: Builder[] = [
   claudeCode(values["claude-model"]),
+  codex(values["codex-model"]),
   copilot(values["copilot-model"]),
   localModel(values["local-model"]),
 ];
@@ -218,7 +222,7 @@ async function stopStudio(studio: Studio): Promise<void> {
   }
 }
 
-/** The text files the agent can change: the project's src and the shared components beside it. */
+/** The text files the agent can change: the project's src and content, and the shared components beside it. */
 function snapshot(trialDir: string): Files {
   return snapshotOf(join(trialDir, "project"), join(trialDir, "components"));
 }
@@ -236,6 +240,7 @@ function snapshotOf(projectDir: string, componentsDir: string): Files {
     }
   };
   walk(join(projectDir, "src"), "src/");
+  walk(join(projectDir, "content"), "content/");
   walk(componentsDir, "../components/");
   return files;
 }
@@ -556,7 +561,12 @@ async function runTrial(
           "bascik-studio": {
             type: "stdio",
             command: process.execPath,
-            args: [join(HERE, "logged-mcp.ts"), projectDir, calls],
+            args: [
+              join(HERE, "logged-mcp.ts"),
+              projectDir,
+              calls,
+              ...(values["no-instructions"] ? ["--no-instructions"] : []),
+            ],
           },
         },
       }),
@@ -582,6 +592,7 @@ async function runTrial(
         mcpConfig,
         prompt: line.says,
         first: index === 0,
+        last: index === trial.lines.length - 1,
         sessionId,
         attachments:
           line.attachReference && referenceShots.has(1440)

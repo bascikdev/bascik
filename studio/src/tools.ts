@@ -124,16 +124,17 @@ export interface Tool {
  * only the start; `tools.test.ts` checks both).
  */
 export const STUDIO_INSTRUCTIONS = [
-  "Bascik Studio: you build this Bascik project's pages on the person's canvas. The person may not be a developer.",
-  "- After each change, tell them in plain words what changed, on which pages and in which file; open_page shows them the page.",
-  "- Build with the project's components, their variants and its tokens (var(--name)). Never write a style attribute.",
-  "- Every change answers with review findings: fix every finding at its source before saying it is done.",
+  "Bascik Studio: you build this project's pages with a person who may not be a developer.",
+  "- Do all they ask, and only that, in one go; leave a plain gap for a fact you lack, then ask.",
+  "- Tell them in plain words what changed, on which pages and in which file; open_page shows it.",
+  "- Build with its components, their variants and tokens (var(--name)). Never write a style attribute.",
+  "- Every change answers with review findings: fix every finding at its source.",
   "- First read list_components, list_tokens, list_pages.",
-  "- A common part (form, header, navigation, footer, dialog, menu, tabs): list_examples, then add_example and adapt it; never start from scratch.",
-  "- Styles go in a component's scoped <style>; a look for one use is a variant.",
-  "- A page is a list of component tags: keep the site's own header, footer and head components; a new section is a new component. No pictures from other sites.",
+  "- A common part (form, header, menu, tabs): list_examples, then add_example and adapt it.",
+  "- Styles go in a component's scoped <style>, one item's own color too; a look for one use is a variant.",
+  "- A page is a list of component tags: keep the site's own header, footer and head components; a new section is a new component.",
   "- Design for 360px first; it must hold from 360 up to very wide screens: cap content, keep backgrounds full width.",
-  "- For a requested look, first set_tokens (accent, link, surface, text, font).",
+  "- For a look of the whole site, first set_tokens.",
   "- review_page the other pages a change names. Shared component: fix the component (every page using it improves) and say which pages change. Never hide a finding with a one-page variant. Only outside the project (shared with other sites): say what is wrong and ask first. Look at the screenshots; check notChecked yourself or say so.",
   "- Follow the person's installed design guidance or design skills.",
 ].join("\n");
@@ -159,6 +160,14 @@ const ENTRY_SLUG = {
   type: "string",
   description: "The entry's file name without .md, from list_entries.",
 } as const;
+
+/**
+ * What write_page and write_component both say of the words they are given:
+ * an agent writes with either, and some clients show it only the tools'
+ * descriptions (README, "Build with your agent").
+ */
+const TRUE_WORDS =
+  "Words about the person, their life, work or customers say only what they told you: no made-up story, habit, opinion or praise. Write the page all the same, with a plain gap such as [how you started] for what is missing, and ask for it in your reply. Every link leads somewhere real, or your reply names it.";
 
 const ELEMENT_AT = {
   type: "string",
@@ -589,7 +598,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "write_post",
       description:
-        "Replace the title, description, date, updated date, tags, draft flag and Markdown body of content/posts/<slug>.md. Send all fields and the version from read_post. Refuses a changed file; read it again and reconcile edits. Returns slug and new version.",
+        "Replace the title, description, date, updated date, tags, draft flag and Markdown body of content/posts/<slug>.md. A sample article the site came with is made a draft, not rewritten as theirs. Send all fields and the version from read_post. Refuses a changed file; read it again and reconcile edits. Returns slug and new version.",
       inputSchema: schema({
         slug: POST_SLUG,
         title: { type: "string", description: "1 to 200 characters." },
@@ -634,7 +643,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "new_post",
       description:
-        "Create a draft Markdown article in content/posts from a title. Uses the title as description, today's UTC date and an empty body. Never overwrites a file. Returns slug and version for write_post.",
+        "Only for an article the person asked for: when they asked for a blog, leave it without articles, no welcome post either, and offer to write one. Creates a draft Markdown article in content/posts from a title. Uses the title as description, today's UTC date and an empty body. Never overwrites a file. Returns slug and version for write_post.",
       inputSchema: schema({ title: { type: "string" } }),
       run: async (input) => {
         const result = await newPost(
@@ -784,7 +793,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "edit_file",
       description:
-        "Change part of an existing text file that is not a page or component template, such as a stylesheet, the config or a component's list of navigation links (../components/site-header/links.ts): replace one piece with another. Paths as read_file takes them. `find` must match exactly one place. Use edit_page and edit_component for pages and components. Afterwards tell the person what changed, in plain words.",
+        "Change part of an existing text file that is not a page or component template, such as a stylesheet, the config or a component's list of navigation links (../components/site-header/links.ts): replace one piece with another. A global stylesheet styles every page: for one page or one item, style a component instead; else tell the person first that every page changes. Paths as read_file takes them. `find` must match exactly one place. Use edit_page and edit_component for pages and components. Afterwards tell the person what changed, in plain words.",
       inputSchema: schema({
         path: {
           type: "string",
@@ -1106,7 +1115,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "set_tokens",
       description:
-        "Set the site's design tokens: custom properties on :root in its global stylesheet (list_tokens shows each with its value and file). When the person asks for a look (a brand, a mood, colors, fonts), set the tokens first, the accent, link, surface, text and font ones, then build with var(--name): the shared header, footer, links, buttons and focus rings follow, so the whole site matches. Write CSS declarations, such as --color-accent: light-dark(#b5541c, #f0a070); --font-sans: Georgia, serif;. A token the site writes as light-dark(light, dark) takes both values again. A token the site does not have is added. The answer gives each token's old and new value and the pages the stylesheet styles. Given a design made in another tool (a Figma file or selection read with that tool's own connector, an export, a screenshot): set its colors, fonts, spacing and corner sizes here first, under the site's own token names, then rebuild the design with the site's components and compare review_page's screenshots with it; never paste that tool's generated code (React, Tailwind classes, inline styles).",
+        "Set the site's design tokens: custom properties on :root in its global stylesheet (list_tokens shows each with its value and file). When the person asks for a look for the whole site (a brand, a mood, its colors, fonts), set the tokens first, the accent, link, surface, text and font ones, then build with var(--name): the shared header, footer, links, buttons and focus rings follow, so the whole site matches. Write CSS declarations, such as --color-accent: light-dark(#b5541c, #f0a070); --font-sans: Georgia, serif;. A token the site writes as light-dark(light, dark) takes both values again. A token the site does not have is added; a color for one item is no token, it goes in that item's component. The answer gives each token's old and new value and the pages the stylesheet styles. Given a design made in another tool (a Figma file or selection read with that tool's own connector, an export, a screenshot): set its colors, fonts, spacing and corner sizes here first, under the site's own token names, then rebuild the design with the site's components and compare review_page's screenshots with it; never paste that tool's generated code (React, Tailwind classes, inline styles).",
       inputSchema: schema(
         {
           tokens: {
@@ -1154,7 +1163,9 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "write_page",
       description:
-        "Create a page, or replace all of an existing page, with the HTML given. A new page gets a frame on the canvas. A page is a whole document that reads as a list of component tags: keep the site's own head, header and footer components (read another page first), and put a new section in its own component. Use no pictures from other sites. Write no style attributes: styles go in a component's scoped <style>. For a look the person asked for (a brand, a mood), set the site's tokens with set_tokens first, so the shared header and footer match the page. Then review_page, and fix every finding at its source, a shared component of this project included (say which pages change).",
+        "Create a page, or replace all of an existing page, with the HTML given. Make only the pages the person asked for, and offer others. A new page gets a frame on the canvas. " +
+        TRUE_WORDS +
+        " A page is a whole document that reads as a list of component tags: keep the site's own head, header and footer components (read another page first), and put a new section in its own component. Use no pictures from other sites. Write no style attributes: styles go in a component's scoped <style>. For a look the person asked for (a brand, a mood), set the site's tokens with set_tokens first, so the shared header and footer match the page. Then review_page, and fix every finding at its source, a shared component of this project included (say which pages change).",
       inputSchema: schema({
         page: PAGE,
         html: { type: "string", description: "The whole page." },
@@ -1217,7 +1228,9 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "write_component",
       description:
-        "Create a component, or replace an existing one's template, in whichever component folder has it; a new one goes in the first folder the config names. One component is one section or part, not a page. Order: <style>, then the markup with one semantic root element, then an optional <script>. Its CSS is scoped to it; write no style attributes. Tokens first: var(--name) from list_tokens for every color and length the site has a token for; for a new look, change the tokens with set_tokens rather than writing new colors here. A look for only some uses is a variant (create_variant), not a copy of the component. Children passed to the tag go where an element with data-bascik-slot is (the element itself is replaced, so style its parent); a native <slot> is not one. The answer lists warnings (a literal value the site has a token for, its own palette, page-sized markup): fix them.",
+        "Create a component, or replace an existing one's template, in whichever component folder has it; a new one goes in the first folder the config names. One component is one section or part, not a page. Order: <style>, then the markup with one semantic root element, then an optional <script>. " +
+        TRUE_WORDS +
+        " Its CSS is scoped to it; write no style attributes. Tokens first: var(--name) from list_tokens for every color and length the site has a token for; for a new look, change the tokens with set_tokens; a color only this part has stays here. A look for only some uses is a variant (create_variant), not a copy of the component. Children passed to the tag go where an element with data-bascik-slot is (the element itself is replaced, so style its parent); a native <slot> is not one. The answer lists warnings (a literal value the site has a token for, its own palette, page-sized markup): fix them.",
       inputSchema: schema({
         name: {
           type: "string",
