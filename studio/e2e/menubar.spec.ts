@@ -177,7 +177,7 @@ test("a move is undone and redone from Edit and from the keyboard; a file change
   writeFileSync(LIST, theirs);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(page.getByTestId("studio-canvas-status")).toContainText(
-    "reading-list.html changed after that",
+    "Nothing was undone: Reading list has been changed since",
   );
   expect(readFileSync(LIST, "utf8")).toBe(theirs);
   // The step is dropped: nothing left to take back from this test.
