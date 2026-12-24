@@ -17,7 +17,11 @@ import {
   getRelativePath,
 } from "./file-system.ts";
 import { scriptDirectiveFinder } from "./html-patterns.ts";
-import { getLiveReloadScript, nextLiveReloadVersion } from "./live-reload.ts";
+import {
+  getLiveReloadScript,
+  LIVE_RELOAD_PAGE_ATTR,
+  nextLiveReloadVersion,
+} from "./live-reload.ts";
 import { getHttpPath } from "./paths.ts";
 import { escapeHtml } from "./url-safety.ts";
 import {
@@ -552,18 +556,13 @@ const transpileCountedPage = async (
       for (const component of [...usedComponents, ...headUsedComponents])
         Object.assign(sourceHashes, component.sourceHashes);
     }
-    // The 404 and 500 pages answer at other pages' URLs, so their script says
-    // which page it is on; for every other page the URL already does.
-    const httpPath = getHttpPath(relativePagePath);
-    const isErrorPage = httpPath === "/404" || httpPath === "/500";
     transpiledHtmlBody = `${transpiledHtmlBody}${getLiveReloadScript(
-      withBasePath(
-        `/bascik-live-reload${isErrorPage ? `?page=${httpPath}` : ""}`,
-        BascikConfig.base,
-      ),
+      withBasePath("/bascik-live-reload", BascikConfig.base),
       nextLiveReloadVersion(threadId),
-      sourceHashes &&
-        ` ${SOURCE_HASHES_ATTR}="${escapeHtml(JSON.stringify(sourceHashes))}"`,
+      ` ${LIVE_RELOAD_PAGE_ATTR}="${escapeHtml(getHttpPath(relativePagePath))}"` +
+        (sourceHashes
+          ? ` ${SOURCE_HASHES_ATTR}="${escapeHtml(JSON.stringify(sourceHashes))}"`
+          : ""),
     )}`;
     // Dev tools run on every author-compiled dev page, including custom 404
     // and 500 pages, but never on the boot placeholder.

@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { listenError } from "./listen-errors.ts";
-import { liveReloadVersionOf } from "./live-reload.ts";
+import { epochNow, liveReloadVersionOf, stampServedAt } from "./live-reload.ts";
+import type { StoredPage } from "./stored-page.ts";
 import {
   EVENT_STREAM_PATH,
   attachEventStreamClient,
@@ -299,6 +300,8 @@ export const onError = (
   res: BascikResponse,
   req?: BascikRequest,
   priorStatus?: number,
+  /** When the request arrived (`epochNow`), so a dev 500 page can say so. */
+  servedAt?: number,
 ): number | void => {
   // Client disconnected mid-request: not a server bug, nothing to respond to.
   if (isNetworkResetError(error)) return STATUS_CLIENT_CLOSED;
@@ -325,9 +328,9 @@ export const onError = (
           // Guard against recursion if lookup throws
         }
 
-        const bodyBuf = custom500Page?.content
-          ? custom500Page.content
-          : DEFAULT_500_BODY;
+        let bodyBuf: Buffer = custom500Page?.content ?? DEFAULT_500_BODY;
+        if (servedAt !== undefined && !BascikConfig.isProdServer)
+          bodyBuf = stampServedAt(bodyBuf, servedAt);
         res.respond(500, {
           "content-type": "text/html; charset=utf-8",
           "content-length": bodyBuf.byteLength,
@@ -603,12 +606,35 @@ const warnRefusedHost: ReturnType<typeof createRefusedHostWarner> = (
   refusedHostWarner(...args);
 };
 
+/** The page path a request path asks for: `/about.html` is `/about`, `/index` is `/`. */
+const toPagePath = (pathname: string): string => {
+  const clean = pathname.replace(/\.html$/i, "");
+  return clean === "/index" ? "/" : clean.replace(/\/index$/, "/");
+};
+
+/**
+ * The stored page a request path names, without the 404 fallback. The literal
+ * path comes first, then its page path, then the path without `.html`, then
+ * that with its trailing slash toggled, so `/blog` and `/blog/` both find
+ * `pages/blog/index.html`.
+ */
+const findPage = (pathname: string): StoredPage | undefined => {
+  const clean = pathname.replace(/\.html$/i, "");
+  return (
+    mem.getPageExact(pathname) ??
+    mem.getPageExact(toPagePath(pathname)) ??
+    mem.getPageExact(clean) ??
+    mem.getPageExact(clean.endsWith("/") ? clean.slice(0, -1) : `${clean}/`)
+  );
+};
+
 export const createRequestHandler = () => {
   const distDir = resolve(BascikConfig.directory.out);
   const distDirPrefix = folderPrefix(distDir);
 
   return async (req: BascikRequest, res: BascikResponse) => {
     const start = performance.now();
+    const servedAt = epochNow();
     let responseStatus = 0;
     const secHeaders = getSecurityHeaders(req);
 
@@ -1135,13 +1161,6 @@ export const createRequestHandler = () => {
         return res.end(isHead ? undefined : representation.buffer);
       }
 
-      // Normalize pathname for page lookup (e.g. /about.html -> /about, /index.html -> /)
-      const cleanPathname = pathname.replace(/\.html$/i, "");
-      const normalizedPath =
-        cleanPathname === "/index"
-          ? "/"
-          : cleanPathname.replace(/\/index$/, "/");
-
       // ── Event stream SSE (event-stream.ts) ───────────────────────────────
       // Dev only, behind the host guard like every route. A `hello`, the
       // backlog (after a `Last-Event-ID`, only what is newer), then each new event. A client that disconnects or falls more
@@ -1236,34 +1255,35 @@ export const createRequestHandler = () => {
           ...secHeaders,
         });
 
-        // Parse the referer once at connection time for path-matching and open-page tracking.
-        let openPagePath: string | null = null;
+        // The page the tab holds, as the page itself says (live-reload.ts),
+        // and the address it is shown at. They name different pages on a
+        // custom 404 or 500 page; a boot page has only the address. Both come
+        // from the network: they are only ever keys to look up a stored page.
+        const shownPath = reloadParams.get("page") || null;
+        let address: string | null = null;
         try {
-          if (req.headers.referer) {
-            const rawPath = new URL(req.headers.referer as string).pathname;
-            const relativeRefererPath = stripBasePath(
-              rawPath,
+          address =
+            stripBasePath(
+              decodeURIComponent(reloadParams.get("at") ?? ""),
               BascikConfig.base,
-            );
-            if (relativeRefererPath !== null)
-              openPagePath = getHttpPath(relativeRefererPath);
-          }
-        } catch {}
+            ) || null;
+        } catch {
+          // Not a valid path: the same as no address.
+        }
+        const addressPath = address && toPagePath(address);
 
-        // The page the tab shows: a custom 404 or 500 page names itself,
-        // because the Referer is the URL it was shown at. Its version is that
-        // page's own; compared with the failed page's it would never match,
-        // and the tab would reload without end.
-        const shownPagePath = reloadParams.get("page") ?? openPagePath;
-        const storedPage = shownPagePath
-          ? mem.getPageExact(shownPagePath)
-          : undefined;
+        const shownPage = shownPath ? mem.getPageExact(shownPath) : undefined;
+        // The page the server answers the address with. A 500 page at an
+        // address with no page stands in for the 404 page, which failed.
+        const findAddressPage = (): StoredPage | undefined =>
+          (address ? findPage(address) : undefined) ??
+          (shownPath === "/500" ? mem.getPageExact("/404") : undefined);
+        const addressPage = findAddressPage();
+
         const client = sseManager.addClient(
           res,
-          openPagePath,
-          storedPage
-            ? liveReloadVersionOf(storedPage.content.toString())
-            : null,
+          shownPath ?? addressPath,
+          shownPage ? liveReloadVersionOf(shownPage.content.toString()) : null,
         );
         if (!client) {
           // The manager was destroyed (shutdown) or filled between the check
@@ -1273,29 +1293,38 @@ export const createRequestHandler = () => {
         }
         // Tracked only once the client is registered, so every trackOpenPage
         // is paired with the untrackOpenPage in the close handler below.
-        if (openPagePath) mem.trackOpenPage(openPagePath);
+        const openPaths = new Set(
+          [shownPath, addressPath].filter((path) => path !== null),
+        );
+        for (const path of openPaths) mem.trackOpenPage(path);
 
-        // An error page that connects after the page at its URL was mended
-        // missed that reload, and its own version did not change. Tell it how
-        // long ago the page was stored, as for a static asset (sse.ts): it
-        // reloads when it began loading before that.
-        const failedPage =
-          openPagePath && openPagePath !== shownPagePath
-            ? mem.getPageExact(openPagePath)
-            : undefined;
-        if (failedPage) {
-          const age = Math.floor(performance.now() - failedPage.storedAt);
+        // An error page that connects after the page it stands in for was
+        // mended missed that reload, and its own version did not change. Tell
+        // it how long ago that page was stored, as for a static asset
+        // (sse.ts): it reloads when it began loading before that. A 500 page
+        // also says when its request arrived (NaN when not said): a page
+        // stored before that is the very one that failed, so nothing is sent.
+        const tabServedAt = parseFloat(reloadParams.get("served") ?? "");
+        if (
+          shownPage &&
+          addressPage &&
+          addressPage !== shownPage &&
+          !(addressPage.storedAt <= tabServedAt)
+        ) {
+          const age = Math.floor(epochNow() - addressPage.storedAt);
           sseManager.send(client, `data: assets ${age}\n\n`);
         }
 
-        // Normalize trailing slashes: browsers may omit the trailing slash on index routes.
-        const strip = (p: string) => p.replace(/\/$/, "") || "/";
-        // An error page reloads for both: itself, and the page at its URL.
+        // An error page reloads for both: itself, and the page it stands in
+        // for. A tab that names no page reloads for every page.
         const isOpenPage = (relativePagePath: string): boolean => {
-          if (!openPagePath) return true;
-          const changed = strip(getHttpPath(relativePagePath));
-          return [openPagePath, shownPagePath].some(
-            (path) => path !== null && strip(path) === changed,
+          const rebuilt = getHttpPath(relativePagePath);
+          const standsInFor = findAddressPage();
+          return (
+            openPaths.size === 0 ||
+            rebuilt === shownPath ||
+            (standsInFor !== undefined &&
+              rebuilt === getHttpPath(standsInFor.relativePagePath))
           );
         };
 
@@ -1334,7 +1363,7 @@ export const createRequestHandler = () => {
 
         // Reload boot pages when the initial scan finishes. This also covers a
         // boot page whose path never compiles (it reloads into the 404 page)
-        // and a boot connection without a Referer, which cannot be matched.
+        // and a boot connection without an address, which cannot be matched.
         const bootDoneHandler = () => sendBootReload();
 
         // During boot the `transpiled` event is buffered until the post phase
@@ -1357,20 +1386,19 @@ export const createRequestHandler = () => {
         // post outputs. `boot-done` fires milliseconds later and would reload
         // that tab a second time, so it is only wired for the boot page itself
         // and for a connection whose page is not in memory, such as one
-        // without a Referer. Outside boot `boot-done` never fires, so the
+        // without a name. Outside boot `boot-done` never fires, so the
         // check is harmless there.
-        const pageInMemory =
-          !!openPagePath && mem.getPageExact(openPagePath) !== undefined;
+        const pageInMemory = (shownPage ?? addressPage) !== undefined;
 
         eventEmitter.on("transpiled", eventHandler);
         eventEmitter.on("asset-changed", assetChangedHandler);
         if (isBootReloadConnection || !pageInMemory)
           eventEmitter.on("boot-done", bootDoneHandler);
-        if (isBootReloadConnection && openPagePath)
+        if (isBootReloadConnection && addressPath)
           eventEmitter.on("page-stored", pageStoredHandler);
 
         res.on("close", () => {
-          if (openPagePath) mem.untrackOpenPage(openPagePath);
+          for (const path of openPaths) mem.untrackOpenPage(path);
           // The SseManager owns exactly one drain/close/broadcast subscription
           // per client and one global build-error subscription, so on close it
           // both removes this client's listeners and keeps open-page tracking
@@ -1401,19 +1429,7 @@ export const createRequestHandler = () => {
       }
 
       // ── In-memory page lookup ────────────────────────────────────────────
-      // Try the literal path first, then normalizedPath (/index -> /), cleanPathname (stripping .html), and trailing-slash
-      // toggle so that `/blog` and `/blog/` both resolve a page stored as `pages/blog/index.html`.
-      const exactPage =
-        mem.getPageExact(pathname) ??
-        mem.getPageExact(normalizedPath) ??
-        (cleanPathname !== pathname
-          ? mem.getPageExact(cleanPathname)
-          : undefined) ??
-        mem.getPageExact(
-          cleanPathname.endsWith("/")
-            ? cleanPathname.slice(0, -1)
-            : `${cleanPathname}/`,
-        );
+      const exactPage = findPage(pathname);
 
       if (
         !exactPage &&
@@ -1646,7 +1662,7 @@ export const createRequestHandler = () => {
       res.respond(responseStatus, responseHeaders);
       return res.end(isHead ? undefined : page.content);
     } catch (error) {
-      const errStatus = onError(error, res, req, responseStatus);
+      const errStatus = onError(error, res, req, responseStatus, servedAt);
       if (typeof errStatus === "number") {
         responseStatus = errStatus;
       }

@@ -2560,12 +2560,12 @@ export default function retentionShared129(request, context) { ${requestObservat
         watchEvent,
       });
       const sse = isExternal
-        ? await fetch(`${origin}/bascik-live-reload`, {
+        ? await fetch(`${origin}/bascik-live-reload?page=%2Fexternal`, {
             signal: AbortSignal.any([
               requests.signal,
               AbortSignal.timeout(10_000),
             ]),
-            headers: { referer: `${origin}/external`, connection: "close" },
+            headers: { connection: "close" },
           })
         : undefined;
       const reader = sse?.body?.getReader();

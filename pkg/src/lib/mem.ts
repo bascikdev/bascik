@@ -8,6 +8,7 @@ import {
   prepareServerScriptPlan,
 } from "./server-scripts.ts";
 import { BascikConfig } from "./config.ts";
+import { epochNow } from "./live-reload.ts";
 import { makeEtag } from "./names.ts";
 import type { ComponentManifest } from "./component-manifest-file.ts";
 import type { StoredPage } from "./stored-page.ts";
@@ -187,7 +188,7 @@ class MemoryStore {
       relativePagePath,
       absolutePagePath,
       content: buffer,
-      storedAt: performance.now(),
+      storedAt: epochNow(),
       etag: makeEtag(buffer),
       compressedContent: undefined,
       usedComponentsSet,
