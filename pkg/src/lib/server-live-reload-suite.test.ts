@@ -195,7 +195,11 @@ import {
 } from "./server.ts";
 import { DEFAULT_MAX_SSE_CONNECTIONS } from "./sse.ts";
 import { mem } from "./mem.ts";
-import { epochNow, getLiveReloadScript } from "./live-reload.ts";
+import {
+  epochNow,
+  getLiveReloadScript,
+  LIVE_RELOAD_SERVED_ATTR,
+} from "./live-reload.ts";
 import { getHttpPath } from "./paths.ts";
 import { BascikConfig } from "./config.ts";
 import { createReadStream } from "node:fs";
@@ -609,6 +613,39 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
         expect(ms).toBeGreaterThanOrEqual(5000);
         expect(ms).toBeLessThan(60_000);
       }
+    });
+
+    // In a browser this depends on a few milliseconds: the error page loaded
+    // twice when a page on screen broke.
+    it("as served for a page that fails, does not reload for that failure, and does for a later one", async () => {
+      storePages({ "/500": { version: "7" } });
+      const storedPages = mockMem.getPageExact.getMockImplementation() as (
+        path: string,
+      ) => unknown;
+      const failing = makePage({
+        relativePagePath: "pages/faq.html",
+        hasServerScripts: true,
+        storedAt: epochNow(),
+      });
+      mockMem.getPageExact.mockImplementation((path: string) =>
+        path === "/faq" ? failing : storedPages(path),
+      );
+      mockExecuteServerScripts.mockRejectedValueOnce(new Error("boom"));
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const stream = makeStream();
+      await getStreamHandler()!(stream, makeHeaders("/faq"));
+      error.mockRestore();
+      expect(stream.respond).toHaveBeenCalledWith(
+        expect.objectContaining({ ":status": 500 }),
+      );
+      const served = new RegExp(`${LIVE_RELOAD_SERVED_ATTR}="([^"]+)"`).exec(
+        String(stream.end.mock.calls[0][0]),
+      )?.[1];
+
+      const query = `page=/500&at=/faq&served=${served}`;
+      expect((await connect(query)).sent("data: assets ")).toHaveLength(0);
+      failing.storedAt = epochNow();
+      expect((await connect(query)).sent("data: assets ")).toHaveLength(1);
     });
 
     it("is told the age of the page at its address when it does not say when it was served", async () => {
