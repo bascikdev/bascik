@@ -69,7 +69,10 @@ export function lasting(says: {
 
 /** An EXIF block whose first folder holds `entries`, each its tag and its
     value, then `rest`. */
-export function exif(entries: [number, number][], rest = Buffer.alloc(0)) {
+export function exif(
+  entries: [number, number][],
+  rest: Buffer = Buffer.alloc(0),
+) {
   const head = Buffer.alloc(10 + entries.length * 12 + 4);
   head.write("II*\0", "latin1");
   head.writeUInt32LE(8, 4);

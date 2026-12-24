@@ -22,6 +22,7 @@ import sharp from "sharp";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { readRecord, SAYS, type RefusalCode } from "./media.ts";
 import { readVideo, saysWhere } from "./media-place.ts";
+import { plainPhoto } from "./media-plain.ts";
 import {
   addMedia,
   findTools,
@@ -32,7 +33,7 @@ import {
 } from "./media-convert.ts";
 import type { Project } from "./project.ts";
 import { setSaveHook, type SaveEvent } from "./saves.ts";
-import { box, fixturePath, lasting, withInMovie } from "./test-media.ts";
+import { box, fixturePath, lasting, track, withInMovie } from "./test-media.ts";
 import { testProject } from "./test-project.ts";
 
 // Real pictures are made and opened; a busy computer takes its time.
@@ -246,7 +247,7 @@ test("a GIF that moves stays moving; one over 10 MB is a video", async () => {
 let kept: Project | undefined;
 const testProjectKept = () => (kept = testProject());
 
-test("without sharp: a light clean photo is taken as it is; the others say why not", async () => {
+test("without sharp: a light photo is written out without its notes; the others say why not", async () => {
   const flat = sharp({
     create: { width: 320, height: 240, channels: 3, background: "#8a4" },
   });
@@ -256,6 +257,7 @@ test("without sharp: a light clean photo is taken as it is; the others say why n
       .toFormat(format === "jpg" ? "jpeg" : format)
       .toBuffer();
     const project = testProject();
+    const ours = plainPhoto(bytes, format)!;
     // The name's ending is not believed.
     const { record } = await addMedia(project, NONE, {
       file: put("a.bin", bytes),
@@ -265,7 +267,7 @@ test("without sharp: a light clean photo is taken as it is; the others say why n
         file: expect.stringMatching(
           new RegExp(`^a-320-[0-9a-f]{8}\\.${format}$`),
         ),
-        bytes: bytes.length,
+        bytes: ours.length,
         width: 320,
         height: 240,
       },
@@ -273,15 +275,30 @@ test("without sharp: a light clean photo is taken as it is; the others say why n
     expect(record.original).toEqual({
       type: format,
       bytes: bytes.length,
-      file: null,
+      file: expect.stringMatching(new RegExp(`\\.${format}$`)),
     });
-    expect(
-      readFileSync(
-        join(project.root, "src/pages/media", record.files[0]!.file),
-      ),
-    ).toEqual(bytes);
+    const read = (path: string) => readFileSync(join(project.root, path));
+    expect(read(`src/pages/media/${record.files[0]!.file}`)).toEqual(ours);
+    expect(read(`media-originals/${record.original.file}`)).toEqual(bytes);
   }
-  await refusal(put("a.jpg", await phonePhoto()), NONE, "photo-says-where");
+  // A phone's photo: turned as it asks, in its color, saying nothing.
+  const project = testProject();
+  const photo = await phonePhoto();
+  const { record } = await addMedia(project, NONE, {
+    file: put("a.jpg", photo),
+  });
+  expect(record.files).toMatchObject([{ width: 2400, height: 3200 }]);
+  const path = join(project.root, "src/pages/media", record.files[0]!.file);
+  expect(saysWhere(readFileSync(path), "jpg")).toBe(false);
+  expect(readFileSync(path).includes("Made Up")).toBe(false);
+  const upright = await sharp(path).rotate().toColourspace("srgb").toBuffer();
+  near(await colors(put("a.jpg", upright)), RED_ABOVE_BLUE, 6);
+  // Cut short.
+  for (const format of ["jpeg", "png"] as const) {
+    const whole = await flat.clone().toFormat(format).toBuffer();
+    const cut = whole.subarray(0, whole.length >> 1);
+    await refusal(put("cut", cut), NONE, "photo-unreadable");
+  }
   const heavy = put("b.jpg", await flat.clone().jpeg().toBuffer());
   truncateSync(heavy, 1_500_001);
   await refusal(heavy, NONE, "no-sharp");
@@ -328,6 +345,9 @@ test("photos that are too large, or damaged, with sharp", async () => {
     WITH_SHARP,
     "photo-unreadable",
   );
+  const gif = await moving(4, 700, 100);
+  const cut = put("cut.gif", gif.subarray(0, gif.length >> 1));
+  await refusal(cut, WITH_SHARP, "photo-unreadable");
   await refusal(put("no.jpg", "\xff\xd8\xff"), WITH_SHARP, "not-a-kind");
   await refusal(
     put("no.jpg", Buffer.from("\xff\xd8\xff books", "latin1")),
@@ -399,6 +419,7 @@ test("a photo inside a drawing is saved afresh, and says nothing", async () => {
   await refusal(put("a.svg", inside), NONE, "drawing-has-photo");
   for (const bytes of [
     (await phonePhoto()).subarray(0, 900),
+    (await moving(4, 700, 100)).subarray(0, -20),
     Buffer.from(drawing()),
     readFileSync(fixturePath("sideways.heic")),
   ]) {
@@ -465,7 +486,7 @@ test("a name that is taken gets a number; 20 at once each get their own", async 
     name: "shop",
   });
   expect(again.name).toBe("shop-21");
-  expect(filesOf(project)).toHaveLength(42);
+  expect(filesOf(project)).toHaveLength(63);
 });
 
 test("another process that takes the name in the last moment keeps its files", async () => {
@@ -558,7 +579,8 @@ test("a disk that gives a file no second name gets a copy, and still replaces no
   rmSync(join(project.root, "media"), { recursive: true });
   const again = await other.addMedia(project, NONE, { file });
   expect(again.name).toBe("shop-2");
-  expect(filesOf(project)).toHaveLength(3);
+  // Two pictures, two originals, a record.
+  expect(filesOf(project)).toHaveLength(5);
 });
 
 test("a disk that refuses leaves the project as it was, and says so", async () => {
@@ -592,6 +614,39 @@ test("what a stopped Studio left goes the next day, and today's work is left alo
   utimesSync(join(originals, ".adding-old"), before, before);
   await addMedia(project, NONE, { file: put("a.pdf", "%PDF-1.7") });
   expect(readdirSync(originals).sort()).toEqual([".adding-now", ".gitignore"]);
+});
+
+test("a person's own rules for git in the originals' folder stay", async () => {
+  const project = testProject();
+  const originals = join(project.root, "media-originals");
+  mkdirSync(originals);
+  writeFileSync(join(originals, ".gitignore"), "*\n!logo.svg\n");
+  await addMedia(project, NONE, { file: put("a.pdf", "%PDF-1.7") });
+  expect(readFileSync(join(originals, ".gitignore"), "utf8")).toBe(
+    "*\n!logo.svg\n",
+  );
+});
+
+test("another add's folder that goes while this one looks is gone, and no failure", async () => {
+  const project = testProject();
+  vi.doMock("node:fs/promises", async (original) => {
+    const real = await original<typeof import("node:fs/promises")>();
+    return {
+      ...real,
+      readdir: async (path: string) =>
+        path.endsWith("media-originals")
+          ? [".adding-gone", ...(await real.readdir(path))]
+          : real.readdir(path),
+    };
+  });
+  vi.resetModules();
+  onTestFinished(() => {
+    vi.doUnmock("node:fs/promises");
+    vi.resetModules();
+  });
+  const other = await import("./media-convert.ts");
+  const file = put("a.pdf", "%PDF-1.7");
+  expect((await other.addMedia(project, NONE, { file })).name).toBe("a");
 });
 
 test("the save hook hears of the record, once", async () => {
@@ -638,8 +693,32 @@ test.runIf(posix)(
         file: expect.stringMatching(/\.heic$/),
       });
     }
-    // Without sharp the JPG it wrote is judged like any other.
-    await refusal(file, { ...heifDec, sharp: null }, "photo-says-where");
+    // Without sharp the JPG it wrote is written out without its notes.
+    const project = testProject();
+    const { record } = await addMedia(
+      project,
+      { ...heifDec, sharp: null },
+      { file },
+    );
+    expect(record.original).toMatchObject({ type: "heic" });
+    const page = join(project.root, "src/pages/media", record.files[0]!.file);
+    expect(saysWhere(readFileSync(page), "jpg")).toBe(false);
+    // The time it took is part of the photo's one minute.
+    standIn(
+      "heif-dec",
+      `setTimeout(() => require("fs").copyFileSync(${JSON.stringify(photo)}, process.argv.at(-1)), 1100);`,
+    );
+    const given: number[] = [];
+    const timed = ((file: string, options: object) => {
+      const opened = sharp(file, options);
+      opened.timeout = ({ seconds }) => {
+        given.push(seconds);
+        return opened;
+      };
+      return opened;
+    }) as unknown as typeof sharp;
+    await addMedia(testProject(), { ...heifDec, sharp: timed }, { file });
+    expect(given[0]).toBeLessThanOrEqual(PHOTO_MS / 1000 - 1);
     standIn("heif-dec", "process.exit(1);");
     await refusal(file, heifDec, "photo-unreadable");
     // Too large is known before anything opens it.
@@ -685,6 +764,9 @@ test("video without ffmpeg: a clean H.264 MP4 is taken as it is; the others say 
     file: put("a.mp4", lasting({ ...long, mvhd: 60, elst: 60 })),
   });
   expect(trimmed.record.seconds).toBe(60);
+  // Words in it may be captions or a route.
+  const words = withInMovie(track("sbtl"));
+  await refusal(put("a.mp4", words), NONE, "video-says-where");
   // In fragments nobody knows how long it is.
   const pieces = withInMovie(box("mvex"));
   await refusal(put("a.mp4", pieces), NONE, "no-ffmpeg");
@@ -770,7 +852,7 @@ async function refusalWhenLate(
     `require("fs").writeFileSync(${JSON.stringify(started)}, ""); setInterval(() => undefined, 1000);`,
   );
   if (tools.ffmpeg) tools = { ...tools, ffmpeg: { ...tools.ffmpeg, command } };
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   try {
     let ended = false;
     const refused = refusal(file, tools, code).finally(() => (ended = true));
@@ -804,6 +886,50 @@ test.runIf(posix)(
     );
   },
 );
+
+test("a photo has one minute for all its copies together", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => void vi.useRealTimers());
+  const given: number[] = [];
+  // Each copy takes 25 seconds.
+  const slow = ((file: string, options: object) => {
+    const photo = sharp(file, options);
+    const save = photo.toFile.bind(photo) as (path: string) => Promise<object>;
+    photo.timeout = ({ seconds }) => {
+      given.push(seconds);
+      return photo;
+    };
+    return Object.assign(photo, {
+      toFile: async (path: string) => {
+        const saved = await save(path);
+        vi.setSystemTime(Date.now() + 25_000);
+        return saved;
+      },
+    });
+  }) as unknown as typeof sharp;
+  const file = put("a.jpg", await phonePhoto());
+  const project = testProject();
+  await addMedia(project, { ...NONE, sharp: slow }, { file });
+  expect(given).toEqual([60, 35, 10]);
+  // With copies to save again, it runs out.
+  const noise = await sharp({
+    create: {
+      width: 2000,
+      height: 2000,
+      channels: 3,
+      background: "#888",
+      noise: { type: "gaussian", mean: 128, sigma: 60 },
+    },
+  })
+    .jpeg()
+    .toBuffer();
+  await refusal(
+    put("b.jpg", noise),
+    { ...NONE, sharp: slow },
+    "photo-too-large",
+  );
+  expect(given).toEqual([60, 35, 10, 60, 35, 10]);
+});
 
 test("a photo that sharp stops for its time is too large", async () => {
   // As sharp 0.35 says it; `seconds` is the design's minute.

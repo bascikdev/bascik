@@ -40,11 +40,13 @@ const judge = async (bytes: Buffer, reads: number[] = []) =>
     }, bytes.length)
   )?.place;
 
-for (const [format, type] of [
+const FORMATS = [
   ["jpeg", "jpg"],
   ["png", "png"],
   ["webp", "webp"],
-] as const) {
+] as const;
+
+for (const [format, type] of FORMATS) {
   test(`${type}: clean, EXIF without a place, EXIF with one, XMP with one`, async () => {
     const make = (photo: Sharp) => photo.toFormat(format).toBuffer();
     const clean = await make(flat.clone());
@@ -102,6 +104,119 @@ test.each([
   const wide = Buffer.from(words, "utf16le");
   expect(saysWhere(Buffer.concat([photo, wide]), "jpg")).toBe(true);
   expect(await judge(withInMovie(box("uuid", text)))).toBe(true);
+});
+
+test.each([
+  'photoshop:City="Paper Lane"',
+  "<photoshop:State>Paper</photoshop:State>",
+  'photoshop:Country="Paper"',
+  "<Iptc4xmpCore:Location>Paper Lane</Iptc4xmpCore:Location>",
+  'Iptc4xmpCore:CountryCode="PP"',
+  "<Iptc4xmpExt:LocationCreated><rdf:Bag/></Iptc4xmpExt:LocationCreated>",
+  "<Iptc4xmpExt:LocationShown><rdf:Bag/></Iptc4xmpExt:LocationShown>",
+  'Iptc4xmpExt:Sublocation="Paper Lane"',
+  'Iptc4xmpExt:ProvinceState="Paper"',
+  'Iptc4xmpExt:WorldRegion="Paper"',
+  'xmpDM:shotLocation="Paper Lane"',
+])("a place in words, as photo programs write it: %s", async (words) => {
+  for (const [format, type] of FORMATS) {
+    const xmp = XMP.replace(/exif:GPSLat[^/]*/, "");
+    const photo = (text: string) =>
+      flat
+        .clone()
+        .withXmp(xmp.replace("</rdf:RDF>", `${text}</rdf:RDF>`))
+        .toFormat(format)
+        .toBuffer();
+    expect(saysWhere(await photo(`<a ${words} />`), type)).toBe(true);
+    // A photographer's own address is not where the photo was taken.
+    const own = '<a Iptc4xmpCore:CiAdrCity="Paper" dc:title="City Location"/>';
+    expect(saysWhere(await photo(own), type)).toBe(false);
+  }
+  const jpg = await flat.clone().jpeg().toBuffer();
+  for (const code of ["utf16le", "utf32"] as const) {
+    const wide = Buffer.concat(
+      [...words].map((letter) =>
+        Buffer.from(code === "utf32" ? `${letter}\0\0\0` : `${letter}\0`),
+      ),
+    );
+    expect(saysWhere(Buffer.concat([jpg, wide]), "jpg")).toBe(true);
+  }
+});
+
+/** One entry of an IPTC block. */
+const iptc = (record: number, kind: number, text: string): Buffer =>
+  Buffer.concat([
+    Buffer.from([0x1c, record, kind, 0, text.length]),
+    Buffer.from(text),
+  ]);
+
+test("a place in the older IPTC block", async () => {
+  const jpg = await flat.clone().jpeg().toBuffer();
+  const photoshop = (block: Buffer, name = "", length = block.length) => {
+    const head = Buffer.from(
+      `8BIM\x04\x04${String.fromCharCode(name.length)}${name}${name.length % 2 ? "" : "\0"}....`,
+      "latin1",
+    );
+    head.writeUInt32BE(length, head.length - 4);
+    return saysWhere(Buffer.concat([jpg, head, block]), "jpg");
+  };
+  const title = Buffer.concat([iptc(1, 90, "\x1b%G"), iptc(2, 5, "Books")]);
+  for (const kind of [26, 27, 90, 92, 95, 100, 101]) {
+    const block = Buffer.concat([title, iptc(2, kind, "Paper")]);
+    expect(photoshop(block)).toBe(true);
+    expect(photoshop(block, "abc")).toBe(true);
+    expect(photoshop(Buffer.concat([title, iptc(2, kind, "")]))).toBe(false);
+  }
+  expect(photoshop(title)).toBe(false);
+  expect(photoshop(Buffer.concat([title, Buffer.alloc(1)]))).toBe(false);
+  // Damaged: longer than the file, or not made of entries.
+  expect(photoshop(title, "", 5000)).toBe(true);
+  expect(photoshop(Buffer.from("books"))).toBe(true);
+  // By itself in an EXIF block, counted in bytes.
+  const inExif = (block: Buffer) => {
+    const bytes = exif([[0x83bb, 26]], block);
+    bytes.writeUInt32LE(block.length, 6 + 14);
+    return saysWhere(bytes, "jpg");
+  };
+  expect(inExif(iptc(2, 90, "Paper"))).toBe(true);
+  expect(inExif(title)).toBe(false);
+});
+
+test("a place in any folder of an EXIF block", () => {
+  // A folder of one GPS entry (its latitude), and one that points to it.
+  const gps = Buffer.from([
+    1, 0, 2, 0, 5, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  ]);
+  const folder = (tag: number, value: number) =>
+    exif([[tag, value]]).subarray(6 + 8);
+  const start = 26;
+  const says = (...blocks: Buffer[]) => saysWhere(Buffer.concat(blocks), "jpg");
+  // The next one after the first, where a small copy is described.
+  const chained = exif([[0x0112, 1]]);
+  chained.writeUInt32LE(start, chained.length - 4);
+  expect(says(chained, folder(0x8825, start + 18), gps)).toBe(true);
+  expect(says(chained, folder(0x0112, 6))).toBe(false);
+  // One inside: the photo's own, other programs', a further picture's.
+  for (const tag of [0x8769, 0xa005, 0x014a]) {
+    const inside = exif([[tag, start]]);
+    inside.writeUInt32LE(1, 6 + 14);
+    expect(says(inside, folder(0x8825, start + 18), gps)).toBe(true);
+    expect(says(inside, folder(0x0112, 1))).toBe(false);
+  }
+  // Two further pictures, the place in the second.
+  const list = exif([[0x014a, start]]);
+  list.writeUInt32LE(2, 6 + 14);
+  const at = Buffer.alloc(8);
+  at.writeUInt32LE(start + 8, 0);
+  at.writeUInt32LE(start + 26, 4);
+  const two = [folder(0x0112, 1), folder(0x8825, start + 44), gps];
+  expect(says(list, at, ...two)).toBe(true);
+  // One that leads back to itself ends.
+  const round = exif([[0x0112, 1]]);
+  round.writeUInt32LE(8, round.length - 4);
+  expect(says(round)).toBe(false);
+  // The small copy's direction is not the photo's.
+  expect(orientationOf(Buffer.concat([chained, folder(0x0112, 6)]))).toBe(1);
 });
 
 test("svg: a pushed drawing is judged with every photo inside it", async () => {
@@ -163,7 +278,17 @@ test("a file made to keep the Studio busy is doubt, and soon", async () => {
     png.subarray(33),
   ]);
   const boxes = withInMovie(Buffer.concat(Array(500_000).fill(box("udta"))));
+  // IPTC blocks inside one another: each runs to the end of the file.
+  const nested = 20_000;
+  const lists = Buffer.concat(
+    Array.from({ length: nested }, (_, i) => {
+      const entry = iptc(2, 5, `8BIM\x04\x04\0\0....`);
+      entry.writeUInt32BE((nested - 1 - i) * entry.length, entry.length - 4);
+      return entry;
+    }),
+  );
   const started = performance.now();
+  expect(saysWhere(lists, "pdf")).toBe(true);
   expect(saysWhere(boxes, "pdf")).toBe(true);
   expect(await judge(boxes)).toBeUndefined();
   expect(saysWhere(exif(entries), "pdf")).toBe(true);
@@ -267,6 +392,7 @@ test("what a video says of itself", async () => {
     height: 120,
     hdr: false,
     place: false,
+    words: false,
   });
   // Stored on its side, 320 by 180.
   expect(await facts("phone-hdr-sideways.mov")).toMatchObject({
@@ -283,7 +409,14 @@ test("a phone's video with a route track says where; captions and sound do not",
   }
   expect(await judge(withInMovie(box("trak")))).toBe(true);
   for (const handler of ["soun", "sbtl", "subt", "clcp"]) {
-    expect(await judge(withInMovie(track(handler)))).toBe(false);
+    const video = withInMovie(track(handler));
+    expect(await judge(video)).toBe(false);
+    // Which may be a route in words: whoever keeps the track is told.
+    const facts = await readVideo(
+      async (offset, length) => video.subarray(offset, offset + length),
+      video.length,
+    );
+    expect(facts?.words).toBe(handler !== "soun");
   }
   expect(await judge(withInMovie(box("udta", box("loci", "x"))))).toBe(true);
   expect(await judge(withInMovie(box("loci", "x")))).toBe(true);

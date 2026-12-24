@@ -12,8 +12,10 @@
  *   A video becomes one H.264 MP4 and a still picture.
  * - A drawing is written out again (drawing.ts), each photo inside it saved
  *   afresh by `sharp`. Without `sharp` one with a photo inside is refused.
- * - Without the tool, a JPG, PNG, WebP or GIF of at most 1.5 MB and an H.264
- *   MP4 are taken as they are, unless they say where they were taken.
+ * - Without `sharp`, a JPG, PNG, WebP or GIF of at most 1.5 MB is written out
+ *   without its notes (media-plain.ts), in the size it has.
+ * - Without ffmpeg, an H.264 MP4 is taken as it is, unless it says where it
+ *   was taken or has a track of words, which may.
  * - All the work is done in a folder of its own, and put in place when
  *   everything is ready: the record last. Whatever fails, the project is as
  *   it was, and a file that was there before is never touched. Files a
@@ -71,6 +73,7 @@ import {
   type MediaType,
   type Size,
 } from "./media.ts";
+import { plainPhoto } from "./media-plain.ts";
 import {
   readVideo,
   saysWhere,
@@ -208,7 +211,13 @@ interface Ready {
 
 const WIDTHS = [640, 1280, 2000];
 const QUALITIES = [80, 65, 50];
+/** For all that is done with one photo or drawing, from its copy to its last
+    web copy. */
 export const PHOTO_MS = 60_000;
+/** What is left until `end` in whole seconds, as `sharp` counts them; 0 when
+    nothing is, which `sharp` would take for no limit. */
+const secondsTo = (end: number): number =>
+  Math.max(0, Math.ceil((end - Date.now()) / 1000));
 
 const refuse = (code: keyof typeof SAYS): never => {
   throw new MediaRefusal(code);
@@ -219,6 +228,7 @@ async function openHeic(
   tools: MediaTools,
   source: string,
   work: string,
+  end: number,
 ): Promise<string> {
   // Its size is at the start of the file; the photo is not opened for it.
   const size = pictureSize(await headOf(source), "heic");
@@ -242,7 +252,7 @@ async function openHeic(
           out,
         ]
       : ["-q", "95", source, out];
-  const ended = await runCommand(tools.heic, args, PHOTO_MS);
+  const ended = await runCommand(tools.heic, args, end - Date.now());
   if (ended.missing) return refuse("no-heic");
   if (ended.late) return refuse("photo-too-large");
   // Of a file with several photos in it, heif-dec numbers what it writes.
@@ -258,11 +268,11 @@ async function readyPhoto(
   source: string,
   type: MediaType,
   work: string,
+  end = Date.now() + PHOTO_MS,
 ): Promise<Ready> {
   if (type === "heic") {
-    const photo = await openHeic(tools, source, work);
-    const ready = await readyPhoto(tools, photo, "jpg", work);
-    return { ...ready, asItIs: false };
+    const photo = await openHeic(tools, source, work, end);
+    return readyPhoto(tools, photo, "jpg", work, end);
   }
   const { size: bytes } = await stat(source);
   if (!tools.sharp) {
@@ -273,9 +283,13 @@ async function readyPhoto(
     if (size.width * size.height > MAX_PHOTO_PIXELS) {
       return refuse("photo-too-large");
     }
-    if (saysWhere(content, type)) return refuse("photo-says-where");
-    const file = { path: source, part: size.width, ending: type, ...size };
-    return { files: [file], asItIs: true };
+    const plain = plainPhoto(content, type);
+    const seen = plain && pictureSize(plain, type);
+    if (!seen) return refuse("photo-unreadable");
+    const path = join(work, `photo.${type}`);
+    await writeFile(path, plain);
+    const file = { path, part: seen.width, ending: type, ...seen };
+    return { files: [file], asItIs: false };
   }
   const { sharp } = tools;
   let seen: Awaited<ReturnType<ReturnType<typeof Sharp>["metadata"]>>;
@@ -291,6 +305,10 @@ async function readyPhoto(
     return refuse("moving-too-large");
   }
   if (pixels > MAX_PHOTO_PIXELS) return refuse("photo-too-large");
+  // `sharp` takes a GIF that was cut short, with the pictures it still has.
+  if (type === "gif" && !plainPhoto(await readFile(source), type)) {
+    return refuse("photo-unreadable");
+  }
   const across = (seen.orientation ?? 1) >= 5 ? seen.height : seen.width;
   const files: ReadyFile[] = [];
   // One size after another: each opens the photo again, and memory holds one.
@@ -298,6 +316,8 @@ async function readyPhoto(
     const path = join(work, `photo-${width}.webp`);
     let height = 0;
     for (const quality of QUALITIES) {
+      const seconds = secondsTo(end);
+      if (seconds === 0) return refuse("photo-too-large");
       try {
         const photo = sharp(source, {
           animated: moving,
@@ -308,7 +328,7 @@ async function readyPhoto(
         const written = await (moving ? photo : photo.rotate())
           .resize({ width })
           .webp({ quality })
-          .timeout({ seconds: PHOTO_MS / 1000 })
+          .timeout({ seconds })
           .toFile(path);
         height = written.pageHeight ?? written.height;
       } catch (error) {
@@ -341,14 +361,15 @@ async function mustWrite(work: string): Promise<void> {
 export function cleanWith(sharp: typeof Sharp): CleanPicture {
   const end = Date.now() + PHOTO_MS;
   return async (picture) => {
-    const seconds = Math.ceil((end - Date.now()) / 1000);
-    if (seconds < 1) return null;
+    const seconds = secondsTo(end);
+    if (seconds === 0) return null;
     try {
       const options = {
         failOn: "error",
         limitInputPixels: MAX_PHOTO_PIXELS,
       } as const;
       const { format, pages = 1 } = await sharp(picture, options).metadata();
+      if (format === "gif" && !plainPhoto(picture, "gif")) return null;
       const photo =
         pages > 1
           ? sharp(picture, { ...options, animated: true })
@@ -443,7 +464,8 @@ async function readyVideo(
     }
     // Nobody could say how long it is, so it cannot be taken as it is.
     if (facts.fragments) return refuse("no-ffmpeg");
-    if (facts.place) return refuse("video-says-where");
+    // Nothing here leaves a track of words out, and it may be a route.
+    if (facts.place || facts.words) return refuse("video-says-where");
     const file = { path: source, part: width, ending: "mp4", width, height };
     return { files: [file], seconds, asItIs: true };
   }
@@ -582,12 +604,22 @@ const DAY_MS = 24 * 60 * 60 * 1000;
     file gets its place in one step. Git ignores all of it. */
 async function workFolder(originals: string): Promise<string> {
   await mkdir(originals, { recursive: true });
-  await writeFile(join(originals, ".gitignore"), "*\n");
+  // One that is there may have a person's own rules in it.
+  await writeFile(join(originals, ".gitignore"), "*\n", { flag: "wx" }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    },
+  );
   for (const left of await readdir(originals)) {
     if (!left.startsWith(WORK)) continue;
     const path = join(originals, left);
-    const age = Date.now() - (await stat(path)).mtimeMs;
-    if (age > DAY_MS) await rm(path, { recursive: true, force: true });
+    // Another add's folder goes when that one is done, maybe just now.
+    const about = await stat(path).catch((error: unknown) => {
+      if (isMissing(error)) return null;
+      throw error;
+    });
+    if (about && Date.now() - about.mtimeMs > DAY_MS)
+      await rm(path, { recursive: true, force: true });
   }
   return mkdtemp(join(originals, WORK));
 }

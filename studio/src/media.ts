@@ -13,13 +13,13 @@
  * has a new name and a browser may keep the old one.
  *
  * Which other file does what: drawing.ts writes a drawing out again,
- * media-place.ts says whether a file tells where it was taken,
+ * media-plain.ts a photo without its notes, media-place.ts says whether a file tells where it was taken,
  * media-convert.ts makes a file ready on this computer and adds it, and
  * media-host.ts asks a host's own module instead.
  */
 import { createHash } from "node:crypto";
 import { projectFile, readProjectFile, type Project } from "./project.ts";
-import { orientationOf } from "./media-place.ts";
+import { exifOrientation, orientationOf } from "./media-place.ts";
 
 /* ---- Limits and words ---- */
 
@@ -31,7 +31,8 @@ export const MAX_FILE_BYTES = 20 * MB;
 export const MAX_MOVING_BYTES = 10 * MB;
 export const MAX_VIDEO_BYTES = 2_000 * MB;
 export const MAX_VIDEO_SECONDS = 600;
-/** What one web copy of a photo aims for, and the most taken as it is. */
+/** What one web copy of a photo aims for, and the most that is taken in the
+    size it has. */
 export const WEB_PHOTO_BYTES = 1.5 * MB;
 
 /** Every refusal, by its fixed code: the code is for a log, the words are
@@ -71,8 +72,6 @@ export const SAYS = {
     "This computer cannot get this video ready. Save it as an H.264 MP4, or install ffmpeg.",
   "no-hdr":
     "This computer cannot turn this video's HDR into ordinary color. Save it as an H.264 MP4, or install a newer ffmpeg.",
-  "photo-says-where":
-    "This photo says where it was taken. Install sharp to remove that, or save a copy without it.",
   "video-says-where":
     "This video says where it was taken. Install ffmpeg to remove that, or save a copy without it.",
   // Nothing installed here takes it out of a PDF.
@@ -197,7 +196,11 @@ export function pictureSize(bytes: Buffer, type: MediaType): Size | null {
 
 function storedSize(b: Buffer, type: MediaType): Size | null {
   if (type === "png") {
-    return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+    const [width, height] = [b.readUInt32BE(16), b.readUInt32BE(20)];
+    const exif = b.indexOf("eXIf");
+    return exif > 0 && exifOrientation(b.subarray(exif + 4)) >= 5
+      ? { width: height, height: width }
+      : { width, height };
   }
   if (type === "gif") {
     return { width: b.readUInt16LE(6), height: b.readUInt16LE(8) };

@@ -1,10 +1,14 @@
 /**
- * Does a photo or a video say where it was taken? Nothing that does goes on
- * the web, so doubt counts as yes: a damaged block says where.
+ * Does a photo or a video say where it was taken? Asked of files that are
+ * used as they came: one pushed with git, a PDF, a video on a computer
+ * without ffmpeg. What the Studio writes itself holds nothing to ask about
+ * (drawing.ts, media-plain.ts, media-convert.ts). Nothing that says where
+ * goes on the web, so doubt counts as yes: a damaged block says where.
  *
  * - A JPG: every EXIF block in the file, those of a second picture inside it
- *   too, XMP text, and a video after it (a phone's moving photo), judged as
- *   videos are.
+ *   too, with all the folders each has; the words for a place in XMP and in
+ *   the older IPTC block; and a video after it (a phone's moving photo),
+ *   judged as videos are.
  * - A PNG: its EXIF block, and every other block but the pixels, opened when
  *   it is compressed. A WebP the same.
  * - An MP4 or MOV: the boxes that hold a place, and any track that is not
@@ -18,9 +22,13 @@
  * - Anything else that is kept as it is (GIF, PDF): the same as a JPG. A HEIC
  *   is never kept, so it is not judged.
  *
- * What it does not see: a photo or metadata inside a compressed part of a
- * PDF, a photo packed in a drawing's notes under no name of its own, and a place written only into a video's film (`mdat`) that nothing in
- * its description points to. Neither is opened.
+ * What it does not see, because none of it is opened or understood:
+ * - A photo or metadata inside a compressed part of a PDF, and a photo packed
+ *   in a drawing's notes under no name of its own.
+ * - A place written only into a video's film (`mdat`). A track of words may be
+ *   a drone's route and not captions: `VideoFacts.words` says there is one.
+ * - A place in a camera maker's own notes, in words of a person's own (a
+ *   title, a keyword), or in a word cut in two by the end of a JPG segment.
  *
  * It runs in the Studio's own process, so each file has a fixed amount of
  * work (`Work`). One that asks for more counts as doubt.
@@ -39,7 +47,7 @@ const MAX_BOX_BYTES = 64 * 1024 * 1024;
 
 /** What is left of one file's work. A real photo has tens of EXIF entries. */
 interface Work {
-  /** EXIF blocks and entries. */
+  /** EXIF blocks and entries, and those of IPTC. */
   entries: number;
   /** Bytes of compressed text, opened. */
   opened: number;
@@ -64,6 +72,10 @@ interface Exif {
     area's name. The others (the time, the height) do not. */
 const PLACE_ENTRIES = new Set([1, 2, 3, 4, 19, 20, 21, 22, 28]);
 
+/** Folders inside a folder: the photo's own, one for other programs, and
+    those of further pictures. */
+const FOLDER_ENTRIES = new Set([0x8769, 0xa005, 0x014a]);
+
 /** An EXIF block, from its byte order mark. */
 function readExif(tiff: Buffer, work: Work): Exif {
   const found: Exif = { place: false, orientation: 1 };
@@ -81,14 +93,44 @@ function readExif(tiff: Buffer, work: Work): Exif {
       if (work.entries < 0) throw new Error("too much to read");
       return count;
     };
-    const folder = u32(4);
     let gps: number | null = null;
-    for (let i = 0, count = entriesOf(folder); i < count; i++) {
-      const entry = folder + 2 + i * 12;
-      if (u16(entry) === 0x0112) found.orientation = u16(entry + 8);
-      if (u16(entry) !== 0x8825) continue;
-      if (gps !== null) throw new Error("two places");
-      gps = u32(entry + 8);
+    // One after another; those inside them are added at the end, and none is
+    // read twice.
+    const first = u32(4);
+    const folders = new Set([first]);
+    const chain = new Set(folders);
+    for (const folder of folders) {
+      const count = entriesOf(folder);
+      for (let i = 0; i < count; i++) {
+        const entry = folder + 2 + i * 12;
+        const kind = u16(entry);
+        const many = u32(entry + 4);
+        const value = u32(entry + 8);
+        // Which way is up is said in the first; the next is a small copy's.
+        if (kind === 0x0112 && folder === first) {
+          const turn = u16(entry + 8);
+          if (turn >= 1 && turn <= 8) found.orientation = turn;
+        } else if (kind === 0x8825) {
+          if (gps !== null) throw new Error("two places");
+          gps = value;
+        } else if (kind === 0x83bb) {
+          // IPTC on its own, counted in bytes or in fours.
+          const bytes = many * (u16(entry + 2) === 4 ? 4 : 1);
+          const at = bytes > 4 ? value : entry + 8;
+          if (iptcPlace(tiff, at, at + bytes, work)) found.place = true;
+        } else if (FOLDER_ENTRIES.has(kind)) {
+          work.entries -= many;
+          if (work.entries < 0) throw new Error("too much to read");
+          if (many === 1) folders.add(value);
+          else for (let k = 0; k < many; k++) folders.add(u32(value + k * 4));
+        }
+      }
+      if (!chain.has(folder)) continue;
+      const next = u32(folder + 2 + count * 12);
+      if (next !== 0) {
+        folders.add(next);
+        chain.add(next);
+      }
     }
     if (gps === null) return found;
     for (let i = 0, count = entriesOf(gps); i < count; i++) {
@@ -99,6 +141,10 @@ function readExif(tiff: Buffer, work: Work): Exif {
   }
   return found;
 }
+
+/** The turn an EXIF block asks for, from its byte order mark. */
+export const exifOrientation = (tiff: Buffer): number =>
+  readExif(tiff, freshWork()).orientation;
 
 /** Every EXIF block in `bytes`, by the six bytes each starts with. */
 function* exifBlocks(bytes: Buffer, work: Work): Generator<Exif> {
@@ -112,24 +158,68 @@ function* exifBlocks(bytes: Buffer, work: Work): Generator<Exif> {
 export const orientationOf = (jpg: Buffer): number =>
   exifBlocks(jpg, freshWork()).next().value?.orientation ?? 1;
 
-/** XMP's words for the places PLACE_ENTRIES names, and a drone's own, one of
-    them misspelled (`GpsLatitude`, `GpsLongtitude`, `drone-dji:Latitude`):
-    so their starts, in any capitals. XMP may be UTF-16, so each letter may
-    have a zero beside it. */
+/** A name's letters. XMP may be UTF-16 or UTF-32, so each may have zeros
+    beside it. */
+const spelled = (name: string): string => [...name].join("\\0{0,3}");
+
+/** XMP's words for a place, in any capitals. First the places PLACE_ENTRIES
+    names, and a drone's own, one of them misspelled (`GpsLatitude`,
+    `GpsLongtitude`, `drone-dji:Latitude`): so their starts. Then the places
+    in words that photo programs write (`photoshop:City`,
+    `Iptc4xmpCore:Location`, `Iptc4xmpExt:LocationCreated`,
+    `xmpDM:shotLocation`): a whole name's start, so that a photographer's own
+    address (`CiAdrCity`) is not one. */
 const XMP_PLACE = new RegExp(
   [
-    "GPSLat",
-    "GPSLon",
-    "GPSDestLat",
-    "GPSDestLon",
-    "GPSAreaInformation",
-    ":Latitude",
-    ":Longitude",
+    ...["GPSLat", "GPSLon", "GPSDestLat", "GPSDestLon", "GPSAreaInformation"],
+    ...[
+      ...["Latitude", "Longitude", "Location", "Sublocation", "shotLocation"],
+      ...["City", "State", "ProvinceState", "Country", "WorldRegion"],
+    ].map((name) => `:${name}`),
   ]
-    .map((name) => [...name].join("\\0?"))
+    .map(spelled)
     .join("|"),
   "i",
 );
+
+/** IPTC's words for a place: where the picture is of (26, 27), then city,
+    part of the city, state, and the country's code and name. */
+const IPTC_PLACE = new Set([26, 27, 90, 92, 95, 100, 101]);
+
+/** An IPTC block's entries, each a mark, two numbers that name it, and a
+    length. An empty one says nothing. */
+function iptcPlace(
+  bytes: Buffer,
+  at: number,
+  end: number,
+  work: Work,
+): boolean {
+  if (end > bytes.length) return true; // Damaged.
+  // Zeros fill it up to an even length.
+  while (at < end && bytes[at] !== 0) {
+    if (--work.entries < 0 || bytes[at] !== 0x1c || at + 5 > end) return true;
+    const length = bytes.readUInt16BE(at + 3);
+    if (at + 5 + length > end) return true;
+    if (bytes[at + 1] === 2 && IPTC_PLACE.has(bytes[at + 2]!) && length > 0) {
+      return true;
+    }
+    at += 5 + length;
+  }
+  return false;
+}
+
+/** The IPTC blocks as Photoshop keeps them in a JPG: a mark, a name filled
+    up to an even length, a length, then the block. */
+function photoshopPlace(bytes: Buffer, work: Work): boolean {
+  const mark = Buffer.from("8BIM\x04\x04", "latin1");
+  for (let i = bytes.indexOf(mark); i >= 0; i = bytes.indexOf(mark, i + 6)) {
+    const at = i + 6 + (((bytes[i + 6] ?? 0) + 2) & ~1);
+    if (at + 4 > bytes.length) return true; // Cut short.
+    const end = at + 4 + bytes.readUInt32BE(at);
+    if (iptcPlace(bytes, at + 4, end, work)) return true;
+  }
+  return false;
+}
 
 /** A phone's words for a place in a video, and a dash camera's block of it. */
 const PLACE_WORDS = ["location.ISO6709", "quicktime.location", "freeGPS"];
@@ -150,10 +240,11 @@ function hasBox(bytes: Buffer, type: string): boolean {
   return false;
 }
 
-/** EXIF, XMP, or a mark of a video's place anywhere in the bytes. */
+/** EXIF, IPTC, XMP, or a mark of a video's place anywhere in the bytes. */
 function marksPlace(bytes: Buffer, work: Work): boolean {
   for (const exif of exifBlocks(bytes, work)) if (exif.place) return true;
   return (
+    photoshopPlace(bytes, work) ||
     XMP_PLACE.test(bytes.toString("latin1")) ||
     PLACE_WORDS.some((words) => bytes.includes(words)) ||
     PLACE_BOXES.some((type) => hasBox(bytes, type))
@@ -191,9 +282,8 @@ function pngPlace(bytes: Buffer, work: Work): boolean {
     const end = at + 12 + length;
     if (end > bytes.length) return true; // Cut short.
     const data = bytes.subarray(at + 8, at + 8 + length);
-    if (kind === "eXIf") {
-      if (readExif(data, work).place) return true;
-    } else if (/^[itz]TXt$/.test(kind)) {
+    if (kind === "eXIf" && readExif(data, work).place) return true;
+    if (/^[itz]TXt$/.test(kind)) {
       // ImageMagick writes a whole EXIF block as text, in hexadecimal.
       if (data.includes("Raw profile type")) return true;
       if (anyPlace(pngText(kind, data, work), work)) return true;
@@ -217,7 +307,8 @@ function webpPlace(bytes: Buffer, work: Work): boolean {
     if (kind === "EXIF") {
       const marked = data.toString("latin1", 0, 4) === "Exif";
       if (readExif(marked ? data.subarray(6) : data, work).place) return true;
-    } else if (!/^(VP8 |VP8L|ALPH|ANMF)$/.test(kind) && anyPlace(data, work)) {
+    }
+    if (!/^(VP8 |VP8L|ALPH|ANMF)$/.test(kind) && anyPlace(data, work)) {
       return true;
     }
     at += 8 + length + (length & 1);
@@ -278,6 +369,11 @@ export interface VideoFacts {
   hdr: boolean;
   /** Whether it says where it was taken, or may. */
   place: boolean;
+  /** Whether it has a track of words. Most are captions, but a drone writes
+      its route in one, and which it is stands in the film, which is not
+      read. Whoever cannot leave the track out decides: the Studio without
+      ffmpeg takes it as doubt. */
+  words: boolean;
 }
 
 /** Whether one box says where. In a video's description these letters are
@@ -288,8 +384,9 @@ const boxPlace = (type: string, body: Buffer, work: Work): boolean =>
   ["\xa9xyz", "loci"].some((mark) => body.includes(mark, 0, "latin1")) ||
   marksPlace(body, work);
 
-/** What a track may be: picture, sound or captions. */
+/** What a track may be: picture and sound, or words such as captions. */
 const KNOWN_TRACK = /^(vide|auxv|pict|soun|text|sbtl|subt|clcp)$/;
+const WORDS_TRACK = /^(text|sbtl|subt|clcp)$/;
 /** Boxes that only hold other boxes. Every other one is searched whole, but
     `stbl`, whose tables of numbers could spell anything. */
 const HOLDS_BOXES = /^(trak|edts|mdia|minf|mvex)$/;
@@ -530,5 +627,6 @@ export async function readVideo(
     height: picture.height,
     hdr: picture.hdr,
     place: moviePlace(movie),
+    words: movie.tracks.some(({ handler }) => WORDS_TRACK.test(handler)),
   };
 }

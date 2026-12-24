@@ -54,8 +54,6 @@ test("every refusal is the design's own sentence", () => {
       "We cannot take photos or videos right now. The rest of your site can still be changed. Try again soon.",
     "no-heic":
       "This computer cannot read HEIC photos. Save it as a JPG, or install heif-dec.",
-    "photo-says-where":
-      "This photo says where it was taken. Install sharp to remove that, or save a copy without it.",
     "video-says-where":
       "This video says where it was taken. Install ffmpeg to remove that, or save a copy without it.",
     // The design asks for these ("without a tool it says which") and gives no
