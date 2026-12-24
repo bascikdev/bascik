@@ -2,15 +2,19 @@
  * The 18 made-up files the place check was tried on (24 December 2026), and
  * what a phone adds to them. The four videos are the ones ffmpeg made then.
  */
-import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import sharp, { type Sharp } from "sharp";
 import { expect, test } from "vitest";
 import { pictureSize } from "./media.ts";
 import { orientationOf, readVideo, saysWhere } from "./media-place.ts";
-
-const fixture = (name: string): Buffer =>
-  readFileSync(new URL(`./media-fixtures/${name}`, import.meta.url));
+import {
+  box,
+  exif,
+  fixture,
+  lasting,
+  track,
+  withInMovie,
+} from "./test-media.ts";
 
 const flat = sharp({
   create: { width: 320, height: 240, channels: 3, background: "#8a4" },
@@ -67,6 +71,124 @@ test("jpg: a place in a second picture inside the file, and a damaged block", as
       saysWhere(Buffer.concat([clean, Buffer.from(damage, "latin1")]), "jpg"),
     ).toBe(true);
   }
+});
+
+test("jpg: a moving photo, with its video after it, is judged as videos are", async () => {
+  const photo = await flat.clone().jpeg().toBuffer();
+  const says = (video: Buffer) =>
+    saysWhere(Buffer.concat([photo, video]), "jpg");
+  expect(says(fixture("clean.mp4"))).toBe(false);
+  expect(says(fixture("place-xyz.mp4"))).toBe(true);
+  expect(says(fixture("place-phone-key.mp4"))).toBe(true);
+  expect(says(withInMovie(track("camm")))).toBe(true);
+  // The marks alone, with no description around them.
+  expect(says(box("udta", box("\xa9xyz", "+10.3+020.4/")))).toBe(true);
+  // The same four letters by chance, as a large photo has them.
+  expect(says(Buffer.from("\xff\xff\xffloci moov gps ", "latin1"))).toBe(false);
+});
+
+test.each([
+  'drone-dji:GpsLatitude="+10.34"',
+  'drone-dji:GpsLongtitude="+20.34"',
+  "<drone-dji:Longitude>20.34</drone-dji:Longitude>",
+  'exif:GPSDestLatitude="10,20.5N"',
+  'exif:GPSDestLongitude="10,20.5E"',
+  "<exif:GPSAreaInformation>Paper Lane</exif:GPSAreaInformation>",
+])("a place in a drone's or an editor's XMP: %s", async (words) => {
+  const photo = await flat.clone().jpeg().toBuffer();
+  const text = Buffer.from(words);
+  expect(saysWhere(Buffer.concat([photo, text]), "jpg")).toBe(true);
+  const wide = Buffer.from(words, "utf16le");
+  expect(saysWhere(Buffer.concat([photo, wide]), "jpg")).toBe(true);
+  expect(await judge(withInMovie(box("uuid", text)))).toBe(true);
+});
+
+test("svg: a photo inside a drawing is judged as that photo is", async () => {
+  const photo = flat.clone().withExif(GPS);
+  const drawing = (inside: string) =>
+    saysWhere(Buffer.from(`<svg>${inside}</svg>`), "svg");
+  const image = (address: string) => drawing(`<image href="${address}"/>`);
+  for (const format of ["jpeg", "png", "webp"] as const) {
+    const placed = await photo.clone().toFormat(format).toBuffer();
+    const clean = await flat.clone().toFormat(format).toBuffer();
+    // What it is, not what it is called, decides how it is read.
+    const start = "data:image/gif;base64,";
+    expect(image(start + clean.toString("base64"))).toBe(false);
+    expect(image(start + placed.toString("base64"))).toBe(true);
+  }
+  const placed = (await photo.jpeg().toBuffer()).toString("base64");
+  // Lines of 76 letters, as drawing programs write them.
+  const lines = placed.replace(/.{76}/g, "$&&#10;\n");
+  expect(image(`data:image/jpeg;base64,${lines}`)).toBe(true);
+  const percent = Buffer.from(placed, "base64")
+    .toString("hex")
+    .replace(/../g, "%$&");
+  expect(image(`data:image/jpeg,${percent}`)).toBe(true);
+  // In a style, in two pieces.
+  const [a, b] = [placed.slice(0, 40), placed.slice(40)];
+  expect(
+    drawing(
+      `<style>a{fill:url(data:image/jpeg;base64,${a}<!-- -->${b})}</style>`,
+    ),
+  ).toBe(true);
+  // A kind that is not read there, and a drawing that cannot be followed.
+  const heic = fixture("sideways.heic").toString("base64");
+  expect(image(`data:image/png;base64,${heic}`)).toBe(true);
+  expect(drawing('<image href="data:image/png')).toBe(true);
+  expect(
+    drawing("<style>@font-face{src:url(data:font/woff2;base64,AA)}</style>"),
+  ).toBe(false);
+});
+
+test("a file made to keep the Studio busy is doubt, and soon", async () => {
+  const png = await flat.clone().png().toBuffer();
+  // Each entry points at the same long list.
+  const entries = Array<[number, number]>(65_535).fill([0x8825, 8]);
+  // Many blocks, each a pointer to one long list at the end.
+  const blocks = 200_000;
+  const size = 26 + 6;
+  const shared = Buffer.alloc(2 + 65_535 * 12);
+  shared.writeUInt16LE(65_535);
+  const many = Buffer.concat([
+    ...Array.from({ length: blocks }, (_, i) =>
+      exif([[0x8825, (blocks - i) * size - 6]]),
+    ),
+    shared,
+  ]);
+  const bomb = Buffer.concat([
+    Buffer.from("Title\0\0"),
+    deflateSync(Buffer.alloc(900_000, "a")),
+  ]);
+  const block = pngWith(png, "zTXt", bomb).subarray(33, 33 + 12 + bomb.length);
+  const bombs = Buffer.concat([
+    png.subarray(0, 33),
+    ...Array<Buffer>(3000).fill(block),
+    png.subarray(33),
+  ]);
+  const boxes = withInMovie(Buffer.concat(Array(500_000).fill(box("udta"))));
+  const started = performance.now();
+  expect(saysWhere(boxes, "pdf")).toBe(true);
+  expect(await judge(boxes)).toBeUndefined();
+  expect(saysWhere(exif(entries), "pdf")).toBe(true);
+  expect(saysWhere(many, "pdf")).toBe(true);
+  expect(await judge(withInMovie(box("uuid", many)))).toBe(true);
+  expect(saysWhere(bombs, "png")).toBe(true);
+  // Without a limit each of the three with EXIF takes tens of seconds or more.
+  expect(performance.now() - started).toBeLessThan(5000);
+  // Two pointers in one block are no camera's.
+  expect(
+    saysWhere(
+      exif(
+        [
+          [0x8825, 38],
+          [0x8825, 38],
+        ],
+        Buffer.alloc(2),
+      ),
+      "jpg",
+    ),
+  ).toBe(true);
+  expect(saysWhere(exif([[0x8825, 26]], Buffer.alloc(2)), "jpg")).toBe(false);
 });
 
 test("jpg: turned as its mark says", async () => {
@@ -142,6 +264,7 @@ test("what a video says of itself", async () => {
   };
   expect(await facts("clean.mp4")).toEqual({
     seconds: 1,
+    fragments: false,
     codec: "avc1",
     width: 160,
     height: 120,
@@ -157,36 +280,6 @@ test("what a video says of itself", async () => {
   });
 });
 
-const box = (type: string, ...inside: (Buffer | string)[]): Buffer => {
-  const body = Buffer.concat(
-    inside.map((each) =>
-      typeof each === "string" ? Buffer.from(each, "latin1") : each,
-    ),
-  );
-  const head = Buffer.alloc(8);
-  head.writeUInt32BE(body.length + 8);
-  head.write(type, 4, "latin1");
-  return Buffer.concat([head, body]);
-};
-/** The clean video with one more box at the end of its description. */
-function withInMovie(extra: Buffer): Buffer {
-  const video = fixture("clean.mp4");
-  const at = video.indexOf("moov") - 4;
-  const size = video.readUInt32BE(at);
-  const moov = Buffer.concat([video.subarray(at, at + size), extra]);
-  moov.writeUInt32BE(moov.length);
-  return Buffer.concat([
-    video.subarray(0, at),
-    moov,
-    video.subarray(at + size),
-  ]);
-}
-const track = (handler: string): Buffer =>
-  box(
-    "trak",
-    box("mdia", box("hdlr", "\0".repeat(8), handler, "\0".repeat(12))),
-  );
-
 test("a phone's video with a route track says where; captions and sound do not", async () => {
   for (const handler of ["meta", "camm", "tmcd"]) {
     expect(await judge(withInMovie(track(handler)))).toBe(true);
@@ -196,7 +289,42 @@ test("a phone's video with a route track says where; captions and sound do not",
     expect(await judge(withInMovie(track(handler)))).toBe(false);
   }
   expect(await judge(withInMovie(box("udta", box("loci", "x"))))).toBe(true);
+  expect(await judge(withInMovie(box("loci", "x")))).toBe(true);
   expect(await judge(withInMovie(box("uuid", XMP)))).toBe(true);
+});
+
+test("a dash camera's boxes say where; an ordinary free box does not", async () => {
+  const video = fixture("clean.mp4");
+  // As ExifTool reads them: `free` whose first letters are `GPS `, and a
+  // list of them in `gps `.
+  const block = box("free", "GPS ", "\x05\x01\0\0");
+  expect(await judge(Buffer.concat([video, block]))).toBe(true);
+  expect(await judge(withInMovie(block))).toBe(true);
+  expect(await judge(withInMovie(box("gps ", "\0".repeat(8))))).toBe(true);
+  const maker = box("free", "IsoMedia File Produced with GPAC 0.5.1");
+  expect(await judge(Buffer.concat([video, maker]))).toBe(false);
+});
+
+test("a video's length is not its own word alone", async () => {
+  const seconds = async (bytes: Buffer) =>
+    (
+      await readVideo(
+        async (offset, length) => bytes.subarray(offset, offset + length),
+        bytes.length,
+      )
+    )?.seconds;
+  const whole = { mvhd: 840, elst: 840, mdhd: 840, stts: 840 };
+  expect(await seconds(lasting(whole))).toBe(840);
+  expect(await seconds(lasting({ ...whole, mvhd: 60 }))).toBe(840);
+  // With no trim in it, the track's length and its pictures' both count.
+  const plain = { mvhd: 60, elst: null, mdhd: 60, stts: 60 };
+  expect(await seconds(lasting(plain))).toBe(60);
+  expect(await seconds(lasting({ ...plain, mdhd: 840 }))).toBe(840);
+  expect(await seconds(lasting({ ...plain, stts: 840 }))).toBe(840);
+  // A piece without a length is all of it.
+  expect(await seconds(lasting({ ...whole, mvhd: 60, elst: 0 }))).toBe(840);
+  // A clip honestly trimmed on a phone keeps its longer track.
+  expect(await seconds(lasting({ ...whole, mvhd: 60, elst: 60 }))).toBe(60);
 });
 
 test("what is not a box, or is too large to look into, is doubt", async () => {

@@ -273,16 +273,18 @@ function afterProlog(text: string): number {
     else return at;
     let end = text.indexOf(close, at + 2);
     // A doctype with its own definitions ends after their bracket.
-    if (close === ">" && text.slice(at, end).includes("[")) {
-      end = text.indexOf(">", text.indexOf("]", at));
+    if (close === ">" && end > 0 && text.slice(at, end).includes("[")) {
+      const bracket = text.indexOf("]", at);
+      end = bracket < 0 ? -1 : text.indexOf(">", bracket);
     }
-    if (end < 0) return at;
+    if (end < 0) return at; // Never closed.
     at = end + close.length;
   }
 }
 
+/** A tag, with at most 1,000 attributes: no drawing has more in one. */
 const TAG =
-  /<\/?([^\s<>/"'=]+)((?:\s+[^\s<>/"'=]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*\/?>/y;
+  /<\/?([^\s<>/"'=]+)((?:\s+[^\s<>/"'=]+\s*=\s*(?:"[^"<]*"|'[^'<]*')){0,1000})\s*\/?>/y;
 const ATTRIBUTE = /([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const PROGRAM_TAGS =
   /^(script|foreignobject|iframe|object|embed|audio|video|handler|listener)$/;
@@ -313,84 +315,132 @@ const fromCss = (text: string): string =>
     return code <= 0x10ffff ? String.fromCodePoint(code) : "";
   });
 
-/** True when a style asks for anything outside the file. */
-function styleLoads(style: string): boolean {
-  const css = fromCss(style);
-  if (/@import|image-set\(/i.test(css)) return true;
-  for (const [, address] of css.matchAll(/url\(\s*["']?([^"')]*)/gi)) {
-    if (!INSIDE_THE_FILE.test(address!.trim())) return true;
-  }
-  return false;
+/** An `&` that is none of the above: only a doctype could say what it is. */
+const UNKNOWN_REFERENCE = /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);)/i;
+/** A doctype that only names the kind of file. */
+const PLAIN_DOCTYPE = /<!doctype(?:[^<>"'[\]]|"[^"<>]*"|'[^'<>]*'){0,1000}>/iy;
+
+/** What a drawing holds besides its own shapes. */
+export interface Drawing {
+  /** It holds a program, or loads something from elsewhere. */
+  runs: boolean;
+  /** The pictures and fonts inside the file, as `data:` addresses. */
+  embedded: string[];
 }
 
-/** True when one attribute runs something or loads something. */
-function attributeRuns(tag: string, name: string, raw: string): boolean {
+/** Take down an address the drawing shows something from. */
+function address(value: string, drawing: Drawing): void {
+  if (!INSIDE_THE_FILE.test(value)) drawing.runs = true;
+  else if (/^data:/i.test(value)) drawing.embedded.push(value);
+}
+
+/** One whole style: a `style` element's, or an attribute's value. */
+function readStyle(style: string, drawing: Drawing): void {
+  const css = fromCss(style);
+  if (/@import|image-set\(/i.test(css)) drawing.runs = true;
+  for (const [, from] of css.matchAll(/url\(\s*["']?([^"')]*)/gi)) {
+    address(from!.trim(), drawing);
+  }
+}
+
+function readAttribute(
+  tag: string,
+  name: string,
+  value: string,
+  drawing: Drawing,
+): void {
   // `xlink:href` is `href`, whatever the prefix is called.
   const local = name.slice(name.indexOf(":") + 1).toLowerCase();
-  const value = fromXml(raw);
-  if (/^on/.test(local)) return true;
-  if (/(?:java|vb)script:/i.test(value.replace(/[\s\0]/g, ""))) return true;
-  if (name.toLowerCase() === "xml:base") return true;
-  // An animation can put in an address or a program later.
-  if (local === "attributename" && /^on|href$|^src/i.test(value)) return true;
+  if (
+    /^on/.test(local) ||
+    /(?:java|vb)script:/i.test(value.replace(/[\s\0]/g, "")) ||
+    name.toLowerCase() === "xml:base" ||
+    // Elements of a web page, which load in ways of their own. Those of any
+    // other kind (a drawing program's notes to itself) do nothing.
+    (/^xmlns(:|$)/i.test(name) && /xhtml/i.test(value)) ||
+    // An animation can put in an address or a program later.
+    (local === "attributename" && /^on|href$|^src/i.test(value))
+  ) {
+    drawing.runs = true;
+  }
   if (local === "href" || local === "src") {
     const link = tag === "a" && local === "href" && !/^\s*data:/i.test(value);
-    if (!link && !INSIDE_THE_FILE.test(value.trim())) return true;
+    if (!link) address(value.trim(), drawing);
   }
-  return styleLoads(value);
+  readStyle(value, drawing);
 }
 
 /**
- * True when a drawing holds a program or loads something from elsewhere. It
- * is read as a browser reads SVG (as XML). What this reader does not follow
- * (a doctype with definitions of its own, an encoding that hides letters, a
- * tag that is not whole) counts as yes, so doubt never passes. One pass:
- * O(length).
+ * Read a drawing as a browser reads SVG (as XML), or null for what this
+ * reader does not follow: a doctype with definitions of its own, an encoding
+ * that hides letters, a tag that is not whole. One pass: O(length).
  */
-export function holdsProgram(text: string): boolean {
+export function readDrawing(text: string): Drawing | null {
+  const drawing: Drawing = { runs: false, embedded: [] };
+  // What the open `style` element holds. A browser joins its pieces, so it
+  // is judged when it closes.
+  let style: string | null = null;
   let at = 0;
   while (at < text.length) {
     const next = text.indexOf("<", at);
-    if (styleLoads(fromXml(text.slice(at, next < 0 ? undefined : next)))) {
-      return true;
-    }
-    if (next < 0) return false;
+    const words = text.slice(at, next < 0 ? undefined : next);
+    if (UNKNOWN_REFERENCE.test(words)) return null;
+    if (style !== null) style += fromXml(words);
+    if (next < 0) break;
     let end: number;
     if (text.startsWith("<!--", next)) {
       end = text.indexOf("-->", next + 4) + 3;
-      if (end === 2) return true;
+      if (end === 2) return null;
     } else if (text.startsWith("<![CDATA[", next)) {
       end = text.indexOf("]]>", next) + 3;
-      if (end === 2 || styleLoads(text.slice(next + 9, end - 3))) return true;
+      if (end === 2) return null;
+      if (style !== null) style += text.slice(next + 9, end - 3);
     } else if (text.startsWith("<?", next)) {
       end = text.indexOf("?>", next) + 2;
-      const words = text.slice(next, end);
-      const encoding = /encoding\s*=\s*["']([^"']*)/i.exec(words)?.[1];
-      if (end === 1 || /^<\?xml-stylesheet/i.test(words)) return true;
+      if (end === 1) return null;
+      const says = text.slice(next, end);
+      const encoding = /encoding\s*=\s*["']([^"']*)/i.exec(says)?.[1];
+      if (/^<\?xml-stylesheet/i.test(says)) drawing.runs = true;
       if (
         encoding &&
         !/^(utf-8|us-ascii|iso-8859-\d+|windows-125\d)$/i.test(encoding)
       ) {
-        return true;
+        return null;
       }
     } else if (text.startsWith("<!", next)) {
-      end = text.indexOf(">", next) + 1;
-      if (end === 0 || text.slice(next, end).includes("[")) return true;
+      PLAIN_DOCTYPE.lastIndex = next;
+      if (!PLAIN_DOCTYPE.test(text)) return null;
+      end = PLAIN_DOCTYPE.lastIndex;
     } else {
       TAG.lastIndex = next;
       const found = TAG.exec(text);
-      if (!found) return true;
-      const tag = found[1]!.slice(found[1]!.indexOf(":") + 1).toLowerCase();
-      if (PROGRAM_TAGS.test(tag)) return true;
-      for (const [, name, double, single] of found[2]!.matchAll(ATTRIBUTE)) {
-        if (attributeRuns(tag, name!, double ?? single ?? "")) return true;
-      }
+      if (!found || UNKNOWN_REFERENCE.test(found[2]!)) return null;
       end = TAG.lastIndex;
+      const tag = found[1]!.slice(found[1]!.indexOf(":") + 1).toLowerCase();
+      if (PROGRAM_TAGS.test(tag)) drawing.runs = true;
+      for (const [, name, double, single] of found[2]!.matchAll(ATTRIBUTE)) {
+        const value = fromXml(double ?? single ?? "");
+        readAttribute(tag, name!, value, drawing);
+      }
+      const closes = text[next + 1] === "/";
+      if (style !== null) {
+        // Only its own end belongs in a style.
+        if (tag !== "style" || !closes) return null;
+        readStyle(style, drawing);
+        style = null;
+      } else if (tag === "style" && !closes && text[end - 2] !== "/") {
+        style = "";
+      }
     }
     at = end;
   }
-  return false;
+  return style === null ? drawing : null;
 }
+
+/** True when a drawing holds a program or loads something from elsewhere.
+    One that cannot be followed counts as yes, so doubt never passes. */
+export const holdsProgram = (text: string): boolean =>
+  readDrawing(text)?.runs ?? true;
 
 /** A drawing's size, from its own width and height or its view box. */
 export function drawingSize(text: string): Size | null {
@@ -416,19 +466,25 @@ export const MEDIA_FOLDER = "src/pages/media";
 export const MEDIA_ADDRESS = "/media/";
 export const ORIGINALS_FOLDER = "media-originals";
 
+/** Names Windows keeps for itself: `con.json` cannot be a file there. */
+const KEPT_BY_WINDOWS = /^(con|prn|aux|nul|com\d|lpt\d)$/;
+
 /**
  * A name from what a person or a file calls it: `Shop Front (2)` is
- * `shop-front-2`. Lowercase letters, digits and single hyphens, at most 60.
- * Letters with marks lose the marks; a name with nothing left takes `kind`.
+ * `shop-front-2`. Lowercase letters, digits and single hyphens, about 60 at
+ * most. Letters with marks lose the marks; a name with nothing left takes
+ * `kind`, and one that Windows keeps for itself has it added.
  */
-export const mediaName = (called: string, kind: MediaKind): string =>
-  called
+export function mediaName(called: string, kind: MediaKind): string {
+  const name = called
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .slice(0, 60)
-    .replace(/^-|-$/g, "") || kind;
+    .replace(/^-|-$/g, "");
+  return KEPT_BY_WINDOWS.test(name) ? `${name}-${kind}` : name || kind;
+}
 
 /** `name`, or `name-2`, `name-3` … when it is taken. Nothing that is there
     is ever written over. */
@@ -491,37 +547,61 @@ export const recordPath = (name: string): string => `media/${name}.json`;
 export const recordText = (record: MediaRecord): string =>
   `${JSON.stringify(record, null, 2)}\n`;
 
+const isCount = (value: unknown, least: number): boolean =>
+  Number.isSafeInteger(value) && (value as number) >= least;
+/** A name alone: it becomes an address on the page and a path on disk. */
+const isFileName = (value: unknown): boolean =>
+  typeof value === "string" && /^[a-z0-9][a-z0-9-]*\.[a-z0-9]+$/.test(value);
+const isMediaFile = (value: unknown): boolean => {
+  const each = value as Partial<MediaFile> | null | undefined;
+  return (
+    isFileName(each?.file) &&
+    isCount(each?.bytes, 0) &&
+    ((each?.width === undefined && each?.height === undefined) ||
+      (isCount(each.width, 1) && isCount(each.height, 1)))
+  );
+};
+
+/** Whether `value` is a record, in everything the studio uses of it. It may
+    come from a file a person edited, or from a host. */
+export function isRecord(value: unknown): value is MediaRecord {
+  if (typeof value !== "object" || value === null) return false;
+  const { kind, description, files, poster, seconds, captions, original } =
+    value as Partial<MediaRecord>;
+  return (
+    Object.values(KIND_OF).includes(kind!) &&
+    (description === null || typeof description === "string") &&
+    Array.isArray(files) &&
+    files.length > 0 &&
+    files.every(isMediaFile) &&
+    // A browser chooses between several by their widths.
+    (files.length === 1 || files.every((each) => each.width !== undefined)) &&
+    (poster === undefined || isMediaFile(poster)) &&
+    (seconds === undefined || (Number.isFinite(seconds) && seconds > 0)) &&
+    (captions === undefined || typeof captions === "string") &&
+    typeof original === "object" &&
+    original !== null &&
+    Object.hasOwn(KIND_OF, original.type) &&
+    isCount(original.bytes, 0) &&
+    (original.file === null || isFileName(original.file))
+  );
+}
+
 /**
- * A record from its text. A person can edit it by hand, so what the studio
- * uses of it is checked; the error says which file to mend.
+ * A record from its text. A person can edit it by hand, so it is checked;
+ * the error says which file to mend.
  */
 export function parseRecord(name: string, text: string): MediaRecord {
   const broken = new Error(
     `${recordPath(name)} is not a record the studio can read. Put back what it held, or add the file again.`,
   );
-  let record: MediaRecord;
+  let record: unknown;
   try {
-    record = JSON.parse(text) as MediaRecord;
+    record = JSON.parse(text);
   } catch {
     throw broken;
   }
-  // A name alone: it becomes an address on the page and a path on disk.
-  const isFile = (each: MediaFile | undefined) =>
-    /^[a-z0-9][a-z0-9-]*\.[a-z0-9]+$/.test(each?.file ?? "") &&
-    typeof each?.bytes === "number";
-  if (
-    typeof record !== "object" ||
-    record === null ||
-    !Object.values(KIND_OF).includes(record.kind) ||
-    !(record.description === null || typeof record.description === "string") ||
-    !Array.isArray(record.files) ||
-    record.files.length === 0 ||
-    !record.files.every(isFile) ||
-    (record.poster !== undefined && !isFile(record.poster)) ||
-    typeof record.original?.bytes !== "number"
-  ) {
-    throw broken;
-  }
+  if (!isRecord(record)) throw broken;
   return record;
 }
 

@@ -14,7 +14,12 @@
  */
 import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { MediaRefusal, type MediaKind, type MediaRecord } from "./media.ts";
+import {
+  isRecord,
+  MediaRefusal,
+  type MediaKind,
+  type MediaRecord,
+} from "./media.ts";
 
 /** Who asks: what the auth hook returned, if there is one. */
 interface Asker {
@@ -113,10 +118,7 @@ const isStatus = (answer: Fields) =>
     Array.isArray(answer.items) &&
     answer.items.length > 0 &&
     answer.items.every(
-      (item: Fields | null) =>
-        isText(item?.name) &&
-        typeof item.record === "object" &&
-        item.record !== null,
+      (item: Fields | null) => isText(item?.name) && isRecord(item.record),
     ));
 
 /** Whether an answer has the shape its question asks for. */

@@ -104,6 +104,8 @@ test.each([
   [null, ftyp("zzzz", "yyyy")],
   [null, Buffer.from("<!doctype html><svg></svg>")],
   [null, Buffer.from("<!-- never closed <svg>")],
+  [null, Buffer.from('<?xml version="1.0"?><!DOCTYPE svg [ ><svg/>')],
+  [null, Buffer.from("<!DOCTYPE svg [ > ] <svg/")],
   [null, Buffer.from("MZ\x90\0 a program")],
   [null, Buffer.alloc(0)],
 ])("a file's kind is read from its bytes: %s", (type, bytes) => {
@@ -126,6 +128,12 @@ test.each([
   svg(
     "<style>.a{fill:url( '#g' )}@font-face{src:url(data:font/woff2;base64,AA)}</style>",
   ),
+  // A drawing program's notes to itself, and a style in pieces.
+  svg(
+    '<metadata xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:RDF rdf:about=""/></metadata>',
+  ),
+  svg("<style/><style>.a{fill:<!-- -->red}<![CDATA[ .b{} ]]></style>"),
+  svg("<text>An @import, and url(a.png), in words</text>"),
   svg("<!-- <script>no</script> --><title>src(1) image(2) 1 &gt; 0</title>"),
   `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n${svg("")}`,
 ])("a plain drawing is taken: %s", (text) => {
@@ -153,6 +161,21 @@ test.each([
   svg("<style>@import 'a.css';</style>"),
   svg("<style><![CDATA[ a{background:url(a.png)} ]]></style>"),
   svg("<style>a{background:image-set('a.png' 1x)}</style>"),
+  // In pieces, which a browser joins.
+  svg('<style>@im<!-- -->port "http://example.com/a.css";</style>'),
+  svg('<style>@im<![CDATA[port "http://example.com/a.css"]]>;</style>'),
+  svg("<style>a{fill:u<?x?>rl(http://example.com/a.svg#g)}</style>"),
+  svg("<style>@im<g/>port 'a.css';</style>"),
+  svg("<style>a{}"),
+  // Elements of a web page.
+  svg(
+    '<h:img xmlns:h="http://www.w3.org/1999/xhtml" srcset="http://example.com/a.png"/>',
+  ),
+  svg('<img xmlns="http://www.w3.org/1999/&#120;html" srcset="a.png"/>'),
+  // Words only a doctype explains, and one that hides what follows it.
+  `<!DOCTYPE svg PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "a">${svg("<style>&commat;import 'a.css';</style>")}`,
+  svg('<path style="fill:u&rpar;"/>'),
+  `<!DOCTYPE svg SYSTEM "a><!--"><svg onload="x()"><!-- --><svg/></svg>`,
   `<?xml-stylesheet href="a.css"?>${svg("")}`,
   // What the reader does not follow counts as yes.
   `<!DOCTYPE svg [ <!ENTITY x "<script/>"> ]>${svg("&x;")}`,
@@ -161,6 +184,10 @@ test.each([
   svg("<!-- never closed"),
 ])("a drawing with a program, or that loads something, is not: %s", (text) => {
   expect(holdsProgram(text)).toBe(true);
+});
+
+test("a tag with a million attributes counts as yes, and does not throw", () => {
+  expect(holdsProgram(svg(`<g ${"a='b' ".repeat(1_000_000)}/>`))).toBe(true);
 });
 
 test("a drawing's size is its own, or its view box", () => {
@@ -179,6 +206,10 @@ test("names: plain letters, one that is free, and several at once", () => {
   expect(mediaName("Café Zoë.final", "photo")).toBe("cafe-zoe-final");
   expect(mediaName("../../etc/passwd", "photo")).toBe("etc-passwd");
   expect(mediaName("写真", "video")).toBe("video");
+  // Windows has no file `con.json`.
+  expect(mediaName("CON", "photo")).toBe("con-photo");
+  expect(mediaName("com1", "file")).toBe("com1-file");
+  expect(mediaName("console", "photo")).toBe("console");
   expect(mediaName(`${"a".repeat(59)} b`, "photo")).toBe("a".repeat(59));
   expect(freeName("shop", new Set())).toBe("shop");
   expect(freeName("shop", new Set(["shop", "shop-2"]))).toBe("shop-3");
@@ -235,6 +266,16 @@ test("what a person reads has that photo's real numbers", () => {
 
 test("a record reads back as it was; one edited wrongly names itself", () => {
   expect(parseRecord("shop", recordText(record))).toEqual(record);
+  const video: MediaRecord = {
+    kind: "video",
+    description: null,
+    files: [{ file: "tour-aaaaaaaa.mp4", bytes: 9 }],
+    poster: { file: "tour-poster-bbbbbbbb.jpg", bytes: 1 },
+    seconds: 1.5,
+    captions: "no speech",
+    original: { type: "mp4", bytes: 9, file: null },
+  };
+  expect(parseRecord("tour", recordText(video))).toEqual(video);
   for (const text of [
     "{",
     "null",
@@ -243,6 +284,29 @@ test("a record reads back as it was; one edited wrongly names itself", () => {
     JSON.stringify({ ...record, files: [{ file: "../x.webp", bytes: 1 }] }),
     JSON.stringify({ ...record, description: 3 }),
     JSON.stringify({ ...record, original: undefined }),
+    ...[
+      { width: '1"><script>x</script>', height: 1 },
+      { width: 640, height: undefined },
+      { width: 0, height: 0 },
+      { width: undefined, height: undefined },
+      { bytes: -1 },
+    ].map((wrong) =>
+      JSON.stringify({
+        ...record,
+        files: [{ ...record.files[0], ...wrong }, record.files[1]],
+      }),
+    ),
+    ...["../../../x", "a/b.jpg", 3, undefined].map((file) =>
+      JSON.stringify({ ...record, original: { ...record.original, file } }),
+    ),
+    JSON.stringify({
+      ...record,
+      original: { ...record.original, type: "toString" },
+    }),
+    JSON.stringify({ ...record, seconds: "1" }),
+    JSON.stringify({ ...record, seconds: 0 }),
+    JSON.stringify({ ...record, captions: ["a"] }),
+    JSON.stringify({ ...record, poster: { file: "a.jpg", bytes: "1" } }),
   ]) {
     expect(() => parseRecord("shop", text)).toThrow(
       "media/shop.json is not a record the studio can read.",

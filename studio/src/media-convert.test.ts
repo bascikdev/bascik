@@ -18,7 +18,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { readRecord, SAYS, type RefusalCode } from "./media.ts";
@@ -26,12 +25,14 @@ import { readVideo, saysWhere } from "./media-place.ts";
 import {
   addMedia,
   findTools,
+  PHOTO_MS,
   runCommand,
   videoMs,
   type MediaTools,
 } from "./media-convert.ts";
 import type { Project } from "./project.ts";
 import { setSaveHook, type SaveEvent } from "./saves.ts";
+import { box, fixturePath, lasting, withInMovie } from "./test-media.ts";
 import { testProject } from "./test-project.ts";
 
 // Real pictures are made and opened; a busy computer takes its time.
@@ -40,8 +41,6 @@ vi.setConfig({ testTimeout: 60_000 });
 const NONE: MediaTools = { sharp: null, heic: null, ffmpeg: null };
 const WITH_SHARP: MediaTools = { ...NONE, sharp };
 const here = await findTools(testProjectless());
-const fixture = (name: string): string =>
-  fileURLToPath(new URL(`./media-fixtures/${name}`, import.meta.url));
 
 /** Only the project's folder is read by findTools. */
 function testProjectless(): Project {
@@ -368,6 +367,12 @@ test("a drawing, a PDF and a font are kept as they are, or refused", async () =>
     NONE,
     "drawing-says-where",
   );
+  const inside = (await phonePhoto()).toString("base64");
+  await refusal(
+    put("a.svg", `<svg><image href="data:image/jpeg;base64,${inside}"/></svg>`),
+    WITH_SHARP,
+    "drawing-says-where",
+  );
   await refusal(put("a.pdf", "%PDF-1.7 GPSLatitude"), NONE, "file-says-where");
   const large = put("a.pdf", "%PDF-1.7");
   truncateSync(large, 20_000_001);
@@ -406,9 +411,10 @@ test("a name that is taken gets a number; 20 at once each get their own", async 
   const added = await Promise.all(
     files.map((file) => addMedia(project, NONE, { file, name: "shop" })),
   );
-  expect(new Set(added.map((each) => each.name)).size).toBe(20);
-  expect(added[0]!.name).toBe("shop");
-  expect(added.map((each) => each.name)).toContain("shop-20");
+  // Which photo gets which number is by whose turn came first.
+  expect(added.map((each) => each.name).sort()).toEqual(
+    ["shop", ...Array.from({ length: 19 }, (_, i) => `shop-${i + 2}`)].sort(),
+  );
   // The same photo again is one of its own, beside the first.
   const again = await addMedia(project, NONE, {
     file: files[0]!,
@@ -457,6 +463,58 @@ test("another process that takes the name in the last moment keeps its files", a
       true,
     );
   }
+});
+
+const shot = (background: string): Promise<Buffer> =>
+  sharp({ create: { width: 8, height: 8, channels: 3, background } })
+    .png()
+    .toBuffer();
+
+test("a picture that was there before is never replaced or taken away", async () => {
+  const project = testProject();
+  const file = put("shop.png", await shot("#8a4"));
+  const { record } = await addMedia(project, WITH_SHARP, { file });
+  // Undo takes the record away and leaves the pictures.
+  rmSync(join(project.root, "media"), { recursive: true });
+  const before = filesOf(project);
+  expect(before).toHaveLength(2);
+  const page = join(project.root, "src/pages/media", record.files[0]!.file);
+  // Its bytes are the person's, whatever they are now.
+  writeFileSync(page, "changed by hand");
+  // The same photo again, while no record can be written.
+  writeFileSync(join(project.root, "media"), "");
+  await expect(addMedia(project, WITH_SHARP, { file })).rejects.toThrow(
+    "Nothing was changed.",
+  );
+  rmSync(join(project.root, "media"));
+  expect(filesOf(project)).toEqual(before);
+  expect(readFileSync(page, "utf8")).toBe("changed by hand");
+  // And when it can, it gets files of its own.
+  const again = await addMedia(project, WITH_SHARP, { file });
+  expect(again.name).toBe("shop-2");
+  expect(readFileSync(page, "utf8")).toBe("changed by hand");
+  expect(filesOf(project)).toHaveLength(5);
+});
+
+test("a disk that gives a file no second name gets a copy, and still replaces nothing", async () => {
+  vi.doMock("node:fs/promises", async (original) => ({
+    ...(await original<typeof import("node:fs/promises")>()),
+    link: () =>
+      Promise.reject(Object.assign(new Error("no"), { code: "ENOTSUP" })),
+  }));
+  vi.resetModules();
+  onTestFinished(() => {
+    vi.doUnmock("node:fs/promises");
+    vi.resetModules();
+  });
+  const other = await import("./media-convert.ts");
+  const project = testProject();
+  const file = put("shop.png", await shot("#8a4"));
+  await other.addMedia(project, NONE, { file });
+  rmSync(join(project.root, "media"), { recursive: true });
+  const again = await other.addMedia(project, NONE, { file });
+  expect(again.name).toBe("shop-2");
+  expect(filesOf(project)).toHaveLength(3);
 });
 
 test("a disk that refuses leaves the project as it was, and says so", async () => {
@@ -519,7 +577,7 @@ const posix = process.platform !== "win32";
 test.runIf(posix)(
   "HEIC: without a tool, with one that writes one or several photos, and one that cannot",
   async () => {
-    const file = fixture("sideways.heic");
+    const file = fixturePath("sideways.heic");
     await refusal(file, WITH_SHARP, "no-heic");
     const heifDec: MediaTools = { ...WITH_SHARP, heic: "heif-dec" };
     const photo = put("photo.jpg", await phonePhoto());
@@ -550,7 +608,7 @@ test.runIf(posix)(
 
 test("video without ffmpeg: a clean H.264 MP4 is taken as it is; the others say why not", async () => {
   const { record } = await addMedia(testProject(), NONE, {
-    file: fixture("clean.mp4"),
+    file: fixturePath("clean.mp4"),
     name: "tour",
   });
   expect(record).toMatchObject({
@@ -560,24 +618,36 @@ test("video without ffmpeg: a clean H.264 MP4 is taken as it is; the others say 
     original: { type: "mp4", file: null },
   });
   expect(record.poster).toBeUndefined();
-  await refusal(fixture("place-xyz.mp4"), NONE, "video-says-where");
-  await refusal(fixture("phone-hdr-sideways.mov"), NONE, "no-ffmpeg");
+  await refusal(fixturePath("place-xyz.mp4"), NONE, "video-says-where");
+  await refusal(fixturePath("phone-hdr-sideways.mov"), NONE, "no-ffmpeg");
   await refusal(
-    put("a.mp4", readFileSync(fixture("clean.mp4")).subarray(0, 3000)),
+    put("a.mp4", readFileSync(fixturePath("clean.mp4")).subarray(0, 3000)),
     NONE,
     "video-unreadable",
   );
-  const large = put("a.mp4", readFileSync(fixture("clean.mp4")));
+  const large = put("a.mp4", readFileSync(fixturePath("clean.mp4")));
   truncateSync(large, 2_000_000_001);
   await refusal(large, NONE, "video-too-large");
-  const long = readFileSync(fixture("clean.mp4"));
-  const mvhd = long.indexOf("mvhd") + 4;
-  long.writeUInt32BE(long.readUInt32BE(mvhd + 12) * 14 * 60, mvhd + 16);
-  await refusal(put("a.mp4", long), NONE, "video-too-long");
+  // Fourteen minutes, also when the file says it is one.
+  const long = { mvhd: 840, elst: 840, mdhd: 840, stts: 840 };
+  await refusal(put("a.mp4", lasting(long)), NONE, "video-too-long");
+  await refusal(
+    put("a.mp4", lasting({ ...long, mvhd: 60 })),
+    NONE,
+    "video-too-long",
+  );
+  // One minute, trimmed from fourteen.
+  const trimmed = await addMedia(testProject(), NONE, {
+    file: put("a.mp4", lasting({ ...long, mvhd: 60, elst: 60 })),
+  });
+  expect(trimmed.record.seconds).toBe(60);
+  // In fragments nobody knows how long it is.
+  const pieces = withInMovie(box("mvex"));
+  await refusal(put("a.mp4", pieces), NONE, "no-ffmpeg");
 });
 
 test.runIf(posix)(
-  "video with an ffmpeg that fails, is slow, or stops half way",
+  "video with an ffmpeg that fails, stops half way, or makes too much",
   async () => {
     const count = join(folder(), "count");
     const run = (
@@ -594,8 +664,8 @@ test.runIf(posix)(
         hdr,
       },
     });
-    const clean = fixture("clean.mp4");
-    const phone = fixture("phone-hdr-sideways.mov");
+    const clean = fixturePath("clean.mp4");
+    const phone = fixturePath("phone-hdr-sideways.mov");
     await refusal(phone, run("", null), "no-hdr");
     // Our own failure is tried twice, and never leaves half a file.
     await refusal(
@@ -619,20 +689,98 @@ test.runIf(posix)(
     // It says it is done, but what it made still says where.
     await refusal(
       phone,
-      run(`fs.copyFileSync(${JSON.stringify(fixture("place-xyz.mp4"))}, out)`),
+      run(
+        `fs.copyFileSync(${JSON.stringify(fixturePath("place-xyz.mp4"))}, out)`,
+      ),
       "video-failed",
     );
     // It says it is done, but most of the video is missing.
-    const long = readFileSync(clean);
-    const mvhd = long.indexOf("mvhd") + 4;
-    long.writeUInt32BE(long.readUInt32BE(mvhd + 12) * 60, mvhd + 16);
+    const minute = { mvhd: 60, elst: 60, mdhd: 60, stts: 60 };
     await refusal(
-      put("a.mp4", long),
+      put("a.mp4", lasting(minute)),
       run(`fs.copyFileSync(${JSON.stringify(clean)}, out)`),
       "video-unreadable",
     );
+    // It said one minute, and what came out of it plays for fourteen.
+    const fourteen = { mvhd: 840, elst: 840, mdhd: 840, stts: 840 };
+    const made = put("made.mp4", lasting(fourteen));
+    await refusal(
+      put("a.mp4", lasting(minute)),
+      run(`fs.copyFileSync(${JSON.stringify(made)}, out)`),
+      "video-too-long",
+    );
   },
 );
+
+/** `refusal`, with a command that never ends: once it runs, `ms` pass. */
+async function refusalWhenLate(
+  name: string,
+  ms: number,
+  file: string,
+  tools: MediaTools,
+  code: RefusalCode,
+): Promise<void> {
+  const started = join(folder(), "started");
+  const command = standIn(
+    name,
+    `require("fs").writeFileSync(${JSON.stringify(started)}, ""); setInterval(() => undefined, 1000);`,
+  );
+  if (tools.ffmpeg) tools = { ...tools, ffmpeg: { ...tools.ffmpeg, command } };
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    let ended = false;
+    const refused = refusal(file, tools, code).finally(() => (ended = true));
+    while (!existsSync(started)) await new Promise(setImmediate);
+    vi.advanceTimersByTime(ms - 1);
+    for (let i = 0; i < 100; i++) await new Promise(setImmediate);
+    expect(ended).toBe(false);
+    vi.advanceTimersByTime(1);
+    await refused;
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+test.runIf(posix)(
+  "a video or a HEIC that takes too long to open is stopped, and the person hears it",
+  async () => {
+    await refusalWhenLate(
+      "ffmpeg",
+      videoMs(1),
+      fixturePath("clean.mp4"),
+      { ...NONE, ffmpeg: { command: "", hdr: null } },
+      "video-took-too-long",
+    );
+    await refusalWhenLate(
+      "heif-dec",
+      PHOTO_MS,
+      fixturePath("sideways.heic"),
+      { ...WITH_SHARP, heic: "heif-dec" },
+      "photo-too-large",
+    );
+  },
+);
+
+test("a photo that sharp stops for its time is too large", async () => {
+  // As sharp 0.35 says it; `seconds` is the design's minute.
+  let seconds = 0;
+  const slow = ((file: string, options: object) => {
+    const photo = sharp(file, options);
+    photo.timeout = (options) => {
+      seconds = options.seconds;
+      return photo;
+    };
+    return Object.assign(photo, {
+      toFile: () => Promise.reject(new Error("timeout: 42% complete")),
+    });
+  }) as unknown as typeof sharp;
+  await refusal(
+    put("a.png", await shot("#8a4")),
+    { ...NONE, sharp: slow },
+    "photo-too-large",
+  );
+  expect(seconds).toBe(PHOTO_MS / 1000);
+});
 
 test.runIf(posix)(
   "a command that takes too long is stopped, and one that is not there is known",
@@ -671,7 +819,7 @@ test.runIf(here.heic)(
       const { record } = await addMedia(
         project,
         { ...here, sharp },
-        { file: fixture(name) },
+        { file: fixturePath(name) },
       );
       expect(record.files.map(({ width, height }) => [width, height])).toEqual([
         [480, 640],
@@ -689,7 +837,7 @@ test.runIf(here.ffmpeg?.hdr)(
   async () => {
     const project = testProject();
     const { record } = await addMedia(project, here, {
-      file: fixture("phone-hdr-sideways.mov"),
+      file: fixturePath("phone-hdr-sideways.mov"),
       name: "tour",
     });
     expect(record.files).toMatchObject([{ width: 180, height: 320 }]);

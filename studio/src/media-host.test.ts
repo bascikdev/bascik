@@ -95,6 +95,17 @@ test("a host that throws, hangs or answers nonsense is never a yes; the log has 
     ["status", () => ({ state: "failed" })],
     ["status", () => ({ state: "ready", items: [] })],
     ["fetch", () => ({ state: "ready", items: [null] })],
+    [
+      "status",
+      () => ({ state: "ready", items: [{ name: "shop", record: {} }] }),
+    ],
+    [
+      "fetch",
+      () => ({
+        state: "ready",
+        items: [{ name: "shop", record: { ...RECORD, files: [{}] } }],
+      }),
+    ],
     ["remove", () => ({ ok: true })],
     ["where", () => ({})],
   ];

@@ -12,9 +12,10 @@
  *   A video becomes one H.264 MP4 and a still picture.
  * - Without the tool, a JPG, PNG, WebP or GIF of at most 1.5 MB and an H.264
  *   MP4 are taken as they are, unless they say where they were taken.
- * - All the work is done in a folder of its own, and moved into place when
+ * - All the work is done in a folder of its own, and put in place when
  *   everything is ready: the record last. Whatever fails, the project is as
- *   it was. Files a stopped Studio left there go the next day.
+ *   it was, and a file that was there before is never touched. Files a
+ *   stopped Studio left there go the next day.
  * - One photo or drawing at a time, and one video at a time, so 20 photos at
  *   once need the memory of one. A video is read and written by ffmpeg, and
  *   is never in the Studio's memory.
@@ -24,12 +25,12 @@ import { createHash } from "node:crypto";
 import { constants, createReadStream, existsSync } from "node:fs";
 import {
   copyFile,
+  link,
   mkdir,
   mkdtemp,
   open,
   readdir,
   readFile,
-  rename,
   rm,
   stat,
   writeFile,
@@ -81,7 +82,6 @@ import {
   projectFile,
   putInPlace,
   reasonOf,
-  textOf,
   writeBeside,
   type Project,
 } from "./project.ts";
@@ -189,7 +189,7 @@ export async function findTools(project: Project): Promise<MediaTools> {
 
 /* ---- One file made ready ---- */
 
-/** A file ready to move into place, in the folder the work is done in. */
+/** A file ready for its place, in the folder the work is done in. */
 interface ReadyFile extends Partial<Size> {
   path: string;
   /** What its name has between the name and the fingerprint. */
@@ -379,6 +379,10 @@ const factsOf = async (path: string): Promise<VideoFacts | null> => {
   }
 };
 
+const mustBeShort = ({ seconds }: VideoFacts): void => {
+  if (seconds >= MAX_VIDEO_SECONDS + 1) throw videoTooLong(seconds);
+};
+
 async function readyVideo(
   tools: MediaTools,
   source: string,
@@ -387,12 +391,14 @@ async function readyVideo(
 ): Promise<Ready> {
   const facts = await factsOf(source);
   if (!facts) return refuse("video-unreadable");
-  if (facts.seconds >= MAX_VIDEO_SECONDS + 1) throw videoTooLong(facts.seconds);
+  mustBeShort(facts);
   const { seconds, width, height } = facts;
   if (!tools.ffmpeg) {
     if (type !== "mp4" || !/^avc[13]$/.test(facts.codec)) {
       return refuse("no-ffmpeg");
     }
+    // Nobody could say how long it is, so it cannot be taken as it is.
+    if (facts.fragments) return refuse("no-ffmpeg");
     if (facts.place) return refuse("video-says-where");
     const file = { path: source, part: width, ending: "mp4", width, height };
     return { files: [file], seconds, asItIs: true };
@@ -434,6 +440,7 @@ async function readyVideo(
     if (ended.code === 0) made = await factsOf(out);
   }
   if (!made || made.place) return refuse("video-failed");
+  mustBeShort(made); // What it says of itself may be less than what it plays.
   // ffmpeg ends well on a video that is cut short; the person must hear it.
   if (made.seconds < seconds * 0.9 - 1) return refuse("video-unreadable");
   const poster = await posterOf(tools.ffmpeg.command, out, work);
@@ -527,8 +534,8 @@ const LARGEST: Record<MediaKind, [number, keyof typeof SAYS]> = {
 const WORK = ".adding-";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** A folder to work in, inside the originals' own, so a file moves into its
-    place in one step. Git ignores all of it. */
+/** A folder to work in, inside the originals' own: on the same disk, so a
+    file gets its place in one step. Git ignores all of it. */
 async function workFolder(originals: string): Promise<string> {
   await mkdir(originals, { recursive: true });
   await writeFile(join(originals, ".gitignore"), "*\n");
@@ -614,7 +621,7 @@ export async function addMedia(
   });
 }
 
-/** Move what is ready into place, under the first name that is free. */
+/** Put what is ready in its place, under the first name that is free. */
 async function putIn(
   project: Project,
   wanted: string,
@@ -632,20 +639,15 @@ async function putIn(
   for (;;) {
     const name = freeName(wanted, taken);
     const path = projectFile(project, recordPath(name)).file;
-    const moved: { from: string; to: string }[] = [];
+    const placed: string[] = [];
     const place = async (from: string, to: string) => {
-      await rename(from, to);
-      moved.push({ from, to });
+      await putNew(from, to);
+      placed.push(to);
     };
-    /** Take back what was moved, but not a file the record there names:
-        another process may have added the same photo at the same moment. */
-    const takeBack = async () => {
-      const theirs = (await textOf(path)) ?? "";
-      for (const { from, to } of moved) {
-        if (theirs.includes(basename(to))) await copyFile(to, from);
-        else await rename(to, from);
-      }
-    };
+    /** Only what was put there just now. A file that cannot be taken back is
+        one that no record names: it is on no page. */
+    const takeBack = () =>
+      Promise.allSettled(placed.map((each) => rm(each, { force: true })));
     const page = async (each: ReadyFile): Promise<MediaFile> => {
       const { width, height } = each;
       const file = fileName(
@@ -658,6 +660,8 @@ async function putIn(
       await place(each.path, join(pages, file));
       return { file, bytes, ...(width && height ? { width, height } : {}) };
     };
+    let record: MediaRecord;
+    let text: string;
     try {
       const files: MediaFile[] = [];
       const original = { ...about.original };
@@ -671,7 +675,7 @@ async function putIn(
         await place(copy, join(originals, original.file));
       }
       for (const each of ready.files) files.push(await page(each));
-      const record: MediaRecord = {
+      record = {
         kind: about.kind,
         description: about.description,
         files,
@@ -679,19 +683,39 @@ async function putIn(
         ...(ready.seconds ? { seconds: ready.seconds } : {}),
         original,
       };
-      const text = recordText(record);
-      if (await putInPlace(await writeBeside(path, text), path, null, text)) {
-        await saved(path, null, text);
-        return { name, record };
-      }
+      text = recordText(record);
+      if (!(await putInPlace(await writeBeside(path, text), path, null, text)))
+        throw new NameTaken();
     } catch (error) {
       await takeBack();
-      throw error;
+      if (!(error instanceof NameTaken)) throw error;
+      taken.add(name);
+      continue;
     }
-    // Another process took the name in this moment: take the files back and
-    // use the next one.
-    await takeBack();
-    taken.add(name);
+    await saved(path, null, text);
+    return { name, record };
+  }
+}
+
+/** A record or a file of this name is there: another process's, or one whose
+    record is gone (undo leaves the pictures). It is somebody's, so the next
+    name is used and it is never written over, shared or taken away. */
+class NameTaken extends Error {}
+
+/** Give the file at `from` the name `to` as well, when nothing has it. */
+async function putNew(from: string, to: string): Promise<void> {
+  const isThere = (error: unknown) =>
+    (error as NodeJS.ErrnoException).code === "EEXIST";
+  try {
+    await link(from, to);
+  } catch (error) {
+    if (isThere(error)) throw new NameTaken();
+    try {
+      // Some disks (a memory card) have no second names, so a copy.
+      await copyFile(from, to, constants.COPYFILE_EXCL);
+    } catch (failure) {
+      throw isThere(failure) ? new NameTaken() : failure;
+    }
   }
 }
 

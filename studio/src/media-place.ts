@@ -3,27 +3,50 @@
  * the web, so doubt counts as yes: a damaged block says where.
  *
  * - A JPG: every EXIF block in the file, those of a second picture inside it
- *   too, and XMP text.
+ *   too, XMP text, and a video after it (a phone's moving photo), judged as
+ *   videos are.
  * - A PNG: its EXIF block, and every other block but the pixels, opened when
  *   it is compressed. A WebP the same.
  * - An MP4 or MOV: the boxes that hold a place, and any track that is not
  *   picture, sound or captions, since such a track can hold a whole route.
  *   Only small pieces are read (`ReadRange`), so a large video never has to
  *   be in memory, and the same code reads a file on disk or in a store.
- * - Anything else that is kept as it is (GIF, SVG, PDF): EXIF and XMP text
- *   anywhere in it. A HEIC is never kept, so it is not judged.
+ * - An SVG: the same, and each picture inside it by that picture's own kind.
+ * - Anything else that is kept as it is (GIF, PDF): the same as a JPG. A HEIC
+ *   is never kept, so it is not judged.
+ *
+ * What it does not see: a photo or metadata inside a compressed part of a
+ * PDF, and a place written only into a video's film (`mdat`) that nothing in
+ * its description points to. Neither is opened.
+ *
+ * It runs in the Studio's own process, so each file has a fixed amount of
+ * work (`Work`). One that asks for more counts as doubt.
  *
  * Tried 24 December 2026 on 18 made-up files, all judged right: they are the
  * tests.
  */
 import { inflateSync } from "node:zlib";
-import type { MediaType } from "./media.ts";
+import { HEAD_BYTES, readDrawing, typeOf, type MediaType } from "./media.ts";
 
 /** The most of a compressed text block that is opened. */
 const MAX_TEXT_BYTES = 1_000_000;
-/** The most of one video box that is read; a larger one counts as doubt. */
+/** The most that is read of a video beside its film; more is doubt. */
 const MAX_BOX_BYTES = 64 * 1024 * 1024;
-const MAX_BOXES = 10_000;
+
+/** What is left of one file's work. A real photo has tens of EXIF entries. */
+interface Work {
+  /** EXIF blocks and entries. */
+  entries: number;
+  /** Bytes of compressed text, opened. */
+  opened: number;
+  /** Boxes of a video. */
+  boxes: number;
+}
+const freshWork = (): Work => ({
+  entries: 1_000_000,
+  opened: 10_000_000,
+  boxes: 10_000,
+});
 
 /* ---- Pictures ---- */
 
@@ -38,7 +61,7 @@ interface Exif {
 const PLACE_ENTRIES = new Set([1, 2, 3, 4, 19, 20, 21, 22, 28]);
 
 /** An EXIF block, from its byte order mark. */
-function readExif(tiff: Buffer): Exif {
+function readExif(tiff: Buffer, work: Work): Exif {
   const found: Exif = { place: false, orientation: 1 };
   try {
     const order = tiff.toString("latin1", 0, 2);
@@ -48,15 +71,24 @@ function readExif(tiff: Buffer): Exif {
       little ? tiff.readUInt16LE(at) : tiff.readUInt16BE(at);
     const u32 = (at: number) =>
       little ? tiff.readUInt32LE(at) : tiff.readUInt32BE(at);
+    const entriesOf = (folder: number): number => {
+      const count = u16(folder);
+      work.entries -= count + 1;
+      if (work.entries < 0) throw new Error("too much to read");
+      return count;
+    };
     const folder = u32(4);
-    for (let i = 0; i < u16(folder); i++) {
+    let gps: number | null = null;
+    for (let i = 0, count = entriesOf(folder); i < count; i++) {
       const entry = folder + 2 + i * 12;
       if (u16(entry) === 0x0112) found.orientation = u16(entry + 8);
       if (u16(entry) !== 0x8825) continue;
-      const gps = u32(entry + 8);
-      for (let k = 0; k < u16(gps); k++) {
-        if (PLACE_ENTRIES.has(u16(gps + 2 + k * 12))) found.place = true;
-      }
+      if (gps !== null) throw new Error("two places");
+      gps = u32(entry + 8);
+    }
+    if (gps === null) return found;
+    for (let i = 0, count = entriesOf(gps); i < count; i++) {
+      if (PLACE_ENTRIES.has(u16(gps + 2 + i * 12))) found.place = true;
     }
   } catch {
     found.place = true; // Damaged: a read past the end, or no EXIF at all.
@@ -65,34 +97,71 @@ function readExif(tiff: Buffer): Exif {
 }
 
 /** Every EXIF block in `bytes`, by the six bytes each starts with. */
-function* exifBlocks(bytes: Buffer): Generator<Exif> {
+function* exifBlocks(bytes: Buffer, work: Work): Generator<Exif> {
   const mark = Buffer.from("Exif\0\0");
   for (let i = bytes.indexOf(mark); i >= 0; i = bytes.indexOf(mark, i + 6)) {
-    yield readExif(bytes.subarray(i + 6));
+    yield readExif(bytes.subarray(i + 6), work);
   }
 }
 
 /** The turn a JPG asks for (EXIF orientation 1 to 8), 1 when it asks none. */
 export const orientationOf = (jpg: Buffer): number =>
-  exifBlocks(jpg).next().value?.orientation ?? 1;
+  exifBlocks(jpg, freshWork()).next().value?.orientation ?? 1;
 
-/** XMP may be UTF-16, so each letter may have a zero beside it. */
+/** XMP's words for the places PLACE_ENTRIES names, and a drone's own, one of
+    them misspelled (`GpsLatitude`, `GpsLongtitude`, `drone-dji:Latitude`):
+    so their starts, in any capitals. XMP may be UTF-16, so each letter may
+    have a zero beside it. */
 const XMP_PLACE = new RegExp(
-  ["GPSLatitude", "GPSLongitude"]
+  [
+    "GPSLat",
+    "GPSLon",
+    "GPSDestLat",
+    "GPSDestLon",
+    "GPSAreaInformation",
+    ":Latitude",
+    ":Longitude",
+  ]
     .map((name) => [...name].join("\\0?"))
     .join("|"),
+  "i",
 );
-const xmpPlace = (bytes: Buffer): boolean =>
-  XMP_PLACE.test(bytes.toString("latin1"));
 
-/** EXIF or XMP anywhere in the bytes. */
-function anyPlace(bytes: Buffer): boolean {
-  for (const exif of exifBlocks(bytes)) if (exif.place) return true;
-  return xmpPlace(bytes);
+/** A phone's words for a place in a video, and a dash camera's block of it. */
+const PLACE_WORDS = ["location.ISO6709", "quicktime.location", "freeGPS"];
+/** Video boxes that hold a place: a phone's, 3GPP's, and dash cameras'. */
+const PLACE_BOXES = ["\xa9xyz", "loci", "gps ", "GPS ", "gps0"];
+const MAX_PLACE_BOX = 65_536;
+
+/** A box of this kind somewhere in `bytes`: four letters turn up by chance,
+    so the length before them must fit too. */
+function hasBox(bytes: Buffer, type: string): boolean {
+  const mark = Buffer.from(type, "latin1");
+  for (let i = bytes.indexOf(mark, 4); i >= 0; i = bytes.indexOf(mark, i + 4)) {
+    const size = bytes.readUInt32BE(i - 4);
+    if (size >= 8 && size <= MAX_PLACE_BOX && i - 4 + size <= bytes.length) {
+      return true;
+    }
+  }
+  return false;
 }
 
+/** EXIF, XMP, or a mark of a video's place anywhere in the bytes. */
+function marksPlace(bytes: Buffer, work: Work): boolean {
+  for (const exif of exifBlocks(bytes, work)) if (exif.place) return true;
+  return (
+    XMP_PLACE.test(bytes.toString("latin1")) ||
+    PLACE_WORDS.some((words) => bytes.includes(words)) ||
+    PLACE_BOXES.some((type) => hasBox(bytes, type))
+  );
+}
+
+/** The same, and whatever a video inside the bytes says. */
+const anyPlace = (bytes: Buffer, work: Work): boolean =>
+  marksPlace(bytes, work) || videoInside(bytes, work);
+
 /** A PNG text block's words, opened when they are compressed. */
-function pngText(kind: string, data: Buffer): Buffer {
+function pngText(kind: string, data: Buffer, work: Work): Buffer {
   const afterZero = (from: number) => data.indexOf(0, from) + 1;
   let at = afterZero(0);
   let packed = kind === "zTXt";
@@ -101,12 +170,16 @@ function pngText(kind: string, data: Buffer): Buffer {
     packed = data[at] === 1;
     at = afterZero(afterZero(at + 2));
   }
-  return packed
-    ? inflateSync(data.subarray(at), { maxOutputLength: MAX_TEXT_BYTES })
-    : data;
+  if (!packed) return data;
+  const text = inflateSync(data.subarray(at), {
+    maxOutputLength: MAX_TEXT_BYTES,
+  });
+  work.opened -= text.length;
+  if (work.opened < 0) throw new Error("too much to open");
+  return text;
 }
 
-function pngPlace(bytes: Buffer): boolean {
+function pngPlace(bytes: Buffer, work: Work): boolean {
   let at = 8;
   while (at < bytes.length) {
     const length = bytes.readUInt32BE(at);
@@ -115,14 +188,14 @@ function pngPlace(bytes: Buffer): boolean {
     if (end > bytes.length) return true; // Cut short.
     const data = bytes.subarray(at + 8, at + 8 + length);
     if (kind === "eXIf") {
-      if (readExif(data).place) return true;
+      if (readExif(data, work).place) return true;
     } else if (/^[itz]TXt$/.test(kind)) {
       // ImageMagick writes a whole EXIF block as text, in hexadecimal.
       if (data.includes("Raw profile type")) return true;
-      if (anyPlace(pngText(kind, data))) return true;
+      if (anyPlace(pngText(kind, data, work), work)) return true;
     } else if (kind === "IEND") {
-      return anyPlace(bytes.subarray(end));
-    } else if (kind !== "IDAT" && kind !== "fdAT" && anyPlace(data)) {
+      return anyPlace(bytes.subarray(end), work);
+    } else if (kind !== "IDAT" && kind !== "fdAT" && anyPlace(data, work)) {
       return true;
     }
     at = end;
@@ -130,7 +203,7 @@ function pngPlace(bytes: Buffer): boolean {
   return false;
 }
 
-function webpPlace(bytes: Buffer): boolean {
+function webpPlace(bytes: Buffer, work: Work): boolean {
   let at = 12;
   while (at + 8 <= bytes.length) {
     const kind = bytes.toString("latin1", at, at + 4);
@@ -139,8 +212,8 @@ function webpPlace(bytes: Buffer): boolean {
     const data = bytes.subarray(at + 8, at + 8 + length);
     if (kind === "EXIF") {
       const marked = data.toString("latin1", 0, 4) === "Exif";
-      if (readExif(marked ? data.subarray(6) : data).place) return true;
-    } else if (!/^(VP8 |VP8L|ALPH|ANMF)$/.test(kind) && anyPlace(data)) {
+      if (readExif(marked ? data.subarray(6) : data, work).place) return true;
+    } else if (!/^(VP8 |VP8L|ALPH|ANMF)$/.test(kind) && anyPlace(data, work)) {
       return true;
     }
     at += 8 + length + (length & 1);
@@ -148,16 +221,49 @@ function webpPlace(bytes: Buffer): boolean {
   return false;
 }
 
+/** Whether a picture or a font inside a drawing says where, from its `data:`
+    address. A picture of a kind that is not taken by itself is doubt. */
+function embeddedPlace(address: string, work: Work): boolean {
+  const comma = address.indexOf(",");
+  const about = address.slice(0, comma);
+  const [body = ""] = address.slice(comma + 1).split("#", 1);
+  const bytes = Buffer.from(
+    body.replace(/%([\da-f]{2})/gi, (_, hex) =>
+      String.fromCharCode(parseInt(hex, 16)),
+    ),
+    /;\s*base64\s*$/i.test(about) ? "base64" : "latin1",
+  );
+  if (!/^data:image\//i.test(about)) return anyPlace(bytes, work);
+  const type = typeOf(bytes.subarray(0, HEAD_BYTES));
+  return !type || !/^(jpg|png|gif|webp)$/.test(type)
+    ? true
+    : placeIn(bytes, type, work);
+}
+
+function drawingPlace(bytes: Buffer, work: Work): boolean {
+  if (anyPlace(bytes, work)) return true;
+  const drawing = readDrawing(bytes.toString("utf8"));
+  // One that cannot be followed may hold a picture nobody sees.
+  if (!drawing) return true;
+  return drawing.embedded.some((address) => embeddedPlace(address, work));
+}
+
+function placeIn(bytes: Buffer, type: MediaType, work: Work): boolean {
+  if (type === "png") return pngPlace(bytes, work);
+  if (type === "webp") return webpPlace(bytes, work);
+  if (type === "svg") return drawingPlace(bytes, work);
+  return anyPlace(bytes, work);
+}
+
 /** Whether a picture, a drawing or a PDF says where it was taken. A HEIC, a
     font and a video are not judged here: null. */
 export function saysWhere(bytes: Buffer, type: MediaType): boolean | null {
+  if (!/^(jpg|png|webp|gif|svg|pdf)$/.test(type)) return null;
   try {
-    if (type === "png") return pngPlace(bytes);
-    if (type === "webp") return webpPlace(bytes);
+    return placeIn(bytes, type, freshWork());
   } catch {
-    return true; // Damaged.
+    return true; // Damaged, or more work than one file may ask.
   }
-  return /^(jpg|gif|svg|pdf)$/.test(type) ? anyPlace(bytes) : null;
 }
 
 /* ---- Videos ---- */
@@ -166,7 +272,12 @@ export function saysWhere(bytes: Buffer, type: MediaType): boolean | null {
 export type ReadRange = (offset: number, length: number) => Promise<Buffer>;
 
 export interface VideoFacts {
+  /** The longest of what the video, its picture and its sound say they are,
+      with what a trim cut off left out. */
   seconds: number;
+  /** True for a film in fragments, whose length only reading all of it would
+      tell: `seconds` is then no more than what it says. */
+  fragments: boolean;
   /** The picture's kind as the file names it: `avc1` is H.264. */
   codec: string;
   width: number;
@@ -176,20 +287,19 @@ export interface VideoFacts {
   place: boolean;
 }
 
-const PLACE_MARKS = [
-  "\xa9xyz",
-  "loci",
-  "location.ISO6709",
-  "quicktime.location",
-].map((mark) => Buffer.from(mark, "latin1"));
-const boxPlace = (body: Buffer): boolean =>
-  PLACE_MARKS.some((mark) => body.includes(mark)) || anyPlace(body);
+/** Whether one box says where. In a video's description these letters are
+    never there by chance, so the length before them is not asked. */
+const boxPlace = (type: string, body: Buffer, work: Work): boolean =>
+  PLACE_BOXES.includes(type) ||
+  (/^(free|skip)$/.test(type) && body.toString("latin1", 0, 4) === "GPS ") ||
+  ["\xa9xyz", "loci"].some((mark) => body.includes(mark, 0, "latin1")) ||
+  marksPlace(body, work);
 
 /** What a track may be: picture, sound or captions. */
 const KNOWN_TRACK = /^(vide|auxv|pict|soun|text|sbtl|subt|clcp)$/;
 /** Boxes that only hold other boxes. Every other one is searched whole, but
     `stbl`, whose tables of numbers could spell anything. */
-const HOLDS_BOXES = /^(trak|mdia|minf|mvex)$/;
+const HOLDS_BOXES = /^(trak|edts|mdia|minf|mvex)$/;
 
 interface Track {
   handler: string;
@@ -197,16 +307,31 @@ interface Track {
   width: number;
   height: number;
   hdr: boolean;
+  /** Its own ticks a second, and how many ticks of it there are. */
+  scale: number;
+  ticks: number;
+  /** How much of it is shown, in the movie's ticks; 0: all of it. */
+  shown: number;
 }
 
 /** What is gathered while `moov` is walked. */
 interface Movie {
-  /** The movie's own length, its longest track's, and a fragmented file's. */
-  seconds: { mvhd: number; mdhd: number; mehd: number };
+  /** The movie's ticks a second, and the longest it says it is. */
   scale: number;
+  ticks: number;
+  fragments: boolean;
   place: boolean;
   tracks: Track[];
+  work: Work;
 }
+const newMovie = (work: Work): Movie => ({
+  scale: 0,
+  ticks: 0,
+  fragments: false,
+  place: false,
+  tracks: [],
+  work,
+});
 
 /** The boxes one after another in `bytes`. A length that does not fit throws. */
 function* boxesIn(bytes: Buffer): Generator<{ type: string; body: Buffer }> {
@@ -223,17 +348,53 @@ function* boxesIn(bytes: Buffer): Generator<{ type: string; body: Buffer }> {
   }
 }
 
+const u64 = (body: Buffer, at: number): number =>
+  Number(body.readBigUInt64BE(at));
+
 /** `mvhd` and `mdhd`: ticks a second, and how many ticks. */
-function lengthOf(body: Buffer): { scale: number; seconds: number } {
+function lengthOf(body: Buffer): { scale: number; ticks: number } {
+  return body[0] === 1
+    ? { scale: body.readUInt32BE(20), ticks: u64(body, 24) }
+    : { scale: body.readUInt32BE(12), ticks: body.readUInt32BE(16) };
+}
+
+/** `elst`: how much of a track is shown, after a trim. 0 is all of it, which
+    is also what a piece without a length means. */
+function shownOf(body: Buffer): number {
   const wide = body[0] === 1;
-  const scale = body.readUInt32BE(wide ? 20 : 12);
-  const ticks = wide ? Number(body.readBigUInt64BE(24)) : body.readUInt32BE(16);
-  return { scale, seconds: scale > 0 ? ticks / scale : 0 };
+  let shown = 0;
+  for (let i = 0, count = body.readUInt32BE(4); i < count; i++) {
+    const ticks = wide ? u64(body, 8 + i * 20) : body.readUInt32BE(8 + i * 12);
+    if (ticks === 0) return 0;
+    shown += ticks;
+  }
+  return shown;
+}
+
+/** `stts`: how long all of a track's pictures or sounds take together. */
+function ticksOf(body: Buffer): number {
+  let ticks = 0;
+  for (let i = 0, count = body.readUInt32BE(4); i < count; i++) {
+    ticks += body.readUInt32BE(8 + i * 8) * body.readUInt32BE(12 + i * 8);
+  }
+  return ticks;
+}
+
+/** A movie's length by everything that says one. Its own word alone is not
+    believed: a file may say one minute and play fourteen. */
+function secondsOf({ scale, ticks, tracks }: Movie): number {
+  const lengths = [scale > 0 ? ticks / scale : 0];
+  for (const track of tracks) {
+    if (!/^(vide|soun)$/.test(track.handler)) continue;
+    if (track.shown > 0 && scale > 0) lengths.push(track.shown / scale);
+    else if (track.scale > 0) lengths.push(track.ticks / track.scale);
+  }
+  return Math.max(...lengths);
 }
 
 function walk(bytes: Buffer, movie: Movie, parent: string): void {
   for (const { type, body } of boxesIn(bytes)) {
-    const track = movie.tracks.at(-1);
+    if (--movie.work.boxes < 0) throw new Error("too many boxes");
     if (type === "trak") {
       movie.tracks.push({
         handler: "",
@@ -241,28 +402,40 @@ function walk(bytes: Buffer, movie: Movie, parent: string): void {
         width: 0,
         height: 0,
         hdr: false,
+        scale: 0,
+        ticks: 0,
+        shown: 0,
       });
     }
+    if (type === "mvex") movie.fragments = true;
     if (HOLDS_BOXES.test(type)) {
       walk(body, movie, type);
       continue;
     }
+    const track = movie.tracks.at(-1);
     if (type === "stbl") {
       for (const table of boxesIn(body)) {
-        if (table.type === "stsd" && track) readPicture(table.body, track);
+        if (!track) continue;
+        if (table.type === "stsd") readPicture(table.body, track);
+        if (table.type === "stts") {
+          track.ticks = Math.max(track.ticks, ticksOf(table.body));
+        }
       }
       continue;
     }
     if (type === "mvhd") {
       const length = lengthOf(body);
       movie.scale = length.scale;
-      movie.seconds.mvhd = length.seconds;
-    } else if (type === "mdhd") {
-      movie.seconds.mdhd = Math.max(movie.seconds.mdhd, lengthOf(body).seconds);
-    } else if (type === "mehd" && movie.scale > 0) {
-      const ticks =
-        body[0] === 1 ? Number(body.readBigUInt64BE(4)) : body.readUInt32BE(4);
-      movie.seconds.mehd = ticks / movie.scale;
+      movie.ticks = Math.max(movie.ticks, length.ticks);
+    } else if (type === "mehd") {
+      const ticks = body[0] === 1 ? u64(body, 4) : body.readUInt32BE(4);
+      movie.ticks = Math.max(movie.ticks, ticks);
+    } else if (type === "mdhd" && track) {
+      const length = lengthOf(body);
+      track.scale = length.scale;
+      track.ticks = Math.max(track.ticks, length.ticks);
+    } else if (type === "elst" && track) {
+      track.shown = shownOf(body);
     } else if (type === "tkhd" && track) {
       // The matrix's first number is 0 when the picture is on its side.
       const matrix = body[0] === 1 ? 52 : 40;
@@ -274,8 +447,30 @@ function walk(bytes: Buffer, movie: Movie, parent: string): void {
     } else if (type === "hdlr" && parent === "mdia" && track) {
       track.handler = body.toString("latin1", 8, 12);
     }
-    if (boxPlace(body)) movie.place = true;
+    if (boxPlace(type, body, movie.work)) movie.place = true;
   }
+}
+
+/** Whether a movie says where, or has a track that may. */
+const moviePlace = (movie: Movie): boolean =>
+  movie.place || movie.tracks.some(({ handler }) => !KNOWN_TRACK.test(handler));
+
+/** Whether a video inside other bytes says where: each `moov` whose length
+    fits is read, and the search goes on after it. */
+function videoInside(bytes: Buffer, work: Work): boolean {
+  let i = bytes.indexOf("moov", 4);
+  while (i >= 0) {
+    const end = i - 4 + bytes.readUInt32BE(i - 4);
+    let from = i + 4;
+    if (end >= from && end <= bytes.length) {
+      const movie = newMovie(work);
+      walk(bytes.subarray(from, end), movie, "moov"); // Damaged: it throws.
+      if (moviePlace(movie)) return true;
+      from = end;
+    }
+    i = bytes.indexOf("moov", from);
+  }
+  return false;
 }
 
 /** The kind of picture a track holds, and whether its colors are HDR. */
@@ -298,14 +493,10 @@ export async function readVideo(
   read: ReadRange,
   size: number,
 ): Promise<VideoFacts | null> {
-  const movie: Movie = {
-    seconds: { mvhd: 0, mdhd: 0, mehd: 0 },
-    scale: 0,
-    place: false,
-    tracks: [],
-  };
+  const movie = newMovie(freshWork());
+  let toRead = MAX_BOX_BYTES;
   let at = 0;
-  for (let boxes = 0; at < size; boxes++) {
+  while (at < size) {
     const head = await read(at, 16);
     let length = head.length >= 8 ? head.readUInt32BE(0) : -1;
     const type = head.toString("latin1", 4, 8);
@@ -315,18 +506,19 @@ export async function readVideo(
       start = 16;
     }
     if (length === 0) length = size - at; // To the end of the file.
-    if (length < start || at + length > size || boxes >= MAX_BOXES) {
+    if (length < start || at + length > size || --movie.work.boxes < 0) {
       movie.place = true; // Not a box: nobody knows what it holds.
       break;
     }
     if (type !== "mdat") {
-      if (length > MAX_BOX_BYTES) {
+      toRead -= length;
+      if (toRead < 0) {
         movie.place = true;
       } else {
         const body = await read(at + start, length - start);
         try {
           if (type === "moov") walk(body, movie, type);
-          else if (boxPlace(body)) movie.place = true;
+          else if (boxPlace(type, body, movie.work)) movie.place = true;
         } catch {
           return null; // Damaged where the film is described.
         }
@@ -335,17 +527,15 @@ export async function readVideo(
     at += length;
   }
   const picture = movie.tracks.find((track) => track.handler === "vide");
-  const { mvhd, mdhd, mehd } = movie.seconds;
-  const seconds = mvhd || mdhd || mehd;
+  const seconds = secondsOf(movie);
   if (!picture || !(seconds > 0)) return null;
   return {
     seconds,
+    fragments: movie.fragments,
     codec: picture.codec,
     width: picture.width,
     height: picture.height,
     hdr: picture.hdr,
-    place:
-      movie.place ||
-      movie.tracks.some((track) => !KNOWN_TRACK.test(track.handler)),
+    place: moviePlace(movie),
   };
 }
