@@ -22,7 +22,6 @@
     "SITE_ORIGIN": "https://bascik.dev",
     "API_ORIGIN": "https://newsletter.bascik.dev",
     "MAIL_FROM": "no-reply@bascik.dev",
-    "POSTAL_ADDRESS": "",
     // Google Workspace allows 2,000 emails a day per account. 1,200 + 300 leaves 500 for anything else the
     // account sends.
     "ISSUE_DAILY_LIMIT": "1200",
