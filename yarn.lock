@@ -361,6 +361,7 @@ __metadata:
     esbuild: "npm:^0.28.2"
     parse5: "npm:^8.1.1"
     playwright-core: "npm:1.65.1"
+    sharp: "npm:^0.35.5"
     typescript: "npm:^7.0.2"
     vite: "npm:^8.3.8"
     vitest: "npm:^5.1.0"

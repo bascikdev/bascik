@@ -1,0 +1,736 @@
+/**
+ * Adding media on a laptop, with and without each tool. What needs a real
+ * `sips`, `heif-dec` or `ffmpeg` runs where the computer has it; the rules
+ * around them are tested everywhere with small commands that stand in.
+ */
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import sharp from "sharp";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
+import { readRecord, SAYS, type RefusalCode } from "./media.ts";
+import { readVideo, saysWhere } from "./media-place.ts";
+import {
+  addMedia,
+  findTools,
+  runCommand,
+  videoMs,
+  type MediaTools,
+} from "./media-convert.ts";
+import type { Project } from "./project.ts";
+import { setSaveHook, type SaveEvent } from "./saves.ts";
+import { testProject } from "./test-project.ts";
+
+// Real pictures are made and opened; a busy computer takes its time.
+vi.setConfig({ testTimeout: 60_000 });
+
+const NONE: MediaTools = { sharp: null, heic: null, ffmpeg: null };
+const WITH_SHARP: MediaTools = { ...NONE, sharp };
+const here = await findTools(testProjectless());
+const fixture = (name: string): string =>
+  fileURLToPath(new URL(`./media-fixtures/${name}`, import.meta.url));
+
+/** Only the project's folder is read by findTools. */
+function testProjectless(): Project {
+  return { root: tmpdir(), pagesDir: tmpdir(), componentRoots: [] };
+}
+
+afterEach(() => {
+  setSaveHook(null, "/");
+  vi.unstubAllEnvs();
+});
+
+function folder(): string {
+  const path = mkdtempSync(join(tmpdir(), "bascik-media-"));
+  onTestFinished(() => rmSync(path, { recursive: true, force: true }));
+  return path;
+}
+function put(name: string, bytes: Buffer | string): string {
+  const path = join(folder(), name);
+  writeFileSync(path, bytes);
+  return path;
+}
+
+/** Every file of the project that adding could have made. */
+const filesOf = (project: Project): string[] =>
+  readdirSync(project.root, { recursive: true, withFileTypes: true })
+    .filter((each) => each.isFile() && each.name !== ".gitignore")
+    .map((each) =>
+      join(each.parentPath, each.name).slice(project.root.length + 1),
+    )
+    .sort();
+
+const refusal = async (
+  file: string,
+  tools: MediaTools,
+  code: RefusalCode,
+): Promise<void> => {
+  const project = testProject();
+  await expect(addMedia(project, tools, { file })).rejects.toMatchObject({
+    code,
+    ...(code === "video-too-long" ? {} : { message: SAYS[code] }),
+  });
+  expect(filesOf(project)).toEqual([]);
+};
+
+/** A made-up shop front as a phone takes it: stored on its side, in the
+    phone's wider colors, saying where. Seen upright, 2400 by 3200, it is red
+    above and blue below. */
+async function phonePhoto(): Promise<Buffer> {
+  const upright = await sharp({
+    create: { width: 2400, height: 3200, channels: 3, background: "#c82828" },
+  })
+    .composite([
+      {
+        input: {
+          create: {
+            width: 2400,
+            height: 1600,
+            channels: 3,
+            background: "#2828c8",
+          },
+        },
+        top: 1600,
+        left: 0,
+      },
+    ])
+    .png()
+    .toBuffer();
+  const side = await sharp(upright).rotate(-90).png().toBuffer();
+  return sharp(side)
+    .withMetadata({ orientation: 6, icc: "p3" })
+    .withExifMerge({
+      IFD0: { Artist: "Made Up" },
+      IFD3: { GPSLatitudeRef: "N", GPSLatitude: "10/1 20/1 30/1" },
+    })
+    .jpeg()
+    .toBuffer();
+}
+
+/** The colors a quarter and three quarters of the way down. */
+async function colors(file: string): Promise<number[][]> {
+  const { data, info } = await sharp(file)
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  return [0.25, 0.75].map((down) => {
+    const row = Math.floor(info.height * down);
+    const at = (row * info.width + (info.width >> 1)) * 3;
+    return [...data.subarray(at, at + 3)];
+  });
+}
+function near(seen: number[][], wanted: number[][], within: number): void {
+  for (const [i, color] of wanted.entries()) {
+    for (const [k, part] of color.entries()) {
+      expect(Math.abs(seen[i]![k]! - part)).toBeLessThanOrEqual(within);
+    }
+  }
+}
+const RED_ABOVE_BLUE = [
+  [0xc8, 0x28, 0x28],
+  [0x28, 0x28, 0xc8],
+];
+
+test("with sharp: a phone's photo becomes three upright clean copies, and its original is kept out of git", async () => {
+  const photo = await phonePhoto();
+  expect(saysWhere(photo, "jpg")).toBe(true);
+  const project = testProject();
+  const file = put("IMG 0001.JPG", photo);
+  const { name, record } = await addMedia(project, WITH_SHARP, {
+    file,
+    name: "Shop front",
+    description: " The Paper Lantern, from the street ",
+  });
+  expect(name).toBe("shop-front");
+  expect(record.files.map(({ width, height }) => [width, height])).toEqual([
+    [640, 853],
+    [1280, 1707],
+    [2000, 2667],
+  ]);
+  expect(record).toMatchObject({
+    kind: "photo",
+    description: "The Paper Lantern, from the street",
+    original: { type: "jpg", bytes: photo.length },
+  });
+  for (const each of record.files) {
+    expect(each.file).toMatch(/^shop-front-\d+-[0-9a-f]{8}\.webp$/);
+    const path = join(project.root, "src/pages/media", each.file);
+    const bytes = readFileSync(path);
+    expect(bytes.length).toBe(each.bytes);
+    expect(bytes.length).toBeLessThanOrEqual(1_500_000);
+    expect(saysWhere(bytes, "webp")).toBe(false);
+    const { exif, icc, xmp, orientation } = await sharp(path).metadata();
+    expect([exif, icc, xmp, orientation]).toEqual(Array(4).fill(undefined));
+    near(await colors(path), RED_ABOVE_BLUE, 6);
+  }
+  expect(await readRecord(project, name)).toEqual(record);
+  // The original byte for byte, in a folder that git leaves out.
+  const originals = join(project.root, "media-originals");
+  expect(readFileSync(join(originals, record.original.file!))).toEqual(photo);
+  expect(readFileSync(join(originals, ".gitignore"), "utf8")).toBe("*\n");
+  expect(filesOf(project)).toHaveLength(5);
+});
+
+test("a photo is never made larger, and a heavy one is saved again lighter", async () => {
+  const project = testProject();
+  const small = await sharp({
+    create: { width: 900, height: 300, channels: 4, background: "#0000" },
+  })
+    .png()
+    .toBuffer();
+  const added = await addMedia(project, WITH_SHARP, {
+    file: put("a.png", small),
+  });
+  expect(added.record.files.map((each) => each.width)).toEqual([640, 900]);
+  const noise = await sharp({
+    create: {
+      width: 2000,
+      height: 2000,
+      channels: 3,
+      background: "#888",
+      noise: { type: "gaussian", mean: 128, sigma: 60 },
+    },
+  })
+    .jpeg()
+    .toBuffer();
+  const heavy = await addMedia(project, WITH_SHARP, {
+    file: put("b.jpg", noise),
+  });
+  const first = await sharp(noise)
+    .resize(2000)
+    .webp({ quality: 80 })
+    .toBuffer();
+  expect(heavy.record.files[2]!.bytes).toBeLessThan(first.length);
+});
+
+/** A GIF of `pages` frames that differ. */
+const moving = (pages: number, width: number, height: number) => {
+  const raw = Buffer.alloc(width * height * pages * 3);
+  for (let i = 0; i < pages; i++) {
+    raw.fill(40 + i * 50, i * width * height * 3, (i + 1) * width * height * 3);
+  }
+  return sharp(raw, {
+    raw: { width, height: height * pages, channels: 3, pageHeight: height },
+  })
+    .gif({ delay: Array<number>(pages).fill(100) })
+    .toBuffer();
+};
+
+test("a GIF that moves stays moving; one over 10 MB is a video", async () => {
+  const gif = await moving(4, 700, 100);
+  const { record } = await addMedia(testProjectKept(), WITH_SHARP, {
+    file: put("wave.gif", gif),
+  });
+  expect(record.files.map(({ width, height }) => [width, height])).toEqual([
+    [640, 91],
+    [700, 100],
+  ]);
+  const path = join(kept!.root, "src/pages/media", record.files[1]!.file);
+  expect((await sharp(path).metadata()).pages).toBe(4);
+  const large = put("large.gif", gif);
+  truncateSync(large, 10_000_001);
+  await refusal(large, WITH_SHARP, "moving-too-large");
+});
+let kept: Project | undefined;
+const testProjectKept = () => (kept = testProject());
+
+test("without sharp: a light clean photo is taken as it is; the others say why not", async () => {
+  const flat = sharp({
+    create: { width: 320, height: 240, channels: 3, background: "#8a4" },
+  });
+  for (const format of ["jpg", "png", "webp", "gif"] as const) {
+    const bytes = await flat
+      .clone()
+      .toFormat(format === "jpg" ? "jpeg" : format)
+      .toBuffer();
+    const project = testProject();
+    // The name's ending is not believed.
+    const { record } = await addMedia(project, NONE, {
+      file: put("a.bin", bytes),
+    });
+    expect(record.files).toEqual([
+      {
+        file: expect.stringMatching(
+          new RegExp(`^a-320-[0-9a-f]{8}\\.${format}$`),
+        ),
+        bytes: bytes.length,
+        width: 320,
+        height: 240,
+      },
+    ]);
+    expect(record.original).toEqual({
+      type: format,
+      bytes: bytes.length,
+      file: null,
+    });
+    expect(
+      readFileSync(
+        join(project.root, "src/pages/media", record.files[0]!.file),
+      ),
+    ).toEqual(bytes);
+  }
+  await refusal(put("a.jpg", await phonePhoto()), NONE, "photo-says-where");
+  const heavy = put("b.jpg", await flat.clone().jpeg().toBuffer());
+  truncateSync(heavy, 1_500_001);
+  await refusal(heavy, NONE, "no-sharp");
+  await refusal(
+    put("c.png", pngOf(1, 1).subarray(0, 12)),
+    NONE,
+    "photo-unreadable",
+  );
+  await refusal(
+    put("d.jpg", Buffer.from("\xff\xd8\xff\xd9", "latin1")),
+    NONE,
+    "photo-unreadable",
+  );
+});
+
+/** The start of a PNG that says it is this large. */
+function pngOf(width: number, height: number): Buffer {
+  const head = Buffer.alloc(33);
+  head.write("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "latin1");
+  head.writeUInt32BE(width, 16);
+  head.writeUInt32BE(height, 20);
+  return head;
+}
+
+test("photos that are too large, or damaged, with sharp", async () => {
+  const wide = await sharp({
+    create: { width: 10_001, height: 10_000, channels: 3, background: "#8a4" },
+    limitInputPixels: false,
+  })
+    .png()
+    .toBuffer();
+  await refusal(put("wide.png", wide), WITH_SHARP, "photo-too-large");
+  await refusal(
+    put("wide.png", pngOf(10_001, 10_000)),
+    NONE,
+    "photo-too-large",
+  );
+  const heavy = put("heavy.jpg", await phonePhoto());
+  truncateSync(heavy, 50_000_001);
+  await refusal(heavy, WITH_SHARP, "photo-too-large");
+  const photo = await phonePhoto();
+  await refusal(
+    put("cut.jpg", photo.subarray(0, photo.length >> 1)),
+    WITH_SHARP,
+    "photo-unreadable",
+  );
+  await refusal(put("no.jpg", "\xff\xd8\xff"), WITH_SHARP, "not-a-kind");
+  await refusal(
+    put("no.jpg", Buffer.from("\xff\xd8\xff books", "latin1")),
+    WITH_SHARP,
+    "photo-unreadable",
+  );
+});
+
+test("a drawing, a PDF and a font are kept as they are, or refused", async () => {
+  const project = testProject();
+  const logo =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"/>\n';
+  const drawing = await addMedia(project, NONE, {
+    file: put("Logo.svg", logo),
+  });
+  expect(drawing.record).toMatchObject({
+    kind: "drawing",
+    description: null,
+    files: [{ width: 40, height: 30, bytes: logo.length }],
+  });
+  const menu = await addMedia(project, NONE, {
+    file: put("menu.pdf", "%PDF-1.7 soup"),
+  });
+  expect(menu.record).toMatchObject({ kind: "file", original: { file: null } });
+  expect(menu.record.files[0]!.file).toMatch(/^menu-[0-9a-f]{8}\.pdf$/);
+  await addMedia(project, NONE, {
+    file: put("font.woff2", "wOF2\0\x01\0\0books"),
+  });
+
+  await refusal(
+    put("a.svg", "<svg><script/></svg>"),
+    NONE,
+    "drawing-has-program",
+  );
+  await refusal(
+    put("a.svg", "<svg><a b='GPSLatitude'/></svg>"),
+    NONE,
+    "drawing-says-where",
+  );
+  await refusal(put("a.pdf", "%PDF-1.7 GPSLatitude"), NONE, "file-says-where");
+  const large = put("a.pdf", "%PDF-1.7");
+  truncateSync(large, 20_000_001);
+  await refusal(large, NONE, "file-too-large");
+});
+
+test("what is not a file of ours is refused, and a file that is not there is named", async () => {
+  await refusal(put("notes.jpg", "only words"), WITH_SHARP, "not-a-kind");
+  await refusal(put("empty.jpg", ""), WITH_SHARP, "not-a-kind");
+  await refusal(folder(), WITH_SHARP, "not-a-kind");
+  const gone = join(folder(), "gone.jpg");
+  await expect(addMedia(testProject(), NONE, { file: gone })).rejects.toThrow(
+    `There is no file ${gone}.`,
+  );
+});
+
+test("a name that is taken gets a number; 20 at once each get their own", async () => {
+  const project = testProject();
+  const files = await Promise.all(
+    Array.from({ length: 20 }, async (_, i) =>
+      put(
+        `${i}.png`,
+        await sharp({
+          create: {
+            width: 8,
+            height: 8,
+            channels: 3,
+            background: { r: i, g: 0, b: 0 },
+          },
+        })
+          .png()
+          .toBuffer(),
+      ),
+    ),
+  );
+  const added = await Promise.all(
+    files.map((file) => addMedia(project, NONE, { file, name: "shop" })),
+  );
+  expect(new Set(added.map((each) => each.name)).size).toBe(20);
+  expect(added[0]!.name).toBe("shop");
+  expect(added.map((each) => each.name)).toContain("shop-20");
+  // The same photo again is one of its own, beside the first.
+  const again = await addMedia(project, NONE, {
+    file: files[0]!,
+    name: "shop",
+  });
+  expect(again.name).toBe("shop-21");
+  expect(filesOf(project)).toHaveLength(42);
+});
+
+test("another process that takes the name in the last moment keeps its files", async () => {
+  const project = testProject();
+  const file = put(
+    "a.png",
+    await sharp({
+      create: { width: 8, height: 8, channels: 3, background: "#8a4" },
+    })
+      .png()
+      .toBuffer(),
+  );
+  // Another Studio has added the same photo under the same name; this one
+  // looked at the names before that.
+  const { name, record } = await addMedia(project, NONE, {
+    file,
+    name: "shop",
+  });
+  expect(name).toBe("shop");
+  vi.doMock("node:fs/promises", async (original) => {
+    const real = await original<typeof import("node:fs/promises")>();
+    return {
+      ...real,
+      readdir: async (path: string) =>
+        path.endsWith("media") ? [] : real.readdir(path),
+    };
+  });
+  vi.resetModules();
+  onTestFinished(() => {
+    vi.doUnmock("node:fs/promises");
+    vi.resetModules();
+  });
+  const other = await import("./media-convert.ts");
+  const second = await other.addMedia(project, NONE, { file, name: "shop" });
+  expect(second.name).toBe("shop-2");
+  expect(await readRecord(project, "shop")).toEqual(record);
+  for (const each of [...record.files, ...second.record.files]) {
+    expect(existsSync(join(project.root, "src/pages/media", each.file))).toBe(
+      true,
+    );
+  }
+});
+
+test("a disk that refuses leaves the project as it was, and says so", async () => {
+  const project = testProject();
+  // `media` is a file, so no record can be written.
+  writeFileSync(join(project.root, "media"), "");
+  const file = put("a.svg", "<svg/>");
+  await expect(addMedia(project, NONE, { file })).rejects.toThrow(
+    /^The file could not be added \(.*\)\. Nothing was changed\.$/,
+  );
+  expect(filesOf(project)).toEqual(["media"]);
+});
+
+test("a folder that is a link to somewhere else is refused", async () => {
+  const project = testProject();
+  const outside = folder();
+  symlinkSync(outside, join(project.root, "src/pages/media"));
+  await expect(
+    addMedia(project, NONE, { file: put("a.svg", "<svg/>") }),
+  ).rejects.toThrow("leads outside the project's folder");
+  expect(readdirSync(outside)).toEqual([]);
+});
+
+test("what a stopped Studio left goes the next day, and today's work is left alone", async () => {
+  const project = testProject();
+  const originals = join(project.root, "media-originals");
+  for (const name of [".adding-old", ".adding-now"]) {
+    mkdirSync(join(originals, name), { recursive: true });
+  }
+  const before = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  utimesSync(join(originals, ".adding-old"), before, before);
+  await addMedia(project, NONE, { file: put("a.svg", "<svg/>") });
+  expect(readdirSync(originals).sort()).toEqual([".adding-now", ".gitignore"]);
+});
+
+test("the save hook hears of the record, once", async () => {
+  const project = testProject();
+  const events: SaveEvent[] = [];
+  setSaveHook((event) => void events.push(event), project.root);
+  await addMedia(project, NONE, { file: put("a.svg", "<svg/>") });
+  expect(events).toMatchObject([{ file: "media/a.json", before: null }]);
+  expect(events[0]!.after).toBe(
+    readFileSync(join(project.root, "media/a.json"), "utf8"),
+  );
+});
+
+/* ---- Commands that stand in ---- */
+
+/** A command of this name that runs `script` (Node), first on the PATH. */
+function standIn(name: string, script: string): string {
+  const bin = folder();
+  const file = join(bin, name);
+  writeFileSync(file, `#!${process.execPath}\n${script}`);
+  chmodSync(file, 0o755);
+  vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH}`);
+  return file;
+}
+const posix = process.platform !== "win32";
+
+test.runIf(posix)(
+  "HEIC: without a tool, with one that writes one or several photos, and one that cannot",
+  async () => {
+    const file = fixture("sideways.heic");
+    await refusal(file, WITH_SHARP, "no-heic");
+    const heifDec: MediaTools = { ...WITH_SHARP, heic: "heif-dec" };
+    const photo = put("photo.jpg", await phonePhoto());
+    for (const out of ["out", "out.replace('.jpg', '-1.jpg')"]) {
+      standIn(
+        "heif-dec",
+        `const out = process.argv.at(-1); require("fs").copyFileSync(${JSON.stringify(photo)}, ${out});`,
+      );
+      const { record } = await addMedia(testProject(), heifDec, { file });
+      expect(record.files).toHaveLength(3);
+      // The original is the HEIC, not what was made on the way.
+      expect(record.original).toMatchObject({
+        type: "heic",
+        file: expect.stringMatching(/\.heic$/),
+      });
+    }
+    // Without sharp the JPG it wrote is judged like any other.
+    await refusal(file, { ...heifDec, sharp: null }, "photo-says-where");
+    standIn("heif-dec", "process.exit(1);");
+    await refusal(file, heifDec, "photo-unreadable");
+    // Too large is known before anything opens it.
+    const large = Buffer.from(readFileSync(file));
+    large.writeUInt32BE(20_000, large.indexOf("ispe") + 8);
+    large.writeUInt32BE(20_000, large.indexOf("ispe") + 12);
+    await refusal(put("a.heic", large), heifDec, "photo-too-large");
+  },
+);
+
+test("video without ffmpeg: a clean H.264 MP4 is taken as it is; the others say why not", async () => {
+  const { record } = await addMedia(testProject(), NONE, {
+    file: fixture("clean.mp4"),
+    name: "tour",
+  });
+  expect(record).toMatchObject({
+    kind: "video",
+    seconds: 1,
+    files: [{ width: 160, height: 120 }],
+    original: { type: "mp4", file: null },
+  });
+  expect(record.poster).toBeUndefined();
+  await refusal(fixture("place-xyz.mp4"), NONE, "video-says-where");
+  await refusal(fixture("phone-hdr-sideways.mov"), NONE, "no-ffmpeg");
+  await refusal(
+    put("a.mp4", readFileSync(fixture("clean.mp4")).subarray(0, 3000)),
+    NONE,
+    "video-unreadable",
+  );
+  const large = put("a.mp4", readFileSync(fixture("clean.mp4")));
+  truncateSync(large, 2_000_000_001);
+  await refusal(large, NONE, "video-too-large");
+  const long = readFileSync(fixture("clean.mp4"));
+  const mvhd = long.indexOf("mvhd") + 4;
+  long.writeUInt32BE(long.readUInt32BE(mvhd + 12) * 14 * 60, mvhd + 16);
+  await refusal(put("a.mp4", long), NONE, "video-too-long");
+});
+
+test.runIf(posix)(
+  "video with an ffmpeg that fails, is slow, or stops half way",
+  async () => {
+    const count = join(folder(), "count");
+    const run = (
+      script: string,
+      hdr: "scale" | null = "scale",
+    ): MediaTools => ({
+      ...NONE,
+      ffmpeg: {
+        command: standIn(
+          "ffmpeg",
+          `const fs = require("fs"); fs.appendFileSync(${JSON.stringify(count)}, "x");
+         const out = process.argv.at(-1).slice("file:".length); ${script}`,
+        ),
+        hdr,
+      },
+    });
+    const clean = fixture("clean.mp4");
+    const phone = fixture("phone-hdr-sideways.mov");
+    await refusal(phone, run("", null), "no-hdr");
+    // Our own failure is tried twice, and never leaves half a file.
+    await refusal(
+      phone,
+      run('fs.writeFileSync(out, "half"); process.exit(1)'),
+      "video-failed",
+    );
+    expect(readFileSync(count, "utf8")).toBe("xx");
+    await refusal(
+      phone,
+      run(
+        'console.error("Invalid data found when processing input"); process.exit(1)',
+      ),
+      "video-unreadable",
+    );
+    await refusal(
+      phone,
+      { ...NONE, ffmpeg: { command: "/no/such/ffmpeg", hdr: "scale" } },
+      "no-ffmpeg",
+    );
+    // It says it is done, but what it made still says where.
+    await refusal(
+      phone,
+      run(`fs.copyFileSync(${JSON.stringify(fixture("place-xyz.mp4"))}, out)`),
+      "video-failed",
+    );
+    // It says it is done, but most of the video is missing.
+    const long = readFileSync(clean);
+    const mvhd = long.indexOf("mvhd") + 4;
+    long.writeUInt32BE(long.readUInt32BE(mvhd + 12) * 60, mvhd + 16);
+    await refusal(
+      put("a.mp4", long),
+      run(`fs.copyFileSync(${JSON.stringify(clean)}, out)`),
+      "video-unreadable",
+    );
+  },
+);
+
+test.runIf(posix)(
+  "a command that takes too long is stopped, and one that is not there is known",
+  async () => {
+    const slow = standIn("slow", "setInterval(() => undefined, 1000)");
+    const ended = await runCommand(slow, [], 300);
+    expect(ended).toMatchObject({ late: true, missing: false, code: null });
+    expect(await runCommand("/no/such/command", [], 300)).toMatchObject({
+      missing: true,
+      late: false,
+    });
+    // 3 minutes, and 5 times the length.
+    expect(videoMs(60)).toBe(8 * 60 * 1000);
+  },
+);
+
+test("findTools finds the project's own sharp, and does without", async () => {
+  expect(here.sharp).toBeNull();
+  const project = testProject({ "package.json": "{}" });
+  expect((await findTools(project)).sharp).toBeNull();
+  mkdirSync(join(project.root, "node_modules/sharp"), { recursive: true });
+  writeFileSync(
+    join(project.root, "node_modules/sharp/index.js"),
+    "module.exports = 'its own';",
+  );
+  expect((await findTools(project)).sharp).toBe("its own");
+});
+
+/* ---- The real ones, where this computer has them ---- */
+
+test.runIf(here.heic)(
+  "a real HEIC, on its side: upright, right in color, clean",
+  async () => {
+    for (const name of ["sideways.heic", "two-photos.heic"]) {
+      const project = testProject();
+      const { record } = await addMedia(
+        project,
+        { ...here, sharp },
+        { file: fixture(name) },
+      );
+      expect(record.files.map(({ width, height }) => [width, height])).toEqual([
+        [480, 640],
+      ]);
+      const path = join(project.root, "src/pages/media", record.files[0]!.file);
+      near(await colors(path), RED_ABOVE_BLUE, 12);
+      expect(saysWhere(readFileSync(path), "webp")).toBe(false);
+    }
+  },
+);
+
+test.runIf(here.ffmpeg?.hdr)(
+  "a real phone video: upright H.264 in ordinary color, clean, with a still",
+
+  async () => {
+    const project = testProject();
+    const { record } = await addMedia(project, here, {
+      file: fixture("phone-hdr-sideways.mov"),
+      name: "tour",
+    });
+    expect(record.files).toMatchObject([{ width: 180, height: 320 }]);
+    expect(record.files[0]!.file).toMatch(/^tour-180-[0-9a-f]{8}\.mp4$/);
+    expect(record.poster!.file).toMatch(/^tour-poster-[0-9a-f]{8}\.jpg$/);
+    expect(record.original.file).toMatch(/\.mov$/);
+    const at = (file: string) => join(project.root, "src/pages/media", file);
+    const video = readFileSync(at(record.files[0]!.file));
+    const facts = await readVideo(
+      async (offset, length) => video.subarray(offset, offset + length),
+      video.length,
+    );
+    expect(facts).toMatchObject({ codec: "avc1", hdr: false, place: false });
+    // It starts before it has all arrived.
+    expect(video.indexOf("moov")).toBeLessThan(video.indexOf("mdat"));
+    expect(await sharp(at(record.poster!.file)).metadata()).toMatchObject({
+      width: 180,
+      height: 320,
+    });
+  },
+);
+
+test.runIf(here.ffmpeg)(
+  "the still is the first frame that is not black, or the first of a black video",
+
+  async () => {
+    for (const [source, dark] of [
+      [
+        "color=black:s=320x240:d=1[a];color=white:s=320x240:d=1[b];[a][b]concat",
+        false,
+      ],
+      ["color=black:s=320x240:d=1", true],
+    ] as const) {
+      const file = join(folder(), "a.mp4");
+      // prettier-ignore
+      await runCommand("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", source, "-pix_fmt", "yuv420p", file], 30_000);
+      const project = testProject();
+      const { record } = await addMedia(project, here, { file });
+      const still = join(project.root, "src/pages/media", record.poster!.file);
+      const [above] = await colors(still);
+      expect(above![0]! < 40).toBe(dark);
+    }
+  },
+);
