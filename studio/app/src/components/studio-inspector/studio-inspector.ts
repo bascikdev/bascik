@@ -64,7 +64,6 @@ interface Setting {
 interface Variant {
   component: string;
   file: string;
-  version: string;
   shared: boolean;
   names: string[];
   current: string | null;
@@ -205,18 +204,6 @@ const part = <T extends HTMLElement>(element: HTMLElement, name: string): T =>
   byId<T>(element.querySelector<HTMLElement>(`[data-part="${name}"]`));
 
 /**
- * What the last change has to say: why it was not made, or what a save hook
- * said (it was saved; its backup or history may be missing). It stays through
- * the readings that follow, until the next change or another selection.
- */
-let notice = "";
-function tell(words: string): void {
-  notice = words;
-  note.textContent = words;
-  letRefusedGo();
-}
-
-/**
  * The element the panel's controls change. Every change keeps the subject it
  * was made for, and the server's answer moves the subject to the element's
  * new place and version, so a change that waited is made to that element and
@@ -227,10 +214,15 @@ interface Subject {
   version: string;
   /** True once a Delete took it out of the file. */
   removed?: boolean;
-  /** The version of the component whose variants it picks from. */
-  component?: string;
+  /** The variant it picks, and that variant's styles as the file last had
+      them: a style is set only over the value it was changed from. */
+  look?: string;
+  styles?: Record<string, string>;
   /** How many of its changes are not answered yet. */
   saving?: number;
+  /** True while one of them takes it from its place: another element is then
+      drawn there before the panel hears of it. */
+  leaving?: boolean;
 }
 let subject: Subject | null = null;
 
@@ -244,17 +236,27 @@ let subject: Subject | null = null;
  *
  * In use is: a field with the keyboard holds text not sent yet, or a button
  * is held down (its click is still to come). Settled is: every change is
- * answered, and the note no longer says why a field's text was refused.
+ * answered, and no field holds a refused text.
  *
- * The person selecting something else does not wait for an answer: what was
- * typed is sent for its own element first (see studio:pick), and the panel
- * shows the new one.
+ * Another element does not wait for an answer: what was typed is sent for its
+ * own element first (see studio:pick), and the panel shows the new one. The
+ * same one selected again does, so what was typed in it stays.
  */
 type Field = HTMLInputElement | HTMLTextAreaElement;
 /** What the file has for a field. Its `defaultValue` is the text last sent. */
 const inFile = new WeakMap<Field, string>();
-/** The texts that were refused, while the note says why. */
-const refused = new Map<Field, string>();
+/** The texts that were refused, and why. Each stays in its field, marked, and
+    its reason in the note, until the field is sent again, a change asked for
+    after the refusal is saved, or something is selected. */
+interface Refused {
+  text: string;
+  why: string;
+}
+const refused = new Map<Field, Refused>();
+/** What the changes since the last one was asked for have to say: why one was
+    not made, or what a save hook said (it was saved; its backup or history may
+    be missing). It stays through the readings that follow. */
+const notices = new Set<string>();
 let pressing = false;
 /** True when the selection is to be read and drawn once the panel settles. */
 let waiting = false;
@@ -272,8 +274,12 @@ function inUse(): boolean {
       field.value !== field.defaultValue)
   );
 }
-const mustWait = (at: string): boolean =>
-  inUse() || (subject?.at === at && (!!subject.saving || refused.size > 0));
+/** `chosen`: the person just selected what is drawn there now. */
+const mustWait = (at: string, chosen: boolean): boolean =>
+  inUse() ||
+  (subject?.at === at &&
+    !(chosen && subject.leaving) &&
+    (!!subject.saving || refused.size > 0));
 
 /** Draw the selection again if that was waiting (`show` waits on, if it must). */
 function settle(): void {
@@ -281,16 +287,29 @@ function settle(): void {
 }
 inspector.addEventListener("focusout", settle);
 inspector.addEventListener("pointerdown", (event) => {
-  pressing = !!(event.target as Element).closest("button");
-});
-for (const end of ["pointerup", "pointercancel"]) {
-  // The click comes right after, in the same task.
-  window.addEventListener(end, () =>
+  const button = (event.target as Element).closest("button");
+  if (!button) return;
+  pressing = true;
+  // Leaving the button ends the press too: let go over a frame, or under a
+  // system menu, the pointer is not heard here. A click comes right after its
+  // pointerup, in the same task.
+  const press = new AbortController();
+  const end = (ending: PointerEvent) => {
+    if (button.contains(ending.relatedTarget as Node | null)) return;
+    press.abort();
     setTimeout(() => {
       pressing = false;
       settle();
-    }),
-  );
+    });
+  };
+  button.addEventListener("pointerout", end, press);
+  window.addEventListener("pointerup", end, press);
+  window.addEventListener("pointercancel", end, press);
+});
+
+function drawNote(): void {
+  const whys = [...refused.values()].map(({ why }) => why);
+  note.textContent = [...new Set([...whys, ...notices])].join(" ");
 }
 
 /** Show what the file has in a field. */
@@ -299,48 +318,64 @@ function fill(field: Field, value: string): void {
   // As the field holds it: a control may tidy what it is given.
   field.defaultValue = field.value;
   inFile.set(field, field.value);
+  field.removeAttribute("aria-invalid");
 }
 
-/** Without the note that says why, a refused text would look saved: it goes
-    back to what the file has, unless it was changed since. */
-function letRefusedGo(): void {
-  for (const [field, text] of refused) {
-    if (field.value === text) field.value = field.defaultValue;
+/** Refused texts go: without its reason in the note, one would look saved. A
+    field goes back to what the file has, unless it was changed since. */
+function letRefusedGo(these: Iterable<[Field, Refused]>): void {
+  for (const [field, each] of [...these]) {
+    if (refused.get(field) !== each) continue;
+    refused.delete(field);
+    field.removeAttribute("aria-invalid");
+    if (field.value === each.text) field.value = field.defaultValue;
   }
-  refused.clear();
 }
+
+/** Saves a text, or a change; answers why it was not saved, "" when it was. */
+type Save = (text: string) => Promise<string>;
 
 /**
- * Send what a field holds, to be saved. Refused, a typed text stays while the
- * note says why; a color goes back, for a swatch shows only what is saved.
+ * Send what a field holds, to be saved. Refused, a typed text stays, marked;
+ * a color goes back, for a swatch shows only what is saved.
  */
-async function commit(
-  field: Field,
-  save: (text: string) => Promise<boolean>,
-): Promise<boolean> {
+async function commit(field: Field, save: Save): Promise<string> {
   const text = field.value;
   refused.delete(field);
+  field.removeAttribute("aria-invalid");
   field.defaultValue = text;
   keepPreview();
-  const saved = await save(text);
-  if (saved) inFile.set(field, text);
+  const why = await save(text);
+  if (why === "") inFile.set(field, text);
   else {
     // Unless a later text was sent: that one's answer decides.
     if (field.defaultValue === text) field.defaultValue = inFile.get(field)!;
     if (field.value === text && field.isConnected) {
       if (field.type === "color") field.value = field.defaultValue;
-      else refused.set(field, text);
+      else {
+        refused.set(field, { text, why });
+        field.setAttribute("aria-invalid", "true");
+      }
     }
     preview(previewing);
   }
-  return saved;
+  return why;
 }
 
 /** Save a field when it is left, or Enter is pressed: what it holds, once. */
-function saves(field: Field, save: (text: string) => Promise<boolean>): void {
+function saves(field: Field, save: Save): void {
   const leave = () => {
-    if (field.value === field.defaultValue) clearPreview();
-    else if (field.value !== refused.get(field)) void commit(field, save);
+    const was = refused.get(field);
+    if (field.value === was?.text) return;
+    if (field.value !== field.defaultValue) void commit(field, save);
+    else {
+      clearPreview();
+      // A refused text put back by hand has nothing left to say.
+      if (!was) return;
+      letRefusedGo([[field, was]]);
+      notices.delete(was.why);
+      drawNote();
+    }
   };
   field.addEventListener("change", leave);
   field.addEventListener("blur", leave);
@@ -353,10 +388,35 @@ type Change = { op?: string } & Record<string, unknown>;
 const READ_MS = 10_000;
 const CHANGE_MS = 60_000;
 
-const NO_ANSWER =
-  "The studio's server is not answering. The change was not saved.";
-const TOO_LATE =
-  "The studio's server took too long to answer. Look at the page to see whether the change was saved.";
+/** What the server answers to a change. */
+interface Answer {
+  at?: string | null;
+  version?: string;
+  error?: string;
+  warnings?: string[];
+}
+
+/** Send a change. With no answer, or one that is not the studio's, the file
+    may be written or not, and `error` says so. */
+async function post(path: string, body: object): Promise<Answer> {
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(CHANGE_MS),
+    });
+    const data = (await response.json()) as Answer;
+    return response.ok
+      ? data
+      : { error: data.error ?? `The studio answered ${response.status}.` };
+  } catch {
+    return {
+      error:
+        "The studio's server did not answer, so the change may not be saved. Select the element again to see what the file has.",
+    };
+  }
+}
 
 /** The change being sent, which the next one waits for. */
 let changing: Promise<unknown> = Promise.resolve();
@@ -373,14 +433,24 @@ async function selectionRead(): Promise<void> {
   } while (last !== reading);
 }
 
-/** Run a change after the ones before it. The panel waits for its answer. */
-function inTurn(run: () => Promise<boolean>): Promise<boolean> {
+/** Run a change after the ones before it, and say in the note what came of it.
+    The panel waits for its answer. */
+function inTurn(run: () => Promise<string>): Promise<string> {
   const target = subject;
+  const older = [...refused];
+  notices.clear();
+  drawNote();
   if (target) target.saving = (target.saving ?? 0) + 1;
-  const sent = changing.then(run).finally(() => {
-    if (target?.saving) target.saving--;
+  // A change never stops the ones after it.
+  const ran = changing.then(run).catch((error: Error) => error.message);
+  const sent = ran.then((why) => {
+    if (target?.saving && --target.saving === 0) target.leaving = false;
+    if (why === "") letRefusedGo(older);
+    else notices.add(why);
+    drawNote();
+    return why;
   });
-  changing = sent.catch(() => false);
+  changing = sent;
   // After what the field does with the answer.
   void sent.then(() => setTimeout(settle));
   return sent;
@@ -388,95 +458,69 @@ function inTurn(run: () => Promise<boolean>): Promise<boolean> {
 
 /**
  * Change the panel's element, one change at a time: the next waits until the
- * one before is answered, so a quick second click is never dropped. True when
- * the change was saved.
+ * one before is answered, so a quick second click is never dropped. Answers
+ * why it was not saved, "" when it was.
  */
-function change(body: Change): Promise<boolean> {
+function change(body: Change): Promise<string> {
   const target = subject;
-  if (!target) {
-    tell("Select an element first, then try once more.");
-    return Promise.resolve(false);
-  }
+  if (target && (body.op === "step" || body.op === "remove"))
+    target.leaving = true;
   return inTurn(async () => {
-    const saved = await send(target, body);
+    if (!target) return "Select an element first, then try once more.";
+    const why = await send(target, body);
     // A list or a switch shows what was picked at once: it is drawn as the
     // file has it.
-    waiting ||= !saved;
-    return saved;
+    waiting ||= why !== "";
+    return why;
   });
 }
 
 /** Send a change for an element, and tell the canvas its new mark. */
-async function send(target: Subject, body: Change): Promise<boolean> {
-  const { at: from, version } = target;
+async function send(target: Subject, body: Change): Promise<string> {
+  const { at: from, version, look } = target;
   // Deleted: a second Delete has nothing left to do. Otherwise its place is
   // not known (moved beside its twin), and the change is not made unsaid.
   if (from === null) {
-    if (!(target.removed && body.op === "remove"))
-      tell(
-        "The last change was not made. Select the element again, then try once more.",
-      );
-    return false;
+    return target.removed && body.op === "remove"
+      ? ""
+      : "The last change was not made. Select the element again, then try once more.";
   }
-  tell("");
-  const refuse = (why: string): false => {
-    tell(
-      from === lastPick?.at
-        ? why
-        : `The change to the element selected before was not made. ${why}`,
-    );
-    return false;
-  };
-  try {
-    const response = await fetch("/api/element", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        at: from,
-        version,
-        componentVersion: target.component,
-        ...body,
-      }),
-      signal: AbortSignal.timeout(CHANGE_MS),
-    });
-    const data = (await response.json()) as {
-      at?: string | null;
-      version: string;
-      componentVersion?: string;
-      error?: string;
-      warnings?: string[];
-    };
-    if (!response.ok)
-      return refuse(data.error ?? `The studio answered ${response.status}.`);
-    tell(data.warnings?.join(" ") ?? "");
-    const at = data.at ?? null;
-    const component = target.component;
-    // The same place in the same version is the same element, also when it was
-    // selected again while the change waited.
-    for (const one of new Set([target, subject])) {
-      if (one?.at === from && one.version === version)
-        Object.assign(one, {
-          at,
-          version: data.version,
-          removed: body.op === "remove",
-        });
-      // A version is its text's hash, so an equal one is the same component.
-      if (one && data.componentVersion && one.component === component)
-        one.component = data.componentVersion;
-    }
-    // What is shown and not saved yet follows the element to its new place.
-    if (previewing) preview(previewing);
-    document.dispatchEvent(
-      new CustomEvent("studio:changed", {
-        detail: { from, was: version, at, version: data.version },
-      }),
-    );
-    return true;
-  } catch (error) {
-    if ((error as Error).name !== "TimeoutError") return refuse(NO_ANSWER);
-    tell(TOO_LATE);
-    return false;
+  const property = body.op === "variant-style" ? String(body.property) : "";
+  const was = target.styles?.[property] ?? "";
+  const data = await post("/api/element", { at: from, version, was, ...body });
+  if (data.error !== undefined || data.version === undefined) {
+    const why = data.error ?? "The studio gave no version.";
+    return from === lastPick?.at
+      ? why
+      : `The change to the element selected before was not made. ${why}`;
   }
+  for (const each of data.warnings ?? []) notices.add(each);
+  const at = data.at ?? null;
+  // The same place in the same version is the same element, also when it was
+  // selected again while the change waited; the same of a variant's style.
+  for (const one of new Set([target, subject])) {
+    if (one?.at === from && one.version === version)
+      Object.assign(one, {
+        at,
+        version: data.version,
+        removed: body.op === "remove",
+      });
+    if (
+      property &&
+      one?.styles &&
+      one.look === look &&
+      (one.styles[property] ?? "") === was
+    )
+      one.styles[property] = String(body.value ?? "");
+  }
+  // What is shown and not saved yet follows the element to its new place.
+  if (previewing) preview(previewing);
+  document.dispatchEvent(
+    new CustomEvent("studio:changed", {
+      detail: { from, was: version, at, version: data.version },
+    }),
+  );
+  return "";
 }
 
 /**
@@ -489,33 +533,16 @@ async function send(target: Subject, body: Change): Promise<boolean> {
 const changeToken = (
   token: Token,
   next: (was: string) => string,
-): Promise<boolean> =>
+): Promise<string> =>
   inTurn(async () => {
-    tell("");
-    const value = next(token.value);
-    try {
-      const response = await fetch("/api/tokens", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: token.name, value, was: token.value }),
-        signal: AbortSignal.timeout(CHANGE_MS),
-      });
-      const data = (await response.json()) as {
-        error?: string;
-        warnings?: string[];
-      };
-      if (!response.ok) {
-        tell(data.error ?? `The studio answered ${response.status}.`);
-        return false;
-      }
-      tell(data.warnings?.join(" ") ?? "");
-      token.value = value;
-      waiting = true;
-      return true;
-    } catch (error) {
-      tell((error as Error).name === "TimeoutError" ? TOO_LATE : NO_ANSWER);
-      return false;
-    }
+    const { name, value: was } = token;
+    const value = next(was);
+    const data = await post("/api/tokens", { name, value, was });
+    if (data.error !== undefined) return data.error;
+    for (const each of data.warnings ?? []) notices.add(each);
+    token.value = value;
+    waiting = true;
+    return "";
   });
 
 /* ---- The color picker: a swatch per color, previewed live ---- */
@@ -569,7 +596,7 @@ function swatchFor(
   property: string,
   swatch: Swatch,
   previewAs: { property: string; variant: string | null },
-  save: (hex: string) => Promise<boolean>,
+  save: Save,
 ): HTMLElement {
   const suffix = swatch.side ? `-${swatch.side}` : "";
   const side = swatch.side ? ` (${swatch.side})` : "";
@@ -620,7 +647,7 @@ function addSwatches(
   row: HTMLElement,
   property: string,
   value: string,
-  save: (value: string) => Promise<boolean>,
+  save: Save,
 ): void {
   const field = part<HTMLInputElement>(row, "value");
   const picker = pickerFor(property, value, tokens?.tokens ?? []);
@@ -715,7 +742,7 @@ function addProp(
   name: string,
   value: string,
   placeholder: string,
-  save: (value: string) => Promise<boolean>,
+  save: Save,
 ): void {
   const row = clone(prop);
   part(row, "name").textContent = say(humanize(name), name);
@@ -807,8 +834,8 @@ function addSetting(setting: Setting): void {
 }
 
 /** What saves a style property of the rule shown; set by addStyleFields. */
-let saveStyle: (property: string, value: string) => Promise<boolean> = () =>
-  Promise.resolve(false);
+let saveStyle: (property: string, value: string) => Promise<string> = () =>
+  Promise.resolve("");
 
 /**
  * One style row: the property, its value field with the token choice
@@ -830,7 +857,7 @@ const NUDGE_HINT =
 function nudgeable(
   input: HTMLInputElement,
   show: (value: string) => void,
-  save: (value: string) => Promise<boolean>,
+  save: Save,
 ): void {
   saves(input, save);
   input.title = NUDGE_HINT;
@@ -906,19 +933,16 @@ function addStyleRow(property: string, value: string, added = false): void {
         now[index] = box.value;
         return shorthandOf(now);
       };
-      const saveSide = (side: string): Promise<boolean> => {
+      const saveSide = (side: string): Promise<string> => {
         if (isOneSide(side)) {
           input.value = composed();
           return commit(input, save);
         }
-        // Said in its turn, after a change still on its way: that change's
-        // own answer clears the note, and would take this with it.
-        return inTurn(async () => {
-          tell(
+        return inTurn(() =>
+          Promise.resolve(
             `${property} ${NAMES[index]} takes one value, such as 8px or a token. "${side}" is more than one.`,
-          );
-          return false;
-        });
+          ),
+        );
       };
       fill(box, sides[index]!);
       box.setAttribute("aria-label", `${property} ${NAMES[index]}`);
@@ -939,6 +963,7 @@ function addStyleRow(property: string, value: string, added = false): void {
       row.remove();
       under?.remove();
       offerStyles();
+      addStyle.focus();
     }
   });
   const select = part<HTMLSelectElement>(row, "token");
@@ -1011,7 +1036,7 @@ addStyle.addEventListener("change", () => {
 function addStyleFields(
   rule: Record<string, string>,
   added: string[],
-  save: (property: string, value: string) => Promise<boolean>,
+  save: (property: string, value: string) => Promise<string>,
 ): void {
   saveStyle = save;
   for (const [property, value] of Object.entries(rule)) {
@@ -1099,8 +1124,12 @@ function draw(details: Details, pick: Pick): void {
     : null;
   shown = details;
   if (!subject || !same) subject = { at: details.at, version: details.version };
-  subject.component = details.variant?.version;
+  const { component, current, style } = details.variant ?? {};
+  subject.look = `${component} ${current}`;
+  subject.styles = { ...style };
   drawnPick = pick;
+  // Every field is drawn from the file.
+  refused.clear();
   // Simple words name it as a visitor sees it; advanced, by its tag.
   heading.textContent = say(
     elementName(details.tag, details.component !== null),
@@ -1243,19 +1272,21 @@ function draw(details: Details, pick: Pick): void {
 /**
  * The control that had the keyboard was drawn again: its new one gets it, at
  * the same caret. When the drawing took it away (a style taken off, a form
- * that did its work), a list near it does: on the page, Backspace would
- * delete the selected element.
+ * that did its work) or turned it off (Move up, at the top), a list does: on
+ * the page, Backspace would delete the selected element, and in a text the
+ * next key would type.
  */
 function keepKeyboard(
   had: HTMLElement | null,
   caret: readonly [number | null, number | null] | null,
 ): void {
-  if (!had || had.checkVisibility()) return;
-  const usable = (element: HTMLElement | null) => element?.checkVisibility();
+  const usable = (element: HTMLElement | null) =>
+    element?.checkVisibility() && !element.matches(":disabled");
+  if (!had || usable(had)) return;
   const again = byTestId(had.dataset.testid ?? "");
   const next = usable(again)
     ? again
-    : [addStyle, variant, text, heading].find(usable);
+    : [addStyle, variant, insertName, heading].find(usable);
   next?.focus();
   if (next === again && isField(again) && caret && caret[0] !== null)
     again.setSelectionRange(caret[0], caret[1]);
@@ -1363,7 +1394,7 @@ document.addEventListener("studio:mode", () => {
 
 /**
  * Read the selection and draw it, unless the panel must wait (its rule is
- * stated above). `chosen` is true when the person just selected it.
+ * stated above).
  */
 async function show(pick: Pick | null, chosen = false): Promise<void> {
   const mine = ++turn;
@@ -1371,10 +1402,10 @@ async function show(pick: Pick | null, chosen = false): Promise<void> {
   waiting = false;
   if (pick === null) {
     hide();
-    note.textContent = notice;
+    drawNote();
     return;
   }
-  if (!chosen && mustWait(pick.at)) {
+  if (mustWait(pick.at, chosen)) {
     waiting = true;
     return;
   }
@@ -1389,7 +1420,7 @@ async function show(pick: Pick | null, chosen = false): Promise<void> {
     const data = (await response.json()) as Details & { error?: string };
     if (mine !== turn) return;
     // Used since the reading began: it is read again after that.
-    if (chosen ? inUse() : mustWait(pick.at)) {
+    if (mustWait(pick.at, chosen)) {
       waiting = true;
       return;
     }
@@ -1402,8 +1433,8 @@ async function show(pick: Pick | null, chosen = false): Promise<void> {
       note.textContent = data.error ?? "That could not be selected.";
       return;
     }
-    note.textContent = notice;
     draw(data, pick);
+    drawNote();
     document.dispatchEvent(
       new CustomEvent("studio:described", {
         detail: { frame: pick.frame, at: data.at, version: data.version },
@@ -1411,7 +1442,8 @@ async function show(pick: Pick | null, chosen = false): Promise<void> {
     );
   } catch {
     if (mine === turn) {
-      note.textContent = notice || "The studio's server is not answering.";
+      drawNote();
+      note.textContent ||= "The studio's server is not answering.";
     }
   }
 }
@@ -1428,8 +1460,9 @@ document.addEventListener("studio:pick", (event) => {
     // color not picked yet, taken off the frames.
     const field = document.activeElement;
     if (inspector.contains(field) && isField(field)) field.blur();
-    notice = "";
-    letRefusedGo();
+    pressing = false;
+    notices.clear();
+    letRefusedGo(refused);
   }
   reading = show(next, !same);
 });
@@ -1459,8 +1492,8 @@ newVariant.addEventListener("submit", (event) => {
   if (!shown?.variant) return;
   const name = newVariantName.value;
   newVariantName.defaultValue = name;
-  void change({ op: "new-variant", name }).then((made) => {
-    if (!made) newVariantName.defaultValue = "";
+  void change({ op: "new-variant", name }).then((why) => {
+    if (why) newVariantName.defaultValue = "";
   });
 });
 newVariantCancel.addEventListener("click", () => {
@@ -1567,8 +1600,12 @@ document.addEventListener("studio:act", (event) => {
   }
   void selectionRead().then(() => {
     if (subject?.at === at) void change(detail);
-    else if (subject)
-      tell("The change was not made: another element was selected first.");
+    else if (subject) {
+      notices.add(
+        "The change was not made: another element was selected first.",
+      );
+      drawNote();
+    }
   });
 });
 // Insert, Block below this: the list of blocks to add, with the keyboard.

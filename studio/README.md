@@ -153,7 +153,8 @@ The rules, each with the message the studio shows:
 - A project with `scoping.inheritAttributes: false`: `This project turns attribute inheritance off …, so data-variant on a tag never reaches the component's root. Variants need it on.`
 - A **shared** component (in a folder outside the project) takes variants like any other, and the panel says other sites that use the folder get the variant too. They show it only where they pick it; an edit to its rule reaches every site that does.
 - Taking a variant off its **last use does not delete its rule**: it stays in the component for the next use. Delete it in the source.
-- A change to a variant gives back the component file's version the panel read; when the component changed since, it is refused with `<file> changed since this was drawn. Select the element again.`, as every other change is.
+- A change to a variant's style gives back the value the property had. When the property has another value by then, the change is refused with `<file> changed since this was drawn. Select the element again.`, as every other change is; what else changed in the component (another rule, a save hook's formatting) is kept. An agent's `change_element` gives back the component file's version instead.
+- A text that was refused stays in its field, underlined, with the reason in the panel's note, until a later change is saved or an element is selected.
 
 ## The color picker
 

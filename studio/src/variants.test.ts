@@ -248,6 +248,44 @@ test("a style asked for one variant is refused when the tag picks another", asyn
   expect(read(CARD_FILE)).toContain("color: red;");
 });
 
+test("a style set over the value it had is made when only the rest of the component changed", async () => {
+  const { describe, read, project } = setup();
+  const first = await describe(0);
+  await changeElement(project, first.at, first.version, {
+    op: "new-variant",
+    name: "featured",
+  });
+  const now = await describe(0);
+  const set = (was: string, value: string) =>
+    changeElement(project, now.at, now.version, {
+      op: "variant-style",
+      variant: "featured",
+      property: "color",
+      value,
+      was,
+    });
+  const theirs = (from: string, to: string) =>
+    writeFileSync(
+      join(project.root, CARD_FILE),
+      read(CARD_FILE).replace(from, to),
+    );
+  await set("", "red");
+  // Someone else changes another rule: it is kept, and the style is set.
+  theirs("gray", "silver");
+  await set("red", "green");
+  expect(read(CARD_FILE)).toContain("silver");
+  expect(read(CARD_FILE)).toContain("color: green;");
+  // The same style set by someone else is never overwritten.
+  theirs("color: green;", "color: teal;");
+  const component = read(CARD_FILE);
+  for (const was of ["green", ""]) {
+    await expect(set(was, "black")).rejects.toThrow(
+      `${CARD_FILE} changed since this was drawn. Select the element again.`,
+    );
+  }
+  expect(read(CARD_FILE)).toBe(component);
+});
+
 test("a component with no style block gets one for its first variant", async () => {
   const bare =
     '<article class="card">\n  <h2 data-bascik-prop-title>Untitled</h2>\n</article>\n';
@@ -353,9 +391,13 @@ test("a variant change from the canvas is checked", () => {
   expect(
     readChange({ op: "new-variant", name: "x", componentVersion: "abc" }),
   ).toEqual({ op: "new-variant", name: "x", componentVersion: "abc" });
+  expect(readChange({ op: "new-variant", name: "x" })).toEqual({
+    op: "new-variant",
+    name: "x",
+  });
   for (const body of [
     { op: "variant" },
-    { op: "new-variant", name: "x" },
+    { op: "new-variant", name: "x", componentVersion: 1 },
     { op: "variant-style", property: "color", value: "red" },
   ]) {
     expect(() => readChange(body)).toThrow(

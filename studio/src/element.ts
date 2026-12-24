@@ -444,7 +444,7 @@ export type ElementChange =
   /** Pick one of the component's variants for this tag, or none (null). */
   | { op: "variant"; name: string | null }
   /** Add an empty variant to the component, and pick it for this tag. */
-  | { op: "new-variant"; name: string; componentVersion: string }
+  | { op: "new-variant"; name: string; componentVersion?: string }
   /** Set a property of the variant this tag picks, in the component. */
   | {
       op: "variant-style";
@@ -452,7 +452,10 @@ export type ElementChange =
       variant?: string;
       property: string;
       value: string | null;
-      componentVersion: string;
+      /** Set only when the component's file is this version, or, given `was`,
+          when the property still has that value ("" for not set). */
+      componentVersion?: string;
+      was?: string;
     };
 
 /** What Bascik takes as a prop's name, lowercase as a tag's attributes are read. */
@@ -504,15 +507,21 @@ export function readChange(body: Record<string, unknown>): ElementChange {
   if (
     op === "new-variant" &&
     isText(body.name) &&
-    isText(body.componentVersion)
+    (body.componentVersion === undefined || isText(body.componentVersion))
   ) {
-    return { op, name: body.name, componentVersion: body.componentVersion };
+    return {
+      op,
+      name: body.name,
+      ...(body.componentVersion === undefined
+        ? {}
+        : { componentVersion: body.componentVersion }),
+    };
   }
   if (
     op === "variant-style" &&
     isText(body.property) &&
     textOrNull(body.value) &&
-    isText(body.componentVersion) &&
+    (isText(body.componentVersion) || isText(body.was)) &&
     (body.variant === undefined || isText(body.variant))
   ) {
     return {
@@ -520,7 +529,10 @@ export function readChange(body: Record<string, unknown>): ElementChange {
       ...(body.variant === undefined ? {} : { variant: body.variant }),
       property: body.property,
       value: body.value,
-      componentVersion: body.componentVersion,
+      ...(isText(body.componentVersion)
+        ? { componentVersion: body.componentVersion }
+        : {}),
+      ...(isText(body.was) ? { was: body.was } : {}),
     };
   }
   throw new Error("That is not a change the studio makes.");
@@ -670,10 +682,12 @@ async function variantStyle(
   const component = await taggedComponent(project, element.tag);
   const names = variantsOf(component.html, component.base);
   const tag = `<${element.tag}>`;
-  if (textHash(component.html) !== change.componentVersion) {
-    throw new Error(
-      `${component.file} changed since this was drawn. Select the element again.`,
-    );
+  const stale = `${component.file} changed since this was drawn. Select the element again.`;
+  if (
+    change.componentVersion !== undefined &&
+    textHash(component.html) !== change.componentVersion
+  ) {
+    throw new Error(stale);
   }
   const current = currentVariant(element);
   if (current === null || !names.includes(current)) {
@@ -688,9 +702,17 @@ async function variantStyle(
       `This ${tag} now picks the variant "${current}", not "${change.variant}". The change was not made.`,
     );
   }
+  const selector = variantSelector(component.base, current);
+  if (
+    change.was !== undefined &&
+    (readRule(component.html, selector)[change.property] ?? "") !==
+      change.was.trim()
+  ) {
+    throw new Error(stale);
+  }
   const after = setRule(
     component.html,
-    variantSelector(component.base, current),
+    selector,
     change.property,
     change.value,
   );
