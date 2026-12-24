@@ -1,12 +1,24 @@
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { describe, it, expect } from "vitest";
+import { availableDevPort } from "./lib/adapter-dev-platform.ts";
 import {
+  BASCIK_CLI,
   buildScriptFixtureRoot,
   cleanupFixture,
   createFixtureDirs,
   readDistHtml,
+  readFixtureFile,
   runRealBuildScriptBuild,
   writeFixtureFile,
 } from "./lib/build-script-isolation.fixtures.ts";
+import { BASCIK_OWN_VARIABLES } from "./lib/environment.ts";
+import { LEAK_GUARD_ENV } from "./lib/process-leak-guard.test-helper.ts";
+
+const execFileAsync = promisify(execFile);
 
 /**
  * Environment-aware build-script cache keys. A build script that reads a
@@ -166,48 +178,135 @@ ${body}
     }
   }, 90000);
 
-  it("is silent for every variable that Bascik or Node adds to a script's environment", async () => {
+  it("knows every variable that Bascik gives a script, in every mode and with every flag that sets one", async () => {
     const root = buildScriptFixtureRoot("env-own-variables");
-    const flags = [
-      "--site-url=https://example.com",
-      "--log-level=info",
-      "--log=build.log",
-    ];
+    // Only what a process needs to start, so that no name in the shell that
+    // runs this test hides one Bascik adds. The leak guard finds its processes by the marker.
+    const env: NodeJS.ProcessEnv = {};
+    for (const name of ["PATH", "TMPDIR", "TEMP", "TMP", LEAK_GUARD_ENV])
+      if (process.env[name] !== undefined) env[name] = process.env[name];
+    // What the system itself adds to a process started with that environment.
+    const { stdout: names } = await execFileAsync(
+      process.execPath,
+      ["-p", "JSON.stringify(Object.keys(process.env))"],
+      { env },
+    );
+    const systemNames = new Set<string>(JSON.parse(names));
+
+    // Each script records the names it is given, and reads every listed one.
+    const record = `
+      import { appendFileSync } from "node:fs";
+      const record = () => appendFileSync("given.txt", Object.keys(process.env).join("\\n") + "\\n");
+      const reads = () => [${[...BASCIK_OWN_VARIABLES].map((name) => `process.env.${name}`).join(", ")}];`;
+    const given = async (): Promise<string[]> => {
+      const lines = (await readFixtureFile(root, "given.txt")).trim();
+      await rm(join(root, "given.txt"));
+      return [...new Set(lines.split("\n"))].filter(
+        (name) => !systemNames.has(name),
+      );
+    };
+
+    /** Run the CLI until it ends, or until it prints `stopAt`; returns what it printed. */
+    const run = async (args: string[], stopAt?: string): Promise<string> => {
+      const child = spawn(process.execPath, [BASCIK_CLI, ...args], {
+        cwd: root,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let output = "";
+      const collect = (chunk: Buffer) => {
+        output += chunk;
+        if (stopAt && output.includes(stopAt)) child.kill();
+      };
+      child.stdout.on("data", collect);
+      child.stderr.on("data", collect);
+      const timer = setTimeout(() => child.kill(), 60_000);
+      const [code] = await once(child, "close");
+      clearTimeout(timer);
+      if (stopAt) expect(output).toContain(stopAt);
+      else expect(code, output).toBe(0);
+      return output;
+    };
+
     try {
       await createFixtureDirs(root);
-      await writeConfig(root, "{ enabled: true }");
       await writeFixtureFile(
         root,
-        "src/pages/index.html",
-        page(
-          "home",
-          "export default () => `<pre>${Object.keys(process.env).join(' ')}</pre>`;",
-        ),
+        "bascik.config.js",
+        `module.exports = {
+  scripts: { cache: { enabled: true } },
+  pipeline: { workers: false, exec: [{ script: "scripts/record.mjs", phase: "pre" }] },
+};`,
       );
-      await runRealBuildScriptBuild(root, flags);
-      const given = /<pre>([^<]*)/
-        .exec(await readDistHtml(root))![1]
-        .split(/\s+/)
-        // What a build cannot be given twice: the names this test run has already.
-        .filter((name) => process.env[name] === undefined);
-      // Set by a run of its own kind only: a dynamic route, or an exec script.
-      const all = [...given, "BASCIK_ROUTE", "BASCIK_OUT_DIR"];
-      expect(all).toEqual(
-        expect.arrayContaining(["BASCIK_PAGE_FILE", "BASCIK_SITE_URL"]),
+      await writeFixtureFile(
+        root,
+        "scripts/record.mjs",
+        `${record}\nrecord();`,
+      );
+      await writeFixtureFile(
+        root,
+        "src/pages/[slug].html",
+        `<!DOCTYPE html><html lang="en"><head><title>own</title></head><body>
+<script data-bascik-routes>${record}
+export default () => { record(); return [{ params: { slug: "one" } }]; };
+</script>
+<script data-bascik-build>${record}
+export default () => { record(); return String(reads().length); };
+</script>
+</body></html>`,
+      );
+      // Its runtime ends at once, which ends adapter dev mode.
+      await writeFixtureFile(
+        root,
+        "adapter.mjs",
+        `import { mkdir } from "node:fs/promises";
+export default {
+  name: "test",
+  async build({ outDir }) {
+    await mkdir(outDir, { recursive: true });
+    return { publicDir: outDir };
+  },
+  dev: async () => ({ command: process.execPath, args: ["-e", ""], cwd: process.cwd() }),
+};`,
       );
 
-      await writeFixtureFile(
-        root,
-        "src/pages/index.html",
-        page(
-          "home",
-          `export default () => String([${all.map((name) => `process.env.${name}`).join(", ")}].length);`,
-        ),
-      );
-      const { stderr } = await runRealBuildScriptBuild(root, flags);
-      expect(undeclaredWarnings(stderr)).toEqual([]);
+      const site = "--site-url=https://example.com";
+      const level = "--log-level=warn";
+      const port = `--port=${await availableDevPort()}`;
+      const modes: [args: string[], stopAt?: string][] = [
+        [["--build", site, level, "--log=build.log"]],
+        [
+          [
+            site,
+            level,
+            port,
+            "--host=127.0.0.1",
+            "--allowed-hosts=example.com",
+            "--no-pin",
+          ],
+          "Server running at",
+        ],
+        [["--target=./adapter.mjs", port]],
+      ];
+      const seen = new Set<string>();
+      for (const [args, stopAt] of modes) {
+        const output = await run(args, stopAt);
+        const names = await given();
+        // A name missing from the list would give a site a false warning.
+        expect(
+          names.filter((name) => !BASCIK_OWN_VARIABLES.has(name)),
+          args.join(" "),
+        ).toEqual([]);
+        expect(names).toContain("BASCIK_PAGE_FILE");
+        expect(undeclaredWarnings(output)).toEqual([]);
+        for (const name of names) seen.add(name);
+      }
+      // And nothing is listed that Bascik does not set, but for its settings.
+      expect(
+        [...BASCIK_OWN_VARIABLES].filter((name) => !seen.has(name)),
+      ).toEqual(["BASCIK_EVENTS", "BASCIK_MAX_CHILD_PROCESSES"]);
     } finally {
       await cleanupFixture(root);
     }
-  }, 90000);
+  }, 120000);
 });

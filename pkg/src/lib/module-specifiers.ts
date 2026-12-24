@@ -350,9 +350,10 @@ export const findCallArgumentStringLiterals = (
 /**
  * The names of the environment variables the source reads where the name is
  * written out: `process.env.NAME`, `process.env["NAME"]`, and
- * `const { NAME } = process.env`. An assignment (`process.env.NAME = x`) is
- * not a read. The tokens hold no comment or string text, so a mention there
- * is not a read either. One pass over the tokens.
+ * `const { NAME } = process.env`. An assignment (`process.env.NAME = x`) or
+ * a `delete` is not a read. A read after an assignment still counts: the
+ * assignment may not have run. The tokens hold no comment or string text, so
+ * a mention there is not a read either. One pass over the tokens.
  */
 const environmentReadsFromTokens = (tokens: Token[]): string[] => {
   const names = new Set<string>();
@@ -401,7 +402,10 @@ const environmentReadsFromTokens = (tokens: Token[]): string[] => {
     if (name === undefined) continue;
     const isAssigned =
       punctuationAt(next) === "=" && punctuationAt(next + 1) !== "=";
-    if (!isAssigned) names.add(name);
+    const isDeleted =
+      tokens[index - 1]?.type === "identifier" &&
+      tokens[index - 1].value === "delete";
+    if (!isAssigned && !isDeleted) names.add(name);
   }
   return [...names];
 };

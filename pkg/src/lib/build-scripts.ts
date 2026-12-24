@@ -60,7 +60,8 @@ import {
   padToSourcePosition,
 } from "./directive-source.ts";
 import { BascikConfig } from "./config.ts";
-import { getSiteUrl, VARIABLES_BASCIK_SETS } from "./environment.ts";
+import { BASCIK_OWN_VARIABLES, getSiteUrl } from "./environment.ts";
+import { shouldLog } from "./log-level.ts";
 import { cleanStackTrace, remapRewrittenColumns } from "./stack-trace.ts";
 import { computePagePath } from "./routes.ts";
 import { echoScriptOutput, runDirectiveHandler } from "./script-runner.ts";
@@ -548,15 +549,17 @@ const CODE_FILE_RE = /\.[cm]?[jt]sx?$/;
  * Warn, once per variable and run, about each environment variable that
  * `file` reads and the cache key leaves out: a build with another value can
  * reuse output made with the old one. Advisory only; it never fails a build.
- * Called only for scripts whose output is cached.
+ * Called only for scripts whose output is cached. It is a warning, so
+ * `logging.level` `error` or `silent` hides it.
  */
 const warnUndeclaredEnvironment = (
   reads: readonly string[],
   file: string,
 ): void => {
+  if (!shouldLog(BascikConfig.logging?.level, "warn")) return;
   const declared = BascikConfig.scripts?.cache?.environment;
   for (const name of reads) {
-    if (VARIABLES_BASCIK_SETS.has(name) || declared?.includes(name)) continue;
+    if (BASCIK_OWN_VARIABLES.has(name) || declared?.includes(name)) continue;
     warnOnce(
       `undeclared-environment:${name}`,
       `[bascik] warning: a build script reads process.env.${name} (in "${file}") but "${name}" is not declared in scripts.cache.environment, ` +

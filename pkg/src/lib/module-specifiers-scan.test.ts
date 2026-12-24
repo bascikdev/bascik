@@ -80,6 +80,10 @@ describe("scanScript environmentReads", () => {
     ["process.env.A + process.env.B + process.env.A", ["A", "B"]],
     ["`<b>${process.env.BRAND}</b>`", ["BRAND"]],
     ["process.env.BRAND ||= 'x'", ["BRAND"]],
+    // The assignment may not have run, so the read counts.
+    ["if (x) process.env.BRAND = 'a'; f(process.env.BRAND)", ["BRAND"]],
+    ["delete process.env.A; f(process.env.B)", ["B"]],
+    ["delete cache[process.env.BRAND]", ["BRAND"]],
     ["const { BRAND } = process.env;", ["BRAND"]],
     [
       "const { BRAND, SITE_NAME: name = pick(one, two), LOGO = 'a', ...rest } = process.env;",
@@ -97,6 +101,8 @@ describe("scanScript environmentReads", () => {
     "`process.env.BRAND`",
     "/process.env.BRAND/",
     "process.env.BRAND = 'x'",
+    "delete process.env.BRAND",
+    "delete process.env['BRAND']",
     "process.env[name]",
     "process.env",
     "({ ...process.env })",

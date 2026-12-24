@@ -3094,6 +3094,28 @@ describe("scripts.cache.environment", () => {
       expect(await warningsFor('readFile("./content/guide.md")')).toEqual([]);
     });
 
+    it("follows logging.level: shown at warn, hidden at error and silent", async () => {
+      const logging = BascikConfig.logging;
+      try {
+        for (const level of ["silent", "error"] as const) {
+          (BascikConfig as any).logging = { level };
+          expect(await warningsFor("f(process.env.BRAND)")).toEqual([]);
+        }
+        (BascikConfig as any).logging = { level: "warn" };
+        expect(await warningsFor("f(process.env.BRAND)")).toHaveLength(1);
+      } finally {
+        (BascikConfig as any).logging = logging;
+      }
+    });
+
+    it("is silent for Bascik's own settings", async () => {
+      expect(
+        await warningsFor(
+          "f(process.env.BASCIK_EVENTS, process.env.BASCIK_MAX_CHILD_PROCESSES)",
+        ),
+      ).toEqual([]);
+    });
+
     it("is silent for output that is never reused", async () => {
       cache({ enabled: false });
       await warningsFor("f(process.env.BRAND)");

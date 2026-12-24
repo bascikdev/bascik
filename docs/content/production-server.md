@@ -207,7 +207,7 @@ When `http.compression: true` is enabled (the default):
 
 - Static HTML pages are pre-compressed with both Brotli and Gzip in the background at startup.
 - The server reads each request's `Accept-Encoding` header and picks the best match: Brotli for modern browsers, Gzip for legacy clients, proxies, and crawlers that do not advertise `br`, and uncompressed bytes otherwise. Each variant carries its own `ETag`.
-- Text assets up to 2 MiB are compressed on first request, at full quality, and kept in memory.
+- Text assets up to 2 MiB are compressed on first request and kept in memory.
 - Pages with server or stream scripts are sent uncompressed.
 
 ## In-Memory Caching & ETags

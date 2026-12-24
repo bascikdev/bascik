@@ -30,14 +30,21 @@ import { resolveCliAction } from "./cli.ts";
 export const SITE_URL_ENV_VAR = "BASCIK_SITE_URL";
 
 /**
- * The variables Bascik sets itself: for each script it runs, for every
- * process it starts, or from a command-line flag. A build script that reads
- * one has nothing to declare. `build-script-env-cache.integration.test.ts`
- * checks this list against what a real build script is given. A name of the
- * site's own is not here, whatever its prefix, and neither is `NODE_ENV`:
- * nothing in Bascik or Node sets it.
+ * Bascik's own variables. A build script that reads one has nothing to
+ * declare in `scripts.cache.environment`. There are two kinds:
+ *
+ * - Those Bascik sets: for each script it runs, for every process it starts,
+ *   or from a command-line flag. `build-script-env-cache.integration.test.ts`
+ *   compares them with what real scripts are given by `--build`, the dev
+ *   server, and an adapter's dev build, with every flag that sets one. A new
+ *   flag that sets a variable goes into that test too.
+ * - Settings only the user sets, which tune how Bascik runs and not what a
+ *   site says. Declaring one would run every script again whenever it changes.
+ *
+ * A name of the site's own is not here, whatever its prefix, and neither is
+ * `NODE_ENV`: nothing in Bascik or Node sets it.
  */
-export const VARIABLES_BASCIK_SETS: ReadonlySet<string> = new Set([
+export const BASCIK_OWN_VARIABLES: ReadonlySet<string> = new Set([
   "BASCIK_PAGE_PATH",
   "BASCIK_PAGE_FILE",
   "BASCIK_SOURCE_FILE",
@@ -48,6 +55,8 @@ export const VARIABLES_BASCIK_SETS: ReadonlySet<string> = new Set([
   SITE_URL_ENV_VAR,
   "BASCIK_BUILD",
   "BASCIK_SERVER",
+  // The build that adapter dev mode (`bascik --target <adapter>`) starts.
+  "BASCIK_ADAPTER_DEV",
   "BASCIK_BUILD_LOG",
   "BASCIK_SERVER_PORT",
   "BASCIK_SERVER_HOST",
@@ -62,6 +71,9 @@ export const VARIABLES_BASCIK_SETS: ReadonlySet<string> = new Set([
   "FORCE_COLOR",
   "NO_COLOR",
   "NODE_COMPILE_CACHE",
+  // Settings only the user sets.
+  "BASCIK_EVENTS",
+  "BASCIK_MAX_CHILD_PROCESSES",
 ]);
 
 export interface EnvFlags {

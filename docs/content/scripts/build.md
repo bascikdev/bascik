@@ -634,15 +634,23 @@ export default defineConfig({
 });
 ```
 
-When a declared variable's value changes, the script re-runs. Unchanged values reuse the cached output.
+When a declared variable's value changes, the script re-runs.
 
 - Only exact names are supported; globs are not.
 - The resolved value reflects the same precedence as the rest of Bascik: a real shell environment variable beats a `.env` file value, and a later `--env-file` beats an earlier one.
 - Values are hashed into the key and never persisted or displayed, so it is safe to declare secrets.
 - Missing and empty are distinct: a variable that is unset produces a different key than one set to an empty string.
-- Declaration order does not matter; the key is deterministic.
+- Declaration order does not matter.
 
-Bascik warns once about each variable you did not declare, and names it. It sees `process.env.NAME`, `process.env["NAME"]`, and `const { NAME } = process.env` in the script and the local files it imports. The warning never fails the build. Variables Bascik sets, such as `BASCIK_PAGE_PATH`, need no declaration.
+For cached scripts, Bascik warns once about each variable you did not declare. The warning never fails the build. It covers these forms in the script and the local files it imports:
+
+- `process.env.NAME`
+- `process.env["NAME"]`
+- `const { NAME } = process.env`
+
+It misses other forms, such as `const env = process.env` and `import { env } from "node:process"`.
+
+It also names a variable the script sets itself; declaring that is harmless. Bascik's own variables, such as `BASCIK_PAGE_PATH`, need no declaration.
 
 To clear the cache manually:
 
