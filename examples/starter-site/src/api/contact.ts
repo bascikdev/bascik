@@ -133,8 +133,10 @@ ${value}</textarea>
     html`<p>${message}</p>
       ${
         inputs.length
-          ? html`<form method="post">
-              ${inputs}<button>Send again</button>
+          ? html`<form method="post" data-testid="contact-page-form">
+              ${inputs}<button data-testid="contact-page-submit">
+                Send again
+              </button>
             </form>`
           : ""
       }`,
@@ -198,10 +200,14 @@ function page(status: number, body: unknown): Response {
         </style>
       </head>
       <body>
-        <main>
+        <main data-testid="contact-page">
           <h1>Your message</h1>
           ${body}
-          <p><a href="../">Back to the website</a></p>
+          <p>
+            <a href="../" data-testid="contact-page-back"
+              >Back to the website</a
+            >
+          </p>
         </main>
       </body>
     </html>`;
