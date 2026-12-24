@@ -56,14 +56,14 @@
   },
   "devDependencies": {
     "@bascik/bascik": "^1.2.0",
-    "@playwright/test": "^1.65.1",
-    "@types/node": "^24.19.1",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^24.19.5",
     "@vitest/coverage-v8": "^5.1.1",
-    "miniflare": "4.20260730.0",
+    "miniflare": "5.20261210.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8",
+    "vite": "^8.4.4",
     "vitest": "^5.1.1",
-    "wrangler": "^4.168.0"
+    "wrangler": "^4.173.1"
   },
   "publishConfig": {
     "access": "public"
