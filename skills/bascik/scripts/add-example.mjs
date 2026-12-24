@@ -30,6 +30,7 @@ and in a browser before it is published.
 
 References:
   tab-group                          a component, into your first component folder
+  contact-form                       a component with a form, plus the API route it posts to and that route's modules
   starter-site                       a whole example site
   starter-site/src/lib/seo.ts        one file of a site
   starter-site/src/pages/blog        a folder of a site
@@ -38,7 +39,7 @@ Copying site files also copies the components they use, from the site or from th
 modules they import (such as src/lib/seo.ts) and the content folders those modules read.
 Site files map to your config's folders:
 src/components -> first directory.components root, src/pages -> directory.pages, src/lib -> <scripts.importRoot>/lib,
-src/api -> directory.api, and anything else (scripts/, content/) to the same path under the project root.
+src/api -> directory.api (its "../lib/" imports are corrected when it moves), and anything else (scripts/, content/) to the same path under the project root.
 bascik.config.ts, package.json, and README.md are printed, never copied: merge them by hand.
 
 Nothing is written when any file would overwrite a different existing file, unless you pass --force.
@@ -141,9 +142,11 @@ function exampleProblem(example) {
     text(file.path) &&
     text(file.content) &&
     Array.isArray(file.uses) &&
-    file.uses.every(text);
+    file.uses.every(text) &&
+    (file.needs === undefined ||
+      (Array.isArray(file.needs) && file.needs.every(text)));
   if (!example.files.every(fileOk))
-    return `a file of ${name} lacks its path, content or uses`;
+    return `a file of ${name} lacks its path, content or uses, or its needs are not a list`;
   return null;
 }
 
@@ -208,6 +211,22 @@ const MODULE_EXTENSIONS = [
   "/index.js",
 ];
 
+/**
+ * A route's text with its "../lib/" imports pointing at the project's lib folder, which directory.api or
+ * scripts.importRoot can move. Node loads a route as written, so a wrong path fails every request. Exported for tests.
+ */
+export function withLibImports(content, destination, layout) {
+  const lib = relative(
+    dirname(destination),
+    join(layout.importRoot, "lib"),
+  ).replace(/\\/g, "/");
+  const from = lib.startsWith(".") ? lib : `./${lib}`;
+  return content.replace(
+    /(\bfrom\s*")(?:\.\.\/)+lib\//g,
+    (_, start) => `${start}${from}/`,
+  );
+}
+
 /** Resolve "a/./b/../c" against a base folder inside the example, or undefined when it leaves the example. */
 function normalizeInside(path) {
   const out = [];
@@ -263,7 +282,7 @@ export function siteDependencies(file, sitePaths) {
 }
 
 /**
- * The files a reference selects, plus the example components and the modules those files use. Returns
+ * The files a reference selects, plus the example components, API routes and modules those files use. Returns
  * [{ example, file }] with each file once. Throws on an unknown reference. Exported for tests.
  */
 export function selectFiles(bundle, references) {
@@ -275,6 +294,17 @@ export function selectFiles(bundle, references) {
     const key = `${example.name}/${file.path}`;
     if (picked.has(key)) return;
     picked.set(key, { example, file });
+    // A form is no use without the route it posts to, and that route brings its own modules.
+    for (const reference of file.needs ?? []) {
+      const [site, ...path] = reference.split("/");
+      const owner = byName.get(site);
+      const route = owner?.files.find((f) => f.path === path.join("/"));
+      if (!route)
+        throw new Error(
+          `${key} needs ${reference}, which the examples bundle does not have`,
+        );
+      add(owner, route);
+    }
     // A site page that imports "@/lib/x.ts" does not build without that file, and --check cannot tell.
     if (example.kind !== "site") return;
     const sitePaths = new Set(example.files.map((f) => f.path));
@@ -432,7 +462,10 @@ async function main() {
         );
       }
     }
-    plan.push({ example, file, destination });
+    const content = file.path.startsWith("src/api/")
+      ? withLibImports(file.content, destination, layout)
+      : file.content;
+    plan.push({ example, file: { ...file, content }, destination });
   }
 
   const show = (path) => relative(root, path).replace(/\\/g, "/");

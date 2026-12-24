@@ -19,6 +19,7 @@ import {
   destinationFor,
   loadBundle,
   selectFiles,
+  withLibImports,
 } from "../../skills/bascik/scripts/add-example.mjs";
 import { auditConfig } from "../../skills/bascik-config/scripts/audit-config.mjs";
 import {
@@ -59,7 +60,6 @@ const { footerLinks } = await import(
   join(examplesDir, "components/site-footer/links.ts")
 );
 const { absoluteUrl, jsonLd, seo } = await starter("src/lib/seo.ts");
-const { POST, validateContact } = await starter("src/api/contact.ts");
 const bundle = await createExamplesBundle(examplesDir);
 
 type TagGroup = { tag: string; posts: Array<{ slug: string }> };
@@ -207,6 +207,47 @@ describe("add-example", () => {
           ref.startsWith("starter-site/content/posts/"),
       ),
     ).toBe(true);
+  });
+
+  it("copies a form with the route it posts to and that route's store, and a page that uses the form with all three", () => {
+    const whole = [
+      "contact-form/contact-form.html",
+      "starter-site/src/api/contact.ts",
+      "starter-site/src/lib/messages.ts",
+    ];
+    expect(picked(["contact-form"])).toEqual(whole);
+    expect(picked(["starter-site/src/pages/contact.html"])).toEqual(
+      expect.arrayContaining(whole),
+    );
+  });
+
+  it("misuse: a form whose route the bundle does not have is refused, never copied alone", () => {
+    const form = bundle.examples.find((e) => e.name === "contact-form")!;
+    for (const examples of [
+      [form],
+      [form, { ...form, name: "starter-site", kind: "site", files: [] }],
+    ])
+      expect(() =>
+        selectFiles({ version: 1, examples }, ["contact-form"]),
+      ).toThrow(
+        /contact-form\.html needs starter-site\/src\/api\/contact\.ts, which the examples bundle does not have/,
+      );
+  });
+
+  it("points a route's lib imports at the project's lib folder, wherever directory.api and importRoot are", () => {
+    const route =
+      'import { a } from "../lib/a.ts";\nimport { b } from "@bascik/bascik/html";\n// see ../lib/a.ts';
+    const importOf = (apiDir: string, importRoot: string) =>
+      withLibImports(route, join(apiDir, "contact.ts"), {
+        ...layout,
+        importRoot,
+      });
+    expect(importOf("/p/src/api", "/p/src")).toBe(route);
+    expect(importOf("/p/server/api", "/p/src")).toBe(
+      route.replace('"../lib/', '"../../src/lib/'),
+    );
+    expect(importOf("/p/api", "/p")).toBe(route);
+    expect(importOf("/p", "/p")).toBe(route.replace('"../lib/', '"./lib/'));
   });
 
   it("copies the @/lib modules a page imports, so a copied page builds, not only passes --check", () => {
@@ -474,7 +515,19 @@ describe("add-example", () => {
       [
         "a file with no content",
         [{ ...goodExample, files: [{ path: "book-card.html", uses: [] }] }],
-        "a file of book-card lacks its path, content or uses",
+        "a file of book-card lacks its path, content or uses, or its needs are not a list",
+      ],
+      [
+        "a file whose needs are not a list",
+        [
+          {
+            ...goodExample,
+            files: [
+              { path: "book-card.html", content: "x", uses: [], needs: "x" },
+            ],
+          },
+        ],
+        "a file of book-card lacks its path, content or uses, or its needs are not a list",
       ],
     ])(
       "misuse: %s names the example and what it lacks",
@@ -1415,60 +1468,6 @@ describe("seo.ts", () => {
       "@context": "https://schema.org",
       name: "</script><script>alert(1)</script>",
     });
-  });
-});
-
-describe("contact.ts", () => {
-  const valid = {
-    name: "Ada",
-    email: "ada@example.com",
-    message: "Hello there, this is long enough.",
-  };
-
-  it("validates and trims input", () => {
-    expect(validateContact({ ...valid, name: "  Ada  " })).toEqual({
-      ok: true,
-      value: valid,
-    });
-    const result = validateContact({ email: "nope", message: "short" });
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.errors).toEqual([
-        "name is required",
-        "email is not valid",
-        "message is too short",
-      ]);
-  });
-
-  it("answers JSON with 201 or 422, and rejects bodies that are not objects", async () => {
-    vi.spyOn(console, "log").mockImplementation(() => {});
-    const json = (body: unknown) =>
-      new Request("http://site.test/api/contact", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-    expect((await POST(json(valid))).status).toBe(201);
-    const invalid = await POST(json({ ...valid, email: "x" }));
-    expect(invalid.status).toBe(422);
-    expect(await invalid.json()).toEqual({ errors: ["email is not valid"] });
-    expect((await POST(json(null))).status).toBe(400);
-    expect((await POST(json(["a"]))).status).toBe(400);
-  });
-
-  it("redirects a no-JavaScript form post back to the page with ?sent=1", async () => {
-    vi.spyOn(console, "log").mockImplementation(() => {});
-    const response = await POST(
-      new Request("http://site.test/api/contact", {
-        method: "POST",
-        headers: { referer: "http://site.test/contact" },
-        body: new URLSearchParams(valid),
-      }),
-    );
-    expect(response.status).toBe(303);
-    expect(response.headers.get("location")).toBe(
-      "http://site.test/contact?sent=1",
-    );
   });
 });
 

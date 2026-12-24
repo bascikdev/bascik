@@ -54,6 +54,16 @@ Posts are Markdown files in `content/posts/`. `src/lib/posts.ts` is the only cod
 
 Rendered Markdown is styled by `src/pages/css/prose.css`, a global stylesheet, so plain selectors such as `.prose h2` match the generated HTML. In a component, an element selector only matches elements written in the component's template.
 
+## Contact Form
+
+`src/api/contact.ts` takes the form and `src/lib/messages.ts` keeps what visitors send. Under `bascik --server`, messages go into the SQLite file `.messages/messages.db` in the project folder. Keep that folder on a disk that outlives restarts and deploys, and back it up. Read the messages from the project folder with:
+
+```sh
+node src/lib/messages.ts
+```
+
+On a host that replaces your server, the messages need a store that host gives the site; without one, visitors are told their message was not sent. See [Contact Form](https://bascik.dev/example-components/contact-form#where-messages-are-kept).
+
 ## Feed and llms.txt
 
 `scripts/feed.ts` writes an Atom feed of the latest posts with absolute URLs, and fails a production build without `BASCIK_SITE_URL`. `scripts/llms-txt.ts` lists every indexable page with its title and description, grouped by section, and leaves an authored `src/pages/llms.txt` alone.

@@ -20,7 +20,7 @@ The `BASCIK_CHECKS` check [keeps tests from sending real messages](/testing/e2e-
 
 There is no proprietary context wrapper, no middleware chain, and no custom decorator syntax. Server scripts and stream scripts receive this same `Request` object; see [Server Scripts](/scripts/server).
 
-The [Contact Form](/example-components/contact-form) example posts to a route like this one.
+This route reads JSON. For one that takes a form post, with and without JavaScript, see the [Contact Form](/example-components/contact-form) example.
 
 > **See it live on Cloudflare Workers.** The [edge API client](https://cloudflare-adapter.bascik.dev/api-demo) calls a deployed `src/api/ping.ts` route from the browser and shows the JSON response. You can also request it directly at [/api/ping](https://cloudflare-adapter.bascik.dev/api/ping).
 

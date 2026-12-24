@@ -111,6 +111,9 @@ export function changedWorkspaces(paths, { all = false } = {}) {
         suites.pkg = true;
         suites.create = true;
         suites.docs = true;
+        // Each adapter builds and runs the contact form example (contact-form.integration.test.ts).
+        suites["adapter-cloudflare"] = true;
+        suites["adapter-netlify"] = true;
       } else if (path.startsWith("newsletter/")) {
         // The newsletter service has its own workflow (newsletter.yml). The docs end-to-end run starts it to
         // test the newsletter pages, so a change to it reruns the docs suites and nothing else here.
