@@ -63,6 +63,11 @@ export const stripLiveReloadScript = (html: string): string => {
  * (`boot`, one per live-reload manager, so new after a restart) is the one
  * it first connected to and its version is the stored one: then it missed
  * nothing, and a dropped stream (a proxy's idle timeout) changes nothing.
+ *
+ * The 404 and 500 pages are shown at another page's URL, so they connect with
+ * `?page=/404` or `?page=/500` and are sent that page's version. Compared
+ * with the version of the page at the URL, a 500 page would never match and
+ * would reload without end.
  */
 export const LIVE_RELOAD_VERSION_ATTR = "data-bascik-live-reload-version";
 
@@ -283,6 +288,7 @@ export const getLiveReloadScript = (
           // The static assets last changed this many milliseconds ago. A page that has been loading for longer
           // may hold a stylesheet or script from before that change, and the reload sent at the change went
           // out before this connection opened: reload. performance.now() counts from this page's own start.
+          // An error page is told the same way when the page at its URL was last stored.
           var assetsAge = parseInt(msg.slice(7), 10);
           if (assetsAge >= 0 && assetsAge < performance.now()) {
             closeErrorOverlay();

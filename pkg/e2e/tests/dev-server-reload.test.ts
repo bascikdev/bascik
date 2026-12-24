@@ -441,7 +441,7 @@ test.describe("Dev Server Live-Reload & Watch Engine", () => {
     let release!: () => void;
     const released = new Promise<void>((resolve) => (release = resolve));
     let held = false;
-    await page.route("**/bascik-live-reload*", async (route) => {
+    await page.route(/bascik-live-reload/, async (route) => {
       if (!held) {
         held = true;
         await released;
@@ -2080,4 +2080,133 @@ test.describe("Dev Server recovery from a component that broke a page at boot", 
       "build script fixed",
     );
   });
+});
+
+// A custom 404 or 500 page is shown at another page's URL. The 500 page compared
+// its version with the failed page's, never matched, and reloaded hundreds of
+// times a second. A temp project: the fixture has no 404 page.
+test.describe("Dev Server custom error pages", () => {
+  const port = "9994";
+  const html = (body: string): string =>
+    `<!doctype html><html lang="en"><head><title>P</title></head><body>${body}</body></html>\n`;
+  const heading = (text: string): string =>
+    html(`<h1 data-testid="heading">${text}</h1>`);
+  const throwing =
+    '<script data-bascik-server>export default () => { throw new Error("made-up failure"); }</script>';
+  const brokenPages: Record<string, string> = {
+    fails: html(throwing),
+    "fails-before-streaming": html(
+      `${throwing}<script data-bascik-stream>export default () => "never sent"</script>`,
+    ),
+    "fails-to-compile": html(
+      '<script data-bascik-build>throw new Error("made-up failure")</script>',
+    ),
+  };
+
+  for (const base of ["", "/sub"]) {
+    test(`stay still, and refresh once per edit (base "${base || "/"}")`, async ({
+      page,
+    }) => {
+      test.setTimeout(90_000);
+      const projectDir = await mkdtemp(join(tmpdir(), "bascik-error-page-"));
+      const writePage = (name: string, content: string): Promise<void> =>
+        writeFile(join(projectDir, `src/pages/${name}.html`), content, "utf8");
+      await mkdir(join(projectDir, "src/pages"), { recursive: true });
+      await mkdir(join(projectDir, "src/components"), { recursive: true });
+      if (base)
+        await writeFile(
+          join(projectDir, "bascik.config.js"),
+          `export default { base: "${base}" };\n`,
+          "utf8",
+        );
+      await writePage("index", heading("Home"));
+      await writePage("500", heading("Error page"));
+      await writePage("404", heading("Error page"));
+      for (const [name, content] of Object.entries(brokenPages))
+        await writePage(name, content);
+      await writePage("mended-early", html(throwing));
+
+      const child = spawn(process.execPath, [join(pkgDir, "bin/bascik.js")], {
+        cwd: projectDir,
+        env: { ...process.env, BASCIK_SERVER_PORT: port },
+      });
+      let output = "";
+      const capture = (data: Buffer): void => {
+        output += stripVTControlCharacters(data.toString("utf8"));
+      };
+      child.stdout?.on("data", capture);
+      child.stderr?.on("data", capture);
+
+      let loads = 0;
+      page.on("request", (request) => {
+        if (request.isNavigationRequest()) loads++;
+      });
+      const shown = page.getByTestId("heading");
+      /** The text shows after exactly one more load, and no load follows it. */
+      const expectOneLoad = async (text: string): Promise<void> => {
+        await expect(shown).toHaveText(text, { timeout: 15000 });
+        // Long enough for the page's connection, its messages and any reload.
+        await page.waitForTimeout(1000);
+        expect(loads).toBe(1);
+        await expect(shown).toHaveText(text);
+        loads = 0;
+      };
+
+      try {
+        await expect
+          .poll(() => output.includes("All tasks completed in"), {
+            timeout: 60000,
+          })
+          .toBe(true);
+
+        // No file is written just before a navigation: its rebuild would
+        // refresh the new page, rightly, and spoil the count.
+        const errorText: Record<string, string> = {
+          "404": "Error page",
+          "500": "Error page",
+        };
+        for (const name of Object.keys(brokenPages)) {
+          const status = name === "fails-to-compile" ? 404 : 500;
+          await test.step(name, async () => {
+            loads = 0;
+            const response = await page.goto(
+              `http://localhost:${port}${base}/${name}`,
+            );
+            expect(response?.status()).toBe(status);
+            await expectOneLoad(errorText[status]);
+
+            errorText[status] = `Error page, edited for ${name}`;
+            await writePage(String(status), heading(errorText[status]));
+            await expectOneLoad(errorText[status]);
+
+            await writePage(name, heading(`${name} mended`));
+            await expectOneLoad(`${name} mended`);
+          });
+        }
+
+        await test.step("mended before the error page connected", async () => {
+          let release!: () => void;
+          const released = new Promise<void>((resolve) => (release = resolve));
+          await page.route(/bascik-live-reload/, async (route) => {
+            await released;
+            await route.continue();
+          });
+          const url = `http://localhost:${port}${base}/mended-early`;
+          await page.goto(url);
+          await writePage("mended-early", heading("Mended early"));
+          await expect
+            .poll(async () => (await fetch(url)).status, { timeout: 15000 })
+            .toBe(200);
+          await expect(shown).toHaveText(errorText["500"]);
+          loads = 0;
+          release();
+          await expectOneLoad("Mended early");
+        });
+      } finally {
+        await page.goto("about:blank").catch(() => {});
+        await stopChildServer(child);
+        await rm(projectDir, { recursive: true, force: true });
+      }
+    });
+  }
 });

@@ -1866,6 +1866,17 @@ describe("pageProcessing – live-reload script injection", () => {
     Object.assign(BascikConfig, { devScripts: [] });
   });
 
+  it.each([
+    ["src/pages/500.html", "/bascik-live-reload?page=/500"],
+    ["src/pages/404.html", "/bascik-live-reload?page=/404"],
+    ["src/pages/blog/404.html", "/bascik-live-reload"],
+  ])("connects %s to %s", async (path, url) => {
+    (readFile as ReturnType<typeof vi.fn>).mockResolvedValue(
+      "<!DOCTYPE html><html><head></head><body><p>Page</p></body></html>",
+    );
+    expect(await compiledPage(path)).toContain(`new EventSource("${url}")`);
+  });
+
   it("injects devScripts once each, in order, after live reload", async () => {
     Object.assign(BascikConfig, {
       devScripts: [

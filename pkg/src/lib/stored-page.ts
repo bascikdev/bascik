@@ -13,6 +13,8 @@ export interface StoredPage {
   relativePagePath: string;
   absolutePagePath: string;
   content: Buffer;
+  /** When it was stored, on this process's monotonic clock (`performance.now()`). */
+  storedAt: number;
   // Computed asynchronously in the background; undefined until brotli
   // compression finishes, in which case the server falls back to gzip
   // (if ready) or identity.

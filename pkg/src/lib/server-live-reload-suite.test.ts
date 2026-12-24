@@ -571,6 +571,66 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
     );
   });
 
+  // A 404 or 500 page is shown at another page's URL, so it names itself.
+  describe("a custom error page", () => {
+    const connectErrorPage = async () => {
+      mockMem.getPageExact.mockImplementation((path: string) => {
+        const version = { "/faq": "41", "/500": "7" }[path];
+        return version
+          ? makePage({
+              storedAt: performance.now() - 5000,
+              content: Buffer.from(
+                getLiveReloadScript("/bascik-live-reload", version),
+              ),
+            })
+          : undefined;
+      });
+      const stream = makeStream();
+      await getStreamHandler()!(
+        stream,
+        makeHeaders(
+          "/bascik-live-reload?page=/500",
+          "GET",
+          "",
+          "https://localhost:8443/faq",
+        ),
+      );
+      return stream;
+    };
+
+    it("is sent its own version, not the failed page's, which it would never match", async () => {
+      const stream = await connectErrorPage();
+      expect(stream.write).toHaveBeenCalledWith(
+        expect.stringMatching(/^data: connected 7 boot=[0-9a-f]{32}\n\n$/),
+      );
+    });
+
+    it("is told how long ago the failed page was stored, so a mend it missed reloads it", async () => {
+      const stream = await connectErrorPage();
+      const ages = stream.write.mock.calls
+        .map((call: any[]) => /^data: assets (\d+)\n\n$/.exec(String(call[0])))
+        .filter((match: RegExpExecArray | null) => match !== null)
+        .map((match: RegExpExecArray) => Number(match[1]));
+      expect(ages).toHaveLength(1);
+      expect(ages[0]).toBeGreaterThanOrEqual(5000);
+      expect(ages[0]).toBeLessThan(60_000);
+    });
+
+    it.each([
+      ["pages/500.html", 1],
+      ["pages/faq.html", 1],
+      ["pages/about.html", 0],
+    ])("when %s is rebuilt, gets %i reload", async (rebuilt, reloads) => {
+      const stream = await connectErrorPage();
+      fireTranspiled(rebuilt);
+      expect(
+        stream.write.mock.calls.filter((call: any[]) =>
+          String(call[0]).startsWith("data: reload"),
+        ),
+      ).toHaveLength(reloads);
+    });
+  });
+
   it("calls mem.trackOpenPage with the referer pathname when a connection opens", async () => {
     const handler = getStreamHandler()!;
     const stream = makeStream();

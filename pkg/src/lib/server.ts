@@ -1211,9 +1211,8 @@ export const createRequestHandler = () => {
           return res.end();
         }
 
-        const isBootReloadConnection =
-          new URL(req.path, "http://localhost").searchParams.get("boot") ===
-          "1";
+        const reloadParams = new URL(req.path, "http://localhost").searchParams;
+        const isBootReloadConnection = reloadParams.get("boot") === "1";
 
         // Refuse over the connection cap before committing the 200: once the
         // event-stream headers are sent the response can no longer become a
@@ -1251,8 +1250,13 @@ export const createRequestHandler = () => {
           }
         } catch {}
 
-        const storedPage = openPagePath
-          ? mem.getPageExact(openPagePath)
+        // The page the tab shows: a custom 404 or 500 page names itself,
+        // because the Referer is the URL it was shown at. Its version is that
+        // page's own; compared with the failed page's it would never match,
+        // and the tab would reload without end.
+        const shownPagePath = reloadParams.get("page") ?? openPagePath;
+        const storedPage = shownPagePath
+          ? mem.getPageExact(shownPagePath)
           : undefined;
         const client = sseManager.addClient(
           res,
@@ -1271,11 +1275,29 @@ export const createRequestHandler = () => {
         // is paired with the untrackOpenPage in the close handler below.
         if (openPagePath) mem.trackOpenPage(openPagePath);
 
+        // An error page that connects after the page at its URL was mended
+        // missed that reload, and its own version did not change. Tell it how
+        // long ago the page was stored, as for a static asset (sse.ts): it
+        // reloads when it began loading before that.
+        const failedPage =
+          openPagePath && openPagePath !== shownPagePath
+            ? mem.getPageExact(openPagePath)
+            : undefined;
+        if (failedPage) {
+          const age = Math.floor(performance.now() - failedPage.storedAt);
+          sseManager.send(client, `data: assets ${age}\n\n`);
+        }
+
         // Normalize trailing slashes: browsers may omit the trailing slash on index routes.
         const strip = (p: string) => p.replace(/\/$/, "") || "/";
-        const isOpenPage = (relativePagePath: string): boolean =>
-          !openPagePath ||
-          strip(openPagePath) === strip(getHttpPath(relativePagePath));
+        // An error page reloads for both: itself, and the page at its URL.
+        const isOpenPage = (relativePagePath: string): boolean => {
+          if (!openPagePath) return true;
+          const changed = strip(getHttpPath(relativePagePath));
+          return [openPagePath, shownPagePath].some(
+            (path) => path !== null && strip(path) === changed,
+          );
+        };
 
         const eventHandler = ({
           relativePagePath,

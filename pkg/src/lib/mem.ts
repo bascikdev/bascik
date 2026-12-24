@@ -187,6 +187,7 @@ class MemoryStore {
       relativePagePath,
       absolutePagePath,
       content: buffer,
+      storedAt: performance.now(),
       etag: makeEtag(buffer),
       compressedContent: undefined,
       usedComponentsSet,

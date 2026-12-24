@@ -552,8 +552,15 @@ const transpileCountedPage = async (
       for (const component of [...usedComponents, ...headUsedComponents])
         Object.assign(sourceHashes, component.sourceHashes);
     }
+    // The 404 and 500 pages answer at other pages' URLs, so their script says
+    // which page it is on; for every other page the URL already does.
+    const httpPath = getHttpPath(relativePagePath);
+    const isErrorPage = httpPath === "/404" || httpPath === "/500";
     transpiledHtmlBody = `${transpiledHtmlBody}${getLiveReloadScript(
-      withBasePath("/bascik-live-reload", BascikConfig.base),
+      withBasePath(
+        `/bascik-live-reload${isErrorPage ? `?page=${httpPath}` : ""}`,
+        BascikConfig.base,
+      ),
       nextLiveReloadVersion(threadId),
       sourceHashes &&
         ` ${SOURCE_HASHES_ATTR}="${escapeHtml(JSON.stringify(sourceHashes))}"`,
