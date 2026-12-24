@@ -6,8 +6,11 @@
  * - An element with text of its own, holding besides it only what a sentence
  *   holds: links, bold and the like, line breaks, pictures, icons and
  *   component tags. A picture, an icon or a component's tag is kept whole.
- * - An empty heading, paragraph, list item, quote or caption, so a text whose
- *   words were all taken out can be given new ones.
+ *   (Not a `<button>`: it is a control, with words of its own. A text with
+ *   one in it is changed in the source.)
+ * - A heading, paragraph, list item, quote, caption or component's tag
+ *   without words of its own, empty or holding only those parts of a
+ *   sentence, so one whose words were taken out can be given new ones.
  * - In a component's file, an element that shows a prop, or what is written
  *   between the component's tags: its words are in the tag that uses it.
  *
@@ -20,7 +23,7 @@
  * - White space is one space, and none at the two ends, as a browser shows
  *   it. `asWritten` keeps every space, for a text drawn that way (a `pre`).
  * - A text with no words left is empty. A link or bold with none left in a
- *   sentence goes, with its tag.
+ *   sentence goes, with its tag. A component's tag stays, with its props.
  */
 import { parseFragment } from "parse5";
 import { placed } from "./own-changes.ts";
@@ -42,7 +45,7 @@ export type Words =
   /** What is written between the tags that use the component. */
   | { kind: "slot" }
   /** A component's tag: the props written on it, and the elements among the
-   * words between its tags (null when there are no words there). */
+   * words between its tags (null when what is there is not a text). */
   | { kind: "tag"; props: string[]; children: string[] | null };
 
 /** New words, in order: text, and the elements kept among it, by their marks.
@@ -67,7 +70,7 @@ const PHRASE = names(
   "a abbr b bdi bdo cite code data del dfn em i ins kbd label mark q s samp small span strong sub sup time u var",
 );
 /** Elements kept whole among the words. */
-const WHOLE = names("br img svg wbr");
+const WHOLE = names("br img picture svg wbr");
 /** Texts that are still texts with no words in them. */
 const TEXTS = names("h1 h2 h3 h4 h5 h6 p li blockquote figcaption");
 /** Elements whose text is not typed over, nor any inside them. */
@@ -142,15 +145,16 @@ function readSource(html: string, kind: "page" | "component"): Source {
     kind === "component" &&
     (propOf(element) !== undefined || isDefaultSlot(element));
   /** `fit`: it holds only what a sentence holds. `own`: it has text of its
-   * own. `part`: it is typed over as a part of the sentence it is in. */
+   * own. `part`: it is typed over as a part of the sentence it is in, unless
+   * it is empty: that is an icon, kept whole. */
   const seen = new Map<
     SourceElement,
     { fit: boolean; own: boolean; part: boolean }
   >();
   const fits = (child: SourceElement) =>
     !has(child, SLOT) &&
-    (WHOLE.has(child.tag) ||
-      (isComponent(child) && child.closed !== "open") ||
+    ((child.closed !== "open" &&
+      (WHOLE.has(child.tag) || isComponent(child))) ||
       (PHRASE.has(child.tag) &&
         child.closed === "tag" &&
         (isFilled(child) || seen.get(child)!.fit)));
@@ -172,7 +176,7 @@ function readSource(html: string, kind: "page" | "component"): Source {
       part:
         PHRASE.has(element.tag) &&
         !isFilled(element) &&
-        (own || element.children.some((child) => seen.get(child)?.part)),
+        (own || element.children.length > 0),
     });
   };
   roots.forEach(look);
@@ -185,9 +189,7 @@ function readSource(html: string, kind: "page" | "component"): Source {
   };
   for (const [element, { fit, own }] of seen) {
     if (!fit || UNMARKED.has(element.tag) || isFilled(element)) continue;
-    const empty = !own && element.children.length === 0;
-    if (own || (empty && (TEXTS.has(element.tag) || isComponent(element))))
-      add(element);
+    if (own || TEXTS.has(element.tag) || isComponent(element)) add(element);
   }
   return { html, comments, typed };
 }
@@ -318,10 +320,14 @@ function unitsOf(source: string, { asWritten, quote }: Manner): Unit[] {
   return units;
 }
 
+const EMPTY: Content = { runs: [[]], children: [] };
+
+/** An element's content; `emptied`, a child of it, is taken to have none. */
 function contentOf(
   source: Source,
   element: SourceElement,
   how: Manner,
+  emptied?: SourceElement,
 ): Content {
   return {
     runs: gapsOf(element).map(([from, to]) =>
@@ -334,9 +340,11 @@ function contentOf(
     children: element.children.map((child) => ({
       element: child,
       content:
-        source.typed.has(child.start) && !isComponent(child)
-          ? contentOf(source, child, how)
-          : null,
+        child === emptied
+          ? EMPTY
+          : source.typed.has(child.start) && !isComponent(child)
+            ? contentOf(source, child, how)
+            : null,
     })),
   };
 }
@@ -409,11 +417,21 @@ function typedUnits(text: string, { asWritten, quote }: Manner): Unit[] {
 const NOT_ITS_WORDS =
   "These words are not the ones that were there. Select the element again.";
 
+/** Where the element with a mark starts: null when the person's own change
+ * took it out, -1 when there is none. */
+export type StartOf = (at: string) => number | null;
+
+/** Whether a piece has nothing to read in it. */
+const isBlank = (piece: Piece): boolean =>
+  typeof piece === "string"
+    ? !/\S/.test(piece)
+    : (piece.pieces?.every(isBlank) ?? false);
+
 /** `old` with new words. A child that is not in `pieces` is gone. */
 function withPieces(
   old: Content,
   pieces: Piece[],
-  startOf: (at: string) => number,
+  startOf: StartOf,
   how: Manner,
 ): Content {
   const content: Content = { runs: [[]], children: [] };
@@ -427,7 +445,10 @@ function withPieces(
         content.runs.at(-1)!.push(unit);
       continue;
     }
-    const at = places.get(startOf(piece.at)) ?? -1;
+    const start = startOf(piece.at);
+    // Its tag went when it was emptied; the page drawn before still has it.
+    if (start === null && piece.pieces?.every(isBlank)) continue;
+    const at = places.get(start ?? -1) ?? -1;
     const child = old.children[at];
     if (!child || at <= last || (piece.pieces && !child.content)) {
       throw new Error(NOT_ITS_WORDS);
@@ -464,12 +485,15 @@ function without({ runs, children }: Content, start: number): Content {
 
 /** Typed text as it is written in the file. */
 function written(text: string, { asWritten, quote, line }: Manner): string {
-  const safe = text.replace(/&/g, "&amp;").replace(/\u00a0/g, "&nbsp;");
+  // `<` in a prop too: Bascik looks for its scripts in a page's whole text.
+  const safe = text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/\u00a0/g, "&nbsp;");
   if (quote !== undefined) {
     return safe.replaceAll(quote, quote === '"' ? "&quot;" : "&#39;");
   }
   return safe
-    .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/\n/g, () => (asWritten ? line : "<br />"));
 }
@@ -604,16 +628,21 @@ export interface WrittenWords {
   starts: (number | null)[];
 }
 
-/**
- * The file with new words in the element that starts at `start`. `startOf`
- * says where the element with a mark starts. O(length).
- */
+/** The sentence a link, bold or the like is a part of. */
+function sentenceOf(
+  { typed }: Source,
+  { tag, parent }: SourceElement,
+): SourceElement | null {
+  return PHRASE.has(tag) && parent && typed.has(parent.start) ? parent : null;
+}
+
+/** The file with new words in the element that starts at `start`. O(length). */
 export function setWords(
   html: string,
   kind: "page" | "component",
   start: number,
   words: NewWords,
-  startOf: (at: string) => number,
+  startOf: StartOf,
 ): WrittenWords {
   const source = readSource(html, kind);
   if (words.prop !== undefined) return setProp(source, start, words);
@@ -638,12 +667,19 @@ export function setWords(
   let old = readOld(element);
   let now = withPieces(old, words.pieces, startOf, how);
   // Nothing left of a part of a sentence: the sentence is written without it.
-  while (!hasWords(now)) {
-    const around: SourceElement | null = element.parent;
-    if (!around || !source.typed.has(around.start)) break;
-    old = readOld(around);
-    now = without(old, element.start);
-    element = around;
+  // The outermost such part is found first, so what is around is read once.
+  if (!hasWords(now)) {
+    let part = element;
+    let around = sentenceOf(source, part);
+    while (around && !hasWords(contentOf(source, around, how, part))) {
+      part = around;
+      around = sentenceOf(source, part);
+    }
+    if (around || part !== element) {
+      element = around ?? part;
+      old = readOld(element);
+      now = around ? without(old, part.start) : EMPTY;
+    }
   }
   if (!how.asWritten) collapse(flat(html, now));
   const units = hasWords(now)
@@ -684,20 +720,27 @@ function setProp(
   const name = PROP + prop;
   const attribute = element.attributes.find((each) => each.name === name);
   const raw = attribute ? html.slice(attribute.start, attribute.end) : "";
-  const opening = /^[^=]*=\s*(["'])/.exec(raw);
-  const quote = opening?.[1] ?? '"';
+  const opening = /^[^=]*=\s*(["']?)/.exec(raw);
+  const quote = opening?.[1] || '"';
   const how: Manner = { asWritten, quote, line: "\n" };
-  const old = opening ? unitsOf(raw.slice(opening[0].length, -1), how) : [];
+  const old = opening
+    ? unitsOf(raw.slice(opening[0].length, opening[1] ? -1 : undefined), how)
+    : [];
   const now = typedUnits(pieces.join(""), how);
   if (!asWritten) {
     collapse(old);
     collapse(now);
   }
-  const text = now.map((unit) => unit.text).join("");
+  const textOf = (units: Unit[]) => units.map((unit) => unit.text).join("");
+  const text = textOf(now);
+  const starts = startsOf(element.children);
+  if (opening && textOf(old) === text) {
+    return { html, element, gone: false, starts };
+  }
   const value = text === "" ? "" : sourceOf(align(old, text, how), how);
   return {
     html:
-      attribute && opening
+      attribute && opening?.[1]
         ? html.slice(0, attribute.start) +
           opening[0] +
           value +
@@ -705,6 +748,6 @@ function setProp(
         : setAttribute(html, element, name, text),
     element,
     gone: false,
-    starts: startsOf(element.children),
+    starts,
   };
 }

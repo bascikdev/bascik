@@ -184,6 +184,10 @@ test("an attribute is added, changed and removed in place", () => {
   expect(textOf(html, card())).toBe(
     '<book-card data-bascik-prop-author="Ada Okafor" data-bascik-prop-title="Say &quot;hi&quot; &amp; go" />',
   );
+  // Never a tag to a reader of the whole text, as Bascik is for its scripts.
+  expect(setAttribute("<p>x</p>", find("<p>x</p>", "p"), "title", "<b>")).toBe(
+    '<p title="&lt;b>">x</p>',
+  );
   html = setAttribute(html, card(), "data-bascik-prop-title", null);
   expect(textOf(html, card())).toBe(
     '<book-card data-bascik-prop-author="Ada Okafor" />',

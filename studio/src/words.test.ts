@@ -99,7 +99,7 @@ test.each([
   expect(() => write(html, tag, ["New"])).toThrow("holds more than words");
 });
 
-test("an icon with no text among the words is kept whole, and so is a link that holds only a picture", () => {
+test("an icon with no text among the words is kept whole; a link that holds only a picture can be given words", () => {
   const html =
     '<p>Go <i class="icon"></i> <a href="/"><img src="x.png" /></a></p>';
   const words = wordsIn(html, FILE, "page");
@@ -107,10 +107,37 @@ test("an icon with no text among the words is kept whole, and so is a link that 
     children: [mark(html, "i"), mark(html, "a")],
   });
   expect(words[mark(html, "i")]).toBeUndefined();
-  expect(words[mark(html, "a")]).toBeUndefined();
-  expect(() =>
-    write(html, "p", ["Go ", { at: mark(html, "i"), pieces: ["x"] }]),
-  ).toThrow("not the ones that were there");
+  const [i, a, img] = ["i", "a", "img"].map((tag) => mark(html, tag));
+  expect(words[a!]).toEqual({ kind: "words", children: [img] });
+  expect(() => write(html, "p", ["Go ", { at: i!, pieces: ["x"] }])).toThrow(
+    "not the ones that were there",
+  );
+  // Its words taken out and typed again, one save after the other.
+  const link = (text: string) => [
+    "Go ",
+    { at: i! },
+    " ",
+    { at: a!, pieces: [{ at: img! }, text] },
+  ];
+  const named = write(html, "p", link(" home")).html;
+  expect(named).toBe(html.replace("</a>", " home</a>"));
+  expect(write(named, "p", link("")).html).toBe(html);
+});
+
+test("a picture or drawing among the words is kept whole; one never closed is not told from them", () => {
+  const picture =
+    '<picture><source srcset="x.webp" /><img src="x.png" /></picture>';
+  const html = `<p>One ${picture} two</p>`;
+  expect(wordsIn(html, FILE, "page")).toEqual({
+    [mark(html, "p")]: { kind: "words", children: [mark(html, "picture")] },
+  });
+  expect(
+    write(html, "p", ["1 ", { at: mark(html, "picture") }, " two"]).html,
+  ).toBe(`<p>1 ${picture} two</p>`);
+  for (const open of ["<svg>", "<picture>", "<site-icon>"])
+    expect(wordsIn(`<p>One ${open} two</p>`, FILE, "page")).not.toHaveProperty([
+      `${FILE}:1:1`,
+    ]);
 });
 
 test("a link round bold words is a part of its sentence, though none of the words is its own", () => {
@@ -284,10 +311,71 @@ test("a link with no words left goes with its tag, whichever way it was emptied"
   }
   // The end of a sentence has no space left over.
   expect(write("<p>Read <a>this</a></p>", "a", [""]).html).toBe("<p>Read</p>");
-  // Not in a sentence: the link stays.
-  const menu = '<li><a href="/">Home</a></li>';
-  expect(write(menu, "a", [""]).html).toBe('<li><a href="/"></a></li>');
+  // All the words of its text: that is empty, and can be typed in again.
+  const item = '<li><!-- x --><a href="/"><b>Home</b></a></li>';
+  for (const tag of ["a", "b"]) {
+    const { html: empty, element } = write(item, tag, [""]);
+    expect(empty).toBe("<li><!-- x --></li>");
+    expect(element.tag).toBe("li");
+    expect(write(empty, "li", ["New"]).html).toBe("<li><!-- x -->New</li>");
+  }
+  // In no text: the link stays.
+  const menu = '<nav><a href="/">Home</a></nav>';
+  expect(write(menu, "a", [""]).html).toBe('<nav><a href="/"></a></nav>');
 });
+
+test("a card among the words that holds more than words is kept whole", () => {
+  const html = "<p>By <book-card>x <div>Ada</div></book-card></p>";
+  const words = wordsIn(html, FILE, "page");
+  expect(words[mark(html, "book-card")]).toMatchObject({ children: null });
+  expect(() => write(html, "book-card", ["y"])).toThrow("more than words");
+});
+
+test("a component's tag left without words stays, with its props, and takes new ones", () => {
+  const card = (words: string) =>
+    `<star-rating data-bascik-prop-stars="4">${words}</star-rating>`;
+  for (const [before, after] of [
+    ["<p>Rated ", " by readers</p>"],
+    ["<li>", "</li>"],
+    ["<h2>", " <b>x</b></h2>"],
+  ]) {
+    const html = before + card("four stars") + after;
+    const { html: empty, gone } = write(html, "star-rating", [""]);
+    expect(empty).toBe(before + card("") + after);
+    expect(gone).toBe(false);
+    expect(write(empty, "star-rating", ["five"]).html).toBe(
+      before + card("five") + after,
+    );
+  }
+  // Nor does emptying a bold in one take it.
+  const html = `<p>Rated ${card("<b>four</b>")}</p>`;
+  expect(write(html, "b", [""]).html).toBe(`<p>Rated ${card("")}</p>`);
+});
+
+test.each([
+  ["a picture", "h2", "Read", '<img src="x.png" />', "img"],
+  ["a link", "li", "Read", '<a href="/">this</a>', "a"],
+  ["a bold", "blockquote", "Read", "<b>this</b>", "b"],
+  ["a picture", "buy-button", "Buy", '<img src="x.png" />', "img"],
+  ["a component", "figcaption", "Read", "<site-icon />", "site-icon"],
+  ["a prop's words", "p", "By", "<span data-bascik-prop-x>it</span>", "span"],
+])(
+  "a text left with only %s among its words takes words again",
+  (_, tag, words, part, inner) => {
+    const kind = "component";
+    const html = `<${tag}>${words} ${part}</${tag}>`;
+    const kept = { at: mark(html, inner) };
+    const bare = write(html, tag, [kept], { kind }).html;
+    expect(bare).toBe(`<${tag}>${part}</${tag}>`);
+    expect(wordsIn(bare, FILE, kind)[mark(bare, tag)]).toMatchObject({
+      children: [mark(bare, inner)],
+    });
+    const typed = ["See ", { at: mark(bare, inner) }];
+    expect(write(bare, tag, typed, { kind }).html).toBe(
+      `<${tag}>See ${part}</${tag}>`,
+    );
+  },
+);
 
 test("a text with no words left is empty, and takes new ones", () => {
   for (const left of [[], [""], ["\n"], [" \u00a0"]]) {
@@ -340,7 +428,12 @@ test("words between a component's tags are written there, and its props stay", (
 
 test.each([
   ['"One &mdash; two"', "One — 2", '"One &mdash; 2"'],
-  ['"One"', 'The "One" & <b>', '"The &quot;One&quot; &amp; <b>"'],
+  ['"One"', 'The "One" & <b>', '"The &quot;One&quot; &amp; &lt;b>"'],
+  ["'a < b'", "a < b <i", "'a < b &lt;i'"],
+  // Not one letter changed: not one is written.
+  ["Plain", "Plain", "Plain"],
+  ["R&amp;D", "R&D", "R&amp;D"],
+  ['" One  two "', "One two", '" One  two "'],
   [`'It&#39;s "so"'`, `It's "so" 'now'`, `'It&#39;s "so" &#39;now&#39;'`],
   ["Plain", 'Two "words"', '"Two &quot;words&quot;"'],
   ['"One"', "One\ntwo", '"One two"'],
@@ -718,6 +811,15 @@ test("a file of the largest size, with a text of ten thousand links, is read and
   // Three hundred thousand letters in one text.
   const long = "word ".repeat(60_000).trim();
   expect(write("<p>x</p>", "p", [long]).html).toBe(`<p>${long}</p>`);
+});
+
+test("what is left empty is found once, however deep the bold in bold", () => {
+  const depth = 1500;
+  const html = `<p>a ${"<b>".repeat(depth)}x${"</b>".repeat(depth)}</p>`;
+  const started = performance.now();
+  expect(write(html, "b", [""], { nth: depth - 1 }).html).toBe("<p>a</p>");
+  // Reading each one's content again, at every step out, took 40 s.
+  expect(performance.now() - started).toBeLessThan(5000);
 });
 
 test("many elements on one line are each placed without reading the line again", () => {

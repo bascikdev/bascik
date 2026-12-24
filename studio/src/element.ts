@@ -74,6 +74,7 @@ import {
   setWords,
   wordsIn,
   type NewWords,
+  type StartOf,
   type Words,
   type WrittenWords,
 } from "./words.ts";
@@ -138,13 +139,14 @@ async function readTemplate(project: Project, file: string): Promise<Template> {
   };
 }
 
-/** Where the element that `mark` names in a version of a file is now. */
+/** Where the element that `mark` names in a version of a file is now, or null
+ * when that cannot be told or it is gone. */
 function markNow(
   mark: Mark,
   { path, version: now }: Template,
   version?: string,
   person?: string,
-): Mark {
+): Mark | null {
   const drawnAt = `${mark.line}:${mark.column}`;
   const place =
     version !== undefined && person !== undefined
@@ -152,8 +154,7 @@ function markNow(
       : version === undefined || version === now
         ? drawnAt
         : null;
-  if (place === null) throw new Error(changedSince(mark.file, path, now));
-  return readMark(`${mark.file}:${place}`);
+  return place === null ? null : readMark(`${mark.file}:${place}`);
 }
 
 const changedSince = (file: string, path: string, now: string): string =>
@@ -169,7 +170,8 @@ async function locate(
   const template = await readTemplate(project, drawn.file);
   const { path, html } = template;
   const mark = markNow(drawn, template, version, person);
-  const stale = changedSince(mark.file, path, template.version);
+  const stale = changedSince(drawn.file, path, template.version);
+  if (mark === null) throw new Error(stale);
   const start = offsetOf(html, mark);
   if (start === -1) throw new Error(stale);
   let element: SourceElement;
@@ -951,12 +953,13 @@ function arrangedBy(
 }
 
 /** Says where the element starts now that a mark names in a version of a
- * file, or -1. O(length) once, then a look at each. */
+ * file. `located` was found from that version, so one that was not is gone by
+ * the person's own change. O(length) once, then a look at each. */
 function startsNow(
   located: Located,
   version: string,
   person?: string,
-): (at: string) => number {
+): StartOf {
   const { file } = located.mark;
   const starts = new Map(
     placed(located.html).map(({ element, place }) => [
@@ -966,7 +969,7 @@ function startsNow(
   );
   return (at) => {
     const now = markNow(readMark(at), located, version, person);
-    return starts.get(writeMark(now)) ?? -1;
+    return now && (starts.get(writeMark(now)) ?? -1);
   };
 }
 

@@ -2,8 +2,10 @@
  * The change "words", made to a file: which files it reads and writes, and
  * how the elements of a page drawn before it are found after it.
  */
+import { spawnSync } from "node:child_process";
 import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { parse, type DefaultTreeAdapterTypes as Tree } from "parse5";
 import { expect, test } from "vitest";
 import {
   changeElement,
@@ -77,6 +79,7 @@ test.each<[string, string, Piece[], string[]]>([
   ["a link emptied by itself", "d", [""], ["d", "e"]],
   ["a bold emptied by itself", "i", [""], ["i"]],
   ["between a component's tags", "j", ["Bad\none"], []],
+  ["a component's content emptied", "j", [""], []],
 ])(
   "every element seen before the person's own words is the same one after them: %s",
   async (_, id, pieces, gone) => {
@@ -128,6 +131,130 @@ test("three texts of one drawn page saved one after another are all in the file"
 `);
 });
 
+test("a sentence that still names a link its person emptied is saved without it", async () => {
+  const made = project();
+  await type(made, "d", [""]);
+  const sentence = (link: Piece[]): Piece[] => [
+    "See ",
+    { at: AT.d!, pieces: link },
+    " ©",
+    kept("f"),
+    "then",
+  ];
+  await type(made, "c", sentence(["", { at: AT.e!, pieces: ["\n"] }]));
+  expect(fileOf(made.root)).toContain(
+    '<p id="c">\n    See &copy;<br id="f" />\n    then\n  </p>',
+  );
+  // With words, there is no link to put them in: refused, never guessed.
+  await expect(type(made, "c", sentence(["the law"]))).rejects.toThrow(
+    "not the ones that were there",
+  );
+  await expect(type(made, "c", ["See ", kept("d")])).rejects.toThrow(
+    "not the ones that were there",
+  );
+  // The link round it went with a bold emptied: the same.
+  const other = project();
+  await type(other, "i", [""]);
+  await type(other, "h", ["Five ", { at: AT.i!, pieces: [] }, " six"]);
+  expect(fileOf(other.root)).toContain('<p id="h">Five six</p>');
+});
+
+test("a heading whose words were taken out from beside its icon takes new ones from the same drawn page", async () => {
+  const html = '<h2><img src="i.svg" alt="" /> Opening hours</h2>\n';
+  const made = testProject({ [PAGE]: html });
+  const save = (text: string) =>
+    changeElement(
+      made,
+      `${PAGE}:1:1`,
+      textHash(html),
+      { op: "words", pieces: [{ at: `${PAGE}:1:5` }, text] },
+      ME,
+    );
+  await save("");
+  expect(fileOf(made.root)).toBe('<h2><img src="i.svg" alt="" /></h2>\n');
+  await save(" Hours");
+  expect(fileOf(made.root)).toBe(html.replace("Opening hours", "Hours"));
+});
+
+/** Typed by a person, each to be drawn as it is. */
+const NASTY = [
+  "<script data-bascik-build>export default () => `RAN ${6 * 7}`</script>",
+  "<script data-bascik-build>1</script>",
+  "<script type='text/bascik-server'>x</script>",
+  "<b>One</b> &amp;lt; &copy; &copy",
+  "</p></h2></text-card><text-card>",
+  "<!-- a --> <slot></slot> <template data-bascik-slot>",
+  "a < b > c $& $1 $$ $` $'",
+  `say "hi" & 'yo' data-bascik-prop-title="x"`,
+  "© \u00a0 😀 שלום",
+];
+
+test("whatever is typed, in a text or a prop, is drawn by a build as it was typed and never run", async () => {
+  const one = `<p data-testid="text">One</p>
+<text-card data-bascik-prop-title="One">One</text-card>
+<text-card data-bascik-prop-title='One'>One</text-card>
+<text-card>One</text-card>
+`;
+  const html = `<!doctype html>
+<html lang="en">
+<head><title>x</title></head>
+<body>
+${one.repeat(NASTY.length)}</body>
+</html>
+`;
+  const made = testProject({
+    [PAGE]: html,
+    "package.json": '{ "type": "module" }',
+    "src/components/text-card/text-card.html": `<article><h2 data-testid="title" data-bascik-prop-title>None</h2><div data-testid="content"><span data-bascik-slot></span></div><img src="data:," alt="" data-bascik-attr-alt="title" /></article>\n`,
+  });
+  const drawn = placed(html);
+  const at = (tag: string, nth: number) =>
+    `${PAGE}:${drawn.filter(({ element }) => element.tag === tag)[nth]!.place}`;
+  const change = (mark: string, body: Record<string, unknown>) =>
+    changeElement(made, mark, textHash(html), readChange(body), ME);
+  for (const [nth, text] of NASTY.entries()) {
+    const words = { op: "words", pieces: [text] };
+    await change(at("p", nth), words);
+    const [double, single, none] = [0, 1, 2].map((card) =>
+      at("text-card", nth * 3 + card),
+    );
+    await change(double!, words);
+    await change(double!, { ...words, prop: "title" });
+    await change(single!, { ...words, prop: "title" });
+    // The panel's and the assistant's change of a prop.
+    await change(none!, { op: "prop", name: "title", value: text });
+  }
+  const bascik = join(import.meta.dirname, "../../pkg/bin/bascik.js");
+  const build = spawnSync(
+    process.execPath,
+    [bascik, "--build", "--site-url", "https://example.com"],
+    { cwd: made.root, encoding: "utf8" },
+  );
+  expect(build.status, build.stdout + build.stderr).toBe(0);
+  const shown = (text: string) => text.replace(/[ \n]+/g, " ").trim();
+  const seen: Record<string, string[]> = {
+    text: [],
+    title: [],
+    content: [],
+    alt: [],
+  };
+  const read = (node: Tree.Node): string => {
+    if ("value" in node) return node.value;
+    if (!("childNodes" in node)) return "";
+    const text = node.childNodes.map(read).join("");
+    for (const { name, value } of "attrs" in node ? node.attrs : []) {
+      if (name === "data-testid") seen[value]!.push(shown(text));
+      if (name === "alt") seen.alt!.push(shown(value));
+    }
+    return text;
+  };
+  read(parse(fileOf(made.root, "dist/index.html")));
+  expect(seen.text).toEqual(NASTY);
+  expect(seen.title).toEqual(NASTY.flatMap((text) => [text, text, text]));
+  expect(seen.alt).toEqual(NASTY.flatMap((text) => [text, text, text]));
+  expect(seen.content).toEqual(NASTY.flatMap((text) => [text, "One", "One"]));
+}, 60_000);
+
 test("words are refused, and the file kept, when anyone else changed it meanwhile", async () => {
   const made = project();
   const theirs = HTML.replace("Books", "Theirs");
@@ -161,7 +288,7 @@ test("a prop typed over changes that tag only, in the page", async () => {
   });
   await changeElement(made, AT.j!, textHash(HTML), change, ME);
   expect(fileOf(made.root)).toBe(
-    HTML.replace('"One"', '"The &quot;One&quot; &amp; <b>"'),
+    HTML.replace('"One"', '"The &quot;One&quot; &amp; &lt;b>"'),
   );
   expect(fileOf(made.root, CARD)).toBe(COMPONENT);
   const { props, text } = await describeElement(

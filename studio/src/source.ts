@@ -244,8 +244,10 @@ export function elementAt(html: string, start: number): SourceElement {
 const escapeText = (text: string): string =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/** With no `<` either: Bascik looks for its scripts in the whole text of a
+ * page, a prop's value included. */
 const escapeAttribute = (text: string): string =>
-  text.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
 const splice = (html: string, from: number, to: number, text: string): string =>
   html.slice(0, from) + text + html.slice(to);
