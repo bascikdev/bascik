@@ -280,34 +280,30 @@ test("a component's look is changed again on a tag read before the person's own 
   const made = project();
   await changeElement(
     made,
-    ...at([
-      nth(HTML, "book-card", 0),
-      {
-        op: "new-variant",
-        name: "wide",
-        componentVersion: textHash(COMPONENT),
-      },
-    ]),
+    ...at([nth(HTML, "book-card", 0), { op: "new-variant", name: "wide" }]),
     ME,
   );
-  const style = (value: string, person?: string) =>
+  const style = (was: string, value: string, person?: string) =>
     changeElement(
       made,
       nth(HTML, "book-card", 0),
       textHash(HTML),
-      {
-        op: "variant-style",
-        property: "color",
-        value,
-        componentVersion: textHash(COMPONENT),
-      },
+      { op: "variant-style", property: "color", value, was },
       person,
     );
-  await style("blue", ME);
+  // The tag is where the person's own change put it.
+  const page = fileOf(made.root);
+  const { at: place, version } = await style("", "blue", ME);
+  expect([place, version]).toEqual([nth(page, "book-card", 0), textHash(page)]);
   expect(fileOf(made.root, CARD)).toContain("color: blue");
-  const now = fileOf(made.root, CARD).replace("Untitled", "No title");
+  // An agent gives the version it read.
+  await expect(style("blue", "green")).rejects.toThrow(
+    `${PAGE} changed since this was drawn`,
+  );
+  // Another value of it is someone else's.
+  const now = fileOf(made.root, CARD).replace("color: blue", "color: teal");
   writeFileSync(join(made.root, CARD), now);
-  await expect(style("green", ME)).rejects.toThrow(
+  await expect(style("blue", "green", ME)).rejects.toThrow(
     `${CARD} changed since this was drawn`,
   );
   expect(fileOf(made.root, CARD)).toBe(now);

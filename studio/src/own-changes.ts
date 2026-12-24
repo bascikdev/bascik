@@ -156,15 +156,6 @@ function changesSince(
   return start === -1 ? null : made.slice(start, end);
 }
 
-/** True when only the person changed a file from a version to the one it has
- * now. */
-export const onlyOwnChanges = (
-  person: string,
-  path: string,
-  from: string,
-  now: string,
-): boolean => changesSince(person, path, from, now) !== null;
-
 /** Where the element at a place in a version of a file is in the one it has
  * now, or null. */
 export function followPlace(

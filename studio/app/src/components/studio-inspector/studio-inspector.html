@@ -662,6 +662,11 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
   .lists li {
     overflow-wrap: anywhere;
   }
+  /* A text that was refused: it is not in the file, and the note says why. */
+  input[aria-invalid="true"],
+  textarea[aria-invalid="true"] {
+    text-decoration: underline wavy var(--bad);
+  }
   .note {
     margin: 0;
     color: var(--text-muted);

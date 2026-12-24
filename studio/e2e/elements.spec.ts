@@ -495,7 +495,15 @@ test("plain markup on a page becomes a component with its text as a prop", async
   const folder = join(PROJECT, "src", "components", "shelf-title");
   try {
     await shelf(page).getByRole("heading", { level: 1 }).click();
-    await page.getByTestId("studio-inspector-extract-name").fill("shelf-title");
+    // A name that is taken is refused, and stays to be changed.
+    const name = page.getByTestId("studio-inspector-extract-name");
+    await name.fill("book-card");
+    await name.press("Enter");
+    await expect(page.getByTestId("studio-inspector-note")).toHaveText(
+      "There is already a component <book-card>.",
+    );
+    await expect(name).toHaveValue("book-card");
+    await name.fill("shelf-title");
     await page.getByTestId("studio-inspector-extract-make").click();
     // The selection is now the component's tag, with the text as a prop.
     await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
@@ -1178,10 +1186,9 @@ test("while a save is slow, the next element is selected and typed in, and nothi
   const title = page.getByTestId("studio-inspector-title");
   await expect(title).toHaveValue("Refactoring the Monolith");
   await title.fill("The Next");
-  // The first save is answered, and the element read again, meanwhile.
-  const read = page.waitForResponse(/\/api\/element\?/);
+  // The first save is answered meanwhile, and the page drawn again.
   release();
-  await read;
+  await expect.poll(source).toContain("Our picks");
   await drawn(page);
   await expect(title).toBeFocused();
   await expect(title).toHaveValue("The Next");
@@ -1212,17 +1219,15 @@ test("words being typed in the panel stay when the element cannot be read again,
   const title = page.getByTestId("studio-inspector-title");
   await expect(title).toHaveValue("Refactoring the Monolith");
   await title.fill("The Next One");
-  // The save is answered; before the element is read again, an agent
-  // changes the file.
-  const answer = await hold(page, "GET");
-  const asked = page.waitForRequest(/\/api\/element\?/);
+  // The save is answered; before the element is read again, which waits for
+  // the words, an agent changes the file.
+  const answered = page.waitForResponse(
+    (response) => response.request().method() === "POST",
+  );
   release();
-  await asked;
+  await answered;
   writeFileSync(SHELF, OTHER_HEADING);
-  const read = page.waitForResponse(/\/api\/element\?/);
-  answer();
-  expect((await read).status()).toBe(409);
-  await drawn(page);
+  await showsFile(page);
   await expect(title).toHaveValue("The Next One");
   await title.press("Enter");
   const note = page.getByTestId("studio-inspector-note");

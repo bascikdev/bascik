@@ -54,6 +54,9 @@
      3:1 or more on --surface and --elevated, never the only sign (words
      say it too). */
   --ok: light-dark(#1a7f37, #4ac26b);
+  /* A text that was not saved: the mark under it, 3:1 or more on --field,
+     never the only sign (the note says why). */
+  --bad: light-dark(#b3261e, #f2867e);
 
   /* Type: the docs' sans for every word of the interface, the docs' mono
      for code only (file paths, tag names, CSS values, commands). Three

@@ -1,4 +1,10 @@
-import { pickedValue, pickerFor, tokenOf, type Swatch } from "./color.ts";
+import {
+  lightDark,
+  pickedValue,
+  pickerFor,
+  tokenOf,
+  type Swatch,
+} from "./color.ts";
 import { ARROW, markFile, movesFor, type Place } from "../../lib/moves.ts";
 import { elementName, humanize, pageName, styleName } from "../../lib/names.ts";
 import { mode, say } from "../../lib/words.ts";
@@ -59,7 +65,6 @@ interface Setting {
 interface Variant {
   component: string;
   file: string;
-  version: string;
   shared: boolean;
   names: string[];
   current: string | null;
@@ -200,42 +205,223 @@ const part = <T extends HTMLElement>(element: HTMLElement, name: string): T =>
   byId<T>(element.querySelector<HTMLElement>(`[data-part="${name}"]`));
 
 /**
- * What the last change has to say: why it was not made, or what a save hook
- * said (it was saved; its backup or history may be missing). It stays through
- * the readings that follow, until the next change or another selection; with
- * words that were typed and not saved (`typed`), until the next change.
- */
-let notice = "";
-let holdsTyped = false;
-function tell(words: string, typed = ""): void {
-  notice = withTyped(words, typed);
-  holdsTyped = notice !== words;
-  note.textContent = notice;
-  // Undo by its key waits for it (studio-canvas, "What the keys are for").
-  note.toggleAttribute("data-unsaved", holdsTyped);
-}
-
-/**
  * The element the panel's controls change. Every change keeps the subject it
  * was made for, and the server's answer moves the subject to the element's
  * new place and version, so a change that waited is made to that element and
  * never to the one selected since. `at` is null once the element is gone.
  * Its first version is the one the page was drawn from (lib/menu.ts, Drawn).
  *
- * A component's file read for a tag's looks (`component`) is the one
- * exception: a look is named, not found by its place, so a change to it
- * carries the version the panel shows its values from, which may be newer
- * than the page.
+ * A look (a variant) is the one exception: it is named, not found by its
+ * place, so a change to it carries the value it was changed from (`styles`).
  */
 interface Subject {
   at: string | null;
   version: string;
   /** True once a Delete took it out of the file. */
   removed?: boolean;
-  /** The version of the component whose variants it picks from. */
-  component?: string;
+  /** The variant it picks, and that variant's styles as the file last had
+      them: a style is set only over the value it was changed from. */
+  look?: string;
+  styles?: Record<string, string>;
+  /** How many of its changes are not answered yet. */
+  saving?: number;
+  /** True while one of them takes it from its place: another element is then
+      drawn there before the panel hears of it. */
+  leaving?: boolean;
 }
 let subject: Subject | null = null;
+
+/* ---- The panel waits: it is not drawn again under the person's hands ---- */
+
+/**
+ * The rule: while the panel is in use, or a change it made is on its way, it
+ * is not drawn again for the same element. The selection is read and drawn
+ * once, when that has settled. So a field is never replaced with text in it,
+ * and what a save left half-way (written, not answered) is never shown.
+ *
+ * In use is: a field with the keyboard holds text not sent yet, or a button
+ * is held down (its click is still to come). Settled is: every change is
+ * answered, and no field holds a refused text.
+ *
+ * Another element does not wait for an answer: what was typed is sent for its
+ * own element first (see studio:pick), and the panel shows the new one. The
+ * same one selected again does, so what was typed in it stays.
+ */
+type Field = HTMLInputElement | HTMLTextAreaElement;
+/** What the file has for a field. Its `defaultValue` is the text last sent. */
+const inFile = new WeakMap<Field, string>();
+/** The texts that were refused, and why. Each stays in its field, marked, and
+    its reason in the note, until the field is sent again, a change asked for
+    after the refusal is saved, or something is selected. */
+interface Refused {
+  text: string;
+  why: string;
+}
+const refused = new Map<Field, Refused>();
+/** Why words typed were not saved, with the words (see `typedIn`). Selecting
+    something takes them from their field, so the note keeps them, to copy,
+    until the field is sent again or a later change is saved. */
+const unsaved = new Set<string>();
+/** What else the changes since the last one was asked for have to say: why
+    one was not made, or what a save hook said (it was saved; its backup or
+    history may be missing). It stays through the readings that follow. */
+const notices = new Set<string>();
+/** True while a button is held down. */
+let pressing = false;
+/** True when the selection is to be read and drawn once the panel settles. */
+let waiting = false;
+
+const isField = (element: Element | null): element is Field =>
+  element instanceof HTMLTextAreaElement ||
+  (element instanceof HTMLInputElement && element.type !== "checkbox");
+
+function inUse(): boolean {
+  const field = document.activeElement;
+  return (
+    pressing ||
+    (inspector.contains(field) &&
+      isField(field) &&
+      field.value !== field.defaultValue)
+  );
+}
+/** True when the selection is the element the panel is drawn for. */
+const isShown = (pick: Pick): boolean =>
+  drawnFor === selections || (subject?.at === pick.at && !subject.leaving);
+
+/** Wait with the selection, by the rule above. */
+function mustWait(pick: Pick): boolean {
+  const same = isShown(pick);
+  if (!inUse() && !(same && (subject?.saving || refused.size > 0)))
+    return false;
+  waiting = true;
+  // What is asked for the selection meanwhile is for the element shown.
+  if (same) drawnFor = selections;
+  return true;
+}
+
+/** Draw the selection again if that was waiting (`show` waits on, if it must). */
+function settle(): void {
+  if (waiting) reading = show(lastPick);
+}
+inspector.addEventListener("focusout", settle);
+/** A press on a button, or on a switch, from the hand or the Space key, until
+    its click. Leaving the button ends it too: let go over a frame, or under a
+    system menu, it is not heard here. */
+function press(target: EventTarget | null, endings: string[]): void {
+  const button = (target as Element).closest("button, [type=checkbox]");
+  if (!button) return;
+  pressing = true;
+  const heard = new AbortController();
+  const end = (event: Event) => {
+    const to = (event as PointerEvent).relatedTarget as Node | null | undefined;
+    if (to && button.contains(to)) return;
+    heard.abort();
+    // The click comes right after, in the same task.
+    setTimeout(() => {
+      pressing = false;
+      settle();
+    });
+  };
+  for (const ending of endings) button.addEventListener(ending, end, heard);
+}
+inspector.addEventListener("pointerdown", ({ target }) =>
+  press(target, ["pointerup", "pointercancel", "pointerout"]),
+);
+inspector.addEventListener("keydown", ({ key, repeat, target }) => {
+  if (key === " " && !repeat) press(target, ["keyup", "blur"]);
+});
+
+function drawNote(): void {
+  const whys = [...refused.values()].map(({ why }) => why);
+  // A reason said with the words typed is not said without them too.
+  const said = [...unsaved];
+  const alone = [...whys, ...notices].filter(
+    (each) => !said.some((one) => one.startsWith(each)),
+  );
+  note.textContent = [...said, ...new Set(alone)].join(" ");
+  if (unsaved.size === 0) note.removeAttribute("data-unsaved");
+}
+
+/** Show what the file has in a field. */
+function fill(field: Field, value: string): void {
+  field.value = value;
+  // As the field holds it: a control may tidy what it is given.
+  field.defaultValue = field.value;
+  inFile.set(field, field.value);
+  field.removeAttribute("aria-invalid");
+}
+
+/** Refused texts go from their fields, which show what the file has, unless
+    they were changed since. */
+function letRefusedGo(these: Iterable<[Field, Refused]>): void {
+  for (const [field, each] of [...these]) {
+    if (refused.get(field) !== each) continue;
+    refused.delete(field);
+    field.removeAttribute("aria-invalid");
+    if (field.value === each.text) field.value = field.defaultValue;
+  }
+}
+/** A field's refused text is sent again, or put back by hand. */
+function forgetRefused(field: Field): void {
+  const was = refused.get(field);
+  if (!was) return;
+  refused.delete(field);
+  field.removeAttribute("aria-invalid");
+  unsaved.delete(was.why);
+  notices.delete(was.why);
+  drawNote();
+}
+
+/** Saves a text, or a change; answers why it was not saved, "" when it was. */
+type Save = (text: string) => Promise<string>;
+
+/**
+ * Send what a field holds, to be saved. Refused, a typed text stays, marked;
+ * a color goes back, for a swatch shows only what is saved.
+ */
+async function commit(field: Field, save: Save): Promise<string> {
+  const text = field.value;
+  forgetRefused(field);
+  field.defaultValue = text;
+  keepPreview();
+  const why = await save(text);
+  if (why === "") inFile.set(field, text);
+  else {
+    // Unless a later text was sent: that one's answer decides.
+    if (field.defaultValue === text) field.defaultValue = inFile.get(field)!;
+    if (field.value === text && field.isConnected) {
+      if (field.type === "color") field.value = field.defaultValue;
+      else {
+        refused.set(field, { text, why });
+        field.setAttribute("aria-invalid", "true");
+      }
+    }
+    preview(previewing);
+  }
+  return why;
+}
+
+/** Run when a field is left. When the window is (to copy a value from another
+    program), the field is not: it still has the keyboard when the person is
+    back, and what is half-typed in it is not for the file yet. */
+const onLeaving = (field: Field, left: () => void): void =>
+  field.addEventListener("blur", () => {
+    if (document.activeElement !== field) left();
+  });
+
+/** Save a field when it is left, or Enter is pressed: what it holds, once. */
+function saves(field: Field, save: Save): void {
+  const leave = () => {
+    if (field.value === refused.get(field)?.text) return;
+    if (field.value !== field.defaultValue) void commit(field, save);
+    else {
+      clearPreview();
+      forgetRefused(field);
+    }
+  };
+  field.addEventListener("change", leave);
+  onLeaving(field, leave);
+}
 
 /** A change as `/api/element` takes it (src/element.ts checks it). */
 type Change = { op?: string } & Record<string, unknown>;
@@ -243,6 +429,38 @@ type Change = { op?: string } & Record<string, unknown>;
 /** How long a reading may take, and a change (a save hook has 10 s a file). */
 const READ_MS = 10_000;
 const CHANGE_MS = 60_000;
+
+/** What the server answers to a change. */
+interface Answer {
+  at?: string | null;
+  version?: string;
+  /** The value a variant's style has in the file now. */
+  value?: string;
+  error?: string;
+  warnings?: string[];
+}
+
+/** Send a change. With no answer, or one that is not the studio's, the file
+    may be written or not, and `error` says so. */
+async function post(path: string, body: object): Promise<Answer> {
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(CHANGE_MS),
+    });
+    const data = (await response.json()) as Answer;
+    return response.ok
+      ? data
+      : { error: data.error ?? `The studio answered ${response.status}.` };
+  } catch {
+    return {
+      error:
+        "The studio's server did not answer, so the change may not be saved. Select the element again to see what the file has.",
+    };
+  }
+}
 
 /** The change being sent, which the next one waits for. */
 let changing: Promise<unknown> = Promise.resolve();
@@ -259,22 +477,29 @@ async function selectionRead(): Promise<void> {
   } while (last !== reading);
 }
 
-/**
- * Change the panel's element, one change at a time: the next waits until the
- * one before is saved and read again, so a quick second click is never
- * dropped. True when the change was saved.
- */
-function change(body: Change): Promise<boolean> {
+/** Run a change after the ones before it, and say in the note what came of it.
+    The panel waits for its answer. */
+function inTurn(run: () => Promise<string>): Promise<string> {
   const target = subject;
-  if (!target) {
-    tell("Select an element first, then try once more.");
-    return Promise.resolve(false);
-  }
-  const sent = changing.then(async () => {
-    await selectionRead();
-    return send(target, body);
+  const older = [...refused];
+  const olderWords = [...unsaved];
+  notices.clear();
+  drawNote();
+  if (target) target.saving = (target.saving ?? 0) + 1;
+  // A change never stops the ones after it.
+  const ran = changing.then(run).catch((error: Error) => error.message);
+  const sent = ran.then((why) => {
+    if (target?.saving && --target.saving === 0) target.leaving = false;
+    if (why === "") {
+      letRefusedGo(older);
+      for (const each of olderWords) unsaved.delete(each);
+    } else notices.add(why);
+    drawNote();
+    return why;
   });
-  changing = sent.catch(() => false);
+  changing = sent;
+  // After what the field does with the answer.
+  void sent.then(() => setTimeout(settle));
   return sent;
 }
 
@@ -289,121 +514,123 @@ function typedIn({ op, text, value }: Change): string {
     : "";
 }
 
+/**
+ * Change the panel's element, one change at a time: the next waits until the
+ * one before is answered, so a quick second click is never dropped. Answers
+ * why it was not saved, "" when it was.
+ */
+function change(body: Change): Promise<string> {
+  const target = subject;
+  if (target && (body.op === "step" || body.op === "remove"))
+    target.leaving = true;
+  return inTurn(async () => {
+    if (!target) return "Select an element first, then try once more.";
+    const why = await send(target, body);
+    if (why === "") return "";
+    // A list or a switch shows what was picked at once: it is drawn as the
+    // file has it.
+    waiting = true;
+    const typed = typedIn(body);
+    if (typed === "") return why;
+    const said = withTyped(why, typed);
+    unsaved.add(said);
+    // Undo by its key waits for it (studio-canvas, "What the keys are for").
+    note.setAttribute("data-unsaved", "");
+    return said;
+  });
+}
+
+/** The value as the browser reads it: `#FFF` and `#fff` are one. */
+function asCss(property: string, value: string): string {
+  const { style } = document.createElement("i");
+  style.setProperty(property, value);
+  return style.getPropertyValue(property) || value;
+}
+
 /** Send a change for an element, and tell the canvas its new mark. */
-async function send(target: Subject, body: Change): Promise<boolean> {
-  const { at: from, version } = target;
+async function send(target: Subject, body: Change): Promise<string> {
+  const { at: from, version, look } = target;
   // Deleted: a second Delete has nothing left to do. Otherwise its place is
   // not known (moved beside its twin), and the change is not made unsaid.
   if (from === null) {
-    if (!(target.removed && body.op === "remove"))
-      tell(
-        "The last change was not made. Select the element again, then try once more.",
-        typedIn(body),
-      );
-    return false;
+    return target.removed && body.op === "remove"
+      ? ""
+      : "The last change was not made. Select the element again, then try once more.";
   }
-  tell("");
-  const refused = (why: string): false => {
-    tell(
-      target === subject
-        ? why
-        : `The change to the element selected before was not made. ${why}`,
-      typedIn(body),
-    );
-    return false;
-  };
-  try {
-    const response = await fetch("/api/element", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        at: from,
-        version,
-        componentVersion: target.component,
-        ...body,
-      }),
-      signal: AbortSignal.timeout(CHANGE_MS),
-    });
-    const data = (await response.json()) as {
-      at?: string | null;
-      version: string;
-      error?: string;
-      warnings?: string[];
-    };
-    if (!response.ok)
-      return refused(data.error ?? `The studio answered ${response.status}.`);
-    tell(data.warnings?.join(" ") ?? "");
-    const at = data.at ?? null;
-    // The same place in the same version is the same element, also when it was
-    // selected again while the change waited.
-    for (const one of new Set([target, subject])) {
-      if (one?.at === from && one.version === version)
-        Object.assign(one, {
-          at,
-          version: data.version,
-          removed: body.op === "remove",
-        });
-    }
-    document.dispatchEvent(
-      new CustomEvent("studio:changed", {
-        detail: { from, was: version, at, version: data.version },
-      }),
-    );
-    return true;
-  } catch (error) {
-    if ((error as Error).name !== "TimeoutError")
-      return refused(
-        "The studio's server is not answering. The change was not saved.",
-      );
-    tell(
-      "The studio's server took too long to answer. Look at the page to see whether the change was saved.",
-    );
-    return false;
+  const property = body.op === "variant-style" ? String(body.property) : "";
+  const was = target.styles?.[property] ?? "";
+  const data = await post("/api/element", { at: from, version, was, ...body });
+  if (data.error !== undefined || data.version === undefined) {
+    const why = data.error ?? "The studio gave no version.";
+    return target === subject && drawnFor === selections
+      ? why
+      : `The change to the element selected before was not made. ${why}`;
   }
+  for (const each of data.warnings ?? []) notices.add(each);
+  const at = data.at ?? null;
+  // What the file has now is what was sent, as a save hook that formats the
+  // file writes it. Another value is someone else's, and not to be set over.
+  const sent = String(body.value ?? "");
+  const written = data.value ?? sent;
+  const ours = asCss(property, written) === asCss(property, sent);
+  // The same place in the same version is the same element, also when it was
+  // selected again while the change waited; the same of a variant's style.
+  for (const one of new Set([target, subject])) {
+    if (one?.at === from && one.version === version)
+      Object.assign(one, {
+        at,
+        version: data.version,
+        removed: body.op === "remove",
+      });
+    if (
+      property &&
+      one?.styles &&
+      one.look === look &&
+      (one.styles[property] ?? "") === was
+    )
+      one.styles[property] = ours ? written : sent;
+  }
+  // What is shown and not saved yet follows the element to its new place.
+  if (previewing) preview(previewing);
+  document.dispatchEvent(
+    new CustomEvent("studio:changed", {
+      detail: { from, was: version, at, version: data.version },
+    }),
+  );
+  return "";
 }
 
 /**
  * Set a site token from its swatch, through set_tokens' own path
- * (`POST /api/tokens`). `was` is the value the swatch was drawn from: the
- * server refuses the change when the stylesheet now has another. Saved, the
- * frames reload from the stylesheet and the element is read again, so the
- * rows show the token as it is now.
+ * (`POST /api/tokens`), in turn with the other changes. `next` makes the new
+ * value from the one the token has by then. The server refuses the change when
+ * the stylesheet has another. Saved, the frames reload from the stylesheet and
+ * the element is read again, so the rows show the token as it is now.
  */
-async function changeToken(token: Token, value: string): Promise<boolean> {
-  tell("");
-  try {
-    const response = await fetch("/api/tokens", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: token.name, value, was: token.value }),
-    });
-    const data = (await response.json()) as {
-      error?: string;
-      warnings?: string[];
-    };
-    if (!response.ok) {
-      tell(data.error ?? `The studio answered ${response.status}.`);
-      return false;
-    }
-    tell(data.warnings?.join(" ") ?? "");
-    reading = show(lastPick);
-    return true;
-  } catch {
-    tell("The studio's server is not answering. The change was not saved.");
-    return false;
-  }
-}
+const changeToken = (
+  token: Token,
+  next: (was: string) => string,
+): Promise<string> =>
+  inTurn(async () => {
+    const { name, value: was } = token;
+    const value = next(was);
+    const data = await post("/api/tokens", { name, value, was });
+    if (data.error !== undefined) return data.error;
+    for (const each of data.warnings ?? []) notices.add(each);
+    token.value = value;
+    waiting = true;
+    return "";
+  });
 
 /* ---- The color picker: a swatch per color, previewed live ---- */
 
-/** True while the frames show a picked color that is not saved. */
-let previewing = false;
+/** A value the frames show that is not saved: a picked color, a step. */
+type Preview = { property: string; value: string; variant: string | null };
+let previewing: Preview | null = null;
 
-/** Show a color in every frame before it is saved, or (null) clear it. */
-function preview(
-  detail: { property: string; value: string; variant: string | null } | null,
-): void {
-  previewing = detail !== null;
+/** Show a value in every frame before it is saved, or (null) clear it. */
+function preview(detail: Preview | null): void {
+  previewing = detail;
   document.dispatchEvent(
     new CustomEvent("studio:preview", {
       detail: detail && { at: subject?.at, ...detail },
@@ -415,6 +642,14 @@ function preview(
 const clearPreview = (): void => {
   if (previewing) preview(null);
 };
+
+/** The value shown is being saved: the frames reload from the file, and the
+    preview is theirs to drop, with no flash of the old value in between. */
+function keepPreview(): void {
+  if (!previewing) return;
+  previewing = null;
+  document.dispatchEvent(new Event("studio:preview-saved"));
+}
 
 const SIDE_LABEL = { light: "Light", dark: "Dark" };
 
@@ -438,7 +673,7 @@ function swatchFor(
   property: string,
   swatch: Swatch,
   previewAs: { property: string; variant: string | null },
-  save: (hex: string) => Promise<boolean>,
+  save: Save,
 ): HTMLElement {
   const suffix = swatch.side ? `-${swatch.side}` : "";
   const side = swatch.side ? ` (${swatch.side})` : "";
@@ -457,29 +692,22 @@ function swatchFor(
   // picker opens on black.
   input.className = "swatch";
   if (swatch.hex === null) input.dataset.unset = "";
-  const drawn = swatch.hex ?? "#000000";
-  input.value = drawn;
+  fill(input, swatch.hex ?? "#000000");
   input.setAttribute("aria-label", `Pick a color for ${property}${side}`);
   input.title = `Pick a color for ${property}${side}`;
   input.dataset.testid = `studio-inspector-${property}-pick${suffix}`;
   input.addEventListener("input", () =>
     preview({ ...previewAs, value: input.value }),
   );
-  input.addEventListener("change", async () => {
-    if (input.value === swatch.hex) return clearPreview();
-    // Saved, the frames reload from the file: the preview is theirs to
-    // drop, with no flash of the old color in between.
-    previewing = false;
-    document.dispatchEvent(new Event("studio:preview-saved"));
-    if (!(await save(input.value))) {
-      preview(null);
-      input.value = drawn;
-    }
+  input.addEventListener("change", () => {
+    // Black is a pick too when no color was drawn.
+    if (input.value !== input.defaultValue || "unset" in input.dataset)
+      void commit(input, save);
+    else clearPreview();
   });
-  input.addEventListener("blur", () => {
-    if (!previewing) return;
+  onLeaving(input, () => {
+    input.value = input.defaultValue;
     clearPreview();
-    input.value = drawn;
   });
   return input;
 }
@@ -492,7 +720,13 @@ function swatchFor(
  * token edits the token, and the line says so before a pick is made:
  * every use of the token changes, not only this rule.
  */
-function addSwatches(row: HTMLElement, property: string, value: string): void {
+function addSwatches(
+  row: HTMLElement,
+  property: string,
+  value: string,
+  save: Save,
+): void {
+  const field = part<HTMLInputElement>(row, "value");
   const picker = pickerFor(property, value, tokens?.tokens ?? []);
   if (!picker) return;
   const { token } = picker;
@@ -505,14 +739,20 @@ function addSwatches(row: HTMLElement, property: string, value: string): void {
       // shows in whichever scheme the frame is in.
       { property: token ? token.name : property, variant },
       (hex) => {
-        const next = pickedValue(picker, swatch, hex);
-        return token ? changeToken(token, next) : saveStyle(property, next);
+        // Made from the value as it is by then: another side may have been
+        // picked, or a value typed, since these swatches were drawn.
+        const next = (value: string) =>
+          lightDark(value) ? pickedValue({ value }, swatch, hex) : hex;
+        if (token && tokenOf(field.defaultValue) === token.name)
+          return changeToken(token, next);
+        field.value = next(field.defaultValue);
+        return commit(field, save);
       },
     ),
   );
   const [first] = picker.swatches;
   if (first!.side === null) {
-    part(row, "value").before(swatches[0]!);
+    field.before(swatches[0]!);
     if (!token) return;
   }
   const under = document.createElement("div");
@@ -579,15 +819,15 @@ function addProp(
   name: string,
   value: string,
   placeholder: string,
-  save: (value: string) => void,
+  save: Save,
 ): void {
   const row = clone(prop);
   part(row, "name").textContent = say(humanize(name), name);
   const input = part<HTMLInputElement>(row, "value");
-  input.value = value;
+  fill(input, value);
   input.placeholder = placeholder;
   input.dataset.testid = `studio-inspector-${name}`;
-  input.addEventListener("change", () => save(input.value));
+  saves(input, save);
   props.append(row);
 }
 
@@ -598,8 +838,11 @@ function addProp(
  * set instead.
  */
 function addSetting(setting: Setting): void {
-  const save = (value: string | null) =>
-    void change({ op: "setting", name: setting.name, value });
+  const body = (value: string | null) => ({
+    op: "setting",
+    name: setting.name,
+    value,
+  });
   const name = say(setting.plain, setting.name);
   const testid = `studio-inspector-setting-${setting.name}`;
   if (setting.input === "switch" && setting.prop === null) {
@@ -612,7 +855,10 @@ function addSetting(setting: Setting): void {
       setting.value !== null &&
       (setting.on === "" || setting.value === setting.on);
     box.dataset.testid = testid;
-    box.addEventListener("change", () => save(box.checked ? "on" : "off"));
+    box.addEventListener(
+      "change",
+      () => void change(body(box.checked ? "on" : "off")),
+    );
     settings.append(row);
     return;
   }
@@ -643,18 +889,19 @@ function addSetting(setting: Setting): void {
         : []),
     );
     select.value = setting.value ?? "";
-    select.addEventListener("change", () =>
-      save(select.value === "" ? null : select.value),
+    select.addEventListener(
+      "change",
+      () => void change(body(select.value === "" ? null : select.value)),
     );
   } else {
     select.remove();
-    input.value = setting.value ?? "";
+    fill(input, setting.value ?? "");
     input.dataset.testid = testid;
     if (setting.input === "address") {
       input.inputMode = "url";
       input.spellcheck = false;
     }
-    input.addEventListener("change", () => save(input.value));
+    saves(input, (value) => change(body(value)));
   }
   if (setting.hint && setting.prop === null) {
     hint.textContent = setting.hint;
@@ -664,8 +911,8 @@ function addSetting(setting: Setting): void {
 }
 
 /** What saves a style property of the rule shown; set by addStyleFields. */
-let saveStyle: (property: string, value: string) => Promise<boolean> = () =>
-  Promise.resolve(false);
+let saveStyle: (property: string, value: string) => Promise<string> = () =>
+  Promise.resolve("");
 
 /**
  * One style row: the property, its value field with the token choice
@@ -681,30 +928,15 @@ const NUDGE_HINT =
 
 /**
  * Let the arrow keys step the number the caret is on (lib/numbers.ts).
- * The canvas shows each step as it is made (`show`); the value is saved
- * (`keep`) when the field is left or Enter is pressed, and Escape puts
- * back what was there. Typing is saved by the field's own change.
+ * The canvas shows each step as it is made (`show`); the value is saved as
+ * typed text is (`saves`), and Escape puts back the text last saved or sent.
  */
 function nudgeable(
   input: HTMLInputElement,
-  written: string,
   show: (value: string) => void,
-  keep: (value: string) => Promise<boolean>,
+  save: Save,
 ): void {
-  let stepped = false;
-  // True once a key was typed after a step: the field's own change then
-  // saves the value, so this does not save it a second time.
-  let typed = false;
-  // Saved, the frames reload from the file: the preview is theirs to
-  // drop, with no flash of the old value in between. Not saved, the
-  // preview is cleared, so the canvas never shows what is not in the file.
-  const save = async () => {
-    stepped = false;
-    if (stepping?.testid === input.dataset.testid) stepping = null;
-    previewing = false;
-    document.dispatchEvent(new Event("studio:preview-saved"));
-    if (!(await keep(input.value))) preview(null);
-  };
+  saves(input, save);
   input.title = NUDGE_HINT;
   input.addEventListener("keydown", (event) => {
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
@@ -718,62 +950,38 @@ function nudgeable(
       event.preventDefault();
       input.value = next.value;
       input.setSelectionRange(next.start, next.end);
-      stepped = true;
-      typed = false;
-      stepping = { testid: input.dataset.testid ?? "", value: input.value };
       input.dispatchEvent(new Event("input"));
       show(input.value);
-    } else if (event.key === "Enter" && stepped && !typed) {
-      void save();
-    } else if (event.key === "Escape" && stepped) {
-      stepped = false;
-      stepping = null;
-      input.value = written;
+    } else if (event.key === "Enter" && previewing) {
+      // The browser saves a typed text itself, but not a step.
+      void commit(input, save);
+    } else if (event.key === "Escape" && previewing) {
+      input.value = input.defaultValue;
       input.dispatchEvent(new Event("input"));
       clearPreview();
     }
   });
-  // Typed after stepping: the field's own change saves it, once.
-  input.addEventListener("input", (event) => {
-    if (event.isTrusted) typed = true;
-  });
-  input.addEventListener("change", () => {
-    stepped = false;
-    stepping = null;
-  });
-  input.addEventListener("blur", () => {
-    if (stepped && !typed) void save();
-  });
-  // The panel was drawn again (another field's save came back) while this
-  // field held a step: draw() put the step back and resumes it here.
-  input.addEventListener("studio:resume-step", () => {
-    stepped = true;
-    typed = false;
-    show(input.value);
-  });
 }
 
-/**
- * The field holding a step that is not saved yet, by its test id, and the
- * value stepped to. The panel's rows are made again after every save; a
- * step made in another field meanwhile is put back by draw(), not lost.
- */
-let stepping: { testid: string; value: string } | null = null;
-
-function addStyleRow(property: string, value: string, focus = false): void {
+function addStyleRow(property: string, value: string, added = false): void {
   const row = clone(field);
+  // Just added, with nothing sent yet: draw() adds it again.
+  if (added) row.dataset.added = "";
   const input = part<HTMLInputElement>(row, "value");
   part(row, "name").textContent = say(styleName(property), property);
   // The row's name is drawn beside the field; the field carries it too.
   input.setAttribute("aria-label", property);
   row.dataset.property = property;
-  input.value = value;
+  fill(input, value);
   input.dataset.testid = `studio-inspector-${property}`;
-  input.addEventListener("change", () => void saveStyle(property, input.value));
   const variantNow = shown?.variant?.current ?? null;
   const show = (next: string) =>
     preview({ property, variant: variantNow, value: next });
-  nudgeable(input, value, show, (next) => saveStyle(property, next));
+  const save = (next: string) => {
+    delete row.dataset.added;
+    return saveStyle(property, next);
+  };
+  nudgeable(input, show, save);
   // Padding and margin: the four sides, each in a field of its own.
   const sides = SPACING.has(property) ? sidesOf(value) : null;
   // Under the row, not in it: a row is one line (name, field, remove).
@@ -795,27 +1003,28 @@ function addStyleRow(property: string, value: string, focus = false): void {
       part<HTMLInputElement>(under, `side-${side}`),
     );
     const NAMES = ["top", "right", "bottom", "left"];
-    const composed = () => shorthandOf(boxes.map((box) => box.value) as Sides);
-    // One side is one part: two in a side's field would move the others.
-    const saveSides = (): Promise<boolean> => {
-      const wrong = boxes.findIndex((box) => !isOneSide(box.value));
-      if (wrong === -1) return saveStyle(property, composed());
-      const why = `${property} ${NAMES[wrong]} takes one value, such as 8px or a token. "${boxes[wrong]!.value}" is more than one.`;
-      // Said in its turn, after a change still on its way: that change's
-      // own answer clears the note, and would take this with it.
-      const said = changing.then(() => {
-        tell(why);
-        return false;
-      });
-      changing = said;
-      return said;
-    };
     boxes.forEach((box, index) => {
-      box.value = sides[index]!;
+      // Its side, in the row's value as it is by now.
+      const composed = () => {
+        const now: Sides = [...(sidesOf(input.defaultValue) ?? sides)];
+        now[index] = box.value;
+        return shorthandOf(now);
+      };
+      const saveSide = (side: string): Promise<string> => {
+        if (isOneSide(side)) {
+          input.value = composed();
+          return commit(input, save);
+        }
+        return inTurn(() =>
+          Promise.resolve(
+            `${property} ${NAMES[index]} takes one value, such as 8px or a token. "${side}" is more than one.`,
+          ),
+        );
+      };
+      fill(box, sides[index]!);
       box.setAttribute("aria-label", `${property} ${NAMES[index]}`);
       box.dataset.testid = `studio-inspector-${property}-${NAMES[index]}`;
-      box.addEventListener("change", () => void saveSides());
-      nudgeable(box, sides[index]!, () => show(composed()), saveSides);
+      nudgeable(box, () => show(composed()), saveSide);
     });
   }
   const remove = part<HTMLButtonElement>(row, "remove");
@@ -823,14 +1032,15 @@ function addStyleRow(property: string, value: string, focus = false): void {
   remove.title = `Remove ${property}`;
   remove.dataset.testid = `studio-inspector-${property}-remove`;
   remove.addEventListener("click", () => {
-    // Set in the file: an empty value takes the declaration off. Only
-    // added here: the row goes, and nothing is written.
-    if (value !== "") void saveStyle(property, "");
+    // Set in the file, or sent to it: an empty value takes the declaration
+    // off. Only added here: the row goes, and nothing is written.
+    if (!("added" in row.dataset)) void saveStyle(property, "");
     else {
       clearPreview();
       row.remove();
       under?.remove();
       offerStyles();
+      addStyle.focus();
     }
   });
   const select = part<HTMLSelectElement>(row, "token");
@@ -852,13 +1062,12 @@ function addStyleRow(property: string, value: string, focus = false): void {
     select.addEventListener("change", () => {
       if (select.value === "") return;
       input.value = `var(${select.value})`;
-      void saveStyle(property, input.value);
+      void commit(input, save);
     });
   }
   styles.append(row);
   if (under) styles.append(under);
-  addSwatches(row, property, value);
-  if (focus) input.focus();
+  addSwatches(row, property, value, save);
 }
 
 /**
@@ -893,18 +1102,25 @@ function offerStyles(): void {
 }
 addStyle.addEventListener("change", () => {
   if (addStyle.value === "") return;
-  addStyleRow(addStyle.value, "", true);
+  const property = addStyle.value;
+  addStyleRow(property, "", true);
   offerStyles();
+  byTestId(`studio-inspector-${property}`)?.focus();
 });
 
-/** The style rows for one rule (only what it sets), each saved through `save`. */
+/** The style rows for one rule (what it sets, then the ones `added` here and
+    not sent yet), each saved through `save`. */
 function addStyleFields(
   rule: Record<string, string>,
-  save: (property: string, value: string) => Promise<boolean>,
+  added: string[],
+  save: (property: string, value: string) => Promise<string>,
 ): void {
   saveStyle = save;
   for (const [property, value] of Object.entries(rule)) {
     if (value !== "") addStyleRow(property, value);
+  }
+  for (const property of added) {
+    if (!rule[property]) addStyleRow(property, "", true);
   }
   offerStyles();
   // Say where the tokens come from when there are none, so an empty list
@@ -928,8 +1144,7 @@ function addStyleFields(
 function drawVariant(details: Details): void {
   const info = details.variant;
   variantGroup.hidden = info === null;
-  newVariant.hidden = true;
-  newVariantName.value = "";
+  if (newVariant.hidden) fill(newVariantName, "");
   if (info === null) return;
   variant.disabled = info.problem !== null;
   const current = info.current ?? "";
@@ -946,6 +1161,7 @@ function drawVariant(details: Details): void {
       : []),
     new Option(say("New look…", "New variant…"), NEW_VARIANT),
   );
+  if (!newVariant.hidden) variant.value = NEW_VARIANT;
   // A problem's text names files and CSS: in simple words it is said
   // plainly, and Advanced has the detail.
   variantWhere.textContent = info.problem
@@ -972,45 +1188,36 @@ const sayEditable = ({ text, at, version }: Details): void => {
   );
 };
 
-/**
- * The field being typed in, until its words are saved or put back. Another
- * change's answer draws the panel again at any moment, so the rule: for the
- * same element, a field being typed in is never drawn over (its own save
- * draws the panel), and otherwise the field with the keyboard keeps it.
- */
-let typingIn: EventTarget | null = null;
-inspector.addEventListener("input", (event) => {
-  const field = event.target as HTMLElement;
-  // A step made with the arrow keys is kept by `stepping`, a color by its
-  // own swatch.
-  if (event.isTrusted && field.matches("textarea, input:not([type=color])"))
-    typingIn = field;
-});
-for (const type of ["change", "focusout"])
-  inspector.addEventListener(type, () => (typingIn = null), true);
+const byTestId = (id: string): HTMLElement | null =>
+  inspector.querySelector(`[data-testid="${CSS.escape(id)}"]`);
 
 function draw(details: Details, pick: Pick): void {
-  const same = drawnFor === selections;
+  const same =
+    subject?.at === details.at && subject.version === details.version;
+  // A style added and still empty is not in the file: it is added again.
+  const added =
+    same && shown?.variant?.current === details.variant?.current
+      ? ([...styles.children] as HTMLElement[])
+          .filter((row) => "added" in row.dataset)
+          .map((row) => row.dataset.property!)
+      : [];
+  // (A step of the path is a way to another element, not a control of it.)
+  const active = document.activeElement as HTMLElement | null;
+  const focused =
+    panelElement.contains(active) && !path.contains(active) ? active : null;
+  const caret = isField(focused)
+    ? ([focused.selectionStart, focused.selectionEnd] as const)
+    : null;
   shown = details;
-  if (subject?.at !== details.at || subject.version !== details.version)
-    subject = { at: details.at, version: details.version };
-  subject.component = details.variant?.version;
+  if (!subject || !same) subject = { at: details.at, version: details.version };
+  const { component, current, style } = details.variant ?? {};
+  subject.look = `${component} ${current}`;
+  subject.styles = { ...style };
   drawnFor = selections;
   sayEditable(details);
-  if (same && typingIn) return;
-  const active = document.activeElement;
-  const held =
-    same &&
-    (active instanceof HTMLInputElement ||
-      active instanceof HTMLTextAreaElement ||
-      active instanceof HTMLSelectElement) &&
-    inspector.contains(active)
-      ? active
-      : null;
-  const caret =
-    held instanceof HTMLInputElement
-      ? ([held.selectionStart, held.selectionEnd] as const)
-      : null;
+  styleUsable(true);
+  // Every field is drawn from the file.
+  refused.clear();
   // Simple words name it as a visitor sees it; advanced, by its tag.
   heading.textContent = say(
     elementName(details.tag, details.component !== null),
@@ -1045,7 +1252,7 @@ function draw(details: Details, pick: Pick): void {
   path.scrollLeft = path.scrollWidth;
 
   textGroup.hidden = details.text === null;
-  text.value = details.text ?? "";
+  fill(text, details.text ?? "");
 
   props.replaceChildren();
   // Every prop the component declares, then any other written on the tag.
@@ -1064,7 +1271,7 @@ function draw(details: Details, pick: Pick): void {
       details.props[name] ?? "",
       details.defaults[name] ?? "",
       (value) =>
-        void change({ op: "prop", name, value: value === "" ? null : value }),
+        change({ op: "prop", name, value: value === "" ? null : value }),
     );
   }
 
@@ -1077,17 +1284,25 @@ function draw(details: Details, pick: Pick): void {
   const isTag = details.tag.includes("-");
   extract.hidden = details.kind !== "page" || isTag;
 
+  // A new variant being named stays until it is made.
+  if (!same || details.variant?.names.includes(newVariantName.value))
+    newVariant.hidden = true;
   drawVariant(details);
   drawComponent(details);
   drawMoves(pick.place);
   drawAlign(details);
-  // A swatch that is taken away mid-pick can no longer commit or lose the
-  // keyboard, so a preview it left unsaved is cleared with it.
   clearPreview();
   styles.replaceChildren();
-  addStyle.hidden = true;
   tokensNote.hidden = true;
   const picked = details.variant;
+  const rule =
+    picked?.current && picked.problem === null
+      ? picked.style
+      : details.styleProblem === null
+        ? details.style
+        : null;
+  // Never hidden to be shown again: hidden, it would lose the keyboard.
+  addStyle.hidden = rule === null;
   // Say where a style change goes before it is made. A page's element has
   // none: the studio never writes a style attribute. A tag that picks a
   // variant edits that variant, in the component.
@@ -1104,7 +1319,7 @@ function draw(details: Details, pick: Pick): void {
           `Variant ${picked.current} of ${picked.component}: every instance that picks it changes.`,
         ) +
         (picked.shared ? " Other sites that use this folder change too." : "");
-      addStyleFields(picked.style, (property, value) =>
+      addStyleFields(picked.style, added, (property, value) =>
         change({
           op: "variant-style",
           variant: picked.current,
@@ -1133,36 +1348,36 @@ function draw(details: Details, pick: Pick): void {
       "Changes here show everywhere this block is used.",
       "In the component's own styles: every place it is used changes.",
     );
-    addStyleFields(details.style, (property, value) =>
+    addStyleFields(details.style, added, (property, value) =>
       change({ op: "style", property, value }),
     );
   }
-  // The fields are drawn again after every save: the one that had the
-  // keyboard gets it back, with its caret, so what is typed next goes on.
-  if (held && !held.isConnected && held.dataset.testid) {
-    const again = inspector.querySelector<HTMLElement>(
-      `[data-testid="${CSS.escape(held.dataset.testid)}"]`,
-    );
-    again?.focus({ preventScroll: true });
-    // A swatch, a switch and a list have no caret.
-    if (again instanceof HTMLInputElement && caret?.[0] != null)
-      again.setSelectionRange(...caret);
-  }
-  // A step made in a field while another field's save was on its way: the
-  // rows are new, so the step is put back in its field and goes on.
-  if (stepping) {
-    const field = styles.querySelector<HTMLInputElement>(
-      `[data-testid="${CSS.escape(stepping.testid)}"]`,
-    );
-    if (field) {
-      field.value = stepping.value;
-      field.focus();
-      field.dispatchEvent(new Event("studio:resume-step"));
-    } else stepping = null;
-  }
   inspector.hidden = false;
   empty.hidden = true;
+  keepKeyboard(focused, caret);
   void listComponents();
+}
+
+/**
+ * The control that had the keyboard was drawn again: its new one gets it, at
+ * the same caret. When the drawing took it away (a style taken off, a form
+ * that did its work) or turned it off (Move up, at the top), a list near it
+ * does, so the next Tab goes on from there: in a text the next key would type.
+ */
+function keepKeyboard(
+  had: HTMLElement | null,
+  caret: readonly [number | null, number | null] | null,
+): void {
+  const usable = (element: HTMLElement | null) =>
+    element?.checkVisibility() && !element.matches(":disabled");
+  if (!had || usable(had)) return;
+  const again = byTestId(had.dataset.testid ?? "");
+  const next = usable(again)
+    ? again
+    : [addStyle, variant, insertName, heading].find(usable);
+  next?.focus();
+  if (next === again && isField(again) && caret && caret[0] !== null)
+    again.setSelectionRange(caret[0], caret[1]);
 }
 
 /** A component's tag: what it is, its slots, and the way in. */
@@ -1263,30 +1478,27 @@ let selections = 0;
 const NONE = -1;
 let drawnFor = NONE;
 
-// The words changed (Simple or Advanced): the selection is drawn again in
-// them, from what was read; nothing is fetched.
+// The words changed (Simple or Advanced): the selection is drawn in them.
 document.addEventListener("studio:mode", () => {
-  // Saved and not read again yet: the reading on its way draws it.
-  if (
-    shown &&
-    lastPick &&
-    shown.at === lastPick.at &&
-    shown.version === subject?.version
-  )
-    draw(shown, lastPick);
+  if (!shown) return;
+  waiting = true;
+  settle();
 });
 
+/**
+ * Read the selection and draw it, unless the panel must wait (its rule is
+ * stated above).
+ */
 async function show(pick: Pick | null): Promise<void> {
   const mine = ++turn;
-  // Another element, or none: a color being picked for the one before is
-  // not saved, so the frames stop showing it.
-  if (lastPick?.at !== pick?.at) clearPreview();
   lastPick = pick;
+  waiting = false;
   if (pick === null) {
     hide();
-    note.textContent = notice;
+    drawNote();
     return;
   }
+  if (mustWait(pick)) return;
   try {
     const [response, read] = await Promise.all([
       fetch(
@@ -1297,20 +1509,19 @@ async function show(pick: Pick | null): Promise<void> {
     ]);
     const data = (await response.json()) as Details & { error?: string };
     if (mine !== turn) return;
+    // Used since the reading began: it is read again after that.
+    if (mustWait(pick)) return;
     tokens = read;
-    // Words being typed stay, to be saved or refused with what they were.
-    if (!response.ok && typingIn && drawnFor === selections) return;
     if (!response.ok) {
       // Someone else changed the file since the page was drawn (an agent, an
       // editor). Say so: a click that selects nothing without a word looks
-      // broken. What a refused change
-      // said stays: it may hold the words that were typed.
+      // broken. What a refused change said stays: it may hold the words that
+      // were typed.
       hide();
-      note.textContent =
-        notice || (data.error ?? "That could not be selected.");
+      drawNote();
+      note.textContent ||= data.error ?? "That could not be selected.";
       return;
     }
-    note.textContent = notice;
     // Where the person's own changes since the page was drawn have put it.
     const was = { at: pick.at, version: pick.version };
     const now = { at: data.at, version: data.version };
@@ -1321,26 +1532,31 @@ async function show(pick: Pick | null): Promise<void> {
       new CustomEvent("studio:described", { detail: { was, now } }),
     );
     draw(data, lastPick);
+    drawNote();
   } catch {
     if (mine === turn) {
-      note.textContent = "The studio's server is not answering.";
+      drawNote();
+      note.textContent ||= "The studio's server is not answering.";
     }
   }
 }
 
 document.addEventListener("studio:pick", (event) => {
   const next = (event as CustomEvent<Pick | null>).detail;
-  // Another selection, or none: what is typed or stepped in a field is sent
-  // to be saved to the element selected until now, as leaving the field does.
-  if (!next?.follows && (typingIn || stepping))
-    (document.activeElement as HTMLElement).blur();
-  // A selection the person made answers what was said; the same element in its
-  // new place (a change's answer, a redraw) does not.
-  const same = next
-    ? next.follows === true && (!subject || subject.at === next.at)
-    : subject?.at === null;
-  if (!same && !holdsTyped) notice = "";
-  if (!next?.follows) selections++;
+  // Another selection, or none, and not the same element in its new place (a
+  // change's answer, a redraw).
+  if (!next?.follows) {
+    // What a field holds is sent for the element it was typed for, or, a
+    // color not picked yet, taken off the frames.
+    const field = document.activeElement;
+    if (inspector.contains(field) && isField(field)) field.blur();
+    pressing = false;
+    letRefusedGo(refused);
+    // It answers what was said, but for words that were not saved. None is
+    // selected after a Delete, whose own answer that is.
+    if (next || subject?.at !== null) notices.clear();
+    selections++;
+  }
   reading = show(next);
 });
 
@@ -1362,17 +1578,38 @@ variant.addEventListener("change", () => {
     newVariantName.focus();
     return;
   }
-  void change({ op: "variant", name: variant.value || null });
+  void pickLook({ op: "variant", name: variant.value || null });
 });
+
+/** The rows and the alignment are for the look picked before: off, until the
+    panel is drawn for the new one. */
+const styleGroup = byId<HTMLFieldSetElement>(
+  document.getElementById("style-group"),
+);
+function styleUsable(on: boolean): void {
+  styleGroup.disabled = !on;
+  for (const button of align.querySelectorAll("button")) button.disabled = !on;
+}
+async function pickLook(body: Change): Promise<string> {
+  styleUsable(false);
+  const why = await change(body);
+  if (why !== "" && shown) {
+    drawVariant(shown);
+    styleUsable(true);
+  }
+  return why;
+}
 newVariant.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!shown?.variant) return;
-  void change({
-    op: "new-variant",
-    name: newVariantName.value,
+  const name = newVariantName.value;
+  newVariantName.defaultValue = name;
+  void pickLook({ op: "new-variant", name }).then((why) => {
+    if (why) newVariantName.defaultValue = "";
   });
 });
 newVariantCancel.addEventListener("click", () => {
+  newVariant.hidden = true;
   if (shown) drawVariant(shown);
   variant.focus();
 });
@@ -1402,14 +1639,12 @@ insert.addEventListener("submit", (event) => {
 });
 extract.addEventListener("submit", (event) => {
   event.preventDefault();
-  void change({ op: "extract", name: extractName.value }).then(
-    () => (extractName.value = ""),
-  );
+  void change({ op: "extract", name: extractName.value }).then((why) => {
+    // Refused, the name stays, to be changed.
+    if (why === "") extractName.value = "";
+  });
 });
-text.addEventListener(
-  "change",
-  () => void change({ op: "text", text: text.value }),
-);
+saves(text, (words) => change({ op: "text", text: words }));
 for (const button of [moveBack, moveAhead]) {
   button.addEventListener(
     "click",
@@ -1465,13 +1700,19 @@ document.addEventListener("studio:act", (event) => {
   }
   const mine = selections;
   void selectionRead().then(() => {
-    if (mine === selections && subject) void change(wanted);
-    // The selection could not be read, so nothing is selected: the note
-    // says why, and that the change was not made.
-    else if (mine === selections)
-      tell(`That was not done. ${note.textContent}`);
+    if (mine === selections && drawnFor === selections) {
+      void change(wanted);
+      return;
+    }
+    // Selected, it could not be read: the note says why, and that the change
+    // was not made.
+    if (mine === selections)
+      notices.add(`That was not done. ${note.textContent}`);
     else if (subject)
-      tell("The change was not made: another element was selected first.");
+      notices.add(
+        "The change was not made: another element was selected first.",
+      );
+    drawNote();
   });
 });
 // Insert, Block below this: the list of blocks to add, with the keyboard.
