@@ -47,6 +47,10 @@
   const send = (message) =>
     window.parent.postMessage({ studio: true, ...message }, studio);
 
+  /** The keys are not the chosen block's until one is chosen again
+   * (studio-canvas.ts, "What the keys are for"). */
+  const keysOff = () => send({ type: "keys-off" });
+
   const layer = document.createElement("div");
   layer.setAttribute("aria-hidden", "true");
   layer.style.cssText =
@@ -291,10 +295,16 @@
     });
   }
 
-  /** An element's path for the inspector, outermost first. */
+  /** An element's path for the inspector, outermost first. `holdsPage`: it
+   * is the page's main content, or has it inside. */
   const pathOf = (target) =>
     marksFrom(target)
-      .map(({ at, tag }) => ({ at, tag, version: versionOf(at) }))
+      .map(({ at, tag, element }) => ({
+        at,
+        tag,
+        version: versionOf(at),
+        holdsPage: element.matches("main, :has(main)"),
+      }))
       .reverse();
 
   /* ---- The page stays while it is in use ----
@@ -311,6 +321,9 @@
   let loading = false;
   let held = false;
   let pressed = false;
+  /** Where the press began, and whether it has moved since. */
+  let pressedAt = { x: 0, y: 0 };
+  let moved = false;
   const inUse = () => editing !== null || pressed;
 
   window.navigation?.addEventListener("navigate", (event) => {
@@ -342,7 +355,27 @@
     (event) => {
       if (!design || event.button !== 0) return;
       pressed = true;
+      pressedAt = { x: event.clientX, y: event.clientY };
+      moved = false;
       stay();
+      // A press on an image, or on a button whose words cannot be highlighted,
+      // leaves an old highlight in place: it is not this press's.
+      if (!event.shiftKey && !editing?.element.contains(event.target))
+        getSelection().removeAllRanges();
+    },
+    true,
+  );
+  // A press that moved highlights words or drags: it is never a click, and
+  // it leaves no block to the keys. (A finger's tap is told from a scroll by
+  // the browser, which allows it more.)
+  window.addEventListener(
+    "pointermove",
+    (event) => {
+      if (!pressed || moved || event.pointerType === "touch") return;
+      moved =
+        Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) >=
+        DRAG_START;
+      if (moved) keysOff();
     },
     true,
   );
@@ -350,6 +383,7 @@
   const release = () =>
     setTimeout(() => {
       pressed = false;
+      moved = false;
       settle();
     }, 0);
   for (const type of ["pointerup", "pointercancel"])
@@ -371,13 +405,22 @@
    * - The words are saved over the element this page was drawn with, or
    *   refused: then the canvas says why, with the words, and loads the page
    *   again.
+   * - After Enter and after Escape, no key acts on the element.
    * - Nothing typed is sent when the words did not change.
    * - The page is not loaded again until typing ends (above).
    */
-  function editableElement() {
-    if (!selected || editableAt !== selected.at) return null;
-    const found = elementsOf(selected);
-    return found.length === 1 ? found[0] : null;
+  const editableElement = () =>
+    selected && editableAt === selected.at ? wordsElement() : null;
+
+  /** The one element that draws the selected element's words, else null. A
+   * component that draws more than the words in its tag (a card, with its
+   * title) is not one: all it draws would be saved as those words. */
+  function wordsElement() {
+    const [only, ...others] = elementsOf(selected);
+    if (!only || others.length > 0) return null;
+    return selected.attribute === USE_MARK && only.children.length > 0
+      ? null
+      : only;
   }
 
   function startEditing(element, x, y) {
@@ -430,7 +473,10 @@
       send({ type: "text", at, text: words });
     }
     send({ type: "editing", at, on: false });
-    if (!keep) pickMark(selected, element);
+    if (!keep) {
+      pickMark(selected, element);
+      keysOff();
+    }
     draw();
     settle();
   }
@@ -511,7 +557,11 @@
       : null;
 
   /** What the canvas is told about the selection besides its mark. */
-  const about = () => ({ place: placeOf(), inner: innerOf() });
+  const about = () => ({
+    place: placeOf(),
+    inner: innerOf(),
+    words: wordsElement() !== null,
+  });
 
   function dragOver(event) {
     if (!selected) return;
@@ -608,6 +658,24 @@
     true,
   );
 
+  /** Words are highlighted on the page. */
+  const highlighted = () => !getSelection().isCollapsed;
+
+  /** The element has words of its own, and no place in a file. */
+  const isLooseText = (element) =>
+    !element.hasAttribute(MARK) &&
+    [...element.childNodes].some(
+      (node) => node.nodeType === Node.TEXT_NODE && node.data.trim() !== "",
+    );
+
+  /** Select what was clicked. A double click is meant for words, and so is a
+   * click that leaves words highlighted or is on words a script made: the
+   * block around them is shown, and the keys are not its. */
+  function choose(target, deep) {
+    pick(target, deep);
+    if (deep || highlighted() || isLooseText(target)) keysOff();
+  }
+
   // In design mode a click selects, and the page does not get it: a link is
   // not followed and a form is not sent.
   for (const type of ["click", "dblclick"]) {
@@ -623,14 +691,14 @@
         }
         event.preventDefault();
         event.stopPropagation();
-        if (ignoreClick) return;
+        if (ignoreClick || moved) return;
         // A second click on selected text that can be typed over types.
         const typable = type === "click" ? editableElement() : null;
         if (typable && typable.contains(event.target)) {
           startEditing(typable, event.clientX, event.clientY);
           return;
         }
-        pick(event.target, type === "dblclick");
+        choose(event.target, type === "dblclick");
       },
       true,
     );
@@ -711,7 +779,7 @@
    * the page's own text fields: the studio runs them by its own rules
    * (lib/menu.ts, commandForKey), so they act on the selection as they do
    * outside the frame, or not at all (studio-canvas.ts, "What the keys are
-   * for").
+   * for"). Delete with words highlighted deletes nothing: they are only words.
    */
   const TEXT_FIELD = "textarea, input:not([type=color], [type=checkbox])";
   function menuKey(event) {
@@ -724,6 +792,10 @@
       ? key === "z" || key === "y" || key === "d"
       : !event.shiftKey && (key === "Delete" || key === "Backspace");
     if (!named || event.altKey) return false;
+    if (!mod && highlighted()) {
+      send({ type: "words-kept" });
+      return true;
+    }
     send({
       type: "menu-key",
       key: event.key,
@@ -772,8 +844,7 @@
     window.addEventListener(
       type,
       (event) => {
-        if (event.isTrusted && (type === "input" || writes(event)))
-          send({ type: "typed" });
+        if (event.isTrusted && (type === "input" || writes(event))) keysOff();
       },
       true,
     );
@@ -787,7 +858,7 @@
       const mark = shallow(marksFrom(event.target));
       if (!mark) return;
       event.preventDefault();
-      pick(event.target, false);
+      choose(event.target, false);
       send({
         type: "menu",
         at: mark.at,

@@ -1499,6 +1499,8 @@ const onlyAdaGoes = async (page: Page, was: string) => {
 };
 
 const KEY_NOT_USED = "Click the element first, then press the key again.";
+/** With words highlighted, as Ctrl or Cmd with A does. */
+const WORDS_KEPT = "Those words were not deleted.";
 
 /** What a list in the studio sends when an entry is chosen. */
 const chooseInList = async (page: Page, ...places: string[]) => {
@@ -1574,7 +1576,7 @@ for (const press of ["a frame that is still loading", "a frame's title"])
     await drawn(page);
   });
 
-test("Escape in the words leaves the element chosen, so Delete deletes it; after Enter the keys stay text, and Undo works", async ({
+test("after Enter or Escape in the words the keys stay text, so Delete deletes nothing, and Undo works", async ({
   page,
 }) => {
   await typeOver(page, linkIn(page), LINK);
@@ -1591,7 +1593,10 @@ test("Escape in the words leaves the element chosen, so Delete deletes it; after
   await page.keyboard.press("Escape");
   await expect(linkIn(page)).toHaveText(LINK);
   await page.keyboard.press("Delete");
-  await expect.poll(source).not.toContain('href="/about"');
+  await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+    KEY_NOT_USED,
+  );
+  await onlyAdaGoes(page, SHELF_HTML);
 });
 
 test("words typed in the page's own field leave the keys text once the page is loaded again", async ({
@@ -1715,7 +1720,7 @@ test("Delete after a press on another page in the navigator deletes nothing, and
   await onlyAdaGoes(page, SHELF_HTML);
 });
 
-test("a key that is text is not used after a button of the panel, and says why; a drag chooses the element again", async ({
+test("a key that is text is not used after a button of the panel, and says why; nor is it after a drag, until the element is clicked", async ({
   page,
 }) => {
   await selectCard(page, "Grace Lin", "Refactoring the Monolith");
@@ -1731,6 +1736,12 @@ test("a key that is text is not used after a button of the panel, and says why; 
   const cards = shelf(page).getByTestId("book-card");
   await cards.nth(1).dragTo(cards.nth(0), { targetPosition: { x: 40, y: 4 } });
   await expect.poll(source).toBe(SHELF_HTML.replace(GRACE, own));
+  await drawn(page);
+  await page.keyboard.press("Delete");
+  await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+    KEY_NOT_USED,
+  );
+  await selectCard(page, "Grace Lin", "Our own");
   await page.keyboard.press("Delete");
   await expect.poll(source).toBe(without(GRACE));
 });
@@ -1906,7 +1917,7 @@ test("a component's words drawn on every card are not offered for typing on the 
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.press("Backspace");
     await expect(page.getByTestId("studio-canvas-status")).toHaveText(
-      KEY_NOT_USED,
+      WORDS_KEPT,
     );
     await onlyAdaGoes(page, SHELF_HTML);
     expect(readFileSync(CARD_FILE, "utf8")).toBe(words);
@@ -1952,7 +1963,7 @@ for (const keys of ["ControlOrMeta+a", "End", "Shift+Home"])
     await page.keyboard.press(keys);
     await page.keyboard.press("Backspace");
     await expect(page.getByTestId("studio-canvas-status")).toHaveText(
-      KEY_NOT_USED,
+      keys === "ControlOrMeta+a" ? WORDS_KEPT : KEY_NOT_USED,
     );
     release();
     await onlyAdaGoes(page, SHELF_HTML);

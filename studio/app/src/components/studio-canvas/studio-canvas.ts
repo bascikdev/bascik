@@ -52,6 +52,12 @@ interface Frame {
   height: number;
 }
 
+/** An element of a page as a path names it. */
+interface Step extends Drawn {
+  tag: string;
+  holdsPage: boolean;
+}
+
 /** An element selected in a frame, as its page was drawn. */
 interface Pick extends Drawn {
   frame: string;
@@ -60,11 +66,15 @@ interface Pick extends Drawn {
   /** Where it was before the person's own changes, newest first (places). */
   before?: Drawn[];
   /** Its ancestors' marks and its own, outermost first. */
-  path: (Drawn & { tag: string })[];
+  path: Step[];
+  /** Its own step says it is the page's main content, or holds it. */
+  holdsPage: boolean;
   /** How it sits among its siblings (in-frame.js `placeOf`), or null. */
   place?: Place | null;
   /** For a component's tag: the component's own root mark, or null. */
   inner?: string | null;
+  /** One element draws its words, and only them (in-frame.js `wordsElement`). */
+  words?: boolean;
 }
 
 /** Across a row or down a column, and whether it is first or last. */
@@ -970,7 +980,7 @@ canvas.addEventListener("pointerdown", (event) => {
   if (waiting && !waiting.ready && !waiting.gaveUp) {
     handTo("elsewhere");
     pick(null);
-    if (problems.change === "") say("change", CLICK_NOT_USED);
+    hint(CLICK_NOT_USED);
     return;
   }
   if (event.target !== canvas && event.target !== world) return;
@@ -1306,16 +1316,18 @@ async function checkWidths(): Promise<void> {
 
 /* ---- What the keys are for ----
  * Backspace, Delete and the copy act on the selected element only while the
- * person's hand is on it: they chose it (a press on it, a choice in the
- * studio, Escape out of its words) and have not typed or turned to something
- * else since. Typing is a key that writes, pressed anywhere, where a field
- * takes it or nowhere (keys.ts), and asking to type on the page. Something
- * else is any part of the studio but the header, the canvas and the buttons
- * about the element (`data-about-element`): the site's pages, a file, or a
- * field, a list too, which is also where the panel puts the keyboard when the
- * control that had it is gone. Then the keys are not the element's until they
- * choose one again, whatever loads, fails, closes or is mended meanwhile: so
- * this is kept here, where only what the person does changes it.
+ * person's hand is on it: they chose it (a click on it that did not move, a
+ * choice in the studio) and have not typed or turned to something else since.
+ * A drag, a double click, Escape out of its words and a click on words a
+ * script made turn to something else: words, or a move. Typing is a key that
+ * writes, pressed anywhere, where a field takes it or nowhere (keys.ts), and
+ * asking to type on the page. Something else is any part of the studio but the
+ * header, the canvas and the buttons about the element (`data-about-element`):
+ * the site's pages, a file, or a field, a list too, which is also where the
+ * panel puts the keyboard when the control that had it is gone. Then the keys
+ * are not the element's until they choose one again, whatever loads, fails,
+ * closes or is mended meanwhile: so this is kept here, where only what the
+ * person does changes it.
  * Undo and Redo act on the last saved change, so they work after typing too.
  * They wait only when typed words were not saved (`data-unsaved` on the note
  * that says so, with when), until an element is chosen or a change asked for
@@ -1329,8 +1341,7 @@ let hand:
   | number = "elsewhere";
 function handTo(next: typeof hand): void {
   hand = next;
-  if ([CLICK_NOT_USED, KEY_NOT_USED].includes(problems.change))
-    say("change", "");
+  clearHint();
   if (next === "element") undoAgain();
 }
 /** Words that were not saved by then no longer hold Undo back. */
@@ -1338,9 +1349,11 @@ function undoAgain(by = performance.now()): void {
   for (const note of document.querySelectorAll<HTMLElement>("[data-unsaved]"))
     if (Number(note.dataset.unsaved) <= by) delete note.dataset.unsaved;
 }
-document.addEventListener(SAVED, (event) =>
-  undoAgain((event as CustomEvent<number>).detail),
-);
+document.addEventListener(SAVED, (event) => {
+  const asked = (event as CustomEvent<number>).detail;
+  undoAgain(asked);
+  if (saidAt <= asked) clearHint();
+});
 for (const type of ["pointerdown", "focusin", "input", "keydown"])
   document.addEventListener(
     type,
@@ -1486,13 +1499,19 @@ const frameOf = (page: MessageEventSource | null, origin: string) => {
   return null;
 };
 
+/** The Delete key leaves these: what holds the page, and anything in the file
+ * of a layout that several pages share (`[slug]`). The Edit menu does not. */
+const isKeptFromKey = ({ at, holdsPage }: Pick): boolean =>
+  holdsPage || at.includes("[");
+
 const isPath = (value: unknown): value is Pick["path"] =>
   Array.isArray(value) &&
   value.every(
     (step) =>
       typeof step?.at === "string" &&
       typeof step?.version === "string" &&
-      typeof step?.tag === "string",
+      typeof step?.tag === "string" &&
+      typeof step?.holdsPage === "boolean",
   );
 
 /** A frame's word on where the element sits, checked. */
@@ -1547,8 +1566,12 @@ window.addEventListener("message", (event) => {
     if (typeof message.key === "string") zoomFromKey(message.key);
     return;
   }
-  if (message.type === "typed") {
+  if (message.type === "keys-off") {
     handTo("elsewhere");
+    return;
+  }
+  if (message.type === "words-kept") {
+    hint(WORDS_KEPT);
     return;
   }
   // A menu shortcut pressed in the page (Undo, Delete): the menu bar runs
@@ -1636,8 +1659,11 @@ window.addEventListener("message", (event) => {
       at: message.at,
       version,
       path: message.path,
+      holdsPage:
+        message.path.find((step) => step.at === message.at)?.holdsPage === true,
       place: placeOf(message.place),
       inner: typeof message.inner === "string" ? message.inner : null,
+      words: message.words === true,
     });
   } else if (
     message.type === "menu" &&
@@ -1662,8 +1688,13 @@ window.addEventListener("message", (event) => {
     // The marks of a changed file are new: the frame sends the path again.
     // The panel is drawn again only when what it shows of it changed, not
     // for a step's new version alone: a field may be being typed in.
-    const shows = ({ path, place, inner }: Pick) =>
-      JSON.stringify([path.map(({ at, tag }) => [at, tag]), place, inner]);
+    const shows = ({ path, place, inner, words }: Pick) =>
+      JSON.stringify([
+        path.map(({ at, tag }) => [at, tag]),
+        place,
+        inner,
+        words,
+      ]);
     const before = shows(picked);
     picked = {
       ...picked,
@@ -1671,6 +1702,7 @@ window.addEventListener("message", (event) => {
       path: message.path,
       place: placeOf(message.place),
       inner: typeof message.inner === "string" ? message.inner : null,
+      words: message.words === true,
     };
     if (shows(picked) === before) return;
     document.dispatchEvent(new CustomEvent("studio:pick", { detail: picked }));
@@ -1722,7 +1754,6 @@ window.addEventListener("message", (event) => {
     typeof message.target === "string" &&
     (message.where === "before" || message.where === "after")
   ) {
-    handTo("element");
     void change(
       { at: message.at, version },
       { op: "move", target: message.target, where: message.where },
@@ -1792,6 +1823,19 @@ const TYPING_INTERRUPTED =
 const CLICK_NOT_USED =
   "That page was still loading, so nothing was selected. Click it again.";
 const KEY_NOT_USED = "Click the element first, then press the key again.";
+const WORDS_KEPT = "Those words were not deleted.";
+const PAGE_KEPT =
+  "The Delete key leaves the main content alone, because it holds the page. To remove it, choose Delete in the Edit menu.";
+/** Why a press or a key did nothing: said until the next thing is done, and
+ * never over what went wrong with a change (words not saved are only there). */
+const HINTS = [CLICK_NOT_USED, KEY_NOT_USED, WORDS_KEPT, PAGE_KEPT];
+const clearHint = (): void => {
+  if (HINTS.includes(problems.change)) say("change", "");
+};
+function hint(message: string): void {
+  if (problems.change === "" || HINTS.includes(problems.change))
+    say("change", message);
+}
 // Reloading or closing the studio while words are being typed on the page
 // asks first: the frame's page goes with it, and the words are not saved.
 addEventListener("beforeunload", (event) => {
@@ -1857,9 +1901,8 @@ function tellPage(frame: string, message: ToPage): void {
 const tellPicked = (message: ToPage): void => {
   if (picked) tellPage(picked.frame, message);
 };
-/** True when the selected element's words can be typed over on its page: it
- * draws them in one place (in-frame.js, placeOf). */
-const typeableThere = (): boolean => typeable() && picked?.place != null;
+/** True when the selected element's words can be typed over on its page. */
+const typeableThere = (): boolean => typeable() && picked?.words === true;
 /** Type on the page. The keys are text from here on, and not once typing has
  * started: its page may be loading. */
 function typeOnPage(): void {
@@ -2104,6 +2147,7 @@ document.addEventListener("studio:repick", (event) => {
     ...picked,
     at,
     version: step.version,
+    holdsPage: step.holdsPage,
     follows: undefined,
     before: undefined,
   });
@@ -2390,7 +2434,10 @@ const COMMANDS: Record<Command, (byKey: boolean) => void> = {
   undo: (byKey) => void undoOrRedo("undo", byKey),
   redo: (byKey) => void undoOrRedo("redo", byKey),
   duplicate: () => act({ op: "duplicate" }),
-  delete: () => act({ op: "remove" }),
+  delete: (byKey) => {
+    if (byKey && picked && isKeptFromKey(picked)) hint(PAGE_KEPT);
+    else act({ op: "remove" });
+  },
   "move-back": () => act({ op: "step", by: -1 }),
   "move-ahead": () => act({ op: "step", by: 1 }),
   "type-text": typeOnPage,
@@ -2433,7 +2480,7 @@ document.addEventListener("studio:command", (event) => {
     event as CustomEvent<{ command: Command; byKey: boolean }>
   ).detail;
   if (byKey && keyNotUsed(command)) {
-    if (problems.change === "") say("change", KEY_NOT_USED);
+    hint(KEY_NOT_USED);
     return;
   }
   COMMANDS[command]?.(byKey);
