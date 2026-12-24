@@ -268,6 +268,18 @@ describe("shortcuts", () => {
       commandForKey(press("Backspace", { shiftKey: true }), selected),
     ).toBeNull();
   });
+
+  test("while keys are text only Undo and Redo run, and after lost words not even they", () => {
+    const run = (keys: MenuState["keys"]) =>
+      ["Backspace", "Delete", "d", "z", "\\"].map((key) =>
+        commandForKey(
+          press(key, { metaKey: key.length === 1 }),
+          state({ block: block(), keys }),
+        ),
+      );
+    expect(run("undo")).toEqual([null, null, null, "undo", "navigator"]);
+    expect(run("none")).toEqual([null, null, null, null, "navigator"]);
+  });
 });
 
 test("a refusal repeats the words that were typed, whole, and nothing when there were none", () => {

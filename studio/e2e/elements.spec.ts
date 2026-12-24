@@ -1458,25 +1458,182 @@ test("words refused in one element do not cut off the words being typed in the n
   await drawn(page);
 });
 
+/** Save the cards' component with a script that fails, and wait until every
+ * frame says so: the last one to has the keyboard. Answers with what mends it
+ * and waits until the page is drawn again. */
+const breakBuild = async (page: Page) => {
+  const putBack = cardSaved(
+    (html) =>
+      `${html}\n<script data-bascik-build>throw new Error("Broken");</script>\n`,
+  );
+  const frames = page.getByTestId("studio-frame");
+  const overlay = (frame: Locator) =>
+    frame.frameLocator("iframe").getByTestId("bascik-build-error-overlay");
+  return {
+    putBack,
+    opened: async () => {
+      for (let n = 0; n < (await frames.count()); n++)
+        await expect(overlay(frames.nth(n))).toBeVisible();
+    },
+    mend: async () => {
+      putBack();
+      await expect(overlay(shelfFrame(page))).toHaveCount(0);
+      await drawn(page);
+    },
+  };
+};
+
+/** No key pressed so far was a command: a change waits for the one before it,
+ * so an element deleted by one would be gone by now too. An element chosen
+ * again is deleted by the key. */
+const onlyAdaGoes = async (page: Page, was: string) => {
+  await selectCard(page, "Ada Okafor", "Practical Type Systems");
+  await shelf(page).locator("body").press("Delete");
+  await expect.poll(source).not.toContain("Ada Okafor");
+  expect(source()).toBe(was.replace(ADA, ""));
+};
+
+for (const where of ["on the page", "in the panel"])
+  test(`a build error mended while words are typed ${where} leaves the keys that follow text`, async ({
+    page,
+  }) => {
+    if (where === "on the page") await typeOver(page, linkIn(page), LINK);
+    else {
+      await linkIn(page).click();
+      const text = page.getByTestId("studio-inspector-text");
+      await expect(text).toHaveValue(LINK);
+      await text.click();
+      await page.keyboard.press("ControlOrMeta+a");
+    }
+    await page.keyboard.type("All about");
+    const { putBack, opened, mend } = await breakBuild(page);
+    try {
+      await opened();
+      await expect.poll(source).toBe(withLink("All about"));
+      await mend();
+    } finally {
+      putBack();
+    }
+    await page.keyboard.type("shopp");
+    await page.keyboard.press("Backspace");
+    await shelf(page).locator("body").press("Backspace");
+    await onlyAdaGoes(page, withLink("All about"));
+  });
+
+for (const press of ["a frame that is still loading", "a frame's title"])
+  test(`words typed in the panel are saved when the next press is on ${press}`, async ({
+    page,
+  }) => {
+    await shelf(page).getByRole("heading", { level: 1 }).click();
+    const text = page.getByTestId("studio-inspector-text");
+    await expect(text).toHaveValue("Staff picks");
+    await text.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("Our very own picks");
+    let release = () => {};
+    if (press === "a frame's title")
+      await shelfFrame(page).getByTestId("studio-frame-title").click();
+    else {
+      release = await reloadHeld(page);
+      await expect(shelfFrame(page)).toHaveAttribute("data-waiting", "");
+      const box = (await shelfFrame(page).boundingBox())!;
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+        "That page was still loading, so nothing was selected. Click it again.",
+      );
+    }
+    await expect
+      .poll(source)
+      .toBe(SHELF_HTML.replace("<h1>Staff picks", "<h1>Our very own picks"));
+    await expect(page.getByTestId("studio-inspector")).toBeHidden();
+    await expect(page.getByTestId("studio-inspector-note")).toHaveText("");
+    release();
+    await drawn(page);
+  });
+
+test("Escape in the words leaves the element chosen, so Delete deletes it; after Enter the keys stay text, and Undo works", async ({
+  page,
+}) => {
+  await typeOver(page, linkIn(page), LINK);
+  await page.keyboard.type("All about");
+  await page.keyboard.press("Enter");
+  await expect.poll(source).toBe(withLink("All about"));
+  await drawn(page);
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(source).toBe(SHELF_HTML);
+  await drawn(page);
+  await typeOver(page, linkIn(page), LINK);
+  await page.keyboard.type("Never kept");
+  await page.keyboard.press("Escape");
+  await expect(linkIn(page)).toHaveText(LINK);
+  await page.keyboard.press("Delete");
+  await expect.poll(source).not.toContain('href="/about"');
+});
+
+test("words typed in the page's own field leave the keys text once the page is loaded again", async ({
+  page,
+}) => {
+  const withField = SHELF_HTML.replace(
+    /<p><a.*<\/p>/,
+    '<input aria-label="Find a book" />',
+  );
+  writeFileSync(SHELF, withField);
+  await drawn(page);
+  const field = shelf(page).getByLabel("Find a book");
+  await field.click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<input>",
+  );
+  await page.keyboard.type("poems");
+  await expect(field).toHaveValue("poems");
+  const putBack = cardSaved(restyled);
+  try {
+    // The page drawn again has an empty field.
+    await expect(field).toHaveValue("");
+    await drawn(page);
+    await shelf(page).locator("body").press("Backspace");
+    await onlyAdaGoes(page, withField);
+  } finally {
+    putBack();
+  }
+});
+
+test("an element a list names on a page still loading is not selected once the person has gone on to type", async ({
+  page,
+}) => {
+  await shelf(page).getByRole("heading", { level: 1 }).click();
+  const text = page.getByTestId("studio-inspector-text");
+  await expect(text).toHaveValue("Staff picks");
+  const release = await reloadHeld(page);
+  await expect(shelfFrame(page)).toHaveAttribute("data-waiting", "");
+  const frame = await shelfFrame(page).getAttribute("data-frame");
+  await page.evaluate(
+    (detail) =>
+      document.dispatchEvent(new CustomEvent("studio:select", { detail })),
+    { frame, at: "src/pages/shelf.html:10:10" },
+  );
+  await text.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" and");
+  release();
+  await drawn(page);
+  await page.keyboard.type(" more");
+  await expect(text).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect
+    .poll(source)
+    .toBe(SHELF_HTML.replace("<h1>Staff picks", "<h1>Staff picks and more"));
+});
+
 test("a build error that takes the keyboard while words are typed keeps the words so far, and its keys are no command", async ({
   page,
 }) => {
   await typeOver(page, linkIn(page), LINK);
   await page.keyboard.type("All about");
-  const putBack = cardSaved(
-    (html) =>
-      `${html}\n<script data-bascik-build>throw new Error("Broken");</script>\n`,
-  );
+  const { putBack, opened } = await breakBuild(page);
   try {
-    // Every frame says it; the last one to has the keyboard.
-    const frames = page.getByTestId("studio-frame");
-    for (let n = 0; n < (await frames.count()); n++)
-      await expect(
-        frames
-          .nth(n)
-          .frameLocator("iframe")
-          .getByTestId("bascik-build-error-overlay"),
-      ).toBeVisible();
+    await opened();
     await expect.poll(source).toBe(withLink("All about"));
     await page.keyboard.press("Backspace");
     await page.keyboard.press("Escape");
@@ -1581,7 +1738,8 @@ for (const last of ["arrive", "are lost"])
         : interrupted,
     );
     await drawn(page);
-    // Meant for the words: the element stays.
+    // Meant for the words: the element stays, and so do the words to copy.
+    await shelf(page).locator("body").press("ControlOrMeta+z");
     await shelf(page).locator("body").press("Backspace");
     await shelf(page).locator("body").press("Delete");
     await expect(status).toContainText(interrupted);

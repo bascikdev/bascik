@@ -1328,6 +1328,10 @@ async function show(pick: Pick | null): Promise<void> {
 
 document.addEventListener("studio:pick", (event) => {
   const next = (event as CustomEvent<Pick | null>).detail;
+  // Another selection, or none: what is typed or stepped in a field is sent
+  // to be saved to the element selected until now, as leaving the field does.
+  if (!next?.follows && (typingIn || stepping))
+    (document.activeElement as HTMLElement).blur();
   // A selection the person made answers what was said; the same element in its
   // new place (a change's answer, a redraw) does not.
   const same = next

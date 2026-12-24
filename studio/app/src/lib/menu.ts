@@ -78,6 +78,9 @@ export interface MenuState {
     /** True when the site has blocks to add below it. */
     canAddBelow: boolean;
   };
+  /** Which keys act now, by the canvas's rule (studio-canvas.ts, "What the
+   * keys are for"): all, only Undo and Redo, or none of them. */
+  keys: "all" | "undo" | "none";
   /** The page the canvas is about (selected, else shown), named; null with none. */
   page: string | null;
   /** True when that page is a draft: a copy made to try changes on. */
@@ -108,6 +111,7 @@ export const initialState = (mode: Mode, mac: boolean): MenuState => ({
   undo: null,
   redo: null,
   block: null,
+  keys: "all",
   page: null,
   draft: false,
   view: "all",
@@ -476,6 +480,7 @@ export interface KeyPress {
  * they work over a frame too). Undo and Redo are always sent: the studio's
  * server knows best whether there is something to take back, and answers
  * when there is not. Delete and the copy run only with a block selected.
+ * None runs while the keys are text (`state.keys`).
  * Backspace deletes too, and Ctrl+Y redoes outside a Mac, as those
  * platforms do.
  */
@@ -488,10 +493,11 @@ export function commandForKey(
   const other = state.mac ? press.ctrlKey : press.metaKey;
   if (other) return null;
   const key = press.key.length === 1 ? press.key.toLowerCase() : press.key;
+  if (mod && key === "\\" && !press.shiftKey) return "navigator";
+  if (state.keys === "none") return null;
   if (mod && key === "z") return press.shiftKey ? "redo" : "undo";
   if (mod && !state.mac && key === "y" && !press.shiftKey) return "redo";
-  if (mod && key === "\\" && !press.shiftKey) return "navigator";
-  if (!state.block) return null;
+  if (!state.block || state.keys !== "all") return null;
   if (mod && key === "d" && !press.shiftKey) return "duplicate";
   if (!mod && !press.shiftKey && (key === "Delete" || key === "Backspace")) {
     return "delete";

@@ -270,18 +270,20 @@
     requestAnimationFrame(loop);
   }
 
-  function pick(target, deep) {
+  function pick(target, deep, asked) {
     const marks = marksFrom(target);
     const mark = deep ? marks[0] : shallow(marks);
-    if (mark) pickMark(mark, target);
+    if (mark) pickMark(mark, target, asked);
   }
 
-  /** Select a mark; `target` is what its path is read from, if anything. */
-  function pickMark({ at, attribute }, target) {
+  /** Select a mark; `target` is what its path is read from, if anything.
+   * `asked`: the canvas asked for it, maybe a while ago. */
+  function pickMark({ at, attribute }, target, asked = false) {
     selected = { at, attribute };
     draw();
     send({
       type: "select",
+      asked,
       at,
       version: versionOf(at),
       path: pathOf(target),
@@ -364,7 +366,8 @@
    *   (contenteditable="plaintext-only"): no markup, no pasted styles.
    * - Enter or a click elsewhere keeps the words: the page sends them and
    *   the canvas saves them to the file as a "text" change, which writes
-   *   only the words, escaped. Escape puts back the words from before.
+   *   only the words, escaped. Escape puts back the words from before
+   *   and selects the element, as a click on it does.
    * - The words are saved over the element this page was drawn with, or
    *   refused: then the canvas says why, with the words, and loads the page
    *   again.
@@ -427,6 +430,7 @@
       send({ type: "text", at, text: words });
     }
     send({ type: "editing", at, on: false });
+    if (!keep) pickMark(selected, element);
     draw();
     settle();
   }
@@ -706,17 +710,11 @@
    * page with Select on, not while words are typed on it and not in one of
    * the page's own fields: the studio runs them by its own rules
    * (lib/menu.ts, commandForKey), so they act on the selection as they do
-   * outside the frame. Bascik's build error opens over every frame at once
-   * and takes the keyboard from whatever is being typed, in a page or in the
-   * panel: a key pressed in it, or after it closes, was meant for that, and
-   * is no command until the page is pressed again.
+   * outside the frame, or not at all (studio-canvas.ts, "What the keys are
+   * for").
    */
-  let keysTaken = false;
-  window.addEventListener("pointerdown", () => (keysTaken = false), true);
   function menuKey(event) {
-    if (document.getElementById("bascik-build-error-overlay")?.open)
-      keysTaken = true;
-    if (!design || editing || keysTaken) return false;
+    if (!design || editing) return false;
     const target = event.target;
     if (
       target instanceof HTMLInputElement ||
@@ -762,6 +760,15 @@
       if (!["=", "+", "-", "_", "0"].includes(event.key)) return;
       event.preventDefault();
       send({ type: "zoom-key", key: event.key });
+    },
+    true,
+  );
+
+  // Text typed anywhere on the page, its own fields too: the keys are text.
+  window.addEventListener(
+    "input",
+    (event) => {
+      if (event.isTrusted) send({ type: "typed" });
     },
     true,
   );
@@ -932,11 +939,11 @@
       // An element named by a list (a review's findings, a comparison): the
       // canvas selects what this page shows there, at this page's version.
       const mark = markAt(message.at);
-      pickMark(mark, elementsOf(mark)[0]);
+      pickMark(mark, elementsOf(mark)[0], true);
     } else if (message.type === "enter") {
       // Into a component: select its own root, as a double click would.
       const tag = document.querySelector(`[${USE_MARK}="${CSS.escape(at)}"]`);
-      if (tag) pick(tag, true);
+      if (tag) pick(tag, true, true);
     } else if (message.type === "reload") {
       location.reload();
     } else if (message.type === "preview") {

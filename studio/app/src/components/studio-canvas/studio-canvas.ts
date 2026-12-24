@@ -664,7 +664,6 @@ async function readCanvas(): Promise<void> {
     if (seen.has(id) || typing.has(id)) continue;
     element.remove();
     shown.delete(id);
-    interrupted.delete(id);
     if (picked?.frame === id) pick(null);
   }
   showSizes();
@@ -1274,6 +1273,37 @@ async function checkWidths(): Promise<void> {
   }
 }
 
+/* ---- What the keys are for ----
+ * Backspace, Delete and the copy act on the selected element only while the
+ * person's hand is on it: they chose it (a press on it, a choice in the
+ * studio, Escape out of its words) and have not typed since. Once they type,
+ * on a page or in a field of the studio, keys are text until they choose an
+ * element again, whatever loads, fails, closes or is mended meanwhile: so
+ * this is kept here, where only what the person does changes it.
+ * Undo and Redo act on the last saved change, so they work after typing too,
+ * unless its words were lost: the change before them is not what was meant.
+ */
+let hand:
+  | "element"
+  /** Chosen in the studio; its page has not answered yet. */
+  | "asked"
+  | "words"
+  | "lost words" = "element";
+function handTo(next: typeof hand): void {
+  if (hand === next) return;
+  hand = next;
+  publish();
+}
+for (const type of ["focusin", "input"])
+  document.addEventListener(type, (event) => {
+    if (
+      (event.target as Element).matches(
+        "textarea, input:not([type=color], [type=checkbox])",
+      )
+    )
+      handTo("words");
+  });
+
 /* ---- Elements: what is selected inside a frame ---- */
 
 /** Say something to the page in every frame, or in one. */
@@ -1365,7 +1395,7 @@ const tellSelected = (only?: Window): void =>
 function pick(next: Pick | null): void {
   picked = next;
   if (!next?.follows) {
-    interrupted.clear();
+    if (next) handTo("element");
     if (problems.change === CLICK_NOT_USED) say("change", "");
     for (const entry of shown.values())
       if (entry.pending?.type !== "pick") entry.pending = undefined;
@@ -1460,12 +1490,14 @@ window.addEventListener("message", (event) => {
     if (typeof message.key === "string") zoomFromKey(message.key);
     return;
   }
+  if (message.type === "typed") {
+    handTo("words");
+    return;
+  }
   // A menu shortcut pressed in the page (Undo, Delete): the menu bar runs
   // it, by the same rules as a key pressed outside a frame (lib/menu.ts).
   if (message.type === "menu-key") {
     if (!design || typeof message.key !== "string") return;
-    // Meant for the words that were being typed there, not for the element.
-    if (interrupted.has(frame)) return;
     document.dispatchEvent(
       new CustomEvent("studio:menu-key", {
         detail: {
@@ -1533,11 +1565,11 @@ window.addEventListener("message", (event) => {
   } else if (
     message.type === "select" &&
     typeof message.at === "string" &&
-    // A click selects with Select on; what a list named, always.
-    (design || (asked?.frame === frame && asked.at === message.at)) &&
+    // A click selects with Select on. What the studio asked for, always,
+    // unless the person has typed or chosen something else since.
+    (message.asked === true ? hand === "asked" : design) &&
     isPath(message.path)
   ) {
-    asked = null;
     select(frame);
     pick({
       frame,
@@ -1630,6 +1662,7 @@ window.addEventListener("message", (event) => {
     typeof message.target === "string" &&
     (message.where === "before" || message.where === "after")
   ) {
+    handTo("element");
     void change(
       { at: message.at, version },
       { op: "move", target: message.target, where: message.where },
@@ -1682,19 +1715,17 @@ const typing = new Map<string, Drawn>();
 /** The frame being typed in carries `data-typing` while it lasts, so a test
     can wait until the canvas knows. */
 function startTyping(frame: string, element: Drawn): void {
+  handTo("words");
   typing.set(frame, element);
   shown.get(frame)!.element.dataset.typing = "";
 }
 function stopTyping(frame: string): void {
   if (typing.delete(frame)) delete shown.get(frame)?.element.dataset.typing;
 }
-/** Frames whose page was loaded again while it was typed in. The keys that
- * follow were meant for the words, so none is a command (Delete, Undo) until
- * something is selected again. */
-const interrupted = new Set<string>();
+/** A frame's page was loaded again while it was typed in. */
 function interruptTyping(frame: string, words: string): void {
   stopTyping(frame);
-  interrupted.add(frame);
+  if (hand === "words") handTo("lost words");
   say("change", withTyped(TYPING_INTERRUPTED, words.slice(0, 10_000)));
 }
 const TYPING_INTERRUPTED =
@@ -1762,7 +1793,12 @@ function tellPage(frame: string, message: ToPage): void {
 const tellPicked = (message: ToPage): void => {
   if (picked) tellPage(picked.frame, message);
 };
-document.addEventListener("studio:enter", () => tellPicked({ type: "enter" }));
+/** Into the selected component: a choice, once its page answers. */
+function enterPicked(): void {
+  handTo("asked");
+  tellPicked({ type: "enter" });
+}
+document.addEventListener("studio:enter", enterPicked);
 
 /**
  * The menu for the selected element, at a point on screen: edit it in the
@@ -1834,7 +1870,7 @@ function openContext(x: number, y: number): void {
     item(
       words(`Edit the parts of ${humanize(name)}`, `Edit inside <${name}>`),
       ICONS.inside,
-      () => tellPicked({ type: "enter" }),
+      enterPicked,
       "inside",
     );
     // The code is a developer's: in simple words it is not offered.
@@ -2011,9 +2047,6 @@ document.addEventListener("studio:preview-saved", () => {
   previewed = null;
 });
 
-/** The element a list asked a frame's page to select, until it answers. */
-let asked: { frame: string; at: string } | null = null;
-
 // A review finding selects its element by its source position: the frame's
 // page selects what it shows there and says which, as for a click, so the
 // panel reads the element the person sees outlined.
@@ -2030,7 +2063,7 @@ document.addEventListener("studio:select", (event) => {
     return;
   }
   select(frame);
-  asked = { frame, at };
+  handTo("asked");
   tellPage(frame, { type: "pick", at });
 });
 
@@ -2229,6 +2262,7 @@ function sendState(): void {
             canAddBelow: insertable,
           }
         : null,
+    keys: hand === "element" ? "all" : hand === "lost words" ? "none" : "undo",
     page: page ? words(pageName(page.page), page.page) : null,
     draft:
       page !== null && page !== undefined && page.page.startsWith("drafts/"),
