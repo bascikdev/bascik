@@ -202,7 +202,7 @@ Install the Bascik agent skills for coding assistants (Claude Code, Copilot, Cur
 
 Press Enter, or pass `-y`, and they run the skills CLI for you. They install every skill except the opt-in `bascik-refactor` into `.agents/skills/` and `.claude/skills/` and record them in `skills-lock.json`.
 
-The skills come from the release tag of the Bascik version being set up, such as `bascikdev/bascik#v1.2.0`:
+The skills come from the release tag of the Bascik version being set up, such as `bascikdev/bascik#v1.3.0`:
 
 - **`npm create bascik`:** a new project depends on `^1.2.0`, so npm installs the newest 1.x. `npm create bascik` asks the npm registry which release that is when it creates the project.
 - **`bascik init`:** uses the version it runs.
@@ -212,10 +212,10 @@ When the registry cannot be reached, or the tag cannot be found, the skills come
 Answer `n`, or pass `--no-skills`, to skip it. When you skip it, or the install fails, for example offline, the project is still created and the command to run later is printed, pinned to the same release tag when there is one:
 
 ```sh
-npx skills add bascikdev/bascik#v1.2.0 -a universal -a claude-code --copy -y --skill bascik bascik-compatibility bascik-components bascik-config bascik-images bascik-migrate bascik-scripts bascik-seo bascik-testing
+npx skills add bascikdev/bascik#v1.3.0 -a universal -a claude-code --copy -y --skill bascik bascik-compatibility bascik-components bascik-config bascik-images bascik-migrate bascik-scripts bascik-seo bascik-testing
 ```
 
-If that tag is not found, run the same command without `#v1.2.0` to install from the default branch.
+If that tag is not found, run the same command without `#v1.3.0` to install from the default branch.
 
 ### Project Brief
 

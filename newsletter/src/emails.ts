@@ -1,11 +1,13 @@
 /**
  * The two emails this service writes: the sign-up confirmation, and the frame around an issue.
  *
- * Both are plain HTML with inline styles and a full plain-text alternative: no images, no tracking pixels, and
- * no links that count clicks.
+ * Both are plain HTML with inline styles and a full plain-text alternative: no tracking pixels and no links
+ * that count clicks. The one picture is the logo, sent inside the email (mime.ts), so opening an email asks no
+ * server for anything.
  */
 import type { Env } from "./env.ts";
-import type { Mail } from "./mime.ts";
+import { LOGO } from "./logo.ts";
+import { LOGO_ID, type Mail } from "./mime.ts";
 import { signToken } from "./tokens.ts";
 
 const escapes: Record<string, string> = {
@@ -26,7 +28,7 @@ function frame(title: string, body: string, footer: string): string {
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>${escapeHtml(title)}</title></head>
 <body style="margin:0;padding:0;background:#f2f3f0;color:#18191b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.6;">
 <div style="max-width:600px;margin:0 auto;padding:24px 16px;">
-<div style="background:#18191b;border-radius:10px 10px 0 0;padding:20px 28px;"><span style="color:#d3ff8d;font-size:22px;font-weight:700;letter-spacing:-0.01em;">Bascik</span></div>
+<div style="background:#18191b;border-radius:10px 10px 0 0;padding:20px 28px;"><img src="cid:${LOGO_ID}" alt="Bascik" width="${LOGO.width}" height="${LOGO.height}" style="display:block;border:0;color:#d3ff8d;font-size:22px;font-weight:700;line-height:${LOGO.height}px;"></div>
 <div style="background:#ffffff;border:1px solid #dcddd9;border-top:0;border-radius:0 0 10px 10px;padding:28px;">
 ${body}
 </div>
@@ -83,19 +85,14 @@ export async function issueMail(
   id: string | null,
   to: string,
 ): Promise<Mail> {
-  const postal = env.POSTAL_ADDRESS?.trim();
   if (id === null) {
     const note = "Test send. Subscribers get their own unsubscribe link here.";
     return {
       from: from(env),
       to,
       subject: `[Test] ${issue.subject}`,
-      text: `${issue.text.trimEnd()}\n\n--\n${note}${postal ? `\n${postal}` : ""}\n`,
-      html: frame(
-        issue.subject,
-        issue.html,
-        `${note}${postal ? `<br>${escapeHtml(postal)}` : ""}`,
-      ),
+      text: `${issue.text.trimEnd()}\n\n--\n${note}\n`,
+      html: frame(issue.subject, issue.html, note),
     };
   }
   const token = await signToken(env.TOKEN_SECRET, "unsubscribe", id);
@@ -105,11 +102,11 @@ export async function issueMail(
     from: from(env),
     to,
     subject: issue.subject,
-    text: `${issue.text.trimEnd()}\n\n--\n${why}\nUnsubscribe: ${page}${postal ? `\n${postal}` : ""}\n`,
+    text: `${issue.text.trimEnd()}\n\n--\n${why}\nUnsubscribe: ${page}\n`,
     html: frame(
       issue.subject,
       issue.html,
-      `${why} <a href="${escapeHtml(page)}" style="color:#475569;">Unsubscribe</a>${postal ? `<br>${escapeHtml(postal)}` : ""}`,
+      `${why} <a href="${escapeHtml(page)}" style="color:#475569;">Unsubscribe</a>`,
     ),
     headers: {
       "List-Unsubscribe": `<${env.API_ORIGIN}/unsubscribe?token=${token}>`,

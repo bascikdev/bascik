@@ -14,7 +14,7 @@ The site is served by Cloudflare. Like any web host, Cloudflare handles the deta
 
 ## Newsletter
 
-The [newsletter](/newsletter) is the one place this site asks for anything. Sign-up is not open yet; once it is, it stores only what it needs to send you the emails you asked for:
+The [newsletter](/newsletter) is the one place this site asks for anything. It stores only what it needs to send you the emails you asked for:
 
 - **Your email address**, when you signed up, when the confirmation email was sent, and when you confirmed. For each newsletter email, whether it was sent to you. No name, and no record of which emails you open or which links you press.
 - **Where it is kept:** in a Cloudflare D1 database that only the newsletter service reads. The address is not shared, sold, or used for anything but the newsletter.
