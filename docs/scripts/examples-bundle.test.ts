@@ -13,9 +13,11 @@ import {
   componentTagsIn,
   createExamplesBundle,
   readmeDescription,
+  routesNeededBy,
   titleOf,
 } from "./examples-bundle.ts";
 import { fileTree, githubUrl } from "../src/lib/examples.ts";
+import { selectFiles } from "../../skills/bascik/scripts/add-example.mjs";
 import { testIdAdvisory } from "../../skills/bascik/scripts/lib/testids.mjs";
 import { NAV } from "../src/lib/nav.ts";
 
@@ -107,6 +109,60 @@ describe("the published bundle", async () => {
       .files.find((file) => file.path === "src/pages/contact.html")!;
     expect(contact.uses).toContain("contact-form");
     expect(contact.uses).toContain("site-head");
+  });
+
+  it("records the route a form posts to, and nothing for a component without one", () => {
+    const needs = bundle.examples
+      .filter((example) => example.kind === "component")
+      .flatMap((example) => example.files)
+      .filter((file) => file.needs)
+      .map((file) => [file.path, file.needs]);
+    expect(needs).toEqual([
+      ["contact-form.html", ["starter-site/src/api/contact.ts"]],
+    ]);
+  });
+
+  it("copies the contact form whole with the documented commands, also with skills older than `needs`", () => {
+    const older = structuredClone(bundle);
+    for (const example of older.examples)
+      for (const file of example.files) delete file.needs;
+    const commandIn = (path: string, command: RegExp) =>
+      readFileSync(join(docsRoot, path), "utf8").match(command)?.[1].split(" ");
+    for (const references of [
+      commandIn(
+        "content/example-components/contact-form.md",
+        /^node \S+add-example\.mjs (contact-form.*)$/m,
+      ),
+      commandIn(
+        "../CHANGELOG.md",
+        /`add-example\.mjs (contact-form[^`]*) --force`/,
+      ),
+    ])
+      expect(
+        selectFiles(older, references ?? []).map(
+          (picked: { file: { path: string } }) => picked.file.path,
+        ),
+      ).toEqual([
+        "contact-form.html",
+        "src/api/contact.ts",
+        "src/lib/messages.ts",
+      ]);
+  });
+
+  it("misuse: a form whose route no example site has fails the bundle, so it is never published alone", () => {
+    const sites = bundle.examples.filter((example) => example.kind === "site");
+    expect(() =>
+      routesNeededBy(
+        "signup-form",
+        '<form action="/api/signup" method="post">',
+        sites,
+      ),
+    ).toThrow(
+      "signup-form.html posts to /api/signup, and no example site has src/api/signup.ts",
+    );
+    expect(
+      routesNeededBy("x", '<form action="https://forms.example/a">', sites),
+    ).toEqual([]);
   });
 
   it("never ships build output or dependencies", () => {

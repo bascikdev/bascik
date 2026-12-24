@@ -1160,6 +1160,17 @@ describe("CI stages and the deploy stage", () => {
     ).toMatchObject({ "run-docs": "false", "run-any": "false" });
   });
 
+  it("runs both adapter suites for a change to the examples, which they build and run", () => {
+    expect(
+      changedWorkspaces(["examples/starter-site/src/api/contact.ts"]),
+    ).toMatchObject({
+      "run-docs": "true",
+      "run-adapter-cloudflare": "true",
+      "run-adapter-netlify": "true",
+      "run-lsp": "false",
+    });
+  });
+
   it("runs only shop suites touched by a shop-only PR and leaves root suites to root changes", () => {
     const changed = changedWorkspaces([
       "shop/scripts/check-live-providers.ts",

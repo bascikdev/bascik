@@ -7,8 +7,10 @@
  * the template's own comment says the provider goes, tested by the generated
  * Vitest and Playwright configs (on a free port instead of 8080).
  */
+import { chromium } from "@playwright/test";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import {
   mkdtemp,
   readFile,
@@ -22,6 +24,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import { scaffold, type Adapter } from "../scaffold.ts";
 import { templateNamed } from "../templates.ts";
 import { ANSWER_OUTSIDE_POSTS } from "./outside-posts.ts";
@@ -278,4 +281,104 @@ describe("templates whose form is sent from the browser: a form service on anoth
     },
     240_000,
   );
+});
+
+describe("the contact form example copied into a new project, as its docs page says", () => {
+  /** Deletes the template's own form and copies the example's three files, with no --force. */
+  async function copyExampleForm(site: string): Promise<void> {
+    const { createExamplesBundle } = (await import(
+      pathToFileURL(join(REPO_ROOT, "docs/scripts/examples-bundle.ts")).href
+    )) as { createExamplesBundle(dir: string): Promise<unknown> };
+    const bundle = join(site, "../examples.json");
+    await writeFile(
+      bundle,
+      JSON.stringify(await createExamplesBundle(join(REPO_ROOT, "examples"))),
+    );
+    await rm(join(site, "src/components/contact-form"), { recursive: true });
+    const added = await run(site, [
+      join(REPO_ROOT, "skills/bascik/scripts/add-example.mjs"),
+      "contact-form",
+      "--source",
+      bundle,
+    ]);
+    expect(added.code, added.output).toBe(0);
+    expect(added.output).toContain("3 files written");
+  }
+
+  it.each(["default", "corporate", "portfolio"])(
+    "%s: the checks, the build and npm test pass, and the button has the site's own color",
+    async (template) => {
+      const { site, port } = await project(template);
+      await copyExampleForm(site);
+      for (const args of [
+        [BASCIK_CLI, "--check"],
+        [VITEST_CLI, "run"],
+        [BASCIK_CLI, "--build", "--site-url", "https://example.com"],
+      ]) {
+        const result = await run(site, args);
+        expect(result.code, result.output).toBe(0);
+      }
+      const browser = await chromium.launch();
+      try {
+        await serving(site, port, async (origin) => {
+          const page = await browser.newPage();
+          await page.goto(`${origin}/contact`);
+          const button = page.getByTestId("contact-form-submit");
+          const [actual, own] = await button.evaluate((element) => {
+            const { style } = document.body;
+            style.background = "var(--accent, var(--brand))";
+            return [element, document.body].map(
+              (each) => getComputedStyle(each).backgroundColor,
+            );
+          });
+          expect(own).toMatch(/^rgb\(/);
+          expect(actual).toBe(own);
+          expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(
+            44,
+          );
+          // At phone width the form stands clear of what is above it.
+          await page.setViewportSize({ width: 375, height: 900 });
+          const gap = await page
+            .getByTestId("contact-form")
+            .evaluate((form) => {
+              const above =
+                form.previousElementSibling ??
+                form.parentElement!.previousElementSibling!;
+              return (
+                form.getBoundingClientRect().top -
+                above.getBoundingClientRect().bottom
+              );
+            });
+          expect(gap).toBeGreaterThanOrEqual(24);
+        });
+      } finally {
+        await browser.close();
+      }
+    },
+    240_000,
+  );
+
+  it("default: npm run e2e passes and keeps nothing; the running site keeps the message", async () => {
+    const { site, port } = await project("default");
+    await copyExampleForm(site);
+    const browser = await e2e(site, "contact form answers");
+    expect(browser.code, browser.output).toBe(0);
+    expect(browser.output).toContain("1 passed");
+    expect(existsSync(join(site, ".messages"))).toBe(false);
+
+    await serving(site, port, async (origin) => {
+      const response = await fetch(`${origin}/api/contact`, {
+        method: "POST",
+        body: new URLSearchParams({
+          name: "Mara Quill",
+          email: "mara@example.com",
+          message: "Is Persuasion in stock?",
+        }),
+        redirect: "manual",
+      });
+      expect(response.status).toBe(303);
+    });
+    const read = await run(site, ["src/lib/messages.ts"]);
+    expect(read.output).toContain("message: Is Persuasion in stock?");
+  }, 240_000);
 });

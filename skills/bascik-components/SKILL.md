@@ -301,7 +301,7 @@ Use the `bascik-images` skill for responsive assets, its WebP generator, image l
 | `popover-menu`               | No JavaScript: `popover`, implicit anchor, `position-area` in `@supports`            |
 | `copy-button`                | Prop bound to an attribute with `data-bascik-attr-*`, clipboard, `role="status"`     |
 | `filter-list`                | Slotted `<li>` items via a container, `pageshow` re-sync, `<search>` hidden until JS |
-| `contact-form`               | Literal field names, validation, JSON `fetch`, the API route behind it               |
+| `contact-form`               | A form with its API route and its store; says "sent" only once a message is kept     |
 | `select-field`               | Native `<select>` with a padded chevron from `--select-chevron`, long options cut    |
 | `theme-toggle`, `theme-init` | Theme with no flash, an action-named icon button, a `theme-change` event             |
 | `site-header`                | One-row header: links collapse into a `popover` menu when a measurement says so      |
