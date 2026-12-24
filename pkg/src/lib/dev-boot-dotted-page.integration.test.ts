@@ -167,14 +167,19 @@ describe("dev boot page for a page whose URL has a dot", () => {
 
     await writeFile(gateFile, "");
     const deadline = Date.now() + 60000;
-    let after = await fetchPage("/release-1.0");
-    while (after.body.includes(BOOT_MARKER) && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 250));
-      after = await fetchPage("/release-1.0");
-    }
-    expect(after.status).toBe(200);
-    expect(after.body).toContain("Release ready");
-    expect((await fetchPage("/v1.2")).body).toContain("Version ready");
+    // Each page is stored on its own, so one can be ready before another.
+    const compiled = async (path: string) => {
+      let after = await fetchPage(path);
+      while (after.body.includes(BOOT_MARKER) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 250));
+        after = await fetchPage(path);
+      }
+      return after;
+    };
+    const release = await compiled("/release-1.0");
+    expect(release.status).toBe(200);
+    expect(release.body).toContain("Release ready");
+    expect((await compiled("/v1.2")).body).toContain("Version ready");
     // Each page is served as soon as it is stored, which can be before the
     // first compile ends; "Server running at" is printed once it has ended.
     const running = new RegExp(

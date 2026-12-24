@@ -1482,17 +1482,12 @@ describe("startHttp2Server – base path routing", () => {
     expect(mockStat).not.toHaveBeenCalled();
   });
 
-  it("accepts the live-reload endpoint and tracks a base-relative referer", async () => {
+  it("accepts the live-reload endpoint and tracks a base-relative address", async () => {
     const handler = getStreamHandler()!;
     const stream = makeStream();
     await handler(
       stream,
-      makeHeaders(
-        "/sub/bascik-live-reload",
-        "GET",
-        "",
-        "https://localhost:8443/sub/about",
-      ),
+      makeHeaders("/sub/bascik-live-reload?at=%2Fsub%2Fabout"),
     );
     expect(stream.respond).toHaveBeenCalledWith(
       expect.objectContaining({ "content-type": "text/event-stream" }),
@@ -1507,7 +1502,7 @@ describe("startHttp2Server – base path routing", () => {
     try {
       await handler(stream, makeHeaders("/sub/pending"));
       expect(String(stream.end.mock.calls[0][0])).toContain(
-        'new EventSource("/sub/bascik-live-reload?boot=1")',
+        'var streamUrl = "/sub/bascik-live-reload?boot=1&"',
       );
     } finally {
       mockMem.isBooting = false;
@@ -1581,6 +1576,31 @@ describe("onError and server resiliency edge cases", () => {
       "Request/Stream error:",
       serverError,
     );
+  });
+
+  it("says when a custom 500 page was served on the dev server only", async () => {
+    const { onError } = await import("./server.ts");
+    const { getLiveReloadScript, LIVE_RELOAD_SERVED_ATTR } =
+      await import("./live-reload.ts");
+    const content = Buffer.from(getLiveReloadScript("/r", "7"));
+    mockMem.getPageExact.mockReturnValue(makePage({ content }));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const served = (): string => {
+      const res: any = { headersSent: false, respond: vi.fn(), end: vi.fn() };
+      onError(new Error("boom"), res, undefined, 200, 12.5);
+      const body: Buffer = res.end.mock.calls[0][0];
+      expect(res.respond.mock.calls[0][1]["content-length"]).toBe(body.length);
+      return body.toString();
+    };
+    try {
+      expect(served()).toContain(`${LIVE_RELOAD_SERVED_ATTR}="12.5"`);
+      (BascikConfig as any).isProdServer = true;
+      expect(served()).toBe(content.toString());
+    } finally {
+      (BascikConfig as any).isProdServer = false;
+      mockMem.getPageExact.mockReset();
+      errorSpy.mockRestore();
+    }
   });
 
   it("handles exceptions thrown during res.respond in onError safely", async () => {
@@ -1839,15 +1859,7 @@ describe("onError and server resiliency edge cases", () => {
         return stream;
       });
 
-    await handler(
-      stream,
-      makeHeaders(
-        "/bascik-live-reload",
-        "GET",
-        "",
-        "http://localhost:8443/about",
-      ),
-    );
+    await handler(stream, makeHeaders("/bascik-live-reload?page=%2Fabout"));
 
     expect(mockMem.trackOpenPage).toHaveBeenCalledWith("/about");
     expect(closeCallback).toBeDefined();

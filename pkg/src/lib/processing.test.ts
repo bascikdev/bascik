@@ -32,11 +32,17 @@ import { collectAllScriptDeps } from "./build-scripts.ts";
 import { BascikConfig } from "./config.ts";
 import { manifestCollector } from "./manifest.ts";
 import { cspHashCollector } from "./csp-hashes.ts";
-import { LIVE_RELOAD_SCRIPT, LIVE_RELOAD_VERSION_ATTR } from "./live-reload.ts";
+import {
+  LIVE_RELOAD_PAGE_ATTR,
+  LIVE_RELOAD_SCRIPT,
+  LIVE_RELOAD_VERSION_ATTR,
+} from "./live-reload.ts";
 
-/** Compiled output without its live-reload page version, which counts up per compile. */
+/** Compiled output without its live-reload page version, which counts up per compile, and page name. */
 const withoutPageVersion = (html: string | undefined): string | undefined =>
-  html?.replace(new RegExp(` ${LIVE_RELOAD_VERSION_ATTR}="\\d+"`), "");
+  html
+    ?.replace(new RegExp(` ${LIVE_RELOAD_VERSION_ATTR}="\\d+"`), "")
+    .replace(new RegExp(` ${LIVE_RELOAD_PAGE_ATTR}="[^"]*"`), "");
 import { BuildScriptError } from "./build-error.ts";
 import { sourceFileEnd, sourceFileStart } from "./source-file-markers.ts";
 
@@ -1212,7 +1218,7 @@ describe("transpilePage – base path transform", () => {
     expect(result?.distHtml).toContain('href="/sub/about"');
     expect(result?.distHtml).toContain("url(/sub/hero.png)");
     expect(result?.distHtml).toContain(
-      'new EventSource("/sub/bascik-live-reload")',
+      'var streamUrl = "/sub/bascik-live-reload?"',
     );
   });
 
@@ -1864,6 +1870,25 @@ describe("pageProcessing – live-reload script injection", () => {
   afterEach(() => {
     (BascikConfig as any).isBuild = false;
     Object.assign(BascikConfig, { devScripts: [] });
+  });
+
+  it.each([
+    ["src/pages/index.html", "/"],
+    ["src/pages/500.html", "/500"],
+    ["src/pages/blog/index.html", "/blog/"],
+    ["src/pages/blog/404.html", "/blog/404"],
+    ["src/pages/pages/about.html", "/pages/about"],
+    [
+      'src/pages/a "quoted" & <b>.html',
+      "/a &quot;quoted&quot; &amp; &lt;b&gt;",
+    ],
+  ])("names %s %s on its live-reload script", async (path, name) => {
+    (readFile as ReturnType<typeof vi.fn>).mockResolvedValue(
+      "<!DOCTYPE html><html><head></head><body><p>Page</p></body></html>",
+    );
+    expect(await compiledPage(path)).toContain(
+      ` ${LIVE_RELOAD_PAGE_ATTR}="${name}"`,
+    );
   });
 
   it("injects devScripts once each, in order, after live reload", async () => {

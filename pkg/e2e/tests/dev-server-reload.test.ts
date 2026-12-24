@@ -15,10 +15,10 @@
  * Run with:
  *   npx playwright test --config e2e/playwright.dev.config.ts
  */
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { spawn } from "node:child_process";
@@ -173,8 +173,8 @@ const subscribeToServerReload = async (
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   const origin = laneOrigin();
-  const res = await fetch(`${origin}/bascik-live-reload`, {
-    headers: { Referer: `${origin}${httpPath}` },
+  const page = encodeURIComponent(httpPath);
+  const res = await fetch(`${origin}/bascik-live-reload?page=${page}`, {
     signal: controller.signal,
   });
   const reader = res.body!.getReader();
@@ -350,7 +350,6 @@ test.describe("Dev Server Live-Reload & Watch Engine", () => {
   test("SSE endpoint responds with event-stream content-type and no-cache headers", async () => {
     const controller = new AbortController();
     const res = await fetch(`${laneOrigin()}/bascik-live-reload`, {
-      headers: { Referer: `${laneOrigin()}/scope-test` },
       signal: controller.signal,
     });
     expect(res.headers.get("content-type")).toContain("text/event-stream");
@@ -2080,4 +2079,251 @@ test.describe("Dev Server recovery from a component that broke a page at boot", 
       "build script fixed",
     );
   });
+});
+
+// Each compiled page names itself when it connects for live reload. When the
+// server went by the Referer instead, a custom 500 page (shown at the failed
+// page's URL) and a page with an origin-only referrer policy were sent another
+// page's version, never matched it, and reloaded hundreds of times a second.
+// Temp projects: the fixture has no 404 page.
+test.describe("Dev Server reloads the page a tab holds, once per edit", () => {
+  const port = "9994";
+  const html = (body: string, referrer = "origin"): string =>
+    `<!doctype html><html lang="en"><head><title>P</title><meta name="referrer" content="${referrer}"></head><body>${body}</body></html>\n`;
+  const h1 = (text: string): string => `<h1 data-testid="heading">${text}</h1>`;
+  const heading = (text: string): string => html(h1(text));
+
+  /** A dev server on a temp project of `pages`, and a count of the tab's page loads. */
+  const withProject = async (
+    page: Page,
+    base: string,
+    pages: Record<string, string>,
+    run: (project: {
+      url: (path: string) => string;
+      writePage: (name: string, content: string) => Promise<void>;
+      open: (path: string) => Promise<number | undefined>;
+      expectOneLoad: (text: string) => Promise<void>;
+      resetLoads: () => void;
+    }) => Promise<void>,
+  ): Promise<void> => {
+    const projectDir = await mkdtemp(join(tmpdir(), "bascik-page-names-"));
+    const writePage = async (name: string, content: string): Promise<void> => {
+      const path = join(projectDir, `src/pages/${name}.html`);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, content, "utf8");
+    };
+    await mkdir(join(projectDir, "src/components"), { recursive: true });
+    if (base)
+      await writeFile(
+        join(projectDir, "bascik.config.js"),
+        `export default { base: "${base}" };\n`,
+        "utf8",
+      );
+    for (const [name, content] of Object.entries(pages))
+      await writePage(name, content);
+
+    const child = spawn(process.execPath, [join(pkgDir, "bin/bascik.js")], {
+      cwd: projectDir,
+      env: { ...process.env, BASCIK_SERVER_PORT: port },
+    });
+    let output = "";
+    const capture = (data: Buffer): void => {
+      output += stripVTControlCharacters(data.toString("utf8"));
+    };
+    child.stdout?.on("data", capture);
+    child.stderr?.on("data", capture);
+
+    let loads = 0;
+    page.on("request", (request) => {
+      if (request.isNavigationRequest()) loads++;
+    });
+    const url = (path: string): string =>
+      `http://localhost:${port}${base}${path}`;
+    try {
+      await expect
+        .poll(() => output.includes("All tasks completed in"), {
+          timeout: 60000,
+        })
+        .toBe(true);
+      await run({
+        url,
+        writePage,
+        open: async (path) => {
+          loads = 0;
+          return (await page.goto(url(path)))?.status();
+        },
+        /** The text shows after exactly one more load, and no load follows it. */
+        expectOneLoad: async (text) => {
+          const shown = page.getByTestId("heading");
+          await expect(shown).toHaveText(text, { timeout: 15000 });
+          // Long enough for the page's connection, its messages and any reload.
+          await page.waitForTimeout(700);
+          expect(loads).toBe(1);
+          await expect(shown).toHaveText(text);
+          loads = 0;
+        },
+        resetLoads: () => {
+          loads = 0;
+        },
+      });
+    } finally {
+      await page.goto("about:blank").catch(() => {});
+      await stopChildServer(child);
+      await rm(projectDir, { recursive: true, force: true });
+    }
+  };
+
+  // No test writes a file just before a navigation: its rebuild would refresh
+  // the new page, rightly, and spoil the count.
+  for (const [base, referrer] of [
+    ["", "origin"],
+    ["/sub", "strict-origin"],
+    ["/sub", "no-referrer"],
+  ]) {
+    test(`every kind of page and address (base "${base || "/"}", referrer policy ${referrer})`, async ({
+      page,
+    }) => {
+      test.setTimeout(120_000);
+      const plain = (text: string): string => html(h1(text), referrer);
+      const script = (mode: string) => (text: string) =>
+        html(
+          `<script data-bascik-${mode}>export default () => ${JSON.stringify(h1(text))}</script>`,
+          referrer,
+        );
+      const dynamic = (text: string): string =>
+        html(
+          `<script data-bascik-routes>export default () => [{ params: { slug: "first" } }, { params: { slug: "second" } }]</script>${h1(text)}`,
+          referrer,
+        );
+      const kinds: [string, (text: string) => string, string[]][] = [
+        ["index", plain, ["/", "/index.html"]],
+        ["about", plain, ["/about", "/about.html", "/about/"]],
+        ["blog/index", plain, ["/blog", "/blog/", "/blog/index.html"]],
+        ["pages/about", plain, ["/pages/about"]],
+        ["café & co", plain, ["/caf%C3%A9%20%26%20co"]],
+        ["posts/[slug]", dynamic, ["/posts/first", "/posts/second"]],
+        ["served", script("server"), ["/served"]],
+        ["streamed", script("stream"), ["/streamed"]],
+      ];
+      await withProject(
+        page,
+        base,
+        Object.fromEntries(kinds.map(([name, make]) => [name, make(name)])),
+        async ({ writePage, open, expectOneLoad }) => {
+          for (const [name, make, addresses] of kinds) {
+            let text = name;
+            for (const address of addresses) {
+              await test.step(address, async () => {
+                expect(await open(address)).toBe(200);
+                await expectOneLoad(text);
+                text = `${name}, edited at ${address}`;
+                await writePage(name, make(text));
+                await expectOneLoad(text);
+              });
+            }
+          }
+        },
+      );
+    });
+  }
+
+  const throwing =
+    '<script data-bascik-server>export default () => { throw new Error("made-up failure"); }</script>';
+  const brokenPages: Record<string, string> = {
+    fails: html(throwing),
+    "fails-before-streaming": html(
+      `${throwing}<script data-bascik-stream>export default () => "never sent"</script>`,
+    ),
+    "fails-to-compile": html(
+      '<script data-bascik-build>throw new Error("made-up failure")</script>',
+    ),
+  };
+
+  for (const base of ["", "/sub"]) {
+    test(`custom error pages (base "${base || "/"}")`, async ({ page }) => {
+      test.setTimeout(120_000);
+      const pages = {
+        index: heading("Home"),
+        "500": heading("Error page"),
+        "404": heading("Error page"),
+        ...brokenPages,
+        "mended-early": html(throwing),
+        works: heading("Works"),
+      };
+      await withProject(
+        page,
+        base,
+        pages,
+        async ({ url, writePage, open, expectOneLoad, resetLoads }) => {
+          const errorText: Record<string, string> = {
+            "404": "Error page",
+            "500": "Error page",
+          };
+          for (const name of Object.keys(brokenPages)) {
+            const status = name === "fails-to-compile" ? 404 : 500;
+            await test.step(name, async () => {
+              expect(await open(`/${name}`)).toBe(status);
+              await expectOneLoad(errorText[status]);
+
+              errorText[status] = `Error page, edited for ${name}`;
+              await writePage(String(status), heading(errorText[status]));
+              await expectOneLoad(errorText[status]);
+
+              await writePage(name, heading(`${name} mended`));
+              await expectOneLoad(`${name} mended`);
+            });
+          }
+
+          await test.step("a page on screen breaks, and is edited while it still fails", async () => {
+            expect(await open("/works")).toBe(200);
+            await expectOneLoad("Works");
+            for (const edit of ["first", "second", "third"]) {
+              const answered = page.waitForResponse(url("/works"));
+              await writePage("works", html(`${throwing}<p>${edit}</p>`));
+              expect((await answered).status()).toBe(500);
+              await expectOneLoad(errorText["500"]);
+            }
+            await writePage("works", heading("Works again"));
+            await expectOneLoad("Works again");
+          });
+
+          await test.step("mended before the error page connected", async () => {
+            let release!: () => void;
+            const released = new Promise<void>(
+              (resolve) => (release = resolve),
+            );
+            await page.route("**/bascik-live-reload*", async (route) => {
+              await released;
+              await route.continue();
+            });
+            await open("/mended-early");
+            await writePage("mended-early", heading("Mended early"));
+            await expect
+              .poll(async () => (await fetch(url("/mended-early"))).status, {
+                timeout: 15000,
+              })
+              .toBe(200);
+            await expect(page.getByTestId("heading")).toHaveText(
+              errorText["500"],
+            );
+            resetLoads();
+            release();
+            await expectOneLoad("Mended early");
+            await page.unroute("**/bascik-live-reload*");
+          });
+
+          await test.step("the 404 page itself fails at an address with no page", async () => {
+            expect(await open("/missing")).toBe(404);
+            await expectOneLoad(errorText["404"]);
+            await writePage("404", html(throwing));
+            await expectOneLoad(errorText["500"]);
+            await writePage("404", heading("404 mended"));
+            await expectOneLoad("404 mended");
+            await writePage("missing", heading("No longer missing"));
+            await expectOneLoad("No longer missing");
+          });
+        },
+      );
+    });
+  }
 });

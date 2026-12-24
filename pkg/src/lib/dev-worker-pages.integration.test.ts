@@ -100,8 +100,8 @@ const versionOf = (html: string): string | undefined =>
 /** An open live-reload stream that collects every build-error payload. */
 const openLiveReload = async (base: string) => {
   const controller = new AbortController();
-  const res = await fetch(`${base}/bascik-live-reload`, {
-    headers: { accept: "text/event-stream", referer: `${base}/about` },
+  const res = await fetch(`${base}/bascik-live-reload?page=%2Fabout`, {
+    headers: { accept: "text/event-stream" },
     signal: controller.signal,
   });
   const errors: Array<Record<string, unknown>> = [];

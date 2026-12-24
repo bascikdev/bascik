@@ -63,8 +63,44 @@ export const stripLiveReloadScript = (html: string): string => {
  * (`boot`, one per live-reload manager, so new after a restart) is the one
  * it first connected to and its version is the stored one: then it missed
  * nothing, and a dropped stream (a proxy's idle timeout) changes nothing.
+ *
+ * The version sent must be this page's own: any other never matches, and the
+ * page would reload without end. So the script also carries the page's name.
  */
 export const LIVE_RELOAD_VERSION_ATTR = "data-bascik-live-reload-version";
+
+/**
+ * The attribute that carries a compiled page's own path (`/blog/post`) on its
+ * live-reload script. The page connects with it. Its URL cannot say as much:
+ * a 404 or 500 page is shown at another page's URL, and a referrer policy can
+ * keep the URL out of the `Referer` header.
+ */
+export const LIVE_RELOAD_PAGE_ATTR = "data-bascik-live-reload-page";
+
+/**
+ * The attribute that carries when the request answered with a custom 500 page
+ * arrived (`epochNow`). The page sends it back when it connects, and reloads
+ * when the page that failed has been stored since.
+ */
+export const LIVE_RELOAD_SERVED_ATTR = "data-bascik-live-reload-served";
+
+/**
+ * Now, in milliseconds since the epoch. Within a process it never steps back,
+ * and a time from before a restart still compares with one from after it.
+ */
+export const epochNow = (): number =>
+  performance.timeOrigin + performance.now();
+
+/** `html` with `servedAt` on its live-reload script; unchanged without one. */
+export const stampServedAt = (html: Buffer, servedAt: number): Buffer => {
+  const at = html.lastIndexOf(`${LIVE_RELOAD_VERSION_ATTR}=`);
+  if (at === -1) return html;
+  return Buffer.concat([
+    html.subarray(0, at),
+    Buffer.from(`${LIVE_RELOAD_SERVED_ATTR}="${servedAt}" `),
+    html.subarray(at),
+  ]);
+};
 
 let lastPageVersion = 0;
 /**
@@ -119,8 +155,17 @@ export const getLiveReloadScript = (
     var errorOverlay = null;
     var errorDetails = null;
     var lastGeneration = 0;
-    var pageVersion = (document.currentScript &&
-      document.currentScript.getAttribute('${LIVE_RELOAD_VERSION_ATTR}')) || '';
+    var script = document.currentScript;
+    function own(name) {
+      return (script && script.getAttribute(name)) || '';
+    }
+    var pageVersion = own('${LIVE_RELOAD_VERSION_ATTR}');
+    // Which page this is, the address it is shown at, and, on a 500 page, when its request arrived. Read once:
+    // history.pushState can change the address later.
+    var streamUrl = "${url}${url.includes("?") ? "&" : "?"}" +
+      'page=' + encodeURIComponent(own('${LIVE_RELOAD_PAGE_ATTR}')) +
+      '&at=' + encodeURIComponent(window.location.pathname) +
+      '&served=' + encodeURIComponent(own('${LIVE_RELOAD_SERVED_ATTR}'));
 
     // The overlay is a native modal <dialog> with the alertdialog role: showModal() puts it in the top layer
     // above any dialog or popover the page has open, moves focus to Dismiss, makes the page behind it inert,
@@ -244,7 +289,7 @@ export const getLiveReloadScript = (
 
     function connect() {
       if (source) return;
-      source = new EventSource("${url}");
+      source = new EventSource(streamUrl);
       source.onmessage = function(e) {
         var msg = e.data || '';
         if (msg.indexOf('reload') === 0) {
@@ -283,6 +328,7 @@ export const getLiveReloadScript = (
           // The static assets last changed this many milliseconds ago. A page that has been loading for longer
           // may hold a stylesheet or script from before that change, and the reload sent at the change went
           // out before this connection opened: reload. performance.now() counts from this page's own start.
+          // An error page is told the same way that the page it stands in for has been stored since.
           var assetsAge = parseInt(msg.slice(7), 10);
           if (assetsAge >= 0 && assetsAge < performance.now()) {
             closeErrorOverlay();

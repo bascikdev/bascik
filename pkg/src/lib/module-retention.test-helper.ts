@@ -23,6 +23,7 @@ import {
 import {
   LIVE_RELOAD_VERSION_ATTR,
   getLiveReloadScript,
+  LIVE_RELOAD_PAGE_ATTR,
 } from "./live-reload.ts";
 
 export function registryEntries(
@@ -992,6 +993,14 @@ export function GET(request, context) {
   }), { headers: { "content-type": "text/plain; charset=utf-8" } });
 }`;
 
+/** The live-reload script of the compiled page at `page`, without its version (`withoutPageVersion`). */
+const liveReloadScriptOf = (page: string): string =>
+  getLiveReloadScript(
+    undefined,
+    undefined,
+    ` ${LIVE_RELOAD_PAGE_ATTR}="${page}"`,
+  );
+
 // Independent fixture expectations, never derived from a received page or disk output.
 const expectedInlineOutput = (revision: number, request?: string) => {
   const content =
@@ -999,7 +1008,7 @@ const expectedInlineOutput = (revision: number, request?: string) => {
       ? '<script type="text/bascik-server" data-bascik-server-id="server_script_70616765732f696e6c696e652e68746d6c3a3a31"></script>'
       : `inline-${revision}:${request}`;
   return Buffer.from(
-    `<!DOCTYPE html><html><head></head><body><p data-testid="generation">generation-${revision}</p>${content}${getLiveReloadScript()}</body></html>`,
+    `<!DOCTYPE html><html><head></head><body><p data-testid="generation">generation-${revision}</p>${content}${liveReloadScriptOf("/inline")}</body></html>`,
   );
 };
 
@@ -2145,11 +2154,11 @@ export default function retentionShared129(request, context) { ${requestObservat
   // received page.
   const expectedBuildDepDiskOutput = (revision: number) =>
     Buffer.from(
-      `<!DOCTYPE html><html><head></head><body><p data-testid="generation">generation-0</p><p data-testid="build-dep">build-${revision}</p><script type="text/bascik-server" data-bascik-server-id="server_script_70616765732f696e6c696e652e68746d6c3a3a31"></script>${getLiveReloadScript()}</body></html>`,
+      `<!DOCTYPE html><html><head></head><body><p data-testid="generation">generation-0</p><p data-testid="build-dep">build-${revision}</p><script type="text/bascik-server" data-bascik-server-id="server_script_70616765732f696e6c696e652e68746d6c3a3a31"></script>${liveReloadScriptOf("/inline")}</body></html>`,
     );
   const expectedBuildDepHttpOutput = (revision: number) =>
     Buffer.from(
-      `<!DOCTYPE html><html><head></head><body><p data-testid="generation">generation-0</p><p data-testid="build-dep">build-${revision}</p>inline-0:test-dep${getLiveReloadScript()}</body></html>`,
+      `<!DOCTYPE html><html><head></head><body><p data-testid="generation">generation-0</p><p data-testid="build-dep">build-${revision}</p>inline-0:test-dep${liveReloadScriptOf("/inline")}</body></html>`,
     );
   async function verifyBuildDep(revision: number, deleted = false) {
     const response = await readResponse("/inline?request=test-dep");
@@ -2381,7 +2390,7 @@ export default function retentionShared129(request, context) { ${requestObservat
         assert.deepEqual(
           external.bytes,
           Buffer.from(
-            `<!DOCTYPE html><html><head></head><body>src-0:healthy-api${getLiveReloadScript()}</body></html>`,
+            `<!DOCTYPE html><html><head></head><body>src-0:healthy-api${liveReloadScriptOf("/external")}</body></html>`,
           ),
         );
       })();
@@ -2438,7 +2447,7 @@ export default function retentionShared129(request, context) { ${requestObservat
   let lastExternalSseGeneration = 0;
   const expectedExternalOutput = (revision: number) =>
     Buffer.from(
-      `<!DOCTYPE html><html><head></head><body>src-${revision}${getLiveReloadScript()}</body></html>`,
+      `<!DOCTYPE html><html><head></head><body>src-${revision}${liveReloadScriptOf("/external")}</body></html>`,
     );
   let externalPublishedRevision = 0;
   async function verifyDevModule(revision: number, deleted = false) {
@@ -2560,12 +2569,12 @@ export default function retentionShared129(request, context) { ${requestObservat
         watchEvent,
       });
       const sse = isExternal
-        ? await fetch(`${origin}/bascik-live-reload`, {
+        ? await fetch(`${origin}/bascik-live-reload?page=%2Fexternal`, {
             signal: AbortSignal.any([
               requests.signal,
               AbortSignal.timeout(10_000),
             ]),
-            headers: { referer: `${origin}/external`, connection: "close" },
+            headers: { connection: "close" },
           })
         : undefined;
       const reader = sse?.body?.getReader();

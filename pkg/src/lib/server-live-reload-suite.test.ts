@@ -195,7 +195,12 @@ import {
 } from "./server.ts";
 import { DEFAULT_MAX_SSE_CONNECTIONS } from "./sse.ts";
 import { mem } from "./mem.ts";
-import { getLiveReloadScript } from "./live-reload.ts";
+import {
+  epochNow,
+  getLiveReloadScript,
+  LIVE_RELOAD_SERVED_ATTR,
+} from "./live-reload.ts";
+import { getHttpPath } from "./paths.ts";
 import { BascikConfig } from "./config.ts";
 import { createReadStream } from "node:fs";
 import { stat, readFile, access, open } from "node:fs/promises";
@@ -435,87 +440,32 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
     );
   });
 
-  it("sends reload when Referer header is absent (regression: was silently dropped)", async () => {
+  it("sends every reload to a connection that names no page", async () => {
     const handler = getStreamHandler()!;
     const stream = makeStream();
-    // No referer header: simulates Safari, privacy extensions, or no-referrer policy.
-    await handler(
-      stream,
-      makeHeaders("/bascik-live-reload", "GET", "", undefined),
-    );
+    await handler(stream, makeHeaders("/bascik-live-reload"));
     fireTranspiled("pages/about.html");
     expect(stream.write).toHaveBeenCalledWith(
       expect.stringMatching(/^data: reload \d+\n\n$/),
     );
   });
 
-  it("sends reload when Referer matches the transpiled page", async () => {
+  it("sends reload when the page it names is rebuilt", async () => {
     const handler = getStreamHandler()!;
     const stream = makeStream();
-    await handler(
-      stream,
-      makeHeaders(
-        "/bascik-live-reload",
-        "GET",
-        "",
-        "https://localhost:8443/about",
-      ),
-    );
+    await handler(stream, makeHeaders("/bascik-live-reload?page=/about"));
     fireTranspiled("pages/about.html");
     expect(stream.write).toHaveBeenCalledWith(
       expect.stringMatching(/^data: reload \d+\n\n$/),
     );
   });
 
-  it("sends reload when Referer lacks trailing slash but page path is an index route", async () => {
-    // Browser Referer for /blog/index.html is typically `/blog` (no trailing slash),
-    // but getHttpPath returns `/blog/`. The fix must normalize both before comparing.
+  it("does not send reload when another page is rebuilt", async () => {
     const handler = getStreamHandler()!;
     const stream = makeStream();
     await handler(
       stream,
-      makeHeaders(
-        "/bascik-live-reload",
-        "GET",
-        "",
-        "https://localhost:8443/blog",
-      ),
-    );
-    fireTranspiled("pages/blog/index.html");
-    expect(stream.write).toHaveBeenCalledWith(
-      expect.stringMatching(/^data: reload \d+\n\n$/),
-    );
-  });
-
-  it("sends reload when Referer has trailing slash and page path is an index route", async () => {
-    const handler = getStreamHandler()!;
-    const stream = makeStream();
-    await handler(
-      stream,
-      makeHeaders(
-        "/bascik-live-reload",
-        "GET",
-        "",
-        "https://localhost:8443/blog/",
-      ),
-    );
-    fireTranspiled("pages/blog/index.html");
-    expect(stream.write).toHaveBeenCalledWith(
-      expect.stringMatching(/^data: reload \d+\n\n$/),
-    );
-  });
-
-  it("does not send reload when Referer is a different page than the one transpiled", async () => {
-    const handler = getStreamHandler()!;
-    const stream = makeStream();
-    await handler(
-      stream,
-      makeHeaders(
-        "/bascik-live-reload",
-        "GET",
-        "",
-        "https://localhost:8443/getting-started",
-      ),
+      makeHeaders("/bascik-live-reload?page=/getting-started"),
     );
     fireTranspiled("pages/about.html");
     const reloadCalls = stream.write.mock.calls.filter(
@@ -557,80 +507,189 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
     );
     const handler = getStreamHandler()!;
     const stream = makeStream();
-    await handler(
-      stream,
-      makeHeaders(
-        "/bascik-live-reload",
-        "GET",
-        "",
-        "https://localhost:8443/faq",
-      ),
-    );
+    await handler(stream, makeHeaders("/bascik-live-reload?page=/faq"));
     expect(stream.write).toHaveBeenCalledWith(
       expect.stringMatching(/^data: connected 41 boot=[0-9a-f]{32}\n\n$/),
     );
   });
 
-  it("calls mem.trackOpenPage with the referer pathname when a connection opens", async () => {
-    const handler = getStreamHandler()!;
+  /** Stores pages by path, each with a version and how long ago it was stored. */
+  const storePages = (
+    pages: Record<string, { version: string; ageMs?: number }>,
+  ) =>
+    mockMem.getPageExact.mockImplementation((path: string) => {
+      const page = Object.hasOwn(pages, path) ? pages[path] : undefined;
+      return (
+        page &&
+        makePage({
+          relativePagePath: `pages${path}.html`,
+          storedAt: epochNow() - (page.ageMs ?? 5000),
+          content: Buffer.from(
+            getLiveReloadScript("/bascik-live-reload", page.version),
+          ),
+        })
+      );
+    });
+  const connect = async (query: string) => {
     const stream = makeStream();
-    await handler(
+    await getStreamHandler()!(
       stream,
-      makeHeaders(
-        "/bascik-live-reload",
-        "GET",
-        "",
-        "https://localhost:8443/faq",
-      ),
+      makeHeaders(`/bascik-live-reload?${query}`),
     );
-    expect(mockMem.trackOpenPage).toHaveBeenCalledWith("/faq");
-  });
+    const sent = (start: string): string[] =>
+      stream.write.mock.calls
+        .map((call: any[]) => String(call[0]))
+        .filter((message: string) => message.startsWith(start));
+    return { sent };
+  };
 
-  it("calls mem.trackOpenPage with pathname stripped of query string and fragment when Referer has query parameters", async () => {
-    const handler = getStreamHandler()!;
+  // A page's referrer policy can leave only the origin in the Referer, and the
+  // version of the home page then reloaded it without end.
+  it("goes by the page's own name, never by the Referer", async () => {
+    storePages({ "/": { version: "41" }, "/faq": { version: "7" } });
     const stream = makeStream();
-    await handler(
+    await getStreamHandler()!(
       stream,
       makeHeaders(
-        "/bascik-live-reload",
+        "/bascik-live-reload?page=%2Ffaq&at=%2Ffaq",
         "GET",
         "",
-        "https://localhost:8443/faq?tab=settings&search=1#section",
+        "https://localhost:8443/",
       ),
     );
-    expect(mockMem.trackOpenPage).toHaveBeenCalledWith("/faq");
-  });
-
-  it("sends reload when Referer header contains query string matching the transpiled page", async () => {
-    const handler = getStreamHandler()!;
-    const stream = makeStream();
-    await handler(
-      stream,
-      makeHeaders(
-        "/bascik-live-reload",
-        "GET",
-        "",
-        "https://localhost:8443/about?ref=social",
-      ),
-    );
-    fireTranspiled("pages/about.html");
     expect(stream.write).toHaveBeenCalledWith(
-      expect.stringMatching(/^data: reload \d+\n\n$/),
+      expect.stringMatching(/^data: connected 7 boot=/),
     );
+  });
+
+  it.each([
+    "/nowhere",
+    "/../../etc/passwd",
+    "/etc/passwd\u001b[31m\n",
+    "__proto__",
+    "%",
+  ])("treats a page name from the network, %j, as a key only", async (name) => {
+    storePages({ "/faq": { version: "7" } });
+    const reads = [mockStat, mockOpen, mockReadFile];
+    for (const read of reads) read.mockClear(); // the server's own start
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const value = encodeURIComponent(name);
+      const { sent } = await connect(`page=${value}&at=${value}`);
+      expect(sent("data: connected boot=")).toHaveLength(1);
+      expect(sent("data: assets")).toHaveLength(0);
+      fireTranspiled("pages/faq.html");
+      expect(sent("data: reload")).toHaveLength(0);
+      for (const read of reads) expect(read).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalled();
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  // A 404 or 500 page is shown at another page's address.
+  describe("a custom error page", () => {
+    it("is sent its own version, not the failed page's, which it would never match", async () => {
+      storePages({ "/faq": { version: "41" }, "/500": { version: "7" } });
+      const { sent } = await connect("page=/500&at=/faq");
+      expect(sent("data: connected 7 boot=")).toHaveLength(1);
+    });
+
+    it.each([
+      ["stored after the 500 page's request arrived", 6000, 1],
+      ["the one that failed", 4000, 0],
+    ])("with a page at its address %s", async (_, servedAgoMs, messages) => {
+      storePages({ "/faq": { version: "41" }, "/500": { version: "7" } });
+      const { sent } = await connect(
+        `page=/500&at=/faq&served=${epochNow() - servedAgoMs}`,
+      );
+      const ages = sent("data: assets ");
+      expect(ages).toHaveLength(messages);
+      for (const age of ages) {
+        const ms = Number(age.slice("data: assets ".length));
+        expect(ms).toBeGreaterThanOrEqual(5000);
+        expect(ms).toBeLessThan(60_000);
+      }
+    });
+
+    // In a browser this depends on a few milliseconds: the error page loaded
+    // twice when a page on screen broke.
+    it("as served for a page that fails, does not reload for that failure, and does for a later one", async () => {
+      storePages({ "/500": { version: "7" } });
+      const storedPages = mockMem.getPageExact.getMockImplementation() as (
+        path: string,
+      ) => unknown;
+      const failing = makePage({
+        relativePagePath: "pages/faq.html",
+        hasServerScripts: true,
+        storedAt: epochNow(),
+      });
+      mockMem.getPageExact.mockImplementation((path: string) =>
+        path === "/faq" ? failing : storedPages(path),
+      );
+      mockExecuteServerScripts.mockRejectedValueOnce(new Error("boom"));
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const stream = makeStream();
+      await getStreamHandler()!(stream, makeHeaders("/faq"));
+      error.mockRestore();
+      expect(stream.respond).toHaveBeenCalledWith(
+        expect.objectContaining({ ":status": 500 }),
+      );
+      const served = new RegExp(`${LIVE_RELOAD_SERVED_ATTR}="([^"]+)"`).exec(
+        String(stream.end.mock.calls[0][0]),
+      )?.[1];
+
+      const query = `page=/500&at=/faq&served=${served}`;
+      expect((await connect(query)).sent("data: assets ")).toHaveLength(0);
+      failing.storedAt = epochNow();
+      expect((await connect(query)).sent("data: assets ")).toHaveLength(1);
+    });
+
+    it("is told the age of the page at its address when it does not say when it was served", async () => {
+      storePages({ "/faq": { version: "41" }, "/404": { version: "7" } });
+      const { sent } = await connect("page=/404&at=/faq&served=");
+      expect(sent("data: assets ")).toHaveLength(1);
+    });
+
+    it.each([
+      ["pages/500.html", 1],
+      ["pages/faq.html", 1],
+      ["pages/404.html", 0],
+      ["pages/about.html", 0],
+    ])("when %s is rebuilt, gets %i reload", async (rebuilt, reloads) => {
+      storePages({
+        "/faq": { version: "41" },
+        "/404": { version: "3" },
+        "/500": { version: "7" },
+      });
+      const { sent } = await connect("page=/500&at=/faq");
+      fireTranspiled(rebuilt);
+      expect(sent("data: reload")).toHaveLength(reloads);
+    });
+
+    it("at an address with no page, a 500 page stands in for the 404 page", async () => {
+      storePages({ "/404": { version: "3" }, "/500": { version: "7" } });
+      const { sent } = await connect("page=/500&at=/missing");
+      expect(sent("data: assets ")).toHaveLength(1);
+      fireTranspiled("pages/404.html");
+      expect(sent("data: reload")).toHaveLength(1);
+    });
+  });
+
+  it("calls mem.trackOpenPage with the page a connection names", async () => {
+    const handler = getStreamHandler()!;
+    const stream = makeStream();
+    await handler(stream, makeHeaders("/bascik-live-reload?page=/faq"));
+    expect(mockMem.trackOpenPage).toHaveBeenCalledWith("/faq");
   });
 
   it("calls mem.untrackOpenPage when the SSE stream closes", async () => {
     const handler = getStreamHandler()!;
     const stream = makeStream();
-    await handler(
-      stream,
-      makeHeaders(
-        "/bascik-live-reload",
-        "GET",
-        "",
-        "https://localhost:8443/faq",
-      ),
-    );
+    await handler(stream, makeHeaders("/bascik-live-reload?page=/faq"));
     const closeCallback = stream.on.mock.calls.find(
       (c: any[]) => c[0] === "close",
     )?.[1] as () => void;
@@ -638,13 +697,10 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
     expect(mockMem.untrackOpenPage).toHaveBeenCalledWith("/faq");
   });
 
-  it("does not call mem.trackOpenPage when there is no Referer header", async () => {
+  it("does not call mem.trackOpenPage when a connection names no page", async () => {
     const handler = getStreamHandler()!;
     const stream = makeStream();
-    await handler(
-      stream,
-      makeHeaders("/bascik-live-reload", "GET", "", undefined),
-    );
+    await handler(stream, makeHeaders("/bascik-live-reload"));
     expect(mockMem.trackOpenPage).not.toHaveBeenCalled();
   });
 
@@ -705,15 +761,7 @@ describe("startHttp2Server – SSE connection cap", () => {
     fillSseManager();
     const handler = getStreamHandler()!;
     const stream = makeStrictStream();
-    await handler(
-      stream,
-      makeHeaders(
-        "/bascik-live-reload",
-        "GET",
-        "",
-        "http://localhost:8443/about",
-      ),
-    );
+    await handler(stream, makeHeaders("/bascik-live-reload?page=/about"));
     expect(stream.respond).toHaveBeenCalledTimes(1);
     expect(stream.respond).toHaveBeenCalledWith(
       expect.objectContaining({ ":status": 503 }),
@@ -730,15 +778,7 @@ describe("startHttp2Server – SSE connection cap", () => {
     fillSseManager();
     const handler = getStreamHandler()!;
     const stream = makeStrictStream();
-    await handler(
-      stream,
-      makeHeaders(
-        "/bascik-live-reload",
-        "GET",
-        "",
-        "http://localhost:8443/about",
-      ),
-    );
+    await handler(stream, makeHeaders("/bascik-live-reload?page=/about"));
     // Either never tracked, or tracked and balanced: the open-page count for
     // /about must not stay raised by a connection that was refused.
     expect(mockMem.trackOpenPage.mock.calls.length).toBe(
@@ -799,15 +839,7 @@ describe("startHttp2Server – SSE boot-done event", () => {
   it("sends reload to the SSE client when boot-done fires", async () => {
     const handler = getStreamHandler()!;
     const stream = makeStream();
-    await handler(
-      stream,
-      makeHeaders(
-        "/bascik-live-reload",
-        "GET",
-        "",
-        "https://localhost:8443/about",
-      ),
-    );
+    await handler(stream, makeHeaders("/bascik-live-reload?page=/about"));
     fireBootDone();
     expect(stream.write).toHaveBeenCalledWith(
       expect.stringMatching(/^data: reload \d+\n\n$/),
@@ -857,6 +889,14 @@ describe("startHttp2Server – SSE boot-done event", () => {
         /^data: reload \d+\n\n$/.test(String(call[0])),
       );
     const firePageStored = (relativePagePath: string) => {
+      // Stored first, as in mem.storePage, which finds it with or without the
+      // trailing slash of an index route.
+      const stored = getHttpPath(relativePagePath);
+      mockMem.getPageExact.mockImplementation((path: string) =>
+        path === stored || `${path}/` === stored
+          ? makePage({ relativePagePath })
+          : undefined,
+      );
       const [, handler] = mockEventEmitter.on.mock.calls.find(
         (c: any[]) => c[0] === "page-stored",
       ) as [string, (arg: { relativePagePath: string }) => void];
@@ -873,13 +913,10 @@ describe("startHttp2Server – SSE boot-done event", () => {
       mockMem.getPageExact.mockReset();
     });
 
-    it("boot=1 client with Referer / reloads when / is stored before boot-done", async () => {
+    it("boot=1 client at / reloads when / is stored before boot-done", async () => {
       const handler = getStreamHandler()!;
       const stream = makeStream();
-      await handler(
-        stream,
-        makeHeaders(BOOT_PATH, "GET", "", "https://localhost:8443/"),
-      );
+      await handler(stream, makeHeaders(`${BOOT_PATH}&at=/`));
       expect(reloadWrites(stream)).toHaveLength(0);
 
       // Another page landing in memory is not this tab's page.
@@ -917,10 +954,7 @@ describe("startHttp2Server – SSE boot-done event", () => {
       try {
         const handler = getStreamHandler()!;
         const stream = makeStream();
-        await handler(
-          stream,
-          makeHeaders(BOOT_PATH, "GET", "", "https://localhost:8443/"),
-        );
+        await handler(stream, makeHeaders(`${BOOT_PATH}&at=/`));
         expect(reloadWrites(stream)).toHaveLength(0);
         expect(stream.write).toHaveBeenCalledWith(
           expect.stringMatching(
@@ -941,15 +975,7 @@ describe("startHttp2Server – SSE boot-done event", () => {
       mockMem.getPageExact.mockReturnValue(makePage());
       const handler = getStreamHandler()!;
       const stream = makeStream();
-      await handler(
-        stream,
-        makeHeaders(
-          "/bascik-live-reload",
-          "GET",
-          "",
-          "https://localhost:8443/",
-        ),
-      );
+      await handler(stream, makeHeaders("/bascik-live-reload?page=/"));
       expect(mockMem.getPageExact).toHaveBeenCalledWith("/");
       const events = mockEventEmitter.on.mock.calls.map((c: any[]) => c[0]);
       expect(events).not.toContain("boot-done");
@@ -957,16 +983,11 @@ describe("startHttp2Server – SSE boot-done event", () => {
       expect(reloadWrites(stream)).toHaveLength(0);
     });
 
-    it("still subscribes a non-boot client to boot-done when its page is not in memory or it has no Referer", async () => {
+    it("still subscribes a non-boot client to boot-done when its page is not in memory or it names none", async () => {
       const handler = getStreamHandler()!;
       await handler(
         makeStream(),
-        makeHeaders(
-          "/bascik-live-reload",
-          "GET",
-          "",
-          "https://localhost:8443/about",
-        ),
+        makeHeaders("/bascik-live-reload?page=/about"),
       );
       await handler(makeStream(), makeHeaders("/bascik-live-reload"));
       const bootDoneSubscriptions = mockEventEmitter.on.mock.calls.filter(
@@ -975,13 +996,10 @@ describe("startHttp2Server – SSE boot-done event", () => {
       expect(bootDoneSubscriptions).toHaveLength(2);
     });
 
-    it("matches an index route whose Referer omits the trailing slash", async () => {
+    it("matches an index route whose address omits the trailing slash", async () => {
       const handler = getStreamHandler()!;
       const stream = makeStream();
-      await handler(
-        stream,
-        makeHeaders(BOOT_PATH, "GET", "", "https://localhost:8443/blog"),
-      );
+      await handler(stream, makeHeaders(`${BOOT_PATH}&at=/blog`));
       firePageStored("pages/blog/index.html");
       expect(reloadWrites(stream)).toHaveLength(1);
     });
@@ -992,10 +1010,7 @@ describe("startHttp2Server – SSE boot-done event", () => {
       mockMem.getPageExact.mockReturnValue(makePage());
       const handler = getStreamHandler()!;
       const stream = makeStream();
-      await handler(
-        stream,
-        makeHeaders(BOOT_PATH, "GET", "", "https://localhost:8443/about"),
-      );
+      await handler(stream, makeHeaders(`${BOOT_PATH}&at=/about`));
       expect(mockMem.getPageExact).toHaveBeenCalledWith("/about");
       expect(reloadWrites(stream)).toHaveLength(1);
       expect(mockEventEmitter.removeListener).toHaveBeenCalledWith(
@@ -1007,26 +1022,15 @@ describe("startHttp2Server – SSE boot-done event", () => {
     it("keeps waiting on connect when its page is not in memory yet", async () => {
       const handler = getStreamHandler()!;
       const stream = makeStream();
-      await handler(
-        stream,
-        makeHeaders(BOOT_PATH, "GET", "", "https://localhost:8443/about"),
-      );
+      await handler(stream, makeHeaders(`${BOOT_PATH}&at=/about`));
       expect(reloadWrites(stream)).toHaveLength(0);
       fireBootDone();
       expect(reloadWrites(stream)).toHaveLength(1);
     });
 
-    it("does not subscribe a non-boot client, or a boot client without a Referer, to page-stored", async () => {
+    it("does not subscribe a non-boot client, or a boot client without an address, to page-stored", async () => {
       const handler = getStreamHandler()!;
-      await handler(
-        makeStream(),
-        makeHeaders(
-          "/bascik-live-reload",
-          "GET",
-          "",
-          "https://localhost:8443/",
-        ),
-      );
+      await handler(makeStream(), makeHeaders("/bascik-live-reload?page=/"));
       await handler(makeStream(), makeHeaders(BOOT_PATH));
       const events = mockEventEmitter.on.mock.calls.map((c: any[]) => c[0]);
       expect(events).not.toContain("page-stored");
@@ -1035,10 +1039,7 @@ describe("startHttp2Server – SSE boot-done event", () => {
     it("removes the page-stored listener when the SSE stream closes", async () => {
       const handler = getStreamHandler()!;
       const stream = makeStream();
-      await handler(
-        stream,
-        makeHeaders(BOOT_PATH, "GET", "", "https://localhost:8443/"),
-      );
+      await handler(stream, makeHeaders(`${BOOT_PATH}&at=/`));
       const closeCallback = stream.on.mock.calls.find(
         (c: any[]) => c[0] === "close",
       )?.[1] as () => void;

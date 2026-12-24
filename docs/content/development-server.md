@@ -89,7 +89,8 @@ Bascik injects a lightweight, zero-dependency SSE client into HTML pages served 
 
 - When an HTML, CSS, or JavaScript file is saved, Bascik re-transpiles only affected pages and notifies connected browsers via an SSE event stream (`/bascik-live-reload`).
 - Browsers reload seamlessly without requiring browser extensions or external polling tools.
-- A page that was still loading when a file changed reloads too, even if it connected just after the reload went out: a page reloads when its compiled version is older than the one the server holds, or when a static file (a stylesheet, script or image under the pages folder) changed after the page began loading.
+- A page still loading when a file changed reloads too: it reloads when the server holds a newer version of it, or when a static file (a stylesheet, script or image under the pages folder) changed after it began loading.
+- Your own `404.html` or `500.html`, shown for a missing or failed page, reloads when you edit it and when you mend the page. An edit to a component both use can load it twice.
 - Live reload scripts are completely stripped from production builds (`bascik --build`).
 
 Here it is on a new project. The first edit changes a page. The second changes the `feature-card` component, and every card on the page updates because they all use it:
