@@ -11,12 +11,15 @@
  *   picture, sound or captions, since such a track can hold a whole route.
  *   Only small pieces are read (`ReadRange`), so a large video never has to
  *   be in memory, and the same code reads a file on disk or in a store.
- * - An SVG: the same, and each picture inside it by that picture's own kind.
+ * - An SVG that came by a push (one that is added is written out again,
+ *   drawing.ts): the same, each picture inside it by that picture's own kind,
+ *   and doubt when drawing.ts would refuse it or finds fewer pictures than it
+ *   names.
  * - Anything else that is kept as it is (GIF, PDF): the same as a JPG. A HEIC
  *   is never kept, so it is not judged.
  *
  * What it does not see: a photo or metadata inside a compressed part of a
- * PDF, and a place written only into a video's film (`mdat`) that nothing in
+ * PDF, a photo packed in a drawing's notes under no name of its own, and a place written only into a video's film (`mdat`) that nothing in
  * its description points to. Neither is opened.
  *
  * It runs in the Studio's own process, so each file has a fixed amount of
@@ -26,7 +29,8 @@
  * tests.
  */
 import { inflateSync } from "node:zlib";
-import { HEAD_BYTES, readDrawing, typeOf, type MediaType } from "./media.ts";
+import { readDrawing } from "./drawing.ts";
+import { HEAD_BYTES, typeOf, type MediaType } from "./media.ts";
 
 /** The most of a compressed text block that is opened. */
 const MAX_TEXT_BYTES = 1_000_000;
@@ -221,31 +225,20 @@ function webpPlace(bytes: Buffer, work: Work): boolean {
   return false;
 }
 
-/** Whether a picture or a font inside a drawing says where, from its `data:`
-    address. A picture of a kind that is not taken by itself is doubt. */
-function embeddedPlace(address: string, work: Work): boolean {
-  const comma = address.indexOf(",");
-  const about = address.slice(0, comma);
-  const [body = ""] = address.slice(comma + 1).split("#", 1);
-  const bytes = Buffer.from(
-    body.replace(/%([\da-f]{2})/gi, (_, hex) =>
-      String.fromCharCode(parseInt(hex, 16)),
-    ),
-    /;\s*base64\s*$/i.test(about) ? "base64" : "latin1",
-  );
-  if (!/^data:image\//i.test(about)) return anyPlace(bytes, work);
-  const type = typeOf(bytes.subarray(0, HEAD_BYTES));
-  return !type || !/^(jpg|png|gif|webp)$/.test(type)
-    ? true
-    : placeIn(bytes, type, work);
-}
-
 function drawingPlace(bytes: Buffer, work: Work): boolean {
   if (anyPlace(bytes, work)) return true;
-  const drawing = readDrawing(bytes.toString("utf8"));
-  // One that cannot be followed may hold a picture nobody sees.
-  if (!drawing) return true;
-  return drawing.embedded.some((address) => embeddedPlace(address, work));
+  const drawing = readDrawing(bytes);
+  if ("refused" in drawing) return true;
+  // One in a place that nothing shows it from is in the file all the same.
+  const named = bytes.toString("latin1").match(/base64\s*,/gi)?.length ?? 0;
+  if (named > drawing.pictures.length) return true;
+  return drawing.pictures.some((picture) => {
+    const type = typeOf(picture.subarray(0, HEAD_BYTES));
+    // A picture of a kind that is not taken by itself is doubt.
+    return !type || !/^(jpg|png|gif|webp)$/.test(type)
+      ? true
+      : placeIn(picture, type, work);
+  });
 }
 
 function placeIn(bytes: Buffer, type: MediaType, work: Work): boolean {

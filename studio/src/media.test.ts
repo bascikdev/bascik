@@ -1,10 +1,8 @@
 import { expect, test } from "vitest";
 import {
   addedText,
-  drawingSize,
   fileName,
   freeName,
-  holdsProgram,
   mediaName,
   numberedNames,
   parseRecord,
@@ -37,6 +35,10 @@ test("every refusal is the design's own sentence", () => {
       "We could not read this photo. Open it on your phone, take a screenshot of it, and add that.",
     "drawing-has-program":
       "This drawing has a program inside it, so we cannot use it. Save it as a plain SVG or a PNG.",
+    "drawing-loads-from-elsewhere":
+      "This drawing needs something from another website, so we cannot use it. Save it as a plain SVG or a PNG.",
+    "drawing-has-photo":
+      "This drawing has a photo inside it that says where it was taken, or that we could not check. Save the drawing as a PNG, and add that.",
     "file-too-large": "That file is larger than 20 MB, the most we take.",
     "moving-too-large":
       "This moving picture is very large. Add it as a video instead.",
@@ -64,8 +66,6 @@ test("every refusal is the design's own sentence", () => {
       "This computer cannot get this video ready. Save it as an H.264 MP4, or install ffmpeg.",
     "no-hdr":
       "This computer cannot turn this video's HDR into ordinary color. Save it as an H.264 MP4, or install a newer ffmpeg.",
-    "drawing-says-where":
-      "This drawing says where it was taken. Save a copy without it.",
     "file-says-where":
       "This file says where it was taken. Save a copy without it.",
   });
@@ -116,89 +116,6 @@ test("a picture cut short has no size", () => {
   for (const type of ["jpg", "png", "gif", "webp", "heic"] as const) {
     expect(pictureSize(Buffer.from("\xff\xd8\xff", "latin1"), type)).toBeNull();
   }
-});
-
-const svg = (inside: string, root = ""): string =>
-  `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 40 30"${root}>${inside}</svg>`;
-
-test.each([
-  svg('<path d="M0 0h9" fill="url(#g)"/><use xlink:href="#a"/>'),
-  svg('<image href="data:image/png;base64,AAAA"/>'),
-  svg('<a href="https://example.com/books"><text>Books &amp; more</text></a>'),
-  svg(
-    "<style>.a{fill:url( '#g' )}@font-face{src:url(data:font/woff2;base64,AA)}</style>",
-  ),
-  // A drawing program's notes to itself, and a style in pieces.
-  svg(
-    '<metadata xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:RDF rdf:about=""/></metadata>',
-  ),
-  svg("<style/><style>.a{fill:<!-- -->red}<![CDATA[ .b{} ]]></style>"),
-  svg("<text>An @import, and url(a.png), in words</text>"),
-  svg("<!-- <script>no</script> --><title>src(1) image(2) 1 &gt; 0</title>"),
-  `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n${svg("")}`,
-])("a plain drawing is taken: %s", (text) => {
-  expect(holdsProgram(text)).toBe(false);
-});
-
-test.each([
-  svg("<script>alert(1)</script>"),
-  svg("<svg:script/>"),
-  svg("<SCRIPT/>"),
-  svg("", ' onload="x()"'),
-  svg("<path\n  onclick\n=\n'x()'/>"),
-  svg('<a href="java&#115;cript:x()">a</a>'),
-  svg('<a xlink:href=" java\nscript:x()">a</a>'),
-  svg("<foreignObject><p>a</p></foreignObject>"),
-  svg('<set attributeName="onclick" to="x()"/>'),
-  svg('<image><animate attributeName="xlink:href" to="b.png"/></image>'),
-  // Loads from elsewhere.
-  svg('<image href="https://example.com/a.png"/>'),
-  svg('<image xlink:href="a.png"/>'),
-  svg('<use href="other.svg#a"/>'),
-  svg('<g xml:base="https://example.com/"><use href="#a"/></g>'),
-  svg('<path fill="url(https://example.com/a.svg#g)"/>'),
-  svg('<path style="fill:u\\72l(//example.com/a)"/>'),
-  svg("<style>@import 'a.css';</style>"),
-  svg("<style><![CDATA[ a{background:url(a.png)} ]]></style>"),
-  svg("<style>a{background:image-set('a.png' 1x)}</style>"),
-  // In pieces, which a browser joins.
-  svg('<style>@im<!-- -->port "http://example.com/a.css";</style>'),
-  svg('<style>@im<![CDATA[port "http://example.com/a.css"]]>;</style>'),
-  svg("<style>a{fill:u<?x?>rl(http://example.com/a.svg#g)}</style>"),
-  svg("<style>@im<g/>port 'a.css';</style>"),
-  svg("<style>a{}"),
-  // Elements of a web page.
-  svg(
-    '<h:img xmlns:h="http://www.w3.org/1999/xhtml" srcset="http://example.com/a.png"/>',
-  ),
-  svg('<img xmlns="http://www.w3.org/1999/&#120;html" srcset="a.png"/>'),
-  // Words only a doctype explains, and one that hides what follows it.
-  `<!DOCTYPE svg PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "a">${svg("<style>&commat;import 'a.css';</style>")}`,
-  svg('<path style="fill:u&rpar;"/>'),
-  `<!DOCTYPE svg SYSTEM "a><!--"><svg onload="x()"><!-- --><svg/></svg>`,
-  `<?xml-stylesheet href="a.css"?>${svg("")}`,
-  // What the reader does not follow counts as yes.
-  `<!DOCTYPE svg [ <!ENTITY x "<script/>"> ]>${svg("&x;")}`,
-  `<?xml version="1.0" encoding="utf-7"?>${svg("")}`,
-  svg("<path d='"),
-  svg("<!-- never closed"),
-])("a drawing with a program, or that loads something, is not: %s", (text) => {
-  expect(holdsProgram(text)).toBe(true);
-});
-
-test("a tag with a million attributes counts as yes, and does not throw", () => {
-  expect(holdsProgram(svg(`<g ${"a='b' ".repeat(1_000_000)}/>`))).toBe(true);
-});
-
-test("a drawing's size is its own, or its view box", () => {
-  expect(
-    drawingSize('<svg width="12px" height="9" viewBox="0 0 1 1"/>'),
-  ).toEqual({ width: 12, height: 9 });
-  expect(drawingSize(svg("", ' width="100%"'))).toEqual({
-    width: 40,
-    height: 30,
-  });
-  expect(drawingSize("<svg/>")).toBeNull();
 });
 
 test("names: plain letters, one that is free, and several at once", () => {

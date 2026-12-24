@@ -1,0 +1,552 @@
+/**
+ * A drawing (SVG) written out again. A browser runs and fetches what an SVG
+ * holds, so the file a person gives is never put on the web: it is read with
+ * a strict XML parser, and a new one is written that holds only what is
+ * listed here. The other answer is one reason why not.
+ *
+ * | In the file                                      | In ours            |
+ * | ------------------------------------------------ | ------------------ |
+ * | ELEMENTS and ATTRIBUTES, of the drawing's own    | written afresh     |
+ * | A picture inside the file                        | the caller's clean copy of it |
+ * | Comments, metadata, titles, a program's own notes, and any attribute not listed | left out: no browser draws them |
+ * | A script, an `on…` attribute                     | refused            |
+ * | A piece of a web page, an address outside the drawing (a link too) | refused |
+ * | A style with a backslash, or a function or at-rule not listed | refused |
+ * | A font inside the file, and anything else not known | refused         |
+ *
+ * What would change the picture is refused, never left out, so a person
+ * does not lose a part without knowing. One thing can still differ: a style
+ * that chooses elements by their neighbors (`:first-child`, `a + b`) or by
+ * an attribute that is not listed sees fewer of them.
+ *
+ * This file runs by itself, with nothing but Node and `saxes`, because a
+ * second program carries the same bytes. It is one pass: the time and the
+ * memory grow with the size and not faster.
+ */
+import { SaxesParser, type SaxesAttributeNS } from "saxes";
+
+/* ---- How much one drawing may ask ---- */
+
+/** The most the Studio takes of any photo, and all of it is in memory. */
+const MAX_BYTES = 50_000_000;
+/** A detailed map has tens of thousands. With the next one, it keeps the
+    time spent here to a few seconds. */
+const MAX_ELEMENTS = 200_000;
+/** Of the whole drawing. */
+const MAX_ATTRIBUTES = 1_000_000;
+/** The XML reader in browsers stops at 256, and each level is work for every
+    prefix in it. */
+const MAX_DEPTH = 200;
+/** Each is opened and saved again by the caller, one after another. */
+const MAX_PICTURES = 100;
+/** Illustrator's own has about 1,000 letters. */
+const MAX_DOCTYPE = 20_000;
+/** Each short name stands for up to 300 letters, so they could make a small
+    file large. Illustrator's drawings use about ten. */
+const MAX_SHORT_NAMES = 10_000;
+
+/* ---- What is known ---- */
+
+const words = (text: string) => new Set(text.trim().split(/\s+/));
+
+const SVG = "http://www.w3.org/2000/svg";
+const XLINK = "http://www.w3.org/1999/xlink";
+const XML = "http://www.w3.org/XML/1998/namespace";
+const XHTML = "http://www.w3.org/1999/xhtml";
+const MATHML = "http://www.w3.org/1998/Math/MathML";
+
+const ELEMENTS = words(`
+  svg g defs symbol use switch a style
+  path rect circle ellipse line polyline polygon image text tspan textPath
+  linearGradient radialGradient stop pattern clipPath mask marker filter
+  feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix
+  feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood
+  feFuncA feFuncB feFuncG feFuncR feGaussianBlur feImage feMerge feMergeNode
+  feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile
+  feTurbulence animate animateMotion animateTransform mpath set`);
+
+/** The drawing's own elements that no browser draws: words about it, and
+    what SVG once had or never got (Inkscape still writes some). */
+const NOT_DRAWN = words(`
+  title desc metadata view cursor color-profile
+  font font-face font-face-src font-face-uri font-face-name font-face-format
+  glyph missing-glyph hkern vkern altGlyph altGlyphDef altGlyphItem glyphRef
+  tref flowRoot flowRegion flowRegionExclude flowPara flowSpan flowDiv
+  flowLine solidColor solidcolor hatch hatchpath mesh meshgradient meshrow
+  meshpatch animateColor`);
+
+const PROGRAMS = words("script handler listener");
+
+/** Written as they are: no browser reads a style in them. */
+const PLAIN = words("id class d points systemLanguage");
+
+const ATTRIBUTES = words(`
+  style transform media x y width height cx cy r rx ry x1 y1 x2 y2 dx dy
+  pathLength viewBox preserveAspectRatio rotate textLength lengthAdjust
+  startOffset method spacing side path
+  markerWidth markerHeight markerUnits refX refY orient
+  gradientUnits gradientTransform spreadMethod fx fy fr offset
+  patternUnits patternContentUnits patternTransform clipPathUnits maskUnits
+  maskContentUnits
+  filterUnits primitiveUnits in in2 result type values tableValues slope
+  intercept amplitude exponent mode operator k1 k2 k3 k4 order kernelMatrix
+  divisor bias targetX targetY edgeMode preserveAlpha kernelUnitLength
+  surfaceScale diffuseConstant specularConstant specularExponent azimuth
+  elevation z pointsAtX pointsAtY pointsAtZ limitingConeAngle scale
+  xChannelSelector yChannelSelector stdDeviation radius baseFrequency
+  numOctaves seed stitchTiles
+  attributeName begin dur end min max restart repeatCount repeatDur calcMode
+  keyTimes keySplines keyPoints from to by additive accumulate
+  alignment-baseline baseline-shift clip clip-path clip-rule color
+  color-interpolation color-interpolation-filters color-rendering cursor
+  direction display dominant-baseline fill fill-opacity fill-rule filter
+  flood-color flood-opacity font-family font-size font-size-adjust
+  font-stretch font-style font-variant font-weight
+  glyph-orientation-horizontal glyph-orientation-vertical image-rendering
+  letter-spacing lighting-color marker-end marker-mid marker-start mask
+  mask-type opacity overflow paint-order pointer-events shape-rendering
+  stop-color stop-opacity stroke stroke-dasharray stroke-dashoffset
+  stroke-linecap stroke-linejoin stroke-miterlimit stroke-opacity
+  stroke-width text-anchor text-decoration text-overflow text-rendering
+  transform-origin
+  unicode-bidi vector-effect visibility word-spacing writing-mode`);
+
+const FUNCTIONS = words(`
+  rgb rgba hsl hsla hwb lab lch oklab oklch color color-mix light-dark
+  calc min max clamp var
+  matrix matrix3d translate translatex translatey translatez translate3d
+  scale scalex scaley scalez scale3d rotate rotatex rotatey rotatez rotate3d
+  skew skewx skewy perspective cubic-bezier steps linear
+  blur brightness contrast drop-shadow grayscale hue-rotate invert opacity
+  saturate sepia path polygon circle ellipse inset rect
+  linear-gradient radial-gradient conic-gradient
+  repeating-linear-gradient repeating-radial-gradient
+  not is where lang format local`);
+const AT_RULES = words(`
+  @media @supports @layer @keyframes @-webkit-keyframes @font-face`);
+
+/** Functions that load a picture. `url` is one whose address is not whole. */
+const LOADS = /^(url|src|(.*-)?image(-set)?|(.*-)?cross-fade)$/;
+
+/* ---- The answer ---- */
+
+/** Why a drawing is not taken, as a fixed code. */
+export type DrawingRefusal =
+  | "drawing-has-program"
+  | "drawing-loads-from-elsewhere"
+  | "drawing-has-photo"
+  | "photo-unreadable"
+  | "photo-too-large";
+
+export interface Refused {
+  refused: DrawingRefusal;
+}
+
+export interface Drawing {
+  svg: string;
+  /** In pixels, from its own width and height or its view box. */
+  width?: number;
+  height?: number;
+}
+
+/** What was read. In `svg`, `\0` and a number and `\0` stand where a picture
+    goes: XML has no such letter. */
+export interface Reading extends Drawing {
+  pictures: Buffer[];
+}
+
+/** A picture's bytes without anything hidden in them, or null when that
+    cannot be done. */
+export type CleanPicture = (
+  picture: Buffer,
+) => Buffer | null | Promise<Buffer | null>;
+
+class Refusal extends Error {
+  why: DrawingRefusal;
+  constructor(why: DrawingRefusal) {
+    super(why);
+    this.why = why;
+  }
+}
+const refuse = (why: DrawingRefusal): never => {
+  throw new Refusal(why);
+};
+
+/**
+ * Write a drawing out again. Without `clean`, or when it answers null, a
+ * drawing with a picture inside is refused. What `clean` throws is thrown
+ * on: a full disk is not the drawing's fault.
+ */
+export async function writeDrawing(
+  bytes: Uint8Array,
+  clean?: CleanPicture,
+): Promise<Drawing | Refused> {
+  const read = readDrawing(bytes);
+  if ("refused" in read) return read;
+  const { pictures, svg, ...size } = read;
+  const pieces = svg.split("\0");
+  // One after another, so memory holds one opened picture.
+  for (let at = 1; at < pieces.length; at += 2) {
+    const cleaned = (await clean?.(pictures[Number(pieces[at])]!)) ?? null;
+    const type = cleaned && pictureType(cleaned);
+    if (!type) return { refused: "drawing-has-photo" };
+    pieces[at] = `data:image/${type};base64,${cleaned.toString("base64")}`;
+  }
+  return { svg: pieces.join(""), ...size };
+}
+
+function pictureType(bytes: Buffer): string | null {
+  const start = bytes.toString("latin1", 0, 12);
+  if (start.startsWith("\xff\xd8\xff")) return "jpeg";
+  if (start.startsWith("\x89PNG\r\n\x1a\n")) return "png";
+  if (/^GIF8[79]a/.test(start)) return "gif";
+  return /^RIFF[^]{4}WEBP$/.test(start) ? "webp" : null;
+}
+
+/* ---- Reading it ---- */
+
+/** An element that is open. */
+interface Open {
+  /** Neither it nor what is in it is written. */
+  leftOut: boolean;
+  /** Inside a `text`, the one place where words are drawn. */
+  text: boolean;
+  /** A style's words so far; null for any other element. */
+  css: string | null;
+}
+
+/** The first half: everything but cleaning the pictures. */
+export function readDrawing(bytes: Uint8Array): Reading | Refused {
+  if (bytes.length > MAX_BYTES) return { refused: "photo-too-large" };
+  try {
+    return read(bytes);
+  } catch (error) {
+    // Anything else thrown here is the parser's word that it is not XML.
+    return {
+      refused: error instanceof Refusal ? error.why : "photo-unreadable",
+    };
+  }
+}
+
+function read(bytes: Uint8Array): Reading {
+  const start = Buffer.from(bytes.subarray(0, 200)).toString("latin1");
+  const encoding =
+    /^<\?xml\s[^>]*?\bencoding\s*=\s*["']([\w.:-]+)/.exec(start)?.[1] ??
+    "utf-8";
+  const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+
+  const pictures: Buffer[] = [];
+  const out: string[] = [];
+  const open: Open[] = [];
+  const size: Pick<Drawing, "width" | "height"> = {};
+  let elements = 0;
+  let attributes = 0;
+  // Browsers read every XML as version 1.0, whatever it says.
+  const parser = new SaxesParser({
+    xmlns: true,
+    position: false,
+    defaultXMLVersion: "1.0",
+    forceXMLVersion: true,
+  });
+
+  parser.on("xmldecl", (says) => {
+    // One that `start` did not show: the letters may have been read wrongly.
+    const said = says.encoding?.toLowerCase() ?? "utf-8";
+    if (said !== encoding.toLowerCase() && said !== "utf-8") {
+      refuse("photo-unreadable");
+    }
+  });
+  parser.on("processinginstruction", ({ target }) => {
+    if (/^xml-stylesheet$/i.test(target)) {
+      refuse("drawing-loads-from-elsewhere");
+    }
+  });
+  parser.on("doctype", (doctype) => {
+    const names = shortNames(doctype);
+    if (names.length === 0) return;
+    let uses = 0;
+    for (const _ of text.matchAll(/&[^#]/g)) {
+      if (++uses > MAX_SHORT_NAMES) refuse("photo-too-large");
+    }
+    for (const [name, value] of names) parser.ENTITIES[name] ??= value;
+  });
+  parser.on("attribute", () => {
+    if (++attributes > MAX_ATTRIBUTES) refuse("photo-too-large");
+  });
+  parser.on("opentag", (tag) => {
+    const { uri, local } = tag;
+    const parent = open.at(-1);
+    if (++elements > MAX_ELEMENTS || open.length >= MAX_DEPTH) {
+      refuse("photo-too-large");
+    }
+    if (!parent && (uri !== SVG || local !== "svg")) refuse("photo-unreadable");
+    if (uri === XHTML || uri === MATHML) refuse("drawing-loads-from-elsewhere");
+    const given = Object.values(tag.attributes);
+    let leftOut = parent?.leftOut ?? false;
+    let written = "";
+    if (uri !== SVG) {
+      leftOut = true; // A drawing program's notes to itself.
+    } else {
+      if (PROGRAMS.has(local)) refuse("drawing-has-program");
+      if (NOT_DRAWN.has(local) || isForOneProgram(given)) leftOut = true;
+      else if (local === "foreignObject") {
+        refuse("drawing-loads-from-elsewhere");
+      } else if (!ELEMENTS.has(local)) refuse("photo-unreadable");
+      written = writeAttributes(local, given, pictures);
+    }
+    const isStyle = uri === SVG && local === "style";
+    // A style counts wherever it is, and its words are only its own.
+    if ((isStyle && leftOut) || (parent && parent.css !== null)) {
+      refuse("photo-unreadable");
+    }
+    if (!parent) {
+      if (leftOut) refuse("photo-unreadable");
+      Object.assign(size, sizeOf(given));
+    }
+    open.push({
+      leftOut,
+      text: local === "text" || (parent?.text ?? false),
+      css: isStyle ? "" : null,
+    });
+    if (leftOut) return;
+    out.push(`<${local}${parent ? "" : ` xmlns="${SVG}"`}${written}`, ">");
+  });
+  const onWords = (words: string) => {
+    const inside = open.at(-1);
+    if (!inside || inside.leftOut) return;
+    if (inside.css !== null) inside.css += words;
+    else if (inside.text) out.push(escape(words));
+  };
+  parser.on("text", onWords);
+  parser.on("cdata", onWords);
+  parser.on("closetag", ({ local }) => {
+    const { leftOut, css } = open.pop()!;
+    if (leftOut) return;
+    if (css) out.push(escape(writeStyle(css, pictures)));
+    if (out.at(-1) === ">") out[out.length - 1] = "/>";
+    else out.push(`</${local}>`);
+  });
+  parser.write(text).close();
+
+  const svg = `${out.join("")}\n`;
+  // Every picture's address has become a number by now, so one that is left
+  // is packed where nobody looks.
+  if (/data:image|;base64,/i.test(svg)) refuse("drawing-has-photo");
+  return { svg, pictures, ...size };
+}
+
+/**
+ * The names a drawing gives to words (`<!ENTITY ns_svg "http://…">`), as
+ * Illustrator writes them. A doctype with anything else in it is refused: it
+ * can load a file, or hold elements and attributes nobody sees.
+ */
+function shortNames(doctype: string): [string, string][] {
+  if (doctype.length > MAX_DOCTYPE) refuse("photo-unreadable");
+  const names: [string, string][] = [];
+  const inside = /\[([^]*)\]\s*$/.exec(doctype)?.[1] ?? "";
+  const rest = inside.replace(
+    /<!--[^]*?-->|<!ENTITY\s+([\w.:-]+)\s+(?:"([^"&%<]{0,300})"|'([^'&%<]{0,300})')\s*>/g,
+    (_, name?: string, double?: string, single?: string) => {
+      if (name) names.push([name, double ?? single ?? ""]);
+      return "";
+    },
+  );
+  if (/\s(SYSTEM|PUBLIC)\s/.test(rest)) refuse("drawing-loads-from-elsewhere");
+  if (rest.trim()) refuse("photo-unreadable");
+  return names;
+}
+
+/**
+ * Whether an element is only for a program with an extension of its own, as
+ * Illustrator marks its copy of the drawing. Browsers have two extensions,
+ * and draw nothing that asks for another.
+ */
+const isForOneProgram = (given: SaxesAttributeNS[]): boolean =>
+  given.some(
+    ({ name, value }) =>
+      name === "requiredExtensions" &&
+      !value.split(/\s+/).every((each) => each === XHTML || each === MATHML),
+  );
+
+function sizeOf(given: SaxesAttributeNS[]): Pick<Drawing, "width" | "height"> {
+  const value = (called: string) =>
+    given.find(({ name }) => name === called)?.value ?? "";
+  const box = value("viewBox")
+    .trim()
+    .split(/[\s,]+/);
+  const pixels = (name: string, inBox: string | undefined) =>
+    Math.round(
+      Number(/^\s*([\d.]+)(?:px)?\s*$/.exec(value(name))?.[1]) || Number(inBox),
+    );
+  const width = pixels("width", box[2]);
+  const height = pixels("height", box[3]);
+  return width > 0 && height > 0 ? { width, height } : {};
+}
+
+/* ---- Writing it ---- */
+
+const ESCAPES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "\t": "&#9;",
+  "\n": "&#10;",
+  "\r": "&#13;",
+};
+/** Words of an element. Only an attribute needs its line ends spelled. */
+const escape = (text: string): string =>
+  text.replace(/[&<>\r]/g, (letter) => ESCAPES[letter]!);
+const attribute = (name: string, value: string): string =>
+  ` ${name}="${value.replace(/[&<>"\t\n\r]/g, (letter) => ESCAPES[letter]!)}"`;
+
+function writeAttributes(
+  element: string,
+  given: SaxesAttributeNS[],
+  pictures: Buffer[],
+): string {
+  let written = "";
+  let href: string | null = null;
+  for (const { uri, local, value } of given) {
+    if (uri === XML) {
+      if (local === "space" || local === "lang") {
+        written += attribute(`xml:${local}`, value);
+      } else if (local === "base") writeAddress("", value, pictures);
+    } else if (local === "href" && (uri === "" || uri === XLINK)) {
+      // Browsers use the plain one when there are two.
+      const address = writeAddress(element, value, pictures);
+      if (uri === "" || href === null) href = address;
+    } else if (uri !== "") {
+      // A drawing program's own.
+    } else if (/^on/i.test(local)) {
+      refuse("drawing-has-program");
+    } else if (PLAIN.has(local)) {
+      written += attribute(local, value);
+    } else if (ATTRIBUTES.has(local)) {
+      if (local === "attributeName") checkAnimated(value);
+      if (element === "style" && local === "type" && value !== "text/css") {
+        if (value) refuse("photo-unreadable"); // No browser uses it.
+      }
+      written += attribute(local, writeStyle(value, pictures));
+    }
+  }
+  return href ? written + attribute("href", href) : written;
+}
+
+/** An animation can put in an address or a program later. */
+function checkAnimated(value: string): void {
+  const name = value.trim();
+  if (/^on/i.test(name)) refuse("drawing-has-program");
+  if (/href$/i.test(name)) refuse("drawing-loads-from-elsewhere");
+  if (!ATTRIBUTES.has(name) && !PLAIN.has(name)) refuse("photo-unreadable");
+}
+
+/** An address as ours: a part of this drawing, or a picture inside it. */
+function writeAddress(
+  element: string,
+  value: string,
+  pictures: Buffer[],
+): string {
+  const address = value.replace(/[\t\n\r]/g, "").trim();
+  const shows = element === "image" || element === "feImage";
+  if (address === "") return "";
+  // An `image` of a part would load the whole drawing again.
+  if (address.startsWith("#") && element !== "image") return address;
+  if (/^data:/i.test(address) && shows) return writePicture(address, pictures);
+  if (/^data:/i.test(address)) refuse("photo-unreadable");
+  if (/^(java|vb)script:/i.test(address)) refuse("drawing-has-program");
+  return refuse("drawing-loads-from-elsewhere");
+}
+
+/** Take the picture out of a `data:` address, and leave its number. */
+function writePicture(address: string, pictures: Buffer[]): string {
+  if (pictures.length >= MAX_PICTURES) refuse("photo-too-large");
+  // A font is not a photo, and nothing here can write one out again.
+  if (/^data:(font|application)\//i.test(address)) refuse("photo-unreadable");
+  const comma = address.indexOf(",");
+  const [body = ""] = address.slice(comma + 1).split("#", 1);
+  if (comma < 0 || /[^\0-\x7f]/.test(body)) refuse("drawing-has-photo");
+  let picture = unescaped(body);
+  if (/;\s*base64\s*$/i.test(address.slice(0, comma))) {
+    const base64 = picture.toString("latin1").replace(/\s+/g, "");
+    // Node skips a letter that is not base64; a browser shows no picture.
+    if (/[^A-Za-z0-9+/=]/.test(base64)) refuse("drawing-has-photo");
+    picture = Buffer.from(base64, "base64");
+  }
+  pictures.push(picture);
+  return `\0${pictures.length - 1}\0`;
+}
+
+/** The bytes of an address, where `%41` is one. In place: a photo written
+    like this has millions of them. */
+function unescaped(body: string): Buffer {
+  const bytes = Buffer.from(body, "latin1");
+  let length = 0;
+  for (let at = 0; at < bytes.length; at++) {
+    const hex = bytes[at] === 0x25 ? body.slice(at + 1, at + 3) : "";
+    const isByte = /^[\da-f]{2}$/i.test(hex);
+    bytes[length++] = isByte ? parseInt(hex, 16) : bytes[at]!;
+    if (isByte) at += 2;
+  }
+  return bytes.subarray(0, length);
+}
+
+/**
+ * The parts of a style that matter, found from left to right as a browser
+ * does: a comment, a string, an address, a word with what makes it a
+ * function or an at-rule, and what is left when one of those does not end.
+ * With no backslash in it, a style has no second way to spell any of them,
+ * and a string ends at the first quote like its own.
+ * An address may have at most 99 spaces around it, so that the time does not
+ * grow faster than the length.
+ */
+const CSS =
+  /\/\*[^]*?\*\/|"[^"\n\r\f]*"|'[^'\n\r\f]*'|url\(\s{0,99}(?:"([^"\n\r\f]*)"|'([^'\n\r\f]*)'|([^\s"'()]*))\s{0,99}\)|@?[\w\u0080-\uffff-]+\(?|\/\*|["'@]/gi;
+
+/** A whole style: a `style` element's, or an attribute's value. */
+function writeStyle(css: string, pictures: Buffer[]): string {
+  // Most attributes are a number, a word or a color.
+  if (!/[("'\\@]|\/\*/.test(css)) return css;
+  if (css.includes("\\")) refuse("photo-unreadable");
+  let written = "";
+  let from = 0;
+  // Not `replace`, which finds every part before it hands over the first: a
+  // million comments that never end would each be looked for to the end.
+  for (const found of css.matchAll(CSS)) {
+    written += css.slice(from, found.index) + writePart(found, pictures);
+    from = found.index + found[0].length;
+  }
+  return written + css.slice(from);
+}
+
+function writePart(
+  [part, double, single, bare]: RegExpExecArray,
+  pictures: Buffer[],
+): string {
+  const inside = double ?? single ?? bare;
+  if (inside !== undefined) {
+    const address = inside.trim();
+    if (/^data:/i.test(address)) {
+      return `url(${writePicture(address, pictures)})`;
+    }
+    if (address && !address.startsWith("#")) {
+      refuse("drawing-loads-from-elsewhere");
+    }
+    const quote = double !== undefined ? '"' : single !== undefined ? "'" : "";
+    return `url(${quote}${address}${quote})`;
+  }
+  // A whole string, and a whole comment. The comment stays as an empty one:
+  // `a/**/b` is two words.
+  if (/^["'][^]/.test(part)) return part;
+  if (/^\/\*[^]/.test(part)) return "/**/";
+  const isFunction = part.endsWith("(");
+  const name = part.toLowerCase().replace("(", "");
+  if (name === "@import" || (isFunction && LOADS.test(name))) {
+    refuse("drawing-loads-from-elsewhere");
+  }
+  // Not a string or a comment that does not end.
+  let known = !/^["'/]/.test(name);
+  if (name.startsWith("@")) known = AT_RULES.has(name);
+  else if (isFunction) known = FUNCTIONS.has(name);
+  return known ? part : refuse("photo-unreadable");
+}

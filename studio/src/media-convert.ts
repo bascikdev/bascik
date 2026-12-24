@@ -10,6 +10,8 @@
  * - A photo becomes WebP at 640, 1280 and 2000 pixels wide, never wider than
  *   it was, upright, in the web's colors, with everything hidden in it gone.
  *   A video becomes one H.264 MP4 and a still picture.
+ * - A drawing is written out again (drawing.ts), each photo inside it saved
+ *   afresh by `sharp`. Without `sharp` one with a photo inside is refused.
  * - Without the tool, a JPG, PNG, WebP or GIF of at most 1.5 MB and an H.264
  *   MP4 are taken as they are, unless they say where they were taken.
  * - All the work is done in a folder of its own, and put in place when
@@ -39,12 +41,11 @@ import { createRequire } from "node:module";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type Sharp from "sharp";
+import { writeDrawing, type CleanPicture } from "./drawing.ts";
 import {
-  drawingSize,
   fileName,
   freeName,
   HEAD_BYTES,
-  holdsProgram,
   KIND_OF,
   MAX_FILE_BYTES,
   MAX_MOVING_BYTES,
@@ -334,13 +335,56 @@ async function mustWrite(work: string): Promise<void> {
   }
 }
 
-async function readyDrawing(source: string): Promise<Ready> {
-  const content = await readFile(source);
-  const text = content.toString("utf8");
-  if (holdsProgram(text)) return refuse("drawing-has-program");
-  if (saysWhere(content, "svg")) return refuse("drawing-says-where");
-  const file = { path: source, part: null, ending: "svg" };
-  return { files: [{ ...file, ...drawingSize(text) }], asItIs: true };
+/** Each photo inside a drawing saved afresh, in its own kind, upright and
+    with nothing hidden in it. A drawing is not made smaller, so what a JPG
+    loses must not show. All of them have PHOTO_MS together. */
+export function cleanWith(sharp: typeof Sharp): CleanPicture {
+  const end = Date.now() + PHOTO_MS;
+  return async (picture) => {
+    const seconds = Math.ceil((end - Date.now()) / 1000);
+    if (seconds < 1) return null;
+    try {
+      const options = {
+        failOn: "error",
+        limitInputPixels: MAX_PHOTO_PIXELS,
+      } as const;
+      const { format, pages = 1 } = await sharp(picture, options).metadata();
+      const photo =
+        pages > 1
+          ? sharp(picture, { ...options, animated: true })
+          : sharp(picture, options).rotate();
+      const saved =
+        format === "jpeg"
+          ? photo.jpeg({ quality: 95, chromaSubsampling: "4:4:4" })
+          : format === "webp"
+            ? photo.webp({ lossless: true })
+            : format === "png" || format === "gif"
+              ? photo.toFormat(format)
+              : null;
+      return (await saved?.timeout({ seconds }).toBuffer()) ?? null;
+    } catch {
+      return null; // Damaged, too large or too slow: it cannot be checked.
+    }
+  };
+}
+
+async function readyDrawing(
+  { sharp }: MediaTools,
+  source: string,
+  work: string,
+): Promise<Ready> {
+  const drawing = await writeDrawing(
+    await readFile(source),
+    sharp ? cleanWith(sharp) : undefined,
+  );
+  if ("refused" in drawing) return refuse(drawing.refused);
+  const { svg, ...size } = drawing;
+  const path = join(work, "drawing.svg");
+  await writeFile(path, svg);
+  return {
+    files: [{ path, part: null, ending: "svg", ...size }],
+    asItIs: false,
+  };
 }
 
 async function readyFile(source: string, type: MediaType): Promise<Ready> {
@@ -599,7 +643,7 @@ export async function addMedia(
         : kind === "video"
           ? readyVideo(tools, copy, type, work)
           : kind === "drawing"
-            ? readyDrawing(copy)
+            ? readyDrawing(tools, copy, work)
             : readyFile(copy, type));
       return await inTurns([mediaFolder(project, "media")], () =>
         putIn(project, wanted, copy, ready, {

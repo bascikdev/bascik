@@ -12,9 +12,10 @@
  * A file's name ends in the start of its own fingerprint, so a changed photo
  * has a new name and a browser may keep the old one.
  *
- * Which other file does what: media-place.ts says whether a file tells where
- * it was taken, media-convert.ts makes a file ready on this computer and adds
- * it, and media-host.ts asks a host's own module instead.
+ * Which other file does what: drawing.ts writes a drawing out again,
+ * media-place.ts says whether a file tells where it was taken,
+ * media-convert.ts makes a file ready on this computer and adds it, and
+ * media-host.ts asks a host's own module instead.
  */
 import { createHash } from "node:crypto";
 import { projectFile, readProjectFile, type Project } from "./project.ts";
@@ -44,6 +45,10 @@ export const SAYS = {
     "We could not read this photo. Open it on your phone, take a screenshot of it, and add that.",
   "drawing-has-program":
     "This drawing has a program inside it, so we cannot use it. Save it as a plain SVG or a PNG.",
+  "drawing-loads-from-elsewhere":
+    "This drawing needs something from another website, so we cannot use it. Save it as a plain SVG or a PNG.",
+  "drawing-has-photo":
+    "This drawing has a photo inside it that says where it was taken, or that we could not check. Save the drawing as a PNG, and add that.",
   "file-too-large": "That file is larger than 20 MB, the most we take.",
   "moving-too-large":
     "This moving picture is very large. Add it as a video instead.",
@@ -70,9 +75,7 @@ export const SAYS = {
     "This photo says where it was taken. Install sharp to remove that, or save a copy without it.",
   "video-says-where":
     "This video says where it was taken. Install ffmpeg to remove that, or save a copy without it.",
-  // Nothing installed here takes it out of a drawing or a PDF.
-  "drawing-says-where":
-    "This drawing says where it was taken. Save a copy without it.",
+  // Nothing installed here takes it out of a PDF.
   "file-says-where":
     "This file says where it was taken. Save a copy without it.",
 } as const;
@@ -258,8 +261,6 @@ function storedSize(b: Buffer, type: MediaType): Size | null {
   return null;
 }
 
-/* ---- Drawings ---- */
-
 /** Where a drawing's first element starts: after spaces, comments, `<?…?>`
     and the doctype. */
 function afterProlog(text: string): number {
@@ -280,183 +281,6 @@ function afterProlog(text: string): number {
     if (end < 0) return at; // Never closed.
     at = end + close.length;
   }
-}
-
-/** A tag, with at most 1,000 attributes: no drawing has more in one. */
-const TAG =
-  /<\/?([^\s<>/"'=]+)((?:\s+[^\s<>/"'=]+\s*=\s*(?:"[^"<]*"|'[^'<]*')){0,1000})\s*\/?>/y;
-const ATTRIBUTE = /([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-const PROGRAM_TAGS =
-  /^(script|foreignobject|iframe|object|embed|audio|video|handler|listener)$/;
-/** A part of the drawing itself, or a picture or font inside the file. */
-const INSIDE_THE_FILE =
-  /^(?:#|$|data:(?:image\/(?:png|jpe?g|gif|webp)|font\/[\w+-]+|application\/(?:x-)?font[\w+-]*)[;,])/i;
-
-const NAMED: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-};
-const fromXml = (text: string): string =>
-  text.replace(
-    /&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|(\w+));/gi,
-    (all, hex, dec, name) => {
-      if (name) return NAMED[name] ?? all;
-      const code = hex ? parseInt(hex, 16) : Number(dec);
-      return code <= 0x10ffff ? String.fromCodePoint(code) : all;
-    },
-  );
-const fromCss = (text: string): string =>
-  text.replace(/\\(?:([0-9a-f]{1,6})\s?|([^\n]))/gi, (_, hex, plain) => {
-    if (plain) return plain;
-    const code = parseInt(hex, 16);
-    return code <= 0x10ffff ? String.fromCodePoint(code) : "";
-  });
-
-/** An `&` that is none of the above: only a doctype could say what it is. */
-const UNKNOWN_REFERENCE = /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);)/i;
-/** A doctype that only names the kind of file. */
-const PLAIN_DOCTYPE = /<!doctype(?:[^<>"'[\]]|"[^"<>]*"|'[^'<>]*'){0,1000}>/iy;
-
-/** What a drawing holds besides its own shapes. */
-export interface Drawing {
-  /** It holds a program, or loads something from elsewhere. */
-  runs: boolean;
-  /** The pictures and fonts inside the file, as `data:` addresses. */
-  embedded: string[];
-}
-
-/** Take down an address the drawing shows something from. */
-function address(value: string, drawing: Drawing): void {
-  if (!INSIDE_THE_FILE.test(value)) drawing.runs = true;
-  else if (/^data:/i.test(value)) drawing.embedded.push(value);
-}
-
-/** One whole style: a `style` element's, or an attribute's value. */
-function readStyle(style: string, drawing: Drawing): void {
-  const css = fromCss(style);
-  if (/@import|image-set\(/i.test(css)) drawing.runs = true;
-  for (const [, from] of css.matchAll(/url\(\s*["']?([^"')]*)/gi)) {
-    address(from!.trim(), drawing);
-  }
-}
-
-function readAttribute(
-  tag: string,
-  name: string,
-  value: string,
-  drawing: Drawing,
-): void {
-  // `xlink:href` is `href`, whatever the prefix is called.
-  const local = name.slice(name.indexOf(":") + 1).toLowerCase();
-  if (
-    /^on/.test(local) ||
-    /(?:java|vb)script:/i.test(value.replace(/[\s\0]/g, "")) ||
-    name.toLowerCase() === "xml:base" ||
-    // Elements of a web page, which load in ways of their own. Those of any
-    // other kind (a drawing program's notes to itself) do nothing.
-    (/^xmlns(:|$)/i.test(name) && /xhtml/i.test(value)) ||
-    // An animation can put in an address or a program later.
-    (local === "attributename" && /^on|href$|^src/i.test(value))
-  ) {
-    drawing.runs = true;
-  }
-  if (local === "href" || local === "src") {
-    const link = tag === "a" && local === "href" && !/^\s*data:/i.test(value);
-    if (!link) address(value.trim(), drawing);
-  }
-  readStyle(value, drawing);
-}
-
-/**
- * Read a drawing as a browser reads SVG (as XML), or null for what this
- * reader does not follow: a doctype with definitions of its own, an encoding
- * that hides letters, a tag that is not whole. One pass: O(length).
- */
-export function readDrawing(text: string): Drawing | null {
-  const drawing: Drawing = { runs: false, embedded: [] };
-  // What the open `style` element holds. A browser joins its pieces, so it
-  // is judged when it closes.
-  let style: string | null = null;
-  let at = 0;
-  while (at < text.length) {
-    const next = text.indexOf("<", at);
-    const words = text.slice(at, next < 0 ? undefined : next);
-    if (UNKNOWN_REFERENCE.test(words)) return null;
-    if (style !== null) style += fromXml(words);
-    if (next < 0) break;
-    let end: number;
-    if (text.startsWith("<!--", next)) {
-      end = text.indexOf("-->", next + 4) + 3;
-      if (end === 2) return null;
-    } else if (text.startsWith("<![CDATA[", next)) {
-      end = text.indexOf("]]>", next) + 3;
-      if (end === 2) return null;
-      if (style !== null) style += text.slice(next + 9, end - 3);
-    } else if (text.startsWith("<?", next)) {
-      end = text.indexOf("?>", next) + 2;
-      if (end === 1) return null;
-      const says = text.slice(next, end);
-      const encoding = /encoding\s*=\s*["']([^"']*)/i.exec(says)?.[1];
-      if (/^<\?xml-stylesheet/i.test(says)) drawing.runs = true;
-      if (
-        encoding &&
-        !/^(utf-8|us-ascii|iso-8859-\d+|windows-125\d)$/i.test(encoding)
-      ) {
-        return null;
-      }
-    } else if (text.startsWith("<!", next)) {
-      PLAIN_DOCTYPE.lastIndex = next;
-      if (!PLAIN_DOCTYPE.test(text)) return null;
-      end = PLAIN_DOCTYPE.lastIndex;
-    } else {
-      TAG.lastIndex = next;
-      const found = TAG.exec(text);
-      if (!found || UNKNOWN_REFERENCE.test(found[2]!)) return null;
-      end = TAG.lastIndex;
-      const tag = found[1]!.slice(found[1]!.indexOf(":") + 1).toLowerCase();
-      if (PROGRAM_TAGS.test(tag)) drawing.runs = true;
-      for (const [, name, double, single] of found[2]!.matchAll(ATTRIBUTE)) {
-        const value = fromXml(double ?? single ?? "");
-        readAttribute(tag, name!, value, drawing);
-      }
-      const closes = text[next + 1] === "/";
-      if (style !== null) {
-        // Only its own end belongs in a style.
-        if (tag !== "style" || !closes) return null;
-        readStyle(style, drawing);
-        style = null;
-      } else if (tag === "style" && !closes && text[end - 2] !== "/") {
-        style = "";
-      }
-    }
-    at = end;
-  }
-  return style === null ? drawing : null;
-}
-
-/** True when a drawing holds a program or loads something from elsewhere.
-    One that cannot be followed counts as yes, so doubt never passes. */
-export const holdsProgram = (text: string): boolean =>
-  readDrawing(text)?.runs ?? true;
-
-/** A drawing's size, from its own width and height or its view box. */
-export function drawingSize(text: string): Size | null {
-  TAG.lastIndex = afterProlog(text);
-  const attributes = new Map(
-    [...(TAG.exec(text)?.[2] ?? "").matchAll(ATTRIBUTE)].map((found) => [
-      found[1]!,
-      found[2] ?? found[3] ?? "",
-    ]),
-  );
-  const pixels = (name: string) =>
-    Number(/^\s*([\d.]+)(?:px)?\s*$/.exec(attributes.get(name) ?? "")?.[1]);
-  const box = (attributes.get("viewBox") ?? "").trim().split(/[\s,]+/);
-  const width = Math.round(pixels("width") || Number(box[2]));
-  const height = Math.round(pixels("height") || Number(box[3]));
-  return width > 0 && height > 0 ? { width, height } : null;
 }
 
 /* ---- Names ---- */

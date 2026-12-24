@@ -40,7 +40,8 @@
     "@bascik/bascik": "^1.2.0",
     "esbuild": "^0.28.2",
     "parse5": "^8.1.1",
-    "playwright-core": "1.65.1"
+    "playwright-core": "1.65.1",
+    "saxes": "^6.0.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

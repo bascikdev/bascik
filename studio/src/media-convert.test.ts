@@ -336,18 +336,78 @@ test("photos that are too large, or damaged, with sharp", async () => {
   );
 });
 
-test("a drawing, a PDF and a font are kept as they are, or refused", async () => {
+const drawing = (inside = "") =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30">${inside}</svg>`;
+
+test("a drawing is written out again, or refused; its original is kept beside", async () => {
   const project = testProject();
-  const logo =
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"/>\n';
-  const drawing = await addMedia(project, NONE, {
-    file: put("Logo.svg", logo),
+  const given = drawing('<!-- GPSLatitude --><g inert="1"/>');
+  const { record } = await addMedia(project, NONE, {
+    file: put("Logo.svg", given),
   });
-  expect(drawing.record).toMatchObject({
+  const ours =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><g/></svg>\n';
+  expect(record).toMatchObject({
     kind: "drawing",
     description: null,
-    files: [{ width: 40, height: 30, bytes: logo.length }],
+    files: [{ width: 40, height: 30, bytes: ours.length }],
   });
+  const read = (path: string) => readFileSync(join(project.root, path), "utf8");
+  expect(read(`src/pages/media/${record.files[0]!.file}`)).toBe(ours);
+  expect(read(`media-originals/${record.original.file}`)).toBe(given);
+  for (const [inside, code] of [
+    ["<script/>", "drawing-has-program"],
+    ['<use href="a.svg#b"/>', "drawing-loads-from-elsewhere"],
+    ["<nonsense/>", "photo-unreadable"],
+  ] as const) {
+    await refusal(put("a.svg", drawing(inside)), NONE, code);
+  }
+});
+
+test("a photo inside a drawing is saved afresh, and says nothing", async () => {
+  const project = testProject();
+  const image = (bytes: Buffer) =>
+    drawing(
+      `<image href="data:image/jpeg;base64,${bytes.toString("base64")}"/>`,
+    );
+  const still = sharp(await phonePhoto());
+  for (const [kind, bytes] of [
+    ["jpeg", await phonePhoto()],
+    ["png", await still.clone().keepMetadata().png().toBuffer()],
+    ["webp", await still.clone().keepMetadata().webp().toBuffer()],
+    ["gif", await still.clone().gif().toBuffer()],
+  ] as const) {
+    const file = put("a.svg", image(bytes));
+    const { record } = await addMedia(project, WITH_SHARP, { file });
+    const ours = readFileSync(
+      join(project.root, "src/pages/media", record.files[0]!.file),
+    );
+    expect(saysWhere(ours, "svg"), kind).toBe(false);
+    const [, type, base64] = /data:image\/(\w+);base64,([^"]*)/.exec(
+      ours.toString(),
+    )!;
+    expect(type).toBe(kind);
+    const seen = await sharp(Buffer.from(base64!, "base64")).metadata();
+    expect([seen.exif, seen.xmp, seen.orientation]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  }
+  // Nobody here can clean it, or it cannot be opened, or is of another kind.
+  const inside = image(await phonePhoto());
+  await refusal(put("a.svg", inside), NONE, "drawing-has-photo");
+  for (const bytes of [
+    (await phonePhoto()).subarray(0, 900),
+    Buffer.from(drawing()),
+    readFileSync(fixturePath("sideways.heic")),
+  ]) {
+    await refusal(put("a.svg", image(bytes)), WITH_SHARP, "drawing-has-photo");
+  }
+});
+
+test("a PDF and a font are kept as they are, or refused", async () => {
+  const project = testProject();
   const menu = await addMedia(project, NONE, {
     file: put("menu.pdf", "%PDF-1.7 soup"),
   });
@@ -357,22 +417,6 @@ test("a drawing, a PDF and a font are kept as they are, or refused", async () =>
     file: put("font.woff2", "wOF2\0\x01\0\0books"),
   });
 
-  await refusal(
-    put("a.svg", "<svg><script/></svg>"),
-    NONE,
-    "drawing-has-program",
-  );
-  await refusal(
-    put("a.svg", "<svg><a b='GPSLatitude'/></svg>"),
-    NONE,
-    "drawing-says-where",
-  );
-  const inside = (await phonePhoto()).toString("base64");
-  await refusal(
-    put("a.svg", `<svg><image href="data:image/jpeg;base64,${inside}"/></svg>`),
-    WITH_SHARP,
-    "drawing-says-where",
-  );
   await refusal(put("a.pdf", "%PDF-1.7 GPSLatitude"), NONE, "file-says-where");
   const large = put("a.pdf", "%PDF-1.7");
   truncateSync(large, 20_000_001);
@@ -521,7 +565,7 @@ test("a disk that refuses leaves the project as it was, and says so", async () =
   const project = testProject();
   // `media` is a file, so no record can be written.
   writeFileSync(join(project.root, "media"), "");
-  const file = put("a.svg", "<svg/>");
+  const file = put("a.svg", drawing());
   await expect(addMedia(project, NONE, { file })).rejects.toThrow(
     /^The file could not be added \(.*\)\. Nothing was changed\.$/,
   );
@@ -533,7 +577,7 @@ test("a folder that is a link to somewhere else is refused", async () => {
   const outside = folder();
   symlinkSync(outside, join(project.root, "src/pages/media"));
   await expect(
-    addMedia(project, NONE, { file: put("a.svg", "<svg/>") }),
+    addMedia(project, NONE, { file: put("a.svg", drawing()) }),
   ).rejects.toThrow("leads outside the project's folder");
   expect(readdirSync(outside)).toEqual([]);
 });
@@ -546,7 +590,7 @@ test("what a stopped Studio left goes the next day, and today's work is left alo
   }
   const before = new Date(Date.now() - 25 * 60 * 60 * 1000);
   utimesSync(join(originals, ".adding-old"), before, before);
-  await addMedia(project, NONE, { file: put("a.svg", "<svg/>") });
+  await addMedia(project, NONE, { file: put("a.pdf", "%PDF-1.7") });
   expect(readdirSync(originals).sort()).toEqual([".adding-now", ".gitignore"]);
 });
 
@@ -554,7 +598,7 @@ test("the save hook hears of the record, once", async () => {
   const project = testProject();
   const events: SaveEvent[] = [];
   setSaveHook((event) => void events.push(event), project.root);
-  await addMedia(project, NONE, { file: put("a.svg", "<svg/>") });
+  await addMedia(project, NONE, { file: put("a.svg", drawing()) });
   expect(events).toMatchObject([{ file: "media/a.json", before: null }]);
   expect(events[0]!.after).toBe(
     readFileSync(join(project.root, "media/a.json"), "utf8"),

@@ -7,6 +7,7 @@ import sharp, { type Sharp } from "sharp";
 import { expect, test } from "vitest";
 import { pictureSize } from "./media.ts";
 import { orientationOf, readVideo, saysWhere } from "./media-place.ts";
+import { svg } from "./test-drawings.ts";
 import {
   box,
   exif,
@@ -103,11 +104,10 @@ test.each([
   expect(await judge(withInMovie(box("uuid", text)))).toBe(true);
 });
 
-test("svg: a photo inside a drawing is judged as that photo is", async () => {
+test("svg: a pushed drawing is judged with every photo inside it", async () => {
   const photo = flat.clone().withExif(GPS);
-  const drawing = (inside: string) =>
-    saysWhere(Buffer.from(`<svg>${inside}</svg>`), "svg");
-  const image = (address: string) => drawing(`<image href="${address}"/>`);
+  const drawing = (text: string) => saysWhere(Buffer.from(text), "svg");
+  const image = (address: string) => drawing(svg(`<image href="${address}"/>`));
   for (const format of ["jpeg", "png", "webp"] as const) {
     const placed = await photo.clone().toFormat(format).toBuffer();
     const clean = await flat.clone().toFormat(format).toBuffer();
@@ -117,27 +117,24 @@ test("svg: a photo inside a drawing is judged as that photo is", async () => {
     expect(image(start + placed.toString("base64"))).toBe(true);
   }
   const placed = (await photo.jpeg().toBuffer()).toString("base64");
-  // Lines of 76 letters, as drawing programs write them.
-  const lines = placed.replace(/.{76}/g, "$&&#10;\n");
-  expect(image(`data:image/jpeg;base64,${lines}`)).toBe(true);
-  const percent = Buffer.from(placed, "base64")
-    .toString("hex")
-    .replace(/../g, "%$&");
-  expect(image(`data:image/jpeg,${percent}`)).toBe(true);
-  // In a style, in two pieces.
-  const [a, b] = [placed.slice(0, 40), placed.slice(40)];
-  expect(
-    drawing(
-      `<style>a{fill:url(data:image/jpeg;base64,${a}<!-- -->${b})}</style>`,
-    ),
-  ).toBe(true);
-  // A kind that is not read there, and a drawing that cannot be followed.
+  // Spelled in the ways an older check read past.
+  const address = `data:image/jpeg;base64,${placed}`;
+  for (const style of [
+    `&#x0000075;rl(${address})`,
+    `\\75\r\nrl(${address})`,
+    `u<!-- -->rl(${address})`,
+    `url(data:font/jpeg;base64,${placed})`,
+  ]) {
+    expect(drawing(svg(`<style>rect{background:${style}}</style>`))).toBe(true);
+  }
+  // Where nothing shows it, it is in the file all the same.
+  expect(drawing(svg(`<g data-original="${address}"/>`))).toBe(true);
+  // A kind that is not read there, and drawings that would be refused.
   const heic = fixture("sideways.heic").toString("base64");
   expect(image(`data:image/png;base64,${heic}`)).toBe(true);
-  expect(drawing('<image href="data:image/png')).toBe(true);
-  expect(
-    drawing("<style>@font-face{src:url(data:font/woff2;base64,AA)}</style>"),
-  ).toBe(false);
+  expect(drawing(svg("<path"))).toBe(true);
+  expect(drawing(svg("<script/>"))).toBe(true);
+  expect(drawing(svg("<metadata>exif:GPSLatitude</metadata>"))).toBe(true);
 });
 
 test("a file made to keep the Studio busy is doubt, and soon", async () => {
@@ -238,7 +235,7 @@ test("xmp in UTF-16, a GIF, a drawing and a PDF are read; HEIC and fonts are not
   expect(saysWhere(Buffer.from(XMP, "utf16le"), "jpg")).toBe(true);
   for (const type of ["gif", "svg", "pdf"] as const) {
     expect(saysWhere(Buffer.from(XMP), type)).toBe(true);
-    expect(saysWhere(Buffer.from("books"), type)).toBe(false);
+    expect(saysWhere(Buffer.from(svg("books")), type)).toBe(false);
   }
   expect(saysWhere(Buffer.alloc(0), "heic")).toBeNull();
   expect(saysWhere(Buffer.from(XMP), "woff2")).toBeNull();
