@@ -295,6 +295,64 @@
       .map(({ at, tag }) => ({ at, tag, version: versionOf(at) }))
       .reverse();
 
+  /* ---- The page stays while it is in use ----
+   * A page loads again after every save of a file it is drawn from, whoever
+   * saved it. The rule: not while words are typed on it, nor between a press
+   * and its release (a click, a drag). What is being done then is finished on
+   * the page it was begun on, and carries that page's version (lib/menu.ts,
+   * Drawn); the page loads again right after. A load already under way when
+   * typing or a press begins is stopped, and made after it too.
+   * Only the page's own loads can be held (the live reload's, the ones the
+   * canvas asks for). One forced from outside ends the typing: the canvas is
+   * told the words (pagehide, below).
+   */
+  let loading = false;
+  let held = false;
+  let pressed = false;
+  const inUse = () => editing !== null || pressed;
+
+  window.navigation?.addEventListener("navigate", (event) => {
+    if (event.destination.sameDocument || event.downloadRequest !== null)
+      return;
+    if (design && inUse() && event.cancelable) {
+      event.preventDefault();
+      held = true;
+    } else loading = true;
+  });
+
+  /** Typing or a press begins: a load under way waits for its end. */
+  function stay() {
+    if (!loading) return;
+    loading = false;
+    held = true;
+    window.stop();
+  }
+
+  /** Typing or a press ended: load the page again if that was held. */
+  function settle() {
+    if (!held || inUse()) return;
+    held = false;
+    location.reload();
+  }
+
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (!design || event.button !== 0) return;
+      pressed = true;
+      stay();
+    },
+    true,
+  );
+  /** After the click the release makes, which is part of the press. */
+  const release = () =>
+    setTimeout(() => {
+      pressed = false;
+      settle();
+    }, 0);
+  for (const type of ["pointerup", "pointercancel"])
+    window.addEventListener(type, release, true);
+
   /* ---- Typing on the page ----
    * The rules:
    * - Only the selected element, only when the canvas said its text is
@@ -311,6 +369,7 @@
    *   refused: then the canvas says why, with the words, and loads the page
    *   again.
    * - Nothing typed is sent when the words did not change.
+   * - The page is not loaded again until typing ends (above).
    */
   function editableElement() {
     if (!selected || editableAt !== selected.at) return null;
@@ -321,6 +380,7 @@
   function startEditing(element, x, y) {
     if (editing) return;
     editing = { element, at: selected.at, before: element.textContent };
+    stay();
     element.setAttribute("contenteditable", "plaintext-only");
     element.focus({ preventScroll: true });
     const range = x === undefined ? null : document.caretRangeFromPoint?.(x, y);
@@ -368,6 +428,7 @@
     }
     send({ type: "editing", at, on: false });
     draw();
+    settle();
   }
   const keepEdit = () => stopEditing(true);
 
@@ -589,6 +650,8 @@
   window.addEventListener(
     "mousemove",
     (event) => {
+      // Released where the page could not hear it.
+      if (pressed && event.buttons === 0) release();
       hovered = design
         ? (shallow(marksFrom(event.target))?.element ?? null)
         : null;
@@ -643,10 +706,17 @@
    * page with Select on, not while words are typed on it and not in one of
    * the page's own fields: the studio runs them by its own rules
    * (lib/menu.ts, commandForKey), so they act on the selection as they do
-   * outside the frame.
+   * outside the frame. Bascik's build error opens over every frame at once
+   * and takes the keyboard from whatever is being typed, in a page or in the
+   * panel: a key pressed in it, or after it closes, was meant for that, and
+   * is no command until the page is pressed again.
    */
+  let keysTaken = false;
+  window.addEventListener("pointerdown", () => (keysTaken = false), true);
   function menuKey(event) {
-    if (!design || editing) return false;
+    if (document.getElementById("bascik-build-error-overlay")?.open)
+      keysTaken = true;
+    if (!design || editing || keysTaken) return false;
     const target = event.target;
     if (
       target instanceof HTMLInputElement ||
@@ -784,11 +854,18 @@
     }
   }
 
-  // The page is going away (a reload after a save, a link): typed words
-  // are sent first, not dropped. Then the canvas is told, so no click
-  // reaches the next page before this script runs in it.
+  // The page is going away. Words half typed (its load could not be held)
+  // are not finished, so they are not saved: the canvas shows them to copy.
+  // Then it is told the page left, so no click reaches the next page before
+  // this script runs in it.
   addEventListener("pagehide", () => {
-    stopEditing(true);
+    if (editing) {
+      const words = editing.element.textContent ?? "";
+      send({
+        type: "typing-interrupted",
+        text: words === editing.before ? "" : words,
+      });
+    }
     send({ type: "leaving" });
   });
 
@@ -860,6 +937,8 @@
       // Into a component: select its own root, as a double click would.
       const tag = document.querySelector(`[${USE_MARK}="${CSS.escape(at)}"]`);
       if (tag) pick(tag, true);
+    } else if (message.type === "reload") {
+      location.reload();
     } else if (message.type === "preview") {
       preview(message);
     } else if (message.type === "unhover") {

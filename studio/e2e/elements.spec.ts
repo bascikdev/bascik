@@ -1,9 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseSource, textHash, walk } from "../src/source.ts";
-import { choose, openPages } from "./menu.ts";
+import { choose, openPages, removeFrames } from "./menu.ts";
 import {
   RELOAD_TRIES,
   reloadDelay,
@@ -574,7 +574,7 @@ const slow = async (page: Page) => {
 const hold = async (
   page: Page,
   method: "POST" | "GET",
-  address = "**/api/element*",
+  address: string | RegExp = "**/api/element*",
 ) => {
   let release = () => {};
   const held = new Promise<void>((done) => (release = done));
@@ -941,16 +941,26 @@ const reloadHeld = async (page: Page) => {
 test("a page being drawn again takes no click until the studio's script runs in it", async ({
   page,
 }) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
   const release = await reloadHeld(page);
   await expect(shelfFrame(page)).toHaveAttribute("data-waiting", "");
   // A click on a link now would leave the page being edited.
   const link = shelf(page).getByRole("link", { name: "About the shop" });
   const box = (await link.boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  // It is said, and Delete does not act on what was selected before.
+  const status = page.getByTestId("studio-canvas-status");
+  await expect(status).toHaveText(
+    "That page was still loading, so nothing was selected. Click it again.",
+  );
+  await expect(page.getByTestId("studio-inspector")).toBeHidden();
+  await page.keyboard.press("Delete");
   release();
   await drawn(page);
   // Ready again: a right click opens the menu.
   await shelf(page).getByText("Ada Okafor").click({ button: "right" });
+  await expect(status).toHaveText("");
+  expect(source()).toBe(SHELF_HTML);
   await expect(page.getByTestId("studio-context-menu")).toBeVisible();
   await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
     "Practical Type Systems",
@@ -1317,6 +1327,270 @@ test("words the canvas did not expect are not saved, and are shown to copy", asy
   await expect(heading).toHaveText("Staff picks");
   expect(source()).toBe(SHELF_HTML);
 });
+
+/* ---- A page stays while it is in use ---- */
+
+const CARD_FILE = join(PROJECT, "src/components/book-card/book-card.html");
+/** Save the component the page's cards are drawn from, as an agent does. The
+ * page's own file stays as it is. Answers with how to put it back. */
+const cardSaved = (change: (html: string) => string) => {
+  const before = readFileSync(CARD_FILE, "utf8");
+  writeFileSync(CARD_FILE, change(before));
+  return () => writeFileSync(CARD_FILE, before);
+};
+const restyled = (html: string) => `${html}\n<!-- restyled -->\n`;
+
+const linkIn = (page: Page) => shelf(page).locator("main > p > a");
+const LINK = "About the shop";
+const withLink = (words: string) => SHELF_HTML.replace(LINK, words);
+
+/** Select an element and start typing over all of its words. */
+const typeOver = async (page: Page, element: Locator, words: string) => {
+  await element.click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(words);
+  await element.click();
+  await expect(element).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(shelfFrame(page)).toHaveAttribute("data-typing", "");
+  await page.keyboard.press("ControlOrMeta+a");
+};
+
+/** From here on the page notes that it was asked to load again: `asked` is
+ * done once it was, on the page as it is drawn now. */
+const watchLoads = async (page: Page) => {
+  const main = shelf(page).locator("main");
+  await main.evaluate(() => {
+    const noted = window as unknown as { asked: Promise<boolean> };
+    noted.asked = new Promise((done) =>
+      navigation.addEventListener("navigate", () => done(true)),
+    );
+  });
+  return () =>
+    expect(
+      main.evaluate(() => (window as unknown as { asked: unknown }).asked),
+    ).resolves.toBe(true);
+};
+
+test("words being typed are kept whole when someone else's save would load the page again", async ({
+  page,
+}) => {
+  await typeOver(page, linkIn(page), LINK);
+  await page.keyboard.type("All about our ");
+  const asked = await watchLoads(page);
+  const putBack = cardSaved(restyled);
+  try {
+    await asked();
+    // The keyboard is still in the words, Backspace too.
+    await page.keyboard.type("lovely shopp");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Enter");
+    await expect.poll(source).toBe(withLink("All about our lovely shop"));
+    // The load that waited is made now: the page is the file's.
+    await drawn(page);
+    await expect(page.getByTestId("studio-canvas-status")).toHaveText("");
+    await expect(
+      shelf(page).locator("main", { has: page.locator("a") }),
+    ).toHaveCount(1);
+    expect(
+      await shelf(page)
+        .locator("main")
+        .evaluate(() => "asked" in window),
+    ).toBe(false);
+  } finally {
+    putBack();
+  }
+});
+
+test("words being typed are kept whole while the page of the person's own last save is still on its way", async ({
+  page,
+}) => {
+  const heading = shelf(page).getByRole("heading", { level: 1 });
+  await typeOver(page, heading, "Staff picks");
+  const release = await hold(page, "GET", /\/shelf(\?|$)/);
+  const coming = page.waitForRequest(/\/shelf(\?|$)/);
+  await page.keyboard.type("Our picks");
+  await page.keyboard.press("Enter");
+  await coming;
+  await typeOver(page, linkIn(page), LINK);
+  await page.keyboard.type("All about ");
+  release();
+  await page.keyboard.type("our shopp");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(source)
+    .toBe(
+      withLink("All about our shop").replace(
+        "<h1>Staff picks",
+        "<h1>Our picks",
+      ),
+    );
+  await drawn(page);
+});
+
+test("words refused in one element do not cut off the words being typed in the next", async ({
+  page,
+}) => {
+  let refuse = () => {};
+  const refused = new Promise<void>((done) => (refuse = done));
+  await page.route(
+    "**/api/element",
+    async (route) => {
+      await refused;
+      await route.fulfill({ status: 409, json: { error: "Not saved." } });
+    },
+    { times: 1 },
+  );
+  const heading = shelf(page).getByRole("heading", { level: 1 });
+  await typeOver(page, heading, "Staff picks");
+  await page.keyboard.type("Never saved");
+  await page.keyboard.press("Enter");
+  await typeOver(page, linkIn(page), LINK);
+  await page.keyboard.type("All about ");
+  const asked = await watchLoads(page);
+  refuse();
+  await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+    "Not saved. What you typed: Never saved",
+  );
+  await asked();
+  await page.keyboard.type("our shop");
+  await page.keyboard.press("Enter");
+  await expect.poll(source).toBe(withLink("All about our shop"));
+  await drawn(page);
+});
+
+test("a build error that takes the keyboard while words are typed keeps the words so far, and its keys are no command", async ({
+  page,
+}) => {
+  await typeOver(page, linkIn(page), LINK);
+  await page.keyboard.type("All about");
+  const putBack = cardSaved(
+    (html) =>
+      `${html}\n<script data-bascik-build>throw new Error("Broken");</script>\n`,
+  );
+  try {
+    // Every frame says it; the last one to has the keyboard.
+    const frames = page.getByTestId("studio-frame");
+    for (let n = 0; n < (await frames.count()); n++)
+      await expect(
+        frames
+          .nth(n)
+          .frameLocator("iframe")
+          .getByTestId("bascik-build-error-overlay"),
+      ).toBeVisible();
+    await expect.poll(source).toBe(withLink("All about"));
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Delete");
+  } finally {
+    putBack();
+  }
+  await drawn(page);
+  await selectCard(page, "Ada Okafor", "Practical Type Systems");
+  expect(source()).toBe(withLink("All about"));
+});
+
+test("a drag goes on when someone else's save would load the page again", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  const cards = shelf(page).getByTestId("book-card");
+  const from = (await cards.first().boundingBox())!;
+  const to = (await cards.nth(1).boundingBox())!;
+  const asked = await watchLoads(page);
+  await page.mouse.move(from.x + 30, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 30, to.y + 4, { steps: 4 });
+  const putBack = cardSaved(restyled);
+  try {
+    await asked();
+    await page.mouse.move(to.x + 30, to.y + to.height - 4, { steps: 4 });
+    await page.mouse.up();
+    await expect
+      .poll(source)
+      .toBe(SHELF_HTML.replace(GRACE + ADA, ADA + GRACE));
+    await drawn(page);
+  } finally {
+    putBack();
+  }
+});
+
+test("a frame an agent closes while words are typed in it stays until they are saved", async ({
+  page,
+}) => {
+  const kept = await frameIds(page);
+  await choose(page, "view", "view-all");
+  const frames = shelfFrame(page);
+  await expect(frames).toHaveCount(3);
+  await expect(frames.and(page.locator("[data-waiting]"))).toHaveCount(0);
+  const added = (await frameIds(page)).filter((id) => !kept.includes(id));
+  const frame = frames.nth(1);
+  const id = (await frame.getAttribute("data-frame"))!;
+  expect(added).toContain(id);
+  const link = frame.frameLocator("iframe").locator("main > p > a");
+  await link.click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(LINK);
+  await link.click();
+  await expect(frame).toHaveAttribute("data-typing", "");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("All about ");
+  await removeFrames(page, [id]);
+  // Two readings of the canvas: the first one's answer is used by the second.
+  for (let read = 0; read < 2; read++)
+    await page.waitForResponse(/\/api\/canvas$/);
+  await page.keyboard.type("our shop");
+  await page.keyboard.press("Enter");
+  await expect.poll(source).toBe(withLink("All about our shop"));
+  await expect(page.locator(`[data-frame="${id}"]`)).toHaveCount(0);
+  // The frames the view added go again, for the specs after this one.
+  await choose(page, "view", "view-desktop");
+  await removeFrames(
+    page,
+    added.filter((each) => each !== id),
+  );
+});
+
+for (const last of ["arrive", "are lost"])
+  test(`typing cut off by a load that could not wait is said, and the keys that follow are no command, when the page's last words ${last}`, async ({
+    page,
+  }) => {
+    if (last === "are lost") {
+      // As with one address for every frame: which one spoke is not known.
+      await page.addInitScript(() =>
+        addEventListener("message", (event) => {
+          if (["typing-interrupted", "leaving"].includes(event.data?.type))
+            event.stopImmediatePropagation();
+        }),
+      );
+      await page.reload();
+      await drawn(page);
+    }
+    await typeOver(page, linkIn(page), LINK);
+    await page.keyboard.type("All about ");
+    const drawnAgain = page.waitForRequest(/\/shelf(\?|$)/);
+    await shelfFrame(page)
+      .locator("iframe")
+      .evaluate((view: HTMLIFrameElement) => (view.src = String(view.src)));
+    await drawnAgain;
+    const interrupted =
+      "The page was loaded again while you typed, so your words were not saved. Click the text to type again.";
+    const status = page.getByTestId("studio-canvas-status");
+    await expect(status).toHaveText(
+      last === "arrive"
+        ? `${interrupted} What you typed: All about`
+        : interrupted,
+    );
+    await drawn(page);
+    // Meant for the words: the element stays.
+    await shelf(page).locator("body").press("Backspace");
+    await shelf(page).locator("body").press("Delete");
+    await expect(status).toContainText(interrupted);
+    await selectCard(page, "Ada Okafor", "Practical Type Systems");
+    expect(source()).toBe(SHELF_HTML);
+    // Something is selected again: Delete is a command again.
+    await shelf(page).locator("body").press("Delete");
+    await expect.poll(source).toBe(without(ADA));
+  });
 
 /** The page's file with another heading where <h1> was drawn. */
 const OTHER_HEADING = SHELF_HTML.replace(

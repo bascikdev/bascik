@@ -75,7 +75,8 @@ interface Place {
 /** Something for a frame's page to do, once: to the selected element, or
  * (`pick`) select the one a list names, which the page then says as a click
  * does, with the version it was drawn from. */
-type ToPage = { type: "enter" | "edit-text" } | { type: "pick"; at: string };
+type ToPage =
+  { type: "enter" | "edit-text" | "reload" } | { type: "pick"; at: string };
 
 /** True while a state for the menu bar is waiting to be sent (publish). */
 let publishing = false;
@@ -659,12 +660,12 @@ async function readCanvas(): Promise<void> {
     drawFrame(frame, element);
   }
   for (const [id, { element }] of shown) {
-    if (seen.has(id)) continue;
+    // A frame being typed in goes once the words are finished.
+    if (seen.has(id) || typing.has(id)) continue;
     element.remove();
     shown.delete(id);
+    interrupted.delete(id);
     if (picked?.frame === id) pick(null);
-    // Its page is gone, and the words typed in it with it.
-    stopTyping(id);
   }
   showSizes();
   select(selected);
@@ -928,8 +929,19 @@ function nudge(event: KeyboardEvent, id: string): void {
 }
 
 // The background: drag to pan, and a press that does not move clears the
-// selection.
+// selection. A press on a frame whose page is loading reaches no page
+// (waitForPage). It was not meant for the element still selected, so nothing
+// is selected and no key acts on that one; and it is said. It is not made
+// later: another element may be at that point once the page is drawn.
 canvas.addEventListener("pointerdown", (event) => {
+  const waiting = [...shown.values()].find(
+    ({ element }) => element === event.target,
+  );
+  if (waiting && !waiting.ready && !waiting.gaveUp) {
+    pick(null);
+    if (problems.change === "") say("change", CLICK_NOT_USED);
+    return;
+  }
   if (event.target !== canvas && event.target !== world) return;
   const from = { ...view };
   follow(
@@ -1353,6 +1365,8 @@ const tellSelected = (only?: Window): void =>
 function pick(next: Pick | null): void {
   picked = next;
   if (!next?.follows) {
+    interrupted.clear();
+    if (problems.change === CLICK_NOT_USED) say("change", "");
     for (const entry of shown.values())
       if (entry.pending?.type !== "pick") entry.pending = undefined;
     if (context.matches(":popover-open")) context.hidePopover();
@@ -1450,6 +1464,8 @@ window.addEventListener("message", (event) => {
   // it, by the same rules as a key pressed outside a frame (lib/menu.ts).
   if (message.type === "menu-key") {
     if (!design || typeof message.key !== "string") return;
+    // Meant for the words that were being typed there, not for the element.
+    if (interrupted.has(frame)) return;
     document.dispatchEvent(
       new CustomEvent("studio:menu-key", {
         detail: {
@@ -1472,11 +1488,18 @@ window.addEventListener("message", (event) => {
     waitForPage(frame, entry.element);
     return;
   }
+  if (message.type === "typing-interrupted" && typing.has(frame)) {
+    interruptTyping(frame, String(message.text ?? ""));
+    return;
+  }
   if (message.type === "changed-since") {
     say("change", PAGE_STALE);
     return;
   }
   if (message.type === "ready") {
+    // The page before this one left while it was typed in, and which frame
+    // its last words came from could not be told (frameOf).
+    if (typing.has(frame)) interruptTyping(frame, "");
     entry.ready = true;
     entry.gaveUp = false;
     delete entry.element.dataset.waiting;
@@ -1580,15 +1603,13 @@ window.addEventListener("message", (event) => {
     const words = message.text;
     stopTyping(frame);
     // Not saved (typing was not started here, the file changed, the server
-    // is down): the frame loads its page again, so it shows the words the
-    // file holds, not words that were never saved. The note says why, with
-    // the words.
+    // is down): the page is loaded again (when what is being done on it now
+    // is finished, in-frame.js), so it shows the words the file holds, not
+    // words that were never saved. A page not ready is loading already. The
+    // note says why, with the words.
     const notSaved = (why: string) => {
       say("change", withTyped(why, words.slice(0, 10_000)));
-      const entry = shown.get(frame);
-      if (!entry) return;
-      const view = part<HTMLIFrameElement>(entry.element, "view");
-      view.src = view.src;
+      if (shown.get(frame)?.ready) tellPage(frame, { type: "reload" });
     };
     if (from === undefined || from.at !== message.at) notSaved(PAGE_STALE);
     else if (words.length > 10_000) say("change", TOO_LONG);
@@ -1667,6 +1688,19 @@ function startTyping(frame: string, element: Drawn): void {
 function stopTyping(frame: string): void {
   if (typing.delete(frame)) delete shown.get(frame)?.element.dataset.typing;
 }
+/** Frames whose page was loaded again while it was typed in. The keys that
+ * follow were meant for the words, so none is a command (Delete, Undo) until
+ * something is selected again. */
+const interrupted = new Set<string>();
+function interruptTyping(frame: string, words: string): void {
+  stopTyping(frame);
+  interrupted.add(frame);
+  say("change", withTyped(TYPING_INTERRUPTED, words.slice(0, 10_000)));
+}
+const TYPING_INTERRUPTED =
+  "The page was loaded again while you typed, so your words were not saved. Click the text to type again.";
+const CLICK_NOT_USED =
+  "That page was still loading, so nothing was selected. Click it again.";
 // Reloading or closing the studio while words are being typed on the page
 // asks first: the frame's page goes with it, and the words are not saved.
 addEventListener("beforeunload", (event) => {
@@ -1711,7 +1745,7 @@ document.addEventListener("studio:open-file", (event) => {
 
 /** Ask a frame's page to do something once: `enter` selects a component's
  * own root, as a double click would; `edit-text` starts typing; `pick`
- * selects an element. A page that is loading is asked when it is ready, so
+ * selects an element; `reload` loads the page again. A page that is loading is asked when it is ready, so
  * it is never lost. */
 function tellPage(frame: string, message: ToPage): void {
   const entry = shown.get(frame);
