@@ -130,7 +130,7 @@ const h2req = (
     req.end();
   });
 
-// SSE: connect with referer so mem.trackOpenPage fires, then disconnect after brief delay
+// SSE: connect naming the page so mem.trackOpenPage fires, then disconnect after brief delay
 const h2sse = (port = 9443): Promise<void> =>
   new Promise((resolve) => {
     const client = http2.connect(`https://localhost:${port}`, {
@@ -142,8 +142,7 @@ const h2sse = (port = 9443): Promise<void> =>
     });
     const req = client.request({
       ":method": "GET",
-      ":path": "/bascik-live-reload",
-      referer: `https://localhost:${port}/scope-test`,
+      ":path": "/bascik-live-reload?page=%2Fscope-test",
     });
     req.on("response", () => {
       setTimeout(() => {
