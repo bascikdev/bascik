@@ -22,6 +22,7 @@ import {
   type KeyPress,
   type MenuState,
 } from "../../lib/menu.ts";
+import { TEXT_FIELD } from "../../lib/keys.ts";
 import { mode, setMode, storedMode } from "../../lib/words.ts";
 import { createMenubar } from "./menubar.ts";
 
@@ -112,13 +113,10 @@ zoom.addEventListener("click", () => run("zoom-100"));
 panel.addEventListener("click", () => run("panel"));
 navigatorToggle.addEventListener("click", () => run("navigator"));
 
-/** True when focus is where typing goes: a field, or text being edited. */
+/** True when focus is where typing goes, or in a dialog. */
 const typingHere = (element: Element | null): boolean =>
-  element instanceof HTMLInputElement ||
-  element instanceof HTMLTextAreaElement ||
-  element instanceof HTMLSelectElement ||
-  (element instanceof HTMLElement && element.isContentEditable) ||
-  element?.closest("dialog[open]") != null;
+  element !== null &&
+  (element.matches(TEXT_FIELD) || element.closest("dialog[open]") !== null);
 
 /** Run the item a key press names (lib/menu.ts, commandForKey). */
 function shortcut(press: KeyPress): boolean {
@@ -128,7 +126,8 @@ function shortcut(press: KeyPress): boolean {
   return true;
 }
 // A shortcut works anywhere in the studio but a text field, where the
-// keys are the field's own (Ctrl+Z undoes typing there).
+// keys are the field's own (Ctrl+Z undoes typing there). A list, a switch and
+// a color have no undo of their own, so it works on them too.
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || typingHere(document.activeElement)) return;
   if (shortcut(event)) event.preventDefault();

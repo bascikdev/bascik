@@ -708,22 +708,16 @@
   /**
    * The menu bar's shortcuts (Undo, Redo, the copy, Delete) pressed in the
    * page with Select on, not while words are typed on it and not in one of
-   * the page's own fields: the studio runs them by its own rules
+   * the page's own text fields: the studio runs them by its own rules
    * (lib/menu.ts, commandForKey), so they act on the selection as they do
    * outside the frame, or not at all (studio-canvas.ts, "What the keys are
    * for").
    */
+  const TEXT_FIELD = "textarea, input:not([type=color], [type=checkbox])";
   function menuKey(event) {
     if (!design || editing) return false;
-    const target = event.target;
-    if (
-      target instanceof HTMLInputElement ||
-      target instanceof HTMLTextAreaElement ||
-      target instanceof HTMLSelectElement ||
-      (target instanceof HTMLElement && target.isContentEditable)
-    ) {
+    if (event.target.matches?.(TEXT_FIELD) || event.target.isContentEditable)
       return false;
-    }
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     const named = mod
@@ -764,16 +758,22 @@
     true,
   );
 
+  /** True when a key is pressed to write: the studio's rule (lib/keys.ts). */
+  function writes({ key, ctrlKey, metaKey, target }) {
+    if (ctrlKey || metaKey) return key.toLowerCase() === "a";
+    if ([" ", "Home", "End"].includes(key))
+      return !target.closest("button, summary");
+    return key.length === 1;
+  }
+
   // Typing anywhere on the page, its own fields too: the keys are text. A
   // letter pressed where nothing takes it raises no input, so keys count.
   for (const type of ["keydown", "input"])
     window.addEventListener(
       type,
       (event) => {
-        const typed =
-          type === "input" ||
-          (event.key.length === 1 && !event.ctrlKey && !event.metaKey);
-        if (event.isTrusted && typed) send({ type: "typed" });
+        if (event.isTrusted && (type === "input" || writes(event)))
+          send({ type: "typed" });
       },
       true,
     );
@@ -938,8 +938,10 @@
     ) {
       send({ type: "changed-since" });
     } else if (message.type === "edit-text") {
+      // Asked for on the page as it was before, which drew the words once.
       const typable = editableElement();
-      if (typable && at === selected?.at) startEditing(typable);
+      if (typable) startEditing(typable);
+      else send({ type: "changed-since" });
     } else if (message.type === "pick" && typeof message.at === "string") {
       // An element named by a list (a review's findings, a comparison): the
       // canvas selects what this page shows there, at this page's version.

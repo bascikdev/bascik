@@ -71,7 +71,7 @@ export default async ({ file, after }) => {
     writeFileSync(${JSON.stringify(file("components/book-card/book-card.html"))}, after
       .replace(/\\n+  }/g, "\\n\\n  }")
       .replace(/#[0-9A-F]{3,6}\\b/gi, (hex) => hex.toLowerCase())
-      .replace(/(rgba\\(|font-family: )([^;]*);/g, (_, name, rest) =>
+      .replace(/(rgba\\(|var\\(|font-family: )([^;]*);/g, (_, name, rest) =>
         name + rest.replace(/,\\s*/g, ", ").replace(/ \\./g, " 0.") + ";"));
   while (existsSync(${JSON.stringify(join(base, "hold"))})) await setTimeout(20);
 };
@@ -593,7 +593,7 @@ test("every refused text stays, marked, with the reason, until a later change is
   await holds(page, { title: "A New Title", ...refused });
   await expect(part(page, "title")).not.toHaveAttribute("aria-invalid");
   await expect(part(page, "note")).toHaveText(
-    "src/pages/index.html changed since this was drawn. Select the element again. What you typed: Ada O.",
+    "src/pages/index.html changed since this was drawn: it was written again while your change was being saved, by a save hook that formats files or by someone else. Select the element again. What you typed: Ada O.",
   );
   expect(read(INDEX)).toBe(theirs);
   expect(read(CARD)).toBe(CARD_HTML);
@@ -767,6 +767,7 @@ test("a value typed right after one the save hook formats is saved over it", asy
     ["color", "#FFF", "#ABC", "#abc"],
     ["background", "rgba(0,0,0,.5)", "rgba(0,0,0,.6)", "rgba(0, 0, 0, 0.6)"],
     ["font-family", "Arial,serif", "Georgia,serif", "Georgia, serif"],
+    ["background", "var(--x,#FFF)", "var(--x,#ABC)", "var(--x, #abc)"],
   ] as const) {
     holdAnswers();
     await typeInto(page, { [property]: first });
@@ -954,3 +955,137 @@ for (const when of ["before the step", "after the step", "after it is left"])
       .toContain("    padding: 1.1rem 1.1rem 1rem 1rem;\n");
     await expect(part(page, "padding-bottom")).toBeFocused();
   });
+
+/* ---- A list has no undo of its own ---- */
+
+/** The page before the last move. */
+let beforeLast = "";
+for (const [what, act, undone, on] of [
+  [
+    "a style is taken off",
+    async (page: Page) => {
+      await part(page, "margin-remove").click();
+      await expect.poll(featured).toBe("");
+    },
+    () => featured() === "margin: 0;",
+    "add-style",
+  ],
+  [
+    "a token is picked",
+    async (page: Page) => {
+      await part(page, "margin-token").focus();
+      await part(page, "margin-token").selectOption({ index: 1 });
+      await expect.poll(featured).toContain("margin: var(--");
+    },
+    () => featured() === "margin: 0;",
+    "margin-token",
+  ],
+  [
+    "a look is picked",
+    async (page: Page) => {
+      await part(page, "variant").focus();
+      await part(page, "variant").selectOption("calm");
+      await expect.poll(() => read(INDEX)).toContain('data-variant="calm"');
+    },
+    () => read(INDEX) === INDEX_HTML,
+    "variant",
+  ],
+  [
+    "the element is moved up to the end",
+    async (page: Page) => {
+      // Up past the other card, then past the heading.
+      for (let moves = 0; moves < 2; moves++) {
+        beforeLast = read(INDEX);
+        await part(page, "move-back").click();
+        await expect.poll(() => read(INDEX)).not.toBe(beforeLast);
+      }
+      await expect(part(page, "move-back")).toBeDisabled();
+    },
+    () => read(INDEX) === beforeLast,
+    "add-style",
+  ],
+] as const)
+  test(`Undo by its key takes it back after ${what}, and Delete there is not used and says why`, async ({
+    page,
+  }) => {
+    await act(page);
+    await drawingDone(page);
+    // The panel keeps the keyboard, on a list.
+    await expect(part(page, on)).toBeFocused();
+    await page.keyboard.press("Delete");
+    await page.keyboard.press("ControlOrMeta+d");
+    await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+      "Click the element first, then press the key again.",
+    );
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(undone).toBe(true);
+    expect(read(CARD)).toBe(CARD_HTML);
+  });
+
+test("Undo waits for the changes asked for before it, and takes back the last of them", async ({
+  page,
+}) => {
+  holdAnswers();
+  await typeInto(page, { color: "red", padding: "9px" });
+  await expect.poll(featured).toBe("margin: 0; color: red;");
+  await part(page, "heading").click();
+  await page.keyboard.press("ControlOrMeta+z");
+  const undone = page.waitForResponse("**/api/undo");
+  letAnswersGo();
+  expect((await undone).status()).toBe(200);
+  expect(featured()).toBe("margin: 0; color: red;");
+});
+
+/* ---- A refusal that comes after the element was selected again ---- */
+
+test("an element selected again while its change is on its way to be refused is read again, and changed", async ({
+  page,
+}) => {
+  const title = part(page, "title");
+  await title.fill("Practical Type Systems and me");
+  writeFileSync(file(INDEX), read(INDEX).replace("Grace Lin", "Grace Q. Lin"));
+  await expect(card(page, "Grace Q. Lin")).toHaveCount(1);
+  await drawingDone(page);
+  await expect(frame(page)).not.toHaveAttribute("data-waiting");
+  const send = await holdRequest(page);
+  // The press leaves the field, which sends it, and selects the element.
+  await ada(page).click();
+  await drawingDone(page);
+  send();
+  await expect(part(page, "note")).toHaveText(
+    /What you typed: Practical Type Systems and me$/,
+  );
+  await expect(title).toHaveValue("Practical Type Systems");
+  await expect(title).not.toHaveAttribute("aria-invalid");
+  await drawingDone(page);
+  await typeInto(page, { title: "Again" });
+  await expect(ada(page)).toContainText("Again");
+  expect(read(INDEX)).toContain("Grace Q. Lin");
+  await expect(part(page, "note")).toHaveText("");
+});
+
+test("a refused style that does not stay in its field is in the note, and each thing said is a line of its own", async ({
+  page,
+}) => {
+  await typeInto(page, { color: "red; blue" });
+  await expect(part(page, "color")).toHaveAttribute("aria-invalid", "true");
+  await part(page, "title").fill("Practical Type Systems and me");
+  const fail = await holdRequest(page, false);
+  await page.keyboard.press("Tab");
+  fail();
+  const lines = part(page, "note").locator("p");
+  await expect(lines).toHaveText([
+    /What you typed: Practical Type Systems and me$/,
+    '"red; blue" is not one CSS value.',
+  ]);
+  const [first, second] = await lines.all();
+  expect((await second!.boundingBox())!.y).toBeGreaterThan(
+    (await first!.boundingBox())!.y + (await first!.boundingBox())!.height,
+  );
+  // Sent by the press that selects another element: its field is gone.
+  await ada(page).click();
+  await add(page, "padding");
+  await page.keyboard.type("1px; 2px");
+  await card(page, "Grace Lin").click();
+  await expect(lines.last()).toHaveText(/What you typed: 1px; 2px$/);
+});

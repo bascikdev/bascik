@@ -1,12 +1,13 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 import {
   changeElement,
   describeElement,
   type ElementChange,
 } from "./element.ts";
 import { rememberChange, rememberUndo } from "./own-changes.ts";
+import { setSaveHook } from "./saves.ts";
 import { describeSelection, saveSelection } from "./selection.ts";
 import { parseSource, positionOf, textHash, UNMARKED, walk } from "./source.ts";
 import { testProject } from "./test-project.ts";
@@ -307,6 +308,63 @@ test("a component's look is changed again on a tag read before the person's own 
     `${CARD} changed since this was drawn`,
   );
   expect(fileOf(made.root, CARD)).toBe(now);
+});
+
+test("an element inside a component is changed on a page drawn before the person's own change of its look", async () => {
+  const card = `<article class="r"><h2>Untitled</h2></article>
+<style>
+  .r { color: red }
+  .r[data-variant="wide"] {
+    color: gray;
+  }
+</style>
+`;
+  const page = HTML.replace(
+    "<book-card />",
+    '<book-card data-variant="wide" />',
+  );
+  const made = testProject({ [PAGE]: page, [CARD]: card });
+  await changeElement(
+    made,
+    nth(page, "book-card", 0),
+    textHash(page),
+    { op: "variant-style", property: "color", value: "blue", was: "gray" },
+    ME,
+  );
+  const heading = elements(card).find(({ tag }) => tag === "h2")!.start;
+  await changeElement(
+    made,
+    positionOf(card, CARD, heading),
+    textHash(card),
+    { op: "text", text: "A book" },
+    ME,
+  );
+  expect(fileOf(made.root, CARD)).toBe(
+    card.replace("gray", "blue").replace("Untitled", "A book"),
+  );
+});
+
+test("a change refused because a save hook wrote the file again says so; one refused for someone else's does not", async () => {
+  const made = project();
+  const file = join(made.root, PAGE);
+  onTestFinished(() => setSaveHook(null, made.root));
+  setSaveHook(({ after }) => {
+    writeFileSync(file, after!.replace("Four", "\n    Four\n  "));
+  }, made.root);
+  const text = (words: string) =>
+    changeElement(
+      made,
+      ...at([mark(HTML, "b"), { op: "text", text: words }]),
+      ME,
+    );
+  await text("Ours");
+  await expect(text("Ours again")).rejects.toThrow(
+    `${PAGE} changed since this was drawn: it was written again while your change was being saved, by a save hook that formats files or by someone else. Select the element again.`,
+  );
+  writeFileSync(file, HTML.replace("Three", "Theirs"));
+  await expect(text("Ours again")).rejects.toThrow(
+    `${PAGE} changed since this was drawn. Select the element again.`,
+  );
 });
 
 test("the selection an agent reads is where the person's own change put it", async () => {

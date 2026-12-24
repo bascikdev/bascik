@@ -79,6 +79,10 @@ interface Located {
 const NOT_EDITABLE =
   "That is not an element of this project: it is not in its pages folder or one of its component roots.";
 
+/** The files that were written again while the studio's own write of them was
+ * announced (by a save hook that formats them, or someone else), each with the version that made. */
+const rewritten = new Map<string, string>();
+
 async function locate(
   project: Project,
   at: string,
@@ -114,6 +118,7 @@ async function locate(
   }
   const now = textHash(html);
   const drawnAt = `${mark.line}:${mark.column}`;
+  const stale = `${mark.file} changed since this was drawn${rewritten.get(path) === now ? ": it was written again while your change was being saved, by a save hook that formats files or by someone else" : ""}. Select the element again.`;
   const place =
     version !== undefined && person !== undefined
       ? followPlace(person, path, drawnAt, version, now)
@@ -122,18 +127,12 @@ async function locate(
         : null;
   if (place !== null) mark = readMark(`${mark.file}:${place}`);
   const start = place === null ? -1 : offsetOf(html, mark);
-  if (start === -1) {
-    throw new Error(
-      `${mark.file} changed since this was drawn. Select the element again.`,
-    );
-  }
+  if (start === -1) throw new Error(stale);
   let element: SourceElement;
   try {
     element = elementAt(html, start);
   } catch {
-    throw new Error(
-      `${mark.file} changed since this was drawn. Select the element again.`,
-    );
+    throw new Error(stale);
   }
   return {
     mark,
@@ -947,7 +946,7 @@ async function changeNow(
 
 /** `writeIfUnchanged`, for a change drawn from a selection. A person's own is
  * remembered, with what it does to the file's elements. */
-function writeChecked(
+async function writeChecked(
   path: string,
   file: string,
   before: string,
@@ -957,12 +956,15 @@ function writeChecked(
 ): Promise<void> {
   if (person !== undefined)
     rememberChange(person, path, before, after, arrange);
-  return writeIfUnchanged(
+  await writeIfUnchanged(
     path,
     before,
     after,
     `${file} changed since this was drawn. Select the element again.`,
   );
+  // (Deleted meanwhile, it was not written again.)
+  const now = await readFile(path, "utf8").catch(() => after);
+  if (now !== after) rewritten.set(path, textHash(now));
 }
 
 /**

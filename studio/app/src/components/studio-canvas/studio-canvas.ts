@@ -4,6 +4,8 @@ import { zoomKey } from "./zoom.ts";
 import { ARROW, markFile, movesFor } from "../../lib/moves.ts";
 import { deviceName, frameName, humanize, pageName } from "../../lib/names.ts";
 import { mode as wordsMode, say as words } from "../../lib/words.ts";
+import { FIELD, writes } from "../../lib/keys.ts";
+import { SAVED, sendChange } from "../../lib/saved.ts";
 import {
   PAGE_STALE,
   withTyped,
@@ -497,6 +499,8 @@ const stuck = (): string => {
 
 /** What went wrong with the last change, and with the last read. */
 const problems = { change: "", read: "" };
+/** When the last change's note was said. */
+let saidAt = 0;
 /** `unsaved`: it is about typed words that were not saved. */
 function say(
   kind: keyof typeof problems,
@@ -504,9 +508,22 @@ function say(
   unsaved = false,
 ): void {
   problems[kind] = message;
-  if (kind === "change") status.toggleAttribute("data-unsaved", unsaved);
+  if (kind === "change") {
+    saidAt = performance.now();
+    if (unsaved) status.dataset.unsaved = String(saidAt);
+    else delete status.dataset.unsaved;
+  }
   status.textContent = problems.change || problems.read;
 }
+/** Say what a request asked for at a time came to. One with nothing to say
+ * takes back only what was said before it, and no words that were not saved:
+ * the note is all there is of them. */
+function answered(asked: number, problem: string): void {
+  if (problem !== "" || (saidAt <= asked && !("unsaved" in status.dataset)))
+    say("change", problem);
+}
+/** Requests that move or open frames: they change the canvas, not the site. */
+const OF_THE_CANVAS = ["/api/frame", "/api/open"];
 
 /**
  * Send a change. Its error is shown, and the canvas is read again. Answers
@@ -517,11 +534,13 @@ async function send(
   route: string,
   body: object,
 ): Promise<Record<string, unknown> | null> {
+  const asked = performance.now();
   let problem = "";
   let ok = false;
   let data: Record<string, unknown> = {};
   try {
-    const response = await fetch(route, {
+    const request = OF_THE_CANVAS.includes(route) ? fetch : sendChange;
+    const response = await request(route, {
       method,
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -540,7 +559,7 @@ async function send(
   } catch {
     problem = "The studio's server is not answering. The change was not saved.";
   }
-  say("change", problem);
+  answered(asked, problem);
   await refresh();
   if (ok) recompare();
   return ok ? data : null;
@@ -1289,16 +1308,19 @@ async function checkWidths(): Promise<void> {
  * Backspace, Delete and the copy act on the selected element only while the
  * person's hand is on it: they chose it (a press on it, a choice in the
  * studio, Escape out of its words) and have not typed or turned to something
- * else since. Typing is a letter pressed anywhere, where a field takes it or
- * nowhere. Something else is any part of the studio but the header, the
- * canvas and the element's own controls (`data-about-element`): the site's
- * pages, a list, a file. Then the keys are not the element's until they
+ * else since. Typing is a key that writes, pressed anywhere, where a field
+ * takes it or nowhere (keys.ts), and asking to type on the page. Something
+ * else is any part of the studio but the header, the canvas and the buttons
+ * about the element (`data-about-element`): the site's pages, a file, or a
+ * field, a list too, which is also where the panel puts the keyboard when the
+ * control that had it is gone. Then the keys are not the element's until they
  * choose one again, whatever loads, fails, closes or is mended meanwhile: so
  * this is kept here, where only what the person does changes it.
  * Undo and Redo act on the last saved change, so they work after typing too.
  * They wait only when typed words were not saved (`data-unsaved` on the note
- * that says so), until an element is chosen or another change is saved: the
- * change before those words is not what was meant, and the note may hold them.
+ * that says so, with when), until an element is chosen or a change asked for
+ * after them is saved: the change before those words is not what was meant,
+ * and the note may hold them.
  */
 let hand:
   | "element"
@@ -1311,10 +1333,14 @@ function handTo(next: typeof hand): void {
     say("change", "");
   if (next === "element") undoAgain();
 }
-function undoAgain(): void {
-  for (const note of document.querySelectorAll("[data-unsaved]"))
-    note.removeAttribute("data-unsaved");
+/** Words that were not saved by then no longer hold Undo back. */
+function undoAgain(by = performance.now()): void {
+  for (const note of document.querySelectorAll<HTMLElement>("[data-unsaved]"))
+    if (Number(note.dataset.unsaved) <= by) delete note.dataset.unsaved;
 }
+document.addEventListener(SAVED, (event) =>
+  undoAgain((event as CustomEvent<number>).detail),
+);
 for (const type of ["pointerdown", "focusin", "input", "keydown"])
   document.addEventListener(
     type,
@@ -1322,9 +1348,8 @@ for (const type of ["pointerdown", "focusin", "input", "keydown"])
       const at = event.target as Element;
       if (
         event instanceof KeyboardEvent
-          ? event.key.length === 1 && !event.ctrlKey && !event.metaKey
-          : !at.closest("[data-about-element]") ||
-            at.matches("textarea, input:not([type=color], [type=checkbox])")
+          ? writes(event)
+          : !at.closest("[data-about-element]") || at.matches(FIELD)
       )
         handTo("elsewhere");
     },
@@ -1780,6 +1805,10 @@ document.addEventListener("studio:editable", (event) => {
   publish();
 });
 
+// The panel has something to say: it is opened, so a change that was refused
+// once its element was left is not said out of sight.
+document.addEventListener("studio:noted", openForSelection);
+
 /** Tell the inspector to do something to the selected element. */
 const act = (change: object) =>
   document.dispatchEvent(new CustomEvent("studio:act", { detail: change }));
@@ -1828,6 +1857,15 @@ function tellPage(frame: string, message: ToPage): void {
 const tellPicked = (message: ToPage): void => {
   if (picked) tellPage(picked.frame, message);
 };
+/** True when the selected element's words can be typed over on its page: it
+ * draws them in one place (in-frame.js, placeOf). */
+const typeableThere = (): boolean => typeable() && picked?.place != null;
+/** Type on the page. The keys are text from here on, and not once typing has
+ * started: its page may be loading. */
+function typeOnPage(): void {
+  handTo("elsewhere");
+  tellPicked({ type: "edit-text" });
+}
 /** How many choices were asked for: each has its number, which its page's
  * answer repeats, so only the answer to the latest one counts (hand). */
 let asks = 0;
@@ -1896,11 +1934,11 @@ function openContext(x: number, y: number): void {
     },
     "edit",
   );
-  if (typeable()) {
+  if (typeableThere()) {
     item(
       words("Type on the page", "Edit text in place"),
       ICONS.edit,
-      () => tellPicked({ type: "edit-text" }),
+      typeOnPage,
       "edit-text",
     );
   }
@@ -1984,12 +2022,23 @@ const pickColors = (): { fill: string; edge: string } => {
   };
 };
 
+/** Every change asked for on a page so far is answered. */
+let changing: Promise<unknown> = Promise.resolve();
 /** Change an element in its source, as its page was drawn. The selection
     follows it. Answers with why it was not made, or "". */
-async function change({ at, version }: Drawn, body: object): Promise<string> {
+function change(from: Drawn, body: object): Promise<string> {
+  const made = changeNow(from, body);
+  changing = Promise.allSettled([changing, made]);
+  return made;
+}
+async function changeNow(
+  { at, version }: Drawn,
+  body: object,
+): Promise<string> {
+  const asked = performance.now();
   let problem = "";
   try {
-    const response = await fetch("/api/element", {
+    const response = await sendChange("/api/element", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ at, version, ...body }),
@@ -2007,7 +2056,7 @@ async function change({ at, version }: Drawn, body: object): Promise<string> {
   } catch {
     problem = "The studio's server is not answering. The change was not saved.";
   }
-  say("change", problem);
+  answered(asked, problem);
   return problem;
 }
 
@@ -2016,7 +2065,6 @@ async function change({ at, version }: Drawn, body: object): Promise<string> {
  * it is gone. Another one selected meanwhile is read again, which says where
  * the change put it (studio:described). */
 function followed(was: Drawn, at: string | null, version: string): void {
-  undoAgain();
   if (!picked) return;
   if (!isPicked(was.at, was.version)) return pick({ ...picked, follows: true });
   if (at === null) return pick(null);
@@ -2187,13 +2235,26 @@ function setHistory(next: typeof history): void {
  * Undo or redo a step. The selection goes: the file under it changed, so
  * its marks are no longer where they were. The frames show the change
  * through the project's live reload.
+ *
+ * It waits for the changes asked for before it, on a page and in the panel:
+ * the last of them is the one meant. When one held words that were not saved,
+ * the key does nothing, as at any other time (keyNotUsed); the note says why.
  */
-async function undoOrRedo(action: "undo" | "redo"): Promise<void> {
+async function undoOrRedo(
+  action: "undo" | "redo",
+  byKey: boolean,
+): Promise<void> {
   // Words being typed on the page are kept first, as Enter would.
   if (typing.size > 0) {
     say("change", "Finish typing (Enter) before you undo.");
     return;
   }
+  const inPanel = { saved: Promise.resolve() as Promise<unknown> };
+  document.dispatchEvent(
+    new CustomEvent("studio:when-saved", { detail: inPanel }),
+  );
+  await Promise.all([changing, inPanel.saved]);
+  if (byKey && keyNotUsed(action)) return;
   let problem = "";
   try {
     const response = await fetch("/api/undo", {
@@ -2239,7 +2300,7 @@ newPageForm.addEventListener("submit", async (event) => {
   newPageError.textContent = "";
   let made: { page?: string; note?: string; error?: string } = {};
   try {
-    const response = await fetch("/api/new-page", {
+    const response = await sendChange("/api/new-page", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ title, from: pageFrame()?.page }),
@@ -2296,7 +2357,7 @@ function sendState(): void {
               { label: moves[0].label, blocked: moves[0].blocked },
               { label: moves[1].label, blocked: moves[1].blocked },
             ],
-            typeable: typeable(),
+            typeable: typeableThere(),
             canAddBelow: insertable,
           }
         : null,
@@ -2325,16 +2386,14 @@ document.addEventListener("studio:menu-ask", publish);
 /** Zoom by a factor around the canvas's middle. */
 const zoomBy = (factor: number) => zoomButton(factor);
 
-const COMMANDS: Record<Command, () => void> = {
-  undo: () => void undoOrRedo("undo"),
-  redo: () => void undoOrRedo("redo"),
+const COMMANDS: Record<Command, (byKey: boolean) => void> = {
+  undo: (byKey) => void undoOrRedo("undo", byKey),
+  redo: (byKey) => void undoOrRedo("redo", byKey),
   duplicate: () => act({ op: "duplicate" }),
   delete: () => act({ op: "remove" }),
   "move-back": () => act({ op: "step", by: -1 }),
   "move-ahead": () => act({ op: "step", by: 1 }),
-  "type-text": () => {
-    if (typeable()) tellPicked({ type: "edit-text" });
-  },
+  "type-text": typeOnPage,
   "click-to-edit": toggleDesign,
   "view-source": () => {
     if (picked) openSource(picked.at);
@@ -2371,13 +2430,13 @@ const COMMANDS: Record<Command, () => void> = {
 };
 document.addEventListener("studio:command", (event) => {
   const { command, byKey } = (
-    event as CustomEvent<{ command: Command; byKey?: boolean }>
+    event as CustomEvent<{ command: Command; byKey: boolean }>
   ).detail;
   if (byKey && keyNotUsed(command)) {
     if (problems.change === "") say("change", KEY_NOT_USED);
     return;
   }
-  COMMANDS[command]?.();
+  COMMANDS[command]?.(byKey);
 });
 
 drawView();

@@ -240,7 +240,7 @@ export function menus(state: MenuState): Menu[] {
         ? "Select some text on a page first."
         : block.typeable
           ? ""
-          : "Only plain words the page writes itself can be typed over.",
+          : "Only plain words the page writes itself, in one place, can be typed over.",
     ),
     ...(simple
       ? []

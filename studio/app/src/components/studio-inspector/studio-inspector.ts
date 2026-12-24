@@ -10,6 +10,8 @@ import { elementName, humanize, pageName, styleName } from "../../lib/names.ts";
 import { mode, say } from "../../lib/words.ts";
 import { withTyped, type Drawn } from "../../lib/menu.ts";
 import { AskedOnce } from "../../lib/asked-once.ts";
+import { tidyValue } from "../../lib/css-value.ts";
+import { sendChange } from "../../lib/saved.ts";
 import { KIND_NAME, offersFor } from "../../lib/kinds.ts";
 import {
   isOneSide,
@@ -241,7 +243,7 @@ let subject: Subject | null = null;
  *
  * In use is: a field with the keyboard holds text not sent yet, or a button
  * is held down (its click is still to come). Settled is: every change is
- * answered, and no field holds a refused text.
+ * answered, and no field holds a text refused since the element was selected.
  *
  * Another element does not wait for an answer: what was typed is sent for its
  * own element first (see studio:pick), and the panel shows the new one. The
@@ -252,16 +254,23 @@ type Field = HTMLInputElement | HTMLTextAreaElement;
 const inFile = new WeakMap<Field, string>();
 /** The texts that were refused, and why. Each stays in its field, marked, and
     its reason in the note, until the field is sent again, a change asked for
-    after the refusal is saved, or something is selected. */
+    after the refusal is saved, or something is selected. One sent before the
+    latest selection does not stay: the element is shown as the file has it. */
 interface Refused {
   text: string;
   why: string;
 }
 const refused = new Map<Field, Refused>();
-/** Why words typed were not saved, with the words (see `typedIn`). Selecting
-    something takes them from their field, so the note keeps them, to copy,
-    until the field is sent again or a later change is saved. */
+/** Why words typed were not saved, with the words (see `typedIn` and `commit`).
+    Selecting something takes them from their field, so the note keeps them, to
+    copy, until the field is sent again or a later change is saved. */
 const unsaved = new Set<string>();
+/** Keep words that were not saved. Undo by its key waits for them from now on
+    (studio-canvas, "What the keys are for"). */
+function keepWords(said: string): void {
+  unsaved.add(said);
+  note.dataset.unsaved = String(performance.now());
+}
 /** What else the changes since the last one was asked for have to say: why
     one was not made, or what a save hook said (it was saved; its backup or
     history may be missing). It stays through the readings that follow. */
@@ -331,15 +340,27 @@ inspector.addEventListener("keydown", ({ key, repeat, target }) => {
   if (key === " " && !repeat) press(target, ["keyup", "blur"]);
 });
 
-function drawNote(): void {
+/** The note: what is to be said, each in a line of its own, or `otherwise`. */
+function drawNote(otherwise = ""): void {
   const whys = [...refused.values()].map(({ why }) => why);
   // A reason said with the words typed is not said without them too.
   const said = [...unsaved];
   const alone = [...whys, ...notices].filter(
     (each) => !said.some((one) => one.startsWith(each)),
   );
-  note.textContent = [...said, ...new Set(alone)].join(" ");
-  if (unsaved.size === 0) note.removeAttribute("data-unsaved");
+  const lines = [...said, ...new Set(alone)];
+  if (lines.length === 0 && otherwise !== "") lines.push(otherwise);
+  const before = [...note.children].map((line) => line.textContent);
+  if (unsaved.size === 0) delete note.dataset.unsaved;
+  note.replaceChildren(
+    ...lines.map((each) => {
+      const line = document.createElement("p");
+      line.textContent = each;
+      return line;
+    }),
+  );
+  if (lines.some((each) => !before.includes(each)))
+    document.dispatchEvent(new Event("studio:noted"));
 }
 
 /** Show what the file has in a field. */
@@ -377,23 +398,32 @@ type Save = (text: string) => Promise<string>;
 
 /**
  * Send what a field holds, to be saved. Refused, a typed text stays, marked;
- * a color goes back, for a swatch shows only what is saved.
+ * a color goes back, for a swatch shows only what is saved. When something was
+ * selected since, a text goes back too, and the note has it.
  */
 async function commit(field: Field, save: Save): Promise<string> {
   const text = field.value;
+  const sentIn = selections;
   forgetRefused(field);
   field.defaultValue = text;
   keepPreview();
-  const why = await save(text);
+  let why = await save(text);
   if (why === "") inFile.set(field, text);
   else {
     // Unless a later text was sent: that one's answer decides.
     if (field.defaultValue === text) field.defaultValue = inFile.get(field)!;
-    if (field.value === text && field.isConnected) {
-      if (field.type === "color") field.value = field.defaultValue;
-      else {
+    const typed = field.type !== "color";
+    if (field.value === text) {
+      if (typed && field.isConnected && sentIn === selections) {
         refused.set(field, { text, why });
         field.setAttribute("aria-invalid", "true");
+      } else {
+        field.value = field.defaultValue;
+        if (typed && text.trim() !== "" && !unsaved.has(why)) {
+          why = withTyped(why, text);
+          keepWords(why);
+          drawNote();
+        }
       }
     }
     preview(previewing);
@@ -444,7 +474,7 @@ interface Answer {
     may be written or not, and `error` says so. */
 async function post(path: string, body: object): Promise<Answer> {
   try {
-    const response = await fetch(path, {
+    const response = await sendChange(path, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -505,7 +535,7 @@ function inTurn(run: () => Promise<string>): Promise<string> {
 
 /** The words a change writes, which a refusal repeats: an element's text, a
  * prop, a setting that is not a switch. A style value or a name is short and
- * stays in its field, so it is not repeated. */
+ * stays in its field, so it is repeated only when that is gone (`commit`). */
 function typedIn({ op, text, value }: Change): string {
   if (op === "text") return String(text);
   if (op !== "prop" && op !== "setting") return "";
@@ -533,18 +563,17 @@ function change(body: Change): Promise<string> {
     const typed = typedIn(body);
     if (typed === "") return why;
     const said = withTyped(why, typed);
-    unsaved.add(said);
-    // Undo by its key waits for it (studio-canvas, "What the keys are for").
-    note.setAttribute("data-unsaved", "");
+    keepWords(said);
     return said;
   });
 }
 
-/** The value as the browser reads it: `#FFF` and `#fff` are one. */
+/** The value as CSS reads it: `#FFF` and `#fff` are one, in a `var()` too. */
 function asCss(property: string, value: string): string {
   const { style } = document.createElement("i");
-  style.setProperty(property, value);
-  return style.getPropertyValue(property) || value;
+  const tidy = tidyValue(value);
+  style.setProperty(property, tidy);
+  return style.getPropertyValue(property) || tidy;
 }
 
 /** Send a change for an element, and tell the canvas its new mark. */
@@ -1518,8 +1547,7 @@ async function show(pick: Pick | null): Promise<void> {
       // broken. What a refused change said stays: it may hold the words that
       // were typed.
       hide();
-      drawNote();
-      note.textContent ||= data.error ?? "That could not be selected.";
+      drawNote(data.error ?? "That could not be selected.");
       return;
     }
     // Where the person's own changes since the page was drawn have put it.
@@ -1534,10 +1562,7 @@ async function show(pick: Pick | null): Promise<void> {
     draw(data, lastPick);
     drawNote();
   } catch {
-    if (mine === turn) {
-      drawNote();
-      note.textContent ||= "The studio's server is not answering.";
-    }
+    if (mine === turn) drawNote("The studio's server is not answering.");
   }
 }
 
@@ -1690,6 +1715,14 @@ componentSource.addEventListener("click", () => {
 /** The reading of the selection in progress, which an action waits for. */
 let reading: Promise<void> = Promise.resolve();
 
+/** What the menus and keys asked for is made, or in the queue. */
+let acted: Promise<void> = Promise.resolve();
+document.addEventListener("studio:when-saved", (event) => {
+  (event as CustomEvent<{ saved: Promise<unknown> }>).detail.saved = acted.then(
+    () => changing,
+  );
+});
+
 // The canvas's menus and keys act on the element selected when they were
 // used, once it is read, and not on one selected while it was read.
 document.addEventListener("studio:act", (event) => {
@@ -1699,7 +1732,7 @@ document.addEventListener("studio:act", (event) => {
     return;
   }
   const mine = selections;
-  void selectionRead().then(() => {
+  acted = selectionRead().then(() => {
     if (mine === selections && drawnFor === selections) {
       void change(wanted);
       return;
@@ -1903,7 +1936,7 @@ async function saveEditor(): Promise<void> {
   const text = editorText.value;
   editorNote.textContent = "Saving…";
   try {
-    const response = await fetch("/api/file", {
+    const response = await sendChange("/api/file", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ file: open.file, text, version: open.version }),

@@ -1871,6 +1871,238 @@ test("Undo by its key works again once another change is saved after words that 
   await expect.poll(source).toBe(SHELF_HTML);
 });
 
+/* ---- What the keys are for: asking to type, and what is not typing ---- */
+
+test("a component's words drawn on every card are not offered for typing on the page, and the keys leave them", async ({
+  page,
+}) => {
+  const putBack = cardSaved((html) =>
+    html.replace(
+      "</article>",
+      '  <p class="stock">In stock today</p>\n</article>',
+    ),
+  );
+  try {
+    const stock = shelf(page).getByText("In stock today");
+    await expect(stock).toHaveCount(3);
+    await drawn(page);
+    const words = readFileSync(CARD_FILE, "utf8");
+    await stock.first().dblclick();
+    await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+      "In stock today",
+    );
+    await page.getByTestId("studio-menu-edit").click();
+    const item = page.getByTestId("studio-menu-item-type-text");
+    await expect(item).toHaveAttribute("aria-disabled", "true");
+    await expect(item).toContainText(
+      "Only plain words the page writes itself, in one place, can be typed over.",
+    );
+    await page.keyboard.press("Escape");
+    await stock.first().click({ button: "right" });
+    await expect(page.getByTestId("studio-context-delete")).toBeVisible();
+    await expect(page.getByTestId("studio-context-edit-text")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await stock.first().dblclick();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("Backspace");
+    await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+      KEY_NOT_USED,
+    );
+    await onlyAdaGoes(page, SHELF_HTML);
+    expect(readFileSync(CARD_FILE, "utf8")).toBe(words);
+  } finally {
+    putBack();
+  }
+});
+
+test("Type on the page asked for while the page loads makes the keys text at once, and typing starts once it is drawn", async ({
+  page,
+}) => {
+  await linkIn(page).click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(LINK);
+  await linkIn(page).click({ button: "right" });
+  const item = page.getByTestId("studio-context-edit-text");
+  await expect(item).toBeVisible();
+  const release = await reloadHeld(page);
+  await expect(shelfFrame(page)).toHaveAttribute("data-waiting", "");
+  await item.click();
+  await page.keyboard.press("Backspace");
+  await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+    KEY_NOT_USED,
+  );
+  release();
+  await expect(linkIn(page)).toHaveAttribute(
+    "contenteditable",
+    "plaintext-only",
+  );
+  expect(source()).toBe(SHELF_HTML);
+  await linkIn(page).press("ControlOrMeta+a");
+  await page.keyboard.type("All about");
+  await page.keyboard.press("Enter");
+  await expect.poll(source).toBe(withLink("All about"));
+});
+
+for (const keys of ["ControlOrMeta+a", "End", "Shift+Home"])
+  test(`${keys}, pressed on a text that is not open for typing yet, makes Backspace text`, async ({
+    page,
+  }) => {
+    const release = await hold(page, "GET");
+    await linkIn(page).click();
+    await linkIn(page).click();
+    await page.keyboard.press(keys);
+    await page.keyboard.press("Backspace");
+    await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+      KEY_NOT_USED,
+    );
+    release();
+    await onlyAdaGoes(page, SHELF_HTML);
+  });
+
+for (const on of ["a header menu", "a button of the panel"])
+  test(`Space on ${on} presses it and leaves the keys on the element`, async ({
+    page,
+  }) => {
+    await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+    let now = SHELF_HTML;
+    if (on === "a header menu") {
+      await page.getByTestId("studio-menu-edit").focus();
+      await page.keyboard.press("Space");
+      await expect(page.getByTestId("studio-menu-edit-list")).toBeVisible();
+      await page.keyboard.press("End");
+      await page.keyboard.press("Escape");
+    } else {
+      await page.getByTestId("studio-inspector-move-ahead").focus();
+      await page.keyboard.press("Space");
+      now = SHELF_HTML.replace(GRACE + ADA, ADA + GRACE);
+      await expect.poll(source).toBe(now);
+      await drawn(page);
+    }
+    await page.keyboard.press("Delete");
+    await expect.poll(source).toBe(now.replace(GRACE, ""));
+  });
+
+/** Words typed over the link are refused, after an earlier change. */
+const refusedWords = async (page: Page) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  await page.getByTestId("studio-inspector-title").fill("Our own");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(source)
+    .toBe(SHELF_HTML.replace("Refactoring the Monolith", "Our own"));
+  await drawn(page);
+  await typeOver(page, linkIn(page), LINK);
+  await page.route(
+    "**/api/element",
+    (route) => route.fulfill({ status: 409, json: { error: "Not saved." } }),
+    { times: 1 },
+  );
+  await page.keyboard.type("Lovely words");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+    "Not saved. What you typed: Lovely words",
+  );
+  await drawn(page);
+};
+
+test("Undo by its key works again once a file is saved in the source editor after words that were refused", async ({
+  page,
+}) => {
+  await refusedWords(page);
+  const before = source();
+  await page.evaluate(() =>
+    document.dispatchEvent(
+      new CustomEvent("studio:open-file", {
+        detail: { file: "src/pages/shelf.html" },
+      }),
+    ),
+  );
+  const text = page.getByTestId("studio-source-text");
+  await expect(text).toHaveValue(before);
+  await text.fill(before.replace("<h1>Staff picks", "<h1>Staff choice"));
+  await page.getByTestId("studio-source-save").click();
+  await expect.poll(source).toContain("<h1>Staff choice");
+  await expect(page.getByTestId("studio-source-note")).toContainText("Saved");
+  await page.getByTestId("studio-source-close").click();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(source).toBe(before);
+});
+
+test("a frame moved after words that were refused takes neither their note nor the wait of Undo", async ({
+  page,
+}) => {
+  await refusedWords(page);
+  const before = source();
+  const undone: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/undo")) undone.push(request.url());
+  });
+  await shelfFrame(page).getByTestId("studio-frame-title").focus();
+  for (const key of ["ArrowRight", "ArrowLeft"]) {
+    const moved = page.waitForResponse("**/api/frame");
+    await page.keyboard.press(key);
+    await (await moved).finished();
+  }
+  await page.keyboard.press("ControlOrMeta+z");
+  // The canvas is read again after a move: by then its answer was heard.
+  await page.waitForResponse("**/api/canvas");
+  await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+    "Not saved. What you typed: Lovely words",
+  );
+  expect(undone).toEqual([]);
+  expect(source()).toBe(before);
+});
+
+test("a save answered after newer words were not saved leaves their note, and Undo by its key waits", async ({
+  page,
+}) => {
+  const heading = shelf(page).getByRole("heading", { level: 1 });
+  await typeOver(page, heading, "Staff picks");
+  const answer = await hold(page, "POST");
+  await page.keyboard.type("Our picks");
+  await typeOver(page, linkIn(page), LINK);
+  await page.keyboard.insertText("y".repeat(10_050));
+  await page.keyboard.press("Enter");
+  const status = page.getByTestId("studio-canvas-status");
+  await expect(status).toContainText("over 10,000 characters");
+  const saved = SHELF_HTML.replace("<h1>Staff picks", "<h1>Our picks");
+  answer();
+  await expect.poll(source).toBe(saved);
+  await drawn(page);
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press("Delete");
+  await expect(status).toContainText("over 10,000 characters");
+  expect(source()).toBe(saved);
+  await expect(status).toHaveAttribute("data-unsaved");
+});
+
+for (const press of ["the background", "a frame's title"])
+  test(`in a narrow window, words of the panel refused after a press on ${press} are seen`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 900 });
+    await page.goto("/");
+    await drawn(page);
+    await shelf(page).getByRole("heading", { level: 1 }).click();
+    const text = page.getByTestId("studio-inspector-text");
+    await expect(text).toHaveValue("Staff picks");
+    await text.fill("Our very own picks");
+    await page.route(
+      "**/api/element",
+      (route) => route.fulfill({ status: 409, json: { error: "Not saved." } }),
+      { times: 1 },
+    );
+    if (press === "a frame's title")
+      await shelfFrame(page).getByTestId("studio-frame-title").click();
+    else {
+      const canvas = (await page.getByTestId("studio-canvas").boundingBox())!;
+      await page.mouse.click(canvas.x + 8, canvas.y + canvas.height - 8);
+    }
+    await expect(page.getByTestId("studio-inspector")).toBeHidden();
+    const note = page.getByTestId("studio-inspector-note");
+    await expect(note).toContainText("What you typed: Our very own picks");
+    await expect(note).toBeInViewport();
+  });
+
 test("a value stepped in the panel is saved when the next press is on a frame that is still loading", async ({
   page,
 }) => {
