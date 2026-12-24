@@ -355,6 +355,10 @@ describe("a message that is not kept", () => {
     mkdirSync(".messages");
     writeFileSync(".messages/messages.db", "this is not a database");
     expect(await send(message)).toEqual([503, FAILED]);
+    // The exact words: an error's own message can repeat the visitor's.
+    expect(logged.flatMap((spy) => spy.mock.calls)).toEqual([
+      ["[messages] a message was not kept:", "ERR_SQLITE_ERROR", 26],
+    ]);
     rmSync(".messages/messages.db");
     expect(await send(message)).toEqual([201, SENT]);
   });

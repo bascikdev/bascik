@@ -17,6 +17,7 @@ import {
   titleOf,
 } from "./examples-bundle.ts";
 import { fileTree, githubUrl } from "../src/lib/examples.ts";
+import { selectFiles } from "../../skills/bascik/scripts/add-example.mjs";
 import { testIdAdvisory } from "../../skills/bascik/scripts/lib/testids.mjs";
 import { NAV } from "../src/lib/nav.ts";
 
@@ -119,6 +120,33 @@ describe("the published bundle", async () => {
     expect(needs).toEqual([
       ["contact-form.html", ["starter-site/src/api/contact.ts"]],
     ]);
+  });
+
+  it("copies the contact form whole with the documented commands, also with skills older than `needs`", () => {
+    const older = structuredClone(bundle);
+    for (const example of older.examples)
+      for (const file of example.files) delete file.needs;
+    const commandIn = (path: string, command: RegExp) =>
+      readFileSync(join(docsRoot, path), "utf8").match(command)?.[1].split(" ");
+    for (const references of [
+      commandIn(
+        "content/example-components/contact-form.md",
+        /^node \S+add-example\.mjs (contact-form.*)$/m,
+      ),
+      commandIn(
+        "../CHANGELOG.md",
+        /`add-example\.mjs (contact-form[^`]*) --force`/,
+      ),
+    ])
+      expect(
+        selectFiles(older, references ?? []).map(
+          (picked: { file: { path: string } }) => picked.file.path,
+        ),
+      ).toEqual([
+        "contact-form.html",
+        "src/api/contact.ts",
+        "src/lib/messages.ts",
+      ]);
   });
 
   it("misuse: a form whose route no example site has fails the bundle, so it is never published alone", () => {

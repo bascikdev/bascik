@@ -18,7 +18,7 @@ This docs site is static, so it has no `/api/contact` route: sending here says t
 
 ## Copy It
 
-A form is no use without the route it posts to, so `add-example.mjs contact-form` copies three files together:
+A form is no use without the route it posts to, so copy these three files together:
 
 | File                                            | What it does                                       |
 | ----------------------------------------------- | -------------------------------------------------- |
@@ -27,8 +27,12 @@ A form is no use without the route it posts to, so `add-example.mjs contact-form
 | `src/lib/messages.ts`                           | The store: keeps messages, and prints them for you |
 
 ```sh
-node .agents/skills/bascik/scripts/add-example.mjs contact-form
+node .agents/skills/bascik/scripts/add-example.mjs contact-form starter-site/src/api/contact.ts
 ```
+
+Name the route, `starter-site/src/api/contact.ts`, as well as the form. A project keeps the skills it was made with, and those from Bascik 1.3 or earlier copy the form alone when you name only `contact-form`. They also leave the route's `../lib/` import as it is: correct it by hand if your config moves `directory.api` or `scripts.importRoot`.
+
+If you copied the earlier form, which kept no message, add `--force` to replace it and its route.
 
 The default, corporate, and portfolio templates of `npm create bascik` already have a component of this name, which sends nothing, so the script stops and writes nothing. Delete `src/components/contact-form/` first, then run it. In the corporate and portfolio templates, also remove the contact form test in `e2e/app.spec.ts`: it checks the old form's own error messages.
 

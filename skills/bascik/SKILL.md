@@ -278,7 +278,7 @@ node <skill-dir>/scripts/add-example.mjs tab-group
 node <skill-dir>/scripts/add-example.mjs starter-site/src/lib/seo.ts
 ```
 
-The script downloads from bascik.dev, maps files to the project's configured folders, also copies example components a file uses, and writes nothing if any file would overwrite a different one. It prints `bascik.config.ts` and `package.json` instead of copying them.
+The script downloads from bascik.dev, maps files to the project's configured folders, also copies example components a file uses, brings a form's API route and that route's modules with it (`contact-form` adds `src/api/contact.ts` and `src/lib/messages.ts`), and writes nothing if any file would overwrite a different one. It prints `bascik.config.ts` and `package.json` instead of copying them.
 
 ## Build a new site
 
