@@ -559,6 +559,9 @@ export function collect({
       }
     }
   };
+  // The window has just changed, which can start one too: a link on its way to
+  // being hidden would still count as shown, and never be given focus.
+  if (focusLinks) still();
   const hiddenLinks = focusLinks
     ? [...document.body.querySelectorAll<HTMLAnchorElement>("a[href]")].filter(
         (link) => link.tabIndex >= 0 && away(link),

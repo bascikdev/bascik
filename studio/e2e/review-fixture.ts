@@ -16,6 +16,7 @@ const FILES = [
   "src/pages/review-wide.html",
   "src/pages/review-skip.html",
   "src/pages/review-skip-gradient.html",
+  "src/pages/review-skip-fades.html",
   "src/pages/review-drawer.html",
   "src/components/review-actions/review-actions.html",
 ];

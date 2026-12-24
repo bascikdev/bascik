@@ -330,6 +330,22 @@ test("a skip link that can be measured in dark only is counted as not checked, n
   );
 });
 
+test("a skip link that fades out as the window widens is still given focus and measured", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const result = await review(page, "review-skip-fades.html");
+  expect(
+    result.findings.map((each: { rule: string; fact: string }) => [
+      each.rule,
+      each.fact.replace(/: 1(\.0+)?:1,.*/, ""),
+    ]),
+  ).toContainEqual([
+    "contrast",
+    "<a> “Skip to content” when it has keyboard focus is #2457d6 on #2457d6",
+  ]);
+});
+
 test("a drawer that focus opens and leaves open: closed in every screenshot, and while the rest is measured", async ({
   page,
 }) => {
