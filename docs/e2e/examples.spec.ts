@@ -398,28 +398,30 @@ test.describe("built examples", () => {
       ).toHaveText(["Persuasion", "Middlemarch"]);
     });
 
-    test("contact forms validate, then post JSON with literal field names to the API route", async ({
+    // Everything else about the form is in contact-form.spec.ts.
+    test("contact forms validate and send on their own, with field names as written", async ({
       page,
     }) => {
       const form = page.getByTestId("form-b");
       await form.getByRole("button", { name: "Send" }).click();
       await expect(form.getByLabel("Name")).toBeFocused();
 
-      await form.getByLabel("Name").fill("Ada");
-      await form.getByLabel("Email").fill("ada@example.com");
-      await form
-        .getByLabel("Message")
-        .fill("Hello from the example components test.");
+      await form.getByLabel("Name").fill("Mara Quill");
+      await form.getByLabel("Email").fill("mara@example.com");
+      await form.getByLabel("Message").fill("Is Persuasion in stock?");
       const [request] = await Promise.all([
         page.waitForRequest(
           (r) => r.url().endsWith("/api/contact") && r.method() === "POST",
         ),
         form.getByRole("button", { name: "Send" }).click(),
       ]);
-      expect(request.postDataJSON()).toEqual({
-        name: "Ada",
-        email: "ada@example.com",
-        message: "Hello from the example components test.",
+      expect(
+        Object.fromEntries(new URLSearchParams(request.postData()!)),
+      ).toEqual({
+        name: "Mara Quill",
+        email: "mara@example.com",
+        message: "Is Persuasion in stock?",
+        website: "",
       });
       expect((await request.response())?.status()).toBe(201);
       await expect(form.getByRole("status")).toHaveText(
@@ -509,23 +511,6 @@ test.describe("built examples", () => {
           );
         }
       }
-    });
-
-    test("the contact page posts to the real API route", async ({ page }) => {
-      await page.goto(`${origin}/contact`);
-      await page.getByLabel("Name").fill("Ada");
-      await page.getByLabel("Email").fill("ada@example.com");
-      await page
-        .getByLabel("Message")
-        .fill("Hello from the starter site test.");
-      const [response] = await Promise.all([
-        page.waitForResponse((r) => r.url().endsWith("/api/contact")),
-        page.getByRole("button", { name: "Send" }).click(),
-      ]);
-      expect(response.status()).toBe(201);
-      await expect(page.getByRole("status")).toHaveText(
-        "Thanks. Your message was sent.",
-      );
     });
 
     test("the theme choice survives a reload with no flash", async ({

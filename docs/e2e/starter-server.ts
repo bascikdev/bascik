@@ -45,55 +45,45 @@ async function stopServer(server: ChildProcess): Promise<void> {
 }
 
 /**
- * Copy the examples, let `prepare` change the copy (add a page, edit links.ts), build the starter site, and serve
- * it. Resolves once the server answers `/`; throws with the server's output when it exits or does not answer.
+ * Serve a project that is already built, in the workspace folder `cwd`. Resolves once the server answers `/`; throws
+ * with the server's output when it exits or does not answer. Stopping it leaves the workspace.
  */
-export async function serveStarterSite(
-  prepare: (ws: Workspace) => void = () => {},
-): Promise<StarterServer> {
-  const ws = copyExamples();
-  let server: ChildProcess | undefined;
+export async function serveProject(
+  ws: Workspace,
+  cwd: string,
+): Promise<{ origin: string; stop(): Promise<void> }> {
+  const port = await freePort();
+  const origin = `http://localhost:${port}`;
+  let serverLog = "";
+  const server = spawn(
+    process.execPath,
+    [
+      join(ws.dir, "node_modules/@bascik/bascik/bin/bascik.js"),
+      "--server",
+      "--port",
+      String(port),
+    ],
+    {
+      cwd: join(ws.dir, cwd),
+      env: { ...process.env, BASCIK_SITE_URL: SITE_URL, NO_COLOR: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  server.stdout.on("data", (chunk) => {
+    serverLog += chunk;
+  });
+  server.stderr.on("data", (chunk) => {
+    serverLog += chunk;
+  });
   try {
-    prepare(ws);
-    buildStarterSite(ws);
-    const port = await freePort();
-    const origin = `http://localhost:${port}`;
-    let serverLog = "";
-    const started = spawn(
-      process.execPath,
-      [
-        join(ws.dir, "node_modules/@bascik/bascik/bin/bascik.js"),
-        "--server",
-        "--port",
-        String(port),
-      ],
-      {
-        cwd: join(ws.dir, "starter-site"),
-        env: { ...process.env, BASCIK_SITE_URL: SITE_URL, NO_COLOR: "1" },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    server = started;
-    started.stdout?.on("data", (chunk) => {
-      serverLog += chunk;
-    });
-    started.stderr?.on("data", (chunk) => {
-      serverLog += chunk;
-    });
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline) {
-      if (started.exitCode !== null)
+      if (server.exitCode !== null)
         throw new Error(`bascik --server exited early:\n${serverLog}`);
       try {
-        if ((await fetch(`${origin}/`)).ok)
-          return {
-            ws,
-            origin,
-            stop: async () => {
-              await stopServer(started);
-              ws.remove();
-            },
-          };
+        // A site with a base path answers "/" with a redirect or a 404: any answer means it is listening.
+        await fetch(`${origin}/`, { redirect: "manual" });
+        return { origin, stop: () => stopServer(server) };
       } catch {
         /* not listening yet */
       }
@@ -101,7 +91,32 @@ export async function serveStarterSite(
     }
     throw new Error(`bascik --server did not answer:\n${serverLog}`);
   } catch (error) {
-    if (server) await stopServer(server);
+    await stopServer(server);
+    throw error;
+  }
+}
+
+/**
+ * Copy the examples, let `prepare` change the copy (add a page, edit links.ts), build the starter site, and serve
+ * it.
+ */
+export async function serveStarterSite(
+  prepare: (ws: Workspace) => void = () => {},
+): Promise<StarterServer> {
+  const ws = copyExamples();
+  try {
+    prepare(ws);
+    buildStarterSite(ws);
+    const { origin, stop } = await serveProject(ws, "starter-site");
+    return {
+      ws,
+      origin,
+      stop: async () => {
+        await stop();
+        ws.remove();
+      },
+    };
+  } catch (error) {
     ws.remove();
     throw error;
   }

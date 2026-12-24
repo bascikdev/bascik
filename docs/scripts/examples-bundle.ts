@@ -6,7 +6,7 @@
  * - `examples/<name>/` with a package.json: a complete project (kind "site")
  *
  * Every file records which example components it uses, so copying part of a site also copies the components that
- * part needs.
+ * part needs. A component whose form posts to a route also records that route, so the two are copied together.
  */
 import { readFile, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -31,6 +31,11 @@ export interface ExampleFile {
    * A site's own component wins over an example component with the same name.
    */
   uses: string[];
+  /**
+   * The routes this component file's forms post to, as add-example.mjs references: "starter-site/src/api/contact.ts".
+   * The form is copied with them: a form without its route takes messages nobody gets.
+   */
+  needs?: string[];
 }
 
 export interface Example {
@@ -120,6 +125,30 @@ export function componentTagsIn(
   return [...found].sort();
 }
 
+/**
+ * The site route behind each `action="/api/..."` in a component, as "<site>/src/api/<route>.ts". Throws when no
+ * example site has the route, so a form can never be published without it. Exported for tests.
+ */
+export function routesNeededBy(
+  component: string,
+  source: string,
+  sites: Example[],
+): string[] {
+  return [...source.matchAll(/\baction="\/(api\/[^"?#]+)"/g)].map(
+    ([, route]) => {
+      const path = `src/${route}.ts`;
+      const site = sites.find(({ files }) =>
+        files.some((file) => file.path === path),
+      );
+      if (!site)
+        throw new Error(
+          `examples-bundle: ${component}.html posts to /${route}, and no example site has ${path}`,
+        );
+      return `${site.name}/${path}`;
+    },
+  );
+}
+
 /** Read every example under `examplesDir`. */
 export async function createExamplesBundle(
   examplesDir: string,
@@ -139,7 +168,7 @@ export async function createExamplesBundle(
   for (const name of componentNames) {
     const folder = join(componentsDir, name);
     const files = await Promise.all(
-      (await listFiles(folder)).map(async (path) => {
+      (await listFiles(folder)).map(async (path): Promise<ExampleFile> => {
         const content = await readFile(join(folder, path), "utf8");
         return {
           path,
@@ -213,6 +242,15 @@ export async function createExamplesBundle(
       docs,
       files,
     });
+  }
+
+  const sites = examples.filter((example) => example.kind === "site");
+  for (const { name, kind, files } of examples) {
+    if (kind !== "component") continue;
+    for (const file of files) {
+      const needs = routesNeededBy(name, file.content, sites);
+      if (needs.length) file.needs = needs;
+    }
   }
 
   return { version: BUNDLE_VERSION, examples };
