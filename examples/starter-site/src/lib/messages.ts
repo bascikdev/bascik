@@ -1,6 +1,8 @@
 // src/lib/messages.ts: where the messages from the contact form are kept. Two places, tried in this order:
 //   1. a store the host gives the site: an object named MESSAGES in its environment bindings.
 //   2. on your own server (`bascik --server`): the SQLite file .messages/messages.db in the project folder.
+//      Keep that folder on a disk that outlives restarts and deploys (a container's own disk does not), or the
+//      messages in it are lost. Back it up like anything else you cannot write again.
 // With neither, nothing is kept and the visitor is told so.
 //
 // Read the messages kept on your own server, from the project folder: node src/lib/messages.ts
@@ -20,7 +22,10 @@ export type Outcome =
 
 type Fields = Record<string, string>;
 interface HostStore {
-  /** Resolves with nothing or { ok: true } once kept. { limit }, returned or thrown, names the limit it reached. */
+  /**
+   * Resolves with nothing or { ok: true } once kept. { limit }, returned or thrown, names the limit it reached. A
+   * message sent twice arrives twice: a double press, or a second try after no answer. Keep it once.
+   */
   add(fields: Fields, options: { replyTo: string }): Promise<unknown>;
 }
 
@@ -37,22 +42,15 @@ export async function keepMessage(
   )
     return "too-long";
   const host = platform?.env?.MESSAGES as HostStore | undefined;
-  try {
-    if (host) return await keepAtHost(host, fields, replyTo);
-    if (platform?.name === "node") return keepInFile(fields);
+  if (!host && platform?.name !== "node") {
     console.error(
       "[messages] a message was not kept: this host gives the site no store. See src/lib/messages.ts",
     );
     return "no-store";
-  } catch (error) {
-    const { name, code, errcode, limit } = Object(error);
-    if (limit) return readAnswer({ limit });
-    // 13 is SQLite's "database or disk is full".
-    if (errcode === 13 || code === "ENOSPC") return "no-room";
-    // Never the error's message: it can repeat the visitor's words.
-    console.error("[messages] a message was not kept:", name, code, errcode);
-    return "failed";
   }
+  // A test run (BASCIK_CHECKS=1) gets the same answers and leaves nothing behind, in the file or at the host.
+  if (process.env.BASCIK_CHECKS === "1") return "kept";
+  return host ? keepAtHost(host, fields, replyTo) : keepInFile(fields);
 }
 
 async function keepAtHost(
@@ -72,6 +70,8 @@ async function keepAtHost(
       Promise.resolve(host.add(fields, { replyTo })).then(readAnswer),
       noAnswer,
     ]);
+  } catch (error) {
+    return readAnswer({ limit: Object(error).limit });
   } finally {
     clearTimeout(timer);
   }
@@ -83,7 +83,8 @@ function readAnswer(answer: unknown): Outcome {
   const { ok, limit } = Object(answer);
   if (LIMITS.includes(limit)) return limit;
   if (ok === true && limit === undefined) return "kept";
-  console.error("[messages] the host's store gave an answer that is not known");
+  // Nothing of the answer or the error itself: either can repeat the visitor's words.
+  console.error("[messages] the host's store did not keep a message");
   return "failed";
 }
 
@@ -94,15 +95,12 @@ const openFile = (path: string) =>
   });
 
 function keepInFile(fields: Fields): Outcome {
-  const { mkdirSync, writeFileSync } = process.getBuiltinModule("node:fs");
-  // A test run (BASCIK_CHECKS=1) does the same work in memory and leaves nothing behind.
-  const testing = process.env.BASCIK_CHECKS === "1";
-  if (!testing) {
+  let db: ReturnType<typeof openFile> | undefined;
+  try {
+    const { mkdirSync, writeFileSync } = process.getBuiltinModule("node:fs");
     mkdirSync(FOLDER, { recursive: true, mode: 0o700 });
     writeFileSync(`${FOLDER}/.gitignore`, "*\n");
-  }
-  const db = openFile(testing ? ":memory:" : FILE);
-  try {
+    db = openFile(FILE);
     db.exec(
       "CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, day TEXT, time TEXT, fields TEXT, UNIQUE (day, fields))",
     );
@@ -123,25 +121,47 @@ function keepInFile(fields: Fields): Outcome {
       "INSERT OR IGNORE INTO messages (day, time, fields) VALUES (?, ?, ?)",
     ).run(day, time, text);
     return "kept";
+  } catch (error) {
+    const { code, errcode } = Object(error);
+    // 13 is SQLite's "database or disk is full".
+    if (errcode === 13 || code === "ENOSPC") return "no-room";
+    // Never the error's message: it can repeat the visitor's words.
+    console.error("[messages] a message was not kept:", code, errcode);
+    return "failed";
   } finally {
-    db.close();
+    db?.close();
   }
 }
 
 function printMessages(): void {
-  if (!process.getBuiltinModule("node:fs").existsSync(FILE))
-    return console.log(`No messages: ${process.cwd()}/${FILE} does not exist.`);
-  const db = openFile(FILE);
-  // All of them before the first line is printed: an open read (a pager waiting for a key) would block new messages.
-  const rows = db.prepare("SELECT * FROM messages ORDER BY id").all();
-  db.close();
+  const path = `${process.cwd()}/${FILE}`;
+  const { statSync } = process.getBuiltinModule("node:fs");
+  if (!statSync(FILE, { throwIfNoEntry: false })?.size)
+    return console.log(`No messages in ${path}`);
+  let rows;
+  try {
+    const db = openFile(FILE);
+    // All of them before the first line is printed: an open read (a pager waiting for a key) would block new messages.
+    rows = db.prepare("SELECT * FROM messages ORDER BY id").all();
+    db.close();
+  } catch (error) {
+    process.exitCode = 1;
+    return console.error(
+      `Could not read ${path}: ${(error as Error).message}. If it stays so, put back your last copy of the file.`,
+    );
+  }
   for (const { id, day, time, fields } of rows) {
     console.log(`\n#${id}  ${day} ${String(time).slice(0, 5)} UTC`);
     for (const [name, value] of Object.entries(JSON.parse(String(fields))))
-      // Control characters could drive the terminal: print them as "?".
-      console.log(`${name}: ${value}`.replace(/[^\P{Cc}\n]/gu, "?"));
+      console.log(
+        `${name}: ${value}`
+          // Control characters could drive the terminal: print them as "?".
+          .replace(/[^\P{Cc}\n]/gu, "?")
+          // Set in, so no line of a message can pass for the start of another one.
+          .replace(/\n(?!\n|$)/g, "\n    "),
+      );
   }
 }
 
-// ".ts": in a Cloudflare or Netlify bundle this code can sit in the main module, and there it must not run.
-if (import.meta.main && import.meta.url.endsWith(".ts")) printMessages();
+// Only when this file is the command, never when the route imports it.
+if (import.meta.main) printMessages();

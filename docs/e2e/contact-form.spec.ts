@@ -154,6 +154,50 @@ for (const base of ["", "/shop"])
         expect(count()).toBe(1);
       });
 
+      test("words typed while a message is being sent stay, and are said not to be in it", async ({
+        page,
+      }) => {
+        await page.goto(contact);
+        const form = page.getByTestId("contact-form");
+        let release = () => {};
+        const held = new Promise<void>((resolve) => (release = resolve));
+        await page.route("**/api/contact", async (route) => {
+          await held;
+          await route.continue();
+        });
+        await fill(form);
+        await form.getByRole("button", { name: "Send" }).click();
+        await expect(form.getByRole("status")).toHaveText("Sending...");
+        const longer = { ...typed, message: `${typed.message}\nAnd Emma?` };
+        await fill(form, longer);
+        release();
+        await expect(form.getByRole("status")).toHaveText(
+          `${SENT} What you changed while it was being sent is still here and was not sent.`,
+        );
+        await expectWords(form, longer);
+        expect(read()).not.toContain("Emma");
+      });
+
+      test("a form service on another site gets the post itself and shows its own answer", async ({
+        page,
+      }) => {
+        await page.goto(contact);
+        const form = page.getByTestId("contact-form");
+        await form.evaluate((element: HTMLFormElement) => {
+          element.action = "https://forms.example/harbor-books";
+        });
+        let posted: string | null = null;
+        await page.route("https://forms.example/**", (route) => {
+          posted = route.request().postData();
+          return route.fulfill({ contentType: "text/html", body: "Thank you" });
+        });
+        await fill(form);
+        await form.getByRole("button", { name: "Send" }).click();
+        await expect(page.getByText("Thank you")).toBeVisible();
+        const fields = new URLSearchParams(posted ?? "");
+        expect(fields.get("email")).toBe(typed.email);
+      });
+
       test("a store that fails keeps the words, and sending again works once it is repaired", async ({
         page,
       }) => {
@@ -172,7 +216,9 @@ for (const base of ["", "/shop"])
         await form.getByRole("button", { name: "Send" }).click();
         await expect(form.getByRole("status")).toHaveText(SENT);
         expect(read()).toContain(`name: ${typed.name}\n`);
-        expect(read()).toContain(`message: ${typed.message}\n`);
+        expect(read()).toContain(
+          `message: ${typed.message.replace("\n", "\n    ")}\n`,
+        );
       });
 
       test("misuse: no answer, a server's own error page, its size limit, and an answer that is not the route's", async ({
@@ -246,6 +292,25 @@ for (const base of ["", "/shop"])
         await expect(page).toHaveURL(`${site.origin}${base}/`);
       });
 
+      test("misuse: a pasted text far too long is refused by the route with the words, never by the server without them", async ({
+        page,
+      }) => {
+        await page.goto(contact);
+        const form = page.getByTestId("contact-form");
+        await fill(form);
+        await form.getByTestId("contact-form-message").focus();
+        // Each of these is nine bytes in a form post: 1.8 MB, over the server's own limit of 1 MB.
+        await page.keyboard.insertText("語".repeat(200_000));
+        await form.getByRole("button", { name: "Send" }).click();
+        await expect(
+          page.getByText("Your message was not sent. It is too long."),
+        ).toBeVisible();
+        const words = await page.getByLabel("message").inputValue();
+        expect(words).toHaveLength(100_000);
+        expect(words.startsWith(typed.message)).toBe(true);
+        expect(existsSync(store())).toBe(false);
+      });
+
       test("a store that fails shows a page with every word, and Send again works once it is repaired", async ({
         page,
       }) => {
@@ -268,7 +333,9 @@ for (const base of ["", "/shop"])
         await page.keyboard.press("Enter");
         await expect(page.getByText(SENT)).toBeVisible();
         expect(count()).toBe(1);
-        expect(read()).toContain(`message: ${typed.message}\n`);
+        expect(read()).toContain(
+          `message: ${typed.message.replace("\n", "\n    ")}\n`,
+        );
       });
     });
 

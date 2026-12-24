@@ -3,14 +3,21 @@ A contact form that says "sent" only after the message is kept, and keeps every 
 -->
 <style>
   .form {
+    /* Your site's tokens, by the starter site's names or those of the create-bascik templates. */
+    --form-accent: var(--color-accent, var(--accent, var(--brand, #2457d6)));
+    --form-radius: var(--radius, var(--r-sm, 0.5rem));
+    --form-danger: var(
+      --color-danger,
+      var(--danger, var(--error, light-dark(#b42318, #ff8a80)))
+    );
     display: grid;
     gap: 1rem;
     max-width: 32rem;
     padding: 1.5rem;
-    border-radius: var(--radius, 0.5rem);
+    border-radius: var(--form-radius);
     background: var(
       --color-surface,
-      color-mix(in srgb, currentColor 8%, transparent)
+      var(--surface, color-mix(in srgb, currentColor 8%, transparent))
     );
   }
 
@@ -19,23 +26,31 @@ A contact form that says "sent" only after the message is kept, and keeps every 
     gap: 0.25rem;
   }
 
+  .input,
+  .submit {
+    min-height: 2.75rem;
+  }
+
   .input {
     padding: 0.5rem 0.75rem;
     border: 1px solid
-      var(--color-border, color-mix(in srgb, currentColor 30%, transparent));
-    border-radius: var(--radius, 0.5rem);
-    background: var(--color-bg, Field);
+      var(
+        --color-border,
+        var(--border, color-mix(in srgb, currentColor 30%, transparent))
+      );
+    border-radius: var(--form-radius);
+    background: var(--color-bg, var(--bg, Field));
     color: inherit;
     font: inherit;
   }
 
   .input:focus-visible {
-    outline: 2px solid var(--color-accent, currentColor);
+    outline: 2px solid currentColor;
     outline-offset: 1px;
   }
 
   .input:user-invalid {
-    outline: 2px solid var(--color-danger, #c62828);
+    outline: 2px solid var(--form-danger);
   }
 
   .trap {
@@ -46,9 +61,12 @@ A contact form that says "sent" only after the message is kept, and keeps every 
     justify-self: start;
     padding: 0.5rem 1.25rem;
     border: 0;
-    border-radius: var(--radius, 0.5rem);
-    background: var(--color-accent, #2457d6);
-    color: var(--color-accent-contrast, #ffffff);
+    border-radius: var(--form-radius);
+    background: var(--form-accent);
+    color: var(
+      --color-accent-contrast,
+      var(--on-accent, var(--on-brand, #ffffff))
+    );
     font: inherit;
     font-weight: 600;
     cursor: pointer;
@@ -64,7 +82,7 @@ A contact form that says "sent" only after the message is kept, and keeps every 
   }
 
   .status[data-state="not-sent"] {
-    color: var(--color-danger, light-dark(#b42318, #ff8a80));
+    color: var(--form-danger);
   }
 </style>
 <!-- Bascik ships name as written, so the server receives the keys name, email and message. -->
@@ -100,11 +118,13 @@ A contact form that says "sent" only after the message is kept, and keeps every 
   </div>
   <div class="field">
     <label for="message">Message</label>
+    <!-- Far over what the route takes, so a longer paste is refused in words and never cut short and sent. -->
     <textarea
       class="input"
       id="message"
       name="message"
       rows="5"
+      maxlength="100000"
       required
       data-testid="contact-form-message"
     ></textarea>
@@ -132,32 +152,44 @@ A contact form that says "sent" only after the message is kept, and keeps every 
   const status = document.getElementById("status") as HTMLElement;
   let sending = false;
 
+  // The same encoding a browser without JavaScript sends, so the route reads one kind of post.
+  const words = () =>
+    new URLSearchParams(
+      [...new FormData(form)].map(([name, value]) => [name, String(value)]),
+    );
+
   const say = (text: string, state: "sending" | "sent" | "not-sent") => {
     status.textContent = text;
     status.dataset.state = state;
   };
 
   form.addEventListener("submit", async (event: SubmitEvent) => {
+    // A form service on another site shows its own answer: let the browser go there.
+    if (new URL(form.action).origin !== location.origin) return;
     event.preventDefault();
     if (sending) return;
     sending = true;
     say("Sending...", "sending");
+    const body = words();
     try {
       const response = await fetch(form.action, {
         method: "POST",
         headers: { accept: "application/json" },
-        // The same encoding a browser without JavaScript sends, so the route reads one kind of post.
-        body: new URLSearchParams(
-          [...new FormData(form)].map(([name, value]) => [name, String(value)]),
-        ),
+        body,
         signal: AbortSignal.timeout(20_000),
       });
       const isJson = response.headers.get("content-type")?.includes("json");
       const { message } = isJson ? await response.json() : {};
       // Only the route's own answer can say "sent".
       if (message && response.status === 201) {
-        form.reset();
-        say(message, "sent");
+        const typedSince = String(words()) !== String(body);
+        if (!typedSince) form.reset();
+        say(
+          typedSince
+            ? `${message} What you changed while it was being sent is still here and was not sent.`
+            : message,
+          "sent",
+        );
       } else if (message) say(message, "not-sent");
       else if (response.status === 413)
         say(

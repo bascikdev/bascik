@@ -369,6 +369,7 @@ test.describe('Starter App E2E Tests', () => {
     await page.goto('/contact');
     await page.getByTestId('contact-form-name').fill('collin');
     await page.getByTestId('contact-form-email').fill('collin@example.com');
+    await page.getByTestId('contact-form-message').fill('Hello from the browser test.');
     await page.getByTestId('contact-form-submit').click();
     await expect(page).toHaveURL('/contact');
     await expect(page.getByTestId('contact-form-status')).toBeVisible();

@@ -520,7 +520,7 @@ ul.prose strong { color: var(--text); }
 
 /* ── Phone width ── */
 @media (max-width: 760px) {
-  .container { padding: 0 22px; }
+  .container { padding-inline: 22px; }
   .section { padding: 56px 0; }
   .contact-layout { grid-template-columns: minmax(0, 1fr); }
 }

@@ -46,12 +46,13 @@ async function stopServer(server: ChildProcess): Promise<void> {
 
 /**
  * Serve a project that is already built, in the workspace folder `cwd`. Resolves once the server answers `/`; throws
- * with the server's output when it exits or does not answer. Stopping it leaves the workspace.
+ * with the server's output when it exits or does not answer. `log()` is what the server has printed so far. Stopping
+ * it leaves the workspace.
  */
 export async function serveProject(
   ws: Workspace,
   cwd: string,
-): Promise<{ origin: string; stop(): Promise<void> }> {
+): Promise<{ origin: string; log(): string; stop(): Promise<void> }> {
   const port = await freePort();
   const origin = `http://localhost:${port}`;
   let serverLog = "";
@@ -83,7 +84,11 @@ export async function serveProject(
       try {
         // A site with a base path answers "/" with a redirect or a 404: any answer means it is listening.
         await fetch(`${origin}/`, { redirect: "manual" });
-        return { origin, stop: () => stopServer(server) };
+        return {
+          origin,
+          log: () => serverLog,
+          stop: () => stopServer(server),
+        };
       } catch {
         /* not listening yet */
       }

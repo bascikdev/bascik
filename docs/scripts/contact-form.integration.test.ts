@@ -2,7 +2,7 @@
 // served with bascik --server and used: the message is kept, the owner reads it with the documented command, and
 // neither the server nor git gives it away. The route's own cases are in contact-form.test.ts.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { serveProject } from "../e2e/starter-server.ts";
@@ -10,6 +10,7 @@ import {
   SITE_URL,
   createWorkspace,
   output,
+  repoRoot,
   skillsDir,
   writeExamplesBundle,
   type Workspace,
@@ -105,9 +106,31 @@ describe("add-example.mjs contact-form, then bascik --server", () => {
   });
 
   it("tells an owner with no messages so", () => {
-    expect(read().stdout).toMatch(
-      /^No messages: .*[\\/]\.messages\/messages\.db does not exist\.\n$/,
-    );
+    const none = /^No messages in .*[\\/]\.messages\/messages\.db\n$/;
+    expect(read().stdout).toMatch(none);
+    // The server was stopped between creating the file and writing in it.
+    ws.write("site/.messages/messages.db", "");
+    expect(read().stdout).toMatch(none);
+  });
+
+  it("the docs page and the starter's README name the reading command", () => {
+    for (const path of [
+      "docs/content/example-components/contact-form.md",
+      "examples/starter-site/README.md",
+    ])
+      expect(readFileSync(join(repoRoot, path), "utf8"), path).toContain(
+        "node src/lib/messages.ts",
+      );
+  });
+
+  it("misuse: a damaged file is one plain sentence to the owner, not a stack trace", () => {
+    const file = join(ws.dir, "site/.messages/messages.db");
+    writeFileSync(file, "this is not a database");
+    const { status, stdout, stderr } = read();
+    rmSync(file);
+    expect(status).toBe(1);
+    expect(stdout).toBe("");
+    expect(stderr).toMatch(/^Could not read .*messages\.db: .+\n$/);
   });
 
   it("keeps a message sent with and without the script, and the owner reads both", async () => {
@@ -121,8 +144,9 @@ describe("add-example.mjs contact-form, then bascik --server", () => {
     const plain = await post(server.origin, {
       ...message,
       // A terminal escape, which would turn the owner's screen red, and a bell.
-      message: "Second\nline \u001b[31mred\u0007",
-      "favorite-genre": "Poetry",
+      // Then lines that look like another message, in a value and in a name.
+      message: "Second\nline \u001b[31mred\u0007\n\n#3  2026-12-24 10:00 UTC",
+      "genre\n#4": "Poetry",
     });
     expect(plain.status).toBe(303);
     // The server may write the address in full, on this site.
@@ -144,9 +168,24 @@ message: Is Persuasion in stock?
 name: Mara Quill
 email: mara@example.com
 message: Second
-line ?[31mred?
-favorite-genre: Poetry
+    line ?[31mred?
+
+    #3  <time>
+genre
+    #4: Poetry
 `);
+  });
+
+  it("never prints a kept message in the server's own output, also after a restart", async () => {
+    const before = server.log();
+    await server.stop();
+    server = await serveProject(ws, "site");
+    // The route, and so its store, is loaded by the first post.
+    const response = await post(server.origin, message, {
+      accept: "application/json",
+    });
+    expect(response.status).toBe(201);
+    expect(before + server.log()).not.toMatch(/Mara|Persuasion|messages\.db/);
   });
 
   it("never serves the file, however its address is written", async () => {

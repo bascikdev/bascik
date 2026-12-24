@@ -3,6 +3,8 @@
 // logged. The form in a browser is in e2e/contact-form.spec.ts; the real server, the copied files and the reading
 // command are in contact-form.integration.test.ts; the hosted runtimes are in each adapter's
 // contact-form.integration.test.ts.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -166,10 +168,76 @@ describe("a message that is kept", () => {
     expect(kept()).toHaveLength(2);
   });
 
-  it("in a test run (BASCIK_CHECKS=1) gets the same answer and leaves nothing behind", async () => {
+  it("in a test run (BASCIK_CHECKS=1) gets the same answers and leaves nothing behind, here or at the host", async () => {
     vi.stubEnv("BASCIK_CHECKS", "1");
-    expect(await send(message)).toEqual([201, SENT]);
+    const add = vi.fn();
+    for (const context of [OWN_SERVER, host(add)]) {
+      expect(await send(message, context)).toEqual([201, SENT]);
+      expect((await send({ ...message, email: "mara" }, context))[0]).toBe(422);
+    }
+    expect((await send(message, {}))[0]).toBe(503);
     expect(existsSync(".messages")).toBe(false);
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it("waits while another program has the file", async () => {
+    await send(message);
+    // Another process: this one cannot free the file while it waits.
+    const other = spawn(process.execPath, [
+      "--input-type=module",
+      "--eval",
+      `import { DatabaseSync } from "node:sqlite";
+       const db = new DatabaseSync(".messages/messages.db");
+       db.exec("BEGIN IMMEDIATE");
+       console.log("held");
+       setTimeout(() => db.exec("COMMIT"), 300);`,
+    ]);
+    const ended = once(other, "exit");
+    await once(other.stdout, "data");
+    expect((await send({ ...message, message: "And Emma?" }))[0]).toBe(201);
+    await ended;
+    expect(kept()).toHaveLength(2);
+  });
+
+  it("is kept once when a second server process keeps the same message at the same moment", async () => {
+    await send({ ...message, message: "And Emma?" });
+    const { prepare } = DatabaseSync.prototype;
+    let raced = false;
+    vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      // The other process gets in after this one has looked for a repeat, and before it writes.
+      if (sql.startsWith("INSERT") && !raced) {
+        raced = true;
+        const other = new DatabaseSync(".messages/messages.db");
+        const day = new Date().toISOString().split("T")[0];
+        prepare
+          .call(other, "INSERT INTO messages (day, fields) VALUES (?, ?)")
+          .run(day, JSON.stringify(message));
+        other.close();
+      }
+      return prepare.call(this, sql);
+    });
+    expect(await send(message)).toEqual([201, SENT]);
+    expect(raced).toBe(true);
+    expect(kept()).toHaveLength(2);
+  });
+
+  it("closes the file each time, kept or not", async () => {
+    const { exec } = DatabaseSync.prototype;
+    const opened: DatabaseSync[] = [];
+    vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      opened.push(this);
+      exec.call(this, sql);
+    });
+    expect((await send(message))[0]).toBe(201);
+    writeFileSync(".messages/messages.db", "this is not a database");
+    expect((await send(message))[0]).toBe(503);
+    expect(opened.map((db) => db.isOpen)).toEqual([false, false]);
   });
 });
 
@@ -375,6 +443,8 @@ describe("a message that is not kept", () => {
     it.each([
       [new Error("could not keep: Mara Quill, Is Persuasion in stock?")],
       ["Mara Quill"],
+      // A store that throws the message itself: "name" is the visitor's, not an error's.
+      [message],
       [undefined],
       [null],
     ])("misuse: a store that fails with %o", async (reason) => {
@@ -467,11 +537,12 @@ describe("without JavaScript, a page with every word", () => {
     expect(elements(parse(page)).map((e) => e.tagName)).not.toContain("script");
   });
 
-  it("holds them when the store fails and when the message is too long", async () => {
+  it("holds them when the store fails, when the message is too long, and when a field is empty", async () => {
     const long = { ...message, message: "long ".repeat(50_000).trim() };
     for (const [fields, status] of [
       [message, 503],
       [long, 413],
+      [{ ...message, name: "" }, 422],
     ] as const) {
       const response = await POST(request(fields), {
         platform: { name: "netlify" },
@@ -485,6 +556,8 @@ describe("without JavaScript, a page with every word", () => {
     const page = GET(new Request("http://books.test/api/contact"));
     expect(page.status).toBe(404);
     const text = await page.text();
+    // A page about one message is nothing for a search engine to list.
+    expect(text).toContain('<meta name="robots" content="noindex" />');
     expect(text).toContain("No message was sent from this page.");
     expect(text).not.toContain(SENT);
   });
@@ -520,9 +593,14 @@ describe("junk", () => {
         403,
         "Your message was not sent. It came from a page on another website. Please use the form on this website.",
       ]);
+      // A person can meet this too, behind a proxy that changes Host: without JavaScript their words are in the page.
       const page = await POST(request(message, headers), OWN_SERVER);
-      // Repeating the words would let another site fill in this site's form.
-      expect(await page.text()).not.toContain("Mara");
+      expect(page.status).toBe(403);
+      expect(await page.text()).toContain("Is Persuasion in stock?</textarea>");
+      // Junk from another site is refused too, not answered as if it worked.
+      expect(
+        (await send({ ...message, website: "x" }, OWN_SERVER, headers))[0],
+      ).toBe(403);
       expect(kept()).toEqual([]);
     },
   );

@@ -58,13 +58,11 @@ export const POST = async (
   request: Request,
   { platform }: Context = {},
 ): Promise<Response> => {
-  if (isFromOtherSite(request)) return refuse(request, "other-site", {});
   const body = await request.text();
   if (body.split("&", MOST_NAMES_READ + 1).length > MOST_NAMES_READ)
     return refuse(request, "too-long", {});
   const form = new URLSearchParams(body);
-  // Junk: answered as if it worked, never kept.
-  if (form.get(TRAP)) return thank(request);
+  const trapped = form.get(TRAP);
   form.delete(TRAP);
 
   const fields: Record<string, string> = Object.fromEntries(
@@ -74,6 +72,9 @@ export const POST = async (
       form.getAll(name).join(", ").replaceAll("\r\n", "\n").trim(),
     ]),
   );
+  if (isFromOtherSite(request)) return refuse(request, "other-site", fields);
+  // Junk: answered as if it worked, never kept.
+  if (trapped) return thank(request);
   if (!fields.name || !fields.email || !fields.message)
     return refuse(request, "incomplete", fields);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.email))
@@ -93,7 +94,8 @@ function isFromOtherSite(request: Request): boolean {
   const site = request.headers.get("sec-fetch-site");
   if (site) return site !== "same-origin" && site !== "none";
   const origin = request.headers.get("origin");
-  // Hosts only: behind a proxy that ends https, the page is https and this request is http.
+  // Hosts only: behind a proxy that ends https, the page is https and this request is http. The proxy must pass on
+  // the Host the visitor used (nginx: proxy_set_header Host $http_host), or every post over plain http is refused.
   return (
     origin !== null &&
     origin.replace(/^https?:\/\//, "") !== new URL(request.url).host
@@ -121,7 +123,8 @@ function refuse(
   const inputs = Object.entries(fields).map(([name, value]) =>
     name === "message" || value.includes("\n")
       ? html`<label
-          >${name}<textarea name="${name}" rows="8">${value}</textarea>
+          >${name}<textarea name="${name}" rows="8" maxlength="100000">
+${value}</textarea>
         </label>`
       : html`<label>${name}<input name="${name}" value="${value}" /></label>`,
   );
