@@ -60,6 +60,55 @@ describe("scanScript single-pass extraction matches the two separate calls", () 
   });
 });
 
+describe("scanScript environmentReads", () => {
+  const reads = (source: string) => scanScript(source).environmentReads;
+
+  it.each([
+    ["process.env.BRAND", ["BRAND"]],
+    ["process.env.BRAND ?? 'x'", ["BRAND"]],
+    ["process.env.BRAND === 'acme'", ["BRAND"]],
+    ["process.env.BRAND!.length", ["BRAND"]],
+    ["process.env?.BRAND", ["BRAND"]],
+    ["process?.env?.BRAND", ["BRAND"]],
+    [
+      "process.env['BRAND'] + process.env[\"SITE_NAME\"]",
+      ["BRAND", "SITE_NAME"],
+    ],
+    ["process.env?.['BRAND']", ["BRAND"]],
+    ["globalThis.process.env.BRAND", ["BRAND"]],
+    ["process\n  .env\n  .BRAND", ["BRAND"]],
+    ["process.env.A + process.env.B + process.env.A", ["A", "B"]],
+    ["`<b>${process.env.BRAND}</b>`", ["BRAND"]],
+    ["process.env.BRAND ||= 'x'", ["BRAND"]],
+    ["const { BRAND } = process.env;", ["BRAND"]],
+    [
+      "const { BRAND, SITE_NAME: name = pick(one, two), LOGO = 'a', ...rest } = process.env;",
+      ["BRAND", "SITE_NAME", "LOGO"],
+    ],
+    ["const { 'BRAND': brand } = process.env;", ["BRAND"]],
+  ])("finds the reads in %s", (source, names) => {
+    expect(reads(source)).toEqual(names);
+  });
+
+  it.each([
+    "// process.env.BRAND",
+    "/* const { BRAND } = process.env */",
+    "'process.env.BRAND'",
+    "`process.env.BRAND`",
+    "/process.env.BRAND/",
+    "process.env.BRAND = 'x'",
+    "process.env[name]",
+    "process.env",
+    "({ ...process.env })",
+    "const { length } = process.env.BRAND = ''",
+    "const { BRAND } = settings; run(process.env);",
+    "process.environment.BRAND",
+    "import.meta.env.BRAND",
+  ])("finds none in %s", (source) => {
+    expect(reads(source)).toEqual([]);
+  });
+});
+
 describe("char-code predicates are exhaustively equivalent to their regexes over the BMP", () => {
   const cases: [string, (code: number) => boolean, RegExp][] = [
     ["isSpace ~ /\\s/", __charClassesForTests.isSpace, /\s/],

@@ -616,9 +616,9 @@ export default defineConfig({
 
 ### Declaring environment inputs
 
-Environment variables are not part of the cache key by default, so a script that reads `process.env` would otherwise reuse stale cached output when the variable changes.
+A variable of your own is not part of the cache key until you declare it, so a build with a new value can reuse old output: another brand's logo, say.
 
-Declare the exact variable names you read in `scripts.cache.environment` to fold their resolved values into the cache key:
+Declare the names you read in `scripts.cache.environment`:
 
 ```ts
 // bascik.config.ts
@@ -634,7 +634,7 @@ export default defineConfig({
 });
 ```
 
-When a declared variable's value changes, the cache key changes and the script re-runs. Unchanged values reuse the cached output.
+When a declared variable's value changes, the script re-runs. Unchanged values reuse the cached output.
 
 - Only exact names are supported; globs are not.
 - The resolved value reflects the same precedence as the rest of Bascik: a real shell environment variable beats a `.env` file value, and a later `--env-file` beats an earlier one.
@@ -642,9 +642,7 @@ When a declared variable's value changes, the cache key changes and the script r
 - Missing and empty are distinct: a variable that is unset produces a different key than one set to an empty string.
 - Declaration order does not matter; the key is deterministic.
 
-When `scripts.cache.environment` is configured, Bascik warns about statically visible `process.env.NAME` reads that are not declared, so you can catch a variable you forgot to add.
-
-The warning is advisory only and never fails the build. It does not fire when the declaration is absent, so existing projects see no new noise.
+Bascik warns once about each variable you did not declare, and names it. It sees `process.env.NAME`, `process.env["NAME"]`, and `const { NAME } = process.env` in the script and the local files it imports. The warning never fails the build. Variables Bascik sets, such as `BASCIK_PAGE_PATH`, need no declaration.
 
 To clear the cache manually:
 

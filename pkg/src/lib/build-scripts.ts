@@ -60,7 +60,7 @@ import {
   padToSourcePosition,
 } from "./directive-source.ts";
 import { BascikConfig } from "./config.ts";
-import { getSiteUrl } from "./environment.ts";
+import { getSiteUrl, VARIABLES_BASCIK_SETS } from "./environment.ts";
 import { cleanStackTrace, remapRewrittenColumns } from "./stack-trace.ts";
 import { computePagePath } from "./routes.ts";
 import { echoScriptOutput, runDirectiveHandler } from "./script-runner.ts";
@@ -99,6 +99,7 @@ import { originMarkersOn, scriptOriginFromTag } from "./dev-origin-markers.ts";
 import { scriptOpenerPrefixStart } from "./element-content-scan.ts";
 import { SEAM_SEPARATOR } from "./html-scanner.ts";
 import { readVersion } from "./version.ts";
+import { warnOnce } from "./warn-once.ts";
 import {
   ATTR,
   ANY_BUILD_FLAG,
@@ -163,8 +164,6 @@ const BUILD_STREAM_CONFLICT_RE = new RegExp(
   "i",
 );
 
-const PROCESS_ENV_READ_RE = /\bprocess\.env\.([A-Za-z_$][A-Za-z0-9_$]*)\b/g;
-
 // ─── Build-script output cache ───────────────────────────────────────────────
 // Caches child-process output on disk, keyed by a SHA-256 hash of the script
 // content plus the content of any local files it references. Subsequent builds
@@ -219,12 +218,17 @@ const memoizedPageContextReads = new Map<string, boolean>();
 export const MAX_DEPENDENCY_SCANS = 1024;
 // Per-text cap on distinct resolution contexts (base directory, import root, cwd).
 const MAX_DEPENDENCY_SCAN_CONTEXTS = 64;
-// source text -> resolution context -> extracted dependencies. A scan is a pure
+/** What one source text refers to: local files, and environment variables by name. */
+interface DependencyScan {
+  files: readonly string[];
+  environmentReads: readonly string[];
+}
+// source text -> resolution context -> what it refers to. A scan is a pure
 // function of exactly these inputs (`resolveSpecifierPath` does no I/O), so a
 // hit can never be stale: changed file content is a different key. Clears only
 // reclaim memory. Keying by the text itself lets lookups of a dependency's
 // content (the string `depContentCache` retains) reuse its cached string hash.
-const dependencyScanCache = new Map<string, Map<string, readonly string[]>>();
+const dependencyScanCache = new Map<string, Map<string, DependencyScan>>();
 // Reverse index: dependency (project-relative key) -> the output cache keys
 // whose hash folded that dependency's content in. Lets a per-path clear drop
 // exactly the memoized outputs that read the changed file (prompt 139). Kept
@@ -461,14 +465,22 @@ export const extractScriptDeps = (
   script: string,
   esmBaseDir: string = process.cwd(),
   options: ImportRootOptions = {},
-): string[] => {
-  const importRoot = options.importRoot ?? getImportRoot();
+  // Callers own the returned array; the memoized one is never exposed.
+): string[] => [
+  ...scanDependencies(script, esmBaseDir, options.importRoot ?? getImportRoot())
+    .files,
+];
+
+const scanDependencies = (
+  script: string,
+  esmBaseDir: string,
+  importRoot: string,
+): DependencyScan => {
   const context = `${esmBaseDir}\0${importRoot}\0${process.cwd()}`;
   let contexts = dependencyScanCache.get(script);
   const hit = contexts?.get(context);
-  // Callers own the returned array; the memoized one is never exposed.
-  if (hit) return [...hit];
-  const deps = scanScriptDeps(script, esmBaseDir, importRoot);
+  if (hit) return hit;
+  const scan = scanScriptDeps(script, esmBaseDir, importRoot);
   if (!contexts) {
     while (dependencyScanCache.size >= MAX_DEPENDENCY_SCANS) {
       dependencyScanCache.delete(
@@ -480,19 +492,20 @@ export const extractScriptDeps = (
   }
   if (contexts.size >= MAX_DEPENDENCY_SCAN_CONTEXTS)
     contexts.delete(contexts.keys().next().value as string);
-  contexts.set(context, deps);
-  return [...deps];
+  contexts.set(context, scan);
+  return scan;
 };
 
 const scanScriptDeps = (
   script: string,
   esmBaseDir: string,
   importRoot: string,
-): string[] => {
+): DependencyScan => {
   const seen = new Set<string>();
 
-  // One tokenization pass serves both extractions (prompt 82).
-  const { moduleSpecifiers, callArgumentLiterals } = scanScript(script);
+  // One tokenization pass serves every extraction (prompt 82).
+  const { moduleSpecifiers, callArgumentLiterals, environmentReads } =
+    scanScript(script);
   const moduleRanges = new Set(
     moduleSpecifiers.map(({ start, end }) => `${start}:${end}`),
   );
@@ -517,7 +530,7 @@ const scanScriptDeps = (
     if (moduleRanges.has(`${start}:${end}`)) continue;
     seen.add(specifier);
   }
-  return [...seen];
+  return { files: [...seen], environmentReads };
 };
 
 export const resolveBuildScriptImports = (
@@ -529,21 +542,28 @@ export const resolveBuildScriptImports = (
     importRoot: options.importRoot ?? getImportRoot(),
   });
 
+const CODE_FILE_RE = /\.[cm]?[jt]sx?$/;
+
 /**
- * Return the names of statically visible `process.env.NAME` reads in `script`
- * that are NOT declared in `scripts.cache.environment`. Only called when the
- * environment declaration is configured, so projects that never declare env
- * inputs get no warning. Never fails a build; the caller warns once per name.
+ * Warn, once per variable and run, about each environment variable that
+ * `file` reads and the cache key leaves out: a build with another value can
+ * reuse output made with the old one. Advisory only; it never fails a build.
+ * Called only for scripts whose output is cached.
  */
-export const detectUndeclaredEnvReads = (script: string): string[] => {
-  const declared = new Set(BascikConfig.scripts?.cache?.environment ?? []);
-  if (declared.size === 0) return [];
-  const seen = new Set<string>();
-  for (const match of script.matchAll(PROCESS_ENV_READ_RE)) {
-    const name = match[1];
-    if (!declared.has(name)) seen.add(name);
+const warnUndeclaredEnvironment = (
+  reads: readonly string[],
+  file: string,
+): void => {
+  const declared = BascikConfig.scripts?.cache?.environment;
+  for (const name of reads) {
+    if (VARIABLES_BASCIK_SETS.has(name) || declared?.includes(name)) continue;
+    warnOnce(
+      `undeclared-environment:${name}`,
+      `[bascik] warning: a build script reads process.env.${name} (in "${file}") but "${name}" is not declared in scripts.cache.environment, ` +
+        `so a build with another value can reuse old output. Add "${name}" to scripts.cache.environment in bascik.config.ts. ` +
+        `See https://bascik.dev/scripts/build#declaring-environment-inputs`,
+    );
   }
-  return [...seen];
 };
 
 const computeScriptCacheKey = async (
@@ -596,7 +616,7 @@ const computeScriptCacheKey = async (
   }
 
   const visited = new Set<string>();
-  const queue = [...extractScriptDeps(script, baseDir, { importRoot })];
+  const queue = [...scanDependencies(script, baseDir, importRoot).files];
   let readsContextFile = CONTEXT_FILE_ENV_RE.test(script);
 
   while (queue.length > 0) {
@@ -616,8 +636,11 @@ const computeScriptCacheKey = async (
 
       // Scan file content for nested dependencies relative to the file's directory
       const fileDir = dirname(absPath);
-      const nested = extractScriptDeps(content, fileDir, { importRoot });
-      for (const n of nested) {
+      const nested = scanDependencies(content, fileDir, importRoot);
+      // A Markdown or JSON file that mentions a variable does not read it.
+      if (CODE_FILE_RE.test(relKey))
+        warnUndeclaredEnvironment(nested.environmentReads, relKey);
+      for (const n of nested.files) {
         if (!visited.has(n)) queue.push(n);
       }
     } catch {
@@ -1049,18 +1072,6 @@ export const executeBuildScripts = async (
       return annotateLeadingSlash(err);
     }
 
-    // When `scripts.cache.environment` is configured, warn about statically
-    // visible `process.env.NAME` reads that are not declared. This is advisory
-    // only: it never fails the build, and it only fires when the declaration
-    // is present so existing projects see no new noise (Option A).
-    if (BascikConfig.scripts?.cache?.environment?.length) {
-      for (const name of detectUndeclaredEnvReads(trimmedScript)) {
-        console.warn(
-          `[bascik] warning: build script reads process.env.${name} but "${name}" is not declared in scripts.cache.environment; its value is not part of the cache key.`,
-        );
-      }
-    }
-
     // A script whose effective dependency graph static analysis cannot know
     // (a dynamic import of a non-literal, computed at runtime) is classified
     // NON-cacheable rather than mis-keyed: we re-run it always and never write
@@ -1070,6 +1081,12 @@ export const executeBuildScripts = async (
     // so an author whose script reads them must disable caching for the page
     // (scripts.cache.exclude) or treat it as non-repeatable.
     const scriptIsNonCacheable = hasDynamicImport(trimmedScript) && useCache;
+    if (useCache && !scriptIsNonCacheable)
+      warnUndeclaredEnvironment(
+        scanDependencies(trimmedScript, scriptBaseDir, importRoot)
+          .environmentReads,
+        moduleSourcePath,
+      );
     const computeKey =
       useCache && !scriptIsNonCacheable
         ? await computeScriptCacheKey(

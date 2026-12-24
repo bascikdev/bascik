@@ -29,6 +29,41 @@ import { resolveCliAction } from "./cli.ts";
 
 export const SITE_URL_ENV_VAR = "BASCIK_SITE_URL";
 
+/**
+ * The variables Bascik sets itself: for each script it runs, for every
+ * process it starts, or from a command-line flag. A build script that reads
+ * one has nothing to declare. `build-script-env-cache.integration.test.ts`
+ * checks this list against what a real build script is given. A name of the
+ * site's own is not here, whatever its prefix, and neither is `NODE_ENV`:
+ * nothing in Bascik or Node sets it.
+ */
+export const VARIABLES_BASCIK_SETS: ReadonlySet<string> = new Set([
+  "BASCIK_PAGE_PATH",
+  "BASCIK_PAGE_FILE",
+  "BASCIK_SOURCE_FILE",
+  "BASCIK_PAGES_DIR",
+  "BASCIK_OUT_DIR",
+  "BASCIK_ROUTE",
+  "BASCIK_BASE",
+  SITE_URL_ENV_VAR,
+  "BASCIK_BUILD",
+  "BASCIK_SERVER",
+  "BASCIK_BUILD_LOG",
+  "BASCIK_SERVER_PORT",
+  "BASCIK_SERVER_HOST",
+  "BASCIK_ALLOWED_HOSTS",
+  "BASCIK_LOG_LEVEL",
+  "BASCIK_PIN_SERVER_URL",
+  // What `runDirectiveHandler` gives each script's process.
+  "BASCIK_DIRECTIVE_KIND",
+  "BASCIK_DIRECTIVE_MAX_BYTES",
+  "BASCIK_DIRECTIVE_RESULT_FILE",
+  "BASCIK_DIRECTIVE_TARGET",
+  "FORCE_COLOR",
+  "NO_COLOR",
+  "NODE_COMPILE_CACHE",
+]);
+
 export interface EnvFlags {
   siteUrl?: string;
   envFiles: string[];

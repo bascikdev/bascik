@@ -91,3 +91,123 @@ export default function () {
     }
   }, 90000);
 });
+
+describe("a build script that reads an undeclared variable (real CLI)", () => {
+  const page = (name: string, body: string): string =>
+    `<!DOCTYPE html><html lang="en"><head><title>${name}</title></head><body>
+<script data-bascik-build>
+${body}
+</script>
+</body></html>`;
+
+  const writeConfig = (root: string, cache: string, workers = "false") =>
+    writeFixtureFile(
+      root,
+      "bascik.config.js",
+      `module.exports = {
+  scripts: { cache: ${cache} },
+  pipeline: { workers: ${workers} },
+  generate: { sitemap: false, robots: false },
+};`,
+    );
+
+  const undeclaredWarnings = (stderr: string): string[] =>
+    stderr
+      .split("\n")
+      .filter((line) => line.includes("scripts.cache.environment"));
+
+  const logo =
+    "export default () => `<img alt='' src='/${process.env.MY_BRAND}-logo.svg'>`;";
+
+  it("names the variable when brand B is built after brand A, and the named fix ships brand B", async () => {
+    const root = buildScriptFixtureRoot("env-undeclared");
+    try {
+      await createFixtureDirs(root);
+      await writeConfig(root, "{ enabled: true }");
+      await writeFixtureFile(root, "src/pages/index.html", page("home", logo));
+      await writeFixtureFile(root, ".env.a", "MY_BRAND=a\n");
+      await writeFixtureFile(root, ".env.b", "MY_BRAND=b\n");
+
+      await runRealBuildScriptBuild(root, ["--env-file=.env.a"]);
+      const second = await runRealBuildScriptBuild(root, ["--env-file=.env.b"]);
+      // The build still succeeds, with the old logo: what the warning is about.
+      expect(await readDistHtml(root)).toContain("/a-logo.svg");
+      expect(undeclaredWarnings(second.stderr)).toEqual([
+        expect.stringContaining('Add "MY_BRAND" to scripts.cache.environment'),
+      ]);
+
+      await writeConfig(root, '{ enabled: true, environment: ["MY_BRAND"] }');
+      await runRealBuildScriptBuild(root, ["--env-file=.env.a"]);
+      const declared = await runRealBuildScriptBuild(root, [
+        "--env-file=.env.b",
+      ]);
+      expect(await readDistHtml(root)).toContain("/b-logo.svg");
+      expect(undeclaredWarnings(declared.stderr)).toEqual([]);
+    } finally {
+      await cleanupFixture(root);
+    }
+  }, 90000);
+
+  it("warns once for a variable that pages on several workers read", async () => {
+    const root = buildScriptFixtureRoot("env-undeclared-workers");
+    try {
+      await createFixtureDirs(root);
+      await writeConfig(root, "{ enabled: true }", "3");
+      for (let n = 0; n < 9; n++)
+        await writeFixtureFile(
+          root,
+          `src/pages/page-${n}.html`,
+          page(`page ${n}`, logo),
+        );
+      const { stderr } = await runRealBuildScriptBuild(root);
+      expect(undeclaredWarnings(stderr)).toHaveLength(1);
+    } finally {
+      await cleanupFixture(root);
+    }
+  }, 90000);
+
+  it("is silent for every variable that Bascik or Node adds to a script's environment", async () => {
+    const root = buildScriptFixtureRoot("env-own-variables");
+    const flags = [
+      "--site-url=https://example.com",
+      "--log-level=info",
+      "--log=build.log",
+    ];
+    try {
+      await createFixtureDirs(root);
+      await writeConfig(root, "{ enabled: true }");
+      await writeFixtureFile(
+        root,
+        "src/pages/index.html",
+        page(
+          "home",
+          "export default () => `<pre>${Object.keys(process.env).join(' ')}</pre>`;",
+        ),
+      );
+      await runRealBuildScriptBuild(root, flags);
+      const given = /<pre>([^<]*)/
+        .exec(await readDistHtml(root))![1]
+        .split(/\s+/)
+        // What a build cannot be given twice: the names this test run has already.
+        .filter((name) => process.env[name] === undefined);
+      // Set by a run of its own kind only: a dynamic route, or an exec script.
+      const all = [...given, "BASCIK_ROUTE", "BASCIK_OUT_DIR"];
+      expect(all).toEqual(
+        expect.arrayContaining(["BASCIK_PAGE_FILE", "BASCIK_SITE_URL"]),
+      );
+
+      await writeFixtureFile(
+        root,
+        "src/pages/index.html",
+        page(
+          "home",
+          `export default () => String([${all.map((name) => `process.env.${name}`).join(", ")}].length);`,
+        ),
+      );
+      const { stderr } = await runRealBuildScriptBuild(root, flags);
+      expect(undeclaredWarnings(stderr)).toEqual([]);
+    } finally {
+      await cleanupFixture(root);
+    }
+  }, 90000);
+});

@@ -347,22 +347,84 @@ export const findCallArgumentStringLiterals = (
 ): ModuleSpecifier[] =>
   callArgumentLiteralsFromTokens(tokenizeJavaScript(source));
 
+/**
+ * The names of the environment variables the source reads where the name is
+ * written out: `process.env.NAME`, `process.env["NAME"]`, and
+ * `const { NAME } = process.env`. An assignment (`process.env.NAME = x`) is
+ * not a read. The tokens hold no comment or string text, so a mention there
+ * is not a read either. One pass over the tokens.
+ */
+const environmentReadsFromTokens = (tokens: Token[]): string[] => {
+  const names = new Set<string>();
+  // The names listed so far in each open bracket: `{ A, B: b = 1 }` lists A and B.
+  const open: string[][] = [];
+  let closed: { index: number; names: string[] } | undefined;
+
+  const punctuationAt = (index: number): string | undefined =>
+    tokens[index]?.type === "punctuation" ? tokens[index].value : undefined;
+
+  for (let index = 0; index < tokens.length; index++) {
+    const { type, value } = tokens[index];
+    if (type === "punctuation") {
+      if (value === "{" || value === "(" || value === "[") open.push([]);
+      else if (value === "}" || value === ")" || value === "]")
+        closed = { index, names: open.pop() ?? [] };
+      continue;
+    }
+    const before = punctuationAt(index - 1);
+    if (before === "{" || before === ",") open.at(-1)?.push(value);
+    if (type !== "identifier" || value !== "process") continue;
+
+    // `process.env`, with `?.` written as two tokens.
+    let next = index + 1;
+    if (punctuationAt(next) === "?") next++;
+    if (punctuationAt(next) !== "." || tokens[next + 1]?.value !== "env")
+      continue;
+    next += 2;
+    if (punctuationAt(next) === "?" && punctuationAt(next + 1) === ".") next++;
+
+    let name: string | undefined;
+    if (punctuationAt(next) === "." && punctuationAt(next + 1) !== "[") {
+      name = tokens[next + 1]?.value;
+      next += 2;
+    } else if (punctuationAt(next) === "." || punctuationAt(next) === "[") {
+      if (punctuationAt(next) === ".") next++;
+      if (
+        tokens[next + 1]?.type === "string" &&
+        punctuationAt(next + 2) === "]"
+      )
+        name = tokens[next + 1].value;
+      next += 3;
+    } else if (before === "=" && closed?.index === index - 2) {
+      for (const listed of closed.names) names.add(listed);
+    }
+    if (name === undefined) continue;
+    const isAssigned =
+      punctuationAt(next) === "=" && punctuationAt(next + 1) !== "=";
+    if (!isAssigned) names.add(name);
+  }
+  return [...names];
+};
+
 export interface ScriptScan {
   moduleSpecifiers: ModuleSpecifier[];
   callArgumentLiterals: ModuleSpecifier[];
+  environmentReads: string[];
 }
 
 /**
- * Tokenize `source` once and derive both the module specifiers and the
- * call-argument string literals from the same token array. Equivalent to
- * calling `findModuleSpecifiers` and `findCallArgumentStringLiterals`
- * separately, at half the lexing cost. Dependency extraction needs both.
+ * Tokenize `source` once and derive the module specifiers, the call-argument
+ * string literals, and the environment variable reads from the same token
+ * array. Equivalent to calling `findModuleSpecifiers` and
+ * `findCallArgumentStringLiterals` separately, at half the lexing cost.
+ * Dependency extraction needs all three.
  */
 export const scanScript = (source: string): ScriptScan => {
   const tokens = tokenizeJavaScript(source);
   return {
     moduleSpecifiers: moduleSpecifiersFromTokens(tokens),
     callArgumentLiterals: callArgumentLiteralsFromTokens(tokens),
+    environmentReads: environmentReadsFromTokens(tokens),
   };
 };
 
