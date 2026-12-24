@@ -463,7 +463,9 @@ test("what delete_post tells an agent to do brings the article back exactly", as
     tools.find((tool) => tool.name === name)!.run(input);
   await writeFile(file("ink"), book.replace(/\n/g, "\r\n"));
   const path = "content/posts/ink.md";
-  const source = await run("read_file", { path });
+  const { text: source } = (await run("read_file", { path })) as {
+    text: string;
+  };
   const { version } = await readPost(project, "ink");
   await run("delete_post", { slug: "ink", version });
   await run("write_file", { path, source });

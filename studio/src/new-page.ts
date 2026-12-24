@@ -19,7 +19,7 @@
  * - A layout page with no `<main>` is refused with what to do: the studio
  *   does not guess where a page's own content starts.
  */
-import { pageExists, readPage, writePage, type Project } from "./project.ts";
+import { addPage, pageExists, readPage, type Project } from "./project.ts";
 import { parseSource, walk } from "./source.ts";
 
 export const MAX_TITLE = 60;
@@ -109,11 +109,8 @@ export async function createPage(
   from?: string,
 ): Promise<{ page: string; layout: string; note: string }> {
   const page = pageFileName(title);
-  if (pageExists(project, page)) {
-    throw new Error(
-      `There is already a page ${page}. Give the new page another name.`,
-    );
-  }
+  const taken = `There is already a page ${page}. Give the new page another name.`;
+  if (pageExists(project, page)) throw new Error(taken);
   // A name that is not a page's (a dynamic route, a typo) is skipped.
   const exists = (each: string): boolean => {
     try {
@@ -147,7 +144,7 @@ export async function createPage(
     }
   }
   if (!made) throw problem!;
-  await writePage(project, page, made.source);
+  await addPage(project, page, made.source, taken);
   return {
     page,
     layout,

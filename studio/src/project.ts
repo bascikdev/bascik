@@ -4,12 +4,28 @@
  * `directory.components`, `src/components` when it names none). Every name
  * that reaches the disk is checked here first, so nothing above this module
  * can read or write outside the pages folder, the component roots, and the
- * project's `src`: pages and components are written, and other text files
- * under `src` (stylesheets, shared scripts) are read and, when already
- * there, replaced.
+ * project's own text files (`projectFile`).
+ *
+ * No tool of an agent replaces a text it has not read (`changeInTurn`): a
+ * whole file is written over the version that was read, a piece of one is
+ * replaced in the file as it is now, and a new file is only made where there
+ * is none.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { constants, existsSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import {
   copyFile,
   mkdir,
@@ -24,6 +40,7 @@ import {
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { saved, textBefore } from "./saves.ts";
+import { textHash } from "./source.ts";
 import { routeOf, sortPages, TEMPLATE_NAME, isTemplate } from "./page-order.ts";
 
 export { routeOf };
@@ -281,29 +298,6 @@ let temporaries = 0;
 export const temporaryName = (path: string): string =>
   `${path}.${process.pid}.${temporaries++}.tmp`;
 
-/**
- * Write through a temporary file, so a reader never sees half a file. The
- * save hook, if any, hears of it after (saves.ts).
- */
-async function writeWhole(path: string, source: string): Promise<void> {
-  checkSource(source);
-  await writeWatch.getStore()?.(path);
-  const before = await inTurn(path, async () => {
-    await mkdir(dirname(path), { recursive: true });
-    const held = await textBefore(path);
-    const temporary = temporaryName(path);
-    try {
-      await writeFile(temporary, source);
-      await rename(temporary, path);
-    } catch (error) {
-      await rm(temporary, { force: true });
-      throw error;
-    }
-    return held;
-  });
-  await saved(path, before, source);
-}
-
 /** True when the error says the file is not there. */
 export const isMissing = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -325,14 +319,59 @@ export function reasonOf(error: unknown): string {
   return REFUSALS[code] ?? `the disk refused it, error ${code}`;
 }
 
+/** A claim this old was left by a studio that was killed: a job holds one for
+    milliseconds. */
+const CLAIM_LEFT_MS = 10_000;
+
+/**
+ * Claim the file at `path` against the studio's other processes (the canvas,
+ * and an agent's MCP server): a file beside it that only one of them can
+ * make. Answers how to give it up. Claimed by another, the file is being
+ * saved there at this moment, and the caller is told so rather than made to
+ * wait. A folder that takes no such file (it is not there, or cannot be
+ * written) has nothing to claim: the job itself says what is wrong.
+ */
+function claim(path: string): () => void {
+  const file = `${path}.saving.tmp`;
+  const take = () => closeSync(openSync(file, "wx"));
+  const isTaken = (error: unknown): boolean =>
+    (error as NodeJS.ErrnoException).code === "EEXIST";
+  try {
+    try {
+      take();
+    } catch (error) {
+      if (!isTaken(error)) throw error;
+      const { mtimeMs } = statSync(file, { throwIfNoEntry: false }) ?? {};
+      if (mtimeMs !== undefined && Date.now() - mtimeMs < CLAIM_LEFT_MS) {
+        throw error;
+      }
+      rmSync(file, { force: true });
+      take();
+    }
+  } catch (error) {
+    if (!isTaken(error)) return () => undefined;
+    throw new Error(
+      `${basename(path)} is being saved by someone else at this moment, so nothing was changed. Try again.`,
+    );
+  }
+  return () => rmSync(file, { force: true });
+}
+
 const turns = new Map<string, Promise<unknown>>();
 /**
- * Run `job` after the ones already changing the file at `path`, so in this
- * process a save and a delete of the same file never overlap. Another
- * process (an agent's MCP server, an editor) does not wait here.
+ * Run `job` after the ones already changing the file at `path`, and with the
+ * file claimed, so a save and a delete of the same file never overlap, in
+ * this process or another of the studio's. A person's editor claims nothing.
  */
 async function inTurn<T>(path: string, job: () => Promise<T>): Promise<T> {
-  const run = (turns.get(path) ?? Promise.resolve()).then(job);
+  const run = (turns.get(path) ?? Promise.resolve()).then(async () => {
+    const release = claim(path);
+    try {
+      return await job();
+    } finally {
+      release();
+    }
+  });
   const settled = run.catch(() => undefined);
   turns.set(path, settled);
   try {
@@ -357,12 +396,89 @@ export const inTurns = <T>(
       job,
     )();
 
+/** A file's text now, or null when there is no file. */
+function textNow(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+}
+
+/** What a change makes of a file's text (null: no file). It throws to refuse
+    the change, and may be asked more than once. */
+export type TextChange = (held: string | null) => string;
+
+/**
+ * Give `change` the text the file at `path` holds now (null: no file) and
+ * write what it answers. Every write of a page, a component, another text
+ * file or the canvas goes through here, so none replaces a text it was not
+ * given.
+ *
+ * It is read and written in one `inTurn`, so no change made in the studio,
+ * by the person or an agent, comes between. An editor's save may: the file is
+ * read again just before it is replaced, and when it holds something else
+ * nothing is written and the error is `stale`. A file that was not there is
+ * only ever made, never replaced. One instant is left, as for undo: what an
+ * editor saves between that last look and the rename right after it.
+ *
+ * Written through a temporary file, so a reader never sees half a file. The
+ * caller tells the save hook.
+ */
+export function changeInTurn(
+  path: string,
+  change: TextChange,
+  stale: string,
+): Promise<{ before: string | null; after: string }> {
+  return inTurn(path, async () => {
+    const before = textNow(path);
+    const after = change(before);
+    checkSource(after);
+    if (after === before) return { before, after };
+    const temporary = temporaryName(path);
+    if (before === null) mkdirSync(dirname(path), { recursive: true });
+    try {
+      writeFileSync(temporary, after);
+      if (textNow(path) !== before) throw new Error(stale);
+      if (before === null) {
+        copyFileSync(temporary, path, constants.COPYFILE_EXCL);
+      } else renameSync(temporary, path);
+    } catch (error) {
+      const taken = (error as NodeJS.ErrnoException).code === "EEXIST";
+      throw taken ? new Error(stale) : error;
+    } finally {
+      rmSync(temporary, { force: true });
+    }
+    return { before, after };
+  });
+}
+
+/**
+ * `changeInTurn` for a file of the site: the tool call in progress and the
+ * save hook hear of it. A change that is refused as the file is now, or that
+ * changes nothing, is not announced. Returns what the file was given.
+ */
+async function changeText(
+  path: string,
+  change: TextChange,
+  stale: string,
+): Promise<string> {
+  const held = textNow(path);
+  const wanted = change(held);
+  checkSource(wanted);
+  if (wanted === held) return wanted;
+  await writeWatch.getStore()?.(path);
+  const { before, after } = await changeInTurn(path, change, stale);
+  if (after !== before) await saved(path, before, after);
+  return after;
+}
+
 /**
  * Put `after` in the file at `path` in place of `before`, which is what was
- * read, through a temporary file, and only when the file still holds
- * `before`: an editor or another agent may have saved or deleted it while
- * the change was worked out. Otherwise nothing is written and the error is
- * `stale`, which says what to do.
+ * read, and only while the file still holds it: an editor or another agent
+ * may have saved or deleted it while the change was worked out. Otherwise
+ * nothing is written and the error is `stale`, which says what to do.
  */
 export async function writeIfUnchanged(
   path: string,
@@ -372,19 +488,101 @@ export async function writeIfUnchanged(
 ): Promise<void> {
   checkSource(after);
   if (after === before) return;
-  await writeWatch.getStore()?.(path);
-  await inTurn(path, async () => {
-    const temporary = temporaryName(path);
-    try {
-      await writeFile(temporary, after);
-      if ((await readFile(path, "utf8")) !== before) throw new Error(stale);
-      await rename(temporary, path);
-    } catch (error) {
-      await rm(temporary, { force: true });
-      throw isMissing(error) ? new Error(stale) : error;
-    }
-  });
-  await saved(path, before, after);
+  await changeText(
+    path,
+    (held) => {
+      if (held !== before) throw new Error(stale);
+      return after;
+    },
+    stale,
+  );
+}
+
+/** Make a new file. One already there is left as it is, and the error is `taken`. */
+const writeNew = (
+  path: string,
+  source: string,
+  taken: string,
+): Promise<string> =>
+  changeText(
+    path,
+    (held) => {
+      if (held !== null) throw new Error(taken);
+      return source;
+    },
+    taken,
+  );
+
+/**
+ * Write a whole file, for someone who has read it: `version` is the one they
+ * read (`textHash`), and only that text is replaced. Without a version they
+ * have read nothing, so the file is made, and one that is there is refused.
+ */
+function saveWhole(
+  path: string,
+  name: string,
+  source: string,
+  version: string | undefined,
+): Promise<string> {
+  if (version === undefined) {
+    return writeNew(
+      path,
+      source,
+      `${name} is already there, so nothing was written. To replace it, read it first and send the version that reading gives with the whole new text. To change part of it, edit it.`,
+    );
+  }
+  const stale = `${name} changed since that version was read, so nothing was written and the newer text is kept. Read it again, make your change to what it holds now, and send the new version.`;
+  return changeText(
+    path,
+    (held) => {
+      if (held === null) {
+        throw new Error(
+          `${name} is no longer there, so nothing was written. To make it again, leave the version out.`,
+        );
+      }
+      if (textHash(held) !== version) throw new Error(stale);
+      return source;
+    },
+    stale,
+  );
+}
+
+/** One piece of a file's text, and what to put in its place. */
+export interface Edit {
+  find: string;
+  replace: string;
+}
+
+/**
+ * Replace the one place `find` is at. The file's own text is read, edited and
+ * written in one turn, so what somebody else changed elsewhere in it since
+ * the agent read it is kept, and `find` says what is replaced: there is
+ * nothing to refuse unless that piece itself is no longer there.
+ */
+function editText(
+  path: string,
+  name: string,
+  { find, replace }: Edit,
+): Promise<string> {
+  return changeText(
+    path,
+    (held) => {
+      if (held === null) throw new Error(`There is no ${name}.`);
+      const at = find === "" ? -1 : held.indexOf(find);
+      if (at === -1) {
+        throw new Error(
+          `${name} does not contain that text. It may have changed since you read it: read it again.`,
+        );
+      }
+      if (held.indexOf(find, at + 1) !== -1) {
+        throw new Error(
+          `That text is in ${name} more than once. Include more of what is around it.`,
+        );
+      }
+      return held.slice(0, at) + replace + held.slice(at + find.length);
+    },
+    `${name} was saved by someone else at the same moment, so nothing was written. Read it again, then make the change again.`,
+  );
 }
 
 /** What `deleteIfUnchanged` says: how a person knows the file, that it
@@ -493,9 +691,9 @@ export async function writeBeside(path: string, text: string): Promise<string> {
  * file), or answer false and leave it. `temporary` is what `writeBeside`
  * made: it holds `after` (nothing, for a delete), and is gone afterwards.
  * For undo, inside `inTurns`: nothing in this process can come between the
- * look and the change. Of another process's save, a delete and a file put
- * back lose nothing; a file replaced has the same moment `writeIfUnchanged`
- * has.
+ * look and the change, nor in another of the studio's. Of an editor's save, a
+ * delete and a file put back lose nothing; a file replaced has the same moment
+ * `writeIfUnchanged` has.
  */
 export async function putInPlace(
   temporary: string,
@@ -556,12 +754,50 @@ export async function readPage(
   return readFile(file, "utf8");
 }
 
+/**
+ * Write a whole page, whatever its file holds: for the studio's own page
+ * route (POST /api/page), whose changes Undo takes back. An agent's are not
+ * steps of Undo, so its tools use savePage.
+ */
 export async function writePage(
   project: Project,
   page: string,
   source: string,
 ): Promise<void> {
-  await writeWhole(pageFile(project, page), source);
+  await changeText(
+    pageFile(project, page),
+    () => source,
+    `${page} changed at the same moment, so nothing was written. Try again.`,
+  );
+}
+
+/** Write a whole page: a new one, or, with the version read, over that text. */
+export async function savePage(
+  project: Project,
+  page: string,
+  source: string,
+  version?: string,
+): Promise<void> {
+  await saveWhole(pageFile(project, page), page, source, version);
+}
+
+/** Change one piece of a page. */
+export async function editPage(
+  project: Project,
+  page: string,
+  edit: Edit,
+): Promise<void> {
+  await editText(pageFile(project, page), page, edit);
+}
+
+/** Make a page. A name that is taken is refused with `taken`. */
+export async function addPage(
+  project: Project,
+  page: string,
+  source: string,
+  taken = `There is already a page ${page}.`,
+): Promise<void> {
+  await writeNew(pageFile(project, page), source, taken);
 }
 
 export async function deletePage(
@@ -658,12 +894,37 @@ export async function readComponent(
   return readFile(file, "utf8");
 }
 
-export async function writeComponent(
+/** Write a component's whole template, by the rule of savePage. */
+export async function saveComponent(
+  project: Project,
+  name: string,
+  source: string,
+  version?: string,
+): Promise<void> {
+  const file = await componentFile(project, name);
+  await saveWhole(file, `<${name}>`, source, version);
+}
+
+/** Change one piece of a component's template. Returns the whole of it. */
+export async function editComponent(
+  project: Project,
+  name: string,
+  edit: Edit,
+): Promise<string> {
+  return editText(await componentFile(project, name), `<${name}>`, edit);
+}
+
+/** Make a component. A name that is taken is refused. */
+export async function addComponent(
   project: Project,
   name: string,
   source: string,
 ): Promise<void> {
-  await writeWhole(await componentFile(project, name), source);
+  await writeNew(
+    await componentFile(project, name),
+    source,
+    `There is already a component <${name}>.`,
+  );
 }
 
 /**
@@ -688,13 +949,12 @@ export function newComponentFile(
   }
   const first = project.componentRoots[0]!;
   const file = insideOrThrow(first, join(first, component, ...parts));
-  if (existsSync(file)) {
-    throw new Error(
-      `${relative(project.root, file).split(sep).join("/")} is already there, and the studio does not write over it. Nothing was written.`,
-    );
-  }
+  if (existsSync(file)) throw new Error(notWrittenOver(project, file));
   return file;
 }
+
+const notWrittenOver = (project: Project, file: string): string =>
+  `${relative(project.root, file).split(sep).join("/")} is already there, and the studio does not write over it. Nothing was written.`;
 
 /** Write one file of a new component (see newComponentFile). Returns the file. */
 export async function addComponentFile(
@@ -704,24 +964,23 @@ export async function addComponentFile(
   source: string,
 ): Promise<string> {
   const file = newComponentFile(project, component, path);
-  await writeWhole(file, source);
+  await writeNew(file, source, notWrittenOver(project, file));
   return file;
 }
 
 /**
  * Take back files addComponentFile wrote in a call that then failed, and
- * the folders that leaves empty. A file that cannot be removed is left and
- * returned, for the error to name.
+ * the folders that leaves empty. A file that cannot be removed, or that
+ * somebody changed since, is left and returned, for the error to name.
  */
 export async function removeAddedFiles(
-  files: readonly string[],
+  added: readonly { file: string; source: string }[],
 ): Promise<string[]> {
   const left: string[] = [];
-  for (const file of files) {
+  for (const { file, source } of added) {
     try {
-      const before = await textBefore(file);
-      await rm(file);
-      await saved(file, before, null);
+      const words = { name: file, stale: "It changed.", gone: "It is gone." };
+      await deleteIfUnchanged(file, source, words);
       // Only an empty folder goes; one that holds anything stays.
       await rmdir(dirname(file)).catch(() => {});
     } catch {
@@ -760,7 +1019,7 @@ export async function copyPage(
   if (pageExists(project, name)) {
     throw new Error(`There is already a page ${name}.`);
   }
-  await writePage(project, name, source);
+  await addPage(project, name, source);
   return name;
 }
 
@@ -864,53 +1123,6 @@ export async function listFiles(project: Project): Promise<string[]> {
   return found.slice(0, MAX_FILES);
 }
 
-/** Read a text file under `src` or beside a component: a stylesheet, a shared script, a page. */
-export async function readSourceFile(
-  project: Project,
-  path: string,
-): Promise<string> {
-  const { file, shown } = sourceFile(project, path);
-  if (!existsSync(file)) throw new Error(`There is no file ${shown}.`);
-  if ((await stat(file)).size > MAX_SOURCE_BYTES) {
-    throw new Error(`${shown} is larger than 1 MiB.`);
-  }
-  return readFile(file, "utf8");
-}
-
-/** Replace a text file under `src` or beside a component that is already there. */
-export async function writeSourceFile(
-  project: Project,
-  path: string,
-  source: string,
-): Promise<string> {
-  const { file, shown } = sourceFile(project, path);
-  if (!existsSync(file)) throw new Error(`There is no file ${shown}.`);
-  await writeWhole(file, source);
-  return shown;
-}
-
-/**
- * Replace a text file, as `writeSourceFile`, only when it still holds
- * `before` (what the editor opened): otherwise nothing is written and the
- * error says so. Returns the name it is shown by.
- */
-export async function writeSourceFileIfUnchanged(
-  project: Project,
-  path: string,
-  before: string,
-  after: string,
-): Promise<string> {
-  const { file, shown } = sourceFile(project, path);
-  if (!existsSync(file)) throw new Error(`There is no file ${shown}.`);
-  await writeIfUnchanged(
-    file,
-    before,
-    after,
-    `${shown} changed since you opened it. Copy your changes, close it and open it again.`,
-  );
-  return shown;
-}
-
 /** Where a running canvas writes down the address of the project's dev server. */
 export const serverFile = (project: Project): string =>
   join(project.root, ".bascik", "studio", "server.json");
@@ -991,23 +1203,36 @@ export async function readProjectFile(
 }
 
 /**
- * Write a project file whole, making it and its folders when they are not
- * there (projectFile's reach). Returns whether it was made, and the name.
+ * Write a project file whole, by the rule of savePage, making its folders
+ * when they are not there (projectFile's reach). Returns the name it is
+ * shown by.
  */
-export async function writeProjectFile(
+export async function saveProjectFile(
   project: Project,
   path: string,
   source: string,
-): Promise<{ shown: string; created: boolean }> {
+  version?: string,
+): Promise<string> {
   const { file, shown } = projectFile(project, path);
-  const created = !existsSync(file);
-  await writeWhole(file, source);
-  return { shown, created };
+  await saveWhole(file, shown, source, version);
+  return shown;
+}
+
+/** Change one piece of a project file. Returns the name it is shown by. */
+export async function editProjectFile(
+  project: Project,
+  path: string,
+  edit: Edit,
+): Promise<string> {
+  const { file, shown } = projectFile(project, path);
+  await editText(file, shown, edit);
+  return shown;
 }
 
 /**
  * Replace a project file only when it still holds `before` (what the editor
- * opened), as writeSourceFileIfUnchanged does for `src`.
+ * opened): otherwise nothing is written and the error says so. Returns the
+ * name it is shown by.
  */
 export async function writeProjectFileIfUnchanged(
   project: Project,

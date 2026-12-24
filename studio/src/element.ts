@@ -32,13 +32,13 @@ import { pagesUsing } from "./review/scope.ts";
 import { articleTemplate, routeCounts } from "./routes.ts";
 import { isTemplate } from "./page-order.ts";
 import {
+  addComponent,
   componentFile,
   editableRoot,
   listSitePages,
   inheritsAttributes,
   listComponents,
   readComponent,
-  writeComponent,
   writeIfUnchanged,
   type Project,
 } from "./project.ts";
@@ -79,6 +79,10 @@ interface Located {
 const NOT_EDITABLE =
   "That is not an element of this project: it is not in its pages folder or one of its component roots.";
 
+/** What a person is told when the file is not as it was drawn. An agent is
+    told what it can do instead (tools.ts). */
+export const SELECT_AGAIN = "Select the element again.";
+
 /** The files that were written again while the studio's own write of them was
  * announced (by a save hook that formats them, or someone else), each with the version that made. */
 const rewritten = new Map<string, string>();
@@ -99,7 +103,7 @@ async function locate(
   if (!existsSync(path)) {
     throw new Error(
       editableRoot(project, path)
-        ? `${mark.file} is no longer there. Select the element again.`
+        ? `${mark.file} is no longer there. ${SELECT_AGAIN}`
         : NOT_EDITABLE,
     );
   }
@@ -118,7 +122,7 @@ async function locate(
   }
   const now = textHash(html);
   const drawnAt = `${mark.line}:${mark.column}`;
-  const stale = `${mark.file} changed since this was drawn${rewritten.get(path) === now ? ": it was written again while your change was being saved, by a save hook that formats files or by someone else" : ""}. Select the element again.`;
+  const stale = `${mark.file} changed since this was drawn${rewritten.get(path) === now ? ": it was written again while your change was being saved, by a save hook that formats files or by someone else" : ""}. ${SELECT_AGAIN}`;
   const place =
     version !== undefined && person !== undefined
       ? followPlace(person, path, drawnAt, version, now)
@@ -585,7 +589,7 @@ async function extract(
     located.element,
     name,
   );
-  await writeComponent(project, name, template);
+  await addComponent(project, name, template);
   return (
     located.html.slice(0, located.element.start) +
     tag +
@@ -610,7 +614,7 @@ export async function createVariant(
   if (!component) throw new Error(`There is no component <${name}>.`);
   if (version !== undefined && textHash(component.html) !== version) {
     throw new Error(
-      `${component.file} changed since this was drawn. Select the element again.`,
+      `${component.file} changed since this was drawn. ${SELECT_AGAIN}`,
     );
   }
   if (!VARIANT_NAME.test(variant)) {
@@ -707,7 +711,7 @@ async function variantStyle(
   const component = await taggedComponent(project, element.tag);
   const names = variantsOf(component.html, component.base);
   const tag = `<${element.tag}>`;
-  const stale = `${component.file} changed since this was drawn. Select the element again.`;
+  const stale = `${component.file} changed since this was drawn. ${SELECT_AGAIN}`;
   if (
     change.componentVersion !== undefined &&
     textHash(component.html) !== change.componentVersion
@@ -897,9 +901,7 @@ async function changeNow(
   person?: string,
 ): Promise<Changed> {
   if (typeof version !== "string" || !/^[0-9a-f]{10}$/.test(version)) {
-    throw new Error(
-      "The file changed since this was drawn. Select the element again.",
-    );
+    throw new Error(`The file changed since this was drawn. ${SELECT_AGAIN}`);
   }
   const located = await locate(project, at, version, person);
   const beside = await besideOf(project, located, change, version, person);
@@ -960,7 +962,7 @@ async function writeChecked(
     path,
     before,
     after,
-    `${file} changed since this was drawn. Select the element again.`,
+    `${file} changed since this was drawn. ${SELECT_AGAIN}`,
   );
   // (Deleted meanwhile, it was not written again.)
   const now = await readFile(path, "utf8").catch(() => after);
