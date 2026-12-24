@@ -11,12 +11,18 @@ import {
 import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { CHECKER } from "./after-change.ts";
-import { loadCanvas } from "./canvas.ts";
-import { describeElement } from "./element.ts";
+import { loadCanvas, placeBeside, placeFrame } from "./canvas.ts";
+import { changeElement, describeElement } from "./element.ts";
+import { promoteDraft } from "./compare.ts";
 import { createPage } from "./new-page.ts";
-import { deletePage, watchingWrites, type Project } from "./project.ts";
+import {
+  deletePage,
+  listPages,
+  watchingWrites,
+  type Project,
+} from "./project.ts";
 import { setSaveHook } from "./saves.ts";
-import { saveSelection } from "./selection.ts";
+import { loadSelection, saveSelection } from "./selection.ts";
 import { textHash } from "./source.ts";
 import { testProject } from "./test-project.ts";
 import { studioTools } from "./tools.ts";
@@ -33,6 +39,8 @@ const other = vi.hoisted(() => ({
   atCopy: null as (() => void) | null,
   /** Run once, as a folder is listed. */
   atListing: null as (() => void) | null,
+  /** Run once, just after a folder was listed. */
+  atListed: null as (() => void) | null,
 }));
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof import("node:fs")>();
@@ -61,7 +69,11 @@ vi.mock("node:fs/promises", async (original) => {
       const { atListing } = other;
       other.atListing = null;
       atListing?.();
-      return real.readdir(...args);
+      const found = await real.readdir(...args);
+      const { atListed } = other;
+      other.atListed = null;
+      atListed?.();
+      return found;
     },
   };
 });
@@ -69,6 +81,7 @@ afterEach(() => {
   other.atLast = null;
   other.atCopy = null;
   other.atListing = null;
+  other.atListed = null;
   setSaveHook(null, "");
 });
 
@@ -181,6 +194,29 @@ test.each(EDITS)(
     tidy(file);
   },
 );
+
+test("write_entry and write_post tell an assistant to read again, not to close and open", async () => {
+  const { read, save, run } = setup();
+  const post = "content/posts/hello.md";
+  const entry = "content/team/ada.md";
+  save(
+    post,
+    "---\ntitle: Hello\ndescription: Hello\ndate: 2026-12-24\ntags: []\ndraft: true\n---\n\nWords\n",
+  );
+  save(entry, "---\nname: Ada\n---\n\nWords\n");
+  const words =
+    "Read it again, make your change to what it holds now, and send the new version.";
+  const team = { collection: "team", slug: "ada" };
+  const ada = JSON.parse((await run("read_entry", team)).text);
+  const hello = JSON.parse((await run("read_post", { slug: "hello" })).text);
+  for (const file of [post, entry]) save(file, `${read(file)}Theirs\n`);
+  await expect(
+    run("write_entry", { ...team, fields: "{}", version: ada.version }),
+  ).rejects.toThrow(`This entry changed since you opened it. ${words}`);
+  await expect(
+    run("write_post", { ...hello, tags: "", updated: "" }),
+  ).rejects.toThrow(`This article changed since you opened it. ${words}`);
+});
 
 /** The tools that write a whole file: how each reads it, and its input. */
 const WHOLE: [string, string, string, Record<string, string>, string][] = [
@@ -405,7 +441,7 @@ test("set_tokens keeps a change made to the stylesheet meanwhile", async () => {
   const theirs = `${SHEET}a {\n  color: red;\n}\n`;
   await expect(
     run("set_tokens", { tokens: "--ink: navy;" }, () => save(sheet, theirs)),
-  ).rejects.toThrow("changed since it was read. Call set_tokens again.");
+  ).rejects.toThrow("changed since it was read. Try again.");
   expect(read(sheet)).toBe(theirs);
 });
 
@@ -454,7 +490,7 @@ test("while one of the studio's processes saves a file, another is refused, and 
     replace: "Our shop",
   });
   expect(said).toBe(
-    "index.html is being saved by someone else at this moment, so nothing was changed. Try again.",
+    "index.html is being saved by someone else at this moment, so it was left as it is. Try again.",
   );
   expect(read("src/pages/index.html")).toBe(PAGE.replace("Home", "Our shop"));
   tidy("src/pages/index.html");
@@ -486,4 +522,177 @@ test("a claim another process holds stops a save, a delete and an undo; one left
   await run("edit_page", edit);
   expect(read(file)).toBe(PAGE.replace("Home", "Shop"));
   tidy(file);
+});
+
+// A command that writes two files says what became of the first when the
+// second is refused: another process holds the second one's claim.
+const CLAIMED = "is being saved by someone else at this moment";
+const pagesIn = (project: Project): string[] =>
+  readdirSync(project.pagesDir, { recursive: true })
+    .map(String)
+    .filter((file) => file.endsWith(".html"));
+
+test("write_page and duplicate_page answer that the page was made when the canvas is being saved", async () => {
+  const { project, at, read, save, run } = setup();
+  await loadCanvas(project);
+  save("studio.json.saving.tmp", "");
+  const made = await run("write_page", { page: "new.html", html: NEW });
+  expect(made.text).toContain(
+    "Created new.html, served at /new. It could not be put on the canvas: studio.json is being saved by someone else at this moment, so it was left as it is. Do not write the page again: open_page shows it.",
+  );
+  expect(made.text).not.toMatch(/nothing was changed|Try again/);
+  expect(made.version).toBe(textHash(NEW));
+  expect(read("src/pages/new.html")).toBe(NEW);
+
+  const before = pagesIn(project);
+  const copied = await run("duplicate_page", { page: "index.html" });
+  expect(copied.text).toContain(
+    "Copied index.html to drafts/index-2.html, served at /drafts/index-2. It could not be put on the canvas: studio.json",
+  );
+  expect(copied.text).not.toMatch(/nothing was changed|Try again/);
+  expect(pagesIn(project)).toHaveLength(before.length + 1);
+
+  // What it was told to do works once the other is done.
+  rmSync(at("studio.json.saving.tmp"));
+  await run("open_page", { page: "new.html" });
+  expect((await loadCanvas(project)).map((frame) => frame.page)).toContain(
+    "new.html",
+  );
+});
+
+test("Insert, New page says that the page was made when the canvas is being saved", async () => {
+  const { project, at, save } = setup();
+  await loadCanvas(project);
+  save("studio.json.saving.tmp", "");
+  // As the studio's own route does it (POST /api/new-page).
+  const { page, layout } = await createPage(project, "Hours");
+  await expect(placeBeside(project, page, layout)).rejects.toThrow(
+    "hours.html was made, but it could not be put on the canvas. studio.json is being saved by someone else at this moment, so it was left as it is. Do not make the page again: open it from the list of pages.",
+  );
+  expect(existsSync(at("src/pages/hours.html"))).toBe(true);
+});
+
+test.each([
+  ["an agent", true],
+  ["a person", false],
+])(
+  "promoting a draft for %s says the page was replaced when the draft is being saved, and again finishes it",
+  async (_who, agent) => {
+    const { project, at, read, save } = setup();
+    const file = "src/pages/drafts/index-1.html";
+    const draft = read(file);
+    save(`${file}.saving.tmp`, "");
+    const promote = async () =>
+      promoteDraft(
+        project,
+        "drafts/index-1.html",
+        await listPages(project),
+        undefined,
+        agent,
+      );
+    await expect(promote()).rejects.toThrow(
+      "index.html now has what drafts/index-1.html had, but index-1.html is being saved by someone else at this moment, so it was left as it is. Try again.",
+    );
+    expect(read("src/pages/index.html")).toBe(draft);
+    expect(read(file)).toBe(draft);
+    rmSync(at(`${file}.saving.tmp`));
+    await promote();
+    expect(read("src/pages/index.html")).toBe(draft);
+    expect(existsSync(at(file))).toBe(false);
+  },
+);
+
+const TAGGED = PAGE.replace(
+  "</main>",
+  '  <book-card data-bascik-prop-title="A" />\n</main>',
+);
+const TWO: [string, string, string, string][] = [
+  // The change, the element it is made to, the file it writes first, and its name.
+  ["extract", "2:3", "src/components/shop-title/shop-title.html", "shop-title"],
+  ["new-variant", "4:3", CARD_FILE, "quiet"],
+];
+
+test.each(TWO)(
+  "%s leaves nothing behind when the page is being saved, so the same again works",
+  async (op, place, file, name) => {
+    const { project, at, read, save, tidy } = setup();
+    const page = "src/pages/index.html";
+    save(page, TAGGED);
+    const held = existsSync(at(file)) ? read(file) : null;
+    const change = () =>
+      changeElement(project, `${page}:${place}`, textHash(TAGGED), {
+        op,
+        name,
+      } as Parameters<typeof changeElement>[3]);
+    save(`${page}.saving.tmp`, "");
+    await expect(change()).rejects.toThrow(`index.html ${CLAIMED}`);
+    expect(read(page)).toBe(TAGGED);
+    expect(existsSync(at(file)) ? read(file) : null).toBe(held);
+    rmSync(at(`${page}.saving.tmp`));
+    await change();
+    expect(read(file)).not.toBe(held);
+    expect(read(page)).not.toBe(TAGGED);
+    tidy(page);
+  },
+);
+
+test.each(TWO)(
+  "%s that cannot take its first file back says what is still there",
+  async (op, place, file, name) => {
+    const { project, at, read, save } = setup();
+    const page = "src/pages/index.html";
+    save(page, TAGGED);
+    // A save hook that formats the component, so it is not what was written.
+    setSaveHook(({ after }) => {
+      if (after !== null) writeFileSync(at(file), `${after}\n`);
+    }, project.root);
+    save(`${page}.saving.tmp`, "");
+    const failed = changeElement(
+      project,
+      `${page}:${place}`,
+      textHash(TAGGED),
+      { op, name } as Parameters<typeof changeElement>[3],
+    );
+    await expect(failed).rejects.toThrow(
+      /^index\.html is being saved by someone else at this moment, so it was left as it is\. The (component <shop-title>|variant "quiet" of <book-card>) was made before that and is still there/,
+    );
+    expect(read(file)).toContain(op === "extract" ? "<h1" : '"quiet"');
+    expect(read(page)).toBe(TAGGED);
+  },
+);
+
+test("a change made is not answered as refused when a save hook writes the file again", async () => {
+  const { project, at, read, run } = setup();
+  const page = "src/pages/index.html";
+  setSaveHook(({ file, after }) => {
+    if (file === page) writeFileSync(at(page), `${after}\n`);
+  }, project.root);
+  const place = `${page}:3:3`;
+  const { version } = await describeElement(project, place);
+  await saveSelection(project, { frame: "f1", at: place, version });
+  const done = await run("change_element", {
+    at: place,
+    version,
+    op: "duplicate",
+  });
+  expect(done.text).toContain("Put a copy after it.");
+  expect(read(page).split("<p>Words</p>")).toHaveLength(3);
+  expect(await loadSelection(project)).toEqual({ frame: "f1", at: null });
+});
+
+test("a page and its frame made while the canvas's pages are listed keep their frame", async () => {
+  const { project, read, save } = setup();
+  await loadCanvas(project);
+  const canvas = JSON.parse(read("studio.json"));
+  const [first] = canvas.frames;
+  canvas.frames.push({ ...first, id: "f2", page: "hours.html", x: 1360 });
+  other.atListed = () => {
+    save("src/pages/hours.html", NEW);
+    save("studio.json", JSON.stringify(canvas));
+  };
+  await placeFrame(project, "f1", { x: 50 });
+  expect(await loadCanvas(project)).toMatchObject([
+    { id: "f1", page: "index.html", x: 50 },
+    { id: "f2", page: "hours.html", x: 1360 },
+  ]);
 });

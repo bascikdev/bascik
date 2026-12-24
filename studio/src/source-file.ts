@@ -7,6 +7,7 @@
  */
 import { textHash } from "./source.ts";
 import {
+  OPEN_AGAIN,
   readProjectFile,
   writeProjectFileIfUnchanged,
   type Project,
@@ -33,9 +34,7 @@ export async function saveSource(
 ): Promise<{ file: string; version: string }> {
   const before = await readProjectFile(project, file);
   if (textHash(before) !== version) {
-    throw new Error(
-      `${file} changed since you opened it. Copy your changes, close it and open it again.`,
-    );
+    throw new Error(`${file} changed since you opened it. ${OPEN_AGAIN}`);
   }
   await writeProjectFileIfUnchanged(project, file, before, text);
   return { file, version: textHash(text) };

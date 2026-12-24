@@ -37,6 +37,7 @@ import {
   listSitePages,
   sitePageFile,
   textOf,
+  whyNot,
   type Project,
 } from "./project.ts";
 import { laidOutByOldStudio } from "./canvas-upgrade.ts";
@@ -276,15 +277,30 @@ export function upgradeFrames(frames: readonly Frame[]): Frame[] {
   return laid;
 }
 
+/** Whether the site has this page or template now. */
+function isThere(project: Project, page: string): boolean {
+  try {
+    return existsSync(sitePageFile(project, page));
+  } catch {
+    return false;
+  }
+}
+
 /** The frames in the file, upgraded (R2a) and brought in step with the
-    pages there are. `old` is true when the file needs writing as version 3. */
+    pages there are. `pages` may have been listed a moment before the file was
+    read: a page it lacks is looked for before its frame is dropped. `old` is true when the file needs writing as version 3. */
 function current(
+  project: Project,
   text: string | null,
   pages: string[],
 ): { saved: Frame[]; frames: Frame[]; old: boolean } {
   const { frames: saved, old } = readFrames(text);
   const upgraded = old ? upgradeFrames(saved) : saved;
-  return { saved, frames: reconcile(upgraded, pages), old };
+  const listed = new Set(pages);
+  const since = saved
+    .map((frame) => frame.page)
+    .filter((page) => !listed.has(page) && isThere(project, page));
+  return { saved, frames: reconcile(upgraded, [...pages, ...since]), old };
 }
 
 /**
@@ -297,6 +313,7 @@ function current(
  */
 export async function loadCanvas(project: Project): Promise<Frame[]> {
   const { saved, frames, old } = current(
+    project,
     await textOf(canvasFile(project)),
     await listSitePages(project),
   );
@@ -323,7 +340,7 @@ function update<Result>(
     const { before, after } = await changeInTurn(
       file,
       (text) => {
-        const changed = change(current(text, pages).frames);
+        const changed = change(current(project, text, pages).frames);
         result = changed.result;
         const { frames } = changed;
         return (
@@ -351,13 +368,39 @@ const overlap = (a: Frame, b: Frame): boolean =>
   a.y < b.y + b.height &&
   b.y < a.y + a.height;
 
+/** Refuse one more frame than the canvas holds. */
+function checkRoom(frames: Frame[]): void {
+  if (frames.length < MAX_FRAMES) return;
+  throw new Error(
+    `The canvas holds at most ${MAX_FRAMES} frames, and it has ${frames.length}. Remove a frame first.`,
+  );
+}
+
+/**
+ * `frameBeside` for a page just made for the person. The page is there
+ * whatever becomes of its frame, so a failure says so, and how to see it.
+ */
+export async function placeBeside(
+  project: Project,
+  page: string,
+  source: string,
+): Promise<Frame> {
+  try {
+    return await frameBeside(project, page, source);
+  } catch (error) {
+    throw new Error(
+      `${page} was made, but it could not be put on the canvas. ${whyNot(error)} Do not make the page again: open it from the list of pages.`,
+    );
+  }
+}
+
 /**
  * Put a page's frame just to the right of another page's, on its row: a
  * copy sits beside what it was copied from. A page with no frame gets one;
  * when `source` has none, the new frame goes where placeNew puts it. A
  * frame already there is stepped past. O(frames squared) at worst; a canvas has tens.
  */
-export function placeBeside(
+export function frameBeside(
   project: Project,
   page: string,
   source: string,
@@ -369,11 +412,7 @@ export function placeBeside(
     // Under R2 a new page has no frame yet: it gets one here.
     let moved = frames.find((frame) => frame.page === page);
     if (!moved) {
-      if (frames.length >= MAX_FRAMES) {
-        throw new Error(
-          `The canvas holds at most ${MAX_FRAMES} frames, and it has ${frames.length}. ${page} was made; remove a frame to see it.`,
-        );
-      }
+      checkRoom(frames);
       moved = {
         id: nextId(frames),
         page,
@@ -441,11 +480,7 @@ export function addFrame(
   if (wrong) return Promise.reject(new Error(wrong));
   const own = isTemplate(page) ? route : undefined;
   return update(project, (frames) => {
-    if (frames.length >= MAX_FRAMES) {
-      throw new Error(
-        `The canvas holds at most ${MAX_FRAMES} frames, and it has ${frames.length}. Remove a frame first.`,
-      );
-    }
+    checkRoom(frames);
     const frame: Frame = {
       id: nextId(frames),
       page,

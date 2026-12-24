@@ -39,6 +39,8 @@ import {
   inheritsAttributes,
   listComponents,
   readComponent,
+  removeAddedFiles,
+  whyNot,
   writeIfUnchanged,
   type Project,
 } from "./project.ts";
@@ -560,17 +562,27 @@ export function readChange(body: Record<string, unknown>): ElementChange {
   throw new Error("That is not a change the studio makes.");
 }
 
+/** What a change that writes a component and then the page has done when it
+ * comes to the page: the page's new text, and how to take back what it wrote
+ * in the component, which throws when it cannot. */
+interface FirstOfTwo {
+  html: string;
+  wrote: string;
+  takeBack: () => Promise<void>;
+}
+
 /**
  * Write the new component's file, and return the page with its tag where
  * the element was. The component is written first: if the page then cannot
- * be written, what is left is a component nothing uses yet, not a page that
- * names a component that is not there.
+ * be written and the component cannot be taken back, what is left is a
+ * component nothing uses yet, not a page that names a component that is not
+ * there.
  */
 async function extract(
   project: Project,
   located: Located,
   name: string,
-): Promise<string> {
+): Promise<FirstOfTwo> {
   if (located.kind === "component") {
     throw new Error(
       "This is inside a component already. A component is made from a part of a page.",
@@ -589,19 +601,26 @@ async function extract(
     located.element,
     name,
   );
-  await addComponent(project, name, template);
-  return (
-    located.html.slice(0, located.element.start) +
-    tag +
-    located.html.slice(located.element.end)
-  );
+  const file = await addComponent(project, name, template);
+  return {
+    html:
+      located.html.slice(0, located.element.start) +
+      tag +
+      located.html.slice(located.element.end),
+    wrote: `The component <${name}> was made`,
+    takeBack: async () => {
+      const left = await removeAddedFiles([{ file, source: template }]);
+      if (left.length > 0) throw new Error(`${file} was not removed.`);
+    },
+  };
 }
 
 /**
  * Add an empty variant to a component: the rule
  * `<root rule>[data-variant="<variant>"]` at the end of its style block (a
  * style block is made when it has none). With `version`, only when the
- * component's file still has that version. Returns the rule's selector.
+ * component's file still has that version. Returns the rule's selector, and
+ * the component's file with its text before and after.
  */
 export async function createVariant(
   project: Project,
@@ -609,7 +628,13 @@ export async function createVariant(
   variant: string,
   version?: string,
   person?: string,
-): Promise<string> {
+): Promise<{
+  selector: string;
+  path: string;
+  file: string;
+  before: string;
+  after: string;
+}> {
   const component = await variantComponent(project, name);
   if (!component) throw new Error(`There is no component <${name}>.`);
   if (version !== undefined && textHash(component.html) !== version) {
@@ -628,14 +653,10 @@ export async function createVariant(
     );
   }
   const selector = variantSelector(component.base, variant);
-  await writeChecked(
-    component.path,
-    component.file,
-    component.html,
-    addRule(component.html, selector),
-    person,
-  );
-  return selector;
+  const { path, file, html: before } = component;
+  const after = addRule(before, selector);
+  await writeChecked(path, file, before, after, person);
+  return { selector, path, file, before, after };
 }
 
 /** The variants a component defines, or why it cannot take one. */
@@ -666,8 +687,8 @@ async function taggedComponent(project: Project, tag: string) {
 /**
  * Pick or make a variant: return the page with the tag's `data-variant` as
  * it is to be, and write a new variant's rule in the component. A new
- * variant's rule is written first: if the page then cannot be written, what
- * is left is a variant nothing picks yet, never a tag that picks a variant
+ * variant's rule is written first: if the page then cannot be written and
+ * the rule cannot be taken back, what is left is a variant nothing picks yet, never a tag that picks a variant
  * that is not there.
  */
 async function variantChange(
@@ -675,7 +696,7 @@ async function variantChange(
   located: Located,
   change: Extract<ElementChange, { op: "variant" | "new-variant" }>,
   person?: string,
-): Promise<string> {
+): Promise<string | FirstOfTwo> {
   const { element, html } = located;
   const component = await taggedComponent(project, element.tag);
   const names = variantsOf(component.html, component.base);
@@ -688,14 +709,20 @@ async function variantChange(
     }
     return setAttribute(html, element, VARIANT_ATTRIBUTE, change.name);
   }
-  await createVariant(
+  const picked = setAttribute(html, element, VARIANT_ATTRIBUTE, change.name);
+  const made = await createVariant(
     project,
     element.tag,
     change.name,
     change.componentVersion,
     person,
   );
-  return setAttribute(html, element, VARIANT_ATTRIBUTE, change.name);
+  const { path, file, before, after } = made;
+  return {
+    html: picked,
+    wrote: `The variant "${change.name}" of ${tag} was made`,
+    takeBack: () => writeChecked(path, file, after, before, person),
+  };
 }
 
 /** Set a style of the variant a tag picks, in its component's file. Returns
@@ -921,7 +948,7 @@ async function changeNow(
       ...same,
       ...(await variantStyle(project, located, change, person)),
     };
-  const html =
+  const next =
     change.op === "extract"
       ? await extract(project, located, change.name)
       : change.op === "variant" || change.op === "new-variant"
@@ -934,15 +961,28 @@ async function changeNow(
               beside.where,
             )
           : apply(located, change);
+  const first = typeof next === "string" ? null : next;
+  const html = typeof next === "string" ? next : next.html;
   if (html === located.html) return same;
-  await writeChecked(
-    located.path,
-    located.mark.file,
-    located.html,
-    html,
-    person,
-    arrangedBy(located, change, beside),
-  );
+  try {
+    await writeChecked(
+      located.path,
+      located.mark.file,
+      located.html,
+      html,
+      person,
+      arrangedBy(located, change, beside),
+    );
+  } catch (error) {
+    try {
+      await first?.takeBack();
+    } catch {
+      throw new Error(
+        `${whyNot(error)} ${first!.wrote} before that and is still there, since it could not be taken back or was changed meanwhile. Its name is taken: use it, or take it out before you try again.`,
+      );
+    }
+    throw error;
+  }
   return { at: markAfter(located, change, html), version: textHash(html) };
 }
 

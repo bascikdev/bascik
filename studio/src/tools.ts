@@ -24,10 +24,10 @@ import {
 import { declaredProps, textHash } from "./source.ts";
 import {
   addFrame,
+  frameBeside,
   frameRoute,
   loadCanvas,
   openPage,
-  placeBeside,
   placeFrame,
   removeFrame,
   type Frame,
@@ -76,6 +76,8 @@ import {
   componentFile,
   pageExists,
   listPages,
+  OPEN_AGAIN,
+  whyNot,
   pageFile,
   readComponent,
   readPage,
@@ -239,7 +241,7 @@ const wrote = (source: string, text: string): ToolAnswer => ({
 const READ_VERSION = {
   type: "string",
   description:
-    "To replace what is there: the version given with its text when you read it, or by your last write. Leave it out to create.",
+    "To replace what is there: the version given with its text when you read it, or by your last write. A project whose save hook formats files may have written it again since: when a write is refused as changed, read it again. Leave it out to create.",
 } as const;
 
 const json = (value: unknown): string => JSON.stringify(value, null, 2);
@@ -301,16 +303,51 @@ export function studioTools(
   }));
 }
 
-/** A refusal written for the person at the canvas, as an agent can act on it. */
+/** What a refusal tells the person at the canvas to do, and what an agent can
+    do instead. */
+const AGENT_WORDS: readonly [person: string, agent: string][] = [
+  [
+    SELECT_AGAIN,
+    "Read it again (describe_element or read_component) and make the change to what it holds now. To change what the person has selected, ask them to select it again.",
+  ],
+  [
+    OPEN_AGAIN,
+    "Read it again, make your change to what it holds now, and send the new version.",
+  ],
+];
+
+/** A refusal written for the person, as an agent can act on it. */
 function forAgent(error: unknown): unknown {
-  if (!(error instanceof Error) || !error.message.includes(SELECT_AGAIN)) {
-    return error;
-  }
-  return new Error(
-    error.message.replace(
-      SELECT_AGAIN,
-      "Read it again (describe_element or read_component) and make the change to what it holds now. To change what the person has selected, ask them to select it again.",
-    ),
+  if (!(error instanceof Error)) return error;
+  const told = AGENT_WORDS.reduce(
+    (message, [person, agent]) => message.replace(person, agent),
+    error.message,
+  );
+  return told === error.message ? error : new Error(told);
+}
+
+/**
+ * Where a page just written shows, to end the sentence that says it was
+ * written: the page is there whatever becomes of its frame, so a frame that
+ * could not be added never makes the call a failure.
+ */
+const shownIn = (frame: Promise<Frame>, where = ""): Promise<string> =>
+  frame.then(
+    ({ id }) => `, in frame ${id}${where}.`,
+    (error) =>
+      `. It could not be put on the canvas: ${whyNot(error)} Do not write the page again: open_page shows it.`,
+  );
+
+/** The person's selection follows the element a change was made to. The
+    change is made by now: when the element cannot be found again (somebody
+    changed the file since), its frame alone stays selected. */
+async function followSelection(
+  project: Project,
+  frame: string,
+  { at, version }: { at: string | null; version: string },
+): Promise<void> {
+  await saveSelection(project, { frame, at, version }).catch(() =>
+    saveSelection(project, { frame, at: null }),
   );
 }
 
@@ -424,11 +461,14 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
           input.as as string | undefined,
         );
         await noteDraft(project, as, input.page as string);
-        const frame = await placeBeside(project, as, input.page as string);
+        const shown = await shownIn(
+          frameBeside(project, as, input.page as string),
+          " beside the original",
+        );
         return told(
           project,
           [pageFile(project, as)],
-          `Copied ${input.page} to ${as}, served at ${routeOf(as)}, in frame ${frame.id} beside the original.`,
+          `Copied ${input.page} to ${as}, served at ${routeOf(as)}${shown}`,
         );
       },
     },
@@ -992,7 +1032,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
             `<${component}> already has the variant "${name}". Change its look with edit_component, and pick it for one tag with set_variant or data-variant="${name}" on that tag.`,
           );
         }
-        const selector = await createVariant(project, component, name);
+        const { selector } = await createVariant(project, component, name);
         return told(
           project,
           [await componentFile(project, component)],
@@ -1024,11 +1064,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
           selection.version ?? "",
           { op: "variant", name },
         );
-        await saveSelection(project, {
-          frame: selection.frame,
-          at: done.at,
-          version: done.version,
-        });
+        await followSelection(project, selection.frame, done);
         return told(
           project,
           [markFile(selection.at)],
@@ -1136,11 +1172,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
         // The person's inspector follows the element it shows.
         const selection = await loadSelection(project);
         if (selection?.at === at) {
-          await saveSelection(project, {
-            frame: selection.frame,
-            at: done.at,
-            version: done.version,
-          });
+          await followSelection(project, selection.frame, done);
         }
         return told(
           project,
@@ -1223,11 +1255,13 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
         const version = readVersion(input);
         await savePage(project, page, html, version);
         // The page the agent wrote is shown: its frame, or a new one.
-        const { frame } = await openPage(project, page);
+        const shown = await shownIn(
+          openPage(project, page).then(({ frame }) => frame),
+        );
         const answer = await told(
           project,
           [pageFile(project, page)],
-          `${version === undefined ? "Created" : "Replaced"} ${page}, served at ${routeOf(page)}, in frame ${frame.id}. Call render_page to check that it builds.`,
+          `${version === undefined ? "Created" : "Replaced"} ${page}, served at ${routeOf(page)}${shown} Call render_page to check that it builds.`,
         );
         return wrote(html, answer);
       },

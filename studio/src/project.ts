@@ -319,6 +319,17 @@ export function reasonOf(error: unknown): string {
   return REFUSALS[code] ?? `the disk refused it, error ${code}`;
 }
 
+/** What a refusal ends with when doing the same again may work. */
+const TRY_AGAIN = " Try again.";
+
+/**
+ * Why a later step of a command failed, to put beside what its first step
+ * made: without "Try again", since the whole command again would make that
+ * twice.
+ */
+export const whyNot = (error: unknown): string =>
+  (error as Error).message.replace(TRY_AGAIN, "");
+
 /** A claim this old was left by a studio that was killed: a job holds one for
     milliseconds. */
 const CLAIM_LEFT_MS = 10_000;
@@ -328,7 +339,8 @@ const CLAIM_LEFT_MS = 10_000;
  * and an agent's MCP server): a file beside it that only one of them can
  * make. Answers how to give it up. Claimed by another, the file is being
  * saved there at this moment, and the caller is told so rather than made to
- * wait. A folder that takes no such file (it is not there, or cannot be
+ * wait. The refusal speaks of this file only: a command that writes several
+ * says itself what became of the others. A folder that takes no such file (it is not there, or cannot be
  * written) has nothing to claim: the job itself says what is wrong.
  */
 function claim(path: string): () => void {
@@ -351,7 +363,7 @@ function claim(path: string): () => void {
   } catch (error) {
     if (!isTaken(error)) return () => undefined;
     throw new Error(
-      `${basename(path)} is being saved by someone else at this moment, so nothing was changed. Try again.`,
+      `${basename(path)} is being saved by someone else at this moment, so it was left as it is.${TRY_AGAIN}`,
     );
   }
   return () => rmSync(file, { force: true });
@@ -625,7 +637,7 @@ export async function deleteIfUnchanged(
       if (isMissing(error)) throw new Error(gone);
       if ((error as NodeJS.ErrnoException).code === undefined) throw error;
       throw new Error(
-        `${name} could not be deleted (${reasonOf(error)}). Nothing was changed.`,
+        `${name} could not be deleted (${reasonOf(error)}). It was left as it is.`,
       );
     }
     let problem = "";
@@ -633,7 +645,7 @@ export async function deleteIfUnchanged(
       if (!(await removeAside(aside, path, expected))) problem = stale;
     } catch (error) {
       if (error instanceof NotPutBack) throw error;
-      problem = `${name} could not be deleted (${reasonOf(error)}). Nothing was changed.`;
+      problem = `${name} could not be deleted (${reasonOf(error)}). It was left as it is.`;
     }
     if (problem !== "") throw new Error(problem);
   });
@@ -914,17 +926,15 @@ export async function editComponent(
   return editText(await componentFile(project, name), `<${name}>`, edit);
 }
 
-/** Make a component. A name that is taken is refused. */
+/** Make a component. A name that is taken is refused. Returns its file. */
 export async function addComponent(
   project: Project,
   name: string,
   source: string,
-): Promise<void> {
-  await writeNew(
-    await componentFile(project, name),
-    source,
-    `There is already a component <${name}>.`,
-  );
+): Promise<string> {
+  const file = await componentFile(project, name);
+  await writeNew(file, source, `There is already a component <${name}>.`);
+  return file;
 }
 
 /**
@@ -969,9 +979,10 @@ export async function addComponentFile(
 }
 
 /**
- * Take back files addComponentFile wrote in a call that then failed, and
- * the folders that leaves empty. A file that cannot be removed, or that
- * somebody changed since, is left and returned, for the error to name.
+ * Take back new files a call wrote (addComponentFile, addComponent) when it
+ * then failed, and the folders that leaves empty. A file that cannot be removed, or that
+ * somebody changed since, is left and returned, for the error to name; one
+ * already gone needs nothing.
  */
 export async function removeAddedFiles(
   added: readonly { file: string; source: string }[],
@@ -984,7 +995,7 @@ export async function removeAddedFiles(
       // Only an empty folder goes; one that holds anything stays.
       await rmdir(dirname(file)).catch(() => {});
     } catch {
-      left.push(file);
+      if (existsSync(file)) left.push(file);
     }
   }
   return left;
@@ -1189,6 +1200,10 @@ export function projectFile(
   }
 }
 
+/** What a person is told when a file changed since they opened it to edit. An
+    agent is told what it can do instead (tools.ts). */
+export const OPEN_AGAIN = "Copy your changes, close it and open it again.";
+
 /** Read a project file (projectFile's reach). */
 export async function readProjectFile(
   project: Project,
@@ -1246,7 +1261,7 @@ export async function writeProjectFileIfUnchanged(
     file,
     before,
     after,
-    `${shown} changed since you opened it. Copy your changes, close it and open it again.`,
+    `${shown} changed since you opened it. ${OPEN_AGAIN}`,
   );
   return shown;
 }

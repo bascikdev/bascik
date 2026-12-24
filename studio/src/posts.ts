@@ -4,6 +4,7 @@ import { basename, join, sep } from "node:path";
 import {
   deleteIfUnchanged,
   isMissing,
+  OPEN_AGAIN,
   writeIfUnchanged,
   type Project,
 } from "./project.ts";
@@ -21,8 +22,7 @@ export interface Post {
 }
 
 const words = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const stale =
-  "This article changed since you opened it. Copy your changes, close it and open it again.";
+const stale = `This article changed since you opened it. ${OPEN_AGAIN}`;
 const staleDelete =
   "This article changed since you opened it, so it was not deleted. Open it again to see what changed, then delete it.";
 
