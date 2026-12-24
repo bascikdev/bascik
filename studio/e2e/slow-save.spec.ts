@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existingCanvas, PORT } from "../playwright.config.ts";
+import { choose } from "./menu.ts";
 
 // The design panel while a save hook (--save-hook) holds the server's answer:
 // the file is written and the frames load again before the panel hears that
@@ -1034,6 +1035,284 @@ test("Undo waits for the changes asked for before it, and takes back the last of
   letAnswersGo();
   expect((await undone).status()).toBe(200);
   expect(featured()).toBe("margin: 0; color: red;");
+});
+
+/* ---- Undo keeps its place among the changes asked for around it ---- */
+
+const status = (page: Page) => page.getByTestId("studio-canvas-status");
+const heading = (page: Page) =>
+  frame(page).frameLocator("iframe").getByRole("heading", { level: 1 });
+const pressUndo = {
+  menu: (page: Page) => choose(page, "edit", "undo"),
+  key: async (page: Page) => {
+    // Off the text fields, whose own undo it is there.
+    await part(page, "add-style").focus();
+    await page.keyboard.press("ControlOrMeta+z");
+  },
+};
+const UNDO_WAITS = "Undoing as soon as your changes are saved…";
+
+/** Type over the page's heading, and leave it with Enter, which sends it. */
+async function typeOnPage(page: Page, words: string) {
+  await expect(frame(page)).not.toHaveAttribute("data-waiting");
+  await heading(page).click();
+  await expect(part(page, "heading")).toHaveText("<h1>");
+  await drawingDone(page);
+  await heading(page).click();
+  await expect(heading(page)).toHaveAttribute(
+    "contenteditable",
+    "plaintext-only",
+  );
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type(words);
+  await page.keyboard.press("Enter");
+  await expect(frame(page)).not.toHaveAttribute("data-typing");
+}
+
+/** What the studio is asked to change, in order: "undo", or the new value. */
+function changesAsked(page: Page): string[] {
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() !== "POST") return;
+    if (!/\/api\/(undo|element)$/.test(request.url())) return;
+    const { action, value, text } = request.postDataJSON();
+    sent.push(action ?? value ?? text);
+  });
+  return sent;
+}
+
+for (const [by, press] of Object.entries(pressUndo))
+  for (const [where, next, last] of [
+    [
+      "in the panel, on the same element",
+      (page: Page) => typeInto(page, { author: "Next" }),
+      'author="Next"',
+    ],
+    [
+      "in the panel, on another element",
+      async (page: Page) => {
+        await card(page, "Grace Lin").click();
+        await expect(part(page, "author")).toHaveValue("Grace Lin");
+        await typeInto(page, { title: "Next" });
+      },
+      'title="Next"',
+    ],
+    ["on the page", (page: Page) => typeOnPage(page, "Next"), "<h1>Next</h1>"],
+  ] as const)
+    test(`a change ${where}, after Undo by the ${by} and before its answer, is made after it, and is not what it takes back`, async ({
+      page,
+    }) => {
+      const sent = changesAsked(page);
+      holdAnswers();
+      await loadedAgainAfter(page, () => typeInto(page, { color: "red" }));
+      await typeInto(page, { title: "Meant" });
+      await press(page);
+      await expect(status(page)).toHaveText(UNDO_WAITS);
+      await next(page);
+      expect(sent).toEqual(["red"]);
+      letAnswersGo();
+      await expect.poll(() => read(INDEX)).toContain(last);
+      expect(sent).toEqual(["red", "Meant", "undo", "Next"]);
+      expect(read(INDEX)).toContain('title="Practical Type Systems"');
+      expect(featured()).toBe("margin: 0; color: red;");
+      await expect(status(page)).toHaveText("");
+      await expect(part(page, "note")).toHaveText("");
+    });
+
+test("a change asked for while Undo itself is not answered waits for it, and what is being typed then stays", async ({
+  page,
+}) => {
+  const sent = changesAsked(page);
+  await typeInto(page, { title: "Meant" });
+  await expect(ada(page)).toContainText("Meant");
+  await drawingDone(page);
+  holdAnswers();
+  await pressUndo.key(page);
+  await expect.poll(() => read(INDEX)).toBe(INDEX_HTML);
+  await typeInto(page, { author: "Next" });
+  await add(page, "padding");
+  await page.keyboard.type("9p");
+  await drawingDone(page);
+  expect(sent).toEqual(["Meant", "undo"]);
+  expect(read(INDEX)).toBe(INDEX_HTML);
+  letAnswersGo();
+  await expect.poll(() => read(INDEX)).toContain('author="Next"');
+  expect(read(INDEX)).toContain('title="Practical Type Systems"');
+  await drawingDone(page);
+  await expect(part(page, "padding")).toBeFocused();
+  await page.keyboard.type("x");
+  await page.keyboard.press("Tab");
+  await expect.poll(featured).toBe("margin: 0; padding: 9px;");
+  await expect(part(page, "title")).toHaveValue("Practical Type Systems");
+  await expect(part(page, "note")).toHaveText("");
+});
+
+test("Undo takes back the last change asked for, whether it was made on the page or in the panel", async ({
+  page,
+}) => {
+  const sent = changesAsked(page);
+  holdAnswers();
+  await loadedAgainAfter(page, () => typeInto(page, { color: "red" }));
+  await typeOnPage(page, "From The Page");
+  await pressUndo.menu(page);
+  await typeOnPage(page, "Kept");
+  await ada(page).click();
+  await expect(part(page, "style-where")).toContainText("Variant featured");
+  await typeInto(page, { title: "From The Panel" });
+  await pressUndo.menu(page);
+  expect(sent).toEqual(["red"]);
+  letAnswersGo();
+  await expect.poll(() => sent.length).toBe(6);
+  await expect(status(page)).toHaveText("");
+  expect(sent).toEqual([
+    "red",
+    "From The Page",
+    "undo",
+    "Kept",
+    "From The Panel",
+    "undo",
+  ]);
+  expect(featured()).toBe("margin: 0; color: red;");
+  expect(read(INDEX)).toBe(
+    INDEX_HTML.replace("<h1>Corner Bookshop</h1>", "<h1>Kept</h1>"),
+  );
+});
+
+test("Undo pressed twice, then Redo, then a change: each is done in its turn", async ({
+  page,
+}) => {
+  const sent = changesAsked(page);
+  holdAnswers();
+  await typeInto(page, { color: "red", padding: "9px", title: "Third" });
+  await expect.poll(featured).toBe("margin: 0; color: red;");
+  await pressUndo.key(page);
+  await pressUndo.key(page);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await typeInto(page, { author: "Fourth" });
+  expect(sent).toEqual(["red"]);
+  // Closing the studio now would lose what is not sent: it asks first.
+  const asksToLeave = () =>
+    page.evaluate(
+      () => !dispatchEvent(new Event("beforeunload", { cancelable: true })),
+    );
+  expect(await asksToLeave()).toBe(true);
+  letAnswersGo();
+  await expect.poll(() => read(INDEX)).toContain('author="Fourth"');
+  expect(sent).toEqual([
+    "red",
+    "9px",
+    "Third",
+    "undo",
+    "undo",
+    "redo",
+    "Fourth",
+  ]);
+  expect(featured()).toBe("margin: 0; color: red; padding: 9px;");
+  expect(read(INDEX)).toContain('title="Practical Type Systems"');
+  await expect(status(page)).toHaveText("");
+  await expect.poll(asksToLeave).toBe(false);
+  // Made after the redo, so it is the last one, and the redone one before it.
+  await drawingDone(page);
+  await pressUndo.menu(page);
+  await expect.poll(() => read(INDEX)).toBe(INDEX_HTML);
+  await pressUndo.menu(page);
+  await expect.poll(featured).toBe("margin: 0; color: red;");
+});
+
+test("an Undo that is refused, or not answered, says so and stops nothing asked for after it", async ({
+  page,
+}) => {
+  await typeInto(page, { title: "Meant" });
+  await expect(ada(page)).toContainText("Meant");
+  await drawingDone(page);
+  const theirs = read(INDEX).replace("Grace Lin", "Grace Q. Lin");
+  writeFileSync(file(INDEX), theirs);
+  await expect(card(page, "Grace Q. Lin")).toHaveCount(1);
+  await expect(frame(page)).not.toHaveAttribute("data-waiting");
+  await ada(page).click();
+  await drawingDone(page);
+  await pressUndo.menu(page);
+  await typeInto(page, { color: "red" });
+  await expect.poll(featured).toBe("margin: 0; color: red;");
+  await expect(status(page)).toContainText("Nothing was undone: Home has been");
+  expect(read(INDEX)).toBe(theirs);
+  await page.route("**/api/undo", (route) => route.abort());
+  await pressUndo.menu(page);
+  await typeInto(page, { color: "blue" });
+  await expect.poll(featured).toBe("margin: 0; color: blue;");
+  await expect(status(page)).toHaveText(
+    "The studio's server did not answer, so the last change may not be undone.",
+  );
+});
+
+test("a change made to what Undo takes away is refused, with its words and the reason", async ({
+  page,
+}) => {
+  await part(page, "duplicate").click();
+  await expect(ada(page)).toHaveCount(2);
+  await expect(frame(page)).not.toHaveAttribute("data-waiting");
+  await ada(page).last().click();
+  await drawingDone(page);
+  await part(page, "title").fill("Words In The Copy");
+  holdAnswers();
+  await page.keyboard.press("Tab");
+  await expect.poll(() => read(INDEX)).toContain("Words In The Copy");
+  await pressUndo.menu(page);
+  await pressUndo.menu(page);
+  await typeInto(page, { author: "Lost?" });
+  letAnswersGo();
+  await expect(part(page, "note")).toContainText("What you typed: Lost?");
+  await expect(part(page, "note")).toContainText("changed since");
+  expect(read(INDEX)).toBe(INDEX_HTML);
+});
+
+test("a style set again after Undo, over the value it took back, is refused with the reason and kept in its field", async ({
+  page,
+}) => {
+  await typeInto(page, { color: "red" });
+  await expect.poll(featured).toBe("margin: 0; color: red;");
+  await drawingDone(page);
+  holdAnswers();
+  await typeInto(page, { color: "blue" });
+  await expect.poll(featured).toBe("margin: 0; color: blue;");
+  await pressUndo.menu(page);
+  await typeInto(page, { color: "green" });
+  letAnswersGo();
+  await expect(part(page, "note")).toContainText("changed since");
+  await expect(part(page, "color")).toHaveValue("green");
+  expect(featured()).toBe("margin: 0; color: red;");
+});
+
+test("in a panel longer than its window, what was refused is in view, and does not cover the field in use", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 420 });
+  const title = part(page, "title");
+  await title.fill("Practical Type Systems and me");
+  writeFileSync(file(INDEX), read(INDEX).replace("Grace Lin", "Grace Q. Lin"));
+  await page.keyboard.press("Tab");
+  const note = part(page, "note");
+  await expect(note).toContainText("What you typed: Practical Type Systems");
+  await expect(note).toBeInViewport({ ratio: 1 });
+  // Another element is drawn, in a longer panel: still in view.
+  await expect(card(page, "Grace Q. Lin")).toHaveCount(1);
+  await expect(frame(page)).not.toHaveAttribute("data-waiting");
+  await card(page, "Grace Q. Lin").click();
+  await expect(title).toHaveValue("Refactoring the Monolith");
+  await expect(note).toBeInViewport({ ratio: 1 });
+  const above = async () => {
+    const said = (await note.boundingBox())!;
+    for (const name of ["author", "add-style", "extract-name"]) {
+      const field = part(page, name);
+      if (!(await field.isVisible())) continue;
+      await field.focus();
+      const at = (await field.boundingBox())!;
+      const top = (await note.boundingBox())!.y;
+      expect(at.y + at.height, name).toBeLessThanOrEqual(top);
+    }
+    return said.height;
+  };
+  expect(await above()).toBeLessThanOrEqual(128);
 });
 
 /* ---- A refusal that comes after the element was selected again ---- */

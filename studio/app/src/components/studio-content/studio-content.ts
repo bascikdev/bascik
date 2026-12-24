@@ -555,7 +555,7 @@ async function saveEntry(): Promise<void> {
   } catch {
     if (open === entry) {
       note.textContent =
-        "The studio's server is not answering. The entry was not saved.";
+        "The studio's server did not answer, so the entry may not be saved.";
     }
   } finally {
     saving = false;

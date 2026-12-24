@@ -359,6 +359,8 @@ async function saveArticle(): Promise<void> {
   }
   if (!open || !dirty()) return;
   saving = true;
+  // The article this save is of: its answer is for that one only.
+  const article = open;
   // Its version is about to be replaced: Delete waits for the new one.
   remove.disabled = true;
   const post = fields();
@@ -380,6 +382,8 @@ async function saveArticle(): Promise<void> {
       version?: string;
       error?: string;
     };
+    // Left for the list or another article meanwhile: nothing here is its.
+    if (open !== article) return;
     if (!response.ok || !data.version) {
       note.textContent = refusalOf(
         data.error ?? `The studio answered ${response.status}.`,
@@ -391,8 +395,9 @@ async function saveArticle(): Promise<void> {
     drawDirty();
     if (!preview.hidden && open.preview) preview.src = open.preview;
   } catch {
-    note.textContent =
-      "The studio's server is not answering. The article was not saved.";
+    if (open === article)
+      note.textContent =
+        "The studio's server did not answer, so the article may not be saved.";
   } finally {
     saving = false;
     remove.disabled = false;
