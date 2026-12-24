@@ -270,20 +270,20 @@
     requestAnimationFrame(loop);
   }
 
-  function pick(target, deep, asked) {
+  function pick(target, deep, ask) {
     const marks = marksFrom(target);
     const mark = deep ? marks[0] : shallow(marks);
-    if (mark) pickMark(mark, target, asked);
+    if (mark) pickMark(mark, target, ask);
   }
 
   /** Select a mark; `target` is what its path is read from, if anything.
-   * `asked`: the canvas asked for it, maybe a while ago. */
-  function pickMark({ at, attribute }, target, asked = false) {
+   * `ask`: the number the canvas asked for it under, maybe a while ago. */
+  function pickMark({ at, attribute }, target, ask) {
     selected = { at, attribute };
     draw();
     send({
       type: "select",
-      asked,
+      ask,
       at,
       version: versionOf(at),
       path: pathOf(target),
@@ -764,14 +764,19 @@
     true,
   );
 
-  // Text typed anywhere on the page, its own fields too: the keys are text.
-  window.addEventListener(
-    "input",
-    (event) => {
-      if (event.isTrusted) send({ type: "typed" });
-    },
-    true,
-  );
+  // Typing anywhere on the page, its own fields too: the keys are text. A
+  // letter pressed where nothing takes it raises no input, so keys count.
+  for (const type of ["keydown", "input"])
+    window.addEventListener(
+      type,
+      (event) => {
+        const typed =
+          type === "input" ||
+          (event.key.length === 1 && !event.ctrlKey && !event.metaKey);
+        if (event.isTrusted && typed) send({ type: "typed" });
+      },
+      true,
+    );
 
   // With Select on, a right click selects what is under it, as a click
   // does, and asks the canvas for its menu at that point.
@@ -939,11 +944,11 @@
       // An element named by a list (a review's findings, a comparison): the
       // canvas selects what this page shows there, at this page's version.
       const mark = markAt(message.at);
-      pickMark(mark, elementsOf(mark)[0], true);
+      pickMark(mark, elementsOf(mark)[0], message.ask);
     } else if (message.type === "enter") {
       // Into a component: select its own root, as a double click would.
       const tag = document.querySelector(`[${USE_MARK}="${CSS.escape(at)}"]`);
-      if (tag) pick(tag, true, true);
+      if (tag) pick(tag, true, message.ask);
     } else if (message.type === "reload") {
       location.reload();
     } else if (message.type === "preview") {

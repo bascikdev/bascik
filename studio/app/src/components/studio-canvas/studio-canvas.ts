@@ -76,7 +76,9 @@ interface Place {
  * (`pick`) select the one a list names, which the page then says as a click
  * does, with the version it was drawn from. */
 type ToPage =
-  { type: "enter" | "edit-text" | "reload" } | { type: "pick"; at: string };
+  | { type: "edit-text" | "reload" }
+  | { type: "enter"; ask: number }
+  | { type: "pick"; ask: number; at: string };
 
 /** True while a state for the menu bar is waiting to be sent (publish). */
 let publishing = false;
@@ -476,6 +478,15 @@ function select(id: string | null): void {
   publish();
 }
 
+/** The person chose a frame, or nothing, by a press or the keyboard: no
+ * element, and none a list asked for that is still on its way. */
+function chooseFrame(id: string | null): void {
+  handTo("elsewhere");
+  if (id !== null && selected === id && picked === null) return;
+  select(id);
+  pick(null);
+}
+
 /** The note for frames that gave up loading, or "" when none did. */
 const stuck = (): string => {
   const pages = [...shown.values()]
@@ -486,8 +497,14 @@ const stuck = (): string => {
 
 /** What went wrong with the last change, and with the last read. */
 const problems = { change: "", read: "" };
-function say(kind: keyof typeof problems, message: string): void {
+/** `unsaved`: it is about typed words that were not saved. */
+function say(
+  kind: keyof typeof problems,
+  message: string,
+  unsaved = false,
+): void {
   problems[kind] = message;
+  if (kind === "change") status.toggleAttribute("data-unsaved", unsaved);
   status.textContent = problems.change || problems.read;
 }
 
@@ -543,11 +560,7 @@ function add(frame: Frame, src: URL): HTMLElement {
     drag(event, frame.id, "move"),
   );
   title.addEventListener("keydown", (event) => nudge(event, frame.id));
-  title.addEventListener("focus", () => {
-    if (selected === frame.id && picked === null) return;
-    select(frame.id);
-    pick(null);
-  });
+  title.addEventListener("focus", () => chooseFrame(frame.id));
   part(element, "grip").addEventListener("pointerdown", (event) =>
     drag(event, frame.id, "size"),
   );
@@ -872,8 +885,7 @@ function drag(event: PointerEvent, id: string, kind: "move" | "size"): void {
   const entry = shown.get(id);
   if (!entry) return;
   event.stopPropagation();
-  select(id);
-  pick(null);
+  chooseFrame(id);
   held = id;
   const from = { ...entry.frame };
   follow(
@@ -937,6 +949,7 @@ canvas.addEventListener("pointerdown", (event) => {
     ({ element }) => element === event.target,
   );
   if (waiting && !waiting.ready && !waiting.gaveUp) {
+    handTo("elsewhere");
     pick(null);
     if (problems.change === "") say("change", CLICK_NOT_USED);
     return;
@@ -951,8 +964,7 @@ canvas.addEventListener("pointerdown", (event) => {
     },
     (moved) => {
       if (moved) return;
-      select(null);
-      pick(null);
+      chooseFrame(null);
     },
   );
 });
@@ -1276,33 +1288,54 @@ async function checkWidths(): Promise<void> {
 /* ---- What the keys are for ----
  * Backspace, Delete and the copy act on the selected element only while the
  * person's hand is on it: they chose it (a press on it, a choice in the
- * studio, Escape out of its words) and have not typed since. Once they type,
- * on a page or in a field of the studio, keys are text until they choose an
- * element again, whatever loads, fails, closes or is mended meanwhile: so
+ * studio, Escape out of its words) and have not typed or turned to something
+ * else since. Typing is a letter pressed anywhere, where a field takes it or
+ * nowhere. Something else is any part of the studio but the header, the
+ * canvas and the element's own controls (`data-about-element`): the site's
+ * pages, a list, a file. Then the keys are not the element's until they
+ * choose one again, whatever loads, fails, closes or is mended meanwhile: so
  * this is kept here, where only what the person does changes it.
- * Undo and Redo act on the last saved change, so they work after typing too,
- * unless its words were lost: the change before them is not what was meant.
+ * Undo and Redo act on the last saved change, so they work after typing too.
+ * They wait only when typed words were not saved (`data-unsaved` on the note
+ * that says so), until an element is chosen or another change is saved: the
+ * change before those words is not what was meant, and the note may hold them.
  */
 let hand:
   | "element"
-  /** Chosen in the studio; its page has not answered yet. */
-  | "asked"
-  | "words"
-  | "lost words" = "element";
+  | "elsewhere"
+  /** On the element asked for under this number (ask), once its page says. */
+  | number = "elsewhere";
 function handTo(next: typeof hand): void {
-  if (hand === next) return;
   hand = next;
-  publish();
+  if ([CLICK_NOT_USED, KEY_NOT_USED].includes(problems.change))
+    say("change", "");
+  if (next === "element") undoAgain();
 }
-for (const type of ["focusin", "input"])
-  document.addEventListener(type, (event) => {
-    if (
-      (event.target as Element).matches(
-        "textarea, input:not([type=color], [type=checkbox])",
+function undoAgain(): void {
+  for (const note of document.querySelectorAll("[data-unsaved]"))
+    note.removeAttribute("data-unsaved");
+}
+for (const type of ["pointerdown", "focusin", "input", "keydown"])
+  document.addEventListener(
+    type,
+    (event) => {
+      const at = event.target as Element;
+      if (
+        event instanceof KeyboardEvent
+          ? event.key.length === 1 && !event.ctrlKey && !event.metaKey
+          : !at.closest("[data-about-element]") ||
+            at.matches("textarea, input:not([type=color], [type=checkbox])")
       )
-    )
-      handTo("words");
-  });
+        handTo("elsewhere");
+    },
+    true,
+  );
+/** True when a command's key does nothing now, by the rule above. */
+const keyNotUsed = (command: Command): boolean =>
+  command === "delete" || command === "duplicate"
+    ? hand !== "element"
+    : (command === "undo" || command === "redo") &&
+      document.querySelector("[data-unsaved]") !== null;
 
 /* ---- Elements: what is selected inside a frame ---- */
 
@@ -1396,7 +1429,6 @@ function pick(next: Pick | null): void {
   picked = next;
   if (!next?.follows) {
     if (next) handTo("element");
-    if (problems.change === CLICK_NOT_USED) say("change", "");
     for (const entry of shown.values())
       if (entry.pending?.type !== "pick") entry.pending = undefined;
     if (context.matches(":popover-open")) context.hidePopover();
@@ -1491,7 +1523,7 @@ window.addEventListener("message", (event) => {
     return;
   }
   if (message.type === "typed") {
-    handTo("words");
+    handTo("elsewhere");
     return;
   }
   // A menu shortcut pressed in the page (Undo, Delete): the menu bar runs
@@ -1562,12 +1594,15 @@ window.addEventListener("message", (event) => {
   } else if (!onPage(entry)) {
     if (message.type === "select" || message.type === "move")
       say("change", navigatedNote);
+  } else if (typeof message.ask === "number" && message.ask !== hand) {
+    // The answer to an earlier choice: the person has made another, typed or
+    // turned to something else since. The page shows what is selected.
+    tellSelected(event.source as Window);
   } else if (
     message.type === "select" &&
     typeof message.at === "string" &&
-    // A click selects with Select on. What the studio asked for, always,
-    // unless the person has typed or chosen something else since.
-    (message.asked === true ? hand === "asked" : design) &&
+    // A click selects with Select on; what the studio asked for, always.
+    (design || typeof message.ask === "number") &&
     isPath(message.path)
   ) {
     select(frame);
@@ -1640,18 +1675,18 @@ window.addEventListener("message", (event) => {
     // words that were never saved. A page not ready is loading already. The
     // note says why, with the words.
     const notSaved = (why: string) => {
-      say("change", withTyped(why, words.slice(0, 10_000)));
+      say("change", withTyped(why, words.slice(0, 10_000)), true);
       if (shown.get(frame)?.ready) tellPage(frame, { type: "reload" });
     };
     if (from === undefined || from.at !== message.at) notSaved(PAGE_STALE);
-    else if (words.length > 10_000) say("change", TOO_LONG);
+    else if (words.length > 10_000) say("change", TOO_LONG, true);
     else
       void change(from, { op: "text", text: words }).then((problem) => {
         if (problem !== "") notSaved(problem);
       });
   } else if (message.type === "text-too-long" && typing.has(frame)) {
     stopTyping(frame);
-    say("change", TOO_LONG);
+    say("change", TOO_LONG, true);
   } else if (
     message.type === "move" &&
     // Only the selected element moves, and only with Select on: a page's
@@ -1715,7 +1750,7 @@ const typing = new Map<string, Drawn>();
 /** The frame being typed in carries `data-typing` while it lasts, so a test
     can wait until the canvas knows. */
 function startTyping(frame: string, element: Drawn): void {
-  handTo("words");
+  handTo("elsewhere");
   typing.set(frame, element);
   shown.get(frame)!.element.dataset.typing = "";
 }
@@ -1725,13 +1760,13 @@ function stopTyping(frame: string): void {
 /** A frame's page was loaded again while it was typed in. */
 function interruptTyping(frame: string, words: string): void {
   stopTyping(frame);
-  if (hand === "words") handTo("lost words");
-  say("change", withTyped(TYPING_INTERRUPTED, words.slice(0, 10_000)));
+  say("change", withTyped(TYPING_INTERRUPTED, words.slice(0, 10_000)), true);
 }
 const TYPING_INTERRUPTED =
   "The page was loaded again while you typed, so your words were not saved. Click the text to type again.";
 const CLICK_NOT_USED =
   "That page was still loading, so nothing was selected. Click it again.";
+const KEY_NOT_USED = "Click the element first, then press the key again.";
 // Reloading or closing the studio while words are being typed on the page
 // asks first: the frame's page goes with it, and the words are not saved.
 addEventListener("beforeunload", (event) => {
@@ -1776,8 +1811,8 @@ document.addEventListener("studio:open-file", (event) => {
 
 /** Ask a frame's page to do something once: `enter` selects a component's
  * own root, as a double click would; `edit-text` starts typing; `pick`
- * selects an element; `reload` loads the page again. A page that is loading is asked when it is ready, so
- * it is never lost. */
+ * selects an element; `reload` loads the page again. A page
+ * that is loading is asked when it is ready, so it is never lost. */
 function tellPage(frame: string, message: ToPage): void {
   const entry = shown.get(frame);
   if (!entry) return;
@@ -1793,11 +1828,14 @@ function tellPage(frame: string, message: ToPage): void {
 const tellPicked = (message: ToPage): void => {
   if (picked) tellPage(picked.frame, message);
 };
-/** Into the selected component: a choice, once its page answers. */
-function enterPicked(): void {
-  handTo("asked");
-  tellPicked({ type: "enter" });
+/** How many choices were asked for: each has its number, which its page's
+ * answer repeats, so only the answer to the latest one counts (hand). */
+let asks = 0;
+function ask(): number {
+  handTo(++asks);
+  return asks;
 }
+const enterPicked = () => tellPicked({ type: "enter", ask: ask() });
 document.addEventListener("studio:enter", enterPicked);
 
 /**
@@ -1978,6 +2016,7 @@ async function change({ at, version }: Drawn, body: object): Promise<string> {
  * it is gone. Another one selected meanwhile is read again, which says where
  * the change put it (studio:described). */
 function followed(was: Drawn, at: string | null, version: string): void {
+  undoAgain();
   if (!picked) return;
   if (!isPicked(was.at, was.version)) return pick({ ...picked, follows: true });
   if (at === null) return pick(null);
@@ -2063,8 +2102,7 @@ document.addEventListener("studio:select", (event) => {
     return;
   }
   select(frame);
-  handTo("asked");
-  tellPage(frame, { type: "pick", at });
+  tellPage(frame, { type: "pick", ask: ask(), at });
 });
 
 // A frame that slides out from under a still pointer (frames are laid out
@@ -2262,7 +2300,6 @@ function sendState(): void {
             canAddBelow: insertable,
           }
         : null,
-    keys: hand === "element" ? "all" : hand === "lost words" ? "none" : "undo",
     page: page ? words(pageName(page.page), page.page) : null,
     draft:
       page !== null && page !== undefined && page.page.startsWith("drafts/"),
@@ -2333,7 +2370,13 @@ const COMMANDS: Record<Command, () => void> = {
   "all-pages": () => undefined,
 };
 document.addEventListener("studio:command", (event) => {
-  const { command } = (event as CustomEvent<{ command: Command }>).detail;
+  const { command, byKey } = (
+    event as CustomEvent<{ command: Command; byKey?: boolean }>
+  ).detail;
+  if (byKey && keyNotUsed(command)) {
+    if (problems.change === "") say("change", KEY_NOT_USED);
+    return;
+  }
   COMMANDS[command]?.();
 });
 

@@ -211,6 +211,8 @@ function tell(words: string, typed = ""): void {
   notice = withTyped(words, typed);
   holdsTyped = notice !== words;
   note.textContent = notice;
+  // Undo by its key waits for it (studio-canvas, "What the keys are for").
+  note.toggleAttribute("data-unsaved", holdsTyped);
 }
 
 /**

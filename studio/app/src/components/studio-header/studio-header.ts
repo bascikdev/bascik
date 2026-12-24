@@ -67,13 +67,13 @@ let hasAccount = false;
 const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** Send a command to whoever carries it out (the canvas, mostly). */
-function run(command: Command): void {
+function run(command: Command, byKey = false): void {
   if (command === "advanced-mode") {
     setMode(mode() === "advanced" ? "simple" : "advanced", true);
     return;
   }
   document.dispatchEvent(
-    new CustomEvent("studio:command", { detail: { command } }),
+    new CustomEvent("studio:command", { detail: { command, byKey } }),
   );
 }
 
@@ -84,7 +84,7 @@ const menubar = createMenubar(
     sheet: document.getElementById("sections") as HTMLElement,
   },
   initialState(mode(), mac),
-  run,
+  (command) => run(command),
   () => {
     if (account.matches(":popover-open")) account.hidePopover();
   },
@@ -124,7 +124,7 @@ const typingHere = (element: Element | null): boolean =>
 function shortcut(press: KeyPress): boolean {
   const command = commandForKey(press, menubar.state());
   if (command === null) return false;
-  run(command);
+  run(command, true);
   return true;
 }
 // A shortcut works anywhere in the studio but a text field, where the

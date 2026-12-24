@@ -1493,6 +1493,24 @@ const onlyAdaGoes = async (page: Page, was: string) => {
   expect(source()).toBe(was.replace(ADA, ""));
 };
 
+const KEY_NOT_USED = "Click the element first, then press the key again.";
+
+/** What a list in the studio sends when an entry is chosen. */
+const chooseInList = async (page: Page, ...places: string[]) => {
+  const frame = await shelfFrame(page).getAttribute("data-frame");
+  await page.evaluate(
+    ({ frame, places }) => {
+      for (const at of places)
+        document.dispatchEvent(
+          new CustomEvent(at === "inside" ? "studio:enter" : "studio:select", {
+            detail: { frame, at: `src/pages/shelf.html:${at}` },
+          }),
+        );
+    },
+    { frame, places },
+  );
+};
+
 for (const where of ["on the page", "in the panel"])
   test(`a build error mended while words are typed ${where} leaves the keys that follow text`, async ({
     page,
@@ -1607,12 +1625,7 @@ test("an element a list names on a page still loading is not selected once the p
   await expect(text).toHaveValue("Staff picks");
   const release = await reloadHeld(page);
   await expect(shelfFrame(page)).toHaveAttribute("data-waiting", "");
-  const frame = await shelfFrame(page).getAttribute("data-frame");
-  await page.evaluate(
-    (detail) =>
-      document.dispatchEvent(new CustomEvent("studio:select", { detail })),
-    { frame, at: "src/pages/shelf.html:10:10" },
-  );
+  await chooseInList(page, "10:10");
   await text.click();
   await page.keyboard.press("End");
   await page.keyboard.type(" and");
@@ -1620,10 +1633,265 @@ test("an element a list names on a page still loading is not selected once the p
   await drawn(page);
   await page.keyboard.type(" more");
   await expect(text).toBeFocused();
+  // Nor does the page outline it: the outline is a box as large as it is.
+  const outlined = (element: Locator) =>
+    element.evaluate((element) => {
+      const { left, top } = element.getBoundingClientRect();
+      return [
+        ...document.querySelectorAll<HTMLElement>(
+          "body > [aria-hidden=true] > div",
+        ),
+      ].some((box) => {
+        const at = box.getBoundingClientRect();
+        return (
+          box.style.outlineWidth === "2px" && at.left === left && at.top === top
+        );
+      });
+    });
+  await expect
+    .poll(() => outlined(shelf(page).getByRole("heading", { level: 1 })))
+    .toBe(true);
+  expect(await outlined(linkIn(page))).toBe(false);
   await page.keyboard.press("Tab");
   await expect
     .poll(source)
     .toBe(SHELF_HTML.replace("<h1>Staff picks", "<h1>Staff picks and more"));
+});
+
+for (const first of ["11:7", "inside"])
+  test(`of two choices made before the page answers, the last one counts (first ${first})`, async ({
+    page,
+  }) => {
+    await selectCard(page, "Ada Okafor", "Practical Type Systems");
+    await chooseInList(page, first, "13:7");
+    await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+      "Shipping Small Changes",
+    );
+    await page.keyboard.press("Delete");
+    await expect.poll(source).toBe(without(SAM));
+  });
+
+for (const clicks of ["one click", "a second click that came too soon"])
+  test(`letters typed after ${clicks} on a text go nowhere, and Backspace deletes nothing`, async ({
+    page,
+  }) => {
+    const text = page.getByTestId("studio-inspector-text");
+    let release = () => {};
+    if (clicks !== "one click") {
+      // The studio is still reading the element, so typing does not start.
+      release = await hold(page, "GET");
+      await linkIn(page).click();
+    }
+    await linkIn(page).click();
+    if (clicks === "one click") await expect(text).toHaveValue(LINK);
+    await page.keyboard.type("shopp");
+    await page.keyboard.press("Backspace");
+    await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+      KEY_NOT_USED,
+    );
+    release();
+    await expect(text).toHaveValue(LINK);
+    await onlyAdaGoes(page, SHELF_HTML);
+    await expect(page.getByTestId("studio-canvas-status")).toHaveText("");
+  });
+
+test("Delete after a press on another page in the navigator deletes nothing, and says why", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  const row = (route: string) =>
+    page.getByTestId("studio-navigator-row").filter({ hasText: route });
+  await row("/about").click();
+  await page.keyboard.press("Delete");
+  await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+    KEY_NOT_USED,
+  );
+  await row("/shelf").click();
+  await onlyAdaGoes(page, SHELF_HTML);
+});
+
+test("a key that is text is not used after a button of the panel, and says why; a drag chooses the element again", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  await page.getByTestId("studio-inspector-title").fill("Our own");
+  await page.getByTestId("studio-inspector-move-ahead").click();
+  const own = card("Our own", "Grace Lin") + "\n";
+  await expect.poll(source).toBe(SHELF_HTML.replace(GRACE + ADA, ADA + own));
+  await drawn(page);
+  await page.keyboard.press("Delete");
+  await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+    KEY_NOT_USED,
+  );
+  const cards = shelf(page).getByTestId("book-card");
+  await cards.nth(1).dragTo(cards.nth(0), { targetPosition: { x: 40, y: 4 } });
+  await expect.poll(source).toBe(SHELF_HTML.replace(GRACE, own));
+  await page.keyboard.press("Delete");
+  await expect.poll(source).toBe(without(GRACE));
+});
+
+test("a page loaded again before the first letter is typed leaves Backspace text", async ({
+  page,
+}) => {
+  await typeOver(page, linkIn(page), LINK);
+  const drawnAgain = page.waitForRequest(/\/shelf(\?|$)/);
+  await shelfFrame(page)
+    .locator("iframe")
+    .evaluate((view: HTMLIFrameElement) => (view.src = String(view.src)));
+  await drawnAgain;
+  await drawn(page);
+  await shelf(page).locator("body").press("Backspace");
+  await onlyAdaGoes(page, SHELF_HTML);
+});
+
+for (const how of ["cut off", "too long", "refused", "refused in the panel"])
+  test(`Undo by its key waits after words that were ${how}, and their note stays, until an element is chosen`, async ({
+    page,
+  }) => {
+    const undone: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/api/undo")) undone.push(request.url());
+    });
+    // An earlier change, which Undo would take back.
+    await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+    await page.getByTestId("studio-inspector-title").fill("Our own");
+    await page.keyboard.press("Enter");
+    const changed = SHELF_HTML.replace("Refactoring the Monolith", "Our own");
+    await expect.poll(source).toBe(changed);
+    await drawn(page);
+
+    const inPanel = how === "refused in the panel";
+    const note = page.getByTestId(
+      inPanel ? "studio-inspector-note" : "studio-canvas-status",
+    );
+    if (how.startsWith("refused"))
+      await page.route(
+        "**/api/element",
+        (route) =>
+          route.fulfill({ status: 409, json: { error: "Not saved." } }),
+        { times: 1 },
+      );
+    if (inPanel) {
+      await linkIn(page).click();
+      const text = page.getByTestId("studio-inspector-text");
+      await expect(text).toHaveValue(LINK);
+      await text.fill("Lovely words");
+      // Leaving the field for no other one: the keys are not a field's own.
+      await page.getByTestId("studio-inspector-heading").click();
+    } else {
+      await typeOver(page, linkIn(page), LINK);
+      if (how === "too long")
+        await page.keyboard.insertText("x".repeat(10_050));
+      else await page.keyboard.type("Lovely words");
+      if (how === "cut off")
+        await shelfFrame(page)
+          .locator("iframe")
+          .evaluate((view: HTMLIFrameElement) => (view.src = String(view.src)));
+      else await page.keyboard.press("Enter");
+    }
+    const why =
+      how === "too long" ? "over 10,000" : "What you typed: Lovely words";
+    await expect(note).toContainText(why);
+    await drawn(page);
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.keyboard.press("Delete");
+    await selectCard(page, "Ada Okafor", "Practical Type Systems");
+    await expect(note).toContainText(why);
+    expect(undone).toEqual([]);
+    expect(source()).toBe(changed);
+    await shelf(page).locator("body").press("ControlOrMeta+z");
+    await expect.poll(source).toBe(SHELF_HTML);
+  });
+
+for (const press of ["the same page", "another page's title", "the background"])
+  test(`an element a list names on a page still loading is not selected after a press on ${press}`, async ({
+    page,
+  }) => {
+    const release = await reloadHeld(page);
+    await expect(shelfFrame(page)).toHaveAttribute("data-waiting", "");
+    await chooseInList(page, "13:7");
+    if (press === "another page's title")
+      await page
+        .getByTestId("studio-frame")
+        .filter({ hasText: "about.html" })
+        .getByTestId("studio-frame-title")
+        .click();
+    else {
+      const canvas = (await page.getByTestId("studio-canvas").boundingBox())!;
+      const frame = (await shelfFrame(page).boundingBox())!;
+      if (press === "the same page")
+        await page.mouse.click(frame.x + frame.width / 2, frame.y + 60);
+      else await page.mouse.click(canvas.x + 8, canvas.y + canvas.height - 8);
+    }
+    // What was selected by the time the studio has had the page's answer.
+    await page.evaluate(() => {
+      const noted = window as unknown as { chosen: Promise<unknown> };
+      let picked: unknown = null;
+      document.addEventListener("studio:pick", (event) => {
+        picked = (event as CustomEvent).detail;
+      });
+      noted.chosen = new Promise((done) =>
+        addEventListener("message", (event) => {
+          if (event.data?.type === "select") done(picked);
+        }),
+      );
+    });
+    release();
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { chosen: Promise<unknown> }).chosen,
+      ),
+    ).toBeNull();
+  });
+
+test("Undo by its key works again once another change is saved after words that were refused", async ({
+  page,
+}) => {
+  await typeOver(page, linkIn(page), LINK);
+  await page.route(
+    "**/api/element",
+    (route) => route.fulfill({ status: 409, json: { error: "Not saved." } }),
+    { times: 1 },
+  );
+  await page.keyboard.type("Lovely words");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+    "Not saved. What you typed: Lovely words",
+  );
+  await page.getByTestId("studio-inspector-text").fill("All about");
+  await page.getByTestId("studio-inspector-heading").click();
+  await expect.poll(source).toBe(withLink("All about"));
+  await expect(page.locator("[data-unsaved]")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(source).toBe(SHELF_HTML);
+});
+
+test("a value stepped in the panel is saved when the next press is on a frame that is still loading", async ({
+  page,
+}) => {
+  const before = readFileSync(CARD_FILE, "utf8");
+  try {
+    await shelf(page).getByTestId("book-card").first().click();
+    await page.getByTestId("studio-inspector-enter").click();
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<article>",
+    );
+    const padding = page.getByTestId("studio-inspector-padding");
+    await padding.focus();
+    await padding.press("ArrowUp");
+    await expect(padding).toHaveValue("1.1rem");
+    const release = await reloadHeld(page);
+    await expect(shelfFrame(page)).toHaveAttribute("data-waiting", "");
+    const box = (await shelfFrame(page).boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect
+      .poll(() => readFileSync(CARD_FILE, "utf8"))
+      .toBe(before.replace("padding: 1rem;", "padding: 1.1rem;"));
+    release();
+  } finally {
+    writeFileSync(CARD_FILE, before);
+  }
+  await drawn(page);
 });
 
 test("a build error that takes the keyboard while words are typed keeps the words so far, and its keys are no command", async ({
@@ -1835,18 +2103,11 @@ test("an element a review or a comparison names is selected as the page shows it
   page,
 }) => {
   await staysAsDrawn(page);
-  const id = await shelfFrame(page).getAttribute("data-frame");
-  const chooseInList = () =>
-    page.evaluate(
-      (detail) =>
-        document.dispatchEvent(new CustomEvent("studio:select", { detail })),
-      { frame: id, at: "src/pages/shelf.html:9:7" },
-    );
-  await chooseInList();
+  await chooseInList(page, "9:7");
   await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<h1>");
   // The page still shows the <h1> there; the file has the <h2>.
   writeFileSync(SHELF, OTHER_HEADING);
-  await chooseInList();
+  await chooseInList(page, "9:7");
   await expect(page.getByTestId("studio-inspector-note")).toContainText(
     CHANGED,
   );
