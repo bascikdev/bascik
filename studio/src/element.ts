@@ -42,7 +42,12 @@ import {
   writeIfUnchanged,
   type Project,
 } from "./project.ts";
-import { followPlace, rememberChange, type Arrange } from "./own-changes.ts";
+import {
+  followPlace,
+  placed,
+  rememberChange,
+  type Arrange,
+} from "./own-changes.ts";
 import {
   duplicateElement,
   editableText,
@@ -64,16 +69,29 @@ import {
   type Mark,
   type SourceElement,
 } from "./source.ts";
+import {
+  readPieces,
+  setWords,
+  wordsIn,
+  type NewWords,
+  type Words,
+  type WrittenWords,
+} from "./words.ts";
 
-interface Located {
-  mark: Mark;
+interface Template {
   path: string;
   html: string;
-  element: SourceElement;
+  /** The version it has (textHash). */
+  version: string;
   /** Whether the file is a page or a component's template. */
   kind: "page" | "component";
   /** True when the file is in a component root outside the project. */
   shared: boolean;
+}
+
+interface Located extends Template {
+  mark: Mark;
+  element: SourceElement;
 }
 
 const NOT_EDITABLE =
@@ -83,23 +101,18 @@ const NOT_EDITABLE =
  * announced (by a save hook that formats them, or someone else), each with the version that made. */
 const rewritten = new Map<string, string>();
 
-async function locate(
-  project: Project,
-  at: string,
-  version?: string,
-  person?: string,
-): Promise<Located> {
-  let mark = readMark(at);
-  // The mark names the file from the project's folder, with `/`; a
-  // component root outside the project gives `../`.
-  if (!mark.file.endsWith(".html") || mark.file.includes("\\")) {
+/** Read a page or a component's template, named as marks name it: from the
+ * project's folder, with `/`; a component root outside the project gives
+ * `../`. */
+async function readTemplate(project: Project, file: string): Promise<Template> {
+  if (!file.endsWith(".html") || file.includes("\\")) {
     throw new Error(NOT_EDITABLE);
   }
-  const path = resolve(project.root, mark.file);
+  const path = resolve(project.root, file);
   if (!existsSync(path)) {
     throw new Error(
       editableRoot(project, path)
-        ? `${mark.file} is no longer there. Select the element again.`
+        ? `${file} is no longer there. Select the element again.`
         : NOT_EDITABLE,
     );
   }
@@ -113,20 +126,51 @@ async function locate(
   // Written back as UTF-8, a file in another encoding would be damaged.
   if (!Buffer.from(html, "utf8").equals(bytes)) {
     throw new Error(
-      `${mark.file} is not UTF-8 text, so the studio does not change it.`,
+      `${file} is not UTF-8 text, so the studio does not change it.`,
     );
   }
-  const now = textHash(html);
+  return {
+    path,
+    html,
+    version: textHash(html),
+    kind: owner.kind,
+    shared: !real.startsWith(project.root + sep),
+  };
+}
+
+/** Where the element that `mark` names in a version of a file is now. */
+function markNow(
+  mark: Mark,
+  { path, version: now }: Template,
+  version?: string,
+  person?: string,
+): Mark {
   const drawnAt = `${mark.line}:${mark.column}`;
-  const stale = `${mark.file} changed since this was drawn${rewritten.get(path) === now ? ": it was written again while your change was being saved, by a save hook that formats files or by someone else" : ""}. Select the element again.`;
   const place =
     version !== undefined && person !== undefined
       ? followPlace(person, path, drawnAt, version, now)
       : version === undefined || version === now
         ? drawnAt
         : null;
-  if (place !== null) mark = readMark(`${mark.file}:${place}`);
-  const start = place === null ? -1 : offsetOf(html, mark);
+  if (place === null) throw new Error(changedSince(mark.file, path, now));
+  return readMark(`${mark.file}:${place}`);
+}
+
+const changedSince = (file: string, path: string, now: string): string =>
+  `${file} changed since this was drawn${rewritten.get(path) === now ? ": it was written again while your change was being saved, by a save hook that formats files or by someone else" : ""}. Select the element again.`;
+
+async function locate(
+  project: Project,
+  at: string,
+  version?: string,
+  person?: string,
+): Promise<Located> {
+  const drawn = readMark(at);
+  const template = await readTemplate(project, drawn.file);
+  const { path, html } = template;
+  const mark = markNow(drawn, template, version, person);
+  const stale = changedSince(mark.file, path, template.version);
+  const start = offsetOf(html, mark);
   if (start === -1) throw new Error(stale);
   let element: SourceElement;
   try {
@@ -134,14 +178,33 @@ async function locate(
   } catch {
     throw new Error(stale);
   }
-  return {
-    mark,
-    path,
-    html,
-    element,
-    kind: owner.kind,
-    shared: !real.startsWith(project.root + sep),
+  return { ...template, mark, element };
+}
+
+/** What can be typed over in a file, by mark (words.ts), in one version of
+ * it; or why that cannot be said. */
+export type FileWords =
+  { version: string; words: Record<string, Words> } | { error: string };
+
+/** The words of the files a page is drawn from, by file. One that is not the
+ * site's own to change does not keep the others from being typed in. */
+export async function wordsOf(
+  project: Project,
+  files: string[],
+): Promise<Record<string, FileWords>> {
+  const read = async (file: string): Promise<FileWords> => {
+    try {
+      const { html, version, kind } = await readTemplate(project, file);
+      return { version, words: wordsIn(html, file, kind) };
+    } catch (error) {
+      return { error: (error as Error).message };
+    }
   };
+  return Object.fromEntries(
+    await Promise.all(
+      [...new Set(files)].map(async (file) => [file, await read(file)]),
+    ),
+  );
 }
 
 const PROP = "data-bascik-prop-";
@@ -446,6 +509,8 @@ export const PAGE_STYLE_REFUSED =
 
 export type ElementChange =
   | { op: "text"; text: string }
+  /** The words typed on the page, links and line breaks among them. */
+  | ({ op: "words" } & NewWords)
   | { op: "prop"; name: string; value: string | null }
   | { op: "style"; property: string; value: string | null }
   /** One of the element's settings (settings.ts); null takes it off. */
@@ -486,6 +551,18 @@ const textOrNull = (value: unknown): value is string | null =>
 export function readChange(body: Record<string, unknown>): ElementChange {
   const { op } = body;
   if (op === "text" && isText(body.text)) return { op, text: body.text };
+  if (
+    op === "words" &&
+    (body.prop === undefined ||
+      (isText(body.prop) && PROP_NAME.test(body.prop)))
+  ) {
+    return {
+      op,
+      pieces: readPieces(body.pieces),
+      asWritten: body.asWritten === true,
+      ...(body.prop === undefined ? {} : { prop: body.prop }),
+    };
+  }
   if (
     op === "prop" &&
     isText(body.name) &&
@@ -775,6 +852,8 @@ function apply(located: Located, change: ElementChange): string {
     case "style":
       if (located.kind === "page") throw new Error(PAGE_STYLE_REFUSED);
       return setScoped(html, element, change.property, change.value);
+    case "words":
+      throw new Error("Words are written by setWords().");
     case "extract":
       throw new Error("A component is made by extract().");
     case "variant":
@@ -827,15 +906,27 @@ async function besideOf(
 }
 
 /** Where a change puts the elements of its file (own-changes.ts): every one
- * it does not add, move or take out stays in its order. O(elements). */
+ * it does not add, move or take out stays in its order. The elements given
+ * are read from the same text as the change's own, but are other objects:
+ * one is known by where it starts. O(elements). */
 function arrangedBy(
   { element }: Located,
   change: ElementChange,
   beside: Awaited<ReturnType<typeof besideOf>>,
+  words: WrittenWords | null,
 ): Arrange {
   const within = (outer: SourceElement) => (each: SourceElement) =>
     each.start >= outer.start && each.end <= outer.end;
   return (old) => {
+    if (words) {
+      const { element: around, starts } = words;
+      const byStart = new Map(old.map((each) => [each.start, each]));
+      return [
+        ...old.filter((each) => each.start <= around.start),
+        ...starts.map((start) => (start === null ? null : byStart.get(start)!)),
+        ...old.filter((each) => each.start >= around.end),
+      ];
+    }
     const own = old.filter(within(element));
     const first = old.findIndex(within(element));
     const before = old.slice(0, first);
@@ -856,6 +947,26 @@ function arrangedBy(
     if (change.op === "duplicate")
       return [...before, ...own, ...own.map(() => null), ...after];
     return old;
+  };
+}
+
+/** Says where the element starts now that a mark names in a version of a
+ * file, or -1. O(length) once, then a look at each. */
+function startsNow(
+  located: Located,
+  version: string,
+  person?: string,
+): (at: string) => number {
+  const { file } = located.mark;
+  const starts = new Map(
+    placed(located.html).map(({ element, place }) => [
+      `${file}:${place}`,
+      element.start,
+    ]),
+  );
+  return (at) => {
+    const now = markNow(readMark(at), located, version, person);
+    return starts.get(writeMark(now)) ?? -1;
   };
 }
 
@@ -919,8 +1030,19 @@ async function changeNow(
       ...same,
       ...(await variantStyle(project, located, change, person)),
     };
-  const html =
-    change.op === "extract"
+  const words =
+    change.op === "words"
+      ? setWords(
+          located.html,
+          located.kind,
+          located.element.start,
+          change,
+          startsNow(located, version, person),
+        )
+      : null;
+  const html = words
+    ? words.html
+    : change.op === "extract"
       ? await extract(project, located, change.name)
       : change.op === "variant" || change.op === "new-variant"
         ? await variantChange(project, located, change, person)
@@ -939,9 +1061,12 @@ async function changeNow(
     located.html,
     html,
     person,
-    arrangedBy(located, change, beside),
+    arrangedBy(located, change, beside, words),
   );
-  return { at: markAfter(located, change, html), version: textHash(html) };
+  return {
+    at: words?.gone ? null : markAfter(located, change, html),
+    version: textHash(html),
+  };
 }
 
 /** `writeIfUnchanged`, for a change drawn from a selection. A person's own is
