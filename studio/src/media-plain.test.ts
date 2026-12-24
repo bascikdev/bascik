@@ -6,7 +6,7 @@ import { crc32, deflateSync } from "node:zlib";
 import sharp from "sharp";
 import { expect, test } from "vitest";
 import { pictureSize, type MediaType } from "./media.ts";
-import { plainPhoto } from "./media-plain.ts";
+import { plainPhoto, pngMoves } from "./media-plain.ts";
 import { saysWhere } from "./media-place.ts";
 import { fixture } from "./test-media.ts";
 
@@ -357,4 +357,100 @@ test("webp: words in a frame, in a part of its own, and after the end", async ()
 
 test("only the four kinds are written out", () => {
   expect(plainPhoto(fixture("sideways.heic"), "heic")).toBeNull();
+});
+
+test("png: one color profile and one direction are read, however many there are", async () => {
+  const photo = await sharp(pixels, { raw: { ...SIZE, channels: 3 } })
+    .png()
+    .toBuffer();
+  const icc = (profile: Buffer) =>
+    pngPart(
+      "iCCP",
+      Buffer.concat([Buffer.from("x\0\0"), deflateSync(profile)]),
+    );
+  const withParts = (...parts: Buffer[]) =>
+    Buffer.concat([photo.subarray(0, 33), ...parts, photo.subarray(33)]);
+  const good = icc(await namedProfile());
+  const one = plain(withParts(good), "png");
+  expect(plain(withParts(good, good, good), "png")).toEqual(one);
+  // A damaged first one is not a reason to open the others.
+  const damaged = icc(Buffer.alloc(4_900_000));
+  expect(plain(withParts(damaged, good), "png")).toEqual(plain(photo, "png"));
+  const started = performance.now();
+  plain(withParts(...Array<Buffer>(1000).fill(damaged)), "png");
+  expect(performance.now() - started).toBeLessThan(2000);
+  const turned = (way: number) =>
+    pngPart(
+      "eXIf",
+      Buffer.from(
+        `II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0${String.fromCharCode(way)}\0\0\0\0\0\0\0`,
+        "latin1",
+      ),
+    );
+  expect(plain(withParts(turned(6), turned(3)), "png")).toEqual(
+    plain(withParts(turned(6)), "png"),
+  );
+});
+
+test("a profile whose parts lie over one another does not grow", async () => {
+  const photo = await sharp(pixels, { raw: { ...SIZE, channels: 3 } })
+    .png()
+    .toBuffer();
+  const names = ["rXYZ", "gXYZ", "bXYZ", "wtpt", "chad", "rTRC", "gTRC"];
+  const profile = Buffer.alloc(1_000_000);
+  profile.write("acsp", 36, "latin1");
+  profile.writeUInt32BE(names.length, 128);
+  for (const [i, name] of names.entries()) {
+    profile.write(name, 132 + i * 12, "latin1");
+    profile.writeUInt32BE(500, 136 + i * 12);
+    profile.writeUInt32BE(900_000 + i * 4, 140 + i * 12);
+  }
+  profile.write("curv", 500, "latin1");
+  const data = Buffer.concat([Buffer.from("x\0\0"), deflateSync(profile)]);
+  const bytes = Buffer.concat([
+    photo.subarray(0, 33),
+    pngPart("iCCP", data),
+    photo.subarray(33),
+  ]);
+  expect(plain(bytes, "png")).toEqual(plain(photo, "png"));
+});
+
+test("webp: the first of two directions counts, as in the others", async () => {
+  const side = await colorful()
+    .withMetadata({ orientation: 6 })
+    .webp()
+    .toBuffer();
+  const last = Buffer.from(side.subarray(side.indexOf("EXIF")));
+  const turn = last.indexOf(Buffer.from([0x12, 0x01, 3, 0]));
+  expect(last[turn + 8]).toBe(6);
+  last[turn + 8] = 3;
+  const two = Buffer.concat([side, last]);
+  two.writeUInt32LE(two.length - 8, 4);
+  expect(plain(two, "webp")).toEqual(plain(side, "webp"));
+});
+
+test("jpg: a direction is kept whatever the filler byte before it", async () => {
+  const side = await colorful()
+    .withMetadata({ orientation: 6 })
+    .jpeg()
+    .toBuffer();
+  side[side.indexOf("Exif\0\0") + 5] = 0xff;
+  expect(pictureSize(plain(side, "jpg"), "jpg")).toEqual({
+    width: SIZE.height,
+    height: SIZE.width,
+  });
+});
+
+test("png: whether it moves", () => {
+  const frames = (count: number) => {
+    const data = Buffer.alloc(8);
+    data.writeUInt32BE(count);
+    return pngPart("acTL", data);
+  };
+  const png = (...parts: Buffer[]) =>
+    Buffer.concat([...parts, pngPart("IDAT", Buffer.from("acTL books"))]);
+  expect(pngMoves(png(frames(2)))).toBe(true);
+  expect(pngMoves(png(frames(1)))).toBe(false);
+  expect(pngMoves(png())).toBe(false);
+  expect(pngMoves(Buffer.from("acTL"))).toBe(false);
 });

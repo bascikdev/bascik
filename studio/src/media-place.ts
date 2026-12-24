@@ -146,9 +146,10 @@ function readExif(tiff: Buffer, work: Work): Exif {
 export const exifOrientation = (tiff: Buffer): number =>
   readExif(tiff, freshWork()).orientation;
 
-/** Every EXIF block in `bytes`, by the six bytes each starts with. */
+/** Every EXIF block in `bytes`, by the six bytes each starts with. The last
+    is a filler: a zero by the standard, and browsers take any. */
 function* exifBlocks(bytes: Buffer, work: Work): Generator<Exif> {
-  const mark = Buffer.from("Exif\0\0");
+  const mark = Buffer.from("Exif\0");
   for (let i = bytes.indexOf(mark); i >= 0; i = bytes.indexOf(mark, i + 6)) {
     yield readExif(bytes.subarray(i + 6), work);
   }
@@ -167,14 +168,21 @@ const spelled = (name: string): string => [...name].join("\\0{0,3}");
     `GpsLongtitude`, `drone-dji:Latitude`): so their starts. Then the places
     in words that photo programs write (`photoshop:City`,
     `Iptc4xmpCore:Location`, `Iptc4xmpExt:LocationCreated`,
-    `xmpDM:shotLocation`): a whole name's start, so that a photographer's own
-    address (`CiAdrCity`) is not one. */
+    `xmpDM:shotLocation`, `dc:coverage`): a whole name's start, so that a
+    photographer's own address (`CiAdrCity`) is not one. */
 const XMP_PLACE = new RegExp(
   [
     ...["GPSLat", "GPSLon", "GPSDestLat", "GPSDestLon", "GPSAreaInformation"],
     ...[
       ...["Latitude", "Longitude", "Location", "Sublocation", "shotLocation"],
-      ...["City", "State", "ProvinceState", "Country", "WorldRegion"],
+      ...[
+        "City",
+        "State",
+        "ProvinceState",
+        "Country",
+        "WorldRegion",
+        "coverage",
+      ],
     ].map((name) => `:${name}`),
   ]
     .map(spelled)
@@ -367,6 +375,9 @@ export interface VideoFacts {
   width: number;
   height: number;
   hdr: boolean;
+  /** True when the file ends before its film does, as after a download that
+      broke. A film that names no length of its own hides that. */
+  cut: boolean;
   /** Whether it says where it was taken, or may. */
   place: boolean;
   /** Whether it has a track of words. Most are captions, but a drone writes
@@ -585,22 +596,28 @@ export async function readVideo(
 ): Promise<VideoFacts | null> {
   const movie = newMovie(freshWork());
   let toRead = MAX_BOX_BYTES;
+  let film = false;
+  let cut = false;
   let at = 0;
   while (at < size) {
     const head = await read(at, 16);
     let length = head.length >= 8 ? head.readUInt32BE(0) : -1;
     const type = head.toString("latin1", 4, 8);
     let start = 8;
-    if (length === 1 && head.length === 16) {
-      length = Number(head.readBigUInt64BE(8));
+    if (length === 1) {
+      // Longer than the file when even that number is cut.
+      length = head.length === 16 ? Number(head.readBigUInt64BE(8)) : Infinity;
       start = 16;
     }
     if (length === 0) length = size - at; // To the end of the file.
     if (length < start || at + length > size || --movie.work.boxes < 0) {
       movie.place = true; // Not a box: nobody knows what it holds.
+      cut = /^(mdat|moof)$/.test(type) && at + length > size;
       break;
     }
-    if (type !== "mdat") {
+    if (type === "mdat") {
+      film = true;
+    } else {
       toRead -= length;
       if (toRead < 0) {
         movie.place = true;
@@ -626,6 +643,7 @@ export async function readVideo(
     width: picture.width,
     height: picture.height,
     hdr: picture.hdr,
+    cut: cut || !film,
     place: moviePlace(movie),
     words: movie.tracks.some(({ handler }) => WORDS_TRACK.test(handler)),
   };

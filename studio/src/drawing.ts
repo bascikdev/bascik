@@ -19,6 +19,11 @@
  * that chooses elements by their neighbors (`:first-child`, `a + b`) or by
  * an attribute that is not listed sees fewer of them.
  *
+ * A known limit: a `use` of parts that hold `use`s again can stand for far
+ * more than the file holds. One of 1,211 bytes stood for a million copies,
+ * and Chromium took about nine seconds to draw it. It runs and loads nothing,
+ * and only slows the page the drawing is on, so it is taken.
+ *
  * This file runs by itself, with nothing but Node and `saxes`, because a
  * second program carries the same bytes. It is one pass: the time and the
  * memory grow with the size and not faster.
@@ -27,7 +32,8 @@ import { SaxesParser, type SaxesAttributeNS } from "saxes";
 
 /* ---- How much one drawing may ask ---- */
 
-/** The most the Studio takes of any photo, and all of it is in memory. */
+/** The most the Studio takes of any photo, and all of it is in memory. What
+    is written keeps to it too: it can be larger than what was read. */
 const MAX_BYTES = 50_000_000;
 /** A detailed map has tens of thousands. With the next one, it keeps the
     time spent here to a few seconds. */
@@ -184,13 +190,19 @@ export async function writeDrawing(
   const read = readDrawing(bytes);
   if ("refused" in read) return read;
   const { pictures, svg, ...size } = read;
+  let left = MAX_BYTES - Buffer.byteLength(svg);
   const pieces = svg.split("\0");
   // One after another, so memory holds one opened picture.
   for (let at = 1; at < pieces.length; at += 2) {
     const cleaned = (await clean?.(pictures[Number(pieces[at])]!)) ?? null;
     const type = cleaned && pictureType(cleaned);
     if (!type) return { refused: "drawing-has-photo" };
-    pieces[at] = `data:image/${type};base64,${cleaned.toString("base64")}`;
+    const start = `data:image/${type};base64,`;
+    // Every three bytes are four letters. A photo saved afresh can be many
+    // times larger, so it counts before the next one is opened.
+    left -= start.length + Math.ceil(cleaned.length / 3) * 4;
+    if (left < 0) return { refused: "photo-too-large" };
+    pieces[at] = start + cleaned.toString("base64");
   }
   return { svg: pieces.join(""), ...size };
 }
@@ -238,6 +250,7 @@ function read(bytes: Uint8Array): Reading {
   const pictures: Buffer[] = [];
   const out: string[] = [];
   const open: Open[] = [];
+  const room: Room = { left: MAX_BYTES };
   const size: Pick<Drawing, "width" | "height"> = {};
   let elements = 0;
   let attributes = 0;
@@ -292,7 +305,7 @@ function read(bytes: Uint8Array): Reading {
       else if (local === "foreignObject") {
         refuse("drawing-loads-from-elsewhere");
       } else if (!ELEMENTS.has(local)) refuse("photo-unreadable");
-      written = writeAttributes(local, given, pictures);
+      written = writeAttributes(local, given, pictures, room);
     }
     const isStyle = uri === SVG && local === "style";
     // A style counts wherever it is, and its words are only its own.
@@ -315,20 +328,22 @@ function read(bytes: Uint8Array): Reading {
     const inside = open.at(-1);
     if (!inside || inside.leftOut) return;
     if (inside.css !== null) inside.css += words;
-    else if (inside.text) out.push(escape(words));
+    else if (inside.text) out.push(escape(words, room));
   };
   parser.on("text", onWords);
   parser.on("cdata", onWords);
   parser.on("closetag", ({ local }) => {
     const { leftOut, css } = open.pop()!;
     if (leftOut) return;
-    if (css) out.push(escape(writeStyle(css, pictures)));
+    if (css) out.push(escape(writeStyle(css, pictures), room));
     if (out.at(-1) === ">") out[out.length - 1] = "/>";
     else out.push(`</${local}>`);
   });
   parser.write(text).close();
 
   const svg = `${out.join("")}\n`;
+  // With the names of its parts, which `room` leaves out.
+  if (Buffer.byteLength(svg) > MAX_BYTES) refuse("photo-too-large");
   // Every picture's address has become a number by now, so one that is left
   // is packed where nobody looks.
   if (/data:image|;base64,/i.test(svg)) refuse("drawing-has-photo");
@@ -380,7 +395,9 @@ function sizeOf(given: SaxesAttributeNS[]): Pick<Drawing, "width" | "height"> {
     );
   const width = pixels("width", box[2]);
   const height = pixels("height", box[3]);
-  return width > 0 && height > 0 ? { width, height } : {};
+  // Any number can be written there, also one too large to count with.
+  const isSize = (each: number) => Number.isSafeInteger(each) && each > 0;
+  return isSize(width) && isSize(height) ? { width, height } : {};
 }
 
 /* ---- Writing it ---- */
@@ -394,23 +411,42 @@ const ESCAPES: Record<string, string> = {
   "\n": "&#10;",
   "\r": "&#13;",
 };
-/** Words of an element. Only an attribute needs its line ends spelled. */
-const escape = (text: string): string =>
-  text.replace(/[&<>\r]/g, (letter) => ESCAPES[letter]!);
-const attribute = (name: string, value: string): string =>
-  ` ${name}="${value.replace(/[&<>"\t\n\r]/g, (letter) => ESCAPES[letter]!)}"`;
+/** How many more bytes of words and values the drawing may be written with. */
+interface Room {
+  left: number;
+}
+const PIECE = 65_536;
+
+/** Words of an element. Only an attribute needs its line ends spelled. One
+    letter can become six, so a long text is written piece by piece and
+    stopped where the room ends, not measured when it is in memory. */
+function escape(text: string, room: Room, letters = /[&<>\r]/g): string {
+  let written = "";
+  for (let at = 0; at < text.length; at += PIECE) {
+    const piece = text
+      .slice(at, at + PIECE)
+      .replace(letters, (letter) => ESCAPES[letter]!);
+    room.left -= Buffer.byteLength(piece);
+    if (room.left < 0) refuse("photo-too-large");
+    written += piece;
+  }
+  return written;
+}
+const attribute = (name: string, value: string, room: Room): string =>
+  ` ${name}="${escape(value, room, /[&<>"\t\n\r]/g)}"`;
 
 function writeAttributes(
   element: string,
   given: SaxesAttributeNS[],
   pictures: Buffer[],
+  room: Room,
 ): string {
   let written = "";
   let href: string | null = null;
   for (const { uri, local, value } of given) {
     if (uri === XML) {
       if (local === "space" || local === "lang") {
-        written += attribute(`xml:${local}`, value);
+        written += attribute(`xml:${local}`, value, room);
       } else if (local === "base") writeAddress("", value, pictures);
     } else if (local === "href" && (uri === "" || uri === XLINK)) {
       // Browsers use the plain one when there are two.
@@ -421,16 +457,16 @@ function writeAttributes(
     } else if (/^on/i.test(local)) {
       refuse("drawing-has-program");
     } else if (PLAIN.has(local)) {
-      written += attribute(local, value);
+      written += attribute(local, value, room);
     } else if (ATTRIBUTES.has(local)) {
       if (local === "attributeName") checkAnimated(value);
       if (element === "style" && local === "type" && value !== "text/css") {
         if (value) refuse("photo-unreadable"); // No browser uses it.
       }
-      written += attribute(local, writeStyle(value, pictures));
+      written += attribute(local, writeStyle(value, pictures), room);
     }
   }
-  return href ? written + attribute("href", href) : written;
+  return href ? written + attribute("href", href, room) : written;
 }
 
 /** An animation can put in an address or a program later. */

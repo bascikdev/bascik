@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { readDrawing, writeDrawing, type CleanPicture } from "./drawing.ts";
 import { HOSTILE, ordinary, packedAway, svg } from "./test-drawings.ts";
 
@@ -120,6 +120,14 @@ test("a drawing's size is its own, its view box's, or not known", async () => {
   expect(await size('width="100%" viewBox="0 0 40 30"')).toEqual([40, 30]);
   expect(await size("")).toEqual([undefined, undefined]);
   expect(await size('width="9"')).toEqual([undefined, undefined]);
+  // Numbers nobody can count with.
+  for (const root of [
+    'viewBox="0 0 1e20 1e20"',
+    'viewBox="0 0 1e300 1e300"',
+    `width="${"9".repeat(400)}" height="9"`,
+  ]) {
+    expect(await size(root)).toEqual([undefined, undefined]);
+  }
 });
 
 test("one drawing may ask only so much, and is answered soon", async () => {
@@ -168,3 +176,53 @@ test("one drawing may ask only so much, and is answered soon", async () => {
     await write(svg("<g>".repeat(150) + "</g>".repeat(150))),
   ).toHaveProperty("svg");
 }, 60_000);
+
+test("what is written is no larger than what may be read", async () => {
+  // Not the whole answer: a drawing of 50 MB is a long message.
+  const refused = (text: string | Buffer) => {
+    const drawing = readDrawing(Buffer.from(text as string));
+    return "refused" in drawing ? drawing.refused : null;
+  };
+  // Letters that become five and six, in one place or in many.
+  for (const text of [
+    svg(`<text>${">".repeat(13_000_000)}</text>`),
+    svg(`<g id='${'"'.repeat(9_000_000)}'/>`),
+    svg(`<g class='${'"'.repeat(30_000)}'/>`.repeat(300)),
+    svg(`<style>a{content:'${">".repeat(13_000_000)}'}</style>`),
+  ]) {
+    // It stops where the room ends, and never holds all of it.
+    const counted = vi.spyOn(Buffer, "byteLength");
+    expect(refused(text), text.slice(0, 200)).toBe("photo-too-large");
+    const bytes = counted.mock.results.reduce(
+      (sum, { value }) => sum + value,
+      0,
+    );
+    counted.mockRestore();
+    expect(bytes).toBeLessThan(50_500_000);
+  }
+  // The names of the parts count as well. Each letter is one byte in the
+  // file and two in ours.
+  const words = svg(`<text>${"é".repeat(24_999_990)}</text>`);
+  const text = `<?xml version='1.0' encoding='windows-1252'?>${words}`;
+  expect(refused(Buffer.from(text, "latin1"))).toBe("photo-too-large");
+  // Just under it, a long text is whole, over the ends of its pieces too.
+  const long = `${"a>😀".repeat(100_000)}é`;
+  expect(await written(svg(`<text>${long}</text>`))).toContain(
+    `<text>${long.replaceAll(">", "&gt;")}</text>`,
+  );
+}, 60_000);
+
+test("pictures that grow when they are cleaned are counted before the next", async () => {
+  const text = svg(`<image href="${picture(PNG)}"/>`.repeat(5));
+  let cleaned = 0;
+  // Each is 20 MB as letters, so the third is one too many.
+  const grown = Buffer.concat([PNG, Buffer.alloc(15_000_000)]);
+  const clean = () => {
+    cleaned += 1;
+    return grown;
+  };
+  expect(await write(text, clean)).toEqual({ refused: "photo-too-large" });
+  expect(cleaned).toBe(3);
+  const two = svg(`<image href="${picture(PNG)}"/>`.repeat(2));
+  expect(await write(two, clean)).toHaveProperty("svg");
+});

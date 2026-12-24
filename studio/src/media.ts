@@ -13,9 +13,9 @@
  * has a new name and a browser may keep the old one.
  *
  * Which other file does what: drawing.ts writes a drawing out again,
- * media-plain.ts a photo without its notes, media-place.ts says whether a file tells where it was taken,
- * media-convert.ts makes a file ready on this computer and adds it, and
- * media-host.ts asks a host's own module instead.
+ * media-plain.ts a photo without its notes, media-place.ts says whether a
+ * file tells where it was taken, media-convert.ts makes a file ready on this
+ * computer and adds it, and media-host.ts asks a host's own module instead.
  */
 import { createHash } from "node:crypto";
 import { projectFile, readProjectFile, type Project } from "./project.ts";

@@ -14,6 +14,8 @@
  *   afresh by `sharp`. Without `sharp` one with a photo inside is refused.
  * - Without `sharp`, a JPG, PNG, WebP or GIF of at most 1.5 MB is written out
  *   without its notes (media-plain.ts), in the size it has.
+ * - A PNG that moves is written out like that with `sharp` too, which would
+ *   make it a still. A larger one is refused: it is a video.
  * - Without ffmpeg, an H.264 MP4 is taken as it is, unless it says where it
  *   was taken or has a track of words, which may.
  * - All the work is done in a folder of its own, and put in place when
@@ -73,7 +75,7 @@ import {
   type MediaType,
   type Size,
 } from "./media.ts";
-import { plainPhoto } from "./media-plain.ts";
+import { plainPhoto, pngMoves } from "./media-plain.ts";
 import {
   readVideo,
   saysWhere,
@@ -275,8 +277,11 @@ async function readyPhoto(
     return readyPhoto(tools, photo, "jpg", work, end);
   }
   const { size: bytes } = await stat(source);
-  if (!tools.sharp) {
-    if (bytes > WEB_PHOTO_BYTES) return refuse("no-sharp");
+  const movingPng = type === "png" && pngMoves(await readFile(source));
+  if (!tools.sharp || movingPng) {
+    if (bytes > WEB_PHOTO_BYTES) {
+      return refuse(movingPng ? "moving-too-large" : "no-sharp");
+    }
     const content = await readFile(source);
     const size = pictureSize(content, type);
     if (!size) return refuse("photo-unreadable");
@@ -370,6 +375,9 @@ export function cleanWith(sharp: typeof Sharp): CleanPicture {
       } as const;
       const { format, pages = 1 } = await sharp(picture, options).metadata();
       if (format === "gif" && !plainPhoto(picture, "gif")) return null;
+      if (format === "png" && pngMoves(picture)) {
+        return plainPhoto(picture, "png");
+      }
       const photo =
         pages > 1
           ? sharp(picture, { ...options, animated: true })
@@ -455,7 +463,8 @@ async function readyVideo(
   work: string,
 ): Promise<Ready> {
   const facts = await factsOf(source);
-  if (!facts) return refuse("video-unreadable");
+  // ffmpeg would make a shorter film of one that is cut, and say it went well.
+  if (!facts || facts.cut) return refuse("video-unreadable");
   mustBeShort(facts);
   const { seconds, width, height } = facts;
   if (!tools.ffmpeg) {
@@ -503,11 +512,13 @@ async function readyVideo(
     ) {
       return refuse("video-unreadable");
     }
+    // Its word for a film that ends too soon, where the file does not say so.
+    if (/partial file/.test(ended.output)) return refuse("video-unreadable");
     if (ended.code === 0) made = await factsOf(out);
   }
   if (!made || made.place) return refuse("video-failed");
   mustBeShort(made); // What it says of itself may be less than what it plays.
-  // ffmpeg ends well on a video that is cut short; the person must hear it.
+  // Much of it could not be played; the person must hear it.
   if (made.seconds < seconds * 0.9 - 1) return refuse("video-unreadable");
   const poster = await posterOf(tools.ffmpeg.command, out, work);
   return {

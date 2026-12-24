@@ -69,6 +69,7 @@ test("jpg: a place in a second picture inside the file, and a damaged block", as
     "Exif\0\0",
     "Exif\0\0II*\0\xff\xff\xff\x7f",
     "Exif\0\0??",
+    "Exif\0\xff??",
   ]) {
     expect(
       saysWhere(Buffer.concat([clean, Buffer.from(damage, "latin1")]), "jpg"),
@@ -118,6 +119,7 @@ test.each([
   'Iptc4xmpExt:ProvinceState="Paper"',
   'Iptc4xmpExt:WorldRegion="Paper"',
   'xmpDM:shotLocation="Paper Lane"',
+  "<dc:coverage>Paper Lane</dc:coverage>",
 ])("a place in words, as photo programs write it: %s", async (words) => {
   for (const [format, type] of FORMATS) {
     const xmp = XMP.replace(/exif:GPSLat[^/]*/, "");
@@ -391,6 +393,7 @@ test("what a video says of itself", async () => {
     width: 160,
     height: 120,
     hdr: false,
+    cut: false,
     place: false,
     words: false,
   });
@@ -516,4 +519,41 @@ test("a store that fails while a video is read is not called a bad video", async
   await expect(
     readVideo(() => Promise.reject(new Error("store")), 100),
   ).rejects.toThrow("store");
+});
+
+test("a film that ends too soon is cut, and doubt in a pushed file", async () => {
+  const video = fixture("clean-faststart.mp4");
+  const facts = async (bytes: Buffer) =>
+    readVideo(
+      async (offset, length) => bytes.subarray(offset, offset + length),
+      bytes.length,
+    );
+  const film = video.indexOf("mdat") - 4;
+  // In its last byte, in its middle, and in its first numbers.
+  for (const end of [video.length - 1, film + 100, film + 8]) {
+    const cut = await facts(video.subarray(0, end));
+    expect(cut, `${end}`).toMatchObject({ cut: true, place: true });
+  }
+  // A length in eight bytes, of which some are missing; and no film at all.
+  const wide = Buffer.concat([
+    video.subarray(0, film),
+    Buffer.from("\0\0\0\x01mdat\0\0", "latin1"),
+  ]);
+  expect(await facts(wide)).toMatchObject({ cut: true, place: true });
+  const second = Buffer.concat([video, wide.subarray(film)]);
+  expect(await facts(second)).toMatchObject({ cut: true, place: true });
+  expect(await facts(video.subarray(0, film))).toMatchObject({ cut: true });
+  // In fragments, the description of the next piece is film too.
+  const piece = Buffer.concat([video, box("moof", "\0".repeat(99))]);
+  expect(await facts(piece)).toMatchObject({ cut: false, place: false });
+  expect(await facts(piece.subarray(0, -1))).toMatchObject({ cut: true });
+  // Something else after a whole film is not the film.
+  const trailer = Buffer.concat([video, Buffer.from("a trailer of its own")]);
+  expect(await facts(trailer)).toMatchObject({ cut: false, place: true });
+});
+
+test("an EXIF block is found by any filler byte", async () => {
+  const placed = await flat.clone().withExif(GPS).jpeg().toBuffer();
+  placed[placed.indexOf("Exif\0\0") + 5] = 0xff;
+  expect(saysWhere(placed, "jpg")).toBe(true);
 });

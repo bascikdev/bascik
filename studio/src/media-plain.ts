@@ -53,6 +53,13 @@ const direction = (orientation: number): Buffer =>
     `II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0${String.fromCharCode(orientation)}\0\0\0\0\0\0\0`,
   );
 
+/** Whether a PNG moves. `sharp` opens such a one as a single still. */
+export function pngMoves(png: Buffer): boolean {
+  // How many frames it has stands before the picture.
+  const at = png.subarray(0, Math.max(0, png.indexOf("IDAT"))).indexOf("acTL");
+  return at > 0 && png.readUInt32BE(at + 4) > 1;
+}
+
 /* ---- Color ---- */
 
 /** What turns a file's numbers into colors, and the forms it is written in.
@@ -105,6 +112,8 @@ function plainProfile(profile: Buffer): Buffer | null {
         places.set(which, place);
         parts.push(part, Buffer.alloc(-part.length & 3));
         size += part.length + (-part.length & 3);
+        // Parts that lie over one another in a small file.
+        if (size > MAX_PROFILE_BYTES) return null;
       }
       head.write(name, 132 + i * 12, "latin1");
       head.writeUInt32BE(place, 136 + i * 12);
@@ -185,7 +194,7 @@ function plainJpg(bytes: Buffer): Buffer {
         marker,
         Buffer.concat([latin1("Adobe\0\x64\0\0\0\0"), packed]),
       );
-    } else if (marker === 0xe1 && starts("Exif\0\0")) {
+    } else if (marker === 0xe1 && starts("Exif\0")) {
       orientation ??= orientationOf(data);
     } else if (marker === 0xe2 && starts(PROFILE)) {
       profile[data.readUInt8(PROFILE.length)] = data.subarray(
@@ -263,7 +272,8 @@ function pngProfile(data: Buffer): Buffer[] {
 
 function plainPng(bytes: Buffer): Buffer {
   const parts: Buffer[] = [];
-  let orientation = 1;
+  let color: Buffer[] | null = null;
+  let orientation: number | null = null;
   let pixels = false;
   for (let at = 8; ;) {
     const length = bytes.readUInt32BE(at);
@@ -282,13 +292,14 @@ function plainPng(bytes: Buffer): Buffer {
       if (kind === "IDAT") pixels = true;
       if (kind === "IEND") break; // What comes after is not ours.
     } else if (kind === "iCCP") {
-      parts.push(...pngProfile(data));
+      // Only one is allowed. To open every one could take without end.
+      if (!color) parts.push(...(color = pngProfile(data)));
     } else if (kind === "eXIf") {
-      orientation = exifOrientation(data);
+      orientation ??= exifOrientation(data);
     }
   }
   if (!pixels) return damaged();
-  if (orientation !== 1) {
+  if (orientation !== null && orientation !== 1) {
     parts.splice(1, 0, pngPart("eXIf", direction(orientation)));
   }
   return Buffer.concat([bytes.subarray(0, 8), ...parts]);
@@ -318,7 +329,7 @@ function plainWebp(bytes: Buffer): Buffer {
   const parts: Buffer[] = [];
   let about: Buffer | null = null;
   let color: Buffer | null = null;
-  let orientation = 1;
+  let orientation: number | null = null;
   let pictures = 0;
   // What comes after the length the file gives itself is not ours.
   for (const [kind, data] of webpParts(
@@ -341,8 +352,8 @@ function plainWebp(bytes: Buffer): Buffer {
     } else if (kind === "ICCP") {
       color ??= plainProfile(data);
     } else if (kind === "EXIF") {
-      const marked = data.toString("latin1", 0, 6) === "Exif\0\0";
-      orientation = exifOrientation(marked ? data.subarray(6) : data);
+      const marked = nameAt(data, 0) === "Exif";
+      orientation ??= exifOrientation(marked ? data.subarray(6) : data);
     }
   }
   if (pictures === 0) return damaged();
@@ -354,7 +365,7 @@ function plainWebp(bytes: Buffer): Buffer {
       about[0]! |= HAS.profile;
       parts.unshift(webpPart("ICCP", color));
     }
-    if (orientation !== 1) {
+    if (orientation !== null && orientation !== 1) {
       about[0]! |= HAS.direction;
       parts.push(webpPart("EXIF", direction(orientation)));
     }

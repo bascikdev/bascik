@@ -18,6 +18,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { crc32 } from "node:zlib";
 import sharp from "sharp";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { readRecord, SAYS, type RefusalCode } from "./media.ts";
@@ -427,6 +428,82 @@ test("a photo inside a drawing is saved afresh, and says nothing", async () => {
   }
 });
 
+test("a drawing of no size that can be counted has a record that reads back", async () => {
+  const project = testProject();
+  for (const root of [
+    'viewBox="0 0 1e20 1e20"',
+    'viewBox="0 0 1e300 1e300"',
+    `viewBox="0 0 4 3" width="${"9".repeat(400)}"`,
+  ]) {
+    const { name, record } = await addMedia(project, NONE, {
+      file: put("big.svg", `<svg xmlns="http://www.w3.org/2000/svg" ${root}/>`),
+    });
+    expect(record.files[0]).not.toHaveProperty("width");
+    expect(await readRecord(project, name)).toEqual(record);
+  }
+});
+
+/** A PNG of two frames, the second another color. */
+async function movingPng(): Promise<Buffer> {
+  const part = (kind: string, ...inside: Buffer[]) => {
+    const body = Buffer.concat([Buffer.from(kind, "latin1"), ...inside]);
+    const bytes = Buffer.alloc(body.length + 8);
+    bytes.writeUInt32BE(body.length - 4);
+    body.copy(bytes, 4);
+    bytes.writeUInt32BE(crc32(body), body.length + 4);
+    return bytes;
+  };
+  const numbers = (...all: number[]) => {
+    const bytes = Buffer.alloc(all.length * 4);
+    for (const [i, each] of all.entries()) bytes.writeUInt32BE(each, i * 4);
+    return bytes;
+  };
+  const [one, two] = await Promise.all([shot("#8a4"), shot("#24c")]);
+  const pixels = (png: Buffer) => {
+    const at = png.indexOf("IDAT");
+    return png.subarray(at + 4, at + 4 + png.readUInt32BE(at - 4));
+  };
+  const frame = (number: number) =>
+    part("fcTL", numbers(number, 8, 8, 0, 0, 0x0001000a, 0).subarray(0, 26));
+  return Buffer.concat([
+    one!.subarray(0, 33),
+    part("acTL", numbers(2, 0)),
+    part("tEXt", Buffer.from("Title\0Paper Lane")),
+    frame(0),
+    part("IDAT", pixels(one!)),
+    frame(1),
+    part("fdAT", numbers(2), pixels(two!)),
+    part("IEND"),
+  ]);
+}
+
+test("a PNG that moves keeps moving, by itself and in a drawing; a large one is a video", async () => {
+  const png = await movingPng();
+  // The reason for the rule. When this fails, sharp can do it itself.
+  expect((await sharp(png).metadata()).pages ?? 1).toBe(1);
+  const ours = plainPhoto(png, "png")!;
+  expect(ours.includes("fdAT")).toBe(true);
+  expect(ours.includes("Paper Lane")).toBe(false);
+  const project = testProject();
+  const read = (file: string) =>
+    readFileSync(join(project.root, "src/pages/media", file));
+  const { record } = await addMedia(project, WITH_SHARP, {
+    file: put("wave.png", png),
+  });
+  expect(record.files).toMatchObject([{ width: 8, height: 8 }]);
+  expect(read(record.files[0]!.file)).toEqual(ours);
+  const inside = `<image href="data:image/png;base64,${png.toString("base64")}"/>`;
+  const drawn = await addMedia(project, WITH_SHARP, {
+    file: put("wave.svg", drawing(inside)),
+  });
+  expect(read(drawn.record.files[0]!.file).toString()).toContain(
+    ours.toString("base64"),
+  );
+  const large = put("large.png", png);
+  truncateSync(large, 1_500_001);
+  await refusal(large, WITH_SHARP, "moving-too-large");
+});
+
 test("a PDF and a font are kept as they are, or refused", async () => {
   const project = testProject();
   const menu = await addMedia(project, NONE, {
@@ -748,6 +825,12 @@ test("video without ffmpeg: a clean H.264 MP4 is taken as it is; the others say 
     NONE,
     "video-unreadable",
   );
+  // A download that broke, with the description at the front.
+  const film = readFileSync(fixturePath("clean-faststart.mp4"));
+  for (const part of [0.97, 0.9]) {
+    const cut = film.subarray(0, film.length * part);
+    await refusal(put("a.mp4", cut), NONE, "video-unreadable");
+  }
   const large = put("a.mp4", readFileSync(fixturePath("clean.mp4")));
   truncateSync(large, 2_000_000_001);
   await refusal(large, NONE, "video-too-large");
@@ -1027,6 +1110,36 @@ test.runIf(here.ffmpeg?.hdr)(
       width: 180,
       height: 320,
     });
+  },
+);
+
+test.runIf(here.ffmpeg)(
+  "a film cut to 97 and 90% is refused, also when its box names no length",
+  async () => {
+    const file = join(folder(), "a.mp4");
+    // prettier-ignore
+    await runCommand("ffmpeg", [
+      "-v", "error", "-f", "lavfi", "-i", "testsrc=s=320x240:r=10:d=60",
+      "-pix_fmt", "yuv420p", "-movflags", "+faststart", file,
+    ], 30_000);
+    const film = readFileSync(file);
+    const open = Buffer.from(film);
+    open.writeUInt32BE(0, open.indexOf("mdat") - 4);
+    for (const part of [0.97, 0.9]) {
+      const end = Math.floor(film.length * part);
+      const cut = put("a.mp4", film.subarray(0, end));
+      await refusal(cut, here, "video-unreadable");
+      await refusal(cut, NONE, "video-unreadable");
+      await refusal(
+        put("a.mp4", open.subarray(0, end)),
+        here,
+        "video-unreadable",
+      );
+    }
+    const { record } = await addMedia(testProject(), here, {
+      file: put("a.mp4", open),
+    });
+    expect(record.seconds).toBe(60);
   },
 );
 
