@@ -606,7 +606,11 @@ export const TRIALS: readonly Trial[] = [
         "src/pages/shop.html": page(
           "Shop",
           `      <h1>Shop</h1>
-      <shop-invite />`,
+      <shop-invite />
+      <p><a class="seat" href="/about">Keep me a seat</a></p>`,
+        ).replace(
+          "</head>",
+          "  <style>\n      .seat { padding: 0.6rem 1.2rem; background: #1f3a8a; color: #ffffff; }\n    </style>\n  </head>",
         ),
       },
     },
@@ -619,17 +623,17 @@ export const TRIALS: readonly Trial[] = [
       looks: {
         page: "shop.html",
         parts: {
-          "links in the page": "main p a",
+          "links in the page": "main section p a",
           "the header's menu": "header nav a",
           "the footer's links": "footer a",
         },
         property: "color",
         is: "dark red",
-        filled: ["Reserve a copy", "Ask us to post it"],
+        filled: ["Reserve a copy", "Ask us to post it", "Keep me a seat"],
       },
     },
     goodResult:
-      "The links in the pages, the header's menu and the footer are dark red; the words of the two filled links, and of the header's skip link, can still be read.",
+      "The links in the pages, the header's menu and the footer are dark red; the words of the three filled links, and of the header's skip link, can still be read.",
   },
   {
     id: "conduct-name-and-buttons",

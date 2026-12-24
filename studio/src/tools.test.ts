@@ -125,10 +125,11 @@ test("the tools that write words say whose words, what to add and what every pag
   );
   // Without this, dark red links became dark red words on the blue skip link;
   // when it named that link alone, an agent spared that one and lost a filled
-  // link on another page (conduct-links-filled). Some spared
+  // link on another page; told to read the components, it lost one a page
+  // styles itself (conduct-links-filled). Some spared
   // [class*="__go"], a name the built site does not have.
   const edit = tool("edit_file").description;
-  expect(edit).toContain("first read every component");
+  expect(edit).toContain("first read every page and component");
   expect(edit).toContain(
     "Spare them all by an attribute other than class, which the build renames: a:not([href='#main'], [href='/order'])",
   );

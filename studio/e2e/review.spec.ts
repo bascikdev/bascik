@@ -319,6 +319,17 @@ test("a skip link nobody can read once it has focus: found in light and in dark,
   ]);
 });
 
+test("a skip link that can be measured in dark only is counted as not checked, never passed", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const result = await review(page, "review-skip-gradient.html");
+  expect(result.findings).toEqual([]);
+  expect(result.notChecked[0]).toBe(
+    "Contrast of 1 element (1: a background image or gradient under it).",
+  );
+});
+
 test("a drawer that focus opens and leaves open: closed in every screenshot, and while the rest is measured", async ({
   page,
 }) => {

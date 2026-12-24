@@ -480,6 +480,9 @@ async function reviewNow(
     // Links shown only while they have keyboard focus, last: focus can change
     // the page for good, and a screenshot or a later width would show that.
     // Nobody sees them without the keyboard, so they are measured in dark too.
+    // What a pass with focus could not measure is kept apart, so that the dark
+    // one never takes away what the light one could not.
+    const withFocus: Unchecked[] = [];
     for (const colorScheme of ["light", "dark"] as const) {
       await tab.emulateMedia({ colorScheme });
       await tab.evaluate(settle);
@@ -496,9 +499,10 @@ async function reviewNow(
         unchecked = unchecked.filter(
           (each) => each.width !== width || !now.has(keyOf("", each.spot)),
         );
-        unchecked.push(...found.unchecked);
+        withFocus.push(...found.unchecked);
       }
     }
+    unchecked.push(...withFocus);
     const scaler = await context.newPage();
     for (const [i, shot] of screenshots.entries()) {
       const { png, height } = pngs[i]!;

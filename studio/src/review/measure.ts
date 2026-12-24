@@ -559,8 +559,6 @@ export function collect({
       }
     }
   };
-  // The window or the color scheme has just changed, which can start one too.
-  if (focusLinks) still();
   const hiddenLinks = focusLinks
     ? [...document.body.querySelectorAll<HTMLAnchorElement>("a[href]")].filter(
         (link) => link.tabIndex >= 0 && away(link),
