@@ -3028,6 +3028,29 @@ describe("scripts.cache.environment", () => {
     warnSpy.mockRestore();
   });
 
+  it.each([
+    "BASCIK_BASE",
+    "BASCIK_BUILD",
+    "BASCIK_PAGE_FILE",
+    "BASCIK_PAGE_PATH",
+    "BASCIK_PAGES_DIR",
+    "BASCIK_ROUTE",
+    "BASCIK_SITE_URL",
+    "BASCIK_SOURCE_FILE",
+  ])("does not warn about %s, which Bascik provides", async (name) => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    resolveWith("<p>result</p>");
+    await executeBuildScripts(
+      `<script data-bascik-build>console.log(process.env.${name}, process.env.UNDECLARED_A)</script>`,
+    );
+    const warnings = warnSpy.mock.calls.map((c) => String(c[0]));
+    expect(warnings.filter((w) => w.includes(name))).toEqual([]);
+    expect(warnings.some((w) => w.includes("process.env.UNDECLARED_A"))).toBe(
+      true,
+    );
+    warnSpy.mockRestore();
+  });
+
   it("does not warn when environment is not configured", async () => {
     (BascikConfig as any).scripts.cache.environment = undefined;
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
