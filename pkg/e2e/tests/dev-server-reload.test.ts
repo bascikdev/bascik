@@ -1847,8 +1847,10 @@ test.describe("Dev Server Cold Start & Boot Loading Screen", () => {
       expect(exited).toBe(false);
 
       const brokenResponse = await fetch(`${baseUrl}/dev-recovery-test`);
-      expect(brokenResponse.status).toBe(404);
-      expect(await brokenResponse.text()).not.toContain("Building site");
+      expect(brokenResponse.status).toBe(500);
+      const brokenText = await brokenResponse.text();
+      expect(brokenText).toContain("This page did not build");
+      expect(brokenText).not.toContain("Building site");
 
       const healthyResponse = await fetch(`${baseUrl}/scope-test`);
       expect(healthyResponse.status).toBe(200);
@@ -2100,7 +2102,7 @@ export default async function () {
 });
 
 // Finding 40: a page that fails during component expansion is never stored, so no
-// component index named it, and fixing the component left the page 404 until the page
+// component index named it, and fixing the component left the page missing until the page
 // file itself was touched. A temp project keeps the broken component out of the fixture.
 test.describe("Dev Server recovery from a component that broke a page at boot", () => {
   const port = "9994";
@@ -2139,7 +2141,9 @@ test.describe("Dev Server recovery from a component that broke a page at boot", 
           timeout: 60000,
         })
         .toBe(true);
-      expect((await fetch(`${baseUrl}/`)).status).toBe(404);
+      const broken = await fetch(`${baseUrl}/`);
+      expect(broken.status).toBe(500);
+      expect(await broken.text()).toContain("This page did not build");
 
       // Only the component changes; the page file is never touched.
       await writeFile(join(projectDir, fixPath), fixed, "utf8");
@@ -2431,4 +2435,116 @@ test.describe("Dev Server reloads the page a tab holds, once per edit", () => {
       );
     });
   }
+
+  // An error stands until a build of its file has ended well, all of its pages
+  // stored: a tab that loads its page before that finds nothing there.
+  const SLUGS = ["emma", "persuasion", "sanditon", "evelina", "belinda"];
+  const brokenBooks = html(
+    '<script data-bascik-routes>throw new Error("made-up failure")</script>',
+  );
+  /** Each page takes longer to build than the one before it. */
+  const books = (edition: string): string =>
+    html(`<script data-bascik-routes>
+  export default () => ${JSON.stringify(SLUGS)}.map((slug) => ({ params: { slug } }));
+</script>
+<script data-bascik-build>
+  export default async () => {
+    const { params } = JSON.parse(process.env.BASCIK_ROUTE);
+    const place = ${JSON.stringify(SLUGS)}.indexOf(params.slug);
+    await new Promise((done) => setTimeout(done, 100 + 400 * place));
+    return \`<h1 data-testid="heading">\${params.slug}, ${edition}</h1>\`;
+  };
+</script>`);
+  /** Tabs on `addresses`, each with a count of its page loads. */
+  const openTabs = async (page: Page, addresses: string[]) => {
+    const tabs = [];
+    for (const address of addresses) {
+      const tab = await page.context().newPage();
+      const counted = { tab, loads: 0, status: 0 };
+      const connected = tab.waitForResponse("**/bascik-live-reload*");
+      counted.status = (await tab.goto(address))!.status();
+      await connected;
+      tab.on("request", (request) => {
+        if (request.isNavigationRequest()) counted.loads++;
+      });
+      tabs.push(counted);
+    }
+    return tabs;
+  };
+  const overlayOf = (tab: Page) =>
+    tab.getByTestId("bascik-build-error-overlay");
+
+  test("two tabs on two pages of a template that never built both reach their page once it is mended, on a site with no 404 page", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await withProject(
+      page,
+      "",
+      { index: heading("Home"), "books/[slug]": brokenBooks },
+      async ({ url, writePage }) => {
+        const slugs = SLUGS.slice(0, 2);
+        const tabs = await openTabs(
+          page,
+          slugs.map((slug) => url(`/books/${slug}`)),
+        );
+        for (const { tab, status } of tabs) {
+          expect(status).toBe(500);
+          await expect(tab.getByRole("status")).toHaveText(
+            "This page did not build",
+          );
+          await expect(overlayOf(tab)).toBeVisible();
+        }
+        await writePage("books/[slug]", books("mended"));
+        for (const [i, { tab }] of tabs.entries())
+          await expect(tab.getByTestId("heading")).toHaveText(
+            `${slugs[i]}, mended`,
+            { timeout: 15000 },
+          );
+        await page.waitForTimeout(700);
+        for (const { tab, loads } of tabs) {
+          expect(loads).toBe(1);
+          await expect(overlayOf(tab)).toHaveCount(0);
+          await tab.close();
+        }
+      },
+    );
+  });
+
+  test("several tabs that show the error of one template each load once when it is mended", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await withProject(
+      page,
+      "",
+      { index: heading("Home"), "books/[slug]": books("first") },
+      async ({ url, writePage }) => {
+        const tabs = await openTabs(page, [
+          url("/"),
+          ...SLUGS.map((slug) => url(`/books/${slug}`)),
+        ]);
+        const [home, ...onBooks] = tabs;
+        for (const { status } of tabs) expect(status).toBe(200);
+
+        await writePage("books/[slug]", brokenBooks);
+        for (const { tab } of onBooks)
+          await expect(overlayOf(tab)).toBeVisible({ timeout: 15000 });
+
+        await writePage("books/[slug]", books("second"));
+        for (const [i, { tab }] of onBooks.entries())
+          await expect(tab.getByTestId("heading")).toHaveText(
+            `${SLUGS[i]}, second`,
+            { timeout: 15000 },
+          );
+        await page.waitForTimeout(700);
+        for (const { tab, loads } of onBooks) {
+          expect(loads).toBe(1);
+          await expect(overlayOf(tab)).toHaveCount(0);
+        }
+        expect(home.loads).toBe(0);
+        for (const { tab } of tabs) await tab.close();
+      },
+    );
+  });
 });

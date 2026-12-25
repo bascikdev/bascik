@@ -545,7 +545,7 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
       stream.write.mock.calls
         .map((call: any[]) => String(call[0]))
         .filter((message: string) => message.startsWith(start));
-    return { sent };
+    return { sent, stream };
   };
 
   // A page's referrer policy can leave only the origin in the Referer, and the
@@ -684,61 +684,82 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
       },
     );
 
-    describe("at an address with no page", () => {
+    describe("stands until a build of its file has ended well", () => {
       const RELOAD = "data: reload";
+      const fire = (event: string, payload?: object) => {
+        for (const [name, handler] of mockEventEmitter.on.mock.calls)
+          if (name === event) handler(payload);
+      };
+      /** `source` fails while the tab is open, or did before it opened. */
+      const tabShowing = async (query: string, source: string) => {
+        mockMem.hasBuildError.mockImplementation(
+          (file: string) => resolve(file) === resolve(source),
+        );
+        mockMem.buildErrors.mockReturnValue([
+          [resolve(source), { message: "Broken" }],
+        ]);
+        const tab = await connect(query);
+        expect(tab.sent(ERROR)).toHaveLength(1);
+        return tab;
+      };
+      /** All pages of every file are stored. */
+      const mend = () => {
+        mockMem.hasBuildError.mockReturnValue(false);
+        fire("file-built");
+      };
 
-      it("reloads no tab for the pages a template makes when no error was shown", async () => {
-        const { sent } = await connect("page=/404&at=/books/persuasion");
-        fireTranspiled("pages/books/emma.html");
-        fireTranspiled("pages/books/new.html");
+      it.each([
+        ["on a page of the template", "page=/books/emma&at=/books/emma"],
+        ["on the 404 page", "page=/404&at=/books/persuasion"],
+        // Served where the site has no 404 page of its own (server.test.ts).
+        ["on the page that says it did not build", "boot=1&at=/books/emma"],
+      ])("reloads a tab %s once, then", async (_tab, query) => {
+        const { sent } = await tabShowing(query, TEMPLATE);
+        // The first page of the template, and a build of another file.
+        fire("page-stored", { relativePagePath: "pages/books/emma.html" });
+        fire("transpiled", { relativePagePath: "pages/books/emma.html" });
+        fire("file-built");
         expect(sent(RELOAD)).toHaveLength(0);
-      });
-
-      it.each(["told while open", "told when it opened"])(
-        "goes away with one reload once it is mended, however many pages are made: a tab %s",
-        async (when) => {
-          const opensLater = when === "told when it opened";
-          mockMem.hasBuildError.mockReturnValue(true);
-          if (opensLater)
-            mockMem.buildErrors.mockReturnValue([
-              [resolve(TEMPLATE), { message: "Broken" }],
-            ]);
-          const { sent } = await connect("page=/404&at=/books/persuasion");
-          if (!opensLater) failNow(TEMPLATE);
-          expect(sent(ERROR)).toHaveLength(1);
-
-          fireTranspiled("pages/authors.html");
-          expect(sent(RELOAD)).toHaveLength(0);
-          mockMem.hasBuildError.mockReturnValue(false);
-          fireTranspiled("pages/books/emma.html");
-          fireTranspiled("pages/books/new.html");
-          expect(sent(RELOAD)).toHaveLength(1);
-          expect(mockMem.hasBuildError).toHaveBeenCalledWith(resolve(TEMPLATE));
-        },
-      );
-
-      it("goes away from a page that the mended template no longer makes", async () => {
-        const { sent } = await connect("page=/books/emma&at=/books/emma");
-        failNow(TEMPLATE);
-        // While the page is there, its own reload takes the error away.
-        fireTranspiled("pages/books/new.html");
-        expect(sent(RELOAD)).toHaveLength(0);
-        stored({ "/books/new": "src/pages/books/new.html" });
-        fireTranspiled("pages/books/new.html");
+        mend();
+        fire("file-built");
         expect(sent(RELOAD)).toHaveLength(1);
       });
 
-      // Served where the site has no 404 page of its own (server.test.ts).
-      it("is shown on the page that says it did not build, which waits for the mending", async () => {
-        mockMem.hasBuildError.mockReturnValue(true);
-        mockMem.buildErrors.mockReturnValue([
-          [resolve("src/pages/new.html"), { message: "Broken" }],
-        ]);
-        const { sent } = await connect("boot=1&at=/new");
-        expect(sent(ERROR)).toHaveLength(1);
-        expect(sent(RELOAD)).toHaveLength(0);
+      it("reloads a tab that was told while it was open", async () => {
+        const { sent } = await connect("page=/books&at=/books");
+        failNow(BOOKS);
+        mend();
+        expect(sent(RELOAD)).toHaveLength(1);
+      });
+
+      // A compile's reloads can be held until its end, after the mending.
+      it("reloads once for a held reload and the mending", async () => {
+        const { sent } = await tabShowing("page=/books&at=/books", BOOKS);
         mockMem.hasBuildError.mockReturnValue(false);
-        fireTranspiled("pages/authors.html");
+        fire("transpiled", { relativePagePath: "pages/books.html" });
+        fire("file-built");
+        expect(sent(RELOAD)).toHaveLength(1);
+      });
+
+      it("reloads no tab that shows no error", async () => {
+        const { sent } = await connect("page=/404&at=/books/persuasion");
+        fire("transpiled", { relativePagePath: "pages/books/emma.html" });
+        fire("file-built");
+        expect(sent(RELOAD)).toHaveLength(0);
+      });
+
+      it("does not keep a tab from a page of another file", async () => {
+        const { sent } = await tabShowing(
+          "page=/404&at=/books",
+          "src/pages/404.html",
+        );
+        fire("transpiled", { relativePagePath: "pages/books.html" });
+        expect(sent(RELOAD)).toHaveLength(1);
+      });
+
+      it("is told to a page that names no page, and leaves it too", async () => {
+        const { sent } = await tabShowing("", BOOKS);
+        mend();
         expect(sent(RELOAD)).toHaveLength(1);
       });
 
@@ -746,6 +767,16 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
         const { sent } = await connect("boot=1&at=/books");
         expect(sent(ERROR)).toHaveLength(0);
         expect(sent(RELOAD)).toHaveLength(1);
+      });
+
+      it("a tab that closes listens no more", async () => {
+        const { stream } = await connect("page=/books&at=/books");
+        for (const [event, handler] of stream.on.mock.calls)
+          if (event === "close") handler();
+        expect(mockEventEmitter.removeListener).toHaveBeenCalledWith(
+          "file-built",
+          expect.any(Function),
+        );
       });
     });
   });

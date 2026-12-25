@@ -1377,6 +1377,11 @@ describe("pageProcessing – inlineStyles", () => {
   });
 });
 
+const transpiledCount = (emit: unknown): number =>
+  vi
+    .mocked(emit as (event: string) => boolean)
+    .mock.calls.filter(([event]) => event === "transpiled").length;
+
 describe("selectivelyProcessPagesForWatchPath", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1405,7 +1410,7 @@ describe("selectivelyProcessPagesForWatchPath", () => {
     );
     await selectivelyProcessPagesForWatchPath("scripts/nav.mjs");
     const { eventEmitter } = await import("./events.ts");
-    expect(eventEmitter.emit).toHaveBeenCalledTimes(pages.length);
+    expect(transpiledCount(eventEmitter.emit)).toBe(pages.length);
   });
 
   it("rebuilds only the dependent pages when mem identifies specific page dependencies", async () => {
@@ -1422,7 +1427,7 @@ describe("selectivelyProcessPagesForWatchPath", () => {
 
     const { eventEmitter } = await import("./events.ts");
     expect(mem.pagesDependentOnFile).toHaveBeenCalledWith("content/cli.md");
-    expect(eventEmitter.emit).toHaveBeenCalledTimes(1);
+    expect(transpiledCount(eventEmitter.emit)).toBe(1);
     expect(eventEmitter.emit).toHaveBeenCalledWith("transpiled", {
       relativePagePath: "pages/cli.html",
     });
@@ -1448,7 +1453,8 @@ describe("processPagesDependentOnFile", () => {
     expect(mem.pagesDependentOnFile).toHaveBeenCalledWith(
       "src/pages/client.ts",
     );
-    expect(eventEmitter.emit).toHaveBeenCalledExactlyOnceWith("transpiled", {
+    expect(transpiledCount(eventEmitter.emit)).toBe(1);
+    expect(eventEmitter.emit).toHaveBeenCalledWith("transpiled", {
       relativePagePath: "pages/cli.html",
     });
   });

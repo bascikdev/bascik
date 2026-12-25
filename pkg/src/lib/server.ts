@@ -1354,29 +1354,43 @@ export const createRequestHandler = () => {
           );
         };
 
-        const eventHandler = ({
-          relativePagePath,
-        }: {
-          relativePagePath: string;
-        }) => {
-          if (res.destroyed) return;
-          // With no page at the address, no page's own reload takes away an
-          // error the tab shows, so its mending does. Once: a template
-          // stores many pages.
-          const errorMended =
-            client.shownErrorsOf.size > 0 &&
-            !findAddressPage() &&
-            [...client.shownErrorsOf].some((page) => !mem.hasBuildError(page));
-          if (!errorMended && !isOpenPage(relativePagePath)) return;
+        // A stored page reloads its tab, unless the tab shows an error of the
+        // page's file: the end of a good build of that file does then (below).
+        const isReadyToShow = (relativePagePath: string): boolean => {
+          if (!isOpenPage(relativePagePath)) return false;
+          const file = mem.getPageExact(
+            getHttpPath(relativePagePath),
+          )?.absolutePagePath;
+          return !file || !client.shownErrorsOf.has(resolve(file));
+        };
+
+        const sendReload = () => {
           client.shownErrorsOf.clear();
           const gen = sseManager.getNextGeneration();
           sseManager.send(client, `data: reload ${gen}\n\n`);
         };
 
-        const assetChangedHandler = () => {
+        const eventHandler = ({
+          relativePagePath,
+        }: {
+          relativePagePath: string;
+        }) => {
+          if (res.destroyed || !isReadyToShow(relativePagePath)) return;
+          sendReload();
+        };
+
+        // An error stands until a build of its file has ended well, all of
+        // its pages stored; every tab that shows it then reloads once.
+        const fileBuiltHandler = () => {
           if (res.destroyed) return;
-          const gen = sseManager.getNextGeneration();
-          sseManager.send(client, `data: reload ${gen}\n\n`);
+          if (
+            [...client.shownErrorsOf].some((file) => !mem.hasBuildError(file))
+          )
+            sendReload();
+        };
+
+        const assetChangedHandler = () => {
+          if (!res.destroyed) sendReload();
         };
 
         // A boot page reloads once, into the real page. The first signal wins
@@ -1391,8 +1405,7 @@ export const createRequestHandler = () => {
           eventEmitter.removeListener("asset-changed", assetChangedHandler);
           eventEmitter.removeListener("boot-done", bootDoneHandler);
           eventEmitter.removeListener("page-stored", pageStoredHandler);
-          const gen = sseManager.getNextGeneration();
-          sseManager.send(client, `data: reload ${gen}\n\n`);
+          sendReload();
         };
 
         // Reload boot pages when the initial scan finishes. This also covers a
@@ -1410,8 +1423,7 @@ export const createRequestHandler = () => {
         }: {
           relativePagePath: string;
         }) => {
-          if (!isOpenPage(relativePagePath)) return;
-          sendBootReload();
+          if (isReadyToShow(relativePagePath)) sendBootReload();
         };
 
         // A page already in memory during boot is served for real, and the
@@ -1425,6 +1437,7 @@ export const createRequestHandler = () => {
         const pageInMemory = (shownPage ?? addressPage) !== undefined;
 
         eventEmitter.on("transpiled", eventHandler);
+        eventEmitter.on("file-built", fileBuiltHandler);
         eventEmitter.on("asset-changed", assetChangedHandler);
         if (isBootReloadConnection || !pageInMemory)
           eventEmitter.on("boot-done", bootDoneHandler);
@@ -1439,6 +1452,7 @@ export const createRequestHandler = () => {
           // balanced. Only the reload listeners are per-connection here.
           sseManager.removeClient(client.id);
           eventEmitter.removeListener("transpiled", eventHandler);
+          eventEmitter.removeListener("file-built", fileBuiltHandler);
           eventEmitter.removeListener("asset-changed", assetChangedHandler);
           eventEmitter.removeListener("boot-done", bootDoneHandler);
           eventEmitter.removeListener("page-stored", pageStoredHandler);
@@ -1450,10 +1464,7 @@ export const createRequestHandler = () => {
         const standingErrors = mem
           .buildErrors()
           .filter(([sourcePath]) => showsErrorsOf(sourcePath));
-        if (
-          isBootReloadConnection &&
-          (pageInMemory || standingErrors.length === 0)
-        ) {
+        if (isBootReloadConnection && standingErrors.length === 0) {
           // Boot already finished, or this page landed in memory between the
           // boot page being served and its SSE connection arriving: nothing
           // further will announce it, so reload now.

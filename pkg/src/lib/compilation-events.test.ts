@@ -5,6 +5,7 @@ import {
   getCompilationPageErrorPolicy,
   hasCompilationPublisher,
   isHeldPublicationCurrent,
+  publishFileBuilt,
   publishTranspiled,
   trackCompilationWrite,
   withCompilationPublisher,
@@ -27,6 +28,21 @@ it("buffers only the associated async compilation, not unrelated events", async 
     expect(listener).toHaveBeenCalledOnce();
   } finally {
     eventEmitter.removeListener("transpiled", listener);
+  }
+});
+
+it("hands a file's good build to the compile that runs it, and says it at once without one", async () => {
+  const publish = vi.fn();
+  const listener = vi.fn();
+  eventEmitter.on("file-built", listener);
+  try {
+    await withCompilationPublisher(publish, async () => publishFileBuilt());
+    expect(publish).toHaveBeenCalledExactlyOnceWith("file-built");
+    expect(listener).not.toHaveBeenCalled();
+    publishFileBuilt();
+    expect(listener).toHaveBeenCalledOnce();
+  } finally {
+    eventEmitter.removeListener("file-built", listener);
   }
 });
 

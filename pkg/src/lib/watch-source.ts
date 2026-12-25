@@ -66,8 +66,10 @@ export const watchSourceCycles = async (
     entries,
     run: runScript,
     emitter: eventEmitter,
-    // A page open in a browser reloads the moment it is stored, ahead of the pages still compiling.
+    // A page open in a browser reloads the moment it is stored, ahead of the pages still compiling,
+    // and a tab that shows an error the moment that is mended.
     publishEarly: (event, payload) => {
+      if (event === "file-built") return true;
       if (event !== "transpiled") return false;
       const { relativePagePath } = payload as { relativePagePath?: string };
       if (typeof relativePagePath !== "string") return false;

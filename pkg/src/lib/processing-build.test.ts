@@ -1839,9 +1839,9 @@ describe("dynamic routes pipeline expansion", () => {
     const { rm } = await import("node:fs/promises");
     (rm as ReturnType<typeof vi.fn>).mockClear();
 
-    // Its last build failed, and tabs show the error: they are told once the
-    // pages are gone, since no stored page will tell them.
-    vi.mocked(mem.forgetFailedPage).mockClear().mockReturnValueOnce(true);
+    // A tab that shows an error of the template is told once the pages are
+    // gone: it has ended well with no page left to store.
+    vi.mocked(mem.forgetFailedPage).mockClear();
     const { eventEmitter } = await import("./events.ts");
     vi.mocked(eventEmitter.emit).mockClear();
     vi.mocked(mem.removeByRelativePath).mockClear();
@@ -1849,9 +1849,7 @@ describe("dynamic routes pipeline expansion", () => {
     spy2.mockRestore();
 
     expect(mem.forgetFailedPage).toHaveBeenCalledWith(templatePath);
-    expect(eventEmitter.emit).toHaveBeenCalledExactlyOnceWith("transpiled", {
-      relativePagePath: "pages/blog/[slug].html",
-    });
+    expect(eventEmitter.emit).toHaveBeenCalledExactlyOnceWith("file-built");
     expect(
       vi.mocked(eventEmitter.emit).mock.invocationCallOrder[0],
     ).toBeGreaterThan(
@@ -1891,10 +1889,7 @@ describe("dynamic routes pipeline expansion", () => {
       expect(mem.forgetFailedPage).not.toHaveBeenCalled();
       // Nor does it tell the tabs that the error is mended.
       const { eventEmitter } = await import("./events.ts");
-      expect(eventEmitter.emit).not.toHaveBeenCalledWith(
-        "transpiled",
-        expect.anything(),
-      );
+      expect(eventEmitter.emit).not.toHaveBeenCalledWith("file-built");
     } finally {
       routes.mockRestore();
       vi.mocked(console.error).mockRestore();
@@ -2317,12 +2312,12 @@ describe("monotonic dev publication & concurrency overlap", () => {
   describe("a component edited while a page that starts to use it is building", () => {
     const PAGE = "<!DOCTYPE html><html><body><h1>Books</h1></body></html>";
     const editCard = () => selectivelyProcessPages("src/components/card.html");
-    /** What the browser was told, in order. */
+    /** The errors and stored pages the browser was told of, in order. */
     const published = async () => {
       const { eventEmitter } = await import("./events.ts");
-      return (eventEmitter.emit as ReturnType<typeof vi.fn>).mock.calls.map(
-        ([event]) => event,
-      );
+      return (eventEmitter.emit as ReturnType<typeof vi.fn>).mock.calls
+        .map(([event]) => event)
+        .filter((event) => event !== "file-built");
     };
     /** The first compile waits, then ends as told; later ones pass. */
     const firstCompile = async () => {
@@ -2610,6 +2605,146 @@ describe("monotonic dev publication & concurrency overlap", () => {
       expect(errors).toHaveLength(1);
       expect(errors[0][1].message).toContain("Broken differently");
     });
+  });
+
+  // An error belongs to a page's source file and stands until a build of that
+  // file has ended well, all of its pages stored.
+  describe("the error of a page's file", () => {
+    const TEMPLATE = "src/pages/books/[slug].html";
+    const PAGE = "<!DOCTYPE html><html><body><h1>Books</h1></body></html>";
+    /** What was stored, forgotten and said, in order. */
+    let log: string[] = [];
+    /** Ends the build of /books/persuasion, which waits. */
+    let end!: (failure?: Error) => void;
+    let poolOfOtherTests: any;
+
+    beforeEach(async () => {
+      log = [];
+      vi.mocked(readFile).mockReset().mockResolvedValue(PAGE);
+      vi.mocked(listPages).mockResolvedValue([TEMPLATE]);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const componentsModule = await import("./components.ts");
+      vi.spyOn(componentsModule, "listComponents").mockResolvedValue({});
+      const routesModule = await import("./routes.ts");
+      vi.spyOn(routesModule, "executeRoutesScript").mockResolvedValue({
+        routes: ["emma", "persuasion"].map((slug) => ({ params: { slug } })),
+        cleanedHtml: PAGE,
+      } as never);
+      vi.mocked(mem.storePage).mockImplementation(async (page) => {
+        log.push(`stored ${page.relativePagePath}`);
+      });
+      vi.mocked(mem.forgetFailedPage).mockImplementation((path) => {
+        log.push(`forgot ${path}`);
+      });
+      const { eventEmitter } = await import("./events.ts");
+      vi.mocked(eventEmitter.emit).mockImplementation((event) => {
+        if (event === "file-built") log.push("said so");
+        return true;
+      });
+      const persuasion = new Promise<void>((done, fail) => {
+        end = (failure) => (failure ? fail(failure) : done());
+      });
+      persuasion.catch(() => {});
+      const { executeBuildScripts } = await import("./build-scripts.ts");
+      vi.mocked(executeBuildScripts).mockImplementation(
+        async (html, _page, route) => {
+          if (route?.params.slug === "persuasion") await persuasion;
+          return html;
+        },
+      );
+      const { WorkerPool } = await import("./worker-pool.ts");
+      poolOfOtherTests = vi.mocked(WorkerPool).getMockImplementation();
+      vi.mocked(WorkerPool).mockImplementation(function (this: any) {
+        this.run = async (job: { pagePath: string; route: any }) => {
+          if (job.route?.params.slug === "persuasion") await persuasion;
+          if (vi.mocked(readFile).getMockImplementation() === unreadable)
+            return null;
+          return {
+            relativePagePath: job.route
+              ? `pages/books/${job.route.params.slug}.html`
+              : "pages/index.html",
+            absolutePagePath: job.pagePath,
+            distHtmlBytes: new TextEncoder().encode(PAGE),
+            usedComponentsNames: [],
+            fileDependencies: [],
+          };
+        };
+        this.terminate = vi.fn(async () => {});
+        this.shrink = vi.fn(async () => {});
+        this.grow = vi.fn();
+        this.configure = vi.fn();
+      } as never);
+    });
+    afterEach(async () => {
+      vi.mocked(console.error).mockRestore();
+      vi.mocked(console.warn).mockRestore();
+      vi.mocked(mem.storePage).mockReset();
+      vi.mocked(mem.forgetFailedPage).mockReset();
+      const { eventEmitter } = await import("./events.ts");
+      vi.mocked(eventEmitter.emit).mockReset();
+      const { executeBuildScripts } = await import("./build-scripts.ts");
+      vi.mocked(executeBuildScripts)
+        .mockReset()
+        .mockImplementation(async (html) => html);
+      const routesModule = await import("./routes.ts");
+      vi.mocked(routesModule.executeRoutesScript).mockRestore();
+      const { WorkerPool } = await import("./worker-pool.ts");
+      vi.mocked(WorkerPool).mockImplementation(poolOfOtherTests);
+    });
+    const unreadable = async () => {
+      throw new Error("EACCES");
+    };
+
+    const jobs: Record<string, (page: string) => Promise<unknown>> = {
+      "a page save": (page) => pageProcessing(page),
+      "a rebuild of some pages": (page) => processPageBatch([page]),
+      "a full rebuild": () => processAllPages({ useWorkers: false }),
+      "a full rebuild with workers": () =>
+        processAllPages({ useWorkers: true }),
+    };
+    for (const [name, job] of Object.entries(jobs)) {
+      it(`${name}: is forgotten once all pages of its template are stored, not at the first`, async () => {
+        const building = job(TEMPLATE);
+        await vi.waitFor(() =>
+          expect(log).toEqual(["stored pages/books/emma.html"]),
+        );
+        end();
+        await building;
+        expect(log).toEqual([
+          "stored pages/books/emma.html",
+          "stored pages/books/persuasion.html",
+          `forgot ${TEMPLATE}`,
+          "said so",
+        ]);
+      });
+
+      it(`${name}: stands while one page of its template fails`, async () => {
+        end(new Error("Broken"));
+        await job(TEMPLATE);
+        expect(log).toEqual(["stored pages/books/emma.html"]);
+      });
+
+      it(`${name}: is forgotten when its one page is stored`, async () => {
+        vi.mocked(listPages).mockResolvedValue([PAGE_ABS]);
+        await job(PAGE_ABS);
+        expect(log).toEqual([
+          "stored pages/index.html",
+          `forgot ${PAGE_ABS}`,
+          "said so",
+        ]);
+      });
+
+      it.each([TEMPLATE, PAGE_ABS])(
+        `${name}: stands while the file cannot be read: %s`,
+        async (page) => {
+          vi.mocked(listPages).mockResolvedValue([page]);
+          vi.mocked(readFile).mockImplementation(unreadable);
+          await job(page);
+          expect(log).toEqual([]);
+        },
+      );
+    }
   });
 
   it("gives a queued direct page edit ownership over an older broad rebuild", async () => {

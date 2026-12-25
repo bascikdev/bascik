@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import type { BascikResponse } from "./server.ts";
 import {
   nativeClock,
@@ -25,7 +26,7 @@ export interface SseClient {
   openPagePath?: string | null;
   /** Whether the tab shows the errors of this page, named by its source file. */
   showsErrorsOf: (sourcePath: string) => boolean;
-  /** The pages, by source file, whose errors were sent to the tab since it loaded. */
+  /** The source files (resolved paths) whose errors were sent to the tab since it loaded. */
   shownErrorsOf: Set<string>;
   isDraining: boolean;
   lastActive: number;
@@ -261,7 +262,7 @@ export class SseManager {
     error: SseBuildError,
     pages: string[] = [],
   ): void {
-    for (const page of pages) client.shownErrorsOf.add(page);
+    for (const page of pages) client.shownErrorsOf.add(resolve(page));
     this.send(client, `event: build-error\ndata: ${JSON.stringify(error)}\n\n`);
   }
 

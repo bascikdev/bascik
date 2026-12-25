@@ -101,6 +101,7 @@ vi.mock("./asset-filter.ts", () => ({
 
 import { watchSourceCycles } from "./watch-source.ts";
 import { eventEmitter } from "./events.ts";
+import { publishFileBuilt } from "./compilation-events.ts";
 
 // The pages folder is a real folder (pages-root-removal.ts checks the disk
 // for it), so a test can remove it and put it back. Mem stores page paths
@@ -201,6 +202,27 @@ describe("source observer and phase queue integration", () => {
       inPages("consumer.html"),
     ]);
     expect(mocks.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that a page's file has built well at once, though another page of the same edit fails", async () => {
+    consoleError.mockImplementation(() => {});
+    const said = vi.fn();
+    eventEmitter.on("file-built", said);
+    try {
+      mocks.batch.mockImplementationOnce(async () => {
+        publishFileBuilt();
+        throw new Error("Another page is broken");
+      });
+      await watchSourceCycles(vi.fn());
+      eventEmitter.emit("boot-done");
+      watcher.emit("all", "change", inPages("index.html"));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(mocks.batch).toHaveBeenCalledOnce();
+      expect(said).toHaveBeenCalledOnce();
+    } finally {
+      eventEmitter.off("file-built", said);
+      consoleError.mockClear();
+    }
   });
 
   it("a root-level glob does not watch node_modules, .git or the output (F187)", async () => {

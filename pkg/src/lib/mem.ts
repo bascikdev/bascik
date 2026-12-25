@@ -125,7 +125,6 @@ class MemoryStore {
     cspHashes,
   }: StorePageArgs): Promise<void> {
     const httpPath = getHttpPath(relativePagePath);
-    this.#failedPages.delete(resolve(absolutePagePath));
 
     const buffer = Buffer.isBuffer(pageContent)
       ? pageContent
@@ -344,7 +343,6 @@ class MemoryStore {
     });
     this.#files.delete(httpPath);
     this.clearFailedDependencies(page.absolutePagePath);
-    this.#failedPages.delete(resolve(page.absolutePagePath));
   }
 
   /**
@@ -359,9 +357,9 @@ class MemoryStore {
     });
   }
 
-  /** The page has nothing left to mend, though nothing was stored for it. True when it had failed. */
-  forgetFailedPage(pagePath: string): boolean {
-    return this.#failedPages.delete(resolve(pagePath));
+  /** A build of the page's file has ended well, all of its pages stored: nothing is left to mend. */
+  forgetFailedPage(pagePath: string): void {
+    this.#failedPages.delete(resolve(pagePath));
   }
 
   /** Whether the page's last error still waits to be mended. */

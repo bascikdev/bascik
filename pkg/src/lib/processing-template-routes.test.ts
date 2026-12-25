@@ -42,6 +42,13 @@ const template = async (): Promise<string> => {
   return path;
 };
 
+/** What a job that claimed only `page` hands to the expansion. */
+const claimOf = (page: string, generation: number) => ({
+  generations: new Map([[page, generation]]),
+  edits: 0,
+  pagesLeft: new Map(),
+});
+
 const routes = (...slugs: string[]) => ({
   routes: slugs.map((slug) => ({ params: { slug } })),
   cleanedHtml: "<main></main>",
@@ -64,7 +71,7 @@ describe("the dev server's record of each template's routes", () => {
   it("records the routes of the newest claim's expansion", async () => {
     const page = await template();
     mocks.executeRoutesScript.mockResolvedValue(routes("dune", "emma"));
-    await expandPageToJobs(page, undefined, 0);
+    await expandPageToJobs(page, undefined, claimOf(page, 0));
     expect(templateRoutesForGraph.get(page)).toEqual({
       status: "ok",
       routes: [{ slug: "dune" }, { slug: "emma" }],
@@ -75,7 +82,9 @@ describe("the dev server's record of each template's routes", () => {
   it("records a routes script that threw, then rethrows it", async () => {
     const page = await template();
     mocks.executeRoutesScript.mockRejectedValue(new Error("boom"));
-    await expect(expandPageToJobs(page, undefined, 0)).rejects.toThrow("boom");
+    await expect(
+      expandPageToJobs(page, undefined, claimOf(page, 0)),
+    ).rejects.toThrow("boom");
     expect(templateRoutesForGraph.get(page)).toEqual({
       status: "error",
       error: "boom",
@@ -87,7 +96,9 @@ describe("the dev server's record of each template's routes", () => {
     const page = join(root, "missing", "[slug].html");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      expect(await expandPageToJobs(page, undefined, 0)).toEqual([]);
+      expect(await expandPageToJobs(page, undefined, claimOf(page, 0))).toEqual(
+        [],
+      );
     } finally {
       warn.mockRestore();
     }
@@ -100,11 +111,11 @@ describe("the dev server's record of each template's routes", () => {
   it("drops the record when the template is deleted, and a late expansion does not bring it back", async () => {
     const page = await template();
     mocks.executeRoutesScript.mockResolvedValue(routes("dune"));
-    await expandPageToJobs(page, undefined, 0);
+    await expandPageToJobs(page, undefined, claimOf(page, 0));
     await removePage(page);
     expect(templateRoutesForGraph.get(page)).toBeUndefined();
     // An expansion claimed before the delete finishes after it.
-    await expandPageToJobs(page, undefined, 0);
+    await expandPageToJobs(page, undefined, claimOf(page, 0));
     expect(templateRoutesForGraph.get(page)).toBeUndefined();
   });
 
@@ -112,9 +123,9 @@ describe("the dev server's record of each template's routes", () => {
     const page = await template();
     await removePage(page); // claims generation 1
     mocks.executeRoutesScript.mockResolvedValueOnce(routes("newer"));
-    await expandPageToJobs(page, undefined, 1);
+    await expandPageToJobs(page, undefined, claimOf(page, 1));
     mocks.executeRoutesScript.mockResolvedValueOnce(routes("older"));
-    await expandPageToJobs(page, undefined, 0);
+    await expandPageToJobs(page, undefined, claimOf(page, 0));
     expect(templateRoutesForGraph.get(page)).toMatchObject({
       routes: [{ slug: "newer" }],
     });
@@ -126,7 +137,7 @@ describe("the dev server's record of each template's routes", () => {
     await expandPageToJobs(page);
     expect(templateRoutesForGraph.get(page)).toBeUndefined();
     (BascikConfig as { isBuild: boolean }).isBuild = true;
-    await expandPageToJobs(page, undefined, 0);
+    await expandPageToJobs(page, undefined, claimOf(page, 0));
     expect(templateRoutesForGraph.get(page)).toBeUndefined();
   });
 });

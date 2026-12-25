@@ -1,5 +1,6 @@
 import {
   hasCompilationPublisher,
+  publishFileBuilt,
   publishTranspiled,
   trackCompilationWrite,
 } from "./compilation-events.ts";
@@ -428,10 +429,12 @@ export const clearTemplateRoutesCache = (): void => {
 export const expandPageToJobs = async (
   pagePath: string,
   scriptStats?: BuildScriptStats,
-  /** The generation the caller claimed for the page; see `recordTemplateRoutes`. */
-  generation?: number,
+  /** What the caller claimed; see `recordTemplateRoutes` and `setPagesLeft`. */
+  claims?: PageClaims,
 ): Promise<PageJob[]> => {
+  const generation = claims?.generations.get(pagePath);
   if (!isDynamicPagePath(pagePath)) {
+    if (claims) setPagesLeft(claims, pagePath, 1);
     return [
       {
         pagePath,
@@ -473,11 +476,6 @@ export const expandPageToJobs = async (
   }
   recordTemplateRoutes(pagePath, generation, templateRoutesFromResult(result));
   if (!result.routes || result.routes.length === 0) {
-    // An earlier error is mended, and no stored page will say so. A
-    // superseded build must not take back the error a newer one recorded.
-    const isNewest = () =>
-      generation === undefined || isCurrentGeneration(pagePath, generation);
-    const mended = isNewest() && mem.forgetFailedPage(pagePath);
     const prevGenerated = templateToGeneratedRelativePaths.get(pagePath);
     if (prevGenerated) {
       for (const staleRel of prevGenerated) {
@@ -486,12 +484,7 @@ export const expandPageToJobs = async (
       }
       templateToGeneratedRelativePaths.delete(pagePath);
     }
-    // Reloads the tabs that show the error, now that the pages are gone.
-    if (mended)
-      publishTranspiled(
-        { relativePagePath: getRelativePath(pagePath, "pages") },
-        isNewest,
-      );
+    if (claims) setPagesLeft(claims, pagePath, 0);
     // Prompt 101: a template that now emits zero routes is an authoritative
     // rebuild of that owner with an empty output set, so a fresh targeted build
     // prunes its prior outputs. Only in build mode where ownership applies.
@@ -539,6 +532,7 @@ export const expandPageToJobs = async (
     }
   }
   templateToGeneratedRelativePaths.set(pagePath, currentGenerated);
+  if (claims) setPagesLeft(claims, pagePath, jobs.length);
 
   return jobs;
 };
@@ -685,6 +679,8 @@ interface PageClaims {
   generations: ReadonlyMap<string, number>;
   /** `editCount` when the job claimed its pages. */
   edits: number;
+  /** How many pages of each source file are still to be stored, once that is known. */
+  pagesLeft: Map<string, number>;
 }
 
 const claimPages = (pagePaths: string[]): PageClaims => ({
@@ -692,6 +688,7 @@ const claimPages = (pagePaths: string[]): PageClaims => ({
     pagePaths.map((pagePath) => [pagePath, nextPageGeneration(pagePath)]),
   ),
   edits: editCount,
+  pagesLeft: new Map(),
 });
 
 /** Whether no newer job has claimed the page since this one did. */
@@ -699,6 +696,27 @@ const isNewestJob = (claims: PageClaims, pagePath: string): boolean => {
   const generation = claims.generations.get(pagePath);
   return generation === undefined || isCurrentGeneration(pagePath, generation);
 };
+
+/**
+ * An error belongs to a page's source file and stands until a build of that
+ * file has ended well, all of its pages stored; only then is it forgotten, and
+ * every tab that shows it reloads once. A page that fails, cannot be read or
+ * was superseded is never stored, so the count of such a build never gets to
+ * zero.
+ */
+const setPagesLeft = (
+  claims: PageClaims,
+  pagePath: string,
+  count: number,
+): void => {
+  claims.pagesLeft.set(pagePath, count);
+  if (count !== 0 || !isNewestJob(claims, pagePath)) return;
+  mem.forgetFailedPage(pagePath);
+  publishFileBuilt();
+};
+
+const countStoredPage = (claims: PageClaims, pagePath: string): void =>
+  setPagesLeft(claims, pagePath, claims.pagesLeft.get(pagePath)! - 1);
 
 // Edits the dev server has taken in of files that pages are built from (a
 // component, a script helper, an imported stylesheet, a watched path): each
@@ -883,6 +901,7 @@ export const processPageBatch = async (
   const claims: PageClaims = {
     generations: pagesClaimed,
     edits: claimed?.edits ?? editCount,
+    pagesLeft: claimed?.pagesLeft ?? new Map(),
   };
   const claimPage = (pagePath: string): number => {
     let gen = pagesClaimed.get(pagePath);
@@ -910,11 +929,7 @@ export const processPageBatch = async (
   for (const input of pageInputs) {
     if (typeof input === "string") {
       try {
-        const expanded = await expandPageToJobs(
-          input,
-          undefined,
-          pagesClaimed.get(input),
-        );
+        const expanded = await expandPageToJobs(input, undefined, claims);
         for (const job of expanded) {
           const conflict = claimOutputPath(pathToSource, job);
           if (conflict) throw conflict;
@@ -1000,6 +1015,7 @@ export const processPageBatch = async (
       publishTranspiled({ relativePagePath: result.relativePagePath }, () =>
         isCurrentGeneration(job.pagePath, generation),
       );
+      countStoredPage(claims, job.pagePath);
     }
     return result;
   };
@@ -1483,11 +1499,7 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
     jobBatches = await Promise.all(
       pageList.map(async (pagePath) => {
         try {
-          return await expandPageToJobs(
-            pagePath,
-            scriptStats,
-            claims.generations.get(pagePath),
-          );
+          return await expandPageToJobs(pagePath, scriptStats, claims);
         } catch (error) {
           expansionErrors.push(
             normalizePageError(pagePath, error, "expand routes"),
@@ -1601,6 +1613,7 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
           publishTranspiled({ relativePagePath: result.relativePagePath }, () =>
             isCurrentGeneration(job.pagePath, generation),
           );
+          countStoredPage(claims, job.pagePath);
         }
         return result;
       } catch (error) {
@@ -1807,6 +1820,7 @@ export const pageProcessing = (
             publishTranspiled({ relativePagePath }, () =>
               isCurrentGeneration(pagePath, generation),
             );
+            setPagesLeft(claims, pagePath, 0);
             await rebuildPagesMissedByEdits(claims);
             resolveAvailable(relativePagePath);
             return relativePagePath;
@@ -1816,7 +1830,7 @@ export const pageProcessing = (
           return undefined;
         }
 
-        const jobs = await expandPageToJobs(pagePath, undefined, generation);
+        const jobs = await expandPageToJobs(pagePath, undefined, claims);
         if (jobs.length === 0) {
           resolveAvailable(undefined);
           return undefined;

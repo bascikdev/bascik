@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   SseManager,
@@ -288,7 +289,9 @@ describe("SseManager", () => {
     eventEmitter.emit("build-error", { message: "Broken" });
     expect([errors(books), errors(authors)]).toEqual([2, 1]);
     // The server reloads the tab when these are mended.
-    expect([...client.shownErrorsOf]).toEqual(["src/pages/books.html"]);
+    expect([...client.shownErrorsOf]).toEqual([
+      resolve("src/pages/books.html"),
+    ]);
   });
 
   it("closes client if write fails or client is unresponsive", () => {

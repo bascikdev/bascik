@@ -91,6 +91,18 @@ export const publishTranspiled = (
 };
 
 /**
+ * Says that a build of a page's source file has ended well, so that a tab
+ * looks whether the error it shows still stands. Sent for every such build,
+ * not only when an error was forgotten: a cycle that fails drops what it held,
+ * and the next one says it again.
+ */
+export const publishFileBuilt = (): void => {
+  const store = readCompilationPublisher();
+  if (store) store.publish("file-built");
+  else eventEmitter.emit("file-built");
+};
+
+/**
  * Whether a publication held until its compilation ended is still to be
  * sent: false once a newer job has claimed the page a held reload announces,
  * whose own reload follows when it stores.
