@@ -352,8 +352,8 @@ function read(bytes: Uint8Array, hear?: (words: string) => void): Reading {
     parts.push(part);
     parent?.part.holds.push(part);
     // Browsers use the first of a name.
-    const name = `#${tag.attributes.id?.value}`;
-    if (!named.has(name)) named.set(name, part);
+    const id = tag.attributes.id?.value;
+    if (id && !named.has(`#${id}`)) named.set(`#${id}`, part);
     out.push(`<${local}${parent ? "" : ` xmlns="${SVG}"`}${written}`, ">");
   });
   const onWords = (words: string) => {

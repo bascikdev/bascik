@@ -300,6 +300,9 @@ test("what looks like a repeat and is none is taken", () => {
     // A name that is not there, no name, and the second of one name.
     '<use href="#b"/><use href="#"/><path fill="url(#b)" stroke="url()"/>',
     '<g id="a"/><g id="a"><use href="#a"/></g>',
+    // As programs write a name they do not have.
+    '<path fill="url(#undefined)"/>',
+    '<g id=""><use href="#"/></g>',
     // A part that is left out has no name in ours.
     '<metadata><g xmlns="http://www.w3.org/2000/svg" id="a"><use href="#a"/></g></metadata><use href="#a"/>',
   ]) {
