@@ -1539,6 +1539,170 @@ test("an Undo that is never answered is given up on after a minute, and what wai
   await expect.poll(() => read(INDEX)).toContain('author="Next"');
 });
 
+/* ---- Save pressed again, in an article and in an entry ---- */
+
+const inContent = (name: string) => join(base, "fixture", "content", name);
+for (const [what, path, view, open, field] of [
+  [
+    "an article",
+    "posts/staff-reading-list.md",
+    "articles",
+    ["item-staff-reading-list"],
+    "description",
+  ],
+  [
+    "an entry",
+    "authors/mara-ellison.md",
+    "content",
+    ["collection-authors", "item-mara-ellison"],
+    "field-role",
+  ],
+] as const) {
+  const words = (page: Page, name: string) =>
+    page.getByTestId(`studio-${view}-${name}`);
+  const saveIt = async (page: Page, text: string) => {
+    await words(page, field).fill(text);
+    await words(page, "save").click();
+    await expect(words(page, "note")).toHaveText("Saving…");
+  };
+  /** Opened; and what is sent for it and for Undo, in order. */
+  const opened = async (page: Page): Promise<string[]> => {
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "GET") return;
+      const name = /\/api\/(undo|posts|content|element)$/.exec(request.url());
+      if (name) sent.push(name[1]!);
+    });
+    await choose(page, "site", view);
+    for (const each of open) await words(page, each).click();
+    await expect(words(page, "edit")).toBeVisible();
+    return sent;
+  };
+  const api = view === "articles" ? "posts" : "content";
+
+  test.describe(() => {
+    let original = "";
+    test.beforeEach(() => {
+      original = readFileSync(inContent(path), "utf8");
+    });
+    test.afterEach(() => {
+      letAnswersGo();
+      writeFileSync(inContent(path), original);
+    });
+
+    for (const [when, first] of [
+      ["", []],
+      [", all waiting for a change before them", ["element"]],
+    ] as const)
+      test(`Save, Save, Undo of ${what} leaves the first save's words${when}`, async ({
+        page,
+      }) => {
+        if (first.length > 0) {
+          holdAnswers();
+          await loadedAgainAfter(page, () => typeInto(page, { color: "red" }));
+        } else {
+          // So that Undo is on.
+          await typeInto(page, { color: "red" });
+          await drawingDone(page);
+          holdAnswers();
+        }
+        const sent = await opened(page);
+        await saveIt(page, "First words");
+        await saveIt(page, "Second words");
+        await pressUndo.menu(page);
+        await expect(status(page)).toHaveText(UNDO_WAITS);
+        letAnswersGo();
+        await expect.poll(() => sent).toEqual([api, api, "undo"]);
+        await expect(status(page)).toHaveText("");
+        const now = readFileSync(inContent(path), "utf8");
+        expect(now).toContain(": First words\n");
+        await expect(words(page, "note")).not.toContainText("changed since");
+        if (view === "articles")
+          await expect(words(page, field)).toHaveValue("First words");
+      });
+  });
+}
+
+test("an article is saved again after an Undo that took back its own save, and not once someone else changed it", async ({
+  page,
+}) => {
+  const file = inContent("posts/staff-reading-list.md");
+  const original = readFileSync(file, "utf8");
+  const part = (name: string) => page.getByTestId(`studio-articles-${name}`);
+  const save = async (text: string) => {
+    await part("description").fill(text);
+    await part("save").click();
+  };
+  try {
+    await typeInto(page, { color: "red" });
+    await drawingDone(page);
+    await choose(page, "site", "articles");
+    await part("item-staff-reading-list").click();
+    holdAnswers();
+    await save("First words");
+    await pressUndo.menu(page);
+    await save("Later words");
+    letAnswersGo();
+    // Not said of the first save, while the second waits.
+    await expect(part("note")).toHaveText("Saved.");
+    expect(readFileSync(file, "utf8")).toContain(": Later words\n");
+
+    // Typed and not saved yet when Undo is answered: kept, and saved too.
+    await part("description").fill("Typed words");
+    await pressUndo.menu(page);
+    await expect(part("note")).toHaveText(
+      "This article's file changed. What you typed is still here, and is not saved.",
+    );
+    expect(readFileSync(file, "utf8")).toBe(original);
+    await part("save").click();
+    await expect(part("note")).toHaveText("Saved.");
+    expect(readFileSync(file, "utf8")).toContain(": Typed words\n");
+
+    holdAnswers();
+    await save("More words");
+    await expect
+      .poll(() => readFileSync(file, "utf8"))
+      .toContain(": More words\n");
+    await pressUndo.menu(page);
+    letAnswersGo();
+    await expect(part("description")).toHaveValue("Typed words");
+    const theirs = original.replace("description:", "description: Their");
+    writeFileSync(file, theirs);
+    await save("Mine");
+    await expect(part("note")).toContainText("changed since you opened it");
+    await expect(part("description")).toHaveValue("Mine");
+    expect(readFileSync(file, "utf8")).toBe(theirs);
+  } finally {
+    letAnswersGo();
+    writeFileSync(file, original);
+  }
+});
+
+test("an Undo from the menu that is refused keeps the words typed on the page that were not saved, each said once", async ({
+  page,
+}) => {
+  await refuseOnPage(page);
+  await typeInto(page, { color: "red" });
+  await drawingDone(page);
+  await typeOnPage(page, "Refused");
+  const lost = "Not saved. What you typed: Refused";
+  await expect(status(page)).toHaveText(lost);
+  await page.route("**/api/undo", (route) =>
+    route.fulfill({ status: 409, json: { error: "Nothing was undone." } }),
+  );
+  for (let twice = 0; twice < 2; twice++) {
+    const answer = page.waitForResponse("**/api/undo");
+    await pressUndo.menu(page);
+    await answer;
+    await expect(status(page)).toHaveText(`Nothing was undone. ${lost}`);
+  }
+  // One that is done takes back its own words only.
+  await page.unroute("**/api/undo");
+  await pressUndo.menu(page);
+  await expect.poll(featured).toBe("margin: 0;");
+  await expect(status(page)).toHaveText(lost);
+});
+
 test("a source file's save answered once another file is open is not that file's", async ({
   page,
 }) => {
@@ -1596,6 +1760,13 @@ test("in a panel longer than its window, what was refused is in view, and does n
     for (const name of ["author", "add-style", "extract-name"]) {
       const field = part(page, name);
       if (!(await field.isVisible())) continue;
+      // Where the note would cover it: at the panel's lower edge.
+      await field.evaluate((field) => {
+        const panel = field.closest('[data-testid="studio-panel"]')!;
+        panel.scrollTop +=
+          field.getBoundingClientRect().bottom -
+          panel.getBoundingClientRect().bottom;
+      });
       await field.focus();
       const at = (await field.boundingBox())!;
       const top = (await note.boundingBox())!.y;

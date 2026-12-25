@@ -507,33 +507,39 @@ const stuck = (): string => {
   return pages.length === 0 ? "" : notReadyNote(pages.join(", "));
 };
 
-/** What Undo waits for, and what went wrong with the last change and with the
- * last read: the first there is, is shown. */
-const problems = { undo: "", change: "", read: "" };
+/** What Undo waits for, what went wrong with the last change, the words typed
+ * on the page that were not saved, and what went wrong with the last read: the
+ * first there is, is shown, and the words after what the change came to. */
+const problems = { undo: "", change: "", typed: "", read: "" };
 /** When the last change's note was said. */
 let saidAt = 0;
-/** `unsaved`: it is about typed words that were not saved, asked for then. The
- * newest of those hold Undo back (undoAgain), whatever is said after them. */
-function say(
-  kind: keyof typeof problems,
-  message: string,
-  unsaved?: number,
-): void {
+function say(kind: "undo" | "change" | "read", message: string): void {
   problems[kind] = message;
   if (kind === "change") {
     saidAt = performance.now();
-    if (message === "") delete status.dataset.unsaved;
-    else if (unsaved && unsaved > Number(status.dataset.unsaved ?? 0))
-      status.dataset.unsaved = String(unsaved);
+    // Words that still hold Undo back stay said: they are nowhere else.
+    if (!("unsaved" in status.dataset)) problems.typed = "";
   }
-  status.textContent = problems.undo || problems.change || problems.read;
+  status.textContent =
+    problems.undo ||
+    `${problems.change} ${problems.typed}`.trim() ||
+    problems.read;
 }
+/** Say that words typed on the page, asked for then, were not saved. The
+ * newest of those hold Undo back (undoAgain), whatever is said after them. */
+function sayUnsaved(message: string, asked = performance.now()): void {
+  problems.typed = message;
+  status.dataset.unsaved = String(
+    Math.max(asked, Number(status.dataset.unsaved ?? 0)),
+  );
+  say("change", "");
+}
+const nothingSaid = (): boolean =>
+  problems.change === "" && problems.typed === "";
 /** Say what a request asked for at a time came to. One with nothing to say
- * takes back only what was said before it, and no words that were not saved:
- * the note is all there is of them. */
+ * takes back only what was said before it. */
 function answered(asked: number, problem: string): void {
-  if (problem !== "" || (saidAt <= asked && !("unsaved" in status.dataset)))
-    say("change", problem);
+  if (problem !== "" || saidAt <= asked) say("change", problem);
 }
 /** Requests that move or open frames: they change the canvas, not the site. */
 const OF_THE_CANVAS = ["/api/frame", "/api/open"];
@@ -984,7 +990,7 @@ canvas.addEventListener("pointerdown", (event) => {
   if (waiting && !waiting.ready && !waiting.gaveUp) {
     handTo("elsewhere");
     pick(null);
-    if (problems.change === "") say("change", CLICK_NOT_USED);
+    if (nothingSaid()) say("change", CLICK_NOT_USED);
     return;
   }
   if (event.target !== canvas && event.target !== world) return;
@@ -1717,18 +1723,18 @@ window.addEventListener("message", (event) => {
     // note says why, with the words.
     const asked = performance.now();
     const notSaved = (why: string) => {
-      say("change", withTyped(why, words.slice(0, 10_000)), asked);
+      sayUnsaved(withTyped(why, words.slice(0, 10_000)), asked);
       if (shown.get(frame)?.ready) tellPage(frame, { type: "reload" });
     };
     if (from === undefined || from.at !== message.at) notSaved(PAGE_STALE);
-    else if (words.length > 10_000) say("change", TOO_LONG, asked);
+    else if (words.length > 10_000) sayUnsaved(TOO_LONG, asked);
     else
       void change(from, { op: "text", text: words }).then((problem) => {
         if (problem !== "") notSaved(problem);
       });
   } else if (message.type === "text-too-long" && typing.has(frame)) {
     stopTyping(frame);
-    say("change", TOO_LONG, performance.now());
+    sayUnsaved(TOO_LONG);
   } else if (
     message.type === "move" &&
     // Only the selected element moves, and only with Select on: a page's
@@ -1803,11 +1809,7 @@ function stopTyping(frame: string): void {
 /** A frame's page was loaded again while it was typed in. */
 function interruptTyping(frame: string, words: string): void {
   stopTyping(frame);
-  say(
-    "change",
-    withTyped(TYPING_INTERRUPTED, words.slice(0, 10_000)),
-    performance.now(),
-  );
+  sayUnsaved(withTyped(TYPING_INTERRUPTED, words.slice(0, 10_000)));
 }
 const TYPING_INTERRUPTED =
   "The page was loaded again while you typed, so your words were not saved. Click the text to type again.";
@@ -2300,12 +2302,12 @@ async function undoOrRedo(
   say("undo", undosWaiting[0] ?? "");
   await inTurn(async (place) => {
     if (byKey && keyNotUsed(action)) {
-      // Before what the canvas has to say of those words, when it has them.
-      const ofWords = NOT_USED.reduce(
+      // Before what else the last change came to.
+      const came = NOT_USED.reduce(
         (all, each) => all.replace(each, ""),
         problems.change,
       );
-      say("change", `${undoHeld(action)} ${ofWords.trim()}`.trim());
+      say("change", `${undoHeld(action)} ${came.trim()}`.trim());
       return;
     }
     let problem = "";
@@ -2332,7 +2334,7 @@ async function undoOrRedo(
       problem = `The studio's server did not answer, so the last change may not be ${action === "undo" ? "undone" : "made again"}.`;
     }
     // What a change before it, or anything since, came to stays said.
-    if (problem !== "" || saidAt <= place.asked) say("change", problem);
+    answered(place.asked, problem);
     // A panel that lists files reads them again.
     document.dispatchEvent(new CustomEvent("studio:undone"));
     void refresh();
@@ -2493,7 +2495,7 @@ document.addEventListener("studio:command", (event) => {
     event as CustomEvent<{ command: Command; byKey: boolean }>
   ).detail;
   if (byKey && keyNotUsed(command)) {
-    if (problems.change === "")
+    if (nothingSaid())
       say(
         "change",
         command === "undo" || command === "redo"
