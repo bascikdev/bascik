@@ -3,7 +3,7 @@ The inspector: what is selected inside a frame, and the controls that change it 
 
 Props and slots: none. Around it: a grid or flex parent that gives it a column beside the canvas (or, in a window under 1024px wide, a sheet under it, 40% of the window's height) and a height; it scrolls in itself. The page shows or hides it (the header's panel button and View, Show panel, `data-panel` on the root element, `style.css`); with nothing selected it says how to select. It needs the studio's `/api/element`, `/api/components` and `/api/tokens` routes and the studio's tokens from `style.css`.
 
-Events, on `document`: it listens for `studio:pick` and `studio:review` from `studio-canvas` and `studio:focus-insert` (Insert, Block below this: focus the add field), and sends `studio:insertable` (true when a block can be added below the selection, for the Insert menu), `studio:select` (`{ frame, at }`, a finding was chosen), `studio:described` (`{ frame, at, version }`, the file version it read), `studio:changed` (`{ from, at, version }`: the position the change was made to, the element's new position or null when it is gone, and its new file version), `studio:repick` (`{ at }`, a step of the path was chosen) and `studio:preview` (`{ at, variant, property, value }`, a color being picked, for the canvas to show in every frame before it is saved, or null to clear it).
+Events, on `document`: it listens for `studio:pick` and `studio:review` from `studio-canvas` and `studio:focus-insert` (Insert, Block below this: focus the add field), `studio:focus-inspector` and `studio:act` (the change itself, made to the selected element; a right-click menu closes when another element is selected, so its items always act on the one it was opened on). It reads the element only at the version its page was drawn from, and a change it sends carries that version; and sends `studio:insertable` (true when a block can be added below the selection, for the Insert menu), `studio:select` (`{ frame, at }`, a finding was chosen), `studio:described` (`{ frame, at, version }`, it has read the element), `studio:editable` (`{ at, version }` when its text can be typed over, or null), `studio:changed` (`{ from, was, at, version }`: the position and version the change was made to, the element's new position or null when it is gone, and its new file version), `studio:repick` (`{ at }`, a step of the path was chosen) and `studio:preview` (`{ at, variant, property, value }`, a color being picked, for the canvas to show in every frame before it is saved, or null to clear it). It sends `studio:noted` when its note says something new (the canvas opens the panel for it), and answers `studio:when-saved` by setting `detail.saved` to a promise that is done once every change it was asked for so far is answered (Undo waits for it). Every request that saves a change to the site, here and in the other components, goes through `lib/saved.ts`, which says `studio:saved`.
 -->
 <style>
   .inspector {
@@ -662,12 +662,26 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
   .lists li {
     overflow-wrap: anywhere;
   }
+  /* A text that was refused: it is not in the file, and the note says why. */
+  input[aria-invalid="true"],
+  textarea[aria-invalid="true"] {
+    text-decoration: underline wavy var(--bad);
+  }
   .note {
     margin: 0;
     color: var(--text-muted);
   }
   .note:empty {
     display: none;
+  }
+  /* Each thing said is a line of its own: what was typed ends where it ends. */
+  .note p {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+  .note p + p {
+    margin-top: var(--space-2);
   }
 </style>
 <aside
@@ -869,7 +883,13 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
       </div>
     </dl>
   </div>
-  <div class="body" id="inspector" hidden data-testid="studio-inspector">
+  <div
+    class="body"
+    id="inspector"
+    hidden
+    data-about-element
+    data-testid="studio-inspector"
+  >
     <header>
       <h2
         class="heading"
@@ -1410,12 +1430,12 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
       </div>
     </div>
   </form>
-  <p
+  <div
     class="note"
     id="note"
     role="status"
     data-testid="studio-inspector-note"
-  ></p>
+  ></div>
   <studio-connect />
   <studio-articles />
   <studio-content />

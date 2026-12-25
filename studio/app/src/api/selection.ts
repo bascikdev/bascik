@@ -1,6 +1,6 @@
 // POST /api/selection: remember what is selected, for an agent to read.
 import { saveSelection } from "../../../src/selection.ts";
-import { answer } from "../lib/guard.ts";
+import { answer, userOf } from "../lib/guard.ts";
 import { project } from "../lib/studio.ts";
 
 export const POST = (request: Request): Promise<Response> =>
@@ -15,5 +15,6 @@ export const POST = (request: Request): Promise<Response> =>
               typeof body.version === "string" ? body.version : undefined,
           }
         : null,
+      userOf(request) ?? "",
     ),
   );

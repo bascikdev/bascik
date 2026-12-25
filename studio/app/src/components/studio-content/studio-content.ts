@@ -1,5 +1,6 @@
 import { AskedOnce } from "../../lib/asked-once.ts";
 import { format, type Format } from "../../lib/markdown-format.ts";
+import { sendChange } from "../../lib/saved.ts";
 import { say } from "../../lib/words.ts";
 
 // The content view of the side panel (studio-content.html says what it is).
@@ -115,16 +116,13 @@ let turn = 0;
 let starting = false;
 
 async function ask<T>(url: string, send?: unknown): Promise<T> {
-  const response = await fetch(
-    url,
-    send === undefined
-      ? undefined
-      : {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(send),
-        },
-  );
+  const response = await (send === undefined
+    ? fetch(url)
+    : sendChange(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(send),
+      }));
   const data = (await response.json()) as T & { error?: string };
   if (!response.ok) {
     throw new Error(data.error ?? `The studio answered ${response.status}.`);
@@ -516,7 +514,7 @@ async function saveEntry(): Promise<void> {
   const written = shape.lead + words;
   note.textContent = "Saving…";
   try {
-    const response = await fetch("/api/content", {
+    const response = await sendChange("/api/content", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

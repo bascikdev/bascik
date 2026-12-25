@@ -130,6 +130,9 @@ function studioConfig(project: Project, studioUrl: string): string {
       // published under a path (base: "/shop") is shown here at "/".
       '  base: "/",',
       "  sourcePositions: true,",
+      // Each page says which version of its files it was drawn from
+      // (in-frame.js, versionOf).
+      "  sourceHashes: true,",
       `  devScripts: [...(devConfig.devScripts ?? config.devScripts ?? []), ${JSON.stringify(`${studioUrl}/in-frame.js`)}],`,
       "  security: {",
       "    ...config.security,",

@@ -1,5 +1,6 @@
 import { AskedOnce, SETTLE_MS } from "../../lib/asked-once.ts";
 import { format, type Format } from "../../lib/markdown-format.ts";
+import { sendChange } from "../../lib/saved.ts";
 import { say } from "../../lib/words.ts";
 
 // The articles view of the side panel (studio-articles.html says what it
@@ -332,7 +333,7 @@ newForm.addEventListener("submit", (event) => {
   void (async () => {
     listNote.textContent = "";
     try {
-      const response = await fetch("/api/posts", {
+      const response = await sendChange("/api/posts", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ title: newTitle.value, today: localDay() }),
@@ -366,7 +367,7 @@ async function saveArticle(): Promise<void> {
   const body = shape.crlf ? written.replace(/\n/g, "\r\n") : written;
   note.textContent = "Saving…";
   try {
-    const response = await fetch("/api/posts", {
+    const response = await sendChange("/api/posts", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -423,7 +424,7 @@ async function removeArticle(press: MouseEvent): Promise<void> {
   let warnings: string[] = [];
   let problem = "";
   try {
-    const response = await fetch("/api/posts", {
+    const response = await sendChange("/api/posts", {
       method: "DELETE",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ slug, version }),

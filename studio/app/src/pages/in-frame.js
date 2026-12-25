@@ -19,7 +19,12 @@
   let GREEN = "#1f4a00";
   const HEX = /^#[0-9a-f]{6}$/i;
   const USE_MARK = "data-bascik-used-at";
+  /** How far a press moves before it is a drag, in pixels of the screen: a
+   * hand is as steady at any zoom of the canvas (clientX is the page's). */
   const DRAG_START = 5;
+  const isDrag = (from, to) =>
+    Math.hypot(to.screenX - from.screenX, to.screenY - from.screenY) >=
+    DRAG_START;
 
   let design = true;
   /** The selected element's mark and which attribute carries it. */
@@ -47,6 +52,11 @@
   const send = (message) =>
     window.parent.postMessage({ studio: true, ...message }, studio);
 
+  /** The keys are not the chosen block's until one is chosen again
+   * (studio-canvas.ts, "What the keys are for"). `scripted`: words a script
+   * made were clicked, so clicking them again changes nothing. */
+  const keysOff = (scripted = false) => send({ type: "keys-off", scripted });
+
   const layer = document.createElement("div");
   layer.setAttribute("aria-hidden", "true");
   layer.style.cssText =
@@ -73,6 +83,29 @@
       .split("/")
       .pop()
       .replace(/\.html$/, "") || "component";
+
+  /** The version of the file a mark names, as this page was drawn from it:
+   * the file's hash as the studio's server writes one (src/source.ts,
+   * textHash), or "", which no file has, when the page does not list the
+   * file. Everything the canvas is told about an element carries it, and
+   * every change made from it (lib/menu.ts, Drawn, states the rule). */
+  const versionOf = (at) =>
+    hashes[at.replace(/:\d+:\d+$/, "")]?.slice(0, 10) ?? "";
+  const hashes = JSON.parse(
+    document
+      .querySelector("[data-bascik-source-hashes]")
+      ?.getAttribute("data-bascik-source-hashes") ?? "{}",
+  );
+
+  /** Where the selected element is on this page, or null when it is not. The
+   * canvas says every place the element has had, each with its version, since
+   * the person's own changes move it on before each page is drawn again: the
+   * one in the version this page was drawn from is its place here. */
+  const here = (places) =>
+    (Array.isArray(places) ? places : []).find(
+      (each) =>
+        typeof each?.at === "string" && each.version === versionOf(each.at),
+    )?.at ?? null;
 
   /** The marks on an element and its ancestors, innermost first. */
   function marksFrom(target) {
@@ -109,6 +142,14 @@
           ),
         ]
       : [];
+
+  /** A mark the canvas names, with the attribute that carries it here. */
+  const markAt = (at) => ({
+    at,
+    attribute: document.querySelector(`[${USE_MARK}="${CSS.escape(at)}"]`)
+      ? USE_MARK
+      : MARK,
+  });
 
   /** The element whose text can be typed over shows a text cursor, the
       cue that a second click types into it. Only in this frame's live
@@ -239,20 +280,180 @@
     requestAnimationFrame(loop);
   }
 
-  function pick(target, deep) {
+  function pick(target, deep, ask) {
     const marks = marksFrom(target);
     const mark = deep ? marks[0] : shallow(marks);
-    if (!mark) return;
-    selected = { at: mark.at, attribute: mark.attribute };
+    if (mark) pickMark(mark, target, ask);
+  }
+
+  /** Select a mark; `target` is what its path is read from, if anything.
+   * `ask`: the number the canvas asked for it under, maybe a while ago. */
+  function pickMark({ at, attribute }, target, ask) {
+    selected = { at, attribute };
     draw();
     send({
       type: "select",
-      at: mark.at,
-      // Outermost first, for the inspector's path.
-      path: marks.map(({ at, tag }) => ({ at, tag })).reverse(),
+      ask,
+      at,
+      version: versionOf(at),
+      path: pathOf(target),
       ...about(),
     });
   }
+
+  /** An element's path for the inspector, outermost first. `holdsPage`: it
+   * is the page's main content, or has it inside. */
+  const pathOf = (target) =>
+    marksFrom(target)
+      .map(({ at, tag, element }) => ({
+        at,
+        tag,
+        version: versionOf(at),
+        holdsPage: element.matches("main, :has(main)"),
+      }))
+      .reverse();
+
+  /* ---- The page stays while it is in use ----
+   * A page loads again after every save of a file it is drawn from, whoever
+   * saved it. The rule: not while words are typed on it, nor between a press
+   * and its release (a click, a drag). What is being done then is finished on
+   * the page it was begun on, and carries that page's version (lib/menu.ts,
+   * Drawn); the page loads again right after. A load already under way when
+   * typing or a press begins is stopped, and made after it too.
+   * Only the page's own loads can be held (the live reload's, the ones the
+   * canvas asks for). One forced from outside ends the typing: the canvas is
+   * told the words (pagehide, below).
+   *
+   * And no press is lost as the page goes. The browser drops a press made after
+   * the page is gone and before the next one is drawn, and tells nobody. So the
+   * page asks the canvas first ("going"), which takes the frame's presses from
+   * then on, and loads once it is told "go". While it is still there it is
+   * handed them (takePress), stays for each, and loads after it. In use by the
+   * time it is told, it says "staying" and gets them itself again.
+   */
+  let loading = false;
+  let held = false;
+  let pressed = false;
+  /** The event the press began with, and whether it has moved since. */
+  let pressedAt = null;
+  let moved = false;
+  /** How long a finger rests before it opens the menu, as on a phone. */
+  const LONG_PRESS_MS = 500;
+  /** This press opened the menu: what else the browser makes of it (a click, a
+   * drag, its own `contextmenu`) is not used. */
+  let longPressed = false;
+  const ofLongPress = (event) => longPressed && event.pointerType === "touch";
+  const inUse = () => editing !== null || pressed;
+  /** The canvas has spoken: it is there to be asked. (A page of the site can
+   * also show another one in a frame of its own.) */
+  let hasCanvas = false;
+  /** Whether the canvas was asked to take the presses, and has: "", "asked" or
+   * "go". */
+  let going = "";
+
+  window.navigation?.addEventListener("navigate", (event) => {
+    if (event.destination.sameDocument || event.downloadRequest !== null)
+      return;
+    if (design && inUse() && event.cancelable) {
+      event.preventDefault();
+      held = true;
+    } else if (
+      design &&
+      hasCanvas &&
+      going !== "go" &&
+      event.navigationType === "reload" &&
+      event.cancelable
+    ) {
+      event.preventDefault();
+      if (going === "") send({ type: "going" });
+      going = "asked";
+    } else loading = true;
+  });
+
+  /** The canvas has the presses: load, or stay when one began before that. */
+  function go() {
+    if (going !== "asked") return;
+    if (inUse()) return remain();
+    going = "go";
+    location.reload();
+  }
+  /** Load later, when what is being done is finished (settle). */
+  function remain() {
+    held = true;
+    going = "";
+    send({ type: "staying" });
+  }
+
+  /** A press the canvas took, when this page was about to load: the click it
+   * would have been here. */
+  function takePress({ x, y, detail }) {
+    if (loading) stay();
+    else if (going !== "") remain();
+    const target = document.elementFromPoint(x, y);
+    for (const type of detail === 2 ? ["click", "dblclick"] : ["click"])
+      target?.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX: x,
+          clientY: y,
+          detail,
+        }),
+      );
+    settle();
+  }
+
+  /** Typing or a press begins: a load under way waits for its end. */
+  function stay() {
+    if (!loading) return;
+    loading = false;
+    window.stop();
+    remain();
+  }
+
+  /** Typing or a press ended: load the page again if that was held. */
+  function settle() {
+    if (!held || inUse()) return;
+    held = false;
+    location.reload();
+  }
+
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (!design || event.button !== 0) return;
+      pressed = true;
+      pressedAt = event;
+      moved = false;
+      stay();
+      // A press on an image, or on a button whose words cannot be highlighted,
+      // leaves an old highlight in place: it is not this press's.
+      if (!event.shiftKey && !editing?.element.contains(event.target))
+        getSelection().removeAllRanges();
+    },
+    true,
+  );
+  // A press that moved highlights words or drags: it is never a click, and
+  // it leaves no block to the keys. (A finger's tap is told from a scroll by
+  // the browser, which allows it more.)
+  window.addEventListener(
+    "pointermove",
+    (event) => {
+      if (!pressed || moved || event.pointerType === "touch") return;
+      moved = isDrag(pressedAt, event);
+      if (moved) keysOff();
+    },
+    true,
+  );
+  /** After the click the release makes, which is part of the press. */
+  const release = () =>
+    setTimeout(() => {
+      pressed = false;
+      moved = false;
+      settle();
+    }, 0);
+  for (const type of ["pointerup", "pointercancel"])
+    window.addEventListener(type, release, true);
 
   /* ---- Typing on the page ----
    * The rules:
@@ -265,18 +466,33 @@
    *   (contenteditable="plaintext-only"): no markup, no pasted styles.
    * - Enter or a click elsewhere keeps the words: the page sends them and
    *   the canvas saves them to the file as a "text" change, which writes
-   *   only the words, escaped. Escape puts back the words from before.
+   *   only the words, escaped. Escape puts back the words from before
+   *   and selects the element, as a click on it does.
+   * - The words are saved over the element this page was drawn with, or
+   *   refused: then the canvas says why, with the words, and loads the page
+   *   again.
+   * - After Enter and after Escape, no key acts on the element.
    * - Nothing typed is sent when the words did not change.
+   * - The page is not loaded again until typing ends (above).
    */
-  function editableElement() {
-    if (!selected || editableAt !== selected.at) return null;
-    const found = elementsOf(selected);
-    return found.length === 1 ? found[0] : null;
+  const editableElement = () =>
+    selected && editableAt === selected.at ? wordsElement() : null;
+
+  /** The one element that draws the selected element's words, else null. A
+   * component that draws more than the words in its tag (a card, with its
+   * title) is not one: all it draws would be saved as those words. */
+  function wordsElement() {
+    const [only, ...others] = elementsOf(selected);
+    if (!only || others.length > 0) return null;
+    return selected.attribute === USE_MARK && only.children.length > 0
+      ? null
+      : only;
   }
 
   function startEditing(element, x, y) {
     if (editing) return;
     editing = { element, at: selected.at, before: element.textContent };
+    stay();
     element.setAttribute("contenteditable", "plaintext-only");
     element.focus({ preventScroll: true });
     const range = x === undefined ? null : document.caretRangeFromPoint?.(x, y);
@@ -294,7 +510,12 @@
     element.addEventListener("keyup", ownKey);
     element.addEventListener("input", ownKey);
     element.addEventListener("blur", keepEdit);
-    send({ type: "editing", at: editing.at, on: true });
+    send({
+      type: "editing",
+      at: editing.at,
+      version: versionOf(editing.at),
+      on: true,
+    });
   }
 
   function stopEditing(keep) {
@@ -318,7 +539,12 @@
       send({ type: "text", at, text: words });
     }
     send({ type: "editing", at, on: false });
+    if (!keep) {
+      pickMark(selected, element);
+      keysOff();
+    }
     draw();
+    settle();
   }
   const keepEdit = () => stopEditing(true);
 
@@ -397,7 +623,11 @@
       : null;
 
   /** What the canvas is told about the selection besides its mark. */
-  const about = () => ({ place: placeOf(), inner: innerOf() });
+  const about = () => ({
+    place: placeOf(),
+    inner: innerOf(),
+    words: wordsElement() !== null,
+  });
 
   function dragOver(event) {
     if (!selected) return;
@@ -447,14 +677,8 @@
       // component drawn several times has no one place on the page.
       const [only, ...others] = elementsOf(selected);
       if (!only || others.length > 0 || !only.contains(event.target)) return;
-      const start = { x: event.clientX, y: event.clientY };
       const move = (now) => {
-        if (
-          !drag &&
-          Math.hypot(now.clientX - start.x, now.clientY - start.y) < DRAG_START
-        ) {
-          return;
-        }
+        if (longPressed || (!drag && !isDrag(event, now))) return;
         drag ??= {
           element: only,
           target: null,
@@ -478,6 +702,7 @@
           send({
             type: "move",
             at: selected.at,
+            version: versionOf(selected.at),
             target: siblingMark(target),
             where,
           });
@@ -492,6 +717,25 @@
     },
     true,
   );
+
+  /** Words are highlighted on the page. */
+  const highlighted = () => !getSelection().isCollapsed;
+
+  /** The element has words of its own, and no place in a file. */
+  const isLooseText = (element) =>
+    !element.hasAttribute(MARK) &&
+    [...element.childNodes].some(
+      (node) => node.nodeType === Node.TEXT_NODE && node.data.trim() !== "",
+    );
+
+  /** Select what was clicked. A double click is meant for words, and so is a
+   * click that leaves words highlighted or is on words a script made: the
+   * block around them is shown, and the keys are not its. */
+  function choose(target, deep) {
+    pick(target, deep);
+    const scripted = isLooseText(target);
+    if (deep || highlighted() || scripted) keysOff(scripted);
+  }
 
   // In design mode a click selects, and the page does not get it: a link is
   // not followed and a form is not sent.
@@ -508,14 +752,17 @@
         }
         event.preventDefault();
         event.stopPropagation();
-        if (ignoreClick) return;
+        if (ignoreClick || moved || ofLongPress(event)) return;
+        // A hand not quite still can highlight a letter: it is still a click.
+        if (event.detail === 1 && !event.shiftKey)
+          getSelection().removeAllRanges();
         // A second click on selected text that can be typed over types.
         const typable = type === "click" ? editableElement() : null;
         if (typable && typable.contains(event.target)) {
           startEditing(typable, event.clientX, event.clientY);
           return;
         }
-        pick(event.target, type === "dblclick");
+        choose(event.target, type === "dblclick");
       },
       true,
     );
@@ -539,6 +786,8 @@
   window.addEventListener(
     "mousemove",
     (event) => {
+      // Released where the page could not hear it.
+      if (pressed && event.buttons === 0) release();
       hovered = design
         ? (shallow(marksFrom(event.target))?.element ?? null)
         : null;
@@ -591,27 +840,26 @@
   /**
    * The menu bar's shortcuts (Undo, Redo, the copy, Delete) pressed in the
    * page with Select on, not while words are typed on it and not in one of
-   * the page's own fields: the studio runs them by its own rules
+   * the page's own text fields: the studio runs them by its own rules
    * (lib/menu.ts, commandForKey), so they act on the selection as they do
-   * outside the frame.
+   * outside the frame, or not at all (studio-canvas.ts, "What the keys are
+   * for"). Delete with words highlighted deletes nothing: they are only words.
    */
+  const TEXT_FIELD = "textarea, input:not([type=color], [type=checkbox])";
   function menuKey(event) {
     if (!design || editing) return false;
-    const target = event.target;
-    if (
-      target instanceof HTMLInputElement ||
-      target instanceof HTMLTextAreaElement ||
-      target instanceof HTMLSelectElement ||
-      (target instanceof HTMLElement && target.isContentEditable)
-    ) {
+    if (event.target.matches?.(TEXT_FIELD) || event.target.isContentEditable)
       return false;
-    }
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     const named = mod
       ? key === "z" || key === "y" || key === "d"
       : !event.shiftKey && (key === "Delete" || key === "Backspace");
     if (!named || event.altKey) return false;
+    if (!mod && highlighted()) {
+      send({ type: "words-kept" });
+      return true;
+    }
     send({
       type: "menu-key",
       key: event.key,
@@ -646,20 +894,74 @@
     true,
   );
 
-  // With Select on, a right click selects what is under it, as a click
-  // does, and asks the canvas for its menu at that point.
+  /** True when a key is pressed to write: the studio's rule (lib/keys.ts). */
+  function writes({ key, ctrlKey, metaKey, target }) {
+    if (ctrlKey || metaKey) return key.toLowerCase() === "a";
+    if ([" ", "Home", "End"].includes(key))
+      return !target.closest("button, summary");
+    return key.length === 1;
+  }
+
+  // Typing anywhere on the page, its own fields too: the keys are text. A
+  // letter pressed where nothing takes it raises no input, so keys count.
+  for (const type of ["keydown", "input"])
+    window.addEventListener(
+      type,
+      (event) => {
+        if (event.isTrusted && (type === "input" || writes(event))) keysOff();
+      },
+      true,
+    );
+
+  /** Select what is under the pointer, as a click does, and ask the canvas for
+   * its menu there. False when nothing there is the page's own. */
+  function openMenu({ target, clientX: x, clientY: y }) {
+    const mark = shallow(marksFrom(target));
+    if (!mark) return false;
+    choose(target, false);
+    send({ type: "menu", at: mark.at, x, y });
+    return true;
+  }
+
+  /** The wait for a finger that rests (below). */
+  let resting;
+
+  // With Select on, a right click opens the menu.
   window.addEventListener(
     "contextmenu",
     (event) => {
       if (!design) return;
-      const mark = shallow(marksFrom(event.target));
-      if (!mark) return;
-      event.preventDefault();
-      pick(event.target, false);
-      send({ type: "menu", at: mark.at, x: event.clientX, y: event.clientY });
+      clearTimeout(resting);
+      if (ofLongPress(event) || openMenu(event)) event.preventDefault();
     },
     true,
   );
+
+  // So does a finger that rests. Browsers differ: Chrome on Android sends
+  // `contextmenu` for it, Safari on an iPhone and Chrome on Linux never do. So
+  // it is timed here, and a `contextmenu` for the same press is not a second.
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      clearTimeout(resting);
+      longPressed = false;
+      // Two fingers zoom. In the words being typed, a finger highlights.
+      if (!design || event.pointerType !== "touch" || !event.isPrimary) return;
+      if (editing?.element.contains(event.target)) return;
+      const rested = () => (longPressed = openMenu(event));
+      resting = setTimeout(rested, LONG_PRESS_MS);
+    },
+    true,
+  );
+  window.addEventListener(
+    "pointermove",
+    (event) => {
+      if (pressedAt && isDrag(pressedAt, event)) clearTimeout(resting);
+    },
+    true,
+  );
+  for (const type of ["pointerup", "pointercancel"])
+    window.addEventListener(type, () => clearTimeout(resting), true);
 
   /** What a color preview set: [element, property, value and priority
    * the element's own style had for it before]. */
@@ -729,9 +1031,20 @@
     }
   }
 
-  // The page is going away (a reload after a save, a link): typed words
-  // are sent first, not dropped.
-  addEventListener("pagehide", () => stopEditing(true));
+  // The page is going away. Words half typed (its load could not be held)
+  // are not finished, so they are not saved: the canvas shows them to copy.
+  // Then it is told the page left, so no click reaches the next page before
+  // this script runs in it.
+  addEventListener("pagehide", () => {
+    if (editing) {
+      const words = editing.element.textContent ?? "";
+      send({
+        type: "typing-interrupted",
+        text: words === editing.before ? "" : words,
+      });
+    }
+    send({ type: "leaving" });
+  });
 
   window.addEventListener("message", (event) => {
     if (
@@ -740,32 +1053,24 @@
       !event.data?.studio
     )
       return;
+    hasCanvas = true;
     const message = event.data;
+    const at = here(message.places);
     if (message.type === "select") {
-      if (editing && editing.at !== message.at) stopEditing(true);
+      if (editing && editing.at !== at) stopEditing(true);
       // Another element: whether its text is typable is told anew.
-      if (message.at !== editableAt) editableAt = null;
-      // The canvas names the mark; which attribute carries it is found here.
-      selected =
-        typeof message.at === "string"
-          ? {
-              at: message.at,
-              attribute: document.querySelector(
-                `[${USE_MARK}="${CSS.escape(message.at)}"]`,
-              )
-                ? USE_MARK
-                : MARK,
-            }
-          : null;
+      if (at !== editableAt) editableAt = null;
+      // Drawn from a version the element was not selected in (someone else
+      // changed the file): nothing is outlined, rather than another element.
+      selected = at === null ? null : markAt(at);
       // Tell the canvas the element's path as this page draws it now.
       const [element] = elementsOf(selected);
       if (element) {
         send({
           type: "path",
           at: selected.at,
-          path: marksFrom(element)
-            .map(({ at, tag }) => ({ at, tag }))
-            .reverse(),
+          version: versionOf(selected.at),
+          path: pathOf(element),
           ...about(),
         });
       }
@@ -792,19 +1097,32 @@
         : [];
       draw();
     } else if (message.type === "editable") {
-      editableAt =
-        message.on === true && typeof message.at === "string"
-          ? message.at
-          : null;
+      editableAt = at;
+    } else if (
+      (message.type === "edit-text" || message.type === "enter") &&
+      at === null
+    ) {
+      send({ type: "changed-since" });
     } else if (message.type === "edit-text") {
+      // Asked for on the page as it was before, which drew the words once.
       const typable = editableElement();
-      if (typable && message.at === selected?.at) startEditing(typable);
-    } else if (message.type === "enter" && typeof message.at === "string") {
+      if (typable) startEditing(typable);
+      else send({ type: "changed-since" });
+    } else if (message.type === "pick" && typeof message.at === "string") {
+      // An element named by a list (a review's findings, a comparison): the
+      // canvas selects what this page shows there, at this page's version.
+      const mark = markAt(message.at);
+      pickMark(mark, elementsOf(mark)[0], message.ask);
+    } else if (message.type === "enter") {
       // Into a component: select its own root, as a double click would.
-      const tag = document.querySelector(
-        `[${USE_MARK}="${CSS.escape(message.at)}"]`,
-      );
-      if (tag) pick(tag, true);
+      const tag = document.querySelector(`[${USE_MARK}="${CSS.escape(at)}"]`);
+      if (tag) pick(tag, true, message.ask);
+    } else if (message.type === "go") {
+      go();
+    } else if (message.type === "press") {
+      if (design) takePress(message);
+    } else if (message.type === "reload") {
+      location.reload();
     } else if (message.type === "preview") {
       preview(message);
     } else if (message.type === "unhover") {

@@ -1,0 +1,1092 @@
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Request,
+} from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import {
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { existingCanvas, PORT } from "../playwright.config.ts";
+
+// The design panel while a save hook (--save-hook) holds the server's answer:
+// the file is written and the frames load again before the panel hears that
+// its change was saved. Nothing typed, stepped or picked meanwhile is lost,
+// and the keyboard stays in the panel. The hook here waits for as long as the
+// file `hold` is there, so each test says when the answer comes, and, while the
+// file `format` is there, rewrites the component as a formatter would (its
+// lines, a hex color's case, the spaces and zeros in a value).
+
+const HERE = import.meta.dirname;
+const STUDIO_PORT = PORT + 60;
+
+let base = "";
+let studio: ChildProcess | undefined;
+const file = (name: string) => join(base, "fixture", "src", name);
+const INDEX = "pages/index.html";
+const ABOUT = "pages/about.html";
+const CARD = "components/book-card/book-card.html";
+const read = (name: string) => readFileSync(file(name), "utf8");
+let INDEX_HTML = "";
+let CARD_HTML = "";
+let ABOUT_HTML = "";
+
+const holdAnswers = () => writeFileSync(join(base, "hold"), "");
+const letAnswersGo = () => rmSync(join(base, "hold"), { force: true });
+const formatSaves = () => writeFileSync(join(base, "format"), "");
+const stopFormatting = () => rmSync(join(base, "format"), { force: true });
+
+test.use({ baseURL: `http://localhost:${STUDIO_PORT}` });
+
+test.beforeAll(async () => {
+  base = mkdtempSync(join(tmpdir(), "bascik-studio-slow-save-"));
+  for (const folder of ["fixture", "shared-components"]) {
+    cpSync(join(HERE, folder), join(base, folder), { recursive: true });
+  }
+  existingCanvas(join(base, "fixture"));
+  // Ada's card picks the variant "featured".
+  INDEX_HTML = read(INDEX).replace(
+    'data-bascik-prop-author="Ada Okafor"\n',
+    'data-bascik-prop-author="Ada Okafor"\n        data-variant="featured"\n',
+  );
+  CARD_HTML = read(CARD).replace(
+    "  }\n</style>",
+    '  }\n  .card[data-variant="featured"] {\n    margin: 0;\n  }\n  .card[data-variant="calm"] {\n    opacity: 0.9;\n  }\n</style>',
+  );
+  ABOUT_HTML = read(ABOUT);
+  writeFileSync(
+    join(base, "hook.mjs"),
+    `import { existsSync, writeFileSync } from "node:fs";
+import { setTimeout } from "node:timers/promises";
+export default async ({ file, after }) => {
+  if (file.endsWith("book-card.html") && existsSync(${JSON.stringify(join(base, "format"))}))
+    writeFileSync(${JSON.stringify(file("components/book-card/book-card.html"))}, after
+      .replace(/\\n+  }/g, "\\n\\n  }")
+      .replace(/#[0-9A-F]{3,6}\\b/gi, (hex) => hex.toLowerCase())
+      .replace(/(rgba\\(|var\\(|font-family: )([^;]*);/g, (_, name, rest) =>
+        name + rest.replace(/,\\s*/g, ", ").replace(/ \\./g, " 0.") + ";"));
+  while (existsSync(${JSON.stringify(join(base, "hold"))})) await setTimeout(20);
+};
+`,
+  );
+  studio = spawn(
+    process.execPath,
+    [
+      join(HERE, "..", "src", "cli.ts"),
+      join(base, "fixture"),
+      "--port",
+      String(STUDIO_PORT),
+      "--project-port",
+      String(STUDIO_PORT + 1),
+      "--save-hook",
+      join(base, "hook.mjs"),
+    ],
+    { stdio: ["ignore", "inherit", "inherit"] },
+  );
+  await expect
+    .poll(
+      () =>
+        fetch(`http://localhost:${STUDIO_PORT}/api/canvas`).then(
+          (response) => response.status,
+          () => 0,
+        ),
+      { timeout: 25_000 },
+    )
+    .toBe(200);
+});
+
+test.afterAll(async () => {
+  if (studio && studio.exitCode === null) {
+    const exited = new Promise((done) => studio!.once("exit", done));
+    studio.kill("SIGTERM");
+    await exited;
+  }
+  if (base) rmSync(base, { recursive: true, force: true });
+});
+
+const frame = (page: Page) =>
+  page.getByTestId("studio-frame").filter({ hasText: "index.html" });
+const card = (page: Page, author: string) =>
+  frame(page)
+    .frameLocator("iframe")
+    .getByTestId("book-card")
+    .filter({ hasText: author });
+const ada = (page: Page) => card(page, "Ada Okafor");
+const part = (page: Page, name: string) =>
+  page.getByTestId(`studio-inspector-${name}`);
+const add = (page: Page, property: string) =>
+  part(page, "add-style").selectOption(property);
+
+/** What the panel asks the studio for to be drawn, not answered yet. */
+const asked = new Set<Request>();
+/** A drawing of the panel that was asked for has been made: nothing it asked
+    for is still on its way, and the page has had a turn since. */
+const drawingDone = async (page: Page) => {
+  const turn = () =>
+    page.evaluate(async () => {
+      await (await fetch("/api/tokens")).text();
+    });
+  await turn();
+  await expect.poll(() => asked.size).toBe(0);
+  await turn();
+};
+
+/** Do this, and wait until the page has been loaded again after it: what a
+    style looks like does not tell, since it is previewed before it is saved. */
+async function loadedAgainAfter(page: Page, act: () => Promise<void>) {
+  await ada(page).evaluate((card) => card.setAttribute("data-old", ""));
+  await act();
+  await expect(ada(page)).not.toHaveAttribute("data-old");
+}
+
+/** Let the held answers go, and wait until the first is in the panel, with the
+    drawing it asks for made. */
+async function takeAnswer(page: Page): Promise<void> {
+  const answer = page.waitForResponse(
+    (response) => response.request().method() === "POST",
+  );
+  letAnswersGo();
+  await (await answer).finished();
+  await drawingDone(page);
+}
+
+/** Hold the next change before it reaches the server, until the returned
+    function is called: then it goes on, or (`answered` false) fails. */
+async function holdRequest(page: Page, answered = true): Promise<() => void> {
+  let release = () => {};
+  const released = new Promise<void>((done) => (release = done));
+  await page.route(
+    "**/api/element",
+    async (route) => {
+      await released;
+      await (answered ? route.continue() : route.abort());
+    },
+    { times: 1 },
+  );
+  return release;
+}
+
+/** Both files are as they were, and Ada's card is selected. */
+test.beforeEach(async ({ page }) => {
+  letAnswersGo();
+  stopFormatting();
+  if (read(INDEX) !== INDEX_HTML) writeFileSync(file(INDEX), INDEX_HTML);
+  if (read(CARD) !== CARD_HTML) writeFileSync(file(CARD), CARD_HTML);
+  // The dev server hears of files in the order they were written. Once it
+  // gives another page as written after these two, it has heard of every write
+  // to them, and none loads the page again under the click.
+  const mark = `Written ${Date.now()}`;
+  writeFileSync(
+    file(ABOUT),
+    ABOUT_HTML.replace("<h1>About</h1>", `<h1>${mark}</h1>`),
+  );
+  await expect
+    .poll(async () =>
+      (await fetch(`http://localhost:${STUDIO_PORT + 1}/about`)).text(),
+    )
+    .toContain(mark);
+  asked.clear();
+  page.on("request", (request) => {
+    if (
+      request.method() === "GET" &&
+      /\/api\/element\?|\/api\/tokens$/.test(request.url())
+    )
+      asked.add(request);
+  });
+  page.on("requestfinished", (request) => void asked.delete(request));
+  page.on("requestfailed", (request) => void asked.delete(request));
+  await page.goto("/");
+  await expect(ada(page)).toHaveCSS("margin-top", "0px");
+  await expect(frame(page)).not.toHaveAttribute("data-waiting");
+  await frame(page).frameLocator("iframe").getByText("Ada Okafor").click();
+  await expect(part(page, "style-where")).toContainText("Variant featured");
+});
+test.afterEach(() => {
+  letAnswersGo();
+  stopFormatting();
+});
+
+/** Give each field a value, leaving it with Tab, which sends it. */
+async function typeInto(page: Page, values: Record<string, string>) {
+  for (const [name, value] of Object.entries(values)) {
+    if ((await part(page, name).count()) === 0) await add(page, name);
+    await part(page, name).press("ControlOrMeta+a");
+    await page.keyboard.type(value);
+    await page.keyboard.press("Tab");
+  }
+}
+/** The fields hold these values. */
+async function holds(page: Page, values: Record<string, string>) {
+  for (const [name, value] of Object.entries(values))
+    await expect(part(page, name)).toHaveValue(value);
+}
+const STYLES = {
+  color: "red",
+  padding: "9px",
+  background: "white",
+  "font-size": "20px",
+};
+/** The rule of the variant "featured" in the file, on one line; undefined
+    while the hook is writing the file, which is then empty. */
+const featured = () =>
+  /"featured"\] \{([^}]*)\}/.exec(read(CARD))?.[1]!.replace(/\s+/g, " ").trim();
+const ALL_SAVED =
+  "margin: 0; color: red; padding: 9px; background: white; font-size: 20px;";
+
+test("text typed over a value while the save hook runs is kept, and saved when it is left", async ({
+  page,
+}) => {
+  holdAnswers();
+  await add(page, "color");
+  await page.keyboard.type("red");
+  await page.keyboard.press("Enter");
+  // Written and drawn in the frame; the answer is still to come.
+  await expect(ada(page)).toHaveCSS("color", "rgb(255, 0, 0)");
+  await drawingDone(page);
+  const color = part(page, "color");
+  await expect(color).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("bl");
+  await takeAnswer(page);
+  await expect(color).toHaveValue("bl");
+  await expect(color).toBeFocused();
+  await page.keyboard.type("ue");
+  expect(read(CARD)).toContain("    color: red;\n");
+  await page.keyboard.press("Tab");
+  await expect(ada(page)).toHaveCSS("color", "rgb(0, 0, 255)");
+  expect(read(CARD)).toContain("    color: blue;\n");
+  await expect(part(page, "note")).toHaveText("");
+});
+
+test("steps made while the save hook runs stay in the field and are saved", async ({
+  page,
+}) => {
+  holdAnswers();
+  await add(page, "padding");
+  await page.keyboard.type("4px");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => read(CARD)).toContain("    padding: 5px;\n");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await expect(ada(page)).toHaveCSS("padding-top", "7px");
+  await drawingDone(page);
+  await takeAnswer(page);
+  const padding = part(page, "padding");
+  await expect(padding).toHaveValue("7px");
+  await expect(padding).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect.poll(() => read(CARD)).toContain("    padding: 7px;\n");
+  await expect(padding).toHaveValue("7px");
+});
+
+test("two sides changed one after the other are both saved", async ({
+  page,
+}) => {
+  await part(page, "margin-each").click();
+  holdAnswers();
+  await part(page, "margin-top").fill("3px");
+  await page.keyboard.press("Tab");
+  await part(page, "margin-right").fill("4px");
+  await page.keyboard.press("Tab");
+  letAnswersGo();
+  await expect.poll(() => read(CARD)).toContain("    margin: 3px 4px 0 0;\n");
+  await expect(part(page, "margin")).toHaveValue("3px 4px 0 0");
+  await expect(part(page, "margin-bottom")).toBeFocused();
+});
+
+test("a color picked stays the row's color when the field is typed in and put back while it is saved", async ({
+  page,
+}) => {
+  await add(page, "color");
+  const send = await holdRequest(page);
+  await part(page, "color-pick").fill("#ff0000");
+  const color = part(page, "color");
+  await color.press("End");
+  await page.keyboard.type("b");
+  send();
+  await expect(ada(page)).toHaveCSS("color", "rgb(255, 0, 0)");
+  await drawingDone(page);
+  await expect(color).toHaveValue("#ff0000b");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Tab");
+  await expect(color).toHaveValue("#ff0000");
+  await expect(part(page, "color-pick")).toHaveValue("#ff0000");
+  expect(read(CARD)).toContain("    color: #ff0000;\n");
+});
+
+test("a second color being picked while the first is saved stays on the swatch and the canvas", async ({
+  page,
+}) => {
+  await add(page, "color");
+  holdAnswers();
+  const swatch = part(page, "color-pick");
+  await swatch.fill("#ff0000");
+  await expect(ada(page)).not.toHaveAttribute("style", /./);
+  // Dragged on, with no commit.
+  await swatch.evaluate((input: HTMLInputElement) => {
+    input.focus();
+    input.value = "#0000ff";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await takeAnswer(page);
+  await expect(swatch).toHaveValue("#0000ff");
+  await expect(ada(page)).toHaveCSS("color", "rgb(0, 0, 255)");
+  await swatch.dispatchEvent("change");
+  await expect.poll(() => read(CARD)).toContain("    color: #0000ff;\n");
+});
+
+test("Remove takes an added style off also when the click on it is what saves it", async ({
+  page,
+}) => {
+  holdAnswers();
+  await add(page, "color");
+  await page.keyboard.type("red");
+  await part(page, "color-remove").click();
+  await expect.poll(() => read(CARD)).toContain("    color: red;\n");
+  letAnswersGo();
+  await expect(part(page, "color")).toHaveCount(0);
+  await expect.poll(() => read(CARD)).toBe(CARD_HTML);
+});
+
+test("a button held down while the panel hears of a save still gets its click", async ({
+  page,
+}) => {
+  await add(page, "color");
+  await page.keyboard.type("red");
+  await part(page, "color-remove").hover();
+  // Pressing the button leaves the field, which saves it.
+  await loadedAgainAfter(page, () => page.mouse.down());
+  await drawingDone(page);
+  await page.mouse.up();
+  await expect.poll(() => read(CARD)).toBe(CARD_HTML);
+  await expect(part(page, "color")).toHaveCount(0);
+});
+
+test("what is typed is saved to its own element when another one is selected, without waiting for the answer", async ({
+  page,
+}) => {
+  holdAnswers();
+  await part(page, "title").fill("A New Title");
+  await card(page, "Grace Lin").click();
+  await expect(part(page, "title")).toHaveValue("Refactoring the Monolith");
+  await expect
+    .poll(() => read(INDEX))
+    .toContain('data-bascik-prop-title="A New Title"');
+  letAnswersGo();
+  await expect(ada(page)).toContainText("A New Title");
+  await drawingDone(page);
+  expect(read(INDEX)).toContain(
+    'data-bascik-prop-title="Refactoring the Monolith"',
+  );
+});
+
+test("what is typed is refused with a sentence when its element's file changed and another one is selected", async ({
+  page,
+}) => {
+  await part(page, "title").pressSequentially("X");
+  const theirs = read(INDEX).replace("Grace Lin", "Grace Q. Lin");
+  writeFileSync(file(INDEX), theirs);
+  await expect(card(page, "Grace Q. Lin")).toHaveCount(1);
+  await drawingDone(page);
+  // The panel did not go with the change: the field is still being typed in.
+  await expect(part(page, "title")).toBeFocused();
+  await card(page, "Grace Q. Lin").click();
+  await expect(part(page, "author")).toHaveValue("Grace Q. Lin");
+  await expect(part(page, "note")).toHaveText(
+    "The change to the element selected before was not made. src/pages/index.html changed since this was drawn. Select the element again. What you typed: XPractical Type Systems",
+  );
+  expect(read(INDEX)).toBe(theirs);
+});
+
+const NO_ANSWER =
+  "The studio's server did not answer, so the change may not be saved. Select the element again to see what the file has.";
+
+test("a save that is never answered leaves the text and says so, also when the file changed meanwhile", async ({
+  page,
+}) => {
+  const fail = await holdRequest(page, false);
+  await add(page, "color");
+  await page.keyboard.type("red");
+  await page.keyboard.press("Enter");
+  const theirs = CARD_HTML.replace(
+    '"featured"] {\n',
+    '"featured"] {\n    padding: 2rem;\n',
+  );
+  writeFileSync(file(CARD), theirs);
+  await expect(ada(page)).toHaveCSS("padding-top", "32px");
+  await drawingDone(page);
+  const color = part(page, "color");
+  await expect(color).toHaveValue("red");
+  await expect(color).toBeFocused();
+  fail();
+  await expect(part(page, "note")).toHaveText(NO_ANSWER);
+  await drawingDone(page);
+  await expect(color).toHaveValue("red");
+  // The person selects it again: the panel shows the file.
+  await ada(page).click();
+  await expect(part(page, "style-name")).toHaveText(["padding", "margin"]);
+  await expect(part(page, "note")).toHaveText("");
+  expect(read(CARD)).toBe(theirs);
+});
+
+test("a new variant's name being typed stays when the panel would be drawn again", async ({
+  page,
+}) => {
+  await part(page, "variant").selectOption("+new");
+  await page.keyboard.type("qui");
+  writeFileSync(
+    file(CARD),
+    CARD_HTML.replace('"featured"] {\n', '"featured"] {\n    color: red;\n'),
+  );
+  await expect(ada(page)).toHaveCSS("color", "rgb(255, 0, 0)");
+  await drawingDone(page);
+  await expect(part(page, "new-variant-name")).toBeFocused();
+  await page.keyboard.type("et");
+  // Left for another control, it still stays.
+  await part(page, "title").focus();
+  await drawingDone(page);
+  await expect(part(page, "color")).toHaveValue("red");
+  await expect(part(page, "new-variant-name")).toHaveValue("quiet");
+});
+
+test("Backspace never deletes the element after the panel is drawn again", async ({
+  page,
+}) => {
+  const cards = frame(page).frameLocator("iframe").getByTestId("book-card");
+  const index = read(INDEX);
+  // Saved from the keyboard: the new field has it, at the same place.
+  await add(page, "color");
+  await page.keyboard.type("red");
+  await page.keyboard.press("Enter");
+  await expect(ada(page)).toHaveCSS("color", "rgb(255, 0, 0)");
+  await drawingDone(page);
+  await page.keyboard.press("Backspace");
+  await expect(part(page, "color")).toHaveValue("re");
+  // Emptied and saved, its row goes: the keyboard stays in the panel.
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Enter");
+  await expect(part(page, "color")).toHaveCount(0);
+  await expect(part(page, "add-style")).toBeFocused();
+  await page.keyboard.press("Backspace");
+  // A variant is named and made, and its form goes.
+  await part(page, "variant").selectOption("+new");
+  await page.keyboard.type("quiet");
+  await page.keyboard.press("Enter");
+  await expect(part(page, "new-variant")).toBeHidden();
+  await expect(part(page, "variant")).toHaveValue("quiet");
+  await drawingDone(page);
+  await page.keyboard.press("Backspace");
+  // A deletion would be the change before this one, and in the file too.
+  await part(page, "align-center").click();
+  await expect(ada(page)).toHaveCSS("text-align", "center");
+  await expect(cards).toHaveCount(2);
+  expect(read(INDEX)).toBe(
+    index.replace('data-variant="featured"', 'data-variant="quiet"'),
+  );
+});
+
+test("every style typed one after the other is saved when someone else changes another part of the component meanwhile", async ({
+  page,
+}) => {
+  holdAnswers();
+  await typeInto(page, { color: "red" });
+  await expect.poll(featured).toBe("margin: 0; color: red;");
+  writeFileSync(file(CARD), read(CARD).replace("opacity: 0.9", "opacity: 0.5"));
+  await typeInto(page, STYLES);
+  letAnswersGo();
+  await expect.poll(featured).toBe(ALL_SAVED);
+  await expect(ada(page)).toHaveCSS("font-size", "20px");
+  expect(read(CARD)).toContain("opacity: 0.5");
+  await drawingDone(page);
+  await holds(page, STYLES);
+  await expect(part(page, "note")).toHaveText("");
+});
+
+test("every style typed one after the other is saved when the save hook rewrites the component", async ({
+  page,
+}) => {
+  formatSaves();
+  await typeInto(page, STYLES);
+  await expect.poll(featured).toBe(ALL_SAVED);
+  await expect(ada(page)).toHaveCSS("font-size", "20px");
+  await drawingDone(page);
+  await holds(page, STYLES);
+  await expect(part(page, "note")).toHaveText("");
+});
+
+test("a save hook that never ends is said, and that change and those after it are saved", async ({
+  page,
+}) => {
+  holdAnswers();
+  const answered = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url().endsWith("/api/element"),
+  );
+  const typed = { title: "A New Title", author: "Ada Okafor Jr", color: "red" };
+  await typeInto(page, typed);
+  // Given up on after its 10 s (src/saves.ts), and answered.
+  expect((await answered).status()).toBe(200);
+  letAnswersGo();
+  await expect.poll(featured).toBe("margin: 0; color: red;");
+  expect(read(INDEX)).toContain('data-bascik-prop-title="A New Title"');
+  expect(read(INDEX)).toContain('data-bascik-prop-author="Ada Okafor Jr"');
+  await expect(part(page, "note")).toHaveText(
+    "The save hook failed for src/pages/index.html (it did not finish within 10000 ms). The file was written; the hook's own record of it may be missing.",
+  );
+  await holds(page, typed);
+  await expect(ada(page)).toHaveCSS("color", "rgb(255, 0, 0)");
+});
+
+test("a change whose answer is lost is never said to be unsaved, nor shown as saved", async ({
+  page,
+}) => {
+  await page.route(
+    "**/api/element",
+    async (route) => {
+      await route.fetch();
+      await route.fulfill({ status: 504, body: "Gateway Timeout" });
+    },
+    { times: 1 },
+  );
+  await typeInto(page, { title: "A New Title" });
+  const note = `${NO_ANSWER} What you typed: A New Title`;
+  await expect(part(page, "note")).toHaveText(note);
+  const title = part(page, "title");
+  await expect(title).toHaveValue("A New Title");
+  await expect(title).toHaveAttribute("aria-invalid", "true");
+  // Selected again, as it says: the panel shows what the file has.
+  await expect(ada(page)).toContainText("A New Title");
+  await ada(page).click();
+  await expect(title).not.toHaveAttribute("aria-invalid");
+  await expect(title).toHaveValue("A New Title");
+  // The words can be copied from the note until something is saved.
+  await expect(part(page, "note")).toHaveText(note);
+  await part(page, "align-center").click();
+  await expect(part(page, "note")).toHaveText("");
+});
+
+test("every refused text stays, marked, with the reason, until a later change is saved or the element is selected again", async ({
+  page,
+}) => {
+  holdAnswers();
+  await typeInto(page, { title: "A New Title" });
+  await expect.poll(() => read(INDEX)).toContain("A New Title");
+  // Someone else changes the page: what waits was typed for another version.
+  const theirs = read(INDEX).replace("Grace Lin", "Grace Q. Lin");
+  writeFileSync(file(INDEX), theirs);
+  const refused = { author: "Ada O.", color: "red", padding: "9px" };
+  await typeInto(page, refused);
+  letAnswersGo();
+  for (const name of Object.keys(refused))
+    await expect(part(page, name)).toHaveAttribute("aria-invalid", "true");
+  await drawingDone(page);
+  await holds(page, { title: "A New Title", ...refused });
+  await expect(part(page, "title")).not.toHaveAttribute("aria-invalid");
+  await expect(part(page, "note")).toHaveText(
+    "src/pages/index.html changed since this was drawn: it was written again while your change was being saved, by a save hook that formats files or by someone else. Select the element again. What you typed: Ada O.",
+  );
+  expect(read(INDEX)).toBe(theirs);
+  expect(read(CARD)).toBe(CARD_HTML);
+  await expect(card(page, "Grace Q. Lin")).toHaveCount(1);
+  await ada(page).click();
+  await expect(part(page, "color")).toHaveCount(0);
+  await holds(page, { title: "A New Title", author: "Ada Okafor" });
+
+  // Two refused one after the other, each for its own reason: both stay.
+  await typeInto(page, { color: "red; blue" });
+  await expect(part(page, "color")).toHaveAttribute("aria-invalid", "true");
+  await typeInto(page, { padding: "1px; 2px" });
+  const note = part(page, "note");
+  await expect(note).toHaveText(/"red; blue" is not.*"1px; 2px" is not/);
+  await holds(page, { color: "red; blue", padding: "1px; 2px" });
+  // Sent again, only the other one is still refused.
+  await typeInto(page, { padding: "9px" });
+  await expect(ada(page)).toHaveCSS("padding-top", "9px");
+  expect(featured()).toBe("margin: 0; padding: 9px;");
+  await expect(note).toHaveText("");
+  await expect(part(page, "color")).toHaveCount(0);
+});
+
+test("a press let go over the page ends, and the next element selected is the one Delete takes", async ({
+  page,
+}) => {
+  await part(page, "duplicate").hover();
+  await page.mouse.down();
+  await card(page, "Grace Lin").hover();
+  await page.mouse.up();
+  await card(page, "Grace Lin").click();
+  await expect(part(page, "title")).toHaveValue("Refactoring the Monolith");
+  await part(page, "remove").click();
+  await expect(card(page, "Grace Lin")).toHaveCount(0);
+  await expect(ada(page)).toHaveCount(1);
+  expect(read(INDEX)).toContain("Ada Okafor");
+});
+
+/** Select a card and hold its reading, until the returned function is called
+    and the panel had its chance to be drawn. */
+async function selectReadLater(card: Locator): Promise<() => Promise<void>> {
+  const page = card.page();
+  const readings = (url: URL) =>
+    url.pathname === "/api/element" && url.search !== "";
+  let release = () => {};
+  const released = new Promise<void>((done) => (release = done));
+  let asked = () => {};
+  const reading = new Promise<void>((done) => (asked = done));
+  await page.route(readings, async (route) => {
+    asked();
+    await released;
+    await route.continue();
+  });
+  await card.click();
+  await reading;
+  return async () => {
+    release();
+    await drawingDone(page);
+  };
+}
+
+test("what is typed or pressed in the panel while another element is read is for the element it shows", async ({
+  page,
+}) => {
+  const title = part(page, "title");
+  let land = await selectReadLater(card(page, "Grace Lin"));
+  await title.press("ControlOrMeta+a");
+  await page.keyboard.type("A New");
+  await land();
+  await expect(title).toHaveValue("A New");
+  await expect(title).toBeFocused();
+  await page.keyboard.type(" Title");
+  await page.keyboard.press("Tab");
+  await expect(title).toHaveValue("Refactoring the Monolith");
+  await expect(ada(page)).toContainText("A New Title");
+  await expect(card(page, "Grace Lin")).toContainText(
+    "Refactoring the Monolith",
+  );
+
+  await ada(page).click();
+  await expect(title).toHaveValue("A New Title");
+  land = await selectReadLater(card(page, "Grace Lin"));
+  await part(page, "remove").hover();
+  await page.mouse.down();
+  await land();
+  await page.mouse.up();
+  await expect(ada(page)).toHaveCount(0);
+  await expect(title).toHaveValue("Refactoring the Monolith");
+  expect(read(INDEX)).toContain("Grace Lin");
+});
+
+test("selecting the same element again while it is saved keeps what was typed", async ({
+  page,
+}) => {
+  holdAnswers();
+  await typeInto(page, { color: "red" });
+  await expect(ada(page)).toHaveCSS("color", "rgb(255, 0, 0)");
+  await add(page, "padding");
+  await page.keyboard.type("9px");
+  await part(page, "title").fill("A New Title");
+  await ada(page).click();
+  await drawingDone(page);
+  const typed = { color: "red", padding: "9px", title: "A New Title" };
+  await holds(page, typed);
+  letAnswersGo();
+  await expect(ada(page)).toContainText("A New Title");
+  await drawingDone(page);
+  await holds(page, typed);
+  await expect(ada(page)).toHaveCSS("padding-top", "9px");
+  expect(featured()).toBe("margin: 0; color: red; padding: 9px;");
+});
+
+test("Backspace never deletes the element after the control in use is turned off or taken away", async ({
+  page,
+}) => {
+  const cards = frame(page).frameLocator("iframe").getByTestId("book-card");
+  // The last one cannot move down: the button goes off with the keyboard on it.
+  const down = part(page, "move-ahead");
+  await part(page, "move-back").click();
+  await expect(down).toBeEnabled();
+  await down.focus();
+  await page.keyboard.press("Enter");
+  await expect(down).toBeDisabled();
+  await expect(part(page, "add-style")).toBeFocused();
+  await page.keyboard.press("Backspace");
+  // An added style not sent yet, taken off with its own button.
+  await add(page, "color");
+  await part(page, "color-remove").click();
+  await expect(part(page, "color")).toHaveCount(0);
+  await expect(part(page, "add-style")).toBeFocused();
+  await page.keyboard.press("Backspace");
+  // A deletion would be the change before this one.
+  await part(page, "align-center").click();
+  await expect(ada(page)).toHaveCSS("text-align", "center");
+  await expect(cards).toHaveCount(2);
+  expect(read(INDEX)).toContain("Ada Okafor");
+});
+
+/* ---- The keyboard stays in the panel, and its keys never reach the page ---- */
+
+test("the list of styles to add keeps the keyboard when the save before it is answered", async ({
+  page,
+}) => {
+  const add = part(page, "add-style");
+  holdAnswers();
+  await part(page, "margin").fill("3px");
+  // Reached with the keyboard, from a field whose text this sends.
+  await add.focus();
+  await expect(ada(page)).toHaveCSS("margin-top", "3px");
+  // Drawn again: the row is a new one.
+  await part(page, "margin").evaluate((row) =>
+    row.setAttribute("data-old", ""),
+  );
+  letAnswersGo();
+  await expect(part(page, "margin")).not.toHaveAttribute("data-old");
+  await drawingDone(page);
+  await expect(add).toBeFocused();
+  await page.keyboard.press("Backspace");
+  await expect(ada(page)).toHaveCount(1);
+  // An element of a page has no styles of its own, so no list of them.
+  await frame(page).frameLocator("iframe").getByRole("heading").first().click();
+  await expect(part(page, "style-where")).toContainText("Styles live in");
+  await expect(add).toBeHidden();
+});
+
+test("a value typed right after one the save hook formats is saved over it", async ({
+  page,
+}) => {
+  formatSaves();
+  for (const [property, first, second, saved] of [
+    ["color", "#FFF", "#ABC", "#abc"],
+    ["background", "rgba(0,0,0,.5)", "rgba(0,0,0,.6)", "rgba(0, 0, 0, 0.6)"],
+    ["font-family", "Arial,serif", "Georgia,serif", "Georgia, serif"],
+    ["background", "var(--x,#FFF)", "var(--x,#ABC)", "var(--x, #abc)"],
+  ] as const) {
+    holdAnswers();
+    await typeInto(page, { [property]: first });
+    await typeInto(page, { [property]: second });
+    letAnswersGo();
+    await expect.poll(featured).toContain(`${property}: ${saved};`);
+    await expect(part(page, property)).toHaveValue(saved);
+    await expect(part(page, "note")).toHaveText("");
+  }
+});
+
+test("a value someone else gave a style while its save hook ran is never set over", async ({
+  page,
+}) => {
+  holdAnswers();
+  await typeInto(page, { color: "red" });
+  await expect.poll(featured).toContain("color: red;");
+  const theirs = read(CARD).replace("color: red;", "color: teal;");
+  writeFileSync(file(CARD), theirs);
+  await typeInto(page, { color: "blue" });
+  letAnswersGo();
+  await expect(part(page, "note")).toHaveText(
+    "src/components/book-card/book-card.html changed since this was drawn. Select the element again.",
+  );
+  await expect(part(page, "color")).toHaveValue("blue");
+  expect(read(CARD)).toBe(theirs);
+});
+
+test("a half-typed text is not saved when the window is left, and is when its field is", async ({
+  page,
+}) => {
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") sent.push(request.postData() ?? "");
+  });
+  const title = part(page, "title");
+  await title.press("ControlOrMeta+a");
+  await page.keyboard.type("Half");
+  // As a browser tells the page: the field loses the keyboard, and is still
+  // the page's own active element.
+  const leaveWindow = (field: Locator) =>
+    field.evaluate((element) => {
+      element.dispatchEvent(new FocusEvent("blur"));
+      element.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+  await leaveWindow(title);
+  await page.keyboard.type(" of it");
+  await page.keyboard.press("Tab");
+  await expect(ada(page)).toContainText("Half of it");
+  expect(sent.filter((body) => body.includes('"Half"'))).toEqual([]);
+
+  // A color not picked yet stays on the canvas, and in its swatch.
+  await add(page, "color");
+  const swatch = part(page, "color-pick");
+  await swatch.evaluate((input: HTMLInputElement) => {
+    input.focus();
+    input.value = "#0000ff";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await leaveWindow(swatch);
+  await expect(swatch).toHaveValue("#0000ff");
+  await expect(ada(page)).toHaveCSS("color", "rgb(0, 0, 255)");
+});
+
+test("the person's own saves still on their way do not refuse what they type on another element", async ({
+  page,
+}) => {
+  holdAnswers();
+  await typeInto(page, { title: "A New Title" });
+  await expect.poll(() => read(INDEX)).toContain("A New Title");
+  await typeInto(page, { author: "Ada O." });
+  // Grace's card is read between the two writes.
+  await card(page, "Grace Lin").click();
+  const title = part(page, "title");
+  await expect(title).toHaveValue("Refactoring the Monolith");
+  letAnswersGo();
+  await expect.poll(() => read(INDEX)).toContain("Ada O.");
+  await expect(card(page, "Ada O.")).toHaveCount(1);
+  await drawingDone(page);
+  await typeInto(page, { title: "The Next One" });
+  await expect(card(page, "Grace Lin")).toContainText("The Next One");
+  await expect(part(page, "note")).toHaveText("");
+  for (const text of ["A New Title", "Ada O.", "The Next One"])
+    expect(read(INDEX)).toContain(text);
+});
+
+test("the rows of a variant are off once another is picked, until the panel shows the new one's", async ({
+  page,
+}) => {
+  const variant = part(page, "variant");
+  const align = part(page, "align-center");
+  const margin = part(page, "margin");
+  const release = await holdRequest(page);
+  await variant.selectOption("calm");
+  for (const control of [margin, part(page, "add-style"), align])
+    await expect(control).toBeDisabled();
+  release();
+  await expect(part(page, "style-name")).toHaveText(["opacity"]);
+  await expect(part(page, "style-where")).toContainText("Variant calm");
+  for (const control of [part(page, "opacity"), align])
+    await expect(control).toBeEnabled();
+  await align.click();
+  await expect(ada(page)).toHaveCSS("text-align", "center");
+  expect(featured()).toBe("margin: 0;");
+
+  // Refused, the panel goes back to the one the file has, also while a text
+  // that was refused is kept from being drawn over.
+  await typeInto(page, { opacity: "1; 2" });
+  await expect(part(page, "opacity")).toHaveAttribute("aria-invalid", "true");
+  const fail = await holdRequest(page, false);
+  await variant.selectOption("featured");
+  await expect(align).toBeDisabled();
+  fail();
+  await expect(align).toBeEnabled();
+  await expect(variant).toHaveValue("calm");
+  await expect(part(page, "opacity")).toHaveValue("1; 2");
+});
+
+test("a press let go over the page is no press: the panel is drawn when its save is answered", async ({
+  page,
+}) => {
+  holdAnswers();
+  await add(page, "color");
+  await page.keyboard.type("red");
+  await part(page, "duplicate").hover();
+  await page.mouse.down();
+  await expect(ada(page)).toHaveCSS("color", "rgb(255, 0, 0)");
+  await card(page, "Grace Lin").hover();
+  await page.mouse.up();
+  letAnswersGo();
+  // A row drawn again shows the color its swatch had none of.
+  await expect(part(page, "color-pick")).toHaveValue("#ff0000");
+  await expect(ada(page)).toHaveCount(1);
+});
+
+test("a button held down with the Space key gets its click when the panel hears of a save", async ({
+  page,
+}) => {
+  holdAnswers();
+  await add(page, "color");
+  await page.keyboard.type("red");
+  await loadedAgainAfter(page, async () => {
+    await part(page, "color-remove").focus();
+    await page.keyboard.down(" ");
+  });
+  await takeAnswer(page);
+  await page.keyboard.up(" ");
+  await expect.poll(() => read(CARD)).toBe(CARD_HTML);
+  await expect(part(page, "color")).toHaveCount(0);
+  await expect(part(page, "add-style")).toBeFocused();
+});
+
+for (const when of ["before the step", "after the step", "after it is left"])
+  test(`one side stepped right after another is saved when the first is answered ${when}`, async ({
+    page,
+  }) => {
+    // The component's own padding, in its own style.
+    await part(page, "enter").click();
+    await expect(part(page, "heading")).toHaveText("<article>");
+    await part(page, "padding-each").click();
+    await part(page, "padding-top").focus();
+    holdAnswers();
+    const answered = async (now: string) => {
+      if (now !== when) return;
+      // Written, and its answer held until now.
+      await expect
+        .poll(() => read(CARD))
+        .toContain("    padding: 1.1rem 1rem 1rem;\n");
+      const right = part(page, "padding-right");
+      await right.evaluate((field) => field.setAttribute("data-old", ""));
+      await takeAnswer(page);
+      // With nothing in use the panel is drawn again: the field is a new one.
+      if (when === "before the step")
+        await expect(right).not.toHaveAttribute("data-old");
+    };
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Tab");
+    await answered("before the step");
+    await page.keyboard.press("ArrowUp");
+    await answered("after the step");
+    await page.keyboard.press("Tab");
+    await answered("after it is left");
+    await expect
+      .poll(() => read(CARD))
+      .toContain("    padding: 1.1rem 1.1rem 1rem 1rem;\n");
+    await expect(part(page, "padding-bottom")).toBeFocused();
+  });
+
+/* ---- A list has no undo of its own ---- */
+
+/** The page before the last move. */
+let beforeLast = "";
+for (const [what, act, undone, on] of [
+  [
+    "a style is taken off",
+    async (page: Page) => {
+      await part(page, "margin-remove").click();
+      await expect.poll(featured).toBe("");
+    },
+    () => featured() === "margin: 0;",
+    "add-style",
+  ],
+  [
+    "a token is picked",
+    async (page: Page) => {
+      await part(page, "margin-token").focus();
+      await part(page, "margin-token").selectOption({ index: 1 });
+      await expect.poll(featured).toContain("margin: var(--");
+    },
+    () => featured() === "margin: 0;",
+    "margin-token",
+  ],
+  [
+    "a look is picked",
+    async (page: Page) => {
+      await part(page, "variant").focus();
+      await part(page, "variant").selectOption("calm");
+      await expect.poll(() => read(INDEX)).toContain('data-variant="calm"');
+    },
+    () => read(INDEX) === INDEX_HTML,
+    "variant",
+  ],
+  [
+    "the element is moved up to the end",
+    async (page: Page) => {
+      // Up past the other card, then past the heading.
+      for (let moves = 0; moves < 2; moves++) {
+        beforeLast = read(INDEX);
+        await part(page, "move-back").click();
+        await expect.poll(() => read(INDEX)).not.toBe(beforeLast);
+      }
+      await expect(part(page, "move-back")).toBeDisabled();
+    },
+    () => read(INDEX) === beforeLast,
+    "add-style",
+  ],
+] as const)
+  test(`Undo by its key takes it back after ${what}, and Delete there is not used and says why`, async ({
+    page,
+  }) => {
+    await act(page);
+    await drawingDone(page);
+    // The panel keeps the keyboard, on a list.
+    await expect(part(page, on)).toBeFocused();
+    await page.keyboard.press("Delete");
+    await page.keyboard.press("ControlOrMeta+d");
+    await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+      "Click the element first, then press the key again.",
+    );
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(undone).toBe(true);
+    expect(read(CARD)).toBe(CARD_HTML);
+  });
+
+test("Undo waits for the changes asked for before it, and takes back the last of them", async ({
+  page,
+}) => {
+  holdAnswers();
+  await typeInto(page, { color: "red", padding: "9px" });
+  await expect.poll(featured).toBe("margin: 0; color: red;");
+  await part(page, "heading").click();
+  await page.keyboard.press("ControlOrMeta+z");
+  const undone = page.waitForResponse("**/api/undo");
+  letAnswersGo();
+  expect((await undone).status()).toBe(200);
+  expect(featured()).toBe("margin: 0; color: red;");
+});
+
+/* ---- A refusal that comes after the element was selected again ---- */
+
+test("an element selected again while its change is on its way to be refused is read again, and changed", async ({
+  page,
+}) => {
+  const title = part(page, "title");
+  await title.fill("Practical Type Systems and me");
+  writeFileSync(file(INDEX), read(INDEX).replace("Grace Lin", "Grace Q. Lin"));
+  await expect(card(page, "Grace Q. Lin")).toHaveCount(1);
+  await drawingDone(page);
+  await expect(frame(page)).not.toHaveAttribute("data-waiting");
+  const send = await holdRequest(page);
+  // The press leaves the field, which sends it, and selects the element.
+  await ada(page).click();
+  await drawingDone(page);
+  send();
+  await expect(part(page, "note")).toHaveText(
+    /What you typed: Practical Type Systems and me$/,
+  );
+  await expect(title).toHaveValue("Practical Type Systems");
+  await expect(title).not.toHaveAttribute("aria-invalid");
+  await drawingDone(page);
+  await typeInto(page, { title: "Again" });
+  await expect(ada(page)).toContainText("Again");
+  expect(read(INDEX)).toContain("Grace Q. Lin");
+  await expect(part(page, "note")).toHaveText("");
+});
+
+test("a refused style that does not stay in its field is in the note, and each thing said is a line of its own", async ({
+  page,
+}) => {
+  await typeInto(page, { color: "red; blue" });
+  await expect(part(page, "color")).toHaveAttribute("aria-invalid", "true");
+  await part(page, "title").fill("Practical Type Systems and me");
+  const fail = await holdRequest(page, false);
+  await page.keyboard.press("Tab");
+  fail();
+  const lines = part(page, "note").locator("p");
+  await expect(lines).toHaveText([
+    /What you typed: Practical Type Systems and me$/,
+    '"red; blue" is not one CSS value.',
+  ]);
+  const [first, second] = await lines.all();
+  expect((await second!.boundingBox())!.y).toBeGreaterThan(
+    (await first!.boundingBox())!.y + (await first!.boundingBox())!.height,
+  );
+  // Sent by the press that selects another element: its field is gone.
+  await ada(page).click();
+  await add(page, "padding");
+  await page.keyboard.type("1px; 2px");
+  await card(page, "Grace Lin").click();
+  await expect(lines.last()).toHaveText(/What you typed: 1px; 2px$/);
+});
