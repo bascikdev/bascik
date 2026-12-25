@@ -184,6 +184,10 @@ test("an attribute is added, changed and removed in place", () => {
   expect(textOf(html, card())).toBe(
     '<book-card data-bascik-prop-author="Ada Okafor" data-bascik-prop-title="Say &quot;hi&quot; &amp; go" />',
   );
+  // Never a tag to a reader of the whole text, as Bascik is for its scripts.
+  expect(setAttribute("<p>x</p>", find("<p>x</p>", "p"), "title", "<b>")).toBe(
+    '<p title="&lt;b>">x</p>',
+  );
   html = setAttribute(html, card(), "data-bascik-prop-title", null);
   expect(textOf(html, card())).toBe(
     '<book-card data-bascik-prop-author="Ada Okafor" />',
@@ -423,4 +427,43 @@ test("a component's props are those its texts show and those its attributes are 
     booklink: "/books",
     short_name: "",
   });
+});
+
+test("an attribute with an empty value is told from one without a value", () => {
+  const read = (tag: string) =>
+    parseSource(tag)[0]!.attributes.map(({ hasValue, start, end }) => [
+      hasValue,
+      tag.slice(start, end),
+    ]);
+  for (const bare of ["<a b>", "<a b >", "<a b/>", "<a B>"])
+    expect(read(bare)).toEqual([[false, bare.slice(3, 4)]]);
+  for (const valued of ['b=""', "b=''", 'b = ""', "b\n=''", "b=", "b=c"])
+    expect(read(`<a ${valued}>`)).toEqual([[true, valued]]);
+  expect(read('<a b c="=" d>').map(([hasValue]) => hasValue)).toEqual([
+    false,
+    true,
+    false,
+  ]);
+  // The whole attribute is written over, its `=` too.
+  const html = "<a b=>x</a>";
+  expect(setAttribute(html, parseSource(html)[0]!, "b", "1")).toBe(
+    '<a b="1">x</a>',
+  );
+});
+
+test("a prop given to a component used in the template is not one the template declares", () => {
+  expect(
+    declaredProps(`<article>
+  <h2 data-bascik-prop-title>Untitled</h2>
+  <site-button data-bascik-prop-label="Go" />
+  <site-button data-bascik-prop-size="">Go</site-button>
+</article>`),
+  ).toEqual({ title: "Untitled" });
+});
+
+test("elements nested to any depth are walked, in the order of the text", () => {
+  const depth = 50_000;
+  const tags = [...walk(parseSource(`${"<li>".repeat(depth)}<b></b><i></i>`))];
+  expect(tags).toHaveLength(depth + 2);
+  expect(tags.slice(-2).map((each) => each.tag)).toEqual(["b", "i"]);
 });

@@ -195,6 +195,7 @@ const CHANGE_OPS = [
 /** What change_element says it did, by op. */
 const CHANGE_DONE: Record<ElementChange["op"], string> = {
   text: "Set its text.",
+  words: "Set its words.",
   prop: "Set the prop.",
   setting: "Set it.",
   style: "Set the style in the component's scoped style.",
@@ -1142,8 +1143,9 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
       ),
       run: async (input) => {
         const at = input.at as string;
-        // "extract" is extract_selection's: it is not offered here.
-        if (input.op === "extract") {
+        // "extract" is extract_selection's, and "words" the page's, which
+        // knows what is drawn: neither is offered here.
+        if (input.op === "extract" || input.op === "words") {
           throw new Error("That is not a change the studio makes.");
         }
         // The same checks as the inspector's changes (readChange). An empty

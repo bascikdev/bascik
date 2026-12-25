@@ -2840,3 +2840,66 @@ test("the arrow keys step a number, shown before it is saved; a spacing value op
     writeFileSync(file, before);
   }
 });
+
+test("the server says which words of a drawn page can be typed over, and writes new ones among a link's tags", async ({
+  page,
+}) => {
+  const file = "src/pages/shelf.html";
+  writeFileSync(
+    SHELF,
+    SHELF_HTML.replace(
+      '<p><a href="/about">About the shop</a></p>',
+      '<p>\n        Read &copy; <a href="/about">the <b>rules</b></a>,<br />\n        <img src="/x.png" alt="" /> then buy\n      </p>',
+    ),
+  );
+  await showsFile(page);
+  const response = await page.request.get(
+    `/api/words?file=${file}&file=src/components/book-card/book-card.html&file=package.json`,
+  );
+  expect(response.status()).toBe(200);
+  const { files } = await response.json();
+  expect(files[file].version).toBe(textHash(source()));
+  expect(files["package.json"]).toEqual({ error: expect.any(String) });
+
+  // Each mark is one the page draws, with the same elements among its words.
+  const marksIn = (of: Locator) =>
+    of.evaluateAll((all) =>
+      all.map((each) => each.getAttribute("data-bascik-at")),
+    );
+  const text = shelf(page).locator("main > p");
+  const [at] = await marksIn(text);
+  const among = await marksIn(text.locator("> *"));
+  expect(among).toHaveLength(3);
+  expect(files[file].words[at!]).toEqual({ kind: "words", children: among });
+  const title = shelf(page).getByText("Practical Type Systems");
+  const [prop] = await marksIn(title);
+  expect(files[prop!.replace(/:\d+:\d+$/, "")].words[prop!]).toEqual({
+    kind: "prop",
+    name: "title",
+  });
+
+  const [link, line, picture] = among;
+  const saved = await page.request.post("/api/element", {
+    data: {
+      op: "words",
+      at,
+      version: files[file].version,
+      pieces: [
+        "Read © ",
+        { at: link, pieces: ["all <i>\nof it"] },
+        ",",
+        { at: line },
+        { at: picture },
+        " then buy",
+      ],
+    },
+  });
+  expect(saved.status()).toBe(200);
+  expect(source()).toContain(
+    '<p>\n        Read &copy; <a href="/about">all &lt;i&gt;<br />of it</a>,<br />\n        <img src="/x.png" alt="" /> then buy\n      </p>',
+  );
+  await expect(text).toHaveText("Read © all <i>of it, then buy");
+  await expect(text.locator("i, b")).toHaveCount(0);
+
+  expect((await page.request.get("/api/words")).status()).toBe(400);
+});

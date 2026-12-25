@@ -82,16 +82,19 @@ export type Arrange = (old: SourceElement[]) => (SourceElement | null)[];
 
 /** The marked elements in the order of the text, each with its place. One
  * pass: O(length). */
-function placed(html: string): { element: SourceElement; place: Place }[] {
+export function placed(
+  html: string,
+): { element: SourceElement; place: Place }[] {
   let line = 1;
   let lineStart = html.startsWith("\uFEFF") ? 1 : 0;
+  // Looked for once a line, however many elements are on it.
+  let lineEnd = html.indexOf("\n");
   return [...walk(parseSource(html))]
     .filter((element) => !UNMARKED.has(element.tag))
     .map((element) => {
-      for (;;) {
-        const end = html.indexOf("\n", lineStart);
-        if (end === -1 || end >= element.start) break;
-        lineStart = end + 1;
+      while (lineEnd !== -1 && lineEnd < element.start) {
+        lineStart = lineEnd + 1;
+        lineEnd = html.indexOf("\n", lineStart);
         line++;
       }
       return { element, place: `${line}:${element.start - lineStart + 1}` };

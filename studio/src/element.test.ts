@@ -677,4 +677,7 @@ test("slotsOf lists a component's slots", async () => {
     ),
   ).toEqual(["default", "note", "aside"]);
   expect(slotsOf("<header></header>")).toEqual([]);
+  // An empty name is not no name: Bascik puts nothing there.
+  for (const none of ['=""', "=''", ' = ""', "="])
+    expect(slotsOf(`<p data-bascik-slot${none}>x</p>`)).toEqual([]);
 });
