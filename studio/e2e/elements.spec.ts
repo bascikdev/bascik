@@ -735,9 +735,7 @@ test("a late answer does not take the selection from the element now in that pla
 }) => {
   const release = await moveWithLateAnswer(page);
   await selectCard(page, "Ada Okafor", "Practical Type Systems");
-  const answered = page.waitForResponse(
-    (response) => response.request().method() === "POST",
-  );
+  const answered = page.waitForResponse("**/api/element");
   release();
   await answered;
   // Long enough for the panel to be drawn for another element.
@@ -973,6 +971,97 @@ test("a page being drawn again takes no click until the studio's script runs in 
   await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
     "Practical Type Systems",
   );
+});
+
+test("a click made just as a page loads again is never lost: it selects, or it is said to click again", async ({
+  page,
+}) => {
+  // Whether the frame still took the pointer when its page left it: then a
+  // click goes to no page at all, and nobody hears of it.
+  await page.addInitScript(() => {
+    const noted = window as unknown as { left: boolean[] };
+    noted.left = [];
+    addEventListener("message", ({ data, origin }) => {
+      if (data?.type !== "leaving") return;
+      // By its address: a page that is gone names no window.
+      const view = [...document.querySelectorAll("iframe")].find(
+        (each) => new URL(each.src).origin === origin,
+      )!;
+      noted.left.push(getComputedStyle(view).pointerEvents !== "none");
+    });
+  });
+  await page.reload();
+  await drawn(page);
+  const status = page.getByTestId("studio-canvas-status");
+  const heading = page.getByTestId("studio-inspector-heading");
+  for (let wait = 0; wait <= 40; wait += 4) {
+    await selectCard(page, "Ada Okafor", "Practical Type Systems");
+    const words = (await linkIn(page).boundingBox())!;
+    await page.mouse.move(words.x + 5, words.y + words.height / 2);
+    await shelf(page)
+      .locator("main")
+      .evaluate(() => void setTimeout(() => location.reload()));
+    await page.waitForTimeout(wait);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect
+      .poll(async () =>
+        (await status.innerText()) === STILL_LOADING
+          ? "said"
+          : await heading.innerText(),
+      )
+      .toMatch(/^(said|<a>)$/);
+    await drawn(page);
+  }
+  const left = await page.evaluate(
+    () => (window as unknown as { left: boolean[] }).left,
+  );
+  expect(left.length).toBeGreaterThan(5);
+  expect(left).not.toContain(true);
+});
+
+test("a click on a page that is about to load again is made there, a double click too, and it loads after it", async ({
+  page,
+}) => {
+  await selectCard(page, "Ada Okafor", "Practical Type Systems");
+  // The canvas tells the page to go two drawings on: hold those.
+  await page.evaluate(() => {
+    const draw = window.requestAnimationFrame;
+    const waiting: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (each) => waiting.push(each);
+    Object.assign(window, {
+      drawAgain: () => {
+        window.requestAnimationFrame = draw;
+        for (const each of waiting) draw(each);
+      },
+    });
+  });
+  const main = shelf(page).locator("main");
+  await main.evaluate((main) => {
+    main.dataset.old = "";
+    location.reload();
+  });
+  const aboutToGo = () =>
+    expect(shelfFrame(page)).toHaveAttribute("data-waiting", "");
+  await aboutToGo();
+  const at = async (words: string) => {
+    const box = (await shelf(page).getByText(words).boundingBox())!;
+    return [box.x + box.width / 2, box.y + box.height / 2] as const;
+  };
+  const heading = page.getByTestId("studio-inspector-heading");
+  await page.mouse.click(...(await at("About the shop")));
+  await expect(heading).toHaveText("<a>");
+  await aboutToGo();
+  await page.mouse.dblclick(...(await at("Grace Lin")));
+  await expect(heading).toHaveText("<p>");
+  await expect(page.getByTestId("studio-canvas-status")).toHaveText("");
+  await expect(main).toHaveAttribute("data-old", "");
+  await page.evaluate(() =>
+    (window as unknown as { drawAgain: () => void }).drawAgain(),
+  );
+  await expect(main).not.toHaveAttribute("data-old");
+  await drawn(page);
+  await expect(heading).toHaveText("<p>");
 });
 
 test("an open right-click menu stays while its page is drawn again, and its items still work", async ({
@@ -1221,9 +1310,7 @@ test("words being typed in the panel stay when the element cannot be read again,
   await title.fill("The Next One");
   // The save is answered; before the element is read again, which waits for
   // the words, an agent changes the file.
-  const answered = page.waitForResponse(
-    (response) => response.request().method() === "POST",
-  );
+  const answered = page.waitForResponse("**/api/element");
   release();
   await answered;
   writeFileSync(SHELF, OTHER_HEADING);
@@ -1502,6 +1589,21 @@ const KEY_NOT_USED = "Click the element first, then press the key again.";
 /** With words highlighted, as Ctrl or Cmd with A does. */
 const WORDS_KEPT = "Those words were not deleted.";
 
+/** With a press on a frame whose page is not ready. */
+const STILL_LOADING =
+  "That page was still loading, so nothing was selected. Click it again.";
+
+/** From here on, wait with what this answers for an event in the studio. */
+const happens = async (page: Page, type: string) => {
+  const seen = await page.evaluateHandle((type) => {
+    const promise = new Promise<void>((done) =>
+      document.addEventListener(type, () => done(), { once: true }),
+    );
+    return { promise };
+  }, type);
+  return () => seen.evaluate(({ promise }) => promise);
+};
+
 /** What a list in the studio sends when an entry is chosen. */
 const chooseInList = async (page: Page, ...places: string[]) => {
   const frame = await shelfFrame(page).getAttribute("data-frame");
@@ -1556,6 +1658,8 @@ for (const press of ["a frame that is still loading", "a frame's title"])
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.type("Our very own picks");
     let release = () => {};
+    const status = page.getByTestId("studio-canvas-status");
+    const save = await hold(page, "POST");
     if (press === "a frame's title")
       await shelfFrame(page).getByTestId("studio-frame-title").click();
     else {
@@ -1563,10 +1667,14 @@ for (const press of ["a frame that is still loading", "a frame's title"])
       await expect(shelfFrame(page)).toHaveAttribute("data-waiting", "");
       const box = (await shelfFrame(page).boundingBox())!;
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-      await expect(page.getByTestId("studio-canvas-status")).toHaveText(
-        "That page was still loading, so nothing was selected. Click it again.",
-      );
+      await expect(status).toHaveText(STILL_LOADING);
     }
+    // The press saves the words too, and it stays said once they are saved.
+    const saved = await happens(page, "studio:saved");
+    save();
+    await saved();
+    if (press !== "a frame's title")
+      await expect(status).toHaveText(STILL_LOADING);
     await expect
       .poll(source)
       .toBe(SHELF_HTML.replace("<h1>Staff picks", "<h1>Our very own picks"));
@@ -1711,12 +1819,19 @@ test("Delete after a press on another page in the navigator deletes nothing, and
   await selectCard(page, "Grace Lin", "Refactoring the Monolith");
   const row = (route: string) =>
     page.getByTestId("studio-navigator-row").filter({ hasText: route });
+  // The site's pages are read and drawn again after the key, and the row takes
+  // the keyboard back: nothing the person did, so it stays said.
+  const release = await hold(page, "GET", "**/api/pages*");
   await row("/about").click();
   await page.keyboard.press("Delete");
-  await expect(page.getByTestId("studio-canvas-status")).toHaveText(
-    KEY_NOT_USED,
-  );
+  const status = page.getByTestId("studio-canvas-status");
+  await expect(status).toHaveText(KEY_NOT_USED);
+  const focused = await happens(page, "focusin");
+  release();
+  await focused();
+  await expect(status).toHaveText(KEY_NOT_USED);
   await row("/shelf").click();
+  await expect(status).toHaveText("");
   await onlyAdaGoes(page, SHELF_HTML);
 });
 
@@ -2287,9 +2402,17 @@ for (const how of ["a second click", "the right-click menu"])
       writeFileSync(SHELF, OTHER_HEADING);
       await heading.click();
     } else {
+      // The panel reads the element once more, and an agent can say which it
+      // is once it has: the file changes after that.
+      const read = page.waitForRequest(
+        (request) =>
+          request.url().endsWith("/api/selection") &&
+          Boolean(request.postDataJSON()?.at),
+      );
       await heading.click({ button: "right" });
       const item = page.getByTestId("studio-context-edit-text");
       await expect(item).toBeVisible();
+      await read;
       writeFileSync(SHELF, OTHER_HEADING);
       await item.click();
     }

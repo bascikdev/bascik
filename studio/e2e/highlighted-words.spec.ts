@@ -713,6 +713,21 @@ test("why words were not saved is not replaced by a key that deletes nothing", a
 test.describe("by touch", () => {
   test.use({ hasTouch: true });
 
+  /** A finger on these words, moved down by so much, until it is lifted. */
+  const touch = async (page: Page, words: string, moved = 0) => {
+    const [x, y] = middle(await boxOf(page, words));
+    const session = await page.context().newCDPSession(page);
+    const send = (type: "touchStart" | "touchMove" | "touchEnd", at?: number) =>
+      session.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: at === undefined ? [] : [{ x, y: at }],
+      });
+    await send("touchStart", y);
+    if (moved) await send("touchMove", y + moved);
+    return () => send("touchEnd");
+  };
+  const remove = (page: Page) => page.getByTestId("studio-context-delete");
+
   test("a tap chooses, a second tap types, and a long press opens the menu", async ({
     page,
   }) => {
@@ -726,16 +741,67 @@ test.describe("by touch", () => {
     await page.touchscreen.tap(...at);
     await expect(view(page).locator("h1[contenteditable]")).toHaveCount(1);
     await page.keyboard.press("Escape");
-    const [x, y] = middle(await boxOf(page, "Poetry"));
-    const touch = await page.context().newCDPSession(page);
-    await touch.send("Input.synthesizeTapGesture", {
-      x,
-      y,
-      duration: 900,
-      gestureSourceType: "touch",
-    });
-    await expect(page.getByTestId("studio-context-delete")).toBeVisible();
-    await page.getByTestId("studio-context-delete").tap();
+    // The browser makes no `contextmenu` of these touches, as Safari on an
+    // iPhone never does. Lifting the finger is not a click: the menu stays.
+    const lift = await touch(page, "Poetry");
+    await expect(remove(page)).toBeVisible();
+    await lift();
+    await page.waitForTimeout(300);
+    await expect(heading(page)).toHaveText("<p>");
+    await expect(view(page).locator("[contenteditable]")).toHaveCount(0);
+    await remove(page).tap();
     await expect.poll(shop).not.toContain("Poetry");
+  });
+
+  // Before the studio's own half second or after it: phones differ.
+  for (const after of [300, 650])
+    test(`a long press the browser has its own event for, after ${after} ms, opens the menu once`, async ({
+      page,
+    }) => {
+      await page.addInitScript((after) => {
+        // As Chrome on Android sends it, on every system this runs on.
+        addEventListener("pointerdown", (event) =>
+          setTimeout(() => {
+            const { clientX, clientY } = event;
+            event.target!.dispatchEvent(
+              new PointerEvent("contextmenu", {
+                pointerType: "touch",
+                bubbles: true,
+                cancelable: true,
+                clientX,
+                clientY,
+              }),
+            );
+          }, after),
+        );
+        const opened = window as unknown as { menus: number };
+        opened.menus = 0;
+        addEventListener("message", (event) => {
+          if (event.data?.type === "menu") opened.menus += 1;
+        });
+      }, after);
+      await show(page, SHOP);
+      const lift = await touch(page, "Poetry");
+      await expect(remove(page)).toBeVisible();
+      await page.waitForTimeout(500);
+      await lift();
+      const menus = () =>
+        page.evaluate(() => (window as unknown as { menus: number }).menus);
+      expect(await menus()).toBe(1);
+      await expect(remove(page)).toBeVisible();
+    });
+
+  test("a finger that moves on, or is lifted, opens no menu", async ({
+    page,
+  }) => {
+    await show(page, SHOP);
+    for (const moved of [60, 0]) {
+      const lift = await touch(page, "Poetry", moved);
+      if (moved === 0) await lift();
+      await page.waitForTimeout(900);
+      await expect(remove(page)).toHaveCount(0);
+      if (moved) await lift();
+    }
+    expect(files()).toEqual(original);
   });
 });

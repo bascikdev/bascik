@@ -234,9 +234,10 @@ const STYLES = {
   background: "white",
   "font-size": "20px",
 };
-/** The rule of the variant "featured" in the file, on one line. */
+/** The rule of the variant "featured" in the file, on one line; undefined
+    while the hook is writing the file, which is then empty. */
 const featured = () =>
-  /"featured"\] \{([^}]*)\}/.exec(read(CARD))![1]!.replace(/\s+/g, " ").trim();
+  /"featured"\] \{([^}]*)\}/.exec(read(CARD))?.[1]!.replace(/\s+/g, " ").trim();
 const ALL_SAVED =
   "margin: 0; color: red; padding: 9px; background: white; font-size: 20px;";
 
