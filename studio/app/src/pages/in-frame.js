@@ -339,10 +339,10 @@
   let moved = false;
   /** How long a finger rests before it opens the menu, as on a phone. */
   const LONG_PRESS_MS = 500;
-  /** This press opened the menu: what else the browser makes of it (a click, a
-   * drag, its own `contextmenu`) is not used. */
+  /** The last press opened the menu: what else the browser makes of it (a
+   * click, a drag, its own `contextmenu`) is not used. Not every browser says
+   * that a click is a finger's, so it lasts until the next press or key. */
   let longPressed = false;
-  const ofLongPress = (event) => longPressed && event.pointerType === "touch";
   const inUse = () => editing !== null || pressed;
   /** The canvas has spoken: it is there to be asked. (A page of the site can
    * also show another one in a frame of its own.) */
@@ -385,12 +385,14 @@
   }
 
   /** A press the canvas took, when this page was about to load: the click it
-   * would have been here. */
-  function takePress({ x, y, detail }) {
+   * would have been here, or the right click (`menu`). */
+  function takePress({ x, y, detail, menu }) {
+    longPressed = false;
     if (loading) stay();
     else if (going !== "") remain();
     const target = document.elementFromPoint(x, y);
-    for (const type of detail === 2 ? ["click", "dblclick"] : ["click"])
+    const clicks = detail === 2 ? ["click", "dblclick"] : ["click"];
+    for (const type of menu ? ["contextmenu"] : clicks)
       target?.dispatchEvent(
         new MouseEvent(type, {
           bubbles: true,
@@ -752,7 +754,7 @@
         }
         event.preventDefault();
         event.stopPropagation();
-        if (ignoreClick || moved || ofLongPress(event)) return;
+        if (ignoreClick || moved || longPressed) return;
         // A hand not quite still can highlight a letter: it is still a click.
         if (event.detail === 1 && !event.shiftKey)
           getSelection().removeAllRanges();
@@ -932,7 +934,7 @@
     (event) => {
       if (!design) return;
       clearTimeout(resting);
-      if (ofLongPress(event) || openMenu(event)) event.preventDefault();
+      if (longPressed || openMenu(event)) event.preventDefault();
     },
     true,
   );
@@ -953,6 +955,9 @@
     },
     true,
   );
+  window.addEventListener("keydown", () => (longPressed = false), true);
+  // A finger that swipes what the page itself moves (a carousel, a map) is not
+  // taken for a scroll, so no `pointercancel` says that it does not rest.
   window.addEventListener(
     "pointermove",
     (event) => {
