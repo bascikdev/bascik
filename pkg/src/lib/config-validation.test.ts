@@ -507,6 +507,36 @@ describe("value types of boolean, cache and exec settings", () => {
     ]);
   });
 
+  it("calls a misspelled key in a robots rule an unknown key", () => {
+    const robots = {
+      rules: [{ userAgent: "GPTBot", allow: "/", disalow: "/x" }],
+    };
+    const report = formatConfigErrors(shape({ generate: { robots } }));
+    expect(report).toMatch(
+      /generate\.robots\.rules\[0\]\.disalow\s+unknown key\n/,
+    );
+    expect(report).toContain(
+      'did you mean "generate.robots.rules[0].disallow"',
+    );
+  });
+
+  it.each([
+    [{ disallow: "" }, true],
+    [{ disallow: ["/ok", ""] }, true],
+    [{ disallow: "drafts" }, false],
+    [{ allow: "" }, false],
+  ])(
+    "says what to write for an empty robots disallow: %j",
+    (paths, explained) => {
+      const robots = { rules: [{ userAgent: "*", ...paths }] };
+      const errors = shape({ generate: { robots } });
+      expect(errors).toHaveLength(1);
+      expect(
+        errors[0].message.includes('for the whole site, use allow: "/"'),
+      ).toBe(explained);
+    },
+  );
+
   it.each([
     "Google Bot",
     "GPTBot/1.0",

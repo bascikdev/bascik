@@ -247,7 +247,7 @@ export interface ComponentsOptions {
   /**
    * Tags owned by a browser custom element or third-party library, or right as
    * they are though close to a component's name, not by a Bascik component file.
-   * Entries are exact tag names or `*` wildcard
+   * Entries are exact tag names, which may hold an underscore, or `*` wildcard
    * patterns (for example `heading-anchors` or `vendor-*`). Matching tags are
    * left out of the "Unresolved component tag" build warning and the
    * `bascik --check` unmatched-tag findings. Resolution and scoping are

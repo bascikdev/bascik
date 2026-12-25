@@ -460,8 +460,8 @@ export const validateConfigShape = (
 
   collectUnknownKeys(raw, KNOWN_KEYS, "", errors);
 
-  const push = (key: string, value: unknown, message: string): void => {
-    errors.push({ key, value, message });
+  const push: Push = (key, value, message, unknownKey) => {
+    errors.push({ key, value, message, unknownKey });
   };
 
   // Protections first: a mistake here changes what the site ships.
@@ -1301,7 +1301,12 @@ export const validateConfigShape = (
   return errors;
 };
 
-type Push = (key: string, value: unknown, message: string) => void;
+type Push = (
+  key: string,
+  value: unknown,
+  message: string,
+  unknownKey?: boolean,
+) => void;
 
 /** Top-level sections that only take an object (minify, security and contentSecurityPolicy check their own forms). */
 const OBJECT_SECTIONS = [
@@ -1514,6 +1519,7 @@ const validateRobots = (robots: unknown, push: Push): void => {
           `${at}.${name}`,
           undefined,
           suggestKey(name, ROBOTS_RULE_KEYS, `${at}.`),
+          true,
         );
     const names = toList(rule.userAgent);
     if (
@@ -1527,9 +1533,10 @@ const validateRobots = (robots: unknown, push: Push): void => {
         rule.userAgent,
         'expected a crawler name such as "GPTBot", without spaces or a version, "*" for every other crawler, or an array of names',
       );
-    for (const field of ["allow", "disallow"] as const)
+    for (const field of ["allow", "disallow"] as const) {
+      const paths = toList(rule[field]);
       if (
-        !toList(rule[field]).every(
+        !paths.every(
           (path) =>
             typeof path === "string" &&
             /^\/[^#\s\u0000-\u001f\u007f]*$/.test(path),
@@ -1538,8 +1545,13 @@ const validateRobots = (robots: unknown, push: Push): void => {
         push(
           `${at}.${field}`,
           rule[field],
-          'expected a URL path that starts with "/", or an array of them; write a space as %20 and a # as %23',
+          'expected a URL path that starts with "/", or an array of them; write a space as %20 and a # as %23' +
+            // Legal in a robots.txt file, where it means "nothing is disallowed".
+            (field === "disallow" && paths.includes("")
+              ? '. An empty disallow blocks nothing; for the whole site, use allow: "/"'
+              : ""),
         );
+    }
     if (toList(rule.allow).length + toList(rule.disallow).length === 0)
       push(
         at,
