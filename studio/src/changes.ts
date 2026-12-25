@@ -20,7 +20,7 @@ import { pagesUsing } from "./review/scope.ts";
 import { pagesLinking } from "./tokens.ts";
 import { temporaryName, type Project } from "./project.ts";
 import { loadCanvas, openPage } from "./canvas.ts";
-import { sortPages } from "./page-order.ts";
+import { isTemplate, sortPages } from "./page-order.ts";
 import { loadSelection } from "./selection.ts";
 
 export interface Change {
@@ -122,7 +122,8 @@ export async function noteChange(
  * Under R2 (src/canvas.ts) most pages have no frame, so a change could
  * land out of sight. The rule: when no frame shows any changed page and
  * the person has nothing selected, the first changed page in R1 order
- * (src/page-order.ts) is opened (its frame added and saved).
+ * (src/page-order.ts) is opened (its frame added and saved). A template is
+ * many pages, and which to show is not known, so it is never the one opened.
  * Never more than one frame per change.
  */
 async function openIfNoneShown(
@@ -133,7 +134,8 @@ async function openIfNoneShown(
   if (pages.some((page) => shown.has(page))) return;
   const selection = await loadSelection(project).catch(() => null);
   if (selection?.at) return;
-  await openPage(project, sortPages(pages)[0]!);
+  const first = sortPages(pages).find((page) => !isTemplate(page));
+  if (first) await openPage(project, first);
 }
 
 /** The last change, or null when there is none or it cannot be read. */

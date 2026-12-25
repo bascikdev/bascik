@@ -301,6 +301,7 @@ test("contrast: WCAG's ratio, large text at 3:1, translucent colors composited, 
     why: null,
     fontSize: 16,
     fontWeight: 400,
+    focused: null,
     ...extra,
   });
   const run = (extra: object) => contrast(snapshot({ colors: [text(extra)] }));
@@ -384,6 +385,50 @@ test("findings: one per rule and element across widths, ranged over the matrix, 
     element: "<img>",
     widthList: matrix,
   });
+});
+
+test("contrast of a link shown on focus: the fact says when, and the same colors in both schemes are one finding", () => {
+  const link = (
+    width: number,
+    focused: "light" | "dark" | null,
+    color: [number, number, number, number],
+  ) =>
+    contrast(
+      snapshot({
+        width,
+        colors: [
+          {
+            ...spot({ tag: "a", text: "Skip to content" }),
+            color,
+            layers: [[36, 87, 214, 1]],
+            why: null,
+            fontSize: 16,
+            fontWeight: 400,
+            focused,
+          },
+        ],
+      }),
+    ).defects;
+  const red = [139, 0, 0, 1] as [number, number, number, number];
+  const pink = [255, 138, 128, 1] as [number, number, number, number];
+  const facts = (defects: Defect[]) =>
+    group(defects, [360, 390]).map((each) => [each.fact, each.widths]);
+  const light = [...link(360, "light", red), ...link(390, "light", red)];
+  expect(facts([...light, ...link(360, "dark", red)])).toEqual([
+    [
+      "<a> “Skip to content” when it has keyboard focus is #8b0000 on #2457d6: 1.62:1, needs 4.5:1 (16px, weight 400) at 360px",
+      "360–390",
+    ],
+  ]);
+  expect(facts([...light, ...link(360, "dark", pink)])).toEqual([
+    [expect.stringContaining("keyboard focus is #8b0000"), "360–390"],
+    [
+      expect.stringContaining(
+        "when it has keyboard focus, in the dark color scheme is #ff8a80",
+      ),
+      "360",
+    ],
+  ]);
 });
 
 test("the same template element used twice is two findings, by where it is used", () => {

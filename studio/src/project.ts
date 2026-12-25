@@ -792,6 +792,15 @@ function allowedFolders(project: Project): string {
 }
 
 /**
+ * Whether a path from a component root outside the project is left out, by
+ * projectFile's rules for the project itself: an empty part, `.` or `..`, a
+ * name starting with `.` (`.env`, `.git`), installed packages, build output.
+ */
+const leftOut = (rest: string): boolean =>
+  rest.split("/").some((part) => part === "" || part.startsWith(".")) ||
+  DENIED_FOLDERS.has(rest.split("/")[0]!);
+
+/**
  * A text file an agent may read or replace: a path from `src`, or a path
  * from the project's folder that starts with a component root outside
  * `src` (`../components/site-header/links.ts`, the companion files beside a
@@ -815,7 +824,7 @@ function sourceFile(
     const prefix = shownRoot(project, root) + "/";
     if (prefix.startsWith("src/") || !path.startsWith(prefix)) continue;
     const rest = path.slice(prefix.length);
-    if (rest.split("/").includes("..")) return refuse();
+    if (leftOut(rest)) return refuse();
     return { file: linkInside(root, join(root, rest)), shown: path };
   }
   if (path.split("/").includes("..")) return refuse();
@@ -837,7 +846,8 @@ function sourceFile(
 /**
  * Every text file under `src`, as paths from it, then every text file in
  * each component root outside `src`, as paths from the project's folder
- * (`../components/site-header/links.ts`), sorted. O(files).
+ * (`../components/site-header/links.ts`), sorted. A file the studio would
+ * not open (leftOut) is not named. O(files).
  */
 export async function listFiles(project: Project): Promise<string[]> {
   const textFiles = async (dir: string): Promise<string[]> => {
@@ -850,7 +860,8 @@ export async function listFiles(project: Project): Promise<string[]> {
       .filter((entry) => entry.isFile() && TEXT_FILE.test(entry.name))
       .map((entry) =>
         relative(dir, join(entry.parentPath, entry.name)).split(sep).join("/"),
-      );
+      )
+      .filter((file) => !leftOut(file));
   };
   const src = join(project.root, "src");
   const found = (await textFiles(src)).sort();
@@ -1073,4 +1084,62 @@ export function fromProjectOrSrc(project: Project, path: string): string {
     return path;
   }
   return `src/${path}`;
+}
+
+/** What a path written without the project's own folders may start with. */
+const SITE_FOLDER = /^(pages|components|api)\/(.*)$/is;
+
+/** The folder of form handlers, absolute: `directory.api` (`dev` first, as the dev server reads it), else `src/api`. */
+async function apiFolder(project: Project): Promise<string> {
+  const file = configFile(project.root);
+  let named: unknown;
+  if (file) {
+    try {
+      const config = await import(pathToFileURL(file).href);
+      named = config.dev?.directory?.api ?? config.default?.directory?.api;
+    } catch {
+      // A config that does not load is the dev server's error to show.
+    }
+  }
+  return resolve(
+    project.root,
+    typeof named === "string" && named ? named : "src/api",
+  );
+}
+
+/**
+ * Where write_file puts a path. The rule: `pages/`, `components/` and `api/`,
+ * in any case, are where this project keeps those files (`pages/about.html`
+ * is `src/pages/about.html`; a component goes in the first root), so a file
+ * never lands where the site does not look. A path in one of those folders
+ * stays, as does one that names a file already there, and one in a folder of
+ * that name at the project's top level that is something else (another tool's
+ * `api`). Any other path is from the project's folder: `scripts/feed.ts` may
+ * be its first file there.
+ */
+export async function forNewFile(
+  project: Project,
+  path: string,
+): Promise<string> {
+  const [, typed, rest] = SITE_FOLDER.exec(path) ?? [];
+  if (typed === undefined || rest === undefined) return path;
+  const name = typed.toLowerCase();
+  const kept =
+    name === "pages"
+      ? [project.pagesDir]
+      : name === "components"
+        ? project.componentRoots
+        : [await apiFolder(project)];
+  const file = join(project.root, name, rest);
+  if (kept.some((folder) => isInside(folder, file))) return `${name}/${rest}`;
+  if (existsSync(join(project.root, path))) return path;
+  const top = join(project.root, name);
+  if (
+    existsSync(join(project.root, typed)) &&
+    !kept.some((folder) => isInside(top, folder))
+  ) {
+    return path;
+  }
+  const folder = relative(project.root, kept[0]!).split(sep).join("/");
+  return `${folder}/${rest}`;
 }

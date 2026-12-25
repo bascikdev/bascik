@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Skip link on a gradient</title>
+    <meta
+      name="description"
+      content="A page whose skip link can be measured in dark only: in light it is on a gradient."
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        margin: 0;
+        padding: 1rem;
+        font-family: system-ui, sans-serif;
+      }
+      main {
+        max-width: 40rem;
+        margin-inline: auto;
+      }
+      .skip {
+        position: absolute;
+        top: -10rem;
+        padding: 0.5rem 1rem;
+        background: light-dark(#2457d6, #8ab0ff);
+      }
+      .skip:focus {
+        top: 1rem;
+      }
+      @media (prefers-color-scheme: light) {
+        .skip {
+          background: linear-gradient(#ffffff, #eeeeee);
+        }
+      }
+      a {
+        color: light-dark(#ffffff, #0b1530);
+      }
+      .book {
+        color: light-dark(#0b3d91, #8ab0ff);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a class="skip" href="#main">Skip to content</a>
+    </header>
+    <main id="main">
+      <h1>Books this month</h1>
+      <p>
+        Grace Lin's <a class="book" href="/">Refactoring the Monolith</a> is
+        back.
+      </p>
+    </main>
+  </body>
+</html>
