@@ -1430,16 +1430,16 @@ let remembering = 0;
 let notRemembered = "";
 /** Remember the selection where an agent can read it: the element once the
  * inspector has read it (`read`), and until then its frame. Why it was not
- * goes with the next one that is, and never takes the place of typed words. */
+ * goes with the next one that is, and never takes the place of what a change
+ * or an Undo came to, or of typed words (hint). */
 function remember(read: boolean): void {
   const mine = ++remembering;
   const cameTo = (problem: string): void => {
     if (mine !== remembering) return;
-    if (problem === "") {
-      if (notRemembered === "" || problems.change !== notRemembered) return;
-    } else if ("unsaved" in status.dataset) return;
+    if (notRemembered !== "" && problems.change === notRemembered)
+      say("change", "");
     notRemembered = problem;
-    say("change", problem);
+    if (problem !== "") hint(problem);
   };
   void fetch("/api/selection", {
     method: "POST",
