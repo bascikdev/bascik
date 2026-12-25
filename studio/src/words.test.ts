@@ -512,12 +512,22 @@ test("where spaces are drawn as written, each round an only link stays as typed"
 
 /** The marks of a file's link, picture and bold. */
 const parts = (html: string) => {
-  const at = (tag: string) => (find(html, tag) ? mark(html, tag) : "");
-  return { a: at("a"), b: at("b"), img: at("img"), card: at("book-card") };
+  const at = (tag: string, nth = 0) =>
+    find(html, tag, nth) ? mark(html, tag, nth) : "";
+  return {
+    a: at("a"),
+    b: at("b"),
+    img: at("img"),
+    img2: at("img", 1),
+    card: at("book-card"),
+  };
 };
 type Parts = ReturnType<typeof parts>;
 const ITEM = '<li><a href="/x">About</a></li>';
 const ICON = '<h2><a href="/x">About</a> <img></h2>';
+const BADGE = '<li><a href="/x">About <book-card>new</book-card></a></li>';
+const BADGE_FIRST =
+  '<li><a href="/x"><book-card>new</book-card> About</a></li>';
 const LINE = ["\n"];
 /** Each by name: the file, the element asked for, the new words, and the file
  * then. `BR` is a line break somebody typed. */
@@ -575,6 +585,13 @@ const LEFT_LINES: [string, string, string, (at: Parts) => Piece[], string][] = [
     "<h2><img></h2>",
   ],
   [
+    "between two pictures",
+    "<p><img> <img></p>",
+    "p",
+    ({ img, img2 }) => [{ at: img }, "\n", { at: img2 }],
+    "<p><img><img></p>",
+  ],
+  [
     "in a bold of a sentence",
     "<p>One <b>two</b> three</p>",
     "p",
@@ -610,6 +627,13 @@ const LEFT_LINES: [string, string, string, (at: Parts) => Piece[], string][] = [
     "<p>BR<book-card>Ada</book-card></p>",
   ],
   [
+    "none: a line typed before a card with words in a bold",
+    "<p>By <b><book-card>Ada</book-card></b></p>",
+    "p",
+    ({ b, card }) => ["\n", { at: b, pieces: [{ at: card }] }],
+    "<p>BR<b><book-card>Ada</book-card></b></p>",
+  ],
+  [
     "none: a line typed between a link and a picture",
     ICON,
     "h2",
@@ -628,12 +652,41 @@ for (const asWritten of [false, true]) {
   );
 }
 
+for (const asWritten of [false, true]) {
+  test.each<[string, string, (at: Parts) => Piece[], string]>([
+    [
+      "typed before it",
+      BADGE,
+      ({ a, card }) => ["Team", { at: a, pieces: [{ at: card }] }],
+      '<li><a href="/x">Team<book-card>new</book-card></a></li>',
+    ],
+    [
+      "typed after it",
+      BADGE_FIRST,
+      ({ a, card }) => [{ at: a, pieces: [{ at: card }] }, "Team"],
+      '<li><a href="/x"><book-card>new</book-card>Team</a></li>',
+    ],
+  ])(
+    `words typed over those beside a component in an only link stay in the link (asWritten: ${asWritten}): %s`,
+    (_, html, pieces, after) => {
+      expect(write(html, "li", pieces(parts(html)), { asWritten }).html).toBe(
+        after,
+      );
+    },
+  );
+}
+
 test("a prop drawn as written does not keep the line a browser leaves", () => {
   const html = '<book-card data-bascik-prop-title="One" />';
   const typed = (text: string) =>
     write(html, "book-card", [text], { prop: "title", asWritten: true }).html;
   expect(typed("\n")).toBe(html.replace("One", ""));
   expect(typed("One\ntwo")).toBe(html.replace("One", "One\ntwo"));
+  // One that was only a line, sent back as it was.
+  const line = html.replace("One", "\n");
+  expect(
+    write(line, "book-card", ["\n"], { prop: "title", asWritten: true }).html,
+  ).toBe(line);
 });
 
 test("a line the file had stays where the words round it are taken out", () => {
@@ -653,6 +706,12 @@ test("a line the file had stays where the words round it are taken out", () => {
   expect(
     write(bold, "p", [first!, "\n\n", second!], { asWritten: true }).html,
   ).toBe("<p><img>\n\n<img></p>");
+  // And after the last picture.
+  const end = "<p><img>\n<b>x</b>\n</p>";
+  expect(
+    write(end, "p", [{ at: mark(end, "img") }, "\n\n"], { asWritten: true })
+      .html,
+  ).toBe("<p><img>\n\n</p>");
   // One in a bold with no words left keeps the words round it apart.
   const inner = "<pre>a<b><i>x</i>\n<i>y</i></b>c</pre>";
   const [x, y] = [0, 1].map((nth) => ({

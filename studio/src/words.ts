@@ -23,8 +23,8 @@
  * - White space is one space, and none at the two ends, as a browser shows
  *   it. `asWritten` keeps every space, for a text drawn that way (a `pre`).
  * - A line typed beside words is one. In a text, link or bold with no words
- *   it is the one a browser leaves there, and is not written. Lines the file
- *   had there stay, and so do spaces.
+ *   it is the one a browser leaves there, and is not written, between two
+ *   pictures too. Lines the file had there stay, and so do spaces.
  * - A text with no words left is empty. A link or bold with none left in a
  *   sentence goes, with its tag, and leaves the space it held. A component's
  *   tag stays, with its props.
@@ -559,7 +559,7 @@ function withPieces(
     );
     content.runs.push([]);
   }
-  if (hasText(source, content)) return content;
+  if (hasText(content, [], source.worded)) return content;
   were.push(old.runs.slice(last + 1).flat());
   const runs = content.runs.map((run, at) => withoutLeftLine(run, were[at]!));
   return { ...content, runs };
@@ -708,22 +708,23 @@ function putInLink(text: Content, way: Child[]): void {
   }
 }
 
-/** Whether there are words in what `way` leads to. A picture is none; what is
- * kept whole may have some. */
+/** Whether there are words in what `way` leads to. The words of what is kept
+ * whole, such as a component's, count only with `worded`: nobody can type over
+ * them here. */
 function hasText(
-  source: Source,
   { runs, children }: Content,
-  [next, ...rest]: Child[] = [],
+  [next, ...rest]: Child[],
+  worded?: Source["worded"],
 ): boolean {
-  const isIn = ({ element, content }: Child, way: Child[]) =>
-    content ? hasText(source, content, way) : source.worded.has(element.start);
   if (next) {
     const child = children.find((each) => each.element === next.element);
-    return child !== undefined && isIn(child, rest);
+    return child?.content ? hasText(child.content, rest, worded) : false;
   }
   return (
     runs.some((run) => run.some(isWord)) ||
-    children.some((child) => isIn(child, []))
+    children.some(({ element, content }) =>
+      content ? hasText(content, [], worded) : worded?.has(element.start),
+    )
   );
 }
 
@@ -975,7 +976,7 @@ export function setWords(
   // Around it as it is written: a space not drawn before can be drawn now.
   let now = way.length > 0 ? withPart(readContent(), way, typed) : typed;
   const link = onlyLink(source, old);
-  const isKept = link !== null && !hasText(source, now, link);
+  const isKept = link !== null && !hasText(now, link);
   now = pruned(
     now,
     old,
