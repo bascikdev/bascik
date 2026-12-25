@@ -99,8 +99,9 @@ Report what you measured and every difference you kept, with its reason. Page lo
 
 1. Read both files.
 2. If they contain nothing Bascik would not generate (no hand-curated URLs, live `Disallow` rules, external sitemap index pointer, or bot-specific directives), delete them. Bascik generates fresh ones at build time. Do not copy them into `src/pages/` and do not disable `generate.sitemap` or `generate.robots`.
-3. If they contain custom directives, keep the authored file in `src/pages/`, set the matching `generate` flag to `false`, and add a config comment explaining why.
-4. Exclude redirect-only pages from the generated sitemap with `<meta name="bascik-sitemap" content="exclude">`.
+3. Move `Allow` and `Disallow` rules, for all crawlers or named ones, into `generate.robots.rules` (Bascik 1.4.0 or newer) and delete the old `robots.txt`: Bascik writes the rules with the right `Sitemap:` line.
+4. If they contain anything else Bascik cannot generate, keep the authored file in `src/pages/`, set the matching `generate` flag to `false`, and add a config comment explaining why.
+5. Exclude redirect-only pages from the generated sitemap with `<meta name="bascik-sitemap" content="exclude">`.
 
 Copying old files while disabling generation looks correct but freezes the sitemap at the old URL list forever.
 

@@ -597,7 +597,7 @@ To keep a page published but out of `sitemap.xml`, use [the page's own tag](/sit
 
 ```ts
 components: {
-  external: [], // hyphenated tags owned by a custom element or library, not a Bascik component
+  external: [], // tags owned by a custom element or library, not a Bascik component
   runtime: [], // component folders or globs written as tags only at request time
   expansionLimits: { maxInstances: 10000, maxPageLength: 52428800 },
 }
@@ -605,7 +605,7 @@ components: {
 
 ### `components.external`
 
-An array of hyphenated tag names that belong to a browser custom element or a third-party library rather than a file in `directory.components`. Entries are exact tag names or `*` wildcard patterns, matched case-insensitively with the same rules as [`scoping.preserve`](#scopingpreserve).
+An array of tag names that belong to a browser custom element or a third-party library rather than a file in `directory.components`. Entries are exact tag names or `*` wildcard patterns, matched case-insensitively with the same rules as [`scoping.preserve`](#scopingpreserve), except that an exact name may also hold an underscore.
 
 ```ts
 export default defineConfig({
@@ -616,6 +616,8 @@ export default defineConfig({
 ```
 
 By default, any hyphenated tag with no component file prints `Unresolved component tag` during every transpile and appears under "Components with no matching file" in `bascik --check`. Declaring a tag here removes it from both.
+
+`bascik --check` also reports a tag without a hyphen when it is [one slip from a component's name](/cli#misspelled-component-names). List that tag here too when it is right as it is.
 
 Typos such as `<my-crd>` are still reported, so keep the list to tags you own on purpose.
 
@@ -840,12 +842,14 @@ Control which build artifacts are generated during `bascik --build`.
 ```ts
 generate: {
   sitemap: true,         // write sitemap.xml
-  robots: true,          // write robots.txt
+  robots: true,          // write robots.txt; or { rules: [...] }
   sitemapLastmod: false, // include lastmod timestamps
   cspHashes: false,      // generate CSP hash manifest (contentSecurityPolicy turns it on)
   manifest: false,       // write .bascik/dist/manifest.json build manifest
 }
 ```
+
+`generate.robots` also takes rules for each crawler: see [Choosing which crawlers may visit](/sitemap#choosing-which-crawlers-may-visit).
 
 When `generate.manifest` is enabled (default `false`), Bascik records every emitted file in `directory.out` and writes `.bascik/dist/manifest.json`.
 

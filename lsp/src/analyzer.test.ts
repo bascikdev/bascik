@@ -609,6 +609,33 @@ describe("Bascik Language Server Analyzer", () => {
       expect(String(found[0]?.message)).toContain('Add the missing "}"');
     });
 
+    it("warns about an unbalanced brace in a page's <style> and in a global stylesheet", () => {
+      const braces = (file: string, languageId: string, source: string) =>
+        createDiagnostics(
+          TextDocument.create(`file://${file}`, languageId, 1, source),
+          file,
+          mockSnapshot,
+        ).filter((d) => d.code === "css-unbalanced-braces");
+      const page = braces(
+        "/test-project/src/pages/index.html",
+        "html",
+        "<style>\n  .a { color: red;\n  .b { color: blue; }\n</style>\n<p>x</p>\n",
+      );
+      expect(page.map((d) => [d.range.start.line + 1, d.severity])).toEqual([
+        [2, DiagnosticSeverity.Warning],
+      ]);
+      expect(String(page[0].message)).toContain('Add the missing "}"');
+      expect(String(page[0].message)).not.toContain("component");
+      const css = "/test-project/src/pages/css/styles.css";
+      expect(
+        braces(css, "css", ".a { color: red; }\n}\n").map((d) => [
+          d.range.start.line + 1,
+          d.severity,
+        ]),
+      ).toEqual([[2, DiagnosticSeverity.Warning]]);
+      expect(braces(css, "css", ':is(.a) { content: "{"; }\n')).toEqual([]);
+    });
+
     it("warns at the selector for CSS and class queries that only reach preserved elements (finding 22)", () => {
       const preserved = (
         source: string,

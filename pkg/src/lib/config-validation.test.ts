@@ -410,7 +410,6 @@ describe("value types of boolean, cache and exec settings", () => {
 
   it.each([
     ["generate", "sitemap"],
-    ["generate", "robots"],
     ["generate", "sitemapLastmod"],
     ["generate", "cspHashes"],
     ["generate", "manifest"],
@@ -433,6 +432,127 @@ describe("value types of boolean, cache and exec settings", () => {
     expect(shape({ [section]: { [key]: false } })).toEqual([]);
     expect(shape({ [section]: { [key]: true } })).toEqual([]);
   });
+
+  it("accepts generate.robots as true, false, or an object of rules", () => {
+    for (const robots of [
+      true,
+      false,
+      {},
+      { rules: [] },
+      { rules: [{ userAgent: "*", disallow: "/" }] },
+      {
+        rules: [
+          {
+            userAgent: ["GPTBot", "MJ12bot", "archive.org_bot"],
+            allow: "/a",
+            disallow: ["/", "/*.pdf$"],
+          },
+        ],
+      },
+    ])
+      expect(shape({ generate: { robots } }), JSON.stringify(robots)).toEqual(
+        [],
+      );
+  });
+
+  it.each([
+    ["generate.robots", "false"],
+    ["generate.robots", null],
+    ["generate.robots", [{ userAgent: "*", disallow: "/" }]],
+    ["generate.robots.rule", { rule: [] }],
+    ["generate.robots.rules", { rules: { userAgent: "*", disallow: "/" } }],
+    ["generate.robots.rules[0]", { rules: ["GPTBot"] }],
+    ["generate.robots.rules[0]", { rules: [{ userAgent: "GPTBot" }] }],
+    [
+      "generate.robots.rules[0]",
+      { rules: [{ userAgent: "GPTBot", allow: [], disallow: [] }] },
+    ],
+    ["generate.robots.rules[0].userAgent", { rules: [{ disallow: "/" }] }],
+    [
+      "generate.robots.rules[0].userAgent",
+      { rules: [{ userAgent: [], disallow: "/" }] },
+    ],
+    [
+      "generate.robots.rules[0].userAgent",
+      { rules: [{ userAgent: "a\nDisallow: /", disallow: "/x" }] },
+    ],
+    [
+      "generate.robots.rules[1].disalow",
+      {
+        rules: [
+          { userAgent: "*", allow: "/" },
+          { userAgent: "GPTBot", allow: "/", disalow: "/x" },
+        ],
+      },
+    ],
+    [
+      "generate.robots.rules[0].disallow",
+      { rules: [{ userAgent: "*", disallow: "drafts" }] },
+    ],
+    [
+      "generate.robots.rules[0].disallow",
+      { rules: [{ userAgent: "*", disallow: "" }] },
+    ],
+    [
+      "generate.robots.rules[0].disallow",
+      { rules: [{ userAgent: "*", disallow: ["/ok", "/a #b"] }] },
+    ],
+    [
+      "generate.robots.rules[0].allow",
+      { rules: [{ userAgent: "*", allow: "/\nDisallow: /" }] },
+    ],
+  ])("reports %s for %j", (key, robots) => {
+    expect(shape({ generate: { robots } }).map((error) => error.key)).toEqual([
+      key,
+    ]);
+  });
+
+  it("calls a misspelled key in a robots rule an unknown key", () => {
+    const robots = {
+      rules: [{ userAgent: "GPTBot", allow: "/", disalow: "/x" }],
+    };
+    const report = formatConfigErrors(shape({ generate: { robots } }));
+    expect(report).toMatch(
+      /generate\.robots\.rules\[0\]\.disalow\s+unknown key\n/,
+    );
+    expect(report).toContain(
+      'did you mean "generate.robots.rules[0].disallow"',
+    );
+  });
+
+  it.each([
+    [{ disallow: "" }, true],
+    [{ disallow: ["/ok", ""] }, true],
+    [{ disallow: "drafts" }, false],
+    [{ allow: "" }, false],
+  ])(
+    "says what to write for an empty robots disallow: %j",
+    (paths, explained) => {
+      const robots = { rules: [{ userAgent: "*", ...paths }] };
+      const errors = shape({ generate: { robots } });
+      expect(errors).toHaveLength(1);
+      expect(
+        errors[0].message.includes('for the whole site, use allow: "/"'),
+      ).toBe(explained);
+    },
+  );
+
+  it.each([
+    "Google Bot",
+    "GPTBot/1.0",
+    "User-agent: GPTBot",
+    "Goo*",
+    "GPTBot#",
+    "",
+  ])(
+    "rejects the robots.txt crawler name %j, which no crawler matches",
+    (userAgent) => {
+      const robots = { rules: [{ userAgent, disallow: "/" }] };
+      expect(shape({ generate: { robots } }).map((error) => error.key)).toEqual(
+        ["generate.robots.rules[0].userAgent"],
+      );
+    },
+  );
 
   it.each(["class", "id", "name"])(
     "rejects a non-boolean scoping.attributes.%s",
@@ -1857,6 +1977,9 @@ describe("components.external", () => {
       validateConfigShape({
         components: { external: ["heading-anchors", "vendor-*", "*-widget"] },
       }),
+    ).toHaveLength(0);
+    expect(
+      validateConfigShape({ components: { external: ["crad", "plan_crad"] } }),
     ).toHaveLength(0);
     expect(validateConfigShape({ components: { external: [] } })).toHaveLength(
       0,

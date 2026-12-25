@@ -707,6 +707,129 @@ describe("checkProject", () => {
       expect(human).toContain("did you mean <my-card>?");
     });
 
+    describe("misspelled component names", () => {
+      const unmatched = async (
+        page: string,
+        names = ["grid", "card", "step", "plan_card", "site-head"],
+      ) => {
+        await setupProject({ "pages/index.html": page });
+        listPagesMock.mockResolvedValue([join(workDir, "pages/index.html")]);
+        listComponentsMock.mockResolvedValue(
+          Object.fromEntries(
+            names.map((name) => [
+              name,
+              { fileName: join(workDir, `components/${name}.html`) },
+            ]),
+          ),
+        );
+        return (await checkProject()).items
+          .filter((i) => i.category === "unmatched-tag")
+          .map((i) => [i.message, i.suggestion, i.locations[0].line]);
+      };
+
+      it("reports a tag without a hyphen that is one slip from a component", async () => {
+        expect(
+          await unmatched(
+            "<crad></crad>\n<cards></cards>\n<sitehead></sitehead>\n<plan_crad/>",
+          ),
+        ).toEqual([
+          ["<crad>", "card", 1],
+          ["<cards>", "card", 2],
+          ["<sitehead>", "site-head", 3],
+          ["<plan_crad>", "plan_card", 4],
+        ]);
+      });
+
+      it("leaves alone HTML and SVG elements, unknown names near nothing, and text", async () => {
+        expect(
+          await unmatched(
+            "<nav></nav><card></card><Card></Card><widget></widget>\n" +
+              "<svg><linearGradient><stop offset='0'/></linearGradient></svg>\n" +
+              "<!-- <crad> --><code><crad></code><script>a<crad ></script>",
+          ),
+        ).toEqual([]);
+      });
+
+      it("leaves alone a bare SVG element, whose <svg> can be in another file, and what <math> holds", async () => {
+        expect(
+          await unmatched(
+            // `sep` is Content MathML, one letter from `step`.
+            "<stop offset='0'/>\n<math><cn type='rational'>1<sep/>2</cn></math>",
+          ),
+        ).toEqual([]);
+      });
+
+      it("leaves alone a tag whose name components.external cannot list", async () => {
+        expect(await unmatched("<card:></card:><card.></card.>")).toEqual([]);
+      });
+
+      it("leaves alone what components.external lists, in markup and in a script", async () => {
+        const original = (BascikConfig as any).components;
+        (BascikConfig as any).components = {
+          external: ["crad", "plan_crad", "site-haed"],
+        };
+        try {
+          expect(
+            await unmatched(
+              "<crad></crad><plan_crad></plan_crad><cards></cards>\n" +
+                "<script data-bascik-build>export default () => `<site-haed></site-haed>`;</script>",
+            ),
+          ).toEqual([["<cards>", "card", 1]]);
+        } finally {
+          (BascikConfig as any).components = original;
+        }
+      });
+
+      it("leaves alone a subtraction after a less-than sign, and a name two slips away in a script", async () => {
+        expect(
+          await unmatched(
+            "<script data-bascik-build>\n" +
+              "  export default () => { if (i<n-k && k) return `<side-haad></side-haad>`; };\n" +
+              "</script>",
+            ["n-i", "site-head"],
+          ),
+        ).toEqual([]);
+      });
+
+      it.each([
+        "data-bascik-build",
+        "data-bascik-build-once",
+        "data-bascik-server",
+        "data-bascik-stream",
+      ])("reports a near name in a %s script", async (directive) => {
+        expect(
+          await unmatched(
+            `<p>x</p>\n<script ${directive}>\n  export default () => "<site-haed></site-haed>";\n</script>`,
+          ),
+        ).toEqual([["<site-haed>", "site-head", 3]]);
+      });
+
+      it("reports a near name in a build script's template, and no other tag there", async () => {
+        expect(
+          await unmatched(
+            "<p>x</p>\n<script data-bascik-build>\n" +
+              "  const small = 1<max-size ;\n" +
+              "  const cart: Set<Cart> = new Set();\n" +
+              "  export default () => `<site-haed></site-haed><model-viewer></model-viewer>`;\n" +
+              "</script>",
+          ),
+        ).toEqual([["<site-haed>", "site-head", 5]]);
+      });
+
+      it("prefers the component with two letters swapped over one two edits away", async () => {
+        await setupProject({ "pages/index.html": "<my-crad></my-crad>" });
+        listPagesMock.mockResolvedValue([join(workDir, "pages/index.html")]);
+        listComponentsMock.mockResolvedValue({
+          "my-grid": { fileName: join(workDir, "components/my-grid.html") },
+          "my-card": { fileName: join(workDir, "components/my-card.html") },
+        });
+        const found = (await checkProject()).items.find(
+          (i) => i.category === "unmatched-tag",
+        );
+        expect(found?.suggestion).toBe("my-card");
+      });
+    });
+
     it("narrows build-script exemption: suppresses unused warning when component name appears as string literal in build script", async () => {
       await setupProject({
         "pages/index.html":

@@ -4,11 +4,12 @@
  * Sitemap and robots.txt Generation
  * ─────────────────────────────────────────────────────────────────────────────
  *
- * When `generate.sitemap` and/or `generate.robots` are `true` (the defaults),
+ * When `generate.sitemap` and/or `generate.robots` are on (the defaults),
  * Bascik writes to `dist/` at the end of a build:
  *
  *   dist/sitemap.xml  — XML sitemap listing every HTML page
- *   dist/robots.txt   — robots directives pointing crawlers at the sitemap
+ *   dist/robots.txt   — robots directives pointing crawlers at the sitemap,
+ *                       with the author's `generate.robots.rules` when set
  *
  * Both features need the site URL, which is a per-deployment value and so is
  * not a config key. It comes from `--site-url`, `BASCIK_SITE_URL`, or `.env`
@@ -36,6 +37,7 @@ import { readStartTagAttributes, scanHtml } from "./html-scanner.ts";
 import { composeSiteUrl } from "./base-path.ts";
 import { manifestCollector } from "./manifest.ts";
 import { logInfo } from "./log.ts";
+import type { RobotsRule } from "./types.ts";
 
 /**
  * Escape the five XML metacharacters for safe interpolation into `<loc>` etc.
@@ -134,11 +136,31 @@ export const buildSitemapXml = (
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
 };
 
+const toList = (value: string | string[] | undefined): string[] =>
+  value === undefined ? [] : Array.isArray(value) ? value : [value];
+
+/** What `generate.robots: true` writes: every crawler may visit everything. */
+const DEFAULT_ROBOTS_RULES: RobotsRule[] = [{ userAgent: "*", allow: "/" }];
+
 /**
- * Build the robots.txt string pointing at the sitemap.
+ * Build the robots.txt string: one group per rule (RFC 9309), then the line
+ * pointing at the sitemap. The config validator has already checked the rules.
  */
-export const buildRobotsTxt = (siteUrl: string, base = "/"): string =>
-  `User-agent: *\nAllow: /\n\nSitemap: ${composeSiteUrl(siteUrl, base, "/sitemap.xml")}\n`;
+export const buildRobotsTxt = (
+  siteUrl: string,
+  base = "/",
+  rules: RobotsRule[] = [],
+): string => {
+  const groups = (rules.length > 0 ? rules : DEFAULT_ROBOTS_RULES).map((rule) =>
+    [
+      ...toList(rule.userAgent).map((name) => `User-agent: ${name}`),
+      ...toList(rule.allow).map((path) => `Allow: ${path}`),
+      ...toList(rule.disallow).map((path) => `Disallow: ${path}`),
+    ].join("\n"),
+  );
+  const sitemap = `Sitemap: ${composeSiteUrl(siteUrl, base, "/sitemap.xml")}`;
+  return `${[...groups, sitemap].join("\n\n")}\n`;
+};
 
 /**
  * The error shown when a feature that needs the site URL is enabled and none
@@ -294,7 +316,11 @@ export const generateSitemapFiles = async (
   }
 
   if (doRobots && !hasAuthoredRobots) {
-    const robotsTxt = buildRobotsTxt(siteUrl, BascikConfig.base);
+    const robotsTxt = buildRobotsTxt(
+      siteUrl,
+      BascikConfig.base,
+      typeof doRobots === "object" ? doRobots.rules : undefined,
+    );
     const robotsPath = join(BascikConfig.directory.out, "robots.txt");
     const robotsRel = relative(process.cwd(), robotsPath);
     manifestCollector.recordFile(robotsPath, robotsTxt);
