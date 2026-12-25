@@ -380,13 +380,13 @@ test("a change refused because a save hook wrote the file again says so; one ref
   const drawn = (version = first.version) =>
     [made, first.at!, version] as const;
   for (const refused of [
-    describeElement(...drawn(), "ada@example.com"),
-    describeElement(...drawn()),
+    () => describeElement(...drawn(), "ada@example.com"),
+    () => describeElement(...drawn()),
     // Of a page drawn before that change, and of a change after it.
-    describeElement(...drawn(textHash(HTML)), ME),
-    changeElement(...drawn(), { op: "text", text: "More" }, ME),
+    () => describeElement(...drawn(textHash(HTML)), ME),
+    () => changeElement(...drawn(), { op: "text", text: "More" }, ME),
   ])
-    await expect(refused).rejects.toThrow(`${PAGE} changed since`);
+    await expect(refused()).rejects.toThrow(`${PAGE} changed since`);
   await expect(text("Ours again")).rejects.toThrow(
     `${PAGE} changed since this was drawn: it was written again while your change was being saved, by a save hook that formats files or by someone else. Select the element again.`,
   );

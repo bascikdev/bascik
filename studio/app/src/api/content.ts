@@ -2,7 +2,7 @@
 // (folders of Markdown entries in content/, other than the articles in
 // content/posts); GET ?collection= lists one's entries; GET
 // ?collection=&slug= reads an entry with its version. POST { collection,
-// slug, fields, body, version } saves the changed fields and the words only
+// slug, fields, body, version } saves an entry's fields and words, only
 // over that version; POST { collection, title } starts a new entry.
 // src/collections.ts states the rules.
 import {
@@ -12,7 +12,7 @@ import {
   readEntry,
   saveEntry,
 } from "../../../src/collections.ts";
-import { answer } from "../lib/guard.ts";
+import { answer, userOf } from "../lib/guard.ts";
 import { project } from "../lib/studio.ts";
 
 export const GET = async (request: Request): Promise<Response> => {
@@ -66,7 +66,7 @@ export const POST = (request: Request): Promise<Response> =>
       body.fields === null ||
       Array.isArray(body.fields)
     ) {
-      throw new Error("fields must be the entry's changed fields, by key.");
+      throw new Error("fields must be the entry's fields, by key.");
     }
     return saveEntry(
       project,
@@ -74,5 +74,6 @@ export const POST = (request: Request): Promise<Response> =>
       String(body.slug),
       { fields: body.fields as Record<string, unknown>, body: body.body },
       String(body.version ?? ""),
+      userOf(request) ?? "",
     );
   });

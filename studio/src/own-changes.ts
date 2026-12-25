@@ -14,7 +14,8 @@
  *   by someone else: what was kept for it is forgotten.
  * - What a person's panel shows may be older than their own changes too (an
  *   Undo). A value a style had before them is not someone else's (`oursSince`),
- *   nor is an article whose save they took back (`onlyUndoneSince`).
+ *   nor is an article or an entry whose save they took back
+ *   (`onlyUndoneSince`).
  * - An element that a change took out, or that cannot be told for certain in
  *   the new text, is not followed: refused, never guessed.
  * - Kept in the studio's server, the newest MAX_CHANGES of each file; they
