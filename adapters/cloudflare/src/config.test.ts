@@ -803,7 +803,7 @@ describe("generateWranglerConfig: the authored config carried into the generated
     ).toEqual(["/_routes.json", "/_worker.js", "/admin/*"]);
   });
 
-  it("drops the rules an authored wildcard covers, which Wrangler refuses, and leaves `!` rules alone", () => {
+  it("drops the rules an authored wildcard covers, and the `!` rules an authored `!` wildcard covers, which Wrangler refuses", () => {
     const rules = (authored: string[]) =>
       (
         generate(
@@ -825,11 +825,9 @@ describe("generateWranglerConfig: the authored config carried into the generated
       "/%C3%A9crits/*",
       "/account*",
     ]);
-    expect(rules(["/*", "!/img/*", "!/img/live/*"])).toEqual([
-      "/*",
-      "!/img/*",
-      "!/img/live/*",
-    ]);
+    expect(rules(["/*", "!/img/live/*", "!/img/*", "!/fonts/a.woff2"])).toEqual(
+      ["/*", "!/img/*", "!/fonts/a.woff2"],
+    );
   });
 
   it("misuse: an authored main is replaced by worker.js with a warning naming the file and key", () => {

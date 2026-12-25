@@ -1,7 +1,9 @@
 /**
  * Pages whose names hold an accent, a space or another character a URL
- * escapes, built by the real CLI and run in local workerd behind Cloudflare's
- * own router and asset layer. Cloudflare compares `run_worker_first` and
+ * escapes, built by the real CLI and run in local workerd behind the router
+ * and asset layer of Workers. The Pages build runs behind them too, so its
+ * `_routes.json` is also checked with the matcher of `wrangler pages dev`,
+ * which reads a rule differently. Cloudflare compares `run_worker_first` and
  * `_routes.json` with the request path as sent, so a rule with the raw name
  * matches nothing. It encodes a `_headers` path itself, but not an `&`, which
  * the address it serves the page at has escaped.
@@ -10,8 +12,10 @@
  * without it, a request no rule matches still reaches the Worker, and the
  * site's 404 page never shows the fault.
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { transform } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   startHarness,
@@ -41,6 +45,8 @@ const PAGES: Record<string, string> = {
   "my books.html": live("my-books"),
   "q&a.html": live("q-and-a"),
   "auteurs/zoë.html": live("zoe"),
+  "x+y.html": live("x-plus-y"),
+  "it's (new)!.html": live("its-new"),
   [`${LONG}.html`]: live("long"),
   "über & co.html": document("About", "<p>static about</p><script>1;</script>"),
   "books/[slug].html": document(
@@ -59,9 +65,27 @@ const REQUESTS: [path: string, text: string][] = [
   ["/q&a", "live q-and-a"],
   ["/q%26a", "live q-and-a"],
   ["/auteurs/zo%C3%AB", "live zoe"],
+  ["/x+y", "live x-plus-y"],
+  ["/x%2By.html", "live x-plus-y"],
+  ["/it's%20(new)!", "live its-new"],
   ["/books/mis%C3%A9rables", "live novel"],
   [`/${encodeURIComponent(LONG)}`, "live long"],
 ];
+
+/** The function `wrangler pages dev` matches a path with a `_routes.json` rule. */
+const loadPagesMatcher = async () => {
+  const wrangler = dirname(
+    createRequire(import.meta.url).resolve("wrangler/package.json"),
+  );
+  const { code } = await transform(
+    await readFile(join(wrangler, "templates/pages-dev-util.ts"), "utf8"),
+    { loader: "ts" },
+  );
+  const { isRoutingRuleMatch } = (await import(
+    `data:text/javascript,${encodeURIComponent(code)}`
+  )) as { isRoutingRuleMatch(pathname: string, rule: string): boolean };
+  return isRoutingRuleMatch;
+};
 
 describe.each([
   ["cloudflare-workers", "/"],
@@ -115,6 +139,23 @@ describe.each([
     it("an address no page has is still the site's 404", async () => {
       expect((await open("/caf%C3%A8")).status).toBe(404);
     });
+
+    if (target === "cloudflare-pages") {
+      it("the matcher of `wrangler pages dev` sends the same requests to the Worker", async () => {
+        const matches = await loadPagesMatcher();
+        const { include } = JSON.parse(
+          await readFile(
+            join(root, "dist/.bascik", target, "public/_routes.json"),
+            "utf8",
+          ),
+        ) as { include: string[] };
+        const reachesWorker = (path: string) =>
+          include.some((rule) => matches(path.split("?")[0]!, rule));
+        const paths = REQUESTS.map(([path]) => path);
+        expect(paths.filter((path) => !reachesWorker(path))).toEqual([]);
+        expect(reachesWorker("/%C3%BCber%20%26%20co")).toBe(false);
+      });
+    }
 
     if (base !== "/")
       it("API routes under the base are answered", async () => {

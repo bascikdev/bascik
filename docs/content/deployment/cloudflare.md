@@ -494,8 +494,8 @@ Bascik's generated Worker handles dynamic pages and API routes; application-owne
 
 Setting `run_worker_first: ["/*"]` means **every** request passes through the Worker. The tradeoff is:
 
-- **Pros:** Full control over every request; can enforce redirects, authentication, headers, and observability uniformly.
-- **Cons:** Static assets are no longer served directly by the CDN without Worker involvement, increasing latency and compute cost for purely static content.
+- **Pros:** Redirects, authentication, headers, and logging apply to every request.
+- **Cons:** Static assets no longer come straight from the CDN, which adds latency and compute cost.
 
 For most projects, the selective patterns the build writes are the better choice.
 
@@ -507,11 +507,11 @@ Bascik generates an inventory of invocation routes during build (`buildInvocatio
 - The aliases of a static `404.html` (`/404`, `/404/`, `/404.html`), so the Worker answers the custom 404 page with status `404` at its own URL, as `bascik --server` does, instead of the asset layer's `200`
 - `/api/*` if the project has API routes
 - `/_routes.json` and `/_worker.js` (generated control files on Pages), which the Worker answers with 404 on every target. A `src/pages/_routes.json` or `src/pages/_worker.js` fails the build, since it would never be served; a `src/pages/worker.js` or `wrangler.jsonc` deploys as a normal file, because the generated ones sit beside `public/`, not in it
-- `/*` if the overflow limit is exceeded
+- `/*` instead, when there are over 100 rules
 
-Rules are percent-encoded (`/caf%C3%A9`), since `/café` matches no request: encode your own too. One over 100 characters is cut and ends in `*`.
+Rules are percent-encoded (`/caf%C3%A9`), since `/café` matches no request: encode your own too. A computed rule over 100 characters is cut and ends in `*`; on Pages, so is one with `+` or `(`, before that character. In `wrangler pages dev`, a live page answers `404` to lowercase escapes (`/caf%c3%a9`).
 
-You do not copy this inventory into your own config. The build writes it into the generated `wrangler.jsonc` on every build, so it follows new pages and API routes.
+You do not copy this inventory into your own config. Every build writes it into the generated `wrangler.jsonc`.
 
 Patterns you list in your own `assets.run_worker_first` are added after the computed ones. A wildcard of yours may cover computed rules: the build leaves those out, since Wrangler refuses them.
 

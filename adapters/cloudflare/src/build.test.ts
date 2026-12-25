@@ -150,6 +150,28 @@ describe("buildInvocationRoutes: names a URL escapes", () => {
       "/api/*",
     ]);
   });
+
+  it("for Pages, cuts a rule before `+` or a parenthesis", () => {
+    const pages = (dynamicPagePaths: string[], base = "/") =>
+      buildInvocationRoutes({
+        base,
+        dynamicPagePaths,
+        hasApiRoutes: false,
+        variant: "pages",
+      }).include;
+    expect(pages(["/café", "/a+b", "/my (new) books"])).toEqual([
+      "/_routes.json",
+      "/_worker.js",
+      "/a*",
+      "/caf%C3%A9",
+      "/caf%C3%A9.html",
+      "/caf%C3%A9/",
+      "/my%20*",
+    ]);
+    // The one rule left past the limit, under a base with a `+`.
+    const past = Array.from({ length: 60 }, (_, i) => `/p${i}`);
+    expect(pages(past, "/c++/")).toEqual(["/c*"]);
+  });
 });
 
 describe("detectControlCollisions", () => {

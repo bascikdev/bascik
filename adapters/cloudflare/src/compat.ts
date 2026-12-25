@@ -13,13 +13,14 @@ export const PAGES_ROUTES_LIMIT = 100;
 export const ROUTE_RULE_MAX_LENGTH = 100;
 
 /**
- * The rules without repeats and without those another `*` rule covers:
- * Wrangler refuses both. A `!` rule is an exclusion, which no rule here
- * covers. Wrangler takes at most 100 rules, so comparing them all is cheap.
+ * The rules without repeats and without those another `*` rule of the same
+ * kind covers: Wrangler refuses both, among the paths and among the `!`
+ * exclusions. A `!` rule and a path never cover each other, since they start
+ * differently. Wrangler takes at most 100 rules, so comparing them all is cheap.
  */
 export const withoutCoveredRules = (rules: string[]): string[] => {
   const unique = [...new Set(rules)];
-  const wildcards = unique.filter((rule) => /^\/.*\*$/.test(rule));
+  const wildcards = unique.filter((rule) => /^!?\/.*\*$/.test(rule));
   return unique.filter(
     (rule) =>
       !wildcards.some(

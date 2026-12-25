@@ -65,13 +65,20 @@ const withBasePath = (path: string, base: string): string => {
  * `/caf%C3%A9`. Encoding can push a rule past Cloudflare's length limit: it
  * is then cut and ends in `*`, and the Worker hands a static file that also
  * matches to the asset layer.
+ *
+ * `wrangler pages dev` reads a rule as a regular expression with only `.`
+ * escaped, so for Pages a rule is cut before a character such as `+` or `(`.
  */
-const rulesFor = (path: string): string[] =>
-  requestPathsFor(path).map((rule) =>
-    rule.length > ROUTE_RULE_MAX_LENGTH
-      ? `${rule.slice(0, ROUTE_RULE_MAX_LENGTH - 1)}*`
-      : rule,
-  );
+const rulesFor = (path: string, variant?: "pages" | "workers"): string[] =>
+  requestPathsFor(path)
+    .map((rule) =>
+      variant === "pages" ? rule.replace(/[$()+[\]^|].*/, "*") : rule,
+    )
+    .map((rule) =>
+      rule.length > ROUTE_RULE_MAX_LENGTH
+        ? `${rule.slice(0, ROUTE_RULE_MAX_LENGTH - 1)}*`
+        : rule,
+    );
 
 export const buildInvocationRoutes = (input: {
   base: string;
@@ -79,6 +86,8 @@ export const buildInvocationRoutes = (input: {
   hasApiRoutes: boolean;
   /** A static 404.html exists; its URLs must reach the worker to answer 404. */
   hasStaticNotFoundPage?: boolean;
+  /** Which product matches the rules; without it, they are for Workers. */
+  variant?: "pages" | "workers";
 }): InvocationRoutes => {
   const paths = new Set<string>();
   for (const path of input.dynamicPagePaths)
@@ -88,10 +97,14 @@ export const buildInvocationRoutes = (input: {
   if (input.hasApiRoutes) paths.add(withBasePath("/api/*", input.base));
   paths.add(withBasePath("/_routes.json", input.base));
   paths.add(withBasePath("/_worker.js", input.base));
-  const sorted = [...new Set([...paths].flatMap(rulesFor))].sort();
+  const sorted = [
+    ...new Set([...paths].flatMap((path) => rulesFor(path, input.variant))),
+  ].sort();
   if (sorted.length > PAGES_ROUTES_LIMIT) {
     return {
-      include: rulesFor(withBasePath("/*", input.base)),
+      include: withoutCoveredRules(
+        rulesFor(withBasePath("/*", input.base), input.variant),
+      ),
       exclude: [],
       overflowed: true,
     };
@@ -404,6 +417,7 @@ export const build = async (
     dynamicPagePaths: Object.keys(graph.pages),
     hasApiRoutes: graph.apiRoutes.length > 0,
     hasStaticNotFoundPage,
+    variant,
   });
 
   // The Workers variant's config is generated before bundling: node:*
