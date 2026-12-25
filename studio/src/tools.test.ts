@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { invalidToolInput } from "./mcp.ts";
-import { readPage } from "./project.ts";
+import { forNewFile, readPage } from "./project.ts";
+import type { Project } from "./project.ts";
 import { notChecked, testProject } from "./test-project.ts";
 import {
   MAX_RENDERED_REPLY,
@@ -13,7 +14,7 @@ import {
 import type { Review, ReviewFinding } from "./review/review.ts";
 import { describeElement } from "./element.ts";
 import { saveSelection } from "./selection.ts";
-import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 function setup(files: Record<string, string> = {}) {
@@ -685,9 +686,165 @@ test("write_file creates and replaces files in the project's reach, and refuses 
       path,
     ).rejects.toThrow(/not a (text )?file the studio can reach/);
   }
+  // Without src/, a page, component or form handler still goes where the site
+  // looks, and the answer names that file.
+  for (const [path, at] of [
+    ["pages/tours.html", "src/pages/tours.html"],
+    ["components/a-b/a-b.html", "src/components/a-b/a-b.html"],
+    ["api/contact.ts", "src/api/contact.ts"],
+    ["Pages/hours.html", "src/pages/hours.html"],
+  ] as const) {
+    expect(await run("write_file", { path, source: "x" })).toContain(
+      `Created ${at}.`,
+    );
+    expect(existsSync(join(project.root, path)), path).toBe(false);
+  }
   const files = JSON.parse(await run("list_files", { all: true }));
   expect(files).toContain("scripts/llms-txt.ts");
   expect(files).toContain("src/pages/index.html");
+});
+
+test("write_file puts pages, components and form handlers where the project keeps them", async () => {
+  const directory = (named: object) =>
+    `export default { directory: ${JSON.stringify(named)} };`;
+  const contact = "api/contact.ts";
+  const band = "components/hero-band/hero-band.html";
+  for (const [config, roots, there, path, at] of [
+    // Named at the top level, with the folder not made yet.
+    [directory({ api: "api" }), undefined, [], contact, contact],
+    [directory({ api: "api" }), undefined, [], "API/contact.ts", contact],
+    ["", ["components"], [], band, band],
+    ["", ["components"], [], `C${band.slice(1)}`, band],
+    // Under another name.
+    [
+      directory({ api: "handlers" }),
+      undefined,
+      [],
+      contact,
+      "handlers/contact.ts",
+    ],
+    ["", ["widgets"], [], band, "widgets/hero-band/hero-band.html"],
+    ["", ["../shared"], [], band, "../shared/hero-band/hero-band.html"],
+    // The dev server reads the dev export first.
+    [
+      `export const dev = { directory: { api: "api" } };\n${directory({ api: "src/api" })}`,
+      undefined,
+      [],
+      contact,
+      contact,
+    ],
+    // A root inside a folder of that name: only what is in the root stays.
+    ["", ["src/components", "components/shared"], [], band, `src/${band}`],
+    [
+      "",
+      ["src/components", "components/shared"],
+      ["components/shared/a-b/a-b.html"],
+      band,
+      `src/${band}`,
+    ],
+    [
+      "",
+      ["src/components", "components/shared"],
+      [],
+      "components/shared/c-d/c-d.html",
+      "components/shared/c-d/c-d.html",
+    ],
+    // A folder of that name that is something else is left alone.
+    ["", undefined, ["api/old.ts"], contact, contact],
+    // A config that does not load is the dev server's error to show.
+    ["throw new Error('x');", undefined, [], contact, `src/${contact}`],
+  ] as [string, string[] | undefined, string[], string, string][]) {
+    const project = testProject(
+      Object.fromEntries([
+        ...(config ? [["bascik.config.mjs", config]] : []),
+        ...there.map((file) => [file, ""]),
+      ]),
+      roots,
+    );
+    const answer = await studioTools(project)
+      .find((each) => each.name === "write_file")!
+      .run({ path, source: "x" });
+    expect(answer, `${config} ${roots} ${path}`).toContain(`Created ${at}.`);
+    expect(existsSync(join(project.root, at)), at).toBe(true);
+  }
+});
+
+test("write_file replaces the file a path already names, also beside the folder the site reads", async () => {
+  for (const [config, roots, path] of [
+    [
+      'export default { directory: { api: "api/v1" } };',
+      undefined,
+      "api/helpers.ts",
+    ],
+    ["", ["components/shared"], "components/tokens.ts"],
+  ] as [string, string[] | undefined, string][]) {
+    const project = testProject(
+      { ...(config ? { "bascik.config.mjs": config } : {}), [path]: "old" },
+      roots,
+    );
+    const answer = await studioTools(project)
+      .find((each) => each.name === "write_file")!
+      .run({ path, source: "new" });
+    expect(answer).toContain(`Replaced ${path}.`);
+    expect(readFileSync(join(project.root, path), "utf8")).toBe("new");
+  }
+});
+
+test("a component root outside the project refuses names starting with . too", async () => {
+  const project = testProject({}, ["../shared"]);
+  const write = studioTools(project).find(
+    (each) => each.name === "write_file",
+  )!;
+  for (const path of [
+    "../shared/.env.json",
+    "../shared/a/.git/x.json",
+    "../shared//x.ts",
+    "components/.env.json",
+    "components/./x.ts",
+    "../shared/node_modules/x.ts",
+  ]) {
+    await expect(write.run({ path, source: "x" }), path).rejects.toThrow(
+      /not a text file the studio can reach/,
+    );
+  }
+});
+
+test("every file list_files names in a component root outside the project can be read", async () => {
+  const project = testProject(
+    {
+      "src/pages/.well-known/security.txt": "x",
+      "../shared/hero-band/links.ts": "x",
+      "../shared/hero-band/dist/kept.ts": "x",
+      "../shared/hero-band/.storybook/main.ts": "x",
+      "../shared/.env.json": "{}",
+      "../shared/node_modules/left/index.js": "x",
+      "../shared/dist/index.js": "x",
+    },
+    ["../shared"],
+  );
+  const tools = studioTools(project);
+  const run = (name: string, input: Record<string, unknown>) =>
+    tools.find((each) => each.name === name)!.run(input);
+  for (const all of [false, true]) {
+    const listed: string[] = JSON.parse(
+      (await run("list_files", { all })) as string,
+    );
+    expect(listed.filter((file) => file.startsWith("../"))).toEqual([
+      "../shared/hero-band/dist/kept.ts",
+      "../shared/hero-band/links.ts",
+    ]);
+    expect(listed.join()).not.toContain(".well-known");
+    for (const path of listed) await run("read_file", { path });
+  }
+});
+
+test("write_file names a file by the folder the site reads, whatever its capitals", async () => {
+  const project = testProject({ "components/hero-band/hero-band.html": "a" }, [
+    "components",
+  ]);
+  expect(await forNewFile(project, "Components/hero-band/hero-band.html")).toBe(
+    "components/hero-band/hero-band.html",
+  );
 });
 
 test("explain_block says what made the selected block", async () => {
