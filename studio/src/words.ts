@@ -456,7 +456,7 @@ function dropSpare(units: Unit[]): void {
     for (const unit of each) {
       if (unit.text === "") continue;
       if (unit.spare && isApart) unit.text = "";
-      else isApart = /^[ \t\n\f]$/.test(unit.text);
+      else isApart = /^\s$/.test(unit.text);
     }
   }
 }
@@ -595,7 +595,7 @@ function pruned(
     const last = content.runs.at(-1)!;
     if (how.asWritten && ends.includes("\n")) last.push(spareSpace("\n"));
     else if (
-      ends.some((each) => each === " " || each === "\n") ||
+      ends.some((each) => /^\s/.test(each)) ||
       inner.runs.some((units) => SPACE.test(textOf(units)))
     ) {
       last.push(spareSpace());
@@ -630,48 +630,70 @@ function onlyLink({ worded }: Source, text: Content): Child[] | null {
   return link && more.length === 0 ? link : null;
 }
 
-/** A text with the words written around its only link put into it: `way`
- * leads there. `typed`: those found on the way. */
-function wordsInLink(
-  { runs, children }: Content,
-  way: Child[],
-  how: Manner,
-  typed: string[] = [],
-): Content {
-  const [link, ...rest] = way;
-  // The line a browser leaves in an emptied text is no line break.
-  const blank = (text: string) =>
-    typedUnits(how.asWritten ? text : text.replaceAll("\n", ""), how);
-  if (!link) {
-    if (typed.length === 0) {
-      return { runs: runs.map((run) => blank(textOf(run))), children };
+const isWord = ({ text }: Unit): boolean => /\S/.test(text);
+
+/** Put the words written around the only link of a text into it: `way` leads
+ * there. A space typed before or after them stays on that side of the link.
+ * Words typed on the far side of a picture, a component or a line break move
+ * into the link too, which stays where it was; one space stands between them
+ * and the words from the other side. */
+function putInLink(text: Content, way: Child[], how: Manner): void {
+  /** The runs in order: a stretch is those with no picture between them. */
+  const stretches: Unit[][][] = [[]];
+  let inLink = text.runs;
+  const read = ({ runs, children }: Content, [next, ...rest]: Child[]) => {
+    let at = children.findIndex(({ element }) => element === next?.element);
+    if (next && at === -1) {
+      // It was left out of the new words: back to where it was.
+      at = children.filter(
+        ({ element }) => element.start < next.element.start,
+      ).length;
+      // A space there is what kept it from its neighbor.
+      runs.splice(at === 0 ? 0 : at + 1, 0, []);
+      const none: Content = { runs: [[]], children: [] };
+      children.splice(at, 0, { element: next.element, content: none });
     }
-    const last = [...runs.at(-1)!, ...typedUnits(typed.join(" "), how)];
-    return { runs: runs.with(-1, last), children };
-  }
-  runs = [...runs];
-  children = [...children];
-  let at = children.findIndex(({ element }) => element === link.element);
-  if (at === -1) {
-    // It was left out of the new words: back to where it was.
-    at = children.filter(
-      ({ element }) => element.start < link.element.start,
-    ).length;
-    runs.splice(at + 1, 0, []);
-    const none: Content = { runs: [[]], children: [] };
-    children.splice(at, 0, { element: link.element, content: none });
-  }
-  runs = runs.map((run, index) => {
-    const text = textOf(run);
-    const words = text.trim();
-    if (words !== "") typed.push(words);
-    const from = text.indexOf(words);
-    const around = [text.slice(0, from), text.slice(from + words.length)];
-    return blank(words === "" ? text : around[index <= at ? 0 : 1]!);
+    if (!next) inLink = runs;
+    for (const [index, run] of runs.entries()) {
+      stretches.at(-1)!.push(run);
+      if (index === at) read(children[index]!.content!, rest);
+      else if (index < children.length) stretches.push([]);
+    }
+  };
+  read(text, way);
+
+  const add = (run: Unit[], units: Unit[]) => {
+    for (const unit of units) run.push(unit);
+  };
+  const first = inLink[0]!;
+  const last = inLink.at(-1)!;
+  const linkAt = stretches.findIndex((stretch) => stretch.includes(first));
+  const typed = stretches.map((stretch) => {
+    for (const run of stretch) {
+      if (how.asWritten || run.some(isWord)) continue;
+      // The line a browser leaves in an emptied text is no line break.
+      add(
+        run,
+        run.splice(0).filter((unit) => unit.text !== "\n"),
+      );
+    }
+    const units = stretch.flat();
+    if (!units.some(isWord)) return null;
+    for (const run of stretch) run.length = 0;
+    const from = units.findIndex(isWord);
+    const to = units.findLastIndex(isWord) + 1;
+    return [units.slice(0, from), units.slice(from, to), units.slice(to)];
   });
-  const content = wordsInLink(children[at]!.content!, rest, how, typed);
-  children[at] = { element: link.element, content };
-  return { runs, children };
+  for (const [index, found] of typed.entries()) {
+    if (!found) continue;
+    const [before, words, after] = found as [Unit[], Unit[], Unit[]];
+    const stretch = stretches[index]!;
+    const run = index <= linkAt ? first : last;
+    add(stretch[0]!, before);
+    if (run.some(isWord)) run.push({ text: " ", source: "" });
+    add(run, words);
+    add(stretch.at(-1)!, after);
+  }
 }
 
 /** Whether there is text in what `way` leads to. */
@@ -944,7 +966,7 @@ export function setWords(
     new Set(isKept ? link.map((each) => each.element) : []),
     how,
   );
-  if (isKept) now = wordsInLink(now, link, how);
+  if (isKept) putInLink(now, link, how);
   dropSpare([...flat(html, now)]);
   if (!how.asWritten) collapse(flat(html, now));
   const units =

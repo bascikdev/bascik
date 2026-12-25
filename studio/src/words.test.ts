@@ -332,6 +332,8 @@ const drawnEnds = [
   ["its end, in the file twice", "one<b>two </b>\n  three"],
   ["a line break", "one<b><br />two</b>three"],
   ["a bold in it", "one<b><i> two </i></b>three"],
+  ["both ends, as &nbsp;", "one<b>&nbsp;two&nbsp;</b>three"],
+  ["its start, as &nbsp;", "one<b>&nbsp;two</b>three"],
 ];
 test.each(drawnEnds)(
   "emptying a bold that held the space at %s keeps one space",
@@ -352,6 +354,7 @@ test("a space is left only where it keeps two words apart, and only one", () => 
     ["one<b>two</b>three", "onethree"],
     ["one <b>two </b>three", "one three"],
     ["one<b> two</b> three", "one three"],
+    ["one&nbsp;<b>&nbsp;two</b>three", "one&nbsp;three"],
     ["<b>two </b>three", "three"],
     ["one<b> two</b>", "one"],
     ["one<b> two </b><br>three", "one<br>three"],
@@ -435,7 +438,11 @@ test.each([
       [inLink(["New"])],
       ["New"],
       ["New", inLink([""])],
+      ["Ne", inLink([""]), "w"],
       [inLink([]), " New"],
+      // With the line a browser leaves in the emptied link.
+      [inLink(["\n"]), "New"],
+      ["New", inLink(["\n"])],
     ])
       expect(write(empty, text, [...icon, ...typed]).html).toBe(
         before + "New" + after,
@@ -446,6 +453,74 @@ test.each([
 test("the spaces round an only link stay when it is emptied", () => {
   const html = '<h2><img src="1" /> <a href="/">Read</a> <img src="2" /></h2>';
   expect(write(html, "a", [""]).html).toBe(html.replace("Read", ""));
+});
+
+test.each([
+  ["a picture", '<img src="2" />', "img"],
+  ["a component", "<x-icon></x-icon>", "x-icon"],
+])(
+  "words typed over an only link keep the space to %s after it",
+  (_, icon, tag) => {
+    for (const [open, close] of [
+      ['<a href="/x">', "</a>"],
+      ['<b><a href="/x">', "</a></b>"],
+    ]) {
+      for (const words of ["Read more", ""]) {
+        const html = `<h2>${open}${words}${close} ${icon}</h2>`;
+        const at = { at: mark(html, tag) };
+        const link = open!.startsWith("<b>")
+          ? {
+              at: mark(html, "b"),
+              pieces: [{ at: mark(html, "a"), pieces: [] }],
+            }
+          : { at: mark(html, "a"), pieces: [] };
+        const h2 = (pieces: Piece[]) => write(html, "h2", pieces).html;
+        const after = (text: string) =>
+          `<h2>${open}${text}${close} ${icon}</h2>`;
+        expect(h2(["Read all ", at])).toBe(after("Read all"));
+        expect(h2(["Read all ", link, at])).toBe(after("Read all"));
+        expect(h2([link, "Read all ", at])).toBe(after("Read all"));
+        expect(h2([" ", at])).toBe(after(""));
+        // Typed after it: the words go to the link, which stays where it is.
+        expect(h2([link, " ", at, " New"])).toBe(after("New"));
+        expect(h2(["Read ", at, " all"])).toBe(after("Read all"));
+      }
+    }
+  },
+);
+
+test("words typed over an only link between two pictures keep both spaces", () => {
+  const html = '<h2><img src="1" /> <a href="/">Read</a> <img src="2" /></h2>';
+  const [one, two] = [0, 1].map((nth) => ({ at: mark(html, "img", nth) }));
+  expect(write(html, "h2", [one!, " New ", two!]).html).toBe(
+    html.replace("Read", "New"),
+  );
+});
+
+test("where spaces are drawn as written, each round an only link stays as typed", () => {
+  const html = '<h2>  <a href="/">b</a></h2>';
+  const link = { at: mark(html, "a"), pieces: [""] };
+  const how = { asWritten: true };
+  expect(write(html, "h2", ["  ", link, "New \n  "], how).html).toBe(
+    '<h2>  <a href="/">New</a> \n  </h2>',
+  );
+  expect(write(html, "h2", ["  \n", link, ""], how).html).toBe(
+    '<h2>  \n<a href="/"></a></h2>',
+  );
+});
+
+test("words typed beside an only link go to that side of the picture in it", () => {
+  const html = '<li><a href="/">Read <img src="1" /></a></li>';
+  const link = {
+    at: mark(html, "a"),
+    pieces: [{ at: mark(html, "img") }],
+  };
+  expect(write(html, "li", ["New ", link]).html).toBe(
+    html.replace("Read", "New"),
+  );
+  expect(write(html, "li", [link, " New"]).html).toBe(
+    '<li><a href="/"><img src="1" /> New</a></li>',
+  );
 });
 
 test("words typed beside a link with only a picture stay beside it", () => {
@@ -880,8 +955,7 @@ function apart(drawn: Drawn): Drawn {
     ({ 0: found, index }) => {
       const before = line.slice(0, index).replace(/[\uE005\uE006]+$/, "");
       const isKept =
-        /[^ \t\n\f]$/.test(before) &&
-        /^[^ \t\n\f\uE005\uE006]/.test(line.slice(index + 1));
+        /\S$/.test(before) && /^[^\s\uE005\uE006]/.test(line.slice(index + 1));
       return isKept ? (found === LEFT["\n"] ? "\n" : " ") : "";
     },
   );
@@ -910,7 +984,8 @@ function heldBy(inside: Drawn): string {
     return "";
   };
   const ends = [end(inside, false), end(inside, true)];
-  return ["\n", " "].find((each) => ends.includes(each)) ?? "";
+  if (ends.includes("\n")) return "\n";
+  return ends.some((each) => /\s/.test(each)) ? " " : "";
 }
 const isWords = (drawn: Drawn): boolean =>
   drawn.some((each) =>
@@ -1093,6 +1168,73 @@ for (const tag of ["p", "pre"]) {
     }
   });
 }
+
+test("typing round an emptied only link draws what was typed, with all the words in the link", () => {
+  const IMG = "\uE004";
+  const drawn = (html: string) =>
+    html
+      .replace(/<img[^>]*>/g, IMG)
+      .replace(/<br[^>]*>/g, "\n")
+      .replace(/<[^>]*>/g, "")
+      .replace(/ +/g, " ")
+      .trim();
+  let inPlace = 0;
+  for (let seed = 1; seed <= ROUNDS; seed++) {
+    const random = randomFrom(seed);
+    const pick = <T>(from: T[]): T => from[Math.floor(random() * from.length)]!;
+    const space = () => pick(["", " "]);
+    const isBold = random() < 0.4;
+    const old = pick(["About", ""]);
+    const [before, after] = [random() < 0.5, random() < 0.5];
+    const open = `${isBold ? "<b>" : ""}<a href="/x">`;
+    const close = `</a>${isBold ? "</b>" : ""}`;
+    const html = `<h2>${before ? `<img src="1">${space()}` : ""}${open}${old}${close}${after ? `${space()}<img src="2">` : ""}</h2>`;
+    const typed = () =>
+      pick(["", "", " ", "\n", "New", " New", "New ", " a b "]);
+    const pieces: Piece[] = [];
+    // What was typed, in the stretches between the pictures.
+    const stretches = [""];
+    const type = (into: Piece[], text: string) => {
+      into.push(text);
+      stretches.push(stretches.pop()! + (text === "\n" ? "" : text));
+    };
+    const picture = (nth: number) => {
+      pieces.push({ at: mark(html, "img", nth) });
+      stretches.push("");
+    };
+    if (before) {
+      type(pieces, typed());
+      picture(0);
+    }
+    type(pieces, typed());
+    if (random() < 0.7) {
+      const inside: Piece[] = [];
+      type(inside, pick(["", " ", "\n"]));
+      const link = { at: mark(html, "a"), pieces: inside };
+      pieces.push(isBold ? { at: mark(html, "b"), pieces: [link] } : link);
+      type(pieces, typed());
+    }
+    if (after) {
+      picture(before ? 1 : 0);
+      type(pieces, typed());
+    }
+    const { html: now } = write(html, "h2", pieces);
+    const seen = `seed ${seed}: ${JSON.stringify({ html, pieces, now })}`;
+    const words = stretches.map((each) => each.trim()).filter(Boolean);
+    const link = /<a href="\/x">(.*)<\/a>/s.exec(now);
+    expect(link?.[1]?.trim(), seen).toBe(drawn(words.join(" ")));
+    expect(drawn(now.replace(link![0], "")).replace(/\s/g, ""), seen).toBe(
+      IMG.repeat(stretches.length - 1),
+    );
+    const isInPlace = stretches.every(
+      (each, at) => at === (before ? 1 : 0) || each.trim() === "",
+    );
+    if (!isInPlace) continue;
+    inPlace++;
+    expect(drawn(now), seen).toBe(drawn(stretches.join("<img>")));
+  }
+  expect(inPlace).toBeGreaterThan(ROUNDS / 4);
+});
 
 test("a file of the largest size, with a text of ten thousand links, is read and written at once", () => {
   const link = '<a href="/x">one &amp; two</a> and\n';
