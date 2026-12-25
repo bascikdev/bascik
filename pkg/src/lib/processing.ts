@@ -714,11 +714,26 @@ export const pageWriteIdle = async (
  * A page that fails during component expansion (a cycle, a component build script that throws) is
  * never stored, so no component index names it; remembering it lets a component edit rebuild it
  * (finding 40). It is recorded first because a compile scope makes the report throw.
+ *
+ * In dev, the error of a job that a newer one superseded for the page is not reported: the newer job
+ * read the newest files and reports for itself. Reported late, it would open the error overlay on a
+ * page that has already loaded without the mistake, and nothing would take it away.
  */
-const reportAndRememberPageErrors = (pageErrors: PageProcessingError[]) => {
-  if (!BascikConfig.isBuild)
-    for (const error of pageErrors) mem.recordFailedPage(error.pagePath);
-  reportPageErrors(pageErrors);
+const reportAndRememberPageErrors = (
+  pageErrors: PageProcessingError[],
+  /** The generation the failed job claimed for each page. */
+  claimed: ReadonlyMap<string, number>,
+) => {
+  if (BascikConfig.isBuild) return reportPageErrors(pageErrors);
+  for (const error of pageErrors) mem.recordFailedPage(error.pagePath);
+  reportPageErrors(
+    pageErrors.filter(({ pagePath }) => {
+      const generation = claimed.get(pagePath);
+      return (
+        generation === undefined || isCurrentGeneration(pagePath, generation)
+      );
+    }),
+  );
 };
 
 export const processPageBatch = async (
@@ -738,7 +753,7 @@ export const processPageBatch = async (
   resetModuleCheckerForBuild();
   const pageErrors = [...initialPageErrors];
   if (pageInputs.length === 0) {
-    reportAndRememberPageErrors(pageErrors);
+    reportAndRememberPageErrors(pageErrors, claimed ?? new Map());
     return [];
   }
 
@@ -800,7 +815,7 @@ export const processPageBatch = async (
     }
   }
   if (jobs.length === 0) {
-    reportAndRememberPageErrors(pageErrors);
+    reportAndRememberPageErrors(pageErrors, pagesClaimed);
     return [];
   }
 
@@ -930,7 +945,7 @@ export const processPageBatch = async (
     }
   }
 
-  reportAndRememberPageErrors(pageErrors);
+  reportAndRememberPageErrors(pageErrors, pagesClaimed);
 
   return results
     .map((r) => r?.relativePagePath ?? null)
@@ -1541,7 +1556,7 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
       startManifestFromSources();
       await compiled;
 
-      reportAndRememberPageErrors(pageErrors);
+      reportAndRememberPageErrors(pageErrors, pagesClaimed);
     } finally {
       // Always terminate — otherwise a rejected job leaves worker threads
       // alive and the CLI hangs on exit instead of reporting the failure.
@@ -1708,7 +1723,12 @@ export const pageProcessing = (
         resolveAvailable(relativePaths[0]);
         return relativePaths[0];
       } catch (error) {
-        if (!BascikConfig.isBuild) {
+        // Not when a newer job has claimed the page: see
+        // `reportAndRememberPageErrors`.
+        if (
+          !BascikConfig.isBuild &&
+          isCurrentGeneration(pagePath, generation)
+        ) {
           publishBuildError(normalizePageError(pagePath, error));
         }
         rejectAvailable(error);

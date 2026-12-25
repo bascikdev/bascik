@@ -183,6 +183,8 @@ Bascik assigns every page a monotonically increasing **generation**. A job claim
 
 Because no job reads its inputs before it claims, the job that claimed last read the newest files, so a newer edit always supersedes an older one regardless of completion order. A job checks its generation again after every await before the store, the dev component manifest included, so nothing awaits between that check and the store.
 
+A job that fails follows the same rule: its error reaches the overlay only if its generation is still the latest, because the newer job reports for itself.
+
 The disk-write queue is versioned:
 
 - A queued write carries its page's generation and is skipped if that generation is superseded.

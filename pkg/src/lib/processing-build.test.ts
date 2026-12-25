@@ -2116,6 +2116,93 @@ describe("monotonic dev publication & concurrency overlap", () => {
     expect(emitCountAfterBatch).toBe(emitCountAfterDirect);
   });
 
+  // The error overlay leaves a page only when the page loads again, so an
+  // error that arrives after the mended page's reload would stay on it.
+  describe("a failure that a newer job for the page has superseded", () => {
+    const PAGE = "<!DOCTYPE html><html><body><h1>Books</h1></body></html>";
+    const published = async () => {
+      const { eventEmitter } = await import("./events.ts");
+      return (eventEmitter.emit as ReturnType<typeof vi.fn>).mock.calls
+        .map(([event]) => event)
+        .filter((event) => event === "build-error" || event === "transpiled");
+    };
+    /** Build scripts of the first job wait, then throw; later ones pass. */
+    const firstJobFailsLate = async () => {
+      const { executeBuildScripts } = await import("./build-scripts.ts");
+      let fail!: () => void;
+      const started = new Promise<void>((begun) =>
+        (
+          executeBuildScripts as ReturnType<typeof vi.fn>
+        ).mockImplementationOnce(() => {
+          begun();
+          return new Promise((_, reject) => {
+            fail = () => reject(new Error("Broken"));
+          });
+        }),
+      );
+      return { started, fail: () => fail() };
+    };
+
+    beforeEach(() => {
+      (readFile as ReturnType<typeof vi.fn>).mockReset();
+      (readFile as ReturnType<typeof vi.fn>).mockResolvedValue(PAGE);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+    afterEach(() => {
+      vi.mocked(console.error).mockRestore();
+    });
+
+    const jobs = {
+      "a page save": () => pageProcessing(PAGE_ABS, {}),
+      "a component rebuild": () => processPageBatch([PAGE_ABS], {}),
+    };
+    for (const [name, job] of Object.entries(jobs)) {
+      it(`${name}: is not published after the mended page's reload`, async () => {
+        const first = await firstJobFailsLate();
+        const broken = Promise.resolve(job()).catch(() => {});
+        await first.started;
+        await processPageBatch([PAGE_ABS], {});
+        expect(await published()).toEqual(["transpiled"]);
+        first.fail();
+        await broken;
+        expect(await published()).toEqual(["transpiled"]);
+      });
+
+      it(`${name}: is published while it is the newest`, async () => {
+        const first = await firstJobFailsLate();
+        const broken = Promise.resolve(job()).catch(() => {});
+        await first.started;
+        first.fail();
+        await broken;
+        expect(await published()).toEqual(["build-error"]);
+      });
+    }
+
+    it("a full rebuild with workers: is not published after the mended page's reload", async () => {
+      (listPages as ReturnType<typeof vi.fn>).mockResolvedValue([PAGE_ABS]);
+      const componentsModule = await import("./components.ts");
+      vi.spyOn(componentsModule, "listComponents").mockResolvedValue({});
+      const { WorkerPool } = await import("./worker-pool.ts");
+      let fail!: (error: Error) => void;
+      const run = vi.fn(() => new Promise((_, reject) => void (fail = reject)));
+      (
+        WorkerPool as unknown as ReturnType<typeof vi.fn>
+      ).mockImplementationOnce(function (this: any) {
+        this.run = run;
+        this.terminate = vi.fn(async () => {});
+        this.shrink = vi.fn(async () => {});
+        this.grow = vi.fn();
+        this.configure = vi.fn();
+      });
+      const broken = processAllPages({ useWorkers: true });
+      await vi.waitFor(() => expect(run).toHaveBeenCalled());
+      await processPageBatch([PAGE_ABS], {});
+      fail(new Error("Broken"));
+      await broken;
+      expect(await published()).toEqual(["transpiled"]);
+    });
+  });
+
   it("gives a queued direct page edit ownership over an older broad rebuild", async () => {
     const eventsModule = await import("./events.ts");
     let releaseBatchRead!: () => void;
