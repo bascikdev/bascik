@@ -520,7 +520,7 @@ describe("what runs where", () => {
     );
     // The badge's word starts the sentence, so a screen reader reads "Demo form: these settings".
     expect(file("src/components/settings-form/settings-form.html")).toMatch(
-      /data-bascik-prop-status="Demo"><\/status-badge> form: these settings/,
+      /data-bascik-prop-status="Demo" \/> form: these settings/,
     );
   });
 
