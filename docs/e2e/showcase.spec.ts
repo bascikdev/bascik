@@ -20,7 +20,6 @@ const sites = [
     url: "https://lateralemdr.com",
   },
   { slug: "fraktul", name: "Fraktul", url: "https://fraktul.dev" },
-  { slug: "bascik", name: "Bascik", url: "https://bascik.dev" },
   { slug: "bascik-shop", name: "Bascik Shop", url: "https://shop.bascik.dev" },
 ];
 
@@ -96,16 +95,6 @@ test("showcase has real screenshots, working site links, and a submission link",
     "href",
     "https://github.com/bascikdev/bascik/tree/main/shop",
   );
-  await expect(
-    cards
-      .filter({
-        has: page.getByRole("heading", { name: "Bascik", exact: true }),
-      })
-      .getByRole("link", { name: "Browse the docs source on GitHub" }),
-  ).toHaveAttribute(
-    "href",
-    "https://github.com/bascikdev/bascik/tree/main/docs",
-  );
   const fraktul = cards.filter({
     has: page.getByRole("heading", { name: "Fraktul", exact: true }),
   });
@@ -113,6 +102,9 @@ test("showcase has real screenshots, working site links, and a submission link",
   await expect(
     fraktul.getByRole("link", { name: "Browse the Fraktul source on GitHub" }),
   ).toHaveAttribute("href", "https://github.com/fraktul/fraktul");
+  await expect(
+    fraktul.getByRole("link", { name: "get Fraktul from npm" }),
+  ).toHaveAttribute("href", "https://www.npmjs.com/package/fraktul");
   await expect(
     page.getByRole("link", { name: "Submit your site on GitHub" }),
   ).toHaveAttribute(

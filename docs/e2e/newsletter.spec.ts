@@ -616,56 +616,85 @@ test.describe("Newsletter", () => {
   // The form is used on phones and in split-screen windows: at every breakpoint, one pixel either side of each,
   // and widths between, the field and its button share a row and a center line, nothing runs off the page, and
   // contrast meets WCAG AA, in light and dark.
-  test("the form holds its layout and contrast at every width, light and dark", async ({
+  test("the form holds its layout and contrast at every width, light and dark, on both pages that place it", async ({
     page,
   }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(300_000);
     const problems: string[] = [];
+    // Each page is loaded once per theme and resized in place: a load per width would trip the test
+    // server's rate limit when the whole suite runs.
     for (const theme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: theme });
-      for (const width of [
-        360, 375, 639, 640, 641, 767, 768, 769, 900, 1023, 1024, 1025, 1280,
-        1440,
-      ]) {
-        await page.setViewportSize({ width, height: 900 });
-        await page.goto("/newsletter");
-        const found = await page.evaluate(() => {
-          const issues: string[] = [];
-          const root = document.documentElement;
-          if (root.scrollWidth > root.clientWidth)
-            issues.push("the page scrolls sideways");
-          const box = (id: string) =>
-            (
-              document.querySelector(`[data-testid="${id}"]`) as HTMLElement
-            ).getBoundingClientRect();
-          const field = box("newsletter-signup-email");
-          const button = box("newsletter-signup-submit");
-          const form = box("newsletter-signup");
-          const middle = (rect: DOMRect) => rect.top + rect.height / 2;
-          if (Math.abs(middle(field) - middle(button)) > 0.5)
-            issues.push("field and button are not on one center line");
-          if (button.left < field.right)
-            issues.push("the button is not beside the field");
-          if (Math.abs(field.height - button.height) > 0.5)
-            issues.push("field and button differ in height");
-          if (field.height < 44 || button.height < 44)
-            issues.push("a target is under 44px");
-          if (field.width < 150) issues.push("the field is under 150px wide");
-          if (button.right > form.right || form.right > root.clientWidth)
-            issues.push("the form runs past its edge");
-          return issues;
-        });
-        await page.evaluate(axeSource);
-        const violations = await page.evaluate(async () => {
-          const { violations } = await (
-            window as unknown as { axe: typeof axe }
-          ).axe.run('[data-testid="newsletter-signup"]', {
-            runOnly: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"],
+      for (const path of ["/newsletter", "/"]) {
+        await page.setViewportSize({ width: 360, height: 900 });
+        await page.goto(path);
+        for (const width of [
+          360, 375, 639, 640, 641, 767, 768, 769, 900, 959, 960, 961, 1023,
+          1024, 1025, 1280, 1440, 1920, 2560, 3840, 5120,
+        ]) {
+          await page.setViewportSize({ width, height: 900 });
+          const found = await page.evaluate(() => {
+            const issues: string[] = [];
+            const root = document.documentElement;
+            if (root.scrollWidth > root.clientWidth)
+              issues.push("the page scrolls sideways");
+            const box = (id: string) =>
+              (
+                document.querySelector(`[data-testid="${id}"]`) as HTMLElement
+              ).getBoundingClientRect();
+            const field = box("newsletter-signup-email");
+            const button = box("newsletter-signup-submit");
+            const form = box("newsletter-signup");
+            const middle = (rect: DOMRect) => rect.top + rect.height / 2;
+            if (Math.abs(middle(field) - middle(button)) > 0.5)
+              issues.push("field and button are not on one center line");
+            if (button.left < field.right)
+              issues.push("the button is not beside the field");
+            if (Math.abs(field.height - button.height) > 0.5)
+              issues.push("field and button differ in height");
+            if (field.height < 44 || button.height < 44)
+              issues.push("a target is under 44px");
+            if (field.width < 150) issues.push("the field is under 150px wide");
+            if (button.right > form.right || form.right > root.clientWidth)
+              issues.push("the form runs past its edge");
+            // On the home page the words sit beside the form, or above it once they no longer fit.
+            const band = document.querySelector(
+              '[data-testid="home-newsletter"]',
+            );
+            // The page that places the form sets its spacing (the component sets none of its own).
+            if (
+              location.pathname === "/newsletter" &&
+              getComputedStyle(
+                document.querySelector('[data-testid="newsletter-signup"]')!,
+              ).marginTop !== "28px"
+            )
+              issues.push("the form lost the page's spacing above it");
+            if (location.pathname === "/" && !band)
+              issues.push("the home page has no newsletter section");
+            const words = band?.querySelector("h2")?.parentElement;
+            if (words) {
+              const text = words.getBoundingClientRect();
+              if (text.right > form.left && text.bottom > form.top)
+                issues.push("the words overlap the form");
+            }
+            return issues;
           });
-          return violations.map((violation) => `axe ${violation.id}`);
-        });
-        for (const issue of [...found, ...violations])
-          problems.push(`${theme} ${width}: ${issue}`);
+          await page.evaluate(axeSource);
+          const violations = await page.evaluate(async () => {
+            const { violations } = await (
+              window as unknown as { axe: typeof axe }
+            ).axe.run(
+              document.querySelector('[data-testid="home-newsletter"]') ??
+                '[data-testid="newsletter-signup"]',
+              {
+                runOnly: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"],
+              },
+            );
+            return violations.map((violation) => `axe ${violation.id}`);
+          });
+          for (const issue of [...found, ...violations])
+            problems.push(`${theme} ${width} ${path}: ${issue}`);
+        }
       }
     }
     expect(problems).toEqual([]);
