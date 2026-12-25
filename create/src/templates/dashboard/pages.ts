@@ -111,6 +111,8 @@ main {
   align-content: start;
   gap: var(--space-3);
   padding: clamp(1.25rem, 3vw, 2.5rem);
+  /* On a very wide screen the page stays in the middle of the space beside the sidebar. */
+  margin-inline: auto;
   max-width: 96rem;
   min-width: 0;
   width: 100%;
@@ -200,6 +202,12 @@ code {
   }
 }
 
+/* A page that is one form: its heading and the form share one column, in the middle. */
+.form-page {
+  grid-template-columns: minmax(0, 34rem);
+  justify-content: center;
+}
+
 /* Present for screen readers, hidden from view. */
 .visually-hidden {
   position: absolute;
@@ -217,6 +225,7 @@ code {
   background: var(--color-surface);
   color: inherit;
   font: inherit;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -556,7 +565,7 @@ select.field {
   <body>
     <app-header />
     <app-sidebar />
-    <main id="main" data-testid="settings-main">
+    <main id="main" data-testid="settings-main" class="form-page">
       <h1>Settings</h1>
       <p class="lede">How the shop is named and when it warns about stock.</p>
       <settings-form />

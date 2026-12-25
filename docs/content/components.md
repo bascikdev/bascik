@@ -66,7 +66,6 @@ Put a `<style>` block above the markup. Bascik scopes it to the component at bui
     padding: 24px;
     background: var(--elevated);
     border: 1px solid var(--border);
-    border-top: 3px solid var(--accent);
     border-radius: 6px;
   }
 
@@ -113,7 +112,6 @@ Put a `<style>` block above the markup. Bascik scopes it to the component at bui
         padding: 24px;
         background: var(--elevated);
         border: 1px solid var(--border);
-        border-top: 3px solid var(--accent);
         border-radius: 6px;
       }
       .bascik__hello-card__kicker {

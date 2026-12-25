@@ -245,8 +245,9 @@ export interface PagesOptions {
 
 export interface ComponentsOptions {
   /**
-   * Hyphenated tags owned by a browser custom element or third-party library,
-   * not by a Bascik component file. Entries are exact tag names or `*` wildcard
+   * Tags owned by a browser custom element or third-party library, or right as
+   * they are though close to a component's name, not by a Bascik component file.
+   * Entries are exact tag names, which may hold an underscore, or `*` wildcard
    * patterns (for example `heading-anchors` or `vendor-*`). Matching tags are
    * left out of the "Unresolved component tag" build warning and the
    * `bascik --check` unmatched-tag findings. Resolution and scoping are
@@ -344,9 +345,25 @@ export interface AssetsOptions {
   symlink: boolean;
 }
 
+/** One group of `robots.txt`: the crawlers it is for, and what they may visit. */
+export interface RobotsRule {
+  /** Crawler names such as `"GPTBot"`, or `"*"` for every crawler no other rule names. */
+  userAgent: string | string[];
+  /** URL paths these crawlers may visit, written as given. Each starts with `/`. */
+  allow?: string | string[];
+  /** URL paths these crawlers are asked not to visit. `"/"` is the whole site. */
+  disallow?: string | string[];
+}
+
+export interface RobotsOptions {
+  /** Written in order, in place of the default "every crawler may visit everything". */
+  rules?: RobotsRule[];
+}
+
 export interface GenerateOptions {
   sitemap: boolean;
-  robots: boolean;
+  /** `true` lets every crawler in; an object writes your own rules. */
+  robots: boolean | RobotsOptions;
   sitemapLastmod: boolean;
   cspHashes: boolean;
   manifest: boolean;

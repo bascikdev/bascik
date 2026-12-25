@@ -156,7 +156,7 @@ const KNOWN_KEYS: Record<string, unknown> = {
   assets: { inlineStyles: null, exclude: null, symlink: null },
   generate: {
     sitemap: null,
-    robots: null,
+    robots: { rules: null },
     sitemapLastmod: null,
     cspHashes: null,
     manifest: null,
@@ -369,6 +369,8 @@ const MOVED_KEY_MESSAGES: Record<string, string> = {
 };
 
 export const PLAUSIBLE_TAG_NAME = /^[a-zA-Z][a-zA-Z0-9-]{0,49}$/;
+/** An exact `components.external` name. A component's name may hold an underscore, so a tag near one may too. */
+export const EXTERNAL_TAG_NAME = /^[a-zA-Z][a-zA-Z0-9_-]{0,49}$/;
 /**
  * A preserve wildcard: 1 to 50 characters from [a-zA-Z0-9-*] containing at
  * least one `*`. `*` is the only metacharacter; consecutive `*` behave as one.
@@ -458,8 +460,8 @@ export const validateConfigShape = (
 
   collectUnknownKeys(raw, KNOWN_KEYS, "", errors);
 
-  const push = (key: string, value: unknown, message: string): void => {
-    errors.push({ key, value, message });
+  const push: Push = (key, value, message, unknownKey) => {
+    errors.push({ key, value, message, unknownKey });
   };
 
   // Protections first: a mistake here changes what the site ships.
@@ -476,6 +478,7 @@ export const validateConfigShape = (
     const value = raw[section];
     if (isPlainObject(value)) validateBooleans(value, section, keys, push);
   }
+  if (isPlainObject(raw.generate)) validateRobots(raw.generate.robots, push);
   if (isPlainObject(raw.scoping) && raw.scoping.attributes !== undefined) {
     const attributes = raw.scoping.attributes;
     if (!isPlainObject(attributes))
@@ -1187,7 +1190,7 @@ export const validateConfigShape = (
       external.forEach((entry, index) => {
         if (
           typeof entry !== "string" ||
-          (!PLAUSIBLE_TAG_NAME.test(entry) &&
+          (!EXTERNAL_TAG_NAME.test(entry) &&
             !PRESERVE_WILDCARD_PATTERN.test(entry))
         ) {
           push(
@@ -1298,7 +1301,12 @@ export const validateConfigShape = (
   return errors;
 };
 
-type Push = (key: string, value: unknown, message: string) => void;
+type Push = (
+  key: string,
+  value: unknown,
+  message: string,
+  unknownKey?: boolean,
+) => void;
 
 /** Top-level sections that only take an object (minify, security and contentSecurityPolicy check their own forms). */
 const OBJECT_SECTIONS = [
@@ -1316,10 +1324,7 @@ const OBJECT_SECTIONS = [
 
 /** Settings that take only true or false, by section. */
 const BOOLEAN_LEAVES: readonly (readonly [string, readonly string[]])[] = [
-  [
-    "generate",
-    ["sitemap", "robots", "sitemapLastmod", "cspHashes", "manifest"],
-  ],
+  ["generate", ["sitemap", "sitemapLastmod", "cspHashes", "manifest"]],
   ["scoping", ["scriptBlocks", "inheritAttributes", "deduplicateCss"]],
   [
     "logging",
@@ -1469,6 +1474,91 @@ const validatePositiveIntegers = (
     if (typeof field !== "number" || !Number.isSafeInteger(field) || field <= 0)
       push(`${prefix}.${key}`, field, "expected a positive whole number");
   }
+};
+
+/**
+ * A crawler's name in robots.txt. RFC 9309 has letters, `-` and `_`; digits and `.` are in names real crawlers
+ * publish, such as MJ12bot and archive.org_bot. With a space, a version or a URL no crawler would match it.
+ */
+const ROBOTS_USER_AGENT = /^(?:\*|[a-zA-Z0-9._-]+)$/;
+
+const ROBOTS_RULE_KEYS = ["userAgent", "allow", "disallow"];
+
+/**
+ * `generate.robots`: true, false, or `{ rules }`. Each value becomes one line
+ * of robots.txt, so a line break, or a `#` (which starts a comment there),
+ * would write something other than what the config says.
+ */
+const validateRobots = (robots: unknown, push: Push): void => {
+  if (robots === undefined || typeof robots === "boolean") return;
+  const key = "generate.robots";
+  if (!isPlainObject(robots)) {
+    push(key, robots, "expected true, false, or an object { rules? }");
+    return;
+  }
+  if (robots.rules === undefined) return;
+  if (!Array.isArray(robots.rules)) {
+    push(
+      `${key}.rules`,
+      robots.rules,
+      "expected an array of { userAgent, allow?, disallow? }",
+    );
+    return;
+  }
+  const toList = (value: unknown): unknown[] =>
+    value === undefined ? [] : Array.isArray(value) ? value : [value];
+  robots.rules.forEach((rule: unknown, index) => {
+    const at = `${key}.rules[${index}]`;
+    if (!isPlainObject(rule)) {
+      push(at, rule, "expected an object { userAgent, allow?, disallow? }");
+      return;
+    }
+    for (const name of Object.keys(rule))
+      if (!ROBOTS_RULE_KEYS.includes(name))
+        push(
+          `${at}.${name}`,
+          undefined,
+          suggestKey(name, ROBOTS_RULE_KEYS, `${at}.`),
+          true,
+        );
+    const names = toList(rule.userAgent);
+    if (
+      names.length === 0 ||
+      !names.every(
+        (name) => typeof name === "string" && ROBOTS_USER_AGENT.test(name),
+      )
+    )
+      push(
+        `${at}.userAgent`,
+        rule.userAgent,
+        'expected a crawler name such as "GPTBot", without spaces or a version, "*" for every other crawler, or an array of names',
+      );
+    for (const field of ["allow", "disallow"] as const) {
+      const paths = toList(rule[field]);
+      if (
+        !paths.every(
+          (path) =>
+            typeof path === "string" &&
+            /^\/[^#\s\u0000-\u001f\u007f]*$/.test(path),
+        )
+      )
+        push(
+          `${at}.${field}`,
+          rule[field],
+          'expected a URL path that starts with "/", or an array of them; write a space as %20 and a # as %23' +
+            // Legal in a robots.txt file, where it means "nothing is disallowed".
+            (field === "disallow" && paths.includes("")
+              ? '. An empty disallow blocks nothing; for the whole site, use allow: "/"'
+              : ""),
+        );
+    }
+    if (toList(rule.allow).length + toList(rule.disallow).length === 0)
+      push(
+        at,
+        rule,
+        'expected allow or disallow; use allow: "/" for the whole site',
+      );
+  });
 };
 
 /** `security`: seven named protections, no master switch. */

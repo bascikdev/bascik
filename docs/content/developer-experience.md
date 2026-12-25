@@ -62,7 +62,7 @@ A syntax error, missing `<body>`, or other page-level transpilation failure does
 
 In development, Bascik displays a **build-error overlay** in the browser immediately via SSE (`event: build-error`). It details the file, line number, and error stack trace, so you do not have to check your terminal.
 
-Fix and save the page normally; the overlay clears automatically and your page refreshes.
+Fix and save the page normally; the overlay clears automatically and your page refreshes. Here a typo in a build script throws a `ReferenceError`:
 
 ![An editor above a browser. A typo in a build script, String changed to Strin, is saved and the browser shows a Bascik Build Error overlay naming the file and the ReferenceError. Restoring the letter and saving dismisses the overlay](/assets/demos/error-overlay@2x.webp)
 

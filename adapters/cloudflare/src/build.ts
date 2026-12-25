@@ -6,6 +6,7 @@
 
 import {
   pageAliasesFor,
+  requestPathsFor,
   type AdapterBuildContext,
   type AdapterBuildResult,
   type SiteGraphJob,
@@ -25,8 +26,10 @@ import {
   CLOUDFLARE_COMPATIBILITY_DATE,
   CLOUDFLARE_COMPATIBILITY_FLAGS,
   PAGES_ROUTES_LIMIT,
+  ROUTE_RULE_MAX_LENGTH,
   classifyNodeBuiltin,
   formatUnsupportedImport,
+  withoutCoveredRules,
   type CompatSettings,
 } from "./compat.js";
 import {
@@ -57,30 +60,61 @@ const withBasePath = (path: string, base: string): string => {
   return path.startsWith("/") ? `${cleanBase}${path}` : `${cleanBase}/${path}`;
 };
 
+/**
+ * The rules that match requests for a path. Cloudflare compares a rule with
+ * the request path as sent, percent-encoded, so `/café` is listed as
+ * `/caf%C3%A9`. Encoding can push a rule past Cloudflare's length limit: it
+ * is then cut and ends in `*`, and the Worker hands a static file that also
+ * matches to the asset layer.
+ *
+ * `wrangler pages dev` reads a rule as a regular expression with only `.`
+ * escaped, so for Pages a rule is cut before a character such as `+` or `(`.
+ */
+const rulesFor = (path: string, variant?: "pages" | "workers"): string[] =>
+  requestPathsFor(path)
+    .map((rule) =>
+      variant === "pages" ? rule.replace(/[$()+[\]^|].*/, "*") : rule,
+    )
+    .map((rule) =>
+      rule.length > ROUTE_RULE_MAX_LENGTH
+        ? `${rule.slice(0, ROUTE_RULE_MAX_LENGTH - 1)}*`
+        : rule,
+    );
+
 export const buildInvocationRoutes = (input: {
   base: string;
   dynamicPagePaths: string[];
   hasApiRoutes: boolean;
   /** A static 404.html exists; its URLs must reach the worker to answer 404. */
   hasStaticNotFoundPage?: boolean;
+  /** Which product matches the rules; without it, they are for Workers. */
+  variant?: "pages" | "workers";
 }): InvocationRoutes => {
-  const include = new Set<string>();
+  const paths = new Set<string>();
   for (const path of input.dynamicPagePaths)
-    for (const alias of pageAliasesFor(path, input.base)) include.add(alias);
+    for (const alias of pageAliasesFor(path, input.base)) paths.add(alias);
   if (input.hasStaticNotFoundPage)
-    for (const alias of pageAliasesFor("/404", input.base)) include.add(alias);
-  if (input.hasApiRoutes) include.add(withBasePath("/api/*", input.base));
-  include.add(withBasePath("/_routes.json", input.base));
-  include.add(withBasePath("/_worker.js", input.base));
-  const sorted = Array.from(include).sort();
+    for (const alias of pageAliasesFor("/404", input.base)) paths.add(alias);
+  if (input.hasApiRoutes) paths.add(withBasePath("/api/*", input.base));
+  paths.add(withBasePath("/_routes.json", input.base));
+  paths.add(withBasePath("/_worker.js", input.base));
+  const sorted = [
+    ...new Set([...paths].flatMap((path) => rulesFor(path, input.variant))),
+  ].sort();
   if (sorted.length > PAGES_ROUTES_LIMIT) {
     return {
-      include: [withBasePath("/*", input.base)],
+      include: withoutCoveredRules(
+        rulesFor(withBasePath("/*", input.base), input.variant),
+      ),
       exclude: [],
       overflowed: true,
     };
   }
-  return { include: sorted, exclude: [], overflowed: false };
+  return {
+    include: withoutCoveredRules(sorted),
+    exclude: [],
+    overflowed: false,
+  };
 };
 
 /**
@@ -384,6 +418,7 @@ export const build = async (
     dynamicPagePaths: Object.keys(graph.pages),
     hasApiRoutes: graph.apiRoutes.length > 0,
     hasStaticNotFoundPage,
+    variant,
   });
 
   // The Workers variant's config is generated before bundling: node:*

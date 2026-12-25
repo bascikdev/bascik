@@ -137,11 +137,15 @@ export function languageServerTargets(
 ): CheckTarget[] {
   const directory = BascikConfig.directory;
   const targets: CheckTarget[] = [];
-  // Pages are markup. Their static assets (.js, .css) are served as they are and are not Bascik source.
+  // Pages and the site's own stylesheets. A page's static scripts are served as they are and are not Bascik source.
   targets.push({
     path: resolve(cwd, directory?.pages ?? "src/pages"),
-    extensions: ["html"],
+    extensions: ["html", "css"],
   });
+  // assets.inlineStyles can name a stylesheet anywhere in the project.
+  const inlineStyles = BascikConfig.assets?.inlineStyles;
+  if (Array.isArray(inlineStyles))
+    for (const file of inlineStyles) targets.push({ path: resolve(cwd, file) });
   for (const root of directory?.components ?? ["src/components"])
     targets.push({ path: resolve(cwd, root) });
   targets.push({
@@ -157,7 +161,7 @@ export function languageServerTargets(
 export const TYPESCRIPT_NEEDS_NEWER_LANGUAGE_SERVER =
   "TypeScript checks skipped: the installed @bascik/language-server is too old to report TypeScript errors. Update it with npm install --save-dev @bascik/language-server@latest";
 
-/** Runs the per-file checks over the project's pages, components, and API routes. */
+/** Runs the per-file checks over the project's pages, stylesheets, components, and API routes. */
 export async function runLanguageServerCheck(
   options: { fix?: boolean; typescript?: boolean; cwd?: string } = {},
 ): Promise<LanguageServerOutcome> {

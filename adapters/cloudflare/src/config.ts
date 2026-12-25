@@ -16,6 +16,7 @@ import { parse as parseTomlRaw, TomlError } from "smol-toml";
 import {
   CLOUDFLARE_COMPATIBILITY_DATE,
   CLOUDFLARE_COMPATIBILITY_FLAGS,
+  withoutCoveredRules,
   type CompatSettings,
 } from "./compat.js";
 
@@ -432,7 +433,7 @@ export function generateWranglerConfig(input: GenerateWranglerConfigInput): {
       const extra = Array.isArray(authoredFirst)
         ? authoredFirst.filter((p): p is string => typeof p === "string")
         : [];
-      first = [...new Set([...runWorkerFirst, ...extra])];
+      first = withoutCoveredRules([...runWorkerFirst, ...extra]);
     }
     return {
       directory: "./public",

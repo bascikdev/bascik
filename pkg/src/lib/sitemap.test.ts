@@ -253,6 +253,82 @@ describe("buildRobotsTxt", () => {
   });
 });
 
+describe("buildRobotsTxt with generate.robots.rules", () => {
+  const SITEMAP = "Sitemap: https://example.com/sitemap.xml";
+
+  /** Whether `crawler` may visit `path`, read as RFC 9309 says: its own group or else `*`, longest match, allow on a tie. */
+  const mayVisit = (robotsTxt: string, crawler: string, path: string) => {
+    const groups = new Map<string, { allow: boolean; path: string }[]>();
+    let names: string[] = [];
+    let inRules = false;
+    for (const line of robotsTxt.split("\n")) {
+      const at = line.indexOf(":");
+      if (at === -1) continue;
+      const field = line.slice(0, at).toLowerCase();
+      const value = line.slice(at + 1).trim();
+      if (field === "user-agent") {
+        if (inRules) names = [];
+        inRules = false;
+        names.push(value.toLowerCase());
+        if (!groups.has(names.at(-1)!)) groups.set(names.at(-1)!, []);
+      } else if (field === "allow" || field === "disallow") {
+        inRules = true;
+        for (const name of names)
+          groups.get(name)!.push({ allow: field === "allow", path: value });
+      }
+    }
+    const group = groups.get(crawler.toLowerCase()) ?? groups.get("*") ?? [];
+    const best = group
+      .filter((rule) => path.startsWith(rule.path))
+      .sort(
+        (a, b) =>
+          b.path.length - a.path.length || Number(b.allow) - Number(a.allow),
+      )[0];
+    return best?.allow ?? true;
+  };
+
+  it("writes the same file as before with no rules", () => {
+    const expected = `User-agent: *\nAllow: /\n\n${SITEMAP}\n`;
+    expect(buildRobotsTxt("https://example.com")).toBe(expected);
+    expect(buildRobotsTxt("https://example.com", "/", [])).toBe(expected);
+  });
+
+  it("writes one group per rule, in order, then the sitemap", () => {
+    expect(
+      buildRobotsTxt("https://example.com", "/", [
+        { userAgent: ["GPTBot", "CCBot"], disallow: "/" },
+        { userAgent: "*", allow: "/drafts/open", disallow: ["/drafts/", "/x"] },
+      ]),
+    ).toBe(
+      "User-agent: GPTBot\nUser-agent: CCBot\nDisallow: /\n\n" +
+        "User-agent: *\nAllow: /drafts/open\nDisallow: /drafts/\nDisallow: /x\n\n" +
+        `${SITEMAP}\n`,
+    );
+  });
+
+  const AI = ["GPTBot", "ClaudeBot"];
+  it.each([
+    ["everyone", [], true, true],
+    ["search engines only", [{ userAgent: AI, disallow: "/" }], true, false],
+    ["no one", [{ userAgent: "*", disallow: "/" }], false, false],
+    [
+      "AI crawlers only",
+      [
+        { userAgent: "*", disallow: "/" },
+        { userAgent: AI, allow: "/" },
+      ],
+      false,
+      true,
+    ],
+  ])("a parser reads back: %s", (_name, rules, search, ai) => {
+    const robotsTxt = buildRobotsTxt("https://example.com", "/", rules);
+    expect(mayVisit(robotsTxt, "Googlebot", "/about")).toBe(search);
+    expect(mayVisit(robotsTxt, "GPTBot", "/about")).toBe(ai);
+    expect(mayVisit(robotsTxt, "ClaudeBot", "/about")).toBe(ai);
+    expect(robotsTxt).toContain(SITEMAP);
+  });
+});
+
 describe("composeSiteUrl", () => {
   it.each([
     ["https://example.com", "/", "/about", "https://example.com/about"],
@@ -510,6 +586,21 @@ describe("generateSitemapFiles – early-return branches", () => {
     );
     expect(String(robotsCall?.[1])).not.toContain(
       "https://example.com//sitemap.xml",
+    );
+  });
+
+  it("writes generate.robots.rules with the sitemap address of this build", async () => {
+    process.env.BASCIK_SITE_URL = "https://example.com";
+    (BascikConfig as Record<string, unknown>).generate = {
+      sitemap: false,
+      robots: { rules: [{ userAgent: "GPTBot", disallow: "/" }] },
+    };
+    await generateSitemapFiles();
+    const robotsCall = vi
+      .mocked(writeFile)
+      .mock.calls.find(([f]) => String(f).includes("robots.txt"));
+    expect(robotsCall?.[1]).toBe(
+      "User-agent: GPTBot\nDisallow: /\n\nSitemap: https://example.com/sitemap.xml\n",
     );
   });
 

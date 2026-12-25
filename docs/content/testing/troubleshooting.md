@@ -471,7 +471,7 @@ A third message, `is left unexpanded: the scoped names computed for instance ...
 
 > **Where these show.** The production server and the Cloudflare Worker log none of these.
 
-A misspelled tag shows only in the dev server log: `bascik --check` reads the build's component manifest, so it lists unsupported components but never sees the tags a script returns at request time.
+A misspelled tag shows in the dev server log. `bascik --check` never sees what a script returns at request time, but it reads the script itself: a hyphenated tag written there [one slip from a component's name](/cli#misspelled-component-names) is reported. Any other misspelling shows only in the dev server log.
 
 A site whose components are all unsupported, or that has none, gets no dev log either; use `bascik --check` for the unsupported ones.
 

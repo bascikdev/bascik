@@ -13,7 +13,11 @@ export default defineConfig({
     watchPaths: ["content/", "src/lib/"],
     exec: [
       // Both read the finished dist/, so they run after compilation.
-      { script: "scripts/feed.ts", phase: "post", watch: ["content/"] },
+      {
+        script: "scripts/feed.ts",
+        phase: "post",
+        watch: ["content/", "src/lib/"],
+      },
       { script: "scripts/llms-txt.ts", phase: "post" },
     ],
   },

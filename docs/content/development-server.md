@@ -107,7 +107,7 @@ When a syntax error, build script failure, or invalid component reference occurs
 - **Errors at Startup:** If a component fails to compile when the dev server starts, the server keeps running and the error overlay names the file and line; save a fix and the page loads.
 - **Keyboard and Screen Readers:** The overlay is a modal alert dialog named "Bascik Build Error". It moves focus to its Dismiss button, Escape closes it, and focus returns to where it was. The next error opens it again. While the connection is down, the reconnect banner is a polite status message, so screen readers announce it without moving focus.
 
-A typo in a build script, then the fix:
+A typo in a build script raises a `ReferenceError`; saving the fix dismisses the overlay:
 
 ![An editor above a browser. A typo in a build script, String changed to Strin, is saved and the browser shows a Bascik Build Error overlay naming the file and the ReferenceError. Restoring the letter and saving dismisses the overlay](/assets/demos/error-overlay@2x.webp)
 
