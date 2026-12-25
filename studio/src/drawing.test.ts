@@ -2,6 +2,7 @@ import { Worker } from "node:worker_threads";
 import { expect, test, vi } from "vitest";
 import { readDrawing, writeDrawing, type CleanPicture } from "./drawing.ts";
 import {
+  COSTLY,
   ENDLESS,
   HOSTILE,
   ordinary,
@@ -215,7 +216,9 @@ test("what is written is no larger than what may be read", async () => {
   expect(refused(Buffer.from(text, "latin1"))).toBe("photo-too-large");
   // Just under it, a long text is whole, over the ends of its pieces too.
   const long = `${"a>😀".repeat(100_000)}é`;
-  expect(await written(svg(`<text>${long}</text>`))).toContain(
+  const page = (inside: string) =>
+    svg(inside).replace("0 0 40 30", "0 0 4000 3000");
+  expect(await written(page(`<text>${long}</text>`))).toContain(
     `<text>${long.replaceAll(">", "&gt;")}</text>`,
   );
 }, 60_000);
@@ -246,6 +249,123 @@ test.each(ENDLESS)(
     expect(performance.now() - started).toBeLessThan(2_000);
   },
 );
+
+const isTaken = (text: string): boolean => {
+  const drawing = readDrawing(Buffer.from(text));
+  if (!("refused" in drawing)) return true;
+  expect(drawing.refused).toBe("photo-too-large");
+  return false;
+};
+
+test.each(COSTLY)(
+  "what covers many pixels is refused when it is too many: %s",
+  (_, many, make) => {
+    expect(isTaken(make(many))).toBe(false);
+    expect(isTaken(make(0))).toBe(true);
+  },
+);
+
+/** So many of `part`, each at its own place: a small one may be shown, and
+    one as large as the drawing may not. */
+const often = (part: string, root = "") =>
+  svg(part + '<use href="#a"/>'.repeat(30_000), root);
+
+test("a shape counts for the share of the drawing it covers", () => {
+  for (const [small, large] of [
+    ["M0 0L.2 0 .2 .2z", "M0 0L40 0 40 30z"],
+    ["m9 9 .2 0v.2h-.2z", "m0 0 40 0v30h-40z"],
+    ["M9 9q.1 0 .2.1", "M0 0q40 0 40 30"],
+    ["M9 9c.1.1.2 0 .2.1", "M0 0c0 30 40 30 9 9"],
+    // It goes on from the point before, far away.
+    ["M9 9q0 .1.1.1t.1 0", "M9 9Q40 30 9 9T9 9T9 9T9 9"],
+    ["M9 9c0 0 .1.1.1.1s.1 0 .1.1", "M9 9C9 9 40 30 9 9S9 9 9 9"],
+    // The signs of an arc without a space, and one that is made to fit.
+    ["M9 9a.1.1 0 01.1.1", "M9 9a15 15 0 1129 9"],
+    ["M9 9a.1.1 0 0 1 .1.1", "M9 9a.001 20 0 0 1 .5 0"],
+  ]) {
+    expect(isTaken(often(`<path id="a" d="${small}"/>`)), small).toBe(true);
+    expect(isTaken(often(`<path id="a" d="${large}"/>`)), large).toBe(false);
+  }
+  for (const [small, large] of [
+    [
+      '<rect id="a" width=".2" height=".2"/>',
+      '<rect id="a" width="100%" height="9"/>',
+    ],
+    ['<circle id="a" r=".1"/>', '<circle id="a" r="20"/>'],
+    ['<ellipse id="a" rx=".1"/>', '<ellipse id="a" rx="20" ry="15"/>'],
+    ['<line id="a" x2=".2" y2=".1"/>', '<line id="a" x2="40" y2="30"/>'],
+    [
+      '<polygon id="a" points="0 0 .1 0 0 .1"/>',
+      '<polygon id="a" points="0 0 40 0 0 30"/>',
+    ],
+    [
+      '<path id="a" d="M9 9h.2"/>',
+      '<path id="a" d="M9 9h.2" stroke-width="40"/>',
+    ],
+    [
+      '<text id="a" font-size="1"/>',
+      '<text id="a" font-size="30">Books</text>',
+    ],
+  ]) {
+    expect(isTaken(often(small!)), small).toBe(true);
+    expect(isTaken(often(large!)), large).toBe(false);
+  }
+}, 60_000);
+
+test("what makes a small part large counts", () => {
+  const dot = '<path id="a" d="M0 0h.2v.2z"/>';
+  const inside = (open: string) =>
+    often(`<defs/><g id="a" ${open}>${dot.replace(' id="a"', "")}</g>`);
+  expect(isTaken(inside(""))).toBe(true);
+  // A turn, a move and a smaller size change nothing.
+  for (const same of [
+    'transform="translate(900 9) rotate(45) scale(.5)"',
+    'transform="matrix(.7071 .7071 -.7071 .7071 9 9)"',
+    'style="transform:translate(9px,50%) rotate(1rad)"',
+  ]) {
+    expect(isTaken(inside(same)), same).toBe(true);
+  }
+  for (const large of [
+    'transform="scale(200)"',
+    'transform="matrix(200 0 0 200 0 0)"',
+    'transform="skewX(89.9)"',
+    'style="transform:scale(200)"',
+    'style="transform:scale(20000%)"',
+    'style="scale:200"',
+  ]) {
+    expect(isTaken(inside(large)), large).toBe(false);
+  }
+  for (const [part, root] of [
+    // By a style, or a view box inside the drawing.
+    [`<style>path{transform:scale(200)}</style>${dot}`],
+    [`<style>path{r:200px}</style>${dot}`],
+    [
+      '<symbol id="s" viewBox="0 0 .2 .2"><path d="M0 0h.2v.2z"/></symbol><g id="a"><use href="#s" width="40" height="30"/></g>',
+    ],
+    [
+      '<svg id="a" width="40" height="30" viewBox="0 0 .2 .2"><path d="M0 0h.2v.2z"/></svg>',
+    ],
+    // Shown with its middle only.
+    [dot, ' preserveAspectRatio="xMidYMid slice"'],
+  ] as [string, string?][]) {
+    expect(isTaken(often(part, root)), part).toBe(false);
+  }
+  // A symbol in a small size is small.
+  const symbol =
+    '<symbol id="s" viewBox="0 0 9 9"><path d="M0 0h9v9z"/></symbol><g id="a"><use href="#s" width=".2" height=".2"/></g>';
+  expect(isTaken(often(symbol))).toBe(true);
+}, 60_000);
+
+test("a drawing whose size is not known counts as covered", () => {
+  const dots = often('<path id="a" d="M0 0h.2v.2z"/>');
+  expect(isTaken(dots)).toBe(true);
+  for (const box of ["", "0 0 1e6 1e6px", "0 0 40", "0 0 0x99 0x99"]) {
+    const text = dots
+      .replace("0 0 40 30", box)
+      .replace('width="40" height="30"', "");
+    expect(isTaken(text), box).toBe(false);
+  }
+});
 
 test.each(REPEATING)("a large drawing that repeats is taken: %s", (_, text) => {
   expect(readDrawing(Buffer.from(text))).toHaveProperty("svg");

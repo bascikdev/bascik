@@ -12,6 +12,10 @@ const SIZE = 'viewBox="0 0 40 30" width="40" height="30"';
 export const svg = (inside: string, root = ""): string =>
   `<svg ${NS} xmlns:xlink="http://www.w3.org/1999/xlink" ${SIZE}${root}>${inside}</svg>`;
 
+/** The same with a size of its own, in pixels. */
+const board = (width: number, height: number, inside: string): string =>
+  `<svg ${NS} xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">${inside}</svg>`;
+
 /** The site every hostile drawing asks. A test may put its own there. */
 export const OUTSIDE = "outside.test";
 const OUT = `http://${OUTSIDE}`;
@@ -319,12 +323,16 @@ export const ENDLESS: [string, string][] = [
   ],
   [
     "use, of a line of tiny dashes by a style",
-    nestedUses(3, 10, "<style>path{stroke-dasharray:.001}</style><path/>"),
+    nestedUses(
+      3,
+      10,
+      '<style>path{stroke-dasharray:.001}</style><path d="M0 0H400"/>',
+    ),
   ],
   [
     "use, of a long line",
     svg(
-      `<path id="a" d="M0 0${"h1v1".repeat(5_000)}"/>${'<use href="#a"/>'.repeat(600)}`,
+      `<path id="a" d="M0 0${"h1v1".repeat(5_000)}"/>${'<use href="#a"/>'.repeat(4_000)}`,
     ),
   ],
   ...[
@@ -332,7 +340,9 @@ export const ENDLESS: [string, string][] = [
     "<animateMotion><mpath href='#a'/></animateMotion>",
   ].map((follows): [string, string] => [
     `a long line, followed by many: ${follows}`,
-    svg(`<path id="a" d="M0 0${"h1v1".repeat(5_000)}"/>${follows.repeat(600)}`),
+    svg(
+      `<path id="a" d="M0 0${"h1v1".repeat(5_000)}"/>${follows.repeat(4_000)}`,
+    ),
   ]),
   ...Object.keys(HOLDERS).map((kind): [string, string] => [
     `${kind}, by attributes`,
@@ -433,7 +443,7 @@ export const ENDLESS: [string, string][] = [
   [
     "a gradient of many stops",
     svg(
-      `<linearGradient id="g">${"<stop/>".repeat(1000)}</linearGradient><linearGradient id="h" href="#g"/><g fill="url(#h)">${"<path/>".repeat(400)}</g>`,
+      `<linearGradient id="g">${"<stop/>".repeat(1000)}</linearGradient><linearGradient id="h" href="#g"/><g fill="url(#h)">${"<path/>".repeat(2_000)}</g>`,
     ),
   ],
   [
@@ -461,18 +471,18 @@ export const ENDLESS: [string, string][] = [
   ],
   [
     "many rules for all",
-    svg(`<style>${"*{x:y}".repeat(9_000)}</style>${"<g/>".repeat(9_000)}`),
+    svg(`<style>${"*{x:y}".repeat(18_000)}</style>${"<g/>".repeat(18_000)}`),
   ],
   [
     "a long line in a style, for each element",
     svg(
-      `<style>rect{clip-path:polygon(${"1px 2px,".repeat(5_000)}1px 2px)}</style>${"<rect/>".repeat(500)}`,
+      `<style>rect{clip-path:polygon(${"1px 2px,".repeat(5_000)}1px 2px)}</style>${'<rect width="40" height="30"/>'.repeat(500)}`,
     ),
   ],
   [
     "blurs in a style, for each element",
     svg(
-      `<style>rect{filter:${"blur(1px) ".repeat(90)}}</style>${"<rect/>".repeat(500)}`,
+      `<style>rect{filter:${"blur(1px) ".repeat(90)}}</style>${'<rect width="40" height="30"/>'.repeat(500)}`,
     ),
   ],
   [
@@ -489,6 +499,18 @@ export const ENDLESS: [string, string][] = [
       `<marker id="m">${SHAPE.repeat(100)}</marker><path marker-mid="url(#m)"><set attributeName="d" to="M0 0${"h1".repeat(3_000)}"/></path>`,
     ),
   ],
+  [
+    "a shape that is thinned by more than half of the drawing",
+    svg(
+      '<filter id="f"><feMorphology radius="20"/></filter><rect width="40" height="30" filter="url(#f)"/>',
+    ),
+  ],
+  [
+    "a dash that an animation makes as short as nothing",
+    svg(
+      '<path stroke="#000" d="M0 9H40"><animate attributeName="stroke-dasharray" from="1" by="-.99999" dur="1s"/></path>',
+    ),
+  ],
   // Parts that lead back to themselves.
   ["use, of itself", svg('<g id="a"><use href="#a"/></g>')],
   [
@@ -500,41 +522,338 @@ export const ENDLESS: [string, string][] = [
   ["a gradient of itself", svg('<linearGradient id="a" href="#a"/>')],
 ];
 
-/** Large ordinary drawings that repeat much, as maps, charts and pages of
-    words do. */
+/** A shape as large as the drawing. */
+const FULL = 'width="40" height="30"';
+const shown = (part: string) => (n: number) =>
+  svg(part + '<use href="#a"/>'.repeat(n));
+/** A filter on all of the drawing, shown `n` times. */
+const filtered = (steps: string) =>
+  shown(
+    `<filter id="f" x="0" y="0" width="1" height="1">${steps}</filter><g id="a"><rect ${FULL} fill="#0a08" filter="url(#f)"/></g>`,
+  );
+const MOVES =
+  '<circle r="9"><animate attributeName="cx" values="0;40" dur="1s" repeatCount="indefinite"/></circle>';
+/** A line to and fro in the drawing, of so many pieces. */
+const star = (pieces: number): string =>
+  Array.from(
+    { length: pieces },
+    (_, i) => `L${(i * 17) % 40} ${(i * 13) % 30}`,
+  ).join("");
+const GIF = Buffer.from("GIF89a").toString("base64");
+
+/**
+ * Small drawings with few parts whose time grows with the pixels they cover:
+ * their name, how many of the part are too many, and the drawing with `n`.
+ * With enough of it, each kept a page 1,280 pixels wide, two pixels to one,
+ * busy for ten seconds to more than a minute, or took up to 4 GB.
+ */
+export const COSTLY: [string, number, (n: number) => string][] = [
+  ["a blur of 50", 973, shown(`<rect id="a" ${FULL} filter="blur(50px)"/>`)],
+  ["a filter that blurs", 100, filtered('<feGaussianBlur stdDeviation="5"/>')],
+  [
+    "blurs as small as a dot",
+    4_096,
+    shown(
+      '<filter id="f" x="0" y="0" width="1" height="1" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation=".05"/></filter><g id="a" filter="url(#f)"><rect width="1" height="1"/></g>',
+    ),
+  ],
+  [
+    "noise of 255 layers",
+    100,
+    filtered('<feTurbulence baseFrequency=".5" numOctaves="255"/>'),
+  ],
+  ["thinned by 1", 10, filtered('<feMorphology radius="1"/>')],
+  [
+    "20 steps in a filter",
+    822,
+    filtered('<feComposite in2="SourceAlpha"/>'.repeat(20)),
+  ],
+  [
+    "50 layers in a filter",
+    178,
+    filtered(`<feMerge>${"<feMergeNode/>".repeat(50)}</feMerge>`),
+  ],
+  [
+    "a matrix of nine",
+    100,
+    filtered('<feConvolveMatrix order="3" kernelMatrix="1 1 1 1 1 1 1 1 1"/>'),
+  ],
+  [
+    "a pattern of small tiles",
+    9_233,
+    shown(
+      `<pattern id="p" width=".5" height=".5" patternUnits="userSpaceOnUse"><rect width=".3" height=".3"/></pattern><rect id="a" ${FULL} fill="url(#p)"/>`,
+    ),
+  ],
+  [
+    "a pattern whose tile is as large as the drawing",
+    224,
+    shown(
+      `<pattern id="p" width="1" height="1"><circle r="9"/></pattern><rect id="a" ${FULL} fill="url(#p)"/>`,
+    ),
+  ],
+  [
+    "a mask",
+    4_442,
+    shown(
+      `<mask id="m"><rect ${FULL}/></mask><rect id="a" ${FULL} mask="url(#m)"/>`,
+    ),
+  ],
+  [
+    "a gradient as a mask",
+    300,
+    shown(
+      `<style>.a{mask-image:linear-gradient(red,#0000)}</style><rect id="a" class="a" ${FULL}/>`,
+    ),
+  ],
+  [
+    "a clip of 200 shapes",
+    250,
+    shown(
+      `<clipPath id="c">${'<circle cx="20" cy="15" r="14"/>'.repeat(200)}</clipPath><rect id="a" ${FULL} clip-path="url(#c)"/>`,
+    ),
+  ],
+  [
+    "a clip drawn in a style",
+    25_600,
+    shown(
+      `<style>.a{clip-path:path("M0 0${star(60)}")}</style><rect id="a" class="a" ${FULL}/>`,
+    ),
+  ],
+  [
+    "a line to and fro",
+    8_320,
+    shown(`<path id="a" fill="none" stroke="red" d="M0 0${star(300)}"/>`),
+  ],
+  [
+    "wide dashes",
+    300,
+    shown(
+      '<path id="a" stroke="#000" stroke-width="30" stroke-linecap="round" stroke-dasharray=".1" d="M0 9C20 0 20 30 40 9"/>',
+    ),
+  ],
+  [
+    "a word with 20 shadows",
+    100,
+    shown(
+      `<style>text{text-shadow:${Array(20).fill("0 0 9px red").join()}}</style><text id="a" y="20">Books</text>`,
+    ),
+  ],
+  [
+    "a photo, each time in another size",
+    11_325,
+    (n) =>
+      svg(
+        `<image id="a" ${FULL} href="data:image/png;base64,${PACKED}"/>${Array.from({ length: n }, (_, i) => `<use href="#a" transform="scale(${1 - i / 1e6})"/>`).join("")}`,
+      ),
+  ],
+  [
+    "a colored letter as large as the drawing",
+    500,
+    shown('<text id="a" y="28" font-size="30">\u{1f4da}</text>'),
+  ],
+  [
+    "words, each letter turned",
+    10_000,
+    shown(
+      '<text id="a" x="1 9 17 25 33" y="25" font-size="16" rotate="1 2 3 4 5">Books</text>',
+    ),
+  ],
+  [
+    "blurs at the top of a very long drawing",
+    1_000,
+    (n) =>
+      board(
+        40,
+        3_000,
+        `<filter id="f" x="0" y="0" ${FULL} filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation=".5"/></filter>${`<rect ${FULL} filter="url(#f)"/>`.repeat(n)}`,
+      ),
+  ],
+  [
+    "blurs at the start of a very wide drawing",
+    1_000,
+    (n) =>
+      board(
+        4_000,
+        30,
+        `<filter id="f" x="0" y="0" ${FULL} filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation=".5"/></filter>${`<rect ${FULL} filter="url(#f)"/>`.repeat(n)}`,
+      ),
+  ],
+  [
+    "a blur far wider than its place",
+    400,
+    shown(
+      '<filter id="f" x="0" y="0" width="1" height="1" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="2"/></filter><g id="a" filter="url(#f)"><rect width="1" height="1"/></g>',
+    ),
+  ],
+  [
+    "a wide blur after a name with a sign in it",
+    400,
+    shown(
+      `<style>.a{filter:url("#b;") blur(9px)}</style><rect id="a" class="a" width="1" height="1"/>`,
+    ),
+  ],
+  [
+    "a shift by another picture",
+    120,
+    filtered('<feDisplacementMap in2="SourceGraphic" scale="20"/>'),
+  ],
+  [
+    "a light",
+    50,
+    filtered(
+      '<feDiffuseLighting><feDistantLight azimuth="5"/></feDiffuseLighting>',
+    ),
+  ],
+  [
+    "a change of colors",
+    400,
+    shown(`<rect id="a" ${FULL} filter="brightness(.5)"/>`),
+  ],
+  [
+    "groups that shine through",
+    4_000,
+    shown(`<g id="a" opacity=".5"><rect ${FULL}/><rect ${FULL}/></g>`),
+  ],
+  [
+    "a shape mixed with what is behind it",
+    1_000,
+    shown(`<rect id="a" ${FULL} style="mix-blend-mode:hue"/>`),
+  ],
+  [
+    "a waved line under a word",
+    1_200,
+    shown('<text id="a" y="20" text-decoration="underline wavy">Books</text>'),
+  ],
+  [
+    "a gradient on a small shape made large",
+    1_000,
+    shown(
+      '<linearGradient id="g"><stop/></linearGradient><g id="a" fill="url(#g)"><path transform="scale(200)" d="M0 0h.2v.2z"/></g>',
+    ),
+  ],
+  [
+    "words made large by their group",
+    2_000,
+    (n) =>
+      board(
+        800,
+        600,
+        `<style>g{font-size:40em}</style><g>${"<text>Books</text>".repeat(n)}</g>`,
+      ),
+  ],
+  [
+    "dashes measured in a length of their own",
+    400,
+    shown(
+      '<path id="a" stroke="#000" pathLength="5000" stroke-dasharray="1" d="M0 9H40"/>',
+    ),
+  ],
+  [
+    "dashes as short as on the screen",
+    300,
+    shown(
+      '<path id="a" stroke="#000" vector-effect="non-scaling-stroke" stroke-dasharray=".5" d="M0 9H40"/>',
+    ),
+  ],
+  [
+    "a dot that an animation makes large",
+    3_000,
+    shown(
+      '<circle id="a" r=".1"><animate attributeName="r" values=".1;40" dur="1s"/></circle>',
+    ),
+  ],
+  ["shapes as large as the drawing", 100_000, shown(`<rect id="a" ${FULL}/>`)],
+  [
+    "blurs that stand in the file",
+    1_000,
+    (n) => svg(`<rect ${FULL} filter="blur(50px)"/>`.repeat(n)),
+  ],
+  [
+    "very short dashes that stand in the file",
+    5_000,
+    (n) =>
+      svg(
+        `<g stroke="#000" stroke-dasharray=".001">${'<path d="M0 9h.5"/>'.repeat(n)}</g>`,
+      ),
+  ],
+  [
+    "gradients behind the drawing",
+    1_000,
+    (n) =>
+      svg(
+        "",
+        ` style="background:${Array(n).fill("radial-gradient(red,#0000)").join()}"`,
+      ),
+  ],
+  [
+    "a blur, beside something that moves",
+    100,
+    shown(`${MOVES}<rect id="a" width="4" height="3" filter="blur(.1px)"/>`),
+  ],
+  [
+    "a mask, beside something that a style moves",
+    100,
+    shown(
+      `<style>@keyframes k{to{opacity:.5}}circle{animation:k 1s infinite}</style><circle r="9"/><mask id="m"><rect ${FULL}/></mask><rect id="a" ${FULL} mask="url(#m)"/>`,
+    ),
+  ],
+  [
+    "a mask, beside a picture that moves",
+    100,
+    shown(
+      `<image width="9" height="9" href="data:image/gif;base64,${GIF}"/><mask id="m"><rect ${FULL}/></mask><rect id="a" ${FULL} mask="url(#m)"/>`,
+    ),
+  ],
+];
+
+const many = (length: number, make: (i: number) => string): string =>
+  Array.from({ length }, (_, i) => make(i)).join("");
+
+/** Large ordinary drawings that repeat much, as maps, charts, boards and
+    pages of words do, in the size and the places such a drawing has. */
 export const REPEATING: [string, string][] = [
   [
     "a page of 6,000 letters from a PDF",
-    svg(
-      `<defs>${Array.from({ length: 90 }, (_, i) => `<g id="glyph-0-${i}"><path d="${"M 9.8 12.4 C 9.8 14.2 8.1 15.9 6.2 15.9 L 1.1 15.9 ".repeat(8)}"/></g>`).join("")}</defs>${Array.from({ length: 6_000 }, (_, i) => `<g fill="rgb(0%,0%,0%)" fill-opacity="1"><use xlink:href="#glyph-0-${i % 90}" x="${i % 400}" y="${i % 300}"/></g>`).join("")}`,
+    board(
+      612,
+      792,
+      `<defs>${many(90, (i) => `<g id="glyph-0-${i}"><path d="${"M 4.9 -6.2 C 4.9 -7.1 4 -7.9 3.1 -7.9 L 0.5 -7.9 ".repeat(8)}"/></g>`)}</defs>${many(6_000, (i) => `<g fill="rgb(0%,0%,0%)" fill-opacity="1"><use xlink:href="#glyph-0-${i % 90}" x="${50 + (i % 85) * 6}" y="${60 + Math.floor(i / 85) * 9.5}"/></g>`)}`,
     ),
   ],
   [
     "a chart of 20,000 points",
-    svg(
-      `<style>*{stroke-linejoin: round; stroke-linecap: butt}</style><defs><path id="m1" d="M 0 3 C 0.795609 3 1.55874 2.683901 2.12132 2.12132 C 2.683901 1.55874 3 0.795609 3 0 Z" style="stroke: #1f77b4"/><clipPath id="c"><rect width="400" height="300"/></clipPath></defs><g clip-path="url(#c)">${Array.from({ length: 20_000 }, (_, i) => `<use xlink:href="#m1" x="${i % 400}" y="${i % 299}" style="fill: #1f77b4; stroke: #1f77b4"/>`).join("")}</g>`,
+    board(
+      800,
+      600,
+      `<style>*{stroke-linejoin: round; stroke-linecap: butt}</style><defs><path id="m1" d="M 0 3 C 0.795609 3 1.55874 2.683901 2.12132 2.12132 C 2.683901 1.55874 3 0.795609 3 0 Z" style="stroke: #1f77b4"/><clipPath id="c"><rect width="800" height="600"/></clipPath></defs><g clip-path="url(#c)">${many(20_000, (i) => `<use xlink:href="#m1" x="${(i * 7) % 800}" y="${(i * 13) % 599}" style="fill: #1f77b4; stroke: #1f77b4"/>`)}</g>`,
     ),
   ],
   [
     "a map of 30,000 shapes and 3,000 signs",
-    svg(
-      `<style>.road{fill:none;stroke:#888;stroke-dasharray:4 2}.park{fill:url(#hatch)}.sign{fill:#24c}</style><defs><clipPath id="c"><rect width="400" height="300"/></clipPath><pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse"><path stroke="#0a0" d="M0 0L4 4"/></pattern><symbol id="s" viewBox="0 0 9 9">${'<path class="sign" d="M0 0L9 9H0z"/>'.repeat(8)}</symbol></defs><g clip-path="url(#c)">${'<path class="road" d="M1.5 2.25L30.1 40.2 55 61 70 80 99 120"/>'.repeat(28_000)}${'<path class="park" d="M1.5 2.25L30.1 40.2 55 61z"/>'.repeat(2_000)}${'<use href="#s" width="9" height="9"/>'.repeat(3_000)}</g>`,
+    board(
+      2_000,
+      1_500,
+      `<style>.road{fill:none;stroke:#888;stroke-dasharray:4 2}.park{fill:url(#hatch)}.sign{fill:#24c}</style><defs><clipPath id="c"><rect width="2000" height="1500"/></clipPath><pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse"><path stroke="#0a0" d="M0 0L4 4"/></pattern><symbol id="s" viewBox="0 0 9 9">${'<path class="sign" d="M0 0L9 9H0z"/>'.repeat(8)}</symbol></defs><g clip-path="url(#c)">${many(28_000, (i) => `<path class="road" d="M${(i * 7) % 1_960} ${(i * 11) % 1_460}l9.5 12.25 8 7.5 6-3 9 11"/>`)}${many(2_000, (i) => `<path class="park" d="M${(i * 37) % 1_960} ${(i * 53) % 1_460}l28.6 38 24.9 -20.8z"/>`)}${many(3_000, (i) => `<use href="#s" x="${(i * 29) % 1_990}" y="${(i * 31) % 1_490}" width="9" height="9"/>`)}</g>`,
     ),
   ],
   [
     "a board of 500 cards with shadows",
-    svg(
-      Array.from(
-        { length: 500 },
-        (_, i) =>
-          `<g filter="url(#f${i})"><rect width="90" height="60" rx="8" fill="#fff"/></g><defs><filter id="f${i}" width="100" height="70" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="b"/><feColorMatrix in="SourceAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="h"/><feOffset dy="4"/><feGaussianBlur stdDeviation="6"/><feComposite in2="h" operator="out"/><feColorMatrix values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.25 0"/><feBlend in2="b" result="e"/><feBlend in="SourceGraphic" in2="e"/></filter></defs>`,
-      ).join(""),
+    board(
+      2_750,
+      1_600,
+      many(500, (i) => {
+        const [x, y] = [10 + (i % 25) * 110, 10 + Math.floor(i / 25) * 80];
+        return `<g filter="url(#f${i})"><rect x="${x}" y="${y}" width="90" height="60" rx="8" fill="#fff"/></g><defs><filter id="f${i}" x="${x - 12}" y="${y - 8}" width="114" height="84" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="b"/><feColorMatrix in="SourceAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="h"/><feOffset dy="4"/><feGaussianBlur stdDeviation="6"/><feComposite in2="h" operator="out"/><feColorMatrix values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.25 0"/><feBlend in2="b" result="e"/><feBlend in="SourceGraphic" in2="e"/></filter></defs>`;
+      }),
     ),
   ],
   [
     "a graph of 5,000 arrows",
-    svg(
-      `<marker id="a" markerWidth="9" markerHeight="9" orient="auto"><path d="M0 0L9 4.5 0 9z" fill="context-stroke"/></marker><g stroke="#333" marker-end="url(#a)">${'<path d="M9 9C40 20 60 80 99 120"/>'.repeat(5_000)}</g>`,
+    board(
+      1_600,
+      1_200,
+      `<marker id="a" viewBox="0 0 9 9" markerWidth="9" markerHeight="9" orient="auto"><path d="M0 0L9 4.5 0 9z" fill="context-stroke"/></marker><g stroke="#333" marker-end="url(#a)">${many(5_000, (i) => `<path d="M${(i * 7) % 1_500} ${(i * 11) % 1_080}c31 11 51 71 90 111"/>`)}</g>`,
     ),
   ],
   [
@@ -542,6 +861,22 @@ export const REPEATING: [string, string][] = [
     svg(
       `${SHAPE.repeat(500)}<defs><linearGradient id="g"><stop/></linearGradient></defs>`,
       ' fill="url(#g)"',
+    ),
+  ],
+  [
+    "a picture of 12 soft lights and a grain",
+    board(
+      1_200,
+      800,
+      `${many(12, (i) => `<circle cx="${i * 100}" cy="${(i * 170) % 800}" r="120" fill="#${i + 100}" filter="url(#f${i})"/><filter id="f${i}" x="${i * 100 - 220}" y="${((i * 170) % 800) - 220}" width="440" height="440" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="50"/></filter>`)}<filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="3"/></filter><rect width="1200" height="800" filter="url(#n)" opacity=".2"/>`,
+    ),
+  ],
+  [
+    "a sign that turns",
+    board(
+      400,
+      300,
+      `<g><animateTransform attributeName="transform" type="rotate" from="0 200 150" to="360 200 150" dur="2s" repeatCount="indefinite"/>${many(40, (i) => `<path d="M${i * 9} 9l9 30" stroke="#24c" stroke-dasharray="1 150"><animate attributeName="stroke-dasharray" values="1 150;90 150" dur="2s"/></path>`)}</g>`,
     ),
   ],
 ];

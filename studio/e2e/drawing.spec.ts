@@ -5,9 +5,9 @@ import sharp from "sharp";
 import { readDrawing, writeDrawing } from "../src/drawing.ts";
 import { cleanWith } from "../src/media-convert.ts";
 import {
+  COSTLY,
   HOSTILE,
   madeUp,
-  nestedUses,
   numbers,
   ordinary,
   OUTSIDE,
@@ -23,6 +23,9 @@ import {
 
 const COUNT = Number(process.env.DRAWINGS ?? 12000);
 const SEED = Number(process.env.SEED ?? 1);
+/** Three times the slowest on a busy Mac, in milliseconds. What is refused
+    took longer, or never ended. */
+const SOON = 30_000;
 
 let server: Server;
 let port = 0;
@@ -122,33 +125,67 @@ test("no drawing we wrote runs or asks for anything", async ({ page }) => {
   }
 });
 
-test("a drawing we take is drawn soon, however often its parts repeat", async ({
-  page,
+test("the largest drawing we take is drawn soon on a wide page", async ({
+  browser,
 }) => {
-  const blurred =
-    '<g filter="blur(3px)"><rect width="40" height="30"/></g><path/>';
-  const most = (inside?: string): string => {
-    let taken = "";
-    for (let levels = 1; ; levels++) {
-      const drawing = readDrawing(Buffer.from(nestedUses(levels, 2, inside)));
-      if ("refused" in drawing) return taken;
-      taken = drawing.svg;
-    }
+  test.setTimeout(900_000);
+  // As large as on a page: 1,280 pixels wide, two pixels to one. The time of
+  // a blur or a pattern grows with the pixels, so a small one says nothing.
+  const context = await browser.newContext({
+    viewport: { width: 1_280, height: 800 },
+    deviceScaleFactor: 2,
+  });
+  const taken = (text: string): string | null => {
+    const drawing = readDrawing(Buffer.from(text));
+    // A picture is told apart by its number, and is not drawn here.
+    return "refused" in drawing ? null : drawing.svg.replace(/\0\d+\0/g, "");
   };
-  for (const [name, text] of [
-    ["the most of nested parts", most()],
-    ["the most of nested blurs", most(blurred)],
-    ...REPEATING,
-  ] as const) {
-    expect(text).not.toBe("");
+  /** With as many of its parts as are still taken, to one in twenty. */
+  const most = (many: number, make: (n: number) => string): string => {
+    let [few, tooMany] = [0, many];
+    while (tooMany - few > Math.max(1, few / 20)) {
+      const next = Math.floor((few + tooMany) / 2);
+      if (taken(make(next)) === null) tooMany = next;
+      else few = next;
+    }
+    return taken(make(few))!;
+  };
+  const drawings = [
+    ...COSTLY.map(([name, many, make]) => [name, most(many, make)] as const),
+    ...REPEATING.map(([name, text]) => [name, taken(text)!] as const),
+  ];
+  const slow: string[] = [];
+  for (const [name, text] of drawings) {
+    shown = text;
+    const page = await context.newPage();
+    await page.setContent(
+      '<body style="margin:0;height:9000px"><img style="width:100%"></body>',
+    );
     const started = performance.now();
-    expect(await asksFor(page, text), name).toEqual([]);
-    await page.screenshot();
-    const took = performance.now() - started;
-    console.log(`${name}: ${Math.round(took)} ms`);
-    // Ten times what it took on a busy Mac; what is refused never ends.
-    expect(took, name).toBeLessThan(20_000);
+    await page.evaluate(async (address) => {
+      const image = document.querySelector("img")!;
+      image.src = address;
+      await new Promise((done, failed) => {
+        image.onload = done;
+        image.onerror = failed;
+      });
+    }, `http://127.0.0.1:${port}/drawing/${++opened}`);
+    await page.screenshot({ timeout: 60_000 }).catch(() => undefined);
+    const drawn = performance.now() - started;
+    // And the page can still be moved.
+    await page.mouse.wheel(0, 100);
+    await page
+      .waitForFunction(() => scrollY > 0, null, { timeout: 60_000 })
+      .catch(() => undefined);
+    const moved = performance.now() - started - drawn;
+    console.log(
+      `${name}: drawn in ${Math.round(drawn)} ms, moved after ${Math.round(moved)} ms`,
+    );
+    if (drawn + moved > SOON) slow.push(name);
+    await page.close();
   }
+  await context.close();
+  expect(slow).toEqual([]);
 });
 
 test("an ordinary drawing looks the same before and after", async ({

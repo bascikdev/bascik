@@ -14,7 +14,7 @@
  * | A piece of a web page, any other address outside the drawing | refused |
  * | A style with a backslash, or a function or at-rule not listed | refused |
  * | A font inside the file, and anything else not known | refused         |
- * | Parts that are drawn again and again (MAX_DRAWN_AGAIN) | refused      |
+ * | More than a browser draws soon (MAX_DRAWN)       | refused            |
  *
  * What would change the picture is refused, never left out, so a person
  * does not lose a part without knowing. One thing can still differ: a style
@@ -26,9 +26,8 @@
  * page it was shown on and took 8 GB. What a browser would draw is therefore
  * added up before a drawing is taken ("How much is drawn").
  *
- * What is not added up: how long one element takes by itself, which grows
- * with the file and not faster. And an animation is drawn again for every
- * frame.
+ * A blur, a filter or a very short dash that stands in the file counts the
+ * same as one that is shown again, and one that moves may take far less.
  *
  * This file runs by itself, with nothing but Node and `saxes`, because a
  * second program carries the same bytes. It is one pass: the time and the
@@ -61,15 +60,21 @@ const MAX_SELECTOR_LETTERS = 1_000_000;
     drawn. A map of 200,000 shapes, each with ten values, has four million. */
 const MAX_MARKS = 5_000_000;
 /**
- * How much may be drawn beside what stands in the file once, in plain shapes
- * ("How much is drawn"). Measured in Chromium on a Mac, 24 December 2026, with
- * the largest drawing of 38 hostile kinds that is still taken: most were drawn
- * in under two seconds and the slowest, of filters as large as the drawing, in
- * six and a half, with less than 500 MB. The most that any of 998 drawings
- * found on that Mac asks for is 20,000; a page of 6,000 letters from a PDF
- * asks for 76,000, and a chart of 20,000 points for 82,000.
+ * How much one drawing may take to draw ("How much is drawn"). Measured in
+ * Chromium with software drawing on a busy Mac, 24 December 2026, with 126
+ * kinds of hostile drawings, each with as many parts as are still taken.
+ * Shown 1,280 pixels wide at two pixels to one, every one was drawn within
+ * 8.1 seconds, 98 of them within five, with at most 1.5 GB; at three pixels
+ * to one the slowest took 19 seconds, and on a phone 390 wide 2.3. Of 957
+ * drawings found on that Mac the most that one asks for is 1,180,000 and the
+ * next 464,000. A map of 33,000 shapes and signs asks for 1,210,000, and a
+ * board of 500 cards with shadows for 1,325,000.
  */
-const MAX_DRAWN_AGAIN = 250_000;
+const MAX_DRAWN = 1_500_000;
+/** The same for one that moves, which is drawn again for every step: the
+    slowest such step took 1.3 seconds. The most that one of those 957 asks
+    for is 2,027. */
+const MAX_DRAWN_MOVING = 100_000;
 /** Illustrator's own has about 1,000 letters. */
 const MAX_DOCTYPE = 20_000;
 /** Each short name stands for up to 300 letters, so they could make a small
@@ -375,7 +380,7 @@ function read(bytes: Uint8Array, hear?: (words: string) => void): Reading {
     if (inside.css !== null) inside.css += words;
     else if (inside.text) {
       out.push(escape(words, room));
-      inside.part!.once += words.length / LETTERS;
+      drawn.words(inside.part!, words);
     }
   };
   parser.on("text", onWords);
@@ -399,6 +404,7 @@ function read(bytes: Uint8Array, hear?: (words: string) => void): Reading {
   // Every picture's address has become a number by now, so one that is left
   // is packed where nobody looks.
   if (/data:image|;base64,/i.test(svg)) refuse("drawing-has-photo");
+  for (const picture of pictures) drawn.picture(picture);
   drawn.mustBeFew();
   return { svg, pictures, ...size };
 }
@@ -656,62 +662,142 @@ function writePart(
 /*
  * Every element is counted, and each time a part is named (`href="#a"`,
  * `fill="url(#a)"`, also in a style), all that the part stands for is counted
- * there again. The unit is one plain shape. Each part is added up once and
- * its sum kept, so the work grows with the file and not with what it draws.
+ * there again. Each part is added up once and its sum kept, so the work grows
+ * with the file and not with what it draws.
+ *
+ * The unit is one small shape, about 18 millionths of a second of a
+ * processor. What an element takes has two halves: a fixed one, and one that
+ * grows with the pixels it covers. A blur as large as the drawing takes as
+ * long as 35,000 small shapes and one behind a card in a corner as long as
+ * 200, so the second half is a price for the whole drawing, times the share
+ * that is covered. The share is worked out from the file's own numbers:
+ *
+ * - A shape covers the box around its line. Letters, line widths and dashes
+ *   take the largest letter, the widest line and the shortest dash found
+ *   anywhere in the drawing, because a style can give them to any element.
+ * - What makes a part larger (`transform`) makes its share larger. What makes
+ *   it smaller is not believed.
+ * - What cannot be known covers all: a size in per cent, a group, a size that
+ *   a style or an animation changes, a view box inside the drawing.
  *
  * It is meant to be no less than what a browser draws, and may be more:
  * every value a style could give counts, also where another one wins, and a
  * selector is known by the last thing it asks for (`.b` of `g > .b:hover`).
  * Parts that lead back to themselves have no end, and are refused.
+ *
+ * Every price was measured in Chromium with software drawing, 1,280 pixels
+ * wide at two pixels to one, 24 December 2026. Properties that were tried and
+ * cost no more than a plain shape have no price: `outline`, `will-change`,
+ * `isolation`, `perspective`, `text-emphasis`, `-webkit-text-stroke`,
+ * `-webkit-box-reflect`, `backdrop-filter`.
  */
 
-/** So many letters of a path or a text take as long as one plain shape. */
+/** So many letters of a path or a value take as long as one small shape. */
 const LETTERS = 40;
-/** So many selectors, tried on one element, do too. */
+/** One letter that is drawn, and one as large as the drawing: a letter, or a
+    colored picture among the letters. */
+const LETTER = { plain: 0.25, wide: 220, colored: 50_000 };
+const COLORED = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/gu;
+/** So many selectors, tried on one element, take as long as one shape. */
 const SELECTORS = 200;
-/** What takes longer than a plain shape, in plain shapes. */
-const BLUR = 200;
-const HEAVY = new Map([
-  ["image", 20],
+/** A shape as large as the drawing. */
+const PAINT = 55;
+/** A line as long as the drawing is wide, where it is no plain box. One that
+    goes to and fro in a shape is all looked at, for its fill and its stroke. */
+const LINE = 8;
+/** What one dash takes more when the line is as wide as the drawing. */
+const WIDE_DASH = 8;
+/** A blur, for the share it covers with all that it reaches around it. */
+const BLUR = 35_000;
+/** A picture, and one as large as the drawing, made smaller from a large
+    photo: each new size is made one after another. */
+const PICTURE = { plain: 1_000, wide: 4_000 };
+/** Growing or thinning a shape looks at every pixel in reach, for every
+    pixel: this at least, and so much more for a reach as wide as the
+    drawing, up to the most that was measured. */
+const MORPH = { least: 30_000, reach: 20_000_000, most: 1_200_000 };
+/** For each number of its matrix. */
+const CONVOLVE = 9_000;
+/** What each step of a filter takes, for the share the filter covers. */
+const STEPS = new Map([
+  ["feFlood", 700],
+  ["feOffset", 4_500],
+  ["feColorMatrix", 5_500],
+  ["feComponentTransfer", 5_500],
+  ["feMerge", 5_500],
+  ["feMergeNode", 2_500],
+  ["feTile", 5_500],
+  ["feBlend", 7_500],
+  ["feComposite", 14_000],
+  ["feImage", 14_000],
+  ["feDisplacementMap", 17_000],
+  ["feDiffuseLighting", 40_000],
+  ["feSpecularLighting", 40_000],
+  ["feTurbulence", 50_000],
   ["feGaussianBlur", BLUR],
-  ["feDropShadow", BLUR],
-  ["feDiffuseLighting", 500],
-  ["feSpecularLighting", 500],
-  ["feDisplacementMap", 500],
-  ["feConvolveMatrix", 25_000],
+  ["feDropShadow", BLUR + 25_000],
 ]);
-/** The same for a property that names a part, beside the part itself. */
-const HEAVY_NAMED = new Map([
-  ["fill", 20],
-  ["stroke", 20],
-  ["mask", 50],
-  ["filter", 50],
+/** What a property that names a part takes, beside the part itself. */
+const NAMES = new Map([
+  ["fill", { plain: 10, wide: 2_000 }],
+  ["stroke", { plain: 10, wide: 2_000 }],
+  ["mask", { plain: 30, wide: 0 }],
+  ["filter", { plain: 200, wide: 0 }],
 ]);
-/** And for a property by itself, unless its value does nothing. A line may
-    have a million dashes, which take 14 ms: only one that is drawn again and
-    again is refused for it, after 250 times. */
-const HEAVY_ALONE = new Map<string, { cost: number; idle: string }>([
-  ["opacity", { cost: 10, idle: "1" }],
-  ["mix-blend-mode", { cost: 10, idle: "normal" }],
-  ["stroke-dasharray", { cost: 1_000, idle: "none" }],
+/** Of a small blur, beside its size. */
+const SMALL_BLUR = 600;
+/** A mask, for the share it covers. */
+const MASK = 2_200;
+/** A pattern keeps a picture of one tile. One as large as the drawing takes
+    20 MB, and 224 of them took 3.7 GB, so this keeps the memory small. */
+const TILE = 60_000;
+/** And a property by itself, unless its value does nothing. */
+const ALONE = new Map([
+  ["opacity", { plain: 10, wide: 400, idle: "1" }],
+  ["mix-blend-mode", { plain: 10, wide: 1_900, idle: "normal" }],
+  ["text-decoration", { plain: 5, wide: 400, idle: "none" }],
+  ["text-decoration-line", { plain: 5, wide: 400, idle: "none" }],
 ]);
+/** Each shadow in the list is a blur. */
+const SHADOWS = words("text-shadow box-shadow");
+/** A function that changes colors, over all that it is for. */
+const TINT = 5_000;
+/** A gradient written in a style is a picture of its own. As a mask, 300 of
+    them took 4 GB. */
+const GRADIENT = 100_000;
+/** A clip that is one plain box, that is shapes, for each more of them, and
+    that is anything else. */
+const CLIP = { box: 30, shapes: 350, each: 35, other: 650 };
+/** A blur looks at three deviations on each side; what is larger than the
+    drawing is cut off, here at four times its size. */
+const REACH = 6;
+const LARGEST = 4;
 /** Letters of one block of a style that count for nothing. A line of any
     length can be written in one, and is drawn for each element it is for. */
 const SHORT_BLOCK = 1_000;
 const SHAPES = words(
   "path rect circle ellipse line polyline polygon text tspan textPath",
 );
+const WORDS = words("text tspan textPath");
 /** They draw with what their `href` names. A `use` stands for it. */
 const BORROWS = words("linearGradient radialGradient pattern filter feImage");
 /** They only follow the line of what it names. */
 const FOLLOWS = words("textPath mpath");
 /** What they say is said of another element. */
 const ANIMATES = words("animate animateMotion animateTransform set");
+/** What can be animated and makes nothing larger. */
+const KEEPS_SIZE = words(`
+  x y cx cy dx dy opacity fill fill-opacity stroke stroke-opacity stroke-width
+  stroke-dasharray stroke-dashoffset stop-color stop-opacity offset color
+  visibility display mask clip-path filter marker-start marker-mid marker-end
+  flood-color flood-opacity seed azimuth elevation`);
+/** What a style can make larger, with a value that is a length. */
+const SIZES =
+  /^(width|height|r|rx|ry|zoom|perspective|font-size-adjust|scale)$/;
 
 /** Sums stop here, so that none becomes too large to count with. */
 const ENDLESS = 1e12;
 const add = (a: number, b: number): number => Math.min(ENDLESS, a + b);
-
 /** How often what a property asks for is drawn: once around the element, or
     for each shape in it, at the ends of each, or at each of their points.
     The shapes take these over. */
@@ -720,28 +806,74 @@ const OFTEN: readonly Often[] = ["once", "shape", "end", "point"];
 const oftenOf = (property: string): Often => {
   if (/^marker-(start|end)/.test(property)) return "end";
   if (property.startsWith("marker")) return "point";
-  return /^(-webkit-)?(mask|clip-path|filter|backdrop-filter|opacity|mix-blend-mode)/.test(
+  return /^(-webkit-)?(mask|clip-path|filter|backdrop-filter|opacity|mix-blend-mode|box-shadow|background)/.test(
     property,
   )
     ? "once"
     : "shape";
 };
 
+/** What is asked for, in units. */
+interface Cost {
+  /** Whatever the size. */
+  plain: number;
+  /** For the share that is covered, where it is known. */
+  pixels: number;
+  /** The same if all were covered: `pixels` never becomes more. */
+  whole: number;
+  /** For all of the drawing, times the share of whoever asks. */
+  wide: number;
+  /** How far it reaches around whoever asks, and how many times larger. */
+  reach: number;
+  times: number;
+}
+const free = (): Cost => ({
+  plain: 0,
+  pixels: 0,
+  whole: 0,
+  wide: 0,
+  reach: 0,
+  times: 1,
+});
+function addCost(all: Cost, more: Partial<Cost>): void {
+  all.plain = add(all.plain, more.plain ?? 0);
+  all.pixels = add(all.pixels, more.pixels ?? 0);
+  all.whole = add(all.whole, more.whole ?? 0);
+  all.wide = add(all.wide, more.wide ?? 0);
+  all.reach = Math.max(all.reach, more.reach ?? 0);
+  all.times = Math.max(all.times, more.times ?? 1);
+}
+/** It covers all, wherever it is asked for. */
+const everywhere = (cost: number): Partial<Cost> => ({
+  pixels: cost,
+  whole: cost,
+});
+
 /** What an element's own values ask for, or one block of a style. */
-interface Asks extends Record<Often, number> {
-  /** What of it an element takes where it stands in the file. */
-  own: Record<Often, number>;
+interface Asks extends Record<Often, Cost> {
   /** The letters of a block. */
   letters: number;
-  /** Parts (`#a`) and a style's own names (`--a`). */
-  names: { name: string; often: Often }[];
+  /** Parts (`#a`) and a style's own names (`--a`), and the property. */
+  names: { name: string; often: Often; property: string }[];
 }
 const nothing = (): Asks => ({
-  ...{ once: 0, shape: 0, end: 0, point: 0 },
-  own: { once: 0, shape: 0, end: 0, point: 0 },
+  once: free(),
+  shape: free(),
+  end: free(),
+  point: free(),
   letters: 0,
   names: [],
 });
+
+/** The box around a line, how long it is, and whether it is a plain box. */
+interface Line {
+  width: number;
+  height: number;
+  length: number;
+  /** How many pieces it has; none when it is a known shape. */
+  pieces: number;
+  square: boolean;
+}
 
 /** One element that is written. */
 interface Part {
@@ -752,49 +884,97 @@ interface Part {
   classes: string;
   href: string;
   asks: Asks;
-  /** What it takes by itself, in plain shapes. */
+  /** What it takes by itself, whatever its size. */
   once: number;
   /** The points of its line, where markers go. */
   points: number;
+  /** Null when it is no shape, or not known. */
+  line: Line | null;
+  /** The length its dashes are measured in, when it says one. */
+  dashed: string;
+  /** Letters that stand in it. */
+  letters: number;
+  /** Those of them that are pictures. */
+  colored: number;
+  /** How many times longer it makes what is in it. */
+  grows: number;
+  /** Its view box, and the size that is fitted into. */
+  view: Size | null;
+  size: Size;
+  /** Of a filter, a mask and a pattern. */
+  area: Area | null;
+  /** In a clip, whose colors are never drawn. */
+  isClip: boolean;
+}
+
+type Size = [width: number, height: number];
+
+/** Where a filter, a mask or a tile is drawn, and what it takes. */
+interface Area {
+  /** The longer side, when it is a number of its own. */
+  side: number;
+  /** When not, so many times whoever asks for it. */
+  times: number;
+  /** How far it looks around that. */
+  reach: number;
+  /** What it takes for all of the drawing, and that at most, when a style or
+      an animation makes its reach larger. */
+  wide: number;
+  most: number;
 }
 
 /** What is drawn for an element or a name, with everything in it. */
 interface Total {
-  cost: number;
+  plain: number;
+  pixels: number;
+  whole: number;
   shapes: number;
-  /** Those of the shapes that stand in it in the file. */
-  standing: number;
+  /** The shares of the shapes together, and what they are at most. */
+  shares: number;
+  most: number;
   points: number;
-  /** The shapes and those of their markers, which may take a line's color. */
-  painted: number;
+  /** The shapes of their markers, which may take a line's color. */
+  marked: number;
   /** How many are inside one another. */
   deep: number;
 }
 const nothingYet = (): Total => ({
-  cost: 0,
+  plain: 0,
+  pixels: 0,
+  whole: 0,
   shapes: 0,
-  standing: 0,
+  shares: 0,
+  most: 0,
   points: 0,
-  painted: 0,
+  marked: 0,
   deep: 0,
 });
+const SUMS = [
+  ...["plain", "pixels", "whole", "shapes"],
+  ...["shares", "most", "points", "marked"],
+] as (keyof Total)[];
 
 /** What an element's values cost each time, by themselves and by what they
     name. */
-interface Costs extends Record<Often, number> {
+interface Costs extends Record<Often, Cost> {
   /** What is painted in the markers. */
-  paintedAtEnd: number;
-  paintedAtPoint: number;
-  /** What of it an element takes where it stands in the file. */
-  own: number;
+  markedAtEnd: number;
+  markedAtPoint: number;
   deep: number;
 }
-const COSTS = [...OFTEN, "paintedAtEnd", "paintedAtPoint", "own"] as const;
 
 /** All blocks of the styles that ask something of the same elements. */
 interface Rules {
   selectors: number;
   blocks: Asks[];
+}
+
+/** What a value draws that names a part or a style's own name. */
+interface Named {
+  cost: Cost;
+  /** Its shapes, which are painted when they are a marker's. */
+  marked: number;
+  deep: number;
 }
 
 /** A part's name in an address. Browsers leave out these letters, and read
@@ -806,6 +986,276 @@ const nameIn = (address: string): string => {
     : name;
 };
 
+const NUMBER = "[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?";
+const PIXELS = new RegExp(`^\\s*(${NUMBER})(?:px)?\\s*$`, "i");
+/** A length, without its sign; endless when it is not in plain numbers. */
+const lengthOf = (value: string | undefined): number =>
+  value === undefined
+    ? 0
+    : Math.abs(Number(PIXELS.exec(value)?.[1] ?? Infinity));
+const IS_NUMBER = new RegExp(`^${NUMBER}$`, "i");
+/** The numbers in a list. */
+const numbersIn = (value: string): number[] =>
+  Array.from(value.matchAll(new RegExp(NUMBER, "gi")), Number);
+/** The largest of them, without its sign. */
+const largestIn = (value: string): number =>
+  numbersIn(value).reduce((most, each) => Math.max(most, Math.abs(each)), 0);
+
+/** How many times longer a `transform` makes a line, or 1: what it makes
+    smaller is not believed, because a shape may be cut off before. */
+function growthOf(transform: string): number {
+  let longer = 1;
+  for (const [, name = "", inside = ""] of transform.matchAll(
+    /([\w-]+)\(([^()]*)\)/g,
+  )) {
+    const does = name.toLowerCase();
+    if (/^(translate(3d|[xyz])?|rotate(3d|[xyz])?)$/.test(does)) continue;
+    const [a = NaN, b = 0, c = 0, d = 1] = numbersIn(inside);
+    if (/[a-df-z%]/i.test(inside.replace(/deg/gi, ""))) return Infinity;
+    if (/^scale[xy]?$/.test(does)) longer *= Math.max(Math.abs(a), Math.abs(b));
+    else if (/^skew[xy]?$/.test(does)) {
+      const lean = (turn: number) => Math.abs(Math.tan((turn * Math.PI) / 180));
+      longer *= 1 + lean(a) + lean(b);
+    } else if (does === "matrix") {
+      const sum = a * a + b * b + c * c + d * d;
+      const apart = sum * sum - 4 * (a * d - b * c) ** 2;
+      longer *= Math.sqrt((sum + Math.sqrt(Math.max(0, apart))) / 2);
+    } else return Infinity;
+  }
+  return longer >= 0 ? Math.max(1, longer) : Infinity;
+}
+
+/** The size of a view box, or null when there is none. One that a browser may
+    read otherwise is as small as nothing, so all in it is endlessly large. */
+function viewOf(box: string): Size | null {
+  if (!box) return null;
+  const each = box.trim().split(/[\s,]+/, 5);
+  const isBox = each.length === 4 && each.every((one) => IS_NUMBER.test(one));
+  return isBox ? [Number(each[2]), Number(each[3])] : [0, 0];
+}
+/** The size an element is given; endless when it is not in plain numbers. */
+const sizeIn = (local: string, value: (name: string) => string): Size =>
+  local === "marker"
+    ? [
+        lengthOf(value("markerWidth") || "3"),
+        lengthOf(value("markerHeight") || "3"),
+      ]
+    : local === "pattern" && value("patternUnits") !== "userSpaceOnUse"
+      ? [Infinity, Infinity]
+      : [lengthOf(value("width") || "x"), lengthOf(value("height") || "x")];
+/** How many times longer a view box makes what is in it, in this size. */
+const fitted = (view: Size, size: Size): number => {
+  const longer = Math.max(size[0] / view[0], size[1] / view[1]);
+  return longer >= 0 ? Math.max(1, longer) : Infinity;
+};
+
+/** Where a filter, a mask or a tile is drawn, from its own numbers. */
+function areaOf(local: string, value: (name: string) => string): Area | null {
+  const cost = { filter: 0, mask: MASK, pattern: TILE }[local];
+  if (cost === undefined) return null;
+  const sides = [value("width"), value("height")];
+  const longer = growthOf(value("patternTransform"));
+  const isOwn = value(`${local}Units`) === "userSpaceOnUse";
+  const longest = Math.max(...sides.map((side) => lengthOf(side || "x")));
+  const times = Math.max(
+    ...sides.map((side) =>
+      side.trim().endsWith("%")
+        ? lengthOf(side.replace("%", "")) / 100
+        : lengthOf(side || "1.2"),
+    ),
+  );
+  // A tile is kept whole, also where it is larger than what it fills.
+  const larger = Math.min(LARGEST, Math.max(1, times * longer) ** 2);
+  const all = isOwn || local !== "pattern" ? cost : cost * larger;
+  return {
+    side: isOwn ? Math.min(Number.MAX_VALUE, longest * longer) : Infinity,
+    times,
+    // Its lengths may be shares of whoever asks for it.
+    reach: value("primitiveUnits") === "objectBoundingBox" ? Infinity : 0,
+    wide: all,
+    most: all,
+  };
+}
+
+/** What a clip takes, for the share of what it clips. */
+function clipOf({ inside }: Part, shapes: number): number {
+  const isShapes = inside.every(
+    ({ local, line }) => line !== null && local !== "image",
+  );
+  if (!isShapes) return CLIP.other + CLIP.each * shapes;
+  return inside.length < 2 && (inside[0]?.line?.square ?? true)
+    ? CLIP.box
+    : CLIP.shapes + CLIP.each * shapes;
+}
+
+/** How far the blurs in a value reach, from its lengths. */
+function reachOf(value: string): number {
+  // A quoted name may hold a `;`, where the value seems to end.
+  if (/["']/.test(value)) return Infinity;
+  if (!/(blur|shadow)\(/i.test(value)) return 0;
+  if (/\b(var|calc|min|max|clamp)\(/i.test(value)) return Infinity;
+  let most = 0;
+  for (const [, number, unit = ""] of value
+    .replace(/#\w+/g, "")
+    .matchAll(new RegExp(`(${NUMBER})([a-z%]*)`, "gi"))) {
+    if (/^px$/i.test(unit)) most = Math.max(most, Math.abs(Number(number)));
+    else if (!/^(%|deg)?$/i.test(unit)) return Infinity;
+  }
+  return REACH * most;
+}
+
+const ONE = new RegExp(`[\\s,]*(${NUMBER})`, "iy");
+/** The two signs of an arc may stand without a space: `a9 9 0 019 9`. */
+const SIGN = /[\s,]*([01])/y;
+const TAKES: Record<string, number> = {
+  ...{ h: 1, v: 1, m: 2, l: 2, t: 2, s: 4, q: 4, c: 6, a: 7 },
+};
+
+/** The line of a path (`d`), read as a browser does. The box holds every
+    point that steers a curve, so it holds the curve, and the length is that
+    of the way from one to the next, which is no shorter. */
+function lineOf(path: string): Line {
+  let [left, right, top, bottom] = [Infinity, -Infinity, Infinity, -Infinity];
+  let [x, y, startX, startY, steerX, steerY, length] = [0, 0, 0, 0, 0, 0, 0];
+  let square = true;
+  let pieces = 0;
+  const reach = (toX: number, toY: number, around = 0) => {
+    left = Math.min(left, toX - around);
+    right = Math.max(right, toX + around);
+    top = Math.min(top, toY - around);
+    bottom = Math.max(bottom, toY + around);
+  };
+  const go = (toX: number, toY: number) => {
+    reach(x, y);
+    reach(toX, toY);
+    if (toX !== x && toY !== y) square = false;
+    length += Math.abs(toX - x) + Math.abs(toY - y);
+    pieces += 1;
+    [x, y] = [toX, toY];
+  };
+  let before = "";
+  for (const [, command = "", rest = ""] of path.matchAll(
+    /([a-df-z])([^a-df-z]*)/gi,
+  )) {
+    const does = command.toLowerCase();
+    const isFrom = command === does;
+    if (does === "z") {
+      go(startX, startY);
+      before = does;
+      continue;
+    }
+    const takes = TAKES[does];
+    if (!takes) break; // Browsers draw as far as they can read.
+    let given: number[] = [];
+    let isFirst = true;
+    for (let at = 0; ;) {
+      const isSign = does === "a" && (given.length === 3 || given.length === 4);
+      const next = isSign ? SIGN : ONE;
+      next.lastIndex = at;
+      const found = next.exec(rest);
+      if (!found) break;
+      at = next.lastIndex;
+      if (given.push(Number(found[1])) < takes) continue;
+      const [fromX, fromY] = isFrom ? [x, y] : [0, 0];
+      const point = (first: number): [number, number] => [
+        given[first]! + fromX,
+        given[first + 1]! + fromY,
+      ];
+      const end = does === "h" || does === "v" ? null : point(takes - 2);
+      if (does === "h") go(given[0]! + fromX, y);
+      else if (does === "v") go(x, given[0]! + fromY);
+      else if (does === "m" && isFirst) {
+        [x, y] = [startX, startY] = end!;
+        reach(x, y);
+      } else if (does === "a") {
+        const [rx, ry] = [Math.abs(given[0]!), Math.abs(given[1]!)];
+        // One that is too small for its ends is made to fit.
+        const chord = Math.hypot(end![0] - x, end![1] - y);
+        const fits = Math.max(1, chord / 2 / Math.min(rx, ry));
+        const radius = rx && ry ? Math.max(rx, ry) * fits : 0;
+        const around = given[3] ? 2 * radius : radius;
+        reach(x, y, around);
+        reach(...end!, around);
+        length += 2 * Math.PI * radius;
+        pieces += 4;
+        go(...end!);
+        square &&= radius === 0;
+      } else {
+        const isSmooth = does === "s" || does === "t";
+        if (isSmooth) {
+          // It goes on from the point that steered the one before.
+          const goesOn = (does === "s" ? "cs" : "qt").includes(before || "-");
+          const [aheadX, aheadY] = goesOn
+            ? [2 * x - steerX, 2 * y - steerY]
+            : [x, y];
+          go(aheadX, aheadY);
+          [steerX, steerY] = [aheadX, aheadY];
+        }
+        for (let first = 0; first < takes - 2; first += 2) {
+          const [nextX, nextY] = point(first);
+          go(nextX, nextY);
+          [steerX, steerY] = [nextX, nextY];
+        }
+        go(...end!);
+        if (does !== "l" && does !== "m") square = false;
+      }
+      before = does;
+      isFirst = false;
+      given = [];
+    }
+    before = does;
+  }
+  const isDrawn = left <= right;
+  return {
+    width: isDrawn ? right - left : 0,
+    height: isDrawn ? bottom - top : 0,
+    length,
+    pieces,
+    square,
+  };
+}
+
+/** The line of a shape, from its own numbers. */
+function shapeOf(local: string, value: (name: string) => string): Line | null {
+  const box = (width: number, height: number, square = false): Line => ({
+    width,
+    height,
+    length: 2 * (width + height),
+    pieces: 0,
+    square,
+  });
+  const size = (name: string) => lengthOf(value(name) || "0");
+  switch (local) {
+    case "path":
+      return lineOf(value("d"));
+    case "polygon":
+    case "polyline":
+      return lineOf(`M${value("points")}z`);
+    case "line": {
+      const [x, y] = [size("x1") + size("x2"), size("y1") + size("y2")];
+      const isNear = (a: string, b: string) => value(a) === value(b);
+      // Two ends on one side are nearer than that.
+      return box(isNear("x1", "x2") ? 0 : x, isNear("y1", "y2") ? 0 : y);
+    }
+    case "rect":
+      return box(size("width"), size("height"), !value("rx") && !value("ry"));
+    case "circle":
+      return box(2 * size("r"), 2 * size("r"));
+    case "ellipse":
+      // One that is not given is as long as the other.
+      return box(
+        2 * (size("rx") || size("ry")),
+        2 * (size("ry") || size("rx")),
+      );
+    case "image":
+      return value("width") && value("height")
+        ? box(size("width"), size("height"))
+        : box(Infinity, Infinity);
+    default:
+      return null;
+  }
+}
+
 /** At least the points of a line: each takes a number, or closes it. */
 function pointsIn(line: string): number {
   let points = 0;
@@ -814,14 +1264,17 @@ function pointsIn(line: string): number {
 }
 
 /** What matters in a style that is ours already: strings and comments, which
-    may hold any letter; addresses; the two functions that blur; a name of the
-    style's own; `inherit`; and what holds it together. */
+    may hold any letter; addresses; the functions that take long; a name of
+    the style's own; `inherit`; and what holds it together. */
 const MARKS =
-  /"[^"]*"|'[^']*'|\/\*\*\/|url\((?:"([^"]*)"|'([^']*)'|([^"')]*))\)|(?:blur|drop-shadow)\(|--[\w\u0080-\uffff-]+|\binherit\b|[()[\]{};:]/gi;
+  /"[^"]*"|'[^']*'|\/\*\*\/|url\((?:"([^"]*)"|'([^']*)'|([^"')]*))\)|(?:blur|drop-shadow|brightness|contrast|grayscale|hue-rotate|invert|opacity|saturate|sepia|gradient)\(|--[\w\u0080-\uffff-]+|\binherit\b|[()[\]{};:]/gi;
 
 class Drawn {
   #hasMarkers: boolean;
   #root: Part | null = null;
+  /** The size of the drawing in its own units; 0 when it is not known. */
+  #width = 0;
+  #height = 0;
   /** By `#` and its name. */
   #parts = new Map<string, Part>();
   #rules = new Map<string, Rules>();
@@ -830,11 +1283,31 @@ class Drawn {
   /** Whether a mask or the like may be taken over from around, as a color
       always is. */
   #inherits = false;
-  /** What the elements take where they stand in the file. */
-  #inFile = 0;
+  /** Whether it is drawn again and again. */
+  #moves = false;
+  /** Whether a style or an animation makes something larger. */
+  #grows = false;
+  /** The widest line and the largest letter anywhere. */
+  #stroke = 1;
+  #letter = 16;
+  /** How many times larger letters may become, one in another. */
+  #letterGrows = 1;
+  /** The most dashes and gaps in one unit of a line. */
+  #dashes = 0;
+  /** Whether lines are as wide as on the screen, whatever the size. */
+  #onScreen = false;
 
   constructor(hasMarkers: boolean) {
     this.#hasMarkers = hasMarkers;
+  }
+
+  /** A picture in it that may move is drawn again and again as well. */
+  picture(bytes: Buffer): void {
+    const type = pictureType(bytes);
+    this.#moves ||=
+      type === "gif" ||
+      type === "webp" ||
+      (type === "png" && bytes.includes("acTL"));
   }
 
   open(
@@ -852,20 +1325,35 @@ class Drawn {
         href = nameIn(value);
       }
     }
+    const value = (name: string) => plain.get(name) ?? "";
     const part: Part = {
       local,
       parent,
       inside: [],
-      id: plain.get("id") ?? "",
-      classes: plain.get("class") ?? "",
+      id: value("id"),
+      classes: value("class"),
       href,
       asks: nothing(),
       once:
         1 +
         written.length / LETTERS +
-        (HEAVY.get(local) ?? (local.startsWith("fe") ? 10 : 0)),
+        (STEPS.get(local) === BLUR ? SMALL_BLUR : 0) +
+        (local === "image" ? PICTURE.plain : local.startsWith("fe") ? 50 : 0),
       points: local === "line" ? 2 : 0,
+      line: shapeOf(local, value),
+      dashed: value("pathLength"),
+      letters: 0,
+      colored: 0,
+      grows: this.#growsIn(value),
+      view: parent && viewOf(value("viewBox")),
+      size: sizeIn(local, value),
+      // The steps of a filter count for the filter.
+      area: local.startsWith("fe")
+        ? (parent?.area ?? null)
+        : areaOf(local, value),
+      isClip: local === "clipPath" || (parent?.isClip ?? false),
     };
+    if (!parent) this.#sizeOf(value);
     // Some browsers find it by `#a`, some by `#%61`.
     if (/%[\da-f]{2}/i.test(part.id)) refuse("photo-unreadable");
     this.#root ??= part;
@@ -874,28 +1362,118 @@ class Drawn {
     if (part.id && !this.#parts.has(`#${part.id}`)) {
       this.#parts.set(`#${part.id}`, part);
     }
+    if (part.area && local.startsWith("fe")) {
+      this.#step(part.area, local, value);
+    }
     const isAnimation = ANIMATES.has(local);
     let { asks } = part;
     if (isAnimation && href) this.#rulesOf(href).blocks.push(asks);
     else if (isAnimation && parent) asks = parent.asks;
-    const animated = plain.get("attributeName")?.trim() ?? "";
+    const animated = value("attributeName").trim();
+    if (isAnimation) {
+      this.#moves = true;
+      this.#grows ||= local !== "animateMotion" && !KEEPS_SIZE.has(animated);
+      // Added to what is there, a line can become as wide as any, and a dash
+      // as short as nothing.
+      const adds = plain.has("by") || value("additive") === "sum";
+      if (/^stroke-(width|dasharray)$/.test(animated) && adds) {
+        this.#stroke = this.#dashes = Infinity;
+      }
+    }
     for (const [name, value] of plain) {
-      if (name === "style") this.#read(value, "", asks);
+      if (name === "style") this.#read(value, "", asks, part);
       else if (name === "d" || name === "points") {
         if (this.#hasMarkers) part.points = pointsIn(value);
       } else if (isAnimation && /^(d|points)$/.test(animated)) {
         // Another line, of its parent: its points are in it as well.
         if (this.#hasMarkers && href) refuse("photo-unreadable");
         if (this.#hasMarkers) part.points += pointsIn(value);
+      } else if (isAnimation && !/^(values|from|to|by)$/.test(name)) {
+        // When and how, not what.
       } else if (ATTRIBUTES.has(name)) {
-        this.#read(value, isAnimation ? animated : name, asks);
+        this.#read(value, isAnimation ? animated : name, asks, part);
       }
     }
     return part;
   }
 
+  /** Words that stand in an element. */
+  words(part: Part, words: string): void {
+    part.letters += words.length;
+    for (const _ of words.matchAll(COLORED)) part.colored += 1;
+  }
+
   sheet(css: string): void {
-    this.#read(css, "", null);
+    this.#read(css, "", null, null);
+  }
+
+  /** The numbers of the drawing's own view box, or its size. */
+  #sizeOf(value: (name: string) => string): void {
+    // `slice` shows a part of it, larger.
+    if (/slice/i.test(value("preserveAspectRatio"))) return;
+    const [width, height] = viewOf(value("viewBox")) ?? [
+      lengthOf(value("width")),
+      lengthOf(value("height")),
+    ];
+    if (width > 0 && height > 0 && width * height < Infinity) {
+      [this.#width, this.#height] = [width, height];
+    }
+  }
+
+  /** How many times longer an element makes what is in it, beside its
+      `transform`. */
+  #growsIn(value: (name: string) => string): number {
+    const isShare = ["patternContentUnits", "maskContentUnits"].some(
+      (name) => value(name) === "objectBoundingBox",
+    );
+    const isStretched = value("lengthAdjust") === "spacingAndGlyphs";
+    if (isShare || isStretched) return Infinity;
+    return growthOf(value("patternTransform"));
+  }
+
+  /** Add one step to what a filter takes. */
+  #step(area: Area, local: string, value: (name: string) => string): void {
+    let cost = STEPS.get(local) ?? 0;
+    let most = cost;
+    if (local === "feGaussianBlur" || local === "feDropShadow") {
+      area.reach += REACH * largestIn(value("stdDeviation") || "2");
+    } else if (local === "feConvolveMatrix") {
+      cost = most = CONVOLVE * pointsIn(value("kernelMatrix"));
+    } else if (local === "feMorphology") {
+      const radius = largestIn(value("radius"));
+      const share = radius / Math.min(area.side, this.#side());
+      area.reach += 2 * radius;
+      most = MORPH.most;
+      cost =
+        area.reach < Infinity && share < Infinity
+          ? Math.min(most, MORPH.least + share * MORPH.reach)
+          : most;
+    }
+    area.wide += cost;
+    area.most += most;
+  }
+
+  /** The side of a square as large as the drawing, or as much of it as is
+      seen at one time: a long one is shown in pieces about as high as wide,
+      and a wide one may be cut to fit. */
+  #side(): number {
+    const [width, height] = [this.#width, this.#height];
+    return Math.sqrt(Math.min(width, 2 * height) * Math.min(height, width));
+  }
+
+  /** How many times as long as that side; endless when it is not known. */
+  #sides(length: number): number {
+    return this.#grows || !(this.#side() > 0)
+      ? Infinity
+      : length / this.#side();
+  }
+
+  /** The share of the drawing that a box covers, at most `most`. */
+  #share(width: number, height: number, most = 1): number {
+    const all = this.#side() ** 2;
+    if (width === 0 || height === 0) return 0;
+    const share = (width * height) / all;
+    return this.#grows || !(share < most) ? most : share;
   }
 
   #rulesOf(chosen: string): Rules {
@@ -904,9 +1482,68 @@ class Drawn {
     return rules;
   }
 
+  /** What a value says of sizes: they count for all of the drawing. */
+  #size(property: string, value: string, part: Part | null): void {
+    // It adds no size of its own.
+    if (/^\s*(none|inherit|initial|unset|revert|auto|normal)?\s*$/i.test(value))
+      return;
+    const each = value.split(";"); // Of an animation.
+    if (property === "vector-effect") this.#onScreen = true;
+    else if (property === "stroke-width") {
+      for (const width of each) {
+        this.#stroke = Math.max(this.#stroke, lengthOf(width));
+      }
+    } else if (property === "stroke-dasharray") {
+      for (const dashes of each) {
+        const list = dashes
+          .trim()
+          .split(/[\s,]+/)
+          .map(lengthOf);
+        const sum = list.reduce((a, b) => a + b, 0);
+        // A list of nothing is a whole line.
+        if (sum === 0) continue;
+        const many = sum === Infinity ? Infinity : list.length / sum;
+        this.#dashes = Math.max(this.#dashes, many);
+      }
+    } else if (property === "font-size" || property === "font") {
+      this.#lettersIn(value, property === "font");
+    } else if (/^(-webkit-)?transform$/.test(property)) {
+      if (part) part.grows *= growthOf(value);
+      else this.#grows ||= growthOf(value) > 1;
+    }
+  }
+
+  /** How large letters may be. A size in em grows from the one around it. */
+  #lettersIn(value: string, isFont: boolean): void {
+    for (const [, number, unit = ""] of value.matchAll(
+      new RegExp(`(${NUMBER})([a-z%]*)`, "gi"),
+    )) {
+      const size = Math.abs(Number(number));
+      const counted = unit.toLowerCase();
+      if (counted === "em" || counted === "%") {
+        const times = counted === "%" ? size / 100 : size;
+        this.#letterGrows *= Math.max(1, times);
+      } else if (counted === "px" || counted === "pt" || counted === "") {
+        // In `700 12px/1.2` two of them are no sizes.
+        if (isFont && counted === "") continue;
+        const pixels = counted === "pt" ? (size * 4) / 3 : size;
+        this.#letter = Math.max(this.#letter, pixels);
+      } else this.#letterGrows = Infinity;
+    }
+    if (/\blarge\b/i.test(value)) this.#letter = Math.max(this.#letter, 48);
+    if (/\b(larger|calc|var|clamp|max|min)\b/i.test(value)) {
+      this.#letterGrows = Infinity;
+    }
+  }
+
   /** Add to `asks` what a value or a style asks for. Without `asks` it is a
       whole sheet, where each block has its own. */
-  #read(css: string, property: string, asks: Asks | null): void {
+  #read(
+    css: string,
+    property: string,
+    asks: Asks | null,
+    part: Part | null,
+  ): void {
     let now = asks ?? nothing();
     const blocks = [now];
     /** The brackets that are open, and which block each is in. */
@@ -915,24 +1552,47 @@ class Drawn {
     let odd = false;
     let words = "";
     let from = 0;
-    const say = (often: Often, cost: number, name = "", own = cost) => {
+    /** How far the blurs in the value of now reach. */
+    let reach = 0;
+    const say = (often: Often, cost: Partial<Cost>, name = "") => {
       const to = property.startsWith("--")
         ? (this.#rulesOf(property).blocks[0] ??= nothing())
         : now;
-      to[often] = add(to[often], cost);
-      to.own[often] = add(to.own[often], own);
-      if (name) to.names.push({ name, often });
+      addCost(to[often], cost);
+      if (name) to.names.push({ name, often, property });
     };
-    const start = (name: string, at: number) => {
+    const start = (name: string, at: number, isAlone = false) => {
       property = name.startsWith("--") ? name : name.toLowerCase();
       // A line in a style would have points that nobody counts.
       if (property === "d") refuse("photo-unreadable");
-      const heavy = HEAVY_ALONE.get(property);
-      if (!heavy) return;
-      const value = /^\s*([\w.]+)\s*([;}!]|$)/.exec(css.slice(at, at + 99));
-      if (value?.[1] !== heavy.idle) say(oftenOf(property), heavy.cost);
+      const length = isAlone ? -1 : css.slice(at).search(/[;}]/);
+      const value = css
+        .slice(at, length < 0 ? css.length : at + length)
+        .replace(/!\s*important\s*$/i, "");
+      this.#size(property, value, part);
+      reach = reachOf(value);
+      // As attributes, the shape's own line and `transform` have them.
+      if (!isAlone && SIZES.test(property)) {
+        if (part) part.grows = Infinity;
+        else this.#grows = true;
+      }
+      if (/^(-webkit-)?animation/.test(property)) this.#moves = true;
+      // A clip that is drawn in the style itself.
+      if (/\b(polygon|path|circle|ellipse|inset|rect)\(/i.test(value)) {
+        const wide = CLIP.shapes + LINE * pointsIn(value);
+        say(oftenOf(property), { plain: value.length / LETTERS, wide });
+      }
+      const heavy = ALONE.get(property);
+      if (heavy && value.trim() !== heavy.idle) {
+        say(oftenOf(property), heavy);
+      }
+      if (SHADOWS.has(property) && value.trim() !== "none") {
+        // How many a name of the style's own holds is not known here.
+        const many = /var\(/i.test(value) ? Infinity : value.split(",").length;
+        say(oftenOf(property), everywhere(many * BLUR));
+      }
     };
-    if (property) start(property, 0);
+    if (property) start(property, 0, true);
     for (const found of css.matchAll(MARKS)) {
       if (++this.#marks > MAX_MARKS) refuse("photo-too-large");
       const [mark, double, single, bare] = found;
@@ -949,20 +1609,18 @@ class Drawn {
       const often = oftenOf(property);
       const address = double ?? single ?? bare;
       if (address !== undefined) {
-        const cost = HEAVY_NAMED.get(property.replace("-webkit-", "")) ?? 1;
-        if (address.startsWith("#")) say(often, cost, nameIn(address));
+        if (address.startsWith("#")) say(often, {}, nameIn(address));
       } else if (/^["'/]/.test(mark)) {
         // A string or a comment says nothing.
       } else if (/^(--|inherit)/i.test(mark)) {
         if (!inside) words += mark;
         if (mark.startsWith("--")) {
-          if (property) say(often, 0, mark);
+          if (property) say(often, {}, mark);
         } else if (often === "once" || property === "all") {
           this.#inherits = true;
         }
       } else if (/[([]$/.test(mark)) {
-        // A block is for many elements, so none has it as its own.
-        if (mark.length > 1) say(often, BLUR, "", asks ? BLUR : 0);
+        if (mark.length > 1) say(often, this.#costOf(mark, reach));
         if (!inside) words += "*"; // Chosen by something else as well.
         open.push({ closes: mark.endsWith("(") ? ")" : "]", block: now });
       } else if (mark === "{") {
@@ -1002,6 +1660,14 @@ class Drawn {
     for (const block of odd ? blocks : [blocks[0]!]) anywhere.push(block);
   }
 
+  /** What a function in a style takes. */
+  #costOf(mark: string, reach: number): Partial<Cost> {
+    if (/^gradient/i.test(mark)) return everywhere(GRADIENT);
+    if (/^(blur|drop)/i.test(mark))
+      return { plain: SMALL_BLUR, wide: BLUR, reach };
+    return { plain: 200, wide: TINT };
+  }
+
   /** What the elements that `selectors` choose have in common: `.a`, `#a`,
       `path`, or `*` when it may be any. */
   #chosenBy(selectors: string): string[] {
@@ -1026,11 +1692,16 @@ class Drawn {
     });
   }
 
-  /** Refuse the drawing when far more is drawn than it holds. */
+  /** Refuse the drawing when it takes too long to draw. */
   mustBeFew(): void {
-    const { cost, deep } = this.#total(this.#root!);
-    const isFew = cost < ENDLESS && cost - this.#inFile <= MAX_DRAWN_AGAIN;
-    if (!isFew || deep > MAX_DEPTH) {
+    if (this.#onScreen) {
+      // The drawing may be shown from 320 to 4,000 pixels wide.
+      this.#stroke *= Math.max(1, this.#width / 320 || Infinity);
+      this.#dashes *= Math.max(1, 4_000 / this.#width);
+    }
+    const { plain, pixels, deep } = this.#total(this.#root!);
+    const most = this.#moves ? MAX_DRAWN_MOVING : MAX_DRAWN;
+    if (!(plain + pixels <= most) || deep > MAX_DEPTH) {
       refuse("photo-too-large");
     }
   }
@@ -1050,7 +1721,7 @@ class Drawn {
   }
   #steps = 0;
   #totals = new Map<Part, Total>();
-  #named = new Map<string, Total>();
+  #named = new Map<string, Named>();
   /** Of an element's values, and of a style's blocks: what is drawn once
       around it, and what the shapes in it take over. */
   #around = new Map<Part | Rules, Costs>();
@@ -1060,57 +1731,143 @@ class Drawn {
       elements around it. */
   #total(part: Part): Total {
     return this.#once(this.#totals, part, () => {
-      const isShape = SHAPES.has(part.local) || this.#inherits;
-      const all = nothingYet();
-      all.cost = part.once;
-      all.shapes = all.standing = all.painted = isShape ? 1 : 0;
-      all.points = part.points;
-      for (const each of part.inside) {
-        const total = this.#total(each);
-        include(all, total);
-        all.standing += total.standing;
-      }
+      const all = this.#alone(part);
+      for (const each of part.inside) include(all, this.#total(each));
       const target = this.#parts.get(part.href);
-      if (target && part.local === "use") include(all, this.#total(target));
-      if (target && FOLLOWS.has(part.local)) all.cost += target.once;
+      if (target && part.local === "use") {
+        const shown = { ...this.#total(target) };
+        // It gives a symbol its size.
+        if (target.view) grow(shown, fitted(target.view, part.size));
+        include(all, shown);
+      }
+      if (target && FOLLOWS.has(part.local)) all.plain += target.once;
       if (target && BORROWS.has(part.local)) {
         const { cost, deep } = this.#byName(part.href);
-        include(all, { ...nothingYet(), cost, deep });
+        const { plain, pixels, whole } = cost;
+        include(all, { ...nothingYet(), plain, pixels, whole, deep });
       }
       const around = this.#costs(part, false);
-      const taken = this.#costs(part, true);
-      all.cost = add(all.cost, around.once);
-      takeOver(all, taken);
+      const { once } = around;
+      const { width, height } = part.line ?? { width: Infinity, height: 0 };
+      // What is around a group covers all, for its shapes may be anywhere.
+      const most = once.reach > 0 ? LARGEST : 1;
+      const side =
+        (Math.max(width, height) + this.#stroke) * once.times + once.reach;
+      const share = this.#share(side, side, most);
+      all.plain = add(all.plain, once.plain);
+      all.pixels = add(all.pixels, once.pixels + once.wide * share);
+      all.whole = add(all.whole, once.whole + once.wide * most);
+      takeOver(all, this.#costs(part, true));
+      // A marker is drawn as many times larger as the line is wide.
+      grow(all, part.grows * (part.local === "marker" ? this.#stroke : 1));
+      // A symbol has no size but the one that a `use` gives it.
+      if (part.view && part.local !== "symbol") {
+        grow(all, fitted(part.view, part.size));
+      }
       all.deep = Math.max(all.deep, around.deep) + 1;
-      this.#inFile += part.once + around.own + all.standing * taken.own;
       return all;
     });
   }
 
+  /** What an element takes by itself. */
+  #alone(part: Part): Total {
+    const all = nothingYet();
+    const isWords = WORDS.has(part.local);
+    const isShape = SHAPES.has(part.local);
+    all.shapes = isShape || this.#inherits ? 1 : 0;
+    all.points = part.points;
+    if (isWords && part.letters > 0) {
+      const size = this.#letter * this.#letterGrows + this.#stroke;
+      all.most = part.letters;
+      // Some letters are twice as wide as they are high.
+      all.shares = part.letters * this.#share(2 * size, size);
+    } else if (part.line) {
+      const { width, height } = part.line;
+      all.most = 1;
+      all.shares = this.#share(width + this.#stroke, height + this.#stroke);
+    } else if (this.#inherits) all.shares = all.most = 1;
+    const isPicture = part.local === "image";
+    const { letters, colored } = part;
+    const price = part.isClip
+      ? 0
+      : isPicture
+        ? PICTURE.wide
+        : isWords && letters > 0
+          ? LETTER.wide + (LETTER.colored * colored) / letters
+          : PAINT;
+    all.pixels = all.shares * price;
+    all.whole = all.most * price;
+    if (isPicture && !this.#inherits) all.shares = all.most = 0;
+    if (part.line && part.line.pieces > 0 && !part.line.square) {
+      const { length, pieces } = part.line;
+      // No piece that is seen is longer than two sides.
+      const most = 2 * LINE * pieces;
+      all.pixels += Math.min(most, this.#sides(length) * LINE);
+      all.whole += most;
+    }
+    // Around a letter it is about ten times its height.
+    const own = isWords
+      ? part.letters * 10 * this.#letter * this.#letterGrows
+      : isShape
+        ? (part.line?.length ?? 0)
+        : 0;
+    const length = part.dashed && own ? lengthOf(part.dashed) : own;
+    const dashes = this.#dashes && length ? length * this.#dashes : 0;
+    if (dashes > 0) {
+      const wide = Math.min(1, this.#sides(this.#stroke));
+      all.pixels = add(all.pixels, dashes * WIDE_DASH * wide);
+      all.whole = add(all.whole, dashes * WIDE_DASH);
+    }
+    all.plain = add(part.once, part.letters * LETTER.plain + dashes);
+    return all;
+  }
+
   /** What a value draws that names a part or a style's own name. */
-  #byName(name: string): Total {
+  #byName(name: string): Named {
     return this.#once(this.#named, name, () => {
-      const all = nothingYet();
+      const cost = free();
+      let [marked, deep] = [0, 0];
       const part = this.#parts.get(name);
       const own = name.startsWith("--") ? this.#rules.get(name) : undefined;
       if (part) {
+        const all = nothingYet();
         include(all, this.#total(part));
         // It takes over from where it stands, not from where it is shown.
         let { parent } = part;
         for (; parent && all.shapes + all.points > 0; { parent } = parent) {
           takeOver(all, this.#costs(parent, true));
         }
+        ({ deep } = all);
+        marked = all.shapes + all.marked;
+        const { plain, pixels, whole } = all;
+        addCost(cost, { plain, pixels, whole });
+        if (part.local === "clipPath")
+          addCost(cost, { wide: clipOf(part, all.shapes) });
+        addCost(cost, this.#ofArea(part));
       } else if (own) {
         for (const isTaken of [false, true]) {
           const costs = this.#asked(own, isTaken);
-          for (const often of OFTEN) all.cost = add(all.cost, costs[often]);
-          all.painted += costs.paintedAtEnd + costs.paintedAtPoint;
-          all.deep = Math.max(all.deep, costs.deep);
+          for (const often of OFTEN) addCost(cost, costs[often]);
+          marked += costs.markedAtEnd + costs.markedAtPoint;
+          deep = Math.max(deep, costs.deep);
         }
       }
-      all.deep += 1;
-      return all;
+      return { cost, marked, deep: deep + 1 };
     });
+  }
+
+  /** What a filter, a mask or a tile takes for the area it is kept to. */
+  #ofArea({ area }: Part): Partial<Cost> {
+    if (!area) return {};
+    const { side, times, reach } = area;
+    const wide = this.#grows ? area.most : area.wide;
+    if (side === Infinity) return { wide, times, reach };
+    const all = side + reach;
+    const most = reach > 0 ? LARGEST : 1;
+    return {
+      pixels: wide * this.#share(all, all, most),
+      whole: area.most * most,
+    };
   }
 
   /** What an element's values cost, with those that styles may give it:
@@ -1122,9 +1879,11 @@ class Drawn {
         const rules = this.#rules.get(chosen);
         if (!rules) return;
         const costs = this.#asked(rules, isTaken);
-        for (const each of COSTS) all[each] = add(all[each], costs[each]);
+        for (const often of OFTEN) addCost(all[often], costs[often]);
+        all.markedAtEnd = add(all.markedAtEnd, costs.markedAtEnd);
+        all.markedAtPoint = add(all.markedAtPoint, costs.markedAtPoint);
         all.deep = Math.max(all.deep, costs.deep);
-        if (!isTaken) all.once += rules.selectors / SELECTORS;
+        if (!isTaken) all.once.plain += rules.selectors / SELECTORS;
       };
       for (const each of ["*", part.local, `#${part.id}`]) giveBy(each);
       // Not `split`: an element may have millions, and none is kept.
@@ -1144,34 +1903,32 @@ class Drawn {
 
   #sum(blocks: Asks[], isTaken: boolean): Costs {
     const all: Costs = {
-      once: 0,
-      shape: 0,
-      end: 0,
-      point: 0,
-      paintedAtEnd: 0,
-      paintedAtPoint: 0,
-      own: 0,
+      once: free(),
+      shape: free(),
+      end: free(),
+      point: free(),
+      markedAtEnd: 0,
+      markedAtPoint: 0,
       deep: 0,
     };
     const isAsked = (often: Often) =>
       isTaken === (often !== "once" || this.#inherits);
     for (const asks of blocks) {
       if (!isTaken) {
-        const long = Math.max(0, asks.letters - SHORT_BLOCK) / LETTERS;
-        all.once = add(all.once, long);
+        const plain = Math.max(0, asks.letters - SHORT_BLOCK) / LETTERS;
+        addCost(all.once, { plain });
       }
       for (const often of OFTEN.filter(isAsked)) {
-        all[often] = add(all[often], asks[often]);
-        all.own += asks.own[often];
+        addCost(all[often], asks[often]);
       }
-      for (const { name, often } of asks.names) {
+      for (const { name, often, property } of asks.names) {
         if (!isAsked(often)) continue;
-        const { cost, painted, deep } = this.#byName(name);
-        all[often] = add(all[often], cost);
-        if (often === "end") {
-          all.paintedAtEnd = add(all.paintedAtEnd, painted);
-        } else if (often === "point") {
-          all.paintedAtPoint = add(all.paintedAtPoint, painted);
+        const { cost, marked, deep } = this.#byName(name);
+        addCost(all[often], cost);
+        addCost(all[often], NAMES.get(property.replace("-webkit-", "")) ?? {});
+        if (often === "end") all.markedAtEnd = add(all.markedAtEnd, marked);
+        else if (often === "point") {
+          all.markedAtPoint = add(all.markedAtPoint, marked);
         }
         all.deep = Math.max(all.deep, deep);
       }
@@ -1182,21 +1939,39 @@ class Drawn {
 
 /** Draw `more` in it as well. */
 function include(all: Total, more: Total): void {
-  for (const each of ["cost", "shapes", "points", "painted"] as const) {
-    all[each] = add(all[each], more[each]);
-  }
+  for (const each of SUMS) all[each] = add(all[each], more[each]);
   all.deep = Math.max(all.deep, more.deep);
+}
+
+/** Draw all of it so many times longer. */
+function grow(all: Total, longer: number): void {
+  if (longer <= 1) return;
+  const larger = (part: number, most: number, by: number) =>
+    part === 0 ? 0 : Math.min(most, part * by);
+  // The third power: the reach of a filter grows with it as well.
+  all.pixels = larger(all.pixels, all.whole, longer ** 3);
+  all.shares = larger(all.shares, all.most, longer ** 2);
 }
 
 /** Give everything in it what `costs` says. */
 function takeOver(all: Total, costs: Costs): void {
-  const markers =
-    all.shapes * costs.paintedAtEnd + all.points * costs.paintedAtPoint;
-  all.painted = add(all.painted, markers);
-  const drawn =
-    all.shapes * (costs.once + costs.end) +
-    all.points * costs.point +
-    all.painted * costs.shape;
-  all.cost = add(all.cost, drawn);
+  all.marked = add(
+    all.marked,
+    all.shapes * costs.markedAtEnd + all.points * costs.markedAtPoint,
+  );
+  /** So many times, for these shares and these shapes at most. */
+  const draw = (cost: Cost, times: number, shares: number, most: number) => {
+    all.plain = add(all.plain, times * cost.plain);
+    all.pixels = add(all.pixels, times * cost.pixels + shares * cost.wide);
+    all.whole = add(all.whole, times * cost.whole + most * cost.wide);
+  };
+  const { shapes, points, marked } = all;
+  const painted = shapes + marked;
+  draw(costs.shape, painted, all.shares + marked, all.most + marked);
+  draw(costs.end, shapes, shapes, shapes);
+  draw(costs.point, points, points, points);
+  // Taken over from around, where nobody knows the size.
+  const large = shapes * LARGEST;
+  draw(costs.once, shapes, large, large);
   all.deep = Math.max(all.deep, costs.deep);
 }
