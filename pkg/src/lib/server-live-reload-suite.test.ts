@@ -692,7 +692,7 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
       afterEach(() => {
         vi.mocked(existsSync).mockReturnValue(false);
       });
-      const fire = (event: string, payload?: object) => {
+      const fire = (event: string, payload?: unknown) => {
         for (const [name, handler] of mockEventEmitter.on.mock.calls)
           if (name === event) handler(payload);
       };

@@ -40,7 +40,11 @@ const mocks = vi.hoisted(() => ({
     },
     pipeline: {
       watchPaths: ["content/*.md"],
-      exec: [{ script: "scripts/pre.ts", watch: ["content/*.md"] }],
+      exec: [{ script: "scripts/pre.ts", watch: ["content/*.md"] }] as {
+        script: string;
+        watch: string[];
+        phase?: "post";
+      }[],
     },
   },
 }));
