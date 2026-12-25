@@ -84,7 +84,9 @@ process.exit(Number(process.env.PREPARE_EXIT ?? 0));
     "src/pages/404.html": page("Not found", "<h1>Book not found</h1>"),
     "src/components/book-list.html": `<ul data-testid="book-list">
   <script data-bascik-build>
+    import { writeFileSync } from "node:fs";
     console.log("listing the books");
+    writeFileSync("listed.txt", String(process.env.BASCIK_EVENTS));
     export default () => "<li>Dune</li>";
   </script>
 </ul>
@@ -328,9 +330,9 @@ describe("bascik --build --events", () => {
     expect(events[0].kind).toBe("hello");
     expect(events.at(-1)).toMatchObject({ kind: "done", ok: true });
     expect(existsSync(join(root, "from-env.ndjson"))).toBe(false);
-    expect(await readFile(join(root, "prepared.txt"), "utf8")).toBe(
-      "undefined",
-    );
+    // Neither an exec script nor a build script inherits it.
+    for (const file of ["prepared.txt", "listed.txt"])
+      expect(await readFile(join(root, file), "utf8"), file).toBe("undefined");
   }, 60_000);
 
   it("serves no event stream from bascik --server (404)", async () => {

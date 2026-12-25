@@ -60,6 +60,25 @@ describe("scanScript single-pass extraction matches the two separate calls", () 
   });
 });
 
+describe("scanScript runtimeImports", () => {
+  it.each([
+    ['import "./a.ts"', ["./a.ts"]],
+    ['import a, { type B } from "./a.ts"', ["./a.ts"]],
+    ['export * from "./a.ts"', ["./a.ts"]],
+    ['const a = await import("./a.ts")', ["./a.ts"]],
+    ['import type { A } from "./a.ts"', []],
+    ['export type { A } from "./a.ts"', []],
+    ['type A = import("./a.ts").A', []],
+    ['export const b = 1\nimport type { A } from "./a.ts"', []],
+    ['readFile("./a.ts", "utf8")', []],
+    ['// import "./a.ts"', []],
+  ])("of %s", (source, files) => {
+    expect(scanScript(source).runtimeImports.map((s) => s.value)).toEqual(
+      files,
+    );
+  });
+});
+
 describe("scanScript environmentReads", () => {
   const reads = (source: string) => scanScript(source).environmentReads;
 

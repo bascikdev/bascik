@@ -648,9 +648,9 @@ For cached scripts, Bascik warns once about each variable you did not declare. T
 - `process.env["NAME"]`
 - `const { NAME } = process.env`
 
-It misses other forms, such as `const env = process.env` and `import { env } from "node:process"`.
+It misses other forms, such as `const env = process.env`, `const { NAME }: NodeJS.ProcessEnv = process.env` and `import { env } from "node:process"`, and files loaded by `require()` or by `import()` without `await`.
 
-It also names a variable the script sets itself; declaring that is harmless. Bascik's own variables, such as `BASCIK_PAGE_PATH`, need no declaration.
+It also names a variable the script sets itself; declaring that is harmless. The page, route, site URL, base and build variables Bascik gives a script need no declaration. Bascik does not warn about its server and logging settings, such as `BASCIK_SERVER_PORT`; declare one if a script prints it.
 
 To clear the cache manually:
 

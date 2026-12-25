@@ -284,7 +284,16 @@ const tokenizeJavaScript = (source: string): Token[] => {
   return tokens.sort((left, right) => left.start - right.start);
 };
 
-const moduleSpecifiersFromTokens = (tokens: Token[]): ModuleSpecifier[] => {
+/**
+ * With `runOnly`, only the specifiers whose file runs when the source does: a
+ * static `import` or `export ... from`, and `await import("...")`. An
+ * `import type` or `export type` is erased, and `import("...")` without
+ * `await` may be a type (`type Book = import("./book.ts").Book`).
+ */
+const moduleSpecifiersFromTokens = (
+  tokens: Token[],
+  runOnly = false,
+): ModuleSpecifier[] => {
   const specifiers: ModuleSpecifier[] = [];
 
   for (let index = 0; index < tokens.length; index++) {
@@ -297,6 +306,7 @@ const moduleSpecifiersFromTokens = (tokens: Token[]): ModuleSpecifier[] => {
     if (tokens[index - 1]?.value === ".") continue;
 
     const next = tokens[index + 1];
+    if (runOnly && next?.value === "type") continue;
     if (token.value === "import" && next?.type === "string") {
       specifiers.push(next);
       continue;
@@ -306,7 +316,8 @@ const moduleSpecifiersFromTokens = (tokens: Token[]): ModuleSpecifier[] => {
       next?.value === "(" &&
       tokens[index + 2]?.type === "string"
     ) {
-      specifiers.push(tokens[index + 2]);
+      if (!runOnly || tokens[index - 1]?.value === "await")
+        specifiers.push(tokens[index + 2]);
       continue;
     }
 
@@ -412,21 +423,23 @@ const environmentReadsFromTokens = (tokens: Token[]): string[] => {
 
 export interface ScriptScan {
   moduleSpecifiers: ModuleSpecifier[];
+  runtimeImports: ModuleSpecifier[];
   callArgumentLiterals: ModuleSpecifier[];
   environmentReads: string[];
 }
 
 /**
- * Tokenize `source` once and derive the module specifiers, the call-argument
- * string literals, and the environment variable reads from the same token
- * array. Equivalent to calling `findModuleSpecifiers` and
+ * Tokenize `source` once and derive the module specifiers, those whose file
+ * runs, the call-argument string literals, and the environment variable reads
+ * from the same token array. Equivalent to calling `findModuleSpecifiers` and
  * `findCallArgumentStringLiterals` separately, at half the lexing cost.
- * Dependency extraction needs all three.
+ * Dependency extraction needs all four.
  */
 export const scanScript = (source: string): ScriptScan => {
   const tokens = tokenizeJavaScript(source);
   return {
     moduleSpecifiers: moduleSpecifiersFromTokens(tokens),
+    runtimeImports: moduleSpecifiersFromTokens(tokens, true),
     callArgumentLiterals: callArgumentLiteralsFromTokens(tokens),
     environmentReads: environmentReadsFromTokens(tokens),
   };

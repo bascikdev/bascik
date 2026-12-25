@@ -222,6 +222,8 @@ const MAX_DEPENDENCY_SCAN_CONTEXTS = 64;
 /** What one source text refers to: local files, and environment variables by name. */
 interface DependencyScan {
   files: readonly string[];
+  /** The `files` that run with it. The others it may only read, or take a type from. */
+  runtimeImports: readonly string[];
   environmentReads: readonly string[];
 }
 // source text -> resolution context -> what it refers to. A scan is a pure
@@ -505,20 +507,26 @@ const scanScriptDeps = (
   const seen = new Set<string>();
 
   // One tokenization pass serves every extraction (prompt 82).
-  const { moduleSpecifiers, callArgumentLiterals, environmentReads } =
-    scanScript(script);
+  const {
+    moduleSpecifiers,
+    runtimeImports,
+    callArgumentLiterals,
+    environmentReads,
+  } = scanScript(script);
   const moduleRanges = new Set(
     moduleSpecifiers.map(({ start, end }) => `${start}:${end}`),
   );
-  for (const { value: specifier } of moduleSpecifiers) {
-    // Leading-slash specifiers are rejected by the executor with a located
-    // error; dependency extraction just skips them so cache keys and the dev
-    // watcher stay well-defined for the rest of the script.
-    if (classifySpecifier(specifier) === "root-slash") continue;
-    const absPath = resolveSpecifierPath(specifier, esmBaseDir, importRoot);
-    if (absPath === undefined) continue;
-    seen.add(relative(process.cwd(), absPath).replace(/\\/g, "/"));
-  }
+  const localFiles = (specifiers: readonly { value: string }[]): string[] =>
+    specifiers.flatMap(({ value: specifier }) => {
+      // Leading-slash specifiers are rejected by the executor with a located
+      // error; dependency extraction just skips them so cache keys and the dev
+      // watcher stay well-defined for the rest of the script.
+      if (classifySpecifier(specifier) === "root-slash") return [];
+      const absPath = resolveSpecifierPath(specifier, esmBaseDir, importRoot);
+      if (absPath === undefined) return [];
+      return [relative(process.cwd(), absPath).replace(/\\/g, "/")];
+    });
+  for (const file of localFiles(moduleSpecifiers)) seen.add(file);
 
   for (const { start, end, value: specifier } of callArgumentLiterals) {
     if (
@@ -531,7 +539,11 @@ const scanScriptDeps = (
     if (moduleRanges.has(`${start}:${end}`)) continue;
     seen.add(specifier);
   }
-  return { files: [...seen], environmentReads };
+  return {
+    files: [...seen],
+    runtimeImports: localFiles(runtimeImports),
+    environmentReads,
+  };
 };
 
 export const resolveBuildScriptImports = (
@@ -542,8 +554,6 @@ export const resolveBuildScriptImports = (
   rewriteModuleSpecifiers(source, baseDir, {
     importRoot: options.importRoot ?? getImportRoot(),
   });
-
-const CODE_FILE_RE = /\.[cm]?[jt]sx?$/;
 
 /**
  * Warn, once per variable and run, about each environment variable that
@@ -619,7 +629,9 @@ const computeScriptCacheKey = async (
   }
 
   const visited = new Set<string>();
-  const queue = [...scanDependencies(script, baseDir, importRoot).files];
+  const scan = scanDependencies(script, baseDir, importRoot);
+  const queue = [...scan.files];
+  const scans = new Map<string, DependencyScan>();
   let readsContextFile = CONTEXT_FILE_ENV_RE.test(script);
 
   while (queue.length > 0) {
@@ -640,9 +652,7 @@ const computeScriptCacheKey = async (
       // Scan file content for nested dependencies relative to the file's directory
       const fileDir = dirname(absPath);
       const nested = scanDependencies(content, fileDir, importRoot);
-      // A Markdown or JSON file that mentions a variable does not read it.
-      if (CODE_FILE_RE.test(relKey))
-        warnUndeclaredEnvironment(nested.environmentReads, relKey);
+      scans.set(relKey, nested);
       for (const n of nested.files) {
         if (!visited.has(n)) queue.push(n);
       }
@@ -650,6 +660,17 @@ const computeScriptCacheKey = async (
       hash.update(relKey);
       hash.update("MISSING");
     }
+  }
+
+  // Only a file that runs reads a variable. One the script opens as text, such
+  // as a code sample, only mentions it, and so does what that file imports.
+  const running = new Set(scan.runtimeImports);
+  for (const file of running) {
+    const imported = scans.get(file);
+    if (!imported) continue;
+    warnUndeclaredEnvironment(imported.environmentReads, file);
+    // A set also visits what is added to it on the way.
+    for (const next of imported.runtimeImports) running.add(next);
   }
 
   // Context files: a helper that reads BASCIK_SOURCE_FILE or BASCIK_PAGE_FILE

@@ -7,7 +7,7 @@ import {
   afterEach,
   type MockInstance,
 } from "vitest";
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   executeBuildScripts,
@@ -3085,13 +3085,45 @@ describe("scripts.cache.environment", () => {
       ]);
     });
 
-    it("ignores a mention in a content file the script reads", async () => {
+    const files = (contents: Record<string, string>) =>
       mockReadFile.mockImplementation(async (path: string) => {
-        if (String(path).endsWith("guide.md"))
-          return "Read process.env.BRAND in a script.";
+        const file = relative(process.cwd(), String(path)).replace(/\\/g, "/");
+        if (file in contents) return contents[file];
         throw new Error("ENOENT");
       });
-      expect(await warningsFor('readFile("./content/guide.md")')).toEqual([]);
+
+    it("ignores a content or code file the script only reads, and what that file imports", async () => {
+      files({
+        "content/guide.md": "Read process.env.BRAND in a script.",
+        "samples/demo.ts":
+          'import "./theme.ts"; console.log(process.env.BRAND);',
+        "samples/theme.ts": "f(process.env.THEME)",
+      });
+      expect(
+        await warningsFor(
+          'readFile("content/guide.md"); readFile("samples/demo.ts", "utf8")',
+        ),
+      ).toEqual([]);
+    });
+
+    it("ignores a file the script only takes a type from", async () => {
+      files({ "src/lib/brand.ts": "f(process.env.BRAND)" });
+      expect(
+        await warningsFor('import type { Brand } from "../lib/brand.ts"; f()'),
+      ).toEqual([]);
+    });
+
+    it("finds a file that is read as text and also imported further down", async () => {
+      files({
+        "samples/demo.ts": "f(process.env.BRAND)",
+        "src/lib/a.ts": 'export * from "./b.ts";',
+        "src/lib/b.ts": 'export * from "../../samples/demo.ts";',
+      });
+      expect(
+        await warningsFor(
+          'import "../lib/a.ts"; readFile("samples/demo.ts", "utf8")',
+        ),
+      ).toEqual([expect.stringContaining('(in "samples/demo.ts")')]);
     });
 
     it("follows logging.level: shown at warn, hidden at error and silent", async () => {

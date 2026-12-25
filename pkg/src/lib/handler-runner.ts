@@ -12,6 +12,7 @@ import {
   SPILLED_ENV_FILE_VAR,
 } from "./script-runner.ts";
 import { BascikConfig } from "./config.ts";
+import { EVENTS_ENV_VAR } from "./event-stream.ts";
 import { describeNonErrorThrow } from "./thrown-value.ts";
 
 export type DirectiveKind = "build" | "routes";
@@ -318,6 +319,9 @@ export const runDirectiveHandler = async <T = unknown>(
     delete childEnv.BASCIK_ROUTE;
   }
   delete childEnv[SPILLED_ENV_FILE_VAR];
+  // Events are the parent's to write; a script that runs Bascik again does
+  // not write into the same stream (event-stream.ts).
+  delete childEnv[EVENTS_ENV_VAR];
   // Each script still runs in its own fresh process. Sharing Node's on-disk
   // compile cache only lets later children skip recompiling the same modules
   // (the runner, shared helpers, packages). A user's own setting always wins.

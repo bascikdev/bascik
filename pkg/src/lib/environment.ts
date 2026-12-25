@@ -30,8 +30,11 @@ import { resolveCliAction } from "./cli.ts";
 export const SITE_URL_ENV_VAR = "BASCIK_SITE_URL";
 
 /**
- * Bascik's own variables. A build script that reads one has nothing to
- * declare in `scripts.cache.environment`. There are two kinds:
+ * Bascik's own variables: a build script that reads one gets no warning about
+ * `scripts.cache.environment`. Those that say what a script runs for (the page,
+ * route, site URL, base, and build) are in every cache key. The others are not,
+ * so a script that prints one, such as the server port, must declare it.
+ * There are two kinds:
  *
  * - Those Bascik sets: for each script it runs, for every process it starts,
  *   or from a command-line flag. `build-script-env-cache.integration.test.ts`
