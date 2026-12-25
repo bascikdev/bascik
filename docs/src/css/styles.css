@@ -329,48 +329,6 @@ body {
   --cblock-font-size: 0.78rem;
 }
 
-/* ── Tab button: parallelogram active state, used with tab-bar component ── */
-.tab-btn {
-  padding: 10px 16px;
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  font-size: 0.85rem;
-  font-weight: 500;
-  cursor: pointer;
-  touch-action: manipulation;
-  position: relative;
-  isolation: isolate;
-  transition: color 0.15s;
-}
-
-.tab-btn::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  clip-path: polygon(7px 0%, 100% 0%, calc(100% - 7px) 100%, 0% 100%);
-  z-index: -1;
-}
-
-@media (hover: hover) {
-  .tab-btn:hover:not(.active) {
-    color: var(--text);
-  }
-
-  .tab-btn:hover:not(.active)::before {
-    background: var(--hover);
-  }
-}
-
-.tab-btn.active {
-  color: #18191b;
-  font-weight: 600;
-}
-
-.tab-btn.active::before {
-  background: var(--accent);
-}
-
 /* ── Layout ── */
 .container {
   max-width: var(--site-max-width);
@@ -621,12 +579,6 @@ pre code {
 .grid-2 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 20px;
-}
-
-.grid-3 {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 20px;
 }
 
