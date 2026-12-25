@@ -478,10 +478,10 @@ describe("the scan budget stops hostile outputs fast", () => {
     ).repeat(count);
 
   // "Fast" is counted (`expansionWork`): reading a character of the budget
-  // takes 8 to 9 passes over it (the mask, the tag states, the close search
-  // and the copies), so a refused render costs at most that many times the
-  // budget. A rescan left out of the charge lets the loop go on past it.
-  const WORK_PER_BUDGET = 12;
+  // takes 10 to 12 passes over it (the mask, the CDATA sections, the tag
+  // states, the close search and the copies), so a refused render costs at
+  // most that many times the budget. A rescan left out of the charge lets the loop go on past it.
+  const WORK_PER_BUDGET = 15;
 
   it(
     "misuse: fill('><x-p><s') of 1 MB with more usages than the instance budget is refused fast",

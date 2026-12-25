@@ -342,7 +342,11 @@ export const mayContainComponent = (
   if (!html.includes("<")) return false;
   const matcher = componentMatcherFor(componentList);
   if (!matcher) return false;
-  return findComponentTag(html, matcher, 0) !== null;
+  const match = findComponentTag(html, matcher, 0);
+  __componentScanStatsForTests.textPassBytesScanned += match
+    ? match.end
+    : html.length;
+  return match !== null;
 };
 
 /**

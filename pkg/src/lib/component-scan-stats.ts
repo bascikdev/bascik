@@ -20,6 +20,11 @@ export const __componentScanStatsForTests = {
   spliceBytesCopied: 0,
   /** Bytes read to find and keep current where each component name's last close is. */
   closeFactBytesScanned: 0,
+  /**
+   * Bytes read by the short passes over a whole text beside the mask: for
+   * CDATA sections, closers of raw text, source-file markers, and any usage.
+   */
+  textPassBytesScanned: 0,
   /** Component-tag search regexes built (one per component list and names). */
   searchesCompiled: 0,
   reset(): void {
@@ -30,6 +35,7 @@ export const __componentScanStatsForTests = {
     this.closeSearchBytesScanned = 0;
     this.spliceBytesCopied = 0;
     this.closeFactBytesScanned = 0;
+    this.textPassBytesScanned = 0;
     this.searchesCompiled = 0;
   },
 };
