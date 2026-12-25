@@ -504,7 +504,7 @@ test("where spaces are drawn as written, each round an only link stays as typed"
   expect(write(html, "h2", ["  ", link, "New \n  "], how).html).toBe(
     '<h2>  <a href="/">New</a> \n  </h2>',
   );
-  // With no words left, spaces stay and a line is the browser's.
+  // With no words left, spaces stay and a line the file had not goes.
   expect(write(html, "h2", ["  \n", link, ""], how).html).toBe(
     '<h2>  <a href="/"></a></h2>',
   );
@@ -620,18 +620,18 @@ const LEFT_LINES: [string, string, string, (at: Parts) => Piece[], string][] = [
     "<p>OneBR<b>two</b></p>",
   ],
   [
-    "none: a line typed before a card with words",
+    "before a card, whose words are its own",
     "<p>By <book-card>Ada</book-card></p>",
     "p",
     ({ card }) => ["\n", { at: card }],
-    "<p>BR<book-card>Ada</book-card></p>",
+    "<p><book-card>Ada</book-card></p>",
   ],
   [
-    "none: a line typed before a card with words in a bold",
+    "before a card in a bold",
     "<p>By <b><book-card>Ada</book-card></b></p>",
     "p",
     ({ b, card }) => ["\n", { at: b, pieces: [{ at: card }] }],
-    "<p>BR<b><book-card>Ada</book-card></b></p>",
+    "<p><b><book-card>Ada</book-card></b></p>",
   ],
   [
     "none: a line typed between a link and a picture",
@@ -719,6 +719,62 @@ test("a line the file had stays where the words round it are taken out", () => {
     pieces: [],
   }));
   expect(write(inner, "b", [x!, "\n", y!]).html).toBe("<pre>a c</pre>");
+});
+
+test("with no words left, each stretch keeps as many lines as it had in the file", () => {
+  const typed = (html: string, pieces: (at: Parts) => Piece[]) =>
+    write(html, html.startsWith("<h2") ? "h2" : "p", pieces(parts(html)), {
+      asWritten: true,
+    }).html;
+  expect(
+    typed("<p><img>\nBooks\n<img></p>", ({ img, img2 }) => [
+      { at: img },
+      "\n\n",
+      { at: img2 },
+    ]),
+  ).toBe("<p><img>\n\n<img></p>");
+  expect(
+    typed("<p>\n  <img>\n  Our books\n  <img>\n</p>", ({ img, img2 }) => [
+      "\n  ",
+      { at: img },
+      "\n  \n  ",
+      { at: img2 },
+      "\n",
+    ]),
+  ).toBe("<p>\n  <img>\n  \n  <img>\n</p>");
+  const before = "<p>Books\n<img></p>";
+  expect(typed(before, ({ img }) => ["\n", { at: img }])).toBe(
+    "<p>\n<img></p>",
+  );
+  // One more is the browser's.
+  expect(typed(before, ({ img }) => ["\n\n", { at: img }])).toBe(
+    "<p>\n<img></p>",
+  );
+});
+
+test.each([
+  ["before it", "<h2>\n<a>One</a></h2>", ["\n"]],
+  ["after it", "<h2><a>One</a>\n</h2>", ["\n"]],
+  ["on both sides", "<h2>\n <a>One</a>\n</h2>", ["\n \n"]],
+  ["in a bold", "<h2><b>\n<a>One</a></b></h2>", ["\n"]],
+])(
+  "the lines beside an only link that was taken out stay where they were: %s",
+  (_, html, pieces) => {
+    const isInBold = html.includes("<b>");
+    expect(
+      write(html, isInBold ? "b" : "h2", pieces, { asWritten: true }).html,
+    ).toBe(html.replace("One", ""));
+  },
+);
+
+test("an only link taken out with the picture before it keeps its space from the next", () => {
+  const html = "<h2><img> <a>One</a> <img></h2>";
+  expect(write(html, "h2", [" ", { at: mark(html, "img", 1) }]).html).toBe(
+    "<h2><a></a> <img></h2>",
+  );
+  expect(write(html, "h2", [{ at: mark(html, "img") }, " "]).html).toBe(
+    "<h2><img> <a></a></h2>",
+  );
 });
 
 test("the line a browser leaves in a bold that already went is not a space", () => {
@@ -1314,14 +1370,15 @@ for (const tag of ["p", "pre"]) {
         was.push(each, "");
       }
       if (hasLetters(now)) return { pieces, now };
-      // No words: a line that was not there is the one a browser leaves.
+      // No words: more lines than were there are what a browser leaves.
       return {
         pieces,
-        now: now.map((each, at) =>
-          typeof each === "string" && each !== was[at]
-            ? each.replaceAll("\n", "")
-            : each,
-        ),
+        now: now.map((each, at) => {
+          if (typeof each !== "string") return each;
+          const lines = each.split("\n");
+          const kept = (was[at] as string).split("\n").length;
+          return lines.slice(0, kept).join("\n") + lines.slice(kept).join("");
+        }),
       };
     };
     const { pieces, now } = read(drawn, false);

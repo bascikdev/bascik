@@ -23,8 +23,9 @@
  * - White space is one space, and none at the two ends, as a browser shows
  *   it. `asWritten` keeps every space, for a text drawn that way (a `pre`).
  * - A line typed beside words is one. In a text, link or bold with no words
- *   it is the one a browser leaves there, and is not written, between two
- *   pictures too. Lines the file had there stay, and so do spaces.
+ *   left to type over, each stretch keeps as many lines as it had in the file,
+ *   where they were, beside an only link that was taken out too. Any more are
+ *   what a browser leaves there, and are not written. Spaces stay.
  * - A text with no words left is empty. A link or bold with none left in a
  *   sentence goes, with its tag, and leaves the space it held. A component's
  *   tag stays, with its props.
@@ -494,14 +495,15 @@ const allText = (pieces: Piece[]): string =>
 const textOf = (units: Unit[]): string =>
   units.map((unit) => unit.text).join("");
 
-/** Text with no words beside it, without the line a browser leaves where the
- * words were taken out. `was`: the text there before, kept as it was. */
-const withoutLeftLine = (run: Unit[], was: Unit[]): Unit[] =>
-  textOf(run) === textOf(was) ? run : run.filter(({ text }) => text !== "\n");
+/** Text with no words beside it, with no more lines than were there before:
+ * a browser leaves one where words were taken out. */
+function withoutLeftLine(run: Unit[], was: Unit[]): Unit[] {
+  let lines = was.filter(({ text }) => text === "\n").length;
+  return run.filter(({ text }) => text !== "\n" || lines-- > 0);
+}
 
 /** `old` with new words. A child that is not in `pieces` is gone. */
 function withPieces(
-  source: Source,
   old: Content,
   pieces: Piece[],
   startOf: StartOf,
@@ -547,19 +549,13 @@ function withPieces(
       piece.pieces
         ? {
             element: child.element,
-            content: withPieces(
-              source,
-              child.content!,
-              piece.pieces,
-              startOf,
-              how,
-            ),
+            content: withPieces(child.content!, piece.pieces, startOf, how),
           }
         : child,
     );
     content.runs.push([]);
   }
-  if (hasText(content, [], source.worded)) return content;
+  if (hasText(content, [])) return content;
   were.push(old.runs.slice(last + 1).flat());
   const runs = content.runs.map((run, at) => withoutLeftLine(run, were[at]!));
   return { ...content, runs };
@@ -632,7 +628,7 @@ function onlyLink({ worded }: Source, text: Content): Child[] | null {
   const links: Child[][] = [];
   let hasOthers = false;
   const look = ({ runs, children }: Content, way: Child[]): void => {
-    hasOthers ||= runs.some((run) => /\S/.test(textOf(run)));
+    hasOthers ||= runs.some((run) => run.some(isWord));
     for (const child of children) {
       if (hasOthers) return;
       if (!child.content) hasOthers = worded.has(child.element.start);
@@ -653,34 +649,41 @@ function onlyLink({ worded }: Source, text: Content): Child[] | null {
 const isWord = ({ text }: Unit): boolean => /\S/.test(text);
 
 /** Put the words written around the only link of a text into it: `way` leads
- * there. A space typed before or after them stays on that side of the link.
- * Words typed on the far side of a picture, a component or a line break move
- * into the link too, which stays where it was; one space stands between them
- * and the words from the other side. */
-function putInLink(text: Content, way: Child[]): void {
+ * there in `old`, the text before. A space typed before or after them stays on
+ * that side of the link. Words typed on the far side of a picture, a component
+ * or a line break move into the link too, which stays where it was; one space
+ * stands between them and the words from the other side. */
+function putInLink(text: Content, old: Content, way: Child[]): void {
   /** The runs in order: a stretch is those with no picture between them. */
   const stretches: Unit[][][] = [[]];
   let inLink = text.runs;
-  const read = ({ runs, children }: Content, [next, ...rest]: Child[]) => {
+  const read = (
+    { runs, children }: Content,
+    was: Content,
+    [next, ...rest]: Child[],
+  ) => {
     let at = children.findIndex(({ element }) => element === next?.element);
     if (next && at === -1) {
-      // It was left out of the new words: back to where it was.
+      // It was left out of the new words: back to where it was, after the
+      // space before it. First, when what was before it is gone too.
       at = children.filter(
         ({ element }) => element.start < next.element.start,
       ).length;
-      // A space there is what kept it from its neighbor.
-      runs.splice(at === 0 ? 0 : at + 1, 0, []);
+      const place = was.children.indexOf(next);
+      const space = at === 0 && place > 0 ? "" : textOf(was.runs[place]!);
+      const run = runs[at]!;
+      runs.splice(at, 1, run.slice(0, space.length), run.slice(space.length));
       const none: Content = { runs: [[]], children: [] };
       children.splice(at, 0, { element: next.element, content: none });
     }
     if (!next) inLink = runs;
     for (const [index, run] of runs.entries()) {
       stretches.at(-1)!.push(run);
-      if (index === at) read(children[index]!.content!, rest);
+      if (index === at) read(children[index]!.content!, next!.content!, rest);
       else if (index < children.length) stretches.push([]);
     }
   };
-  read(text, way);
+  read(text, old, way);
 
   const add = (run: Unit[], units: Unit[]) => {
     for (const unit of units) run.push(unit);
@@ -708,23 +711,19 @@ function putInLink(text: Content, way: Child[]): void {
   }
 }
 
-/** Whether there are words in what `way` leads to. The words of what is kept
- * whole, such as a component's, count only with `worded`: nobody can type over
- * them here. */
+/** Whether there are words to type over in what `way` leads to: not those of
+ * what is kept whole, such as a component's. */
 function hasText(
   { runs, children }: Content,
   [next, ...rest]: Child[],
-  worded?: Source["worded"],
 ): boolean {
   if (next) {
     const child = children.find((each) => each.element === next.element);
-    return child?.content ? hasText(child.content, rest, worded) : false;
+    return child?.content ? hasText(child.content, rest) : false;
   }
   return (
     runs.some((run) => run.some(isWord)) ||
-    children.some(({ element, content }) =>
-      content ? hasText(content, [], worded) : worded?.has(element.start),
-    )
+    children.some(({ content }) => content && hasText(content, []))
   );
 }
 
@@ -747,7 +746,7 @@ function withPart(
 
 /** Whether anything is left to read or see. */
 const hasWords = ({ runs, children }: Content): boolean =>
-  runs.some((run) => run.some(({ text }) => /\S/.test(text))) ||
+  runs.some((run) => run.some(isWord)) ||
   children.some(({ element, content }) =>
     content ? hasWords(content) : !(element.tag in DRAWN),
   );
@@ -972,7 +971,7 @@ export function setWords(
       children.find((child) => child.element === next)!.content!,
     old,
   );
-  const typed = withPieces(source, part, words.pieces, startOf, how);
+  const typed = withPieces(part, words.pieces, startOf, how);
   // Around it as it is written: a space not drawn before can be drawn now.
   let now = way.length > 0 ? withPart(readContent(), way, typed) : typed;
   const link = onlyLink(source, old);
@@ -983,7 +982,7 @@ export function setWords(
     new Set(isKept ? link.map((each) => each.element) : []),
     how,
   );
-  if (isKept) putInLink(now, link);
+  if (isKept) putInLink(now, old, link);
   dropSpare([...flat(html, now)]);
   if (!how.asWritten) collapse(flat(html, now));
   const units =
