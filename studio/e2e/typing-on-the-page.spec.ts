@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PORT } from "../playwright.config.ts";
 import {
@@ -20,6 +20,7 @@ import {
   view,
 } from "./bookshop.ts";
 import { choose } from "./menu.ts";
+import { textHash } from "../src/source.ts";
 
 // Words highlighted on a page are words to type over: exactly those go, are
 // saved, and Undo brings them back. Real mouse and keys, with a save hook of
@@ -27,6 +28,9 @@ import { choose } from "./menu.ts";
 
 const WORDS = "words.html";
 const CARD = "src/components/shelf-card/shelf-card.html";
+const PIECES = "pieces.html";
+const BLOCKS = "blocks.html";
+const LAYOUT = `src/pages/${ARTICLE}`;
 const VISIT = "src/components/visit-details/visit-details.html";
 const pageWith = (main: string) => `<!doctype html>
 <html lang="en">
@@ -66,6 +70,37 @@ const {
       <visit-details />`),
   "src/pages/find.html": pageWith("      <visit-details />"),
   "src/pages/hours.html": pageWith("      <visit-details />"),
+  [`src/pages/${PIECES}`]: pageWith(`      <h1>Books for quiet mornings</h1>
+      <p>Read <a href="/journal">our journal</a>, or <strong>call</strong> <em>any day</em> before noon.</p>
+      <p>Welcome to <brand-name></brand-name>, friend of <a href="/shop">all <brand-name></brand-name> books</a>.</p>
+      <p><crest-mark></crest-mark></p>
+      <button type="button">Phone ahead</button>
+      <details open><summary>Opening times</summary></details>
+      <img alt="A shelf" width="60" height="60" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" />`),
+  [`src/pages/${BLOCKS}`]:
+    pageWith(`      <tab-card><div data-bascik-slot="label">Zero fuss</div><p>Plain pages.</p></tab-card>
+      <outer-note data-bascik-prop-title="Passed along" />
+      <fixed-note />
+      <shelf-card data-bascik-prop-title="Night Ferry" data-bascik-prop-author="Ana Ruiz">Slow trips.</shelf-card>`),
+  "src/components/brand-name/brand-name.html": `<strong>Ferry <i>Books</i></strong>
+`,
+  "src/components/crest-mark/crest-mark.html": `<strong><i>Crest</i></strong>
+`,
+  "src/components/tab-card/tab-card.html": `<section>
+  <header><div data-bascik-slot="label"></div></header>
+  <div><div data-bascik-slot></div></div>
+</section>
+`,
+  "src/components/outer-note/outer-note.html": `<aside>
+  <shelf-card data-bascik-prop-title data-bascik-prop-author="Nobody"></shelf-card>
+</aside>
+`,
+  "src/components/fixed-note/fixed-note.html": `<shelf-card data-bascik-prop-title="Same everywhere" data-bascik-prop-author="No one"></shelf-card>
+`,
+  [LAYOUT]: readFileSync(
+    join(import.meta.dirname, "navigator-fixture", LAYOUT),
+    "utf8",
+  ).replace("</article>", "</article>\n      <p>Ask at the till.</p>"),
   [CARD]: `<article data-testid="shelf-card">
   <h3 data-bascik-prop-title>Untitled</h3>
   <p>By <b data-bascik-prop-author>someone</b></p>
@@ -297,6 +332,112 @@ for (const hook of HOOKS)
       );
     });
 
+    for (const [how, open, typed, from, to] of [
+      [
+        "a link and the words after it, dragged over",
+        (page: Page) => dragOver(page, "our journal", "any day"),
+        "us",
+        '<a href="/journal">our journal</a>, or <strong>call</strong> <em>any day</em>',
+        "us",
+      ],
+      [
+        "bold and the italic after it, dragged over",
+        (page: Page) => dragOver(page, "call", "any day"),
+        "come",
+        "<strong>call</strong> <em>any day</em>",
+        "come",
+      ],
+      [
+        "a sentence, by three clicks on its link",
+        async (page: Page) =>
+          page.mouse.click(...middle(await boxOf(page, "journal")), {
+            clickCount: 3,
+          }),
+        "Come in.",
+        'Read <a href="/journal">our journal</a>, or <strong>call</strong> <em>any day</em> before noon.',
+        "Come in.",
+      ],
+    ] as const)
+      test(`${how}, typed over: saved, and nothing is said of a change since`, async ({
+        page,
+      }) => {
+        await show(page, PIECES);
+        await open(page);
+        await expect(typing(page)).toHaveCount(1);
+        await page.keyboard.type(typed);
+        await page.keyboard.press("Enter");
+        await onlyChanged(page, hook, `src/pages/${PIECES}`, from, to);
+        // The sentence is what is chosen: the link went with its words.
+        await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+          "<p>",
+        );
+        for (let step = 0; step < 20; step++) {
+          await page.waitForTimeout(100);
+          expect(await status(page).textContent()).toBe("");
+        }
+      });
+
+    test("a right click on highlighted words leaves them highlighted, and no key after it removes the block", async ({
+      page,
+    }) => {
+      await show(page, PIECES);
+      await doubleClick(page, "quiet");
+      await expect(typing(page)).toHaveCount(1);
+      const at = middle(await boxOf(page, "quiet"));
+      await page.mouse.click(...at, { button: "right" });
+      // The browser's own menu, which cuts and copies words.
+      await expect(page.getByTestId("studio-context-menu")).toBeHidden();
+      expect(await highlighted(page)).toBe("quiet");
+      for (const key of ["Escape", "Delete", "Backspace"])
+        await page.keyboard.press(key);
+      await nothingChanged(page, hook);
+      await doubleClick(page, "quiet");
+      await expect(typing(page)).toHaveCount(1);
+      await page.mouse.click(...at, { button: "right" });
+      await page.keyboard.press("Delete");
+      await page.keyboard.press("Enter");
+      await onlyChanged(
+        page,
+        hook,
+        `src/pages/${PIECES}`,
+        "quiet mornings",
+        "mornings",
+      );
+    });
+
+    for (const [how, open] of [
+      [
+        "dragged over",
+        (page: Page) => dragOver(page, "Paper Boats", "Paper Boats"),
+      ],
+      [
+        "opened by two clicks",
+        async (page: Page) => {
+          await click(page, "Paper Boats");
+          await page.waitForTimeout(600);
+          await click(page, "Paper Boats");
+          await expect(typing(page)).toHaveCount(1);
+          await page.keyboard.press("ControlOrMeta+a");
+        },
+      ],
+    ] as const)
+      test(`a second card's title ${how} and emptied: Enter types in that title again`, async ({
+        page,
+      }) => {
+        await show(page, WORDS);
+        await open(page);
+        await expect(typing(page)).toHaveCount(1);
+        await page.keyboard.press("Delete");
+        await page.keyboard.press("Enter");
+        await onlyChanged(page, hook, PAGE, '"Paper Boats"', '""');
+        await drawnNow(page);
+        await page.keyboard.press("Enter");
+        await expect(typing(page)).toHaveCount(1);
+        await page.keyboard.type("New");
+        await page.keyboard.press("Enter");
+        await onlyChanged(page, hook, PAGE, '"Paper Boats"', '"New"');
+      });
+
     test("an emptied paragraph keeps its place, says it has no words, and takes new ones", async ({
       page,
     }) => {
@@ -414,6 +555,247 @@ for (const hook of HOOKS)
       expect(files()[PAGE]).toBe(theirs);
     });
   });
+
+/* ---- Pieces of a sentence, and what is kept among them ---- */
+
+for (const [piece, first, over] of [
+  ["link", "our journal", "our journal, or call any day"],
+  ["bold", "call", "call any day"],
+] as const)
+  test(`a drag from a chosen ${piece} over the words after it highlights them, and moves nothing`, async ({
+    page,
+  }) => {
+    await show(page, PIECES);
+    await click(page, first);
+    await expect(page.getByTestId("studio-inspector-heading")).toBeVisible();
+    await page.waitForTimeout(600);
+    await dragOver(page, first, "any day");
+    await expect(typing(page)).toHaveCount(1);
+    expect(await highlighted(page)).toBe(over);
+    await nothingChanged(page, 0);
+  });
+
+test("words beside a component are saved; the component is kept whole, with its own words typed in its own file", async ({
+  page,
+}) => {
+  await show(page, PIECES);
+  await doubleClick(page, "friend");
+  await expect(typing(page)).toHaveCount(1);
+  const editable = view(page).locator("strong", { hasText: "Ferry" });
+  for (const at of [0, 1])
+    expect(
+      await editable
+        .nth(at)
+        .evaluate((each) => (each as HTMLElement).isContentEditable),
+    ).toBe(false);
+  await page.keyboard.type("chum");
+  await page.keyboard.press("Enter");
+  await onlyChanged(page, 0, `src/pages/${PIECES}`, "friend of", "chum of");
+  await expect(status(page)).toHaveText("");
+  await undo(page);
+  await expect.poll(files).toEqual(original());
+  await drawnNow(page);
+  await doubleClick(page, "Ferry");
+  await expect(typing(page)).toHaveCount(1);
+  await expect(status(page)).toHaveText(
+    "These words are part of the Brand name block. Changing them changes all 2 places that use it on this page.",
+  );
+  await page.keyboard.type("Harbor");
+  await page.keyboard.press("Enter");
+  await onlyChanged(
+    page,
+    0,
+    "src/components/brand-name/brand-name.html",
+    "Ferry",
+    "Harbor",
+  );
+});
+
+test("words added to a text that holds only a component go beside it, never into it", async ({
+  page,
+}) => {
+  await show(page, PIECES);
+  const box = await boxOf(page, "Crest");
+  // The paragraph itself, past the component's words.
+  await page.mouse.click(box.x + box.width + 40, box.y + box.height / 2);
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText("<p>");
+  await page.keyboard.press("Enter");
+  await expect(typing(page)).toHaveCount(1);
+  await page.keyboard.type("!");
+  await page.keyboard.press("Enter");
+  await onlyChanged(
+    page,
+    0,
+    `src/pages/${PIECES}`,
+    "</crest-mark>",
+    "</crest-mark>!",
+  );
+});
+
+for (const [what, word, from, to] of [
+  ["a button", "ahead", "Phone ahead", "Phone us right now"],
+  ["a summary", "times", "Opening times", "Opening us right now"],
+] as const)
+  test(`spaces typed in ${what} are written, and do not press it`, async ({
+    page,
+  }) => {
+    await show(page, PIECES);
+    await doubleClick(page, word);
+    await expect(typing(page)).toHaveCount(1);
+    await page.keyboard.type("us right now");
+    expect(await view(page).locator("details[open]").count()).toBe(1);
+    await page.keyboard.press("Enter");
+    await onlyChanged(page, 0, `src/pages/${PIECES}`, from, to);
+  });
+
+test("the words that fill a named slot are typed where they are drawn, emptied and typed again", async ({
+  page,
+}) => {
+  await show(page, BLOCKS);
+  await dragOver(page, "Zero fuss");
+  await expect(typing(page)).toHaveCount(1);
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("Enter");
+  const file = `src/pages/${BLOCKS}`;
+  await onlyChanged(page, 0, file, ">Zero fuss<", "><");
+  await drawnNow(page);
+  await expect
+    .poll(() =>
+      view(page)
+        .locator("header")
+        .evaluate((each) => getComputedStyle(each, "::before").content),
+    )
+    .toBe('"No words here"');
+  await page.keyboard.press("Enter");
+  await expect(typing(page)).toHaveCount(1);
+  await page.keyboard.type("No fuss");
+  await page.keyboard.press("Enter");
+  await onlyChanged(page, 0, file, "Zero fuss", "No fuss");
+});
+
+for (const [what, word] of [
+  ["what a block writes into a card inside it", "Passed"],
+  ["that card's title, not given there", "Untitled"],
+  ["a title written in another block", "everywhere"],
+] as const)
+  test(`${what} is not typed there, and the line says who can change it`, async ({
+    page,
+  }) => {
+    await show(page, BLOCKS);
+    await doubleClick(page, word);
+    await expect(status(page)).toHaveText(
+      "These words can't be typed here. Ask your assistant to change them.",
+    );
+    await expect(typing(page)).toHaveCount(0);
+    await page.keyboard.press("Delete");
+    await nothingChanged(page, 0);
+  });
+
+/* ---- The page and its files, a moment apart ---- */
+
+/** The studio's answer about a page's words waits until this is called. */
+async function holdList(page: Page) {
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route("**/api/words?*", async (route) => {
+    await held;
+    await route.continue();
+  });
+  return answer;
+}
+/** The person's own change of the first heading, not made on its page. */
+async function changeHeading(page: Page, text: string) {
+  const h1 = view(page).locator("h1");
+  const at = (await h1.getAttribute("data-bascik-at"))!;
+  const answer = await page.request.post("/api/element", {
+    data: {
+      at,
+      version: textHash(files()[PAGE]!),
+      op: "text",
+      text,
+    },
+  });
+  expect(answer.ok(), await answer.text()).toBe(true);
+}
+
+test("someone else changed the page before its words were opened: the line says so, and the page is drawn again", async ({
+  page,
+}) => {
+  const answer = await holdList(page);
+  await show(page, WORDS);
+  await doubleClick(page, "slow");
+  await expect(status(page)).toHaveText("Opening these words…");
+  writeFileSync(
+    join(site(), PAGE),
+    original()[PAGE]!.replace("slow readers", "slow walkers"),
+  );
+  // It waits for what was asked on it.
+  await page.waitForTimeout(1000);
+  await expect(view(page).locator("h1")).toHaveText("Shelves for slow readers");
+  answer();
+  await expect(status(page)).toHaveText(
+    "Someone else changed this page, so it is being drawn again. Click these words once more.",
+  );
+  await expect(view(page).locator("h1")).toHaveText("Shelves for slow walkers");
+  await drawnNow(page);
+  await doubleClick(page, "slow");
+  await expect(typing(page)).toHaveCount(1);
+});
+
+test("the person's own change saved before the words were opened: they open, and both are kept", async ({
+  page,
+}) => {
+  const answer = await holdList(page);
+  await show(page, WORDS);
+  await doubleClick(page, "anything");
+  await expect(status(page)).toHaveText("Opening these words…");
+  await changeHeading(page, "Shelves for night owls");
+  answer();
+  await expect(typing(page)).toHaveCount(1);
+  await page.keyboard.type("books");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => files()[PAGE]).toContain("&copy; books twice");
+  expect(files()[PAGE]).toContain("Shelves for night owls");
+  await expect(status(page)).toHaveText("");
+});
+
+test("words typed over ones changed since are not saved over them, and stay on the line", async ({
+  page,
+}) => {
+  await show(page, WORDS);
+  await doubleClick(page, "slow");
+  await expect(typing(page)).toHaveCount(1);
+  await changeHeading(page, "Shelves for night owls");
+  await page.keyboard.type("calm");
+  await page.keyboard.press("Enter");
+  await expect(status(page)).toHaveText(
+    "These words had changed since the page was drawn, so yours were not saved over them. What you typed: Shelves for calm readers",
+  );
+  expect(files()[PAGE]).toContain("Shelves for night owls");
+});
+
+test("a page closed while its words are being read leaves no error", async ({
+  page,
+}) => {
+  const errors: Error[] = [];
+  page.on("pageerror", (error) => errors.push(error));
+  await show(page, WORDS);
+  const answer = await holdList(page);
+  const opened = await page.request.post("/api/open", { data: { page: SHOP } });
+  const { frame } = (await opened.json()) as { frame: { id: string } };
+  await page.goto("/");
+  const frames = page.getByTestId("studio-frame");
+  await expect(frames).toHaveCount(2);
+  for (const at of [0, 1])
+    await expect(frames.nth(at)).not.toHaveAttribute("data-waiting");
+  await page.request.post("/api/open", { data: { closeOthers: frame.id } });
+  await expect(frames).toHaveCount(1);
+  const read = page.waitForResponse("**/api/words?*");
+  answer();
+  await read;
+  await page.waitForTimeout(500);
+  expect(errors).toEqual([]);
+});
 
 /* ---- How it opens, and what is said ---- */
 
@@ -630,6 +1012,17 @@ test("styled words pasted arrive as plain words", async ({ page, context }) => {
   await onlyChanged(page, 0, PAGE, "slow", "very calm");
 });
 
+test("two spaces typed are one in the file, never `&nbsp;`", async ({
+  page,
+}) => {
+  await show(page, WORDS);
+  await doubleClick(page, "slow");
+  await expect(typing(page)).toHaveCount(1);
+  await page.keyboard.type("very  calm");
+  await page.keyboard.press("Enter");
+  await onlyChanged(page, 0, PAGE, "slow", "very calm");
+});
+
 test("Shift+Enter is a line break", async ({ page }) => {
   await show(page, WORDS);
   await doubleClick(page, "slow");
@@ -680,6 +1073,40 @@ test("words several pages use say so while they are typed in; words of one page 
   await expect(typing(page)).toHaveCount(1);
   await page.waitForTimeout(500);
   await expect(status(page)).toHaveText("");
+});
+
+test("words of a layout say how many pages they change", async ({ page }) => {
+  await showArticle(page);
+  await doubleClick(page, "till");
+  await expect(typing(page)).toHaveCount(1);
+  await expect(status(page)).toHaveText(
+    /^These words are in a layout\. Changing them changes all \d+ pages that use it\.$/,
+  );
+});
+
+test("a drag over words a script made says where they are changed, and so does each key after it", async ({
+  page,
+}) => {
+  await showArticle(page);
+  await dragOver(page, "counter");
+  await expect(status(page)).toHaveText(/^Your site puts these words together/);
+  // Nothing was chosen.
+  await expect(page.getByTestId("studio-inspector")).toBeHidden();
+  for (const key of ["x", "Enter", "Delete", "Backspace"]) {
+    await page.keyboard.press(key);
+    await page.waitForTimeout(300);
+    await expect(status(page)).toHaveText(/^Your site puts/);
+  }
+  await nothingChanged(page, 0);
+});
+
+test("the browser draws no ring of its own round words being typed", async ({
+  page,
+}) => {
+  await show(page, WORDS);
+  await doubleClick(page, "slow");
+  await expect(typing(page)).toBeFocused();
+  await expect(typing(page)).toHaveCSS("outline-style", "none");
 });
 
 for (const [where, name, word] of [
@@ -759,21 +1186,64 @@ test("with two pages open, Tab from a chosen heading, and from its words, goes t
   await expect(panel).toHaveText("<h1>");
 });
 
-test("Type on the page is offered for a text, and not for a card of several", async ({
+test("Type on the page is offered for a text, and for an image it says there are no words", async ({
   page,
 }) => {
   const item = page.getByTestId("studio-menu-item-type-text");
-  await show(page, WORDS);
-  await click(page, "Paper");
+  await show(page, PIECES);
+  await view(page).locator("img").click();
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<img>",
+  );
   await page.getByTestId("studio-menu-edit").click();
   await expect(item).toHaveAttribute("aria-disabled", "true");
+  await expect(item).toContainText(
+    "There are no words here that can be typed on the page.",
+  );
   await page.keyboard.press("Escape");
-  await click(page, "slow");
+  await click(page, "quiet");
   await choose(page, "edit", "type-text");
   await expect(typing(page)).toHaveCount(1);
   await page.keyboard.type("!");
   await page.keyboard.press("Enter");
-  await onlyChanged(page, 0, PAGE, "slow readers", "slow readers!");
+  await onlyChanged(
+    page,
+    0,
+    `src/pages/${PIECES}`,
+    "quiet mornings",
+    "quiet mornings!",
+  );
+});
+
+test("a card of several texts says how to choose one: in the Edit menu, for a letter and for Enter", async ({
+  page,
+}) => {
+  const several =
+    "This holds more than one text. Double-click the words you mean.";
+  await show(page, WORDS);
+  await click(page, "Paper");
+  await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+    "<shelf-card>",
+  );
+  for (const key of ["x", "Enter"]) {
+    await page.keyboard.press(key);
+    await expect(status(page)).toHaveText(several);
+    // Another block, then the card again: the line has gone.
+    await click(page, "slow");
+    await expect(status(page)).toHaveText("");
+    await click(page, "Paper");
+    await expect(page.getByTestId("studio-inspector-heading")).toHaveText(
+      "<shelf-card>",
+    );
+  }
+  await page.getByTestId("studio-menu-edit").click();
+  const item = page.getByTestId("studio-menu-item-type-text");
+  await expect(item).toHaveAttribute("aria-disabled", "true");
+  await expect(item).toContainText(several);
+  await expect(page.getByTestId("studio-menu-item-delete")).toContainText(
+    "Delete <shelf-card>",
+  );
+  await nothingChanged(page, 0);
 });
 
 test.describe("by touch", () => {

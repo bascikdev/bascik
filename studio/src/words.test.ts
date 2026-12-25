@@ -197,6 +197,7 @@ test("a component's tag says its props, and whether there are words between its 
     props: ["title"],
     passes: [],
     children: [`${FILE}:1:41`],
+    joined: [false, false],
   });
   expect(tag("")).toMatchObject({ props: [], children: [] });
   expect(tag("<p>One</p>")).toMatchObject({ children: null });
@@ -206,6 +207,43 @@ test("a component's tag says its props, and whether there are words between its 
   expect(wordsIn("<book-card />", FILE, "page")).toMatchObject({
     [`${FILE}:1:1`]: { kind: "tag", props: [], children: null },
   });
+});
+
+test("a named slot's words are in the element that fills it, on the tag's page", () => {
+  const card = `<article>
+  <header><div data-bascik-slot="Label"></div></header>
+  <div>Shown: <i data-bascik-slot="label"></i></div>
+</article>`;
+  const words = wordsIn(card, COMPONENT, "component");
+  expect(words[mark(card, "header", 0, COMPONENT)]).toEqual({
+    kind: "slot",
+    name: "label",
+  });
+  // A place to fill has no words of its own.
+  expect(words[mark(card, "div", 0, COMPONENT)]).toBeUndefined();
+  for (const content of ["New", ""]) {
+    const page = `<tab-card><b data-bascik-slot="label">Old</b><div data-bascik-slot="Label">${content}</div><p>One</p></tab-card>`;
+    const used = wordsIn(page, FILE, "page");
+    // The last one counts. Emptied, it can be given new words.
+    const fill = mark(page, "div");
+    expect(used[mark(page, "tab-card")]).toMatchObject({
+      children: null,
+      slots: { label: fill },
+    });
+    expect(used[fill]).toEqual({ kind: "words", children: [] });
+  }
+});
+
+test("a component's tag says where the file has no space beside it", () => {
+  for (const [text, joined] of [
+    ["Read <book-tag />, then <b>rest</b>", [false, true]],
+    ["Read (<book-tag></book-tag> now)", [true, false]],
+  ] as const) {
+    const html = `<p>${text}</p>`;
+    expect(wordsIn(html, FILE, "page")[mark(html, "book-tag")]).toMatchObject({
+      joined,
+    });
+  }
 });
 
 /* ---- What is written ---- */

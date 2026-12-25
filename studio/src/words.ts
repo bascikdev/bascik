@@ -10,7 +10,8 @@
  *   one in it is changed in the source.)
  * - A heading, paragraph, list item, quote, caption or component's tag
  *   without words of its own, empty or holding only those parts of a
- *   sentence, so one whose words were taken out can be given new ones.
+ *   sentence, so one whose words were taken out can be given new ones. So is
+ *   an empty element that fills a named slot.
  * - In a component's file, an element that shows a prop, or what is written
  *   between the component's tags: its words are in the tag that uses it.
  *
@@ -52,17 +53,22 @@ export type Words =
   | { kind: "words"; children: string[] }
   /** The words of this prop on the tag that uses the component. */
   | { kind: "prop"; name: string }
-  /** What is written between the tags that use the component. */
-  | { kind: "slot" }
+  /** What is written between the tags that use the component, or in the
+   * element there that fills the slot of this name. */
+  | { kind: "slot"; name?: string }
   /** A component's tag: its name, the props written on it, those it passes on
-   * from the component it is in, and the elements among the words between its
-   * tags (null when what is there is not a text). */
+   * from the component it is in, the elements among the words between its
+   * tags (null when what is there is not a text), the element that fills
+   * each named slot, and whether the file has no space before it and after it:
+   * one drawn there is from the component's own file. */
   | {
       kind: "tag";
       name: string;
       props: string[];
       passes: string[];
       children: string[] | null;
+      slots?: Record<string, string>;
+      joined: [before: boolean, after: boolean];
     };
 
 /** New words, in order: text, and the elements kept among it, by their marks.
@@ -225,7 +231,12 @@ function readSource(html: string, kind: "page" | "component"): Source {
     element.tag === "a" && !isFilled(element);
   for (const [element, { fit, own }] of seen) {
     if (!fit || UNMARKED.has(element.tag) || isFilled(element)) continue;
-    if (own || TEXTS.has(element.tag) || isComponent(element)) {
+    const isEmptyFill =
+      element.children.length === 0 &&
+      slotName(element) !== "" &&
+      element.parent !== null &&
+      isComponent(element.parent);
+    if (own || TEXTS.has(element.tag) || isComponent(element) || isEmptyFill) {
       add(element, !worded.has(element.start));
     }
   }
@@ -269,35 +280,56 @@ export function wordsIn(
         .filter((each) => each.name.startsWith(PROP) && each.hasValue)
         .map((each) => each.name.slice(PROP.length));
       const passes = kind === "component" ? filledProps(element) : [];
+      // The last one with a name is the one Bascik takes.
+      const slots = element.children.flatMap((child) => {
+        const name = slotName(child);
+        return name ? [[name, marks.get(child.start)!]] : [];
+      });
       words[at] = {
         kind: "tag",
         name: element.tag,
         props,
         passes,
         children,
+        joined: [html[element.start - 1], html[element.end]].map((each) =>
+          /\S/.test(each ?? ""),
+        ) as [boolean, boolean],
+        ...(slots.length > 0 && { slots: Object.fromEntries(slots) }),
       };
     } else if (children) {
       words[at] = { kind: "words", children };
     } else if (kind === "component" && element.closed === "tag") {
       const [name] = filledProps(element);
       if (name !== undefined) words[at] = { kind: "prop", name };
-      else if (showsSlot(html, element)) words[at] = { kind: "slot" };
+      else {
+        const slot = slotShown(html, element);
+        if (slot !== null)
+          words[at] = { kind: "slot", ...(slot && { name: slot }) };
+      }
     }
   }
   return words;
 }
 
-/** Whether all an element of a component shows is what is written between the
- * tags that use it. A component's root stays; any other slot is replaced, so
- * the element around it is the one drawn. */
-function showsSlot(html: string, element: SourceElement): boolean {
-  if (isDefaultSlot(element)) return element.parent === null;
-  return (
-    element.children.length === 1 &&
-    isDefaultSlot(element.children[0]!) &&
+/** The name of the slot that is all an element of a component shows ("" for
+ * what is written between the tags that use it), or null. A component's root
+ * stays; any other slot is replaced, so the element around it is the one
+ * drawn. */
+function slotShown(html: string, element: SourceElement): string | null {
+  if (isDefaultSlot(element)) return element.parent === null ? "" : null;
+  const [slot, ...others] = element.children;
+  return slot &&
+    isInSlot(slot) &&
+    others.length === 0 &&
     gapsOf(element).every(([from, to]) => html.slice(from, to).trim() === "")
-  );
+    ? slotName(slot)
+    : null;
 }
+/** The name of the slot an element is, or fills: "" for none. */
+const slotName = (element: SourceElement): string =>
+  element.attributes
+    .find((each) => each.name === SLOT && each.hasValue)
+    ?.value.toLowerCase() ?? "";
 const isDefaultSlot = (element: SourceElement): boolean =>
   element.attributes.some((each) => each.name === SLOT && !each.hasValue);
 /** A slot, or what fills one. One with an empty name is neither. */
