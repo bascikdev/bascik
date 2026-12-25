@@ -1,6 +1,6 @@
 // scripts/feed.ts: write dist/feed.xml, an Atom feed of the latest posts. Register it as a post-phase exec script:
 //
-//   pipeline: { exec: [{ script: 'scripts/feed.ts', phase: 'post', watch: ['content/'] }] }
+//   pipeline: { exec: [{ script: 'scripts/feed.ts', phase: 'post', watch: ['content/', 'src/lib/'] }] }
 //
 // Exec scripts are plain Node modules, so they import helpers with relative paths (the @/ alias only works inside
 // <script> tags). A feed needs absolute URLs: set BASCIK_SITE_URL for builds.

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Copy an example component or site from https://bascik.dev/example-components into the current Bascik project.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import {
   basename,
@@ -43,7 +44,8 @@ src/api -> directory.api (its "../lib/" imports are corrected when it moves), an
 bascik.config.ts, package.json, and README.md are printed, never copied: merge them by hand.
 
 Nothing is written when any file would overwrite a different existing file, unless you pass --force.
-A src/lib/site.ts you already have is always kept, with --force too: it holds your site's name and other facts.
+A src/lib/site.ts you already have is always kept, with --force too: it holds your site's name and other facts. When
+the copied files read a fact it lacks, nothing is written and the missing lines are printed for you to add.
 
 Options:
   --list            List every example
@@ -229,6 +231,25 @@ export function withLibImports(content, destination, layout) {
     /(\bfrom\s*")(?:\.\.\/)+lib\//g,
     (_, start) => `${start}${from}/`,
   );
+}
+
+/**
+ * The lines a project's own site.ts lacks for the files being copied: one per field they read as `SITE.<field>` that
+ * `site`, the SITE it exports, does not have, with the example's value from `exampleSource`. Exported for tests.
+ */
+export function missingSiteFacts(contents, site, exampleSource) {
+  const fields = new Set(
+    contents.flatMap((content) =>
+      [...content.matchAll(/\bSITE\.(\w+)/g)].map((match) => match[1]),
+    ),
+  );
+  return [...fields]
+    .filter((field) => site?.[field] === undefined)
+    .map(
+      (field) =>
+        new RegExp(`^ *(${field}:\\s*".*",)$`, "m").exec(exampleSource)?.[1] ??
+        `${field}: "",`,
+    );
 }
 
 /** Resolve "a/./b/../c" against a base folder inside the example, or undefined when it leaves the example. */
@@ -439,6 +460,7 @@ async function main() {
   const show = (path) => relative(root, path).replace(/\\/g, "/");
   const plan = [];
   const printed = [];
+  let keptFacts;
   for (const { example, file } of selected) {
     let destination;
     try {
@@ -472,15 +494,38 @@ async function main() {
       existsSync(destination) &&
       readFileSync(destination, "utf8") !== file.content
     ) {
-      console.log(
-        `keep  ${show(destination)}  (your site's facts; the copied files import SITE from it, so add any field they use and yours lacks)`,
-      );
+      console.log(`keep  ${show(destination)}  (your site's facts)`);
+      keptFacts = { destination, exampleSource: file.content };
       continue;
     }
     const content = file.path.startsWith("src/api/")
       ? withLibImports(file.content, destination, layout)
       : file.content;
     plan.push({ example, file: { ...file, content }, destination });
+  }
+
+  // A field the kept file lacks would print "undefined" on a page of a build that passes, so stop here instead.
+  if (keptFacts) {
+    const path = show(keptFacts.destination);
+    let site;
+    try {
+      ({ SITE: site } = await import(
+        pathToFileURL(keptFacts.destination).href
+      ));
+    } catch (error) {
+      fail(
+        `add-example: could not load ${path} to check it has the facts the copied files read; nothing was written. ${error.message}`,
+      );
+    }
+    const missing = missingSiteFacts(
+      plan.map(({ file }) => file.content),
+      site,
+      keptFacts.exampleSource,
+    );
+    if (missing.length)
+      fail(
+        `add-example: the copied files read facts your ${path} lacks; nothing was written. Add these lines to the SITE object it exports, with your own values, then rerun:\n${missing.map((line) => `  ${line}`).join("\n")}`,
+      );
   }
 
   const conflicts = plan.filter(

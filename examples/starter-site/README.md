@@ -17,7 +17,7 @@ node .agents/skills/bascik/scripts/add-example.mjs starter-site
 node .agents/skills/bascik/scripts/add-example.mjs starter-site/src/pages/blog starter-site/src/lib/posts.ts
 ```
 
-The script prints `bascik.config.ts` and `package.json` instead of copying them; merge their settings and install `marked`. It also copies the [example components](https://bascik.dev/example-components) the site uses: [Site Header](https://bascik.dev/example-components/site-header), [Site Footer](https://bascik.dev/example-components/site-footer), [Theme Toggle](https://bascik.dev/example-components/theme-toggle) (with `theme-init`), and [Contact Form](https://bascik.dev/example-components/contact-form).
+The script prints `bascik.config.ts` and `package.json` instead of copying them; merge their settings and install `marked`. A `src/lib/site.ts` you already have is kept; when it lacks a fact these files read, the script writes nothing and prints the lines to add. It also copies the [example components](https://bascik.dev/example-components) the site uses: [Site Header](https://bascik.dev/example-components/site-header), [Site Footer](https://bascik.dev/example-components/site-footer), [Theme Toggle](https://bascik.dev/example-components/theme-toggle) (with `theme-init`), and [Contact Form](https://bascik.dev/example-components/contact-form).
 
 In this repository the site lists `../components` as a second component folder to reach the shared example components. In your project those components are copied into `src/components/`, so leave that entry out.
 

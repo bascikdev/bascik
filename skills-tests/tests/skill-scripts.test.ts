@@ -26,6 +26,7 @@ import {
   componentTagOf,
   destinationFor,
   loadBundle,
+  missingSiteFacts,
   selectFiles,
   withLibImports,
 } from "../../skills/bascik/scripts/add-example.mjs";
@@ -717,6 +718,39 @@ describe("add-example", () => {
         expect(read("scripts/feed.ts")).toContain("SITE.name");
       },
     );
+
+    it("names every fact it lacks, with the example's value, and writes nothing, with --force too", () => {
+      mkdirSync(join(root, "src/lib"), { recursive: true });
+      writeFileSync(join(root, "src/lib/site.ts"), mine);
+      const result = add("starter-site", "--force");
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("nothing was written");
+      expect(result.stderr).toContain('  tagline: "Fast pages, plain HTML",\n');
+      expect(result.stderr).toMatch(/^ {2}description:\s+"We build/m);
+      expect(result.stderr).toContain('  email: "hello@example.com",\n');
+      expect(result.stderr).not.toContain("name:");
+      expect(read("src/lib/site.ts")).toBe(mine);
+      expect(existsSync(join(root, "src/pages"))).toBe(false);
+    });
+
+    it("says so and writes nothing when it cannot be loaded", () => {
+      mkdirSync(join(root, "src/lib"), { recursive: true });
+      writeFileSync(join(root, "src/lib/site.ts"), "export const SITE = {");
+      const result = add("starter-site/scripts/feed.ts");
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("could not load src/lib/site.ts");
+      expect(existsSync(join(root, "scripts/feed.ts"))).toBe(false);
+    });
+
+    it("asks for every field when the file exports no SITE, and by name alone when the example has no value", () => {
+      expect(
+        missingSiteFacts(
+          ["SITE.name SITE.phone SITE.name"],
+          undefined,
+          '  name: "Example Site",\n',
+        ),
+      ).toEqual(['name: "Example Site",', 'phone: "",']);
+    });
 
     it("copies the example's into a project without one", () => {
       const result = add("starter-site/scripts/feed.ts");
