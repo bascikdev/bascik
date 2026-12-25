@@ -3,7 +3,12 @@ import config, { build } from "../bascik.config.ts";
 import { slugFromHeadingHtml } from "../src/lib/heading-slug.ts";
 import { marked } from "marked";
 import { markdownSection } from "../../skills/bascik/scripts/read-doc.mjs";
-import { docsMarkdownFiles, readableMarkdown } from "./docs-markdown.ts";
+import { readFileSync } from "node:fs";
+import {
+  docsMarkdownFiles,
+  readableMarkdown,
+  withExampleFiles,
+} from "./docs-markdown.ts";
 
 describe("readableMarkdown", () => {
   it("drops the site's own comments and keeps the ones inside a sample", () => {
@@ -21,6 +26,33 @@ describe("readableMarkdown", () => {
 });
 
 describe("the published Markdown", () => {
+  it("holds the example files and the release notes that the site adds to a page", async () => {
+    const files = new Map(
+      (await docsMarkdownFiles()).map((file) => [file.path, file.markdown]),
+    );
+    const source = (path: string) =>
+      readFileSync(new URL(`../../${path}`, import.meta.url), "utf8").trim();
+    const toggle = files.get("example-components/theme-toggle.md")!;
+    expect(toggle).toContain(
+      source("examples/components/theme-toggle/theme-toggle.html"),
+    );
+    expect(markdownSection(toggle, "theme-init")).toContain(
+      source("examples/components/theme-init/theme-init.html"),
+    );
+    const changelog = source("CHANGELOG.md");
+    expect(files.get("releases.md")).toContain(
+      changelog.slice(changelog.indexOf("\n## [1.")).slice(0, 500).trim(),
+    );
+    for (const [path, markdown] of files)
+      expect(readableMarkdown(markdown), path).toBe(markdown);
+  });
+
+  it("fails on a marker for a file that does not exist", async () => {
+    await expect(
+      withExampleFiles("<!-- example:file components/no.ts -->", "/x"),
+    ).rejects.toThrow(/ENOENT/);
+  });
+
   it("is written by the dev server and the build", () => {
     for (const { pipeline } of [config, build])
       expect(pipeline?.exec?.map((entry) => entry.script)).toContain(

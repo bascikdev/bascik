@@ -808,6 +808,25 @@ describe("audit-seo", () => {
     ).toBe(1);
   });
 
+  it("does not take a tag's name in an attribute value, a comment, a title or a textarea for a tag", () => {
+    // Bascik leaves "<" and ">" as written in the attribute values of a built page.
+    const facts = inspectPage(
+      '<head><title>The <template> and <h1> tags</title><meta name="description" content="How the <template> element works, with examples"></head>' +
+        "<body><!-- a <template> and an <h1> --><h1 title='the <template> tag'>One</h1>" +
+        "<a title='<h1>, <img>'>x</a><textarea><h1><template></textarea><img src=x></body>",
+    );
+    expect(facts.h1Count).toBe(1);
+    expect(facts.imagesWithoutAlt).toBe(1);
+    expect(facts.description).toBe(
+      "How the <template> element works, with examples",
+    );
+    expect(
+      inspectPage(
+        "<body><h1>One</h1><p title='the <template> tag'>x</p><h1>Two</h1></body>",
+      ).h1Count,
+    ).toBe(2);
+  });
+
   it("reads past a script or style whose lowercase is longer, such as one holding a dotted capital I", () => {
     // "İ".toLowerCase() is two characters: an end found in a lowercased copy of the page lands past the next tag.
     const facts = inspectPage(
@@ -1234,11 +1253,24 @@ describe("check-tokens", () => {
 
   it("accepts a property that a style attribute, a prop or a script sets", () => {
     const setInMarkup = [
-      '<style>.a { --in-css: 1px; }</style><p style="color: red; --width: 4px"></p>',
-      'html`<star-rating data-bascik-prop-fill="--fill: ${percent}%"></star-rating>`',
-      'bar.style.setProperty("--done", value);',
-    ].flatMap(propertiesSetInMarkup);
-    expect(setInMarkup).toEqual(["--width", "--fill", "--done"]);
+      [
+        "a.html",
+        '<style>.a { --in-css: 1px; }</style><p style="color: red; --width: 4px"></p>',
+      ],
+      [
+        "a.ts",
+        'html`<a href="https://e.com" data-bascik-prop-fill="--fill: ${n > 1 ? "9" : "2"}%; --rest: 1"></a>`',
+      ],
+      ["b.ts", 'bar.style.setProperty("--done", value);'],
+      ["c.ts", 'el.animate({ "--turn": ["0deg", "90deg"] }, 200);'],
+    ].flatMap(([file, source]) => propertiesSetInMarkup(file, source));
+    expect(setInMarkup).toEqual([
+      "--width",
+      "--fill",
+      "--rest",
+      "--done",
+      "--turn",
+    ]);
     const { findings } = analyzeTokens({
       globals: [],
       components: [
@@ -1247,6 +1279,60 @@ describe("check-tokens", () => {
       setInMarkup,
     });
     expect(findings.map((f: { token: string }) => f.token)).toEqual(["--typo"]);
+  });
+
+  it("still reports a property that only a comment or an unrelated string names", () => {
+    const root = mkdtempSync(join(tmpdir(), "check-tokens-comments-"));
+    const card = join(root, "src/components/info-card");
+    mkdirSync(card, { recursive: true });
+    writeFileSync(join(root, "package.json"), "{}");
+    writeFileSync(
+      join(card, "info-card.html"),
+      `<!-- @bascik
+A card. style="--card-gap: 1rem" sets
+--card-gap: the space between rows
+-->
+<style>.card { gap: var(--card-gap); color: var(--accent); margin: var(--a); }</style>
+<div class="card"></div>
+<script>
+  // uses --accent: brand, once set with setProperty("--accent", brand)
+  /* { "--accent": brand } */
+</script>`,
+    );
+    writeFileSync(
+      join(card, "names.ts"),
+      `// --card-gap: rows\nexport const names = ["--a", "--b"];\nexport const pick = (on: boolean) => (on ? "--a" : "--b");\n`,
+    );
+    try {
+      const run = spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL(
+              "../../skills/bascik-components/scripts/check-tokens.mjs",
+              import.meta.url,
+            ),
+          ),
+          "--json",
+          "--root",
+          root,
+        ],
+        { encoding: "utf8" },
+      );
+      const { findings } = JSON.parse(run.stdout);
+      expect(
+        findings.map((f: { level: string; token: string }) => [
+          f.level,
+          f.token,
+        ]),
+      ).toEqual([
+        ["error", "--card-gap"],
+        ["error", "--accent"],
+        ["error", "--a"],
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

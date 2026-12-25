@@ -10,11 +10,12 @@ These rules apply to all work inside `/docs/`. They must be read before creating
 
 **All docs page content must be written in `docs/content/*.md` files, not directly in the HTML page.**
 
-The Markdown files serve three purposes simultaneously:
+The Markdown files serve four purposes simultaneously:
 
 1. They are the canonical source for the rendered docs page (via `data-bascik-build`)
 2. They feed `llms.txt` (generated automatically via `exec` in `docs/bascik.config.ts`)
 3. They are the reference the public agent skills in the repo-root `skills/` folder are written from. The docs build publishes those skills as `/assets/skills.tar.gz` and the core skill as `/assets/SKILL.md` (see "Updating the Agent Skills" below)
+4. They are what `skills/bascik/scripts/read-doc.mjs` prints: `docs/scripts/publish-markdown.ts` (an `exec` producer in dev and the build) writes each page to `/assets/docs/<route>.md` through `docs/scripts/docs-markdown.ts`, which leaves out the site's own comments and adds what a page shell adds from a file (the files `<!-- example:... -->` markers name, and the release notes). When a shell starts to render another file, or a new kind of marker appears in `docs/content/`, add it there too. The copies are sent with `X-Robots-Tag: noindex` (`docs/src/lib/pages-headers.ts`)
 
 **When adding or updating docs content:**
 

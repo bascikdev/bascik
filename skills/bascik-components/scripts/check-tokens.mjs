@@ -31,8 +31,18 @@ const DECLARATION = /(--[A-Za-z0-9_-]+)\s*:/g;
 const USE = /var\(\s*(--[A-Za-z0-9_-]+)\s*(,)?/g;
 const STYLE_BLOCK = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
 
-/** A custom property a `style` attribute, a prop or a script sets: `--fill: 92%` in quotes, `setProperty("--fill", ...)`. */
-const SET_IN_MARKUP = /["'`;\s](--[A-Za-z0-9_-]+)\s*(?::|["'`]\s*[,:\]])/g;
+/** A `style` attribute or a prop, with its quoted value. A `${...}` in a template may hold quotes of its own. */
+const STYLE_OR_PROP =
+  /(?<![\w-])(?:style|data-bascik-prop-[\w-]+)\s*=\s*(?:"((?:\$\{[^}]*\}|\$(?!\{)|[^"$])*)"|'((?:\$\{[^}]*\}|\$(?!\{)|[^'$])*)')/gi;
+const INLINE_DECLARATION = /(?:^|;)\s*(--[A-Za-z0-9_-]+)\s*:/g;
+/** `setProperty("--fill", ...)`, or a `{ "--fill": ... }` key. */
+const SET_IN_SCRIPT =
+  /\bsetProperty\(\s*["'`](--[A-Za-z0-9_-]+)["'`]|[{,]\s*["'](--[A-Za-z0-9_-]+)["']\s*:/g;
+const HTML_COMMENT = /<!--[\s\S]*?-->/g;
+const SCRIPT_BLOCK = /(<script\b[^>]*>)([\s\S]*?)(<\/script>)/gi;
+/** A string, which is kept (a URL in it holds "//"), or a comment. */
+const STRING_OR_COMMENT =
+  /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
 
 const stripComments = (css) =>
   css.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
@@ -63,10 +73,32 @@ export function cssOf(path, source = readFileSync(path, "utf8")) {
   return css;
 }
 
-/** Custom properties set outside CSS: in a `style` attribute, a prop bound to one, or a script. Exported for tests. */
-export function propertiesSetInMarkup(source) {
-  const markup = source.replace(STYLE_BLOCK, "");
-  return [...markup.matchAll(SET_IN_MARKUP)].map((m) => m[1]);
+const stripScriptComments = (script) =>
+  script.replace(STRING_OR_COMMENT, (_, string) => string ?? " ");
+
+/**
+ * Custom properties set outside CSS: in a `style` attribute, in a prop bound to one, or by a script. A comment that
+ * names one does not set it. Exported for tests.
+ */
+export function propertiesSetInMarkup(file, source) {
+  const code = file.endsWith(".html")
+    ? source
+        .replace(HTML_COMMENT, " ")
+        .replace(STYLE_BLOCK, " ")
+        .replace(
+          SCRIPT_BLOCK,
+          (_, open, script, close) =>
+            open + stripScriptComments(script) + close,
+        )
+    : stripScriptComments(source).replace(HTML_COMMENT, " ");
+  return [
+    ...[...code.matchAll(STYLE_OR_PROP)].flatMap((attribute) =>
+      [...(attribute[1] ?? attribute[2]).matchAll(INLINE_DECLARATION)].map(
+        (m) => m[1],
+      ),
+    ),
+    ...[...code.matchAll(SET_IN_SCRIPT)].map((m) => m[1] ?? m[2]),
+  ];
 }
 
 /**
@@ -194,7 +226,7 @@ async function main() {
         walk(dir, [".html", ".ts", ".js", ".mjs"]),
       ),
     ),
-  ].flatMap((file) => propertiesSetInMarkup(readFileSync(file, "utf8")));
+  ].flatMap((file) => propertiesSetInMarkup(file, readFileSync(file, "utf8")));
 
   const result = analyzeTokens({ globals, components, setInMarkup });
   if (values.json)

@@ -90,7 +90,7 @@ Report what you measured and every difference you kept, with its reason. Page lo
 - **Add `"html.validate.scripts": false` to `.vscode/settings.json`** (or run `bascik init`, which merges it in). Otherwise VS Code joins a page's `<script>` blocks into one file and reports false errors such as "A module cannot have multiple default exports".
 - **Adapt existing editor linters; do not introduce new ones by default.** Once the head moves into a component and a build script, webhint and axe report a missing charset, viewport, and `<title>` on source pages. `bascik init` leaves third-party linter configs alone. If the person uses one, preserve its settings and adapt the source exceptions in `read-doc.mjs /testing/linting#editor-linters-read-source`. Never add head tags back to source pages to quiet them.
 - **Do not generate page files into `src/pages/`.** Use dynamic routes.
-- **A copyright year printed at build time is wrong from New Year until the next build.** To keep a year that was always current, set it in the browser too.
+- **A copyright year printed at build time is wrong from New Year until a build runs that script again (a cached one does not; see the next rule).** To keep a year that was always current, set it in the browser too.
 - **Exclude build scripts that read directories, the network, or the clock from the cache** (`scripts.cache.exclude`) and watch `content/` (`pipeline.watchPaths`).
 - **Tailwind:** run it as a `pre` exec script with `scoping.attributes.class: false`; see `read-doc.mjs /libraries`.
 - **Start from the examples** for layout, SEO tags, a blog, and interactive widgets: `add-example.mjs --list` in the `bascik` skill.

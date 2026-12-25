@@ -72,6 +72,8 @@ export default defineConfig({
         phase: "parallel",
         watch: [
           "content/",
+          "../examples/",
+          "../CHANGELOG.md",
           "scripts/docs-markdown.ts",
           "src/lib/nav.ts",
           "src/lib/content-path.ts",
