@@ -22,6 +22,9 @@
  *   holds text only, a space.
  * - White space is one space, and none at the two ends, as a browser shows
  *   it. `asWritten` keeps every space, for a text drawn that way (a `pre`).
+ * - A line typed beside words is one. In a text, link or bold with no words
+ *   it is the one a browser leaves there, and is not written. Lines the file
+ *   had there stay, and so do spaces.
  * - A text with no words left is empty. A link or bold with none left in a
  *   sentence goes, with its tag, and leaves the space it held. A component's
  *   tag stays, with its props.
@@ -491,14 +494,22 @@ const allText = (pieces: Piece[]): string =>
 const textOf = (units: Unit[]): string =>
   units.map((unit) => unit.text).join("");
 
+/** Text with no words beside it, without the line a browser leaves where the
+ * words were taken out. `was`: the text there before, kept as it was. */
+const withoutLeftLine = (run: Unit[], was: Unit[]): Unit[] =>
+  textOf(run) === textOf(was) ? run : run.filter(({ text }) => text !== "\n");
+
 /** `old` with new words. A child that is not in `pieces` is gone. */
 function withPieces(
+  source: Source,
   old: Content,
   pieces: Piece[],
   startOf: StartOf,
   how: Manner,
 ): Content {
   const content: Content = { runs: [[]], children: [] };
+  /** The old text where each new run is. */
+  const were: Unit[][] = [];
   const places = new Map(
     old.children.map(({ element }, at) => [element.start, at]),
   );
@@ -514,13 +525,14 @@ function withPieces(
     if (start === null && piece.pieces) {
       const typed = allText(piece.pieces);
       if (!/\S/.test(typed)) {
-        // The space it left there is in the file, not on that page.
+        // The space it left there is in the file, not on that page. A line in
+        // it is the browser's.
         const now = textOf(old.runs[last + 1]!);
         const next = pieces[index + 1];
         const isKept =
           now.startsWith(`${textOf(run)} `) ||
           (typeof next === "string" && now.endsWith(` ${next}`));
-        if (isKept || SPACE.test(typed)) run.push(spareSpace());
+        if (isKept || /[^\S\n]/.test(typed)) run.push(spareSpace());
         continue;
       }
     }
@@ -529,22 +541,30 @@ function withPieces(
     if (!child || at <= last || (piece.pieces && !child.content)) {
       throw new Error(NOT_ITS_WORDS);
     }
+    were.push(old.runs.slice(last + 1, at + 1).flat());
     last = at;
     content.children.push(
       piece.pieces
         ? {
             element: child.element,
-            content: withPieces(child.content!, piece.pieces, startOf, how),
+            content: withPieces(
+              source,
+              child.content!,
+              piece.pieces,
+              startOf,
+              how,
+            ),
           }
         : child,
     );
     content.runs.push([]);
   }
-  return content;
+  if (hasText(source, content)) return content;
+  were.push(old.runs.slice(last + 1).flat());
+  const runs = content.runs.map((run, at) => withoutLeftLine(run, were[at]!));
+  return { ...content, runs };
 }
 
-/** A space, not the line a browser leaves in an emptied text. */
-const SPACE = /[^\S\n]/;
 const spareSpace = (text = " "): Unit => ({ text, source: "", spare: true });
 
 /** The first or the last thing a content draws. */
@@ -596,7 +616,7 @@ function pruned(
     if (how.asWritten && ends.includes("\n")) last.push(spareSpace("\n"));
     else if (
       ends.some((each) => /^\s/.test(each)) ||
-      inner.runs.some((units) => SPACE.test(textOf(units)))
+      inner.runs.some((units) => /\s/.test(textOf(units)))
     ) {
       last.push(spareSpace());
     }
@@ -637,7 +657,7 @@ const isWord = ({ text }: Unit): boolean => /\S/.test(text);
  * Words typed on the far side of a picture, a component or a line break move
  * into the link too, which stays where it was; one space stands between them
  * and the words from the other side. */
-function putInLink(text: Content, way: Child[], how: Manner): void {
+function putInLink(text: Content, way: Child[]): void {
   /** The runs in order: a stretch is those with no picture between them. */
   const stretches: Unit[][][] = [[]];
   let inLink = text.runs;
@@ -669,14 +689,6 @@ function putInLink(text: Content, way: Child[], how: Manner): void {
   const last = inLink.at(-1)!;
   const linkAt = stretches.findIndex((stretch) => stretch.includes(first));
   const typed = stretches.map((stretch) => {
-    for (const run of stretch) {
-      if (how.asWritten || run.some(isWord)) continue;
-      // The line a browser leaves in an emptied text is no line break.
-      add(
-        run,
-        run.splice(0).filter((unit) => unit.text !== "\n"),
-      );
-    }
     const units = stretch.flat();
     if (!units.some(isWord)) return null;
     for (const run of stretch) run.length = 0;
@@ -696,17 +708,22 @@ function putInLink(text: Content, way: Child[], how: Manner): void {
   }
 }
 
-/** Whether there is text in what `way` leads to. */
-function hasText(content: Content, [next, ...rest]: Child[]): boolean {
+/** Whether there are words in what `way` leads to. A picture is none; what is
+ * kept whole may have some. */
+function hasText(
+  source: Source,
+  { runs, children }: Content,
+  [next, ...rest]: Child[] = [],
+): boolean {
+  const isIn = ({ element, content }: Child, way: Child[]) =>
+    content ? hasText(source, content, way) : source.worded.has(element.start);
   if (next) {
-    const child = content.children.find(
-      (each) => each.element === next.element,
-    );
-    return child?.content ? hasText(child.content, rest) : false;
+    const child = children.find((each) => each.element === next.element);
+    return child !== undefined && isIn(child, rest);
   }
   return (
-    content.runs.some((run) => /\S/.test(textOf(run))) ||
-    content.children.some((each) => each.content && hasText(each.content, []))
+    runs.some((run) => run.some(isWord)) ||
+    children.some((child) => isIn(child, []))
   );
 }
 
@@ -727,8 +744,7 @@ function withPart(
   };
 }
 
-/** Whether anything is left to read or see. The line a browser leaves in an
- * emptied text is nothing. */
+/** Whether anything is left to read or see. */
 const hasWords = ({ runs, children }: Content): boolean =>
   runs.some((run) => run.some(({ text }) => /\S/.test(text))) ||
   children.some(({ element, content }) =>
@@ -955,18 +971,18 @@ export function setWords(
       children.find((child) => child.element === next)!.content!,
     old,
   );
-  const typed = withPieces(part, words.pieces, startOf, how);
+  const typed = withPieces(source, part, words.pieces, startOf, how);
   // Around it as it is written: a space not drawn before can be drawn now.
   let now = way.length > 0 ? withPart(readContent(), way, typed) : typed;
   const link = onlyLink(source, old);
-  const isKept = link !== null && !hasText(now, link);
+  const isKept = link !== null && !hasText(source, now, link);
   now = pruned(
     now,
     old,
     new Set(isKept ? link.map((each) => each.element) : []),
     how,
   );
-  if (isKept) putInLink(now, link, how);
+  if (isKept) putInLink(now, link);
   dropSpare([...flat(html, now)]);
   if (!how.asWritten) collapse(flat(html, now));
   const units =
@@ -1025,7 +1041,8 @@ function setProp(
   const old = opening
     ? unitsOf(raw.slice(opening[0].length, opening[1] ? -1 : undefined), how)
     : [];
-  const now = typedUnits(pieces.join(""), how);
+  let now = typedUnits(pieces.join(""), how);
+  if (!now.some(isWord)) now = withoutLeftLine(now, old);
   if (!asWritten) {
     collapse(old);
     collapse(now);
