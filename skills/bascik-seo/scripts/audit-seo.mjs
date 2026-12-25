@@ -129,10 +129,32 @@ export function inspectPage(html) {
       image: metaBy("property", "og:image"),
     },
     imageTagsBeforeRoot: imageTagsBeforeRoot(metas),
-    h1Count: (body.match(/<h1\b/gi) ?? []).length,
+    h1Count: (withoutTemplates(body).match(/<h1\b/gi) ?? []).length,
     imagesWithoutAlt: tags(body, "img").filter((img) => !("alt" in img)).length,
     jsonLd,
   };
+}
+
+/**
+ * `html` without what is inside `<template>`, which is not part of the document until a script clones it. A
+ * declarative shadow root (`shadowrootmode`) is rendered, so it stays.
+ */
+function withoutTemplates(html) {
+  const kept = [];
+  const open = []; // one entry per open template: whether its content is left out
+  let hidden = 0;
+  let from = 0;
+  for (const tag of html.matchAll(/<(\/?)template(?=[\s/>])[^>]*>/gi)) {
+    if (hidden === 0) kept.push(html.slice(from, tag.index));
+    from = tag.index + tag[0].length;
+    if (!tag[1]) {
+      const inert = !/\sshadowrootmode\s*=/i.test(tag[0]);
+      open.push(inert);
+      if (inert) hidden++;
+    } else if (open.pop()) hidden--;
+  }
+  if (hidden === 0) kept.push(html.slice(from));
+  return kept.join(" ");
 }
 
 /** Run every check over { path, file, html } pages. Exported for tests. */

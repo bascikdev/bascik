@@ -31,6 +31,9 @@ const DECLARATION = /(--[A-Za-z0-9_-]+)\s*:/g;
 const USE = /var\(\s*(--[A-Za-z0-9_-]+)\s*(,)?/g;
 const STYLE_BLOCK = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
 
+/** A custom property a `style` attribute, a prop or a script sets: `--fill: 92%` in quotes, `setProperty("--fill", ...)`. */
+const SET_IN_MARKUP = /["'`;\s](--[A-Za-z0-9_-]+)\s*(?::|["'`]\s*[,:\]])/g;
+
 const stripComments = (css) =>
   css.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
 const lineOf = (text, index) => text.slice(0, index).split("\n").length;
@@ -60,8 +63,18 @@ export function cssOf(path, source = readFileSync(path, "utf8")) {
   return css;
 }
 
-/** Analyze sources. `globals` and `components` are arrays of { file, css }. Exported for tests. */
-export function analyzeTokens({ globals, components }) {
+/** Custom properties set outside CSS: in a `style` attribute, a prop bound to one, or a script. Exported for tests. */
+export function propertiesSetInMarkup(source) {
+  const markup = source.replace(STYLE_BLOCK, "");
+  return [...markup.matchAll(SET_IN_MARKUP)].map((m) => m[1]);
+}
+
+/**
+ * Analyze sources. `globals` and `components` are arrays of { file, css }; `setInMarkup` names the custom
+ * properties set outside CSS. Exported for tests.
+ */
+export function analyzeTokens({ globals, components, setInMarkup = [] }) {
+  const set = new Set(setInMarkup);
   const declared = new Set();
   for (const { css } of globals)
     for (const m of css.matchAll(DECLARATION)) declared.add(m[1]);
@@ -75,7 +88,7 @@ export function analyzeTokens({ globals, components }) {
     const local = new Set([...css.matchAll(DECLARATION)].map((m) => m[1]));
     for (const m of css.matchAll(USE)) {
       used.add(m[1]);
-      if (declared.has(m[1]) || local.has(m[1])) continue;
+      if (declared.has(m[1]) || local.has(m[1]) || set.has(m[1])) continue;
       findings.push({
         level: m[2] ? "info" : "error",
         file,
@@ -174,7 +187,16 @@ async function main() {
     .flatMap((dir) => walk(dir, [".css", ".html"]))
     .map(read);
 
-  const result = analyzeTokens({ globals, components });
+  const importRoot = resolve(root, config.scripts?.importRoot ?? "src");
+  const setInMarkup = [
+    ...new Set(
+      [importRoot, pagesDir, ...componentDirs].flatMap((dir) =>
+        walk(dir, [".html", ".ts", ".js", ".mjs"]),
+      ),
+    ),
+  ].flatMap((file) => propertiesSetInMarkup(readFileSync(file, "utf8")));
+
+  const result = analyzeTokens({ globals, components, setInMarkup });
   if (values.json)
     return console.log(JSON.stringify({ root, ...result }, null, 2));
 

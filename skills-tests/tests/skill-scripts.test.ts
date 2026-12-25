@@ -39,7 +39,10 @@ import {
   resolveLink,
   siteOriginOf,
 } from "../../skills/bascik/scripts/check-links.mjs";
-import { analyzeTokens } from "../../skills/bascik-components/scripts/check-tokens.mjs";
+import {
+  analyzeTokens,
+  propertiesSetInMarkup,
+} from "../../skills/bascik-components/scripts/check-tokens.mjs";
 import {
   postSource,
   slugify,
@@ -790,6 +793,21 @@ describe("audit-seo", () => {
     expect(facts.imagesWithoutAlt).toBe(0);
   });
 
+  it("counts no heading inside a template, which is not in the document until a script clones it", () => {
+    const h1Count = (body: string) => inspectPage(`<body>${body}`).h1Count;
+    expect(
+      h1Count("<h1>One</h1><template id=sent><h1>Two</h1></template>"),
+    ).toBe(1);
+    expect(
+      h1Count(
+        "<TEMPLATE><template><h1>a</h1></template><h1>b</h1></TEMPLATE\n><h1>One</h1>",
+      ),
+    ).toBe(1);
+    expect(
+      h1Count("<template shadowrootmode=open><h1>One</h1></template>"),
+    ).toBe(1);
+  });
+
   it("reads past a script or style whose lowercase is longer, such as one holding a dotted capital I", () => {
     // "İ".toLowerCase() is two characters: an end found in a lowercased copy of the page lands past the next tag.
     const facts = inspectPage(
@@ -1212,6 +1230,23 @@ describe("check-tokens", () => {
     expect(byToken["warn:--brand"]).toBe(true);
     expect(byToken["error:--brand"]).toBeUndefined();
     expect(unused).toEqual(["--unused"]);
+  });
+
+  it("accepts a property that a style attribute, a prop or a script sets", () => {
+    const setInMarkup = [
+      '<style>.a { --in-css: 1px; }</style><p style="color: red; --width: 4px"></p>',
+      'html`<star-rating data-bascik-prop-fill="--fill: ${percent}%"></star-rating>`',
+      'bar.style.setProperty("--done", value);',
+    ].flatMap(propertiesSetInMarkup);
+    expect(setInMarkup).toEqual(["--width", "--fill", "--done"]);
+    const { findings } = analyzeTokens({
+      globals: [],
+      components: [
+        { file: "a.css", css: ".a { width: var(--fill); gap: var(--typo); }" },
+      ],
+      setInMarkup,
+    });
+    expect(findings.map((f: { token: string }) => f.token)).toEqual(["--typo"]);
   });
 });
 

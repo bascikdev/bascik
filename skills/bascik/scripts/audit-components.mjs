@@ -453,7 +453,10 @@ function checkBuildScripts(doc, root, importRoot, findings) {
         line: node.line,
         message: `<script data-bascik-build-once> in ${where} reads ${context.vars.join(", ")}${from}, which is empty there: one run serves every page.`,
         suggestion:
-          "Use <script data-bascik-build>, which runs once per page with that page's context, or stop reading the page if the output is the same everywhere.",
+          "Use <script data-bascik-build>, which runs once per page with that page's context, or stop reading the page if the output is the same everywhere." +
+          (context.via
+            ? " If this script does not use the part of that file that reads the page, move that part to a file of its own."
+            : ""),
       });
     } else if (!once && context.reads === false) {
       findings.push({
