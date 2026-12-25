@@ -479,6 +479,6 @@ describe("plain words for a reader who is not a security expert", () => {
       .find((l) => l.startsWith("| `blockCodeBindings`"))!;
     expect(plain(row)).toMatch(/<\/script/);
     const off = plain(sectionOf(security, /^Turning protections off$/));
-    expect(off).toMatch(/<\\\/script/);
+    expect(off).toMatch(/<\/script[^.]*written as an escape/);
   });
 });
