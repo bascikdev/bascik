@@ -755,6 +755,23 @@ describe("add-example", () => {
       expect(existsSync(join(root, "src/pages"))).toBe(false);
     });
 
+    it("names the facts it lacks and the files that differ in one message", () => {
+      mkdirSync(join(root, "src/lib"), { recursive: true });
+      writeFileSync(join(root, "src/lib/site.ts"), siteFileOf("docs"));
+      const posts = "export const mine = 1;\n";
+      writeFileSync(join(root, "src/lib/posts.ts"), posts);
+      const result = add(
+        "starter-site/src/pages/blog",
+        "starter-site/src/lib/posts.ts",
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('export const SITE = {\n  name: "');
+      expect(result.stderr).toContain("already exist and differ");
+      expect(result.stderr).toContain("  src/lib/posts.ts  (compare with");
+      expect(read("src/lib/posts.ts")).toBe(posts);
+      expect(existsSync(join(root, "src/pages"))).toBe(false);
+    });
+
     it("says so and writes nothing when it cannot be loaded", () => {
       mkdirSync(join(root, "src/lib"), { recursive: true });
       writeFileSync(join(root, "src/lib/site.ts"), "export const SITE = {");

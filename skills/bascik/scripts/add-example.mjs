@@ -505,6 +505,8 @@ async function main() {
     plan.push({ example, file: { ...file, content }, destination });
   }
 
+  // Everything that stops the copy, so that one run names it all.
+  const problems = [];
   // A field the kept file lacks would print "undefined" on a page of a build that passes, so stop here instead.
   if (keptFacts) {
     const path = show(keptFacts.destination);
@@ -523,7 +525,7 @@ async function main() {
     );
     if (missing.length) {
       const lines = missing.map((line) => `  ${line}`).join("\n");
-      fail(
+      problems.push(
         "SITE" in facts
           ? `add-example: the copied files read facts your ${path} lacks; nothing was written. Add these lines to the SITE object it exports, with your own values, then rerun:\n${lines}`
           : `add-example: the copied files read SITE from your ${path}, which exports no SITE; nothing was written. Add this to that file, with your own values, and keep what it has now, then rerun:\nexport const SITE = {\n${lines}\n};`,
@@ -541,10 +543,11 @@ async function main() {
       ({ example, file, destination }) =>
         `  ${show(destination)}  (compare with ${docsLink(example)}, file ${file.path})`,
     );
-    fail(
+    problems.push(
       `add-example: these files already exist and differ; nothing was written. Merge by hand, or rerun with --force:\n${list.join("\n")}`,
     );
   }
+  if (problems.length) fail(problems.join("\n\n"));
 
   let written = 0;
   for (const { file, destination } of plan) {

@@ -74,8 +74,8 @@ export const SEARCH_TEXT_FILE_PATTERN = /^search-text\.[0-9a-f]{10}\.json$/;
  * Left at 484,000 on 24 Dec 2026. Build output that only repeats the example beside it, and the descriptions of
  * recordings, are no longer indexed (see `sectionText` and `isPicture`), which took out about 2,400 bytes. That
  * made room for the sections on robots.txt rules, on misspelled component names, on the starter's src/lib/site.ts
- * and on encoded addresses: together they measure 482,668. Look for text indexed twice like that before raising
- * the bound again.
+ * and on encoded addresses. The whole text now measures 482,668. Look for text indexed twice like that before
+ * raising the bound again.
  *
  * Before the index was split, one bound on the raw size of a single file was raised about fifteen times, from
  * 1.33 MB to 1.52 MB, as the docs grew; every visitor downloaded all of it before seeing a result.
