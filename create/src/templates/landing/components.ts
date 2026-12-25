@@ -1363,7 +1363,7 @@ The sign-up section: a heading and the waitlist form. Its script checks the emai
       data-bascik-prop-title="Give your next project a clearer home"
       data-bascik-prop-text="Leave your email and we will send one note when the workspace is ready to try."
     />
-    <form id="form" class="form" data-testid="waitlist-signup-form">
+    <form id="form" class="form" method="post" data-testid="waitlist-signup-form">
       <div class="field">
         <label for="email">Email address</label>
         <input type="email" id="email" name="email" autocomplete="email" required aria-describedby="problem" data-testid="waitlist-signup-email" />

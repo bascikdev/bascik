@@ -275,7 +275,7 @@ export function timeline(milestones: Milestone[] = MILESTONES): SafeHtml {
     `<!-- @bascik
 The contact form: name, email, topic and message, each with a label and its own error line. Without JavaScript the browser's built-in validation checks the fields. contact-form.ts replaces that with messages beside each field and, because a new site has no backend, shows a note in place of sending: connect the form to your endpoint there. Field names ship as written, so the server receives name, email, topic and message.
 -->
-<form id="form" class="form" aria-labelledby="form-heading" data-testid="contact-form">
+<form id="form" class="form" method="post" aria-labelledby="form-heading" data-testid="contact-form">
   <h2 id="form-heading">Send a message</h2>
   <p class="hint">All fields are required.</p>
   <div class="field">
@@ -306,6 +306,7 @@ The contact form: name, email, topic and message, each with a label and its own 
   </div>
   <button type="submit" class="btn btn-primary" data-testid="contact-form-submit">Send message</button>
   <p id="status" class="status" role="status" data-testid="contact-form-status"></p>
+  <noscript><p class="status">This form needs JavaScript to send.</p></noscript>
 </form>
 <script src="contact-form.ts"></script>
 `,
