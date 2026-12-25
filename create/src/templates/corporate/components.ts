@@ -1296,7 +1296,9 @@ nav {
 @media (max-width: 760px) {
   .toggle:not([hidden]) { display: flex; }
 
-  /* One column, full width. Without JavaScript it is always shown, services included. */
+  /* One column, full width. Without JavaScript it is always shown, services included, so the bar scrolls away
+     with the page: kept at the top it would cover most of the screen. */
+  .bar:not(.enhanced) { position: static; }
   .panel { order: 1; flex-basis: 100%; flex-direction: column; align-items: stretch; }
   .menu { flex-direction: column; align-items: stretch; gap: 0; padding-bottom: 12px; }
   .menu a { padding: 12px 4px; }
