@@ -186,6 +186,19 @@ describe("search sections follow the rendered headings", () => {
   });
 });
 
+describe("text that only a picture showed", () => {
+  it("names each script directive in the section on completing them", async () => {
+    const section = (await buildSearchEntries()).find(
+      ({ path }) =>
+        path === "/tools/vscode-extension#complete-script-directives",
+    );
+    for (const kind of ["build", "build-once", "routes", "server", "stream"])
+      expect(section?.text).toMatch(
+        new RegExp(`data-bascik-${kind}(?![\\w-])`),
+      );
+  });
+});
+
 describe("every search result lands on a heading the page has", () => {
   // Renders every page to compare anchors; under coverage instrumentation on a loaded machine it passes 5 s.
   it("links each anchored entry to an id the renderer emits for that page", async () => {

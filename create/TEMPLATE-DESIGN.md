@@ -165,6 +165,7 @@ These are different design systems, not a checklist to force onto every branch. 
 - Use a 44px icon-only theme button with decorative sun/moon SVGs, a stable accessible name of "Dark theme", and `aria-pressed` for the state. Hide it without JavaScript.
 - Keep main content immediately visible on every route, with reduced-motion-aware pressed feedback. Do not introduce decorative initial entrances.
 - Preserve deliberate non-underlined resting brand/sidebar links, visible focus, and current-page cues.
+- Center each page in the space beside the sidebar on a very wide screen. A page that is one form uses `.form-page`: one centered column shared by its heading and the form. The form's buttons stay on one row down to 320px.
 - Use the scaffold's plain slug for header and page-title branding, with `dashboard` as the settings demo default. Keep race-car examples illustrative, with "Demo inventory" and numbered "Demo customer" labels, never invented work or orders attributed to real people.
 - Run `create/src/templates/dashboard-feedback.test.ts` for red-first source and fresh-scaffold production-browser regressions on the reserved port 19462 (below Linux's ephemeral range, so an outgoing connection on the runner never holds it). It cleans up its scaffold and server after verification.
 

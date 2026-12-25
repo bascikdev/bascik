@@ -114,7 +114,7 @@ The settings form. A demo: it saves to this browser's localStorage and nothing e
       data-testid="settings-form-save"
       disabled
     >
-      Save settings
+      Save
     </button>
     <button
       class="button"

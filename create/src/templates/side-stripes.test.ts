@@ -2,6 +2,9 @@
  * No colored stripe down one side of a box: see "Shared principles" in create/TEMPLATE-DESIGN.md. Reads every CSS
  * rule in the files the templates write, the examples, the docs and the shop, in `.css` files, `<style>` blocks and
  * the docs' code samples alike.
+ *
+ * Not found: a bar that is an element of its own or an image, and a gradient whose width is a variable or a percentage
+ * (a progress bar is drawn the same way).
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
@@ -126,22 +129,108 @@ function isBar(declarations: [string, string][]): boolean {
   return (tall && width <= 8) || (wide && height >= THICK.top && height <= 8);
 }
 
+/** The parts of a value between its top-level commas: the layers of a background, or the arguments of a function. */
+function commaParts(value: string): string[] {
+  const parts = [""];
+  let depth = 0;
+  for (const char of value) {
+    if (char === "(") depth++;
+    if (char === ")") depth--;
+    if (char === "," && depth === 0) parts.push("");
+    else parts[parts.length - 1] += char;
+  }
+  return parts;
+}
+
+/** The widest line that reads as a stripe rather than as a band of color, in pixels. */
+const WIDEST = 8;
+
+/** Whether a gradient changes color at once within a stripe's width of either end, as `red 4px, transparent 4px`. */
+function hasThinStop(gradient: string): boolean {
+  const stops = commaParts(gradient);
+  const sideways = /^\s*(?:to (?:left|right)|-?(?:90|270)deg)\s*$/.test(
+    stops[0],
+  );
+  const thinnest = sideways ? THICK.left : THICK.top;
+  const isThin = (width: number) => width >= thinnest && width <= WIDEST;
+  return stops.some((stop, i) => {
+    const next = stops[i + 1];
+    if (next === undefined) return false;
+    const end = lengths(stop).at(-1);
+    const start = lengths(next)[0];
+    // A stop placed before the one ahead of it starts where that one ends: `red 4px, transparent 0`.
+    if (end !== undefined && start !== undefined && start <= end)
+      return isThin(end);
+    // The far end: `transparent calc(100% - 4px), red 0`.
+    const [fromEnd, nextFromEnd] = [stop, next].map(
+      (text) => /calc\(100% - ([^()]+)\)/.exec(text)?.[1],
+    );
+    return (
+      fromEnd !== undefined &&
+      (start === 0 || nextFromEnd === fromEnd) &&
+      isThin(lengths(fromEnd)[0] ?? 0)
+    );
+  });
+}
+
+/** Whether a background size, such as `4px 100%`, is a thin bar along the whole of one edge. */
+function isBarSize(size: string): boolean {
+  const [width, height] = size.trim().split(/\s+/);
+  const [across = 0] = lengths(width);
+  const [down = 0] = lengths(height ?? "");
+  return (
+    (height === "100%" && across >= THICK.left && across <= WIDEST) ||
+    (width === "100%" && down >= THICK.top && down <= WIDEST)
+  );
+}
+
+/** Whether a background gradient draws a line along one edge. A repeating gradient is a pattern. */
+function hasGradientLine(declarations: [string, string][]): boolean {
+  const layers = declarations.flatMap(([property, value]) =>
+    /^background(?:-image)?$/.test(property) ? commaParts(value) : [],
+  );
+  const sizes = declarations.flatMap(([property, value]) =>
+    property === "background-size" ? commaParts(value) : [],
+  );
+  return layers.some((layer, i) => {
+    const gradient = /^\s*linear-gradient\((.*)\)([^()]*)$/s.exec(layer);
+    if (!gradient) return false;
+    const size = gradient[2].split("/")[1] ?? sizes[i % (sizes.length || 1)];
+    return hasThinStop(gradient[1]) || isBarSize(size ?? "");
+  });
+}
+
+/** Every rule in `text` with its own declarations, a rule nested in another one or in `@media` included. */
+function rules(text: string): { selector: string; body: string }[] {
+  const closed: { selector: string; body: string }[] = [];
+  const open: { selector: string; body: string }[] = [];
+  const parts = text.replace(/\/\*[\s\S]*?\*\//g, " ").split(/([{}])/);
+  for (let i = 0; i < parts.length; i += 2) {
+    const before = parts[i];
+    const opens = parts[i + 1] === "{";
+    // Ahead of a `{`, the enclosing rule's declarations end at the last `;`, and the selector follows.
+    const at = opens
+      ? Math.max(before.lastIndexOf(";"), before.lastIndexOf(">\n")) + 1
+      : before.length;
+    const enclosing = open.at(-1);
+    if (enclosing) enclosing.body += `${before.slice(0, at)};`;
+    if (opens)
+      open.push({
+        selector: before.slice(at).trim().replace(/\s+/g, " "),
+        body: "",
+      });
+    else if (enclosing && parts[i + 1] === "}") closed.push(open.pop()!);
+  }
+  return closed;
+}
+
 /** The selectors in `text` whose rule draws a stripe on one edge. */
 function stripes(text: string): string[] {
   const found: string[] = [];
-  // Split at the braces: a rule is what lies between one `{` and the next brace, if that is a `}`. So a rule inside
-  // `@media` is read as the rule itself.
-  const parts = text.replace(/\/\*[\s\S]*?\*\//g, " ").split(/([{}])/);
-  for (let i = 1; i + 2 < parts.length; i += 2) {
-    if (parts[i] !== "{" || parts[i + 2] !== "}") continue;
-    const before = parts[i - 1];
-    const selector = before
-      .slice(Math.max(before.lastIndexOf(";"), before.lastIndexOf(">\n")) + 1)
-      .trim()
-      .replace(/\s+/g, " ");
+  for (const { selector, body } of rules(text)) {
     // The marker of the current link or tab is structure.
     if (/\[aria-(?:current|selected)/.test(selector)) continue;
-    const declarations = parts[i + 1].split(";").flatMap((line) => {
+    const declarations = body.split(";").flatMap((line) => {
       const colon = line.indexOf(":");
       return colon < 0
         ? []
@@ -154,6 +243,7 @@ function stripes(text: string): string[] {
     });
     if (
       hasThickEdge(declarations) ||
+      hasGradientLine(declarations) ||
       declarations.some(
         ([property, value]) => property === "box-shadow" && hasInsetLine(value),
       ) ||
@@ -233,6 +323,15 @@ describe("no colored stripe down one side of a box", () => {
       ".a::before { top: 0; bottom: 0; left: 0; width: 4px; }",
       ".a::before { inset: 0 auto 0 0; width: 4px; }",
       ".a::after { inset: auto 0 0; height: 4px; }",
+      ".a { background: linear-gradient(to right, red 4px, transparent 4px); }",
+      ".a { background-image: linear-gradient(90deg, rgb(1, 2, 3) 0 4px, white 0); }",
+      ".a { background: linear-gradient(to right, white calc(100% - 4px), red 0); }",
+      ".a { background: linear-gradient(red 0.25rem, white 0.25rem); }",
+      ".a { background: linear-gradient(red, red) left / 4px 100% no-repeat, white; }",
+      ".a { background-image: linear-gradient(red, red); background-size: 4px 100%; }",
+      ".a { border-left: 4px solid red; .b { color: red; } }",
+      ".a { .b { color: red; } border-left: 4px solid red; }",
+      ".a { color: red; &:hover { border-left: 4px solid red; } }",
     ];
     for (const css of drawn) expect(stripes(css), css).toHaveLength(1);
     const structure = [
@@ -251,6 +350,12 @@ describe("no colored stripe down one side of a box", () => {
       '.a[aria-current="page"] { border-left: 3px solid red; }',
       ".a { box-shadow: inset 0 1px 0 white; }",
       ".a::before { width: 6px; height: 6px; }",
+      ".a { background: linear-gradient(to right, red, white); }",
+      ".a { background: linear-gradient(to right, red 50%, white 50%); }",
+      ".a { background: linear-gradient(gray 1px, transparent 1px); }",
+      ".a { background: linear-gradient(red, red) 0 100% / 100% 2px no-repeat; }",
+      ".a { background: linear-gradient(to right, red 200px, white 200px); }",
+      ".a { border: 1px solid gray; .b { border: 1px solid red; } }",
     ];
     for (const css of structure) expect(stripes(css), css).toEqual([]);
   });

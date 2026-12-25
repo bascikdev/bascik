@@ -325,7 +325,9 @@ describe("house rules", () => {
       expect(page, path).toMatch(/^<!doctype html>/);
       expect(page, path).toContain('<html lang="en">');
       expect(page.match(/<main\b/g), path).toHaveLength(1);
-      expect(page, path).toMatch(/<main id="main" data-testid="[a-z-]+-main">/);
+      expect(page, path).toMatch(
+        /<main id="main" data-testid="[a-z-]+-main"(?: class="form-page")?>/,
+      );
       // The header, with the skip link first in it, opens the body.
       expect(page, path).toMatch(/<body>\s*<app-header \/>\s*<app-sidebar \/>/);
       expect(page, path).toContain("<site-head />");

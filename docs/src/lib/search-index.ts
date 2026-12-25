@@ -60,7 +60,7 @@ export const SEARCH_TEXT_FILE_PATTERN = /^search-text\.[0-9a-f]{10}\.json$/;
  * The outline is what every first search waits for, so its bound is tight: it measures 39,900 bytes. Raise it
  * only for new pages and headings, never to put text into it.
  *
- * The text loads in the background: it measures about 481,400 bytes. Raise its bound
+ * The text loads in the background: it measures about 481,600 bytes. Raise its bound
  * only for new content, never to fit a format that wastes space. It was raised from 470,000 to 477,000 on
  * 13 Dec 2026, when the docs copy was split into short paragraphs, lists and subheadings: the text went from
  * 466,658 to 473,854 bytes (+1.5%) and the prose from 274,956 to 277,257 words (+0.8%), after a pass that cut
@@ -71,7 +71,7 @@ export const SEARCH_TEXT_FILE_PATTERN = /^search-text\.[0-9a-f]{10}\.json$/;
  * Raised again to 484,000 on 23 Dec 2026: 1.3.0 had brought the text to 480,201 bytes, and the sections on
  * body limits on Cloudflare and Netlify, on leaving pages out of a build, and on keeping tests from sending
  * real messages bring it to 482,647.
- * Back to about 481,400 on 24 Dec 2026 with the bound left alone: build output that only repeats the example beside
+ * Back to about 481,600 on 24 Dec 2026 with the bound left alone: build output that only repeats the example beside
  * it, and the descriptions of recordings, are no longer indexed (see `sectionText` and `isPicture`). Look for text indexed twice like that before raising the bound again.
  *
  * Before the index was split, one bound on the raw size of a single file was raised about fifteen times, from
