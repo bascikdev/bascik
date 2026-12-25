@@ -13,7 +13,7 @@
  * `nodePaths` option keeps none of these.
  *
  * The Cloudflare and Netlify adapters each have a copy of this file, which
- * their tests keep the same.
+ * `pkg/e2e/scripts/adapter-copies.test.ts` keeps the same.
  */
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";

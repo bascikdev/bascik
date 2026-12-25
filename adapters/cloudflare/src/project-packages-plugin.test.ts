@@ -5,13 +5,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { build } from "esbuild";
-import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { projectPackagesPlugin } from "./project-packages-plugin.js";
-
-const PLUGIN = "src/project-packages-plugin.ts";
 
 let root: string;
 
@@ -130,14 +127,5 @@ describe("projectPackagesPlugin", () => {
     await expect(bundle(IMPORT)).rejects.toThrow(
       /helper\.mjs:1:21: ERROR: Could not resolve "titles"/,
     );
-  });
-
-  it("is the same file in both adapters", () => {
-    const source = (adapter: string) =>
-      readFileSync(
-        new URL(`../../${adapter}/${PLUGIN}`, import.meta.url),
-        "utf8",
-      );
-    expect(source("netlify")).toBe(source("cloudflare"));
   });
 });

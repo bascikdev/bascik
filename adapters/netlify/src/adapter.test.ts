@@ -135,18 +135,6 @@ describe("adapter", () => {
     }
   });
 
-  it("follows the same package rule as the Cloudflare adapter, whose tests cover it", async () => {
-    const source = (name: string) =>
-      readFile(
-        new URL(
-          `../../${name}/src/project-packages-plugin.ts`,
-          import.meta.url,
-        ),
-        "utf8",
-      );
-    expect(await source("netlify")).toBe(await source("cloudflare"));
-  });
-
   it("writes only static files when no page is dynamic", async () => {
     const { ctx } = await context({});
     const result = await adapter.build(ctx);
