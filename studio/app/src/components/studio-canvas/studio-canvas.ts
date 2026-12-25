@@ -548,7 +548,8 @@ function sayUnsaved(message: string, asked = performance.now()): void {
 }
 /** Say what a request asked for at a time came to. One with nothing to say
  * takes back only what was said before it, and no hint: a press on a page still
- * loading also saves the words just typed, and what it says is about the press. */
+ * loading also saves the words just typed, and what it says is about the
+ * press. (Words not saved stay said by themselves: say.) */
 function answered(asked: number, problem: string): void {
   const stays = saidAt > asked || isHint(problems.change);
   if (problem !== "" || !stays) say("change", problem);
@@ -2063,8 +2064,6 @@ const HINTS = [
   undoHeld("undo"),
   undoHeld("redo"),
 ];
-const isHint = (message: string): boolean =>
-  HINTS.includes(message) || (message !== "" && message === sharedNote);
 const clearHint = (): void => {
   if (isHint(problems.change)) say("change", "");
 };
