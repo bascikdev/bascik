@@ -1454,7 +1454,7 @@ test("Undo by its key takes back a change still being saved, asked for once word
 test("Undo by its key held back says so at once when nothing is being saved, until an element is clicked, and never over what an Undo came to", async ({
   page,
 }) => {
-  await typeInto(page, { color: "red" });
+  await loadedAgainAfter(page, () => typeInto(page, { color: "red" }));
   await expect.poll(featured).toBe("margin: 0; color: red;");
   await drawingDone(page);
   await refuseInPanel(page);
