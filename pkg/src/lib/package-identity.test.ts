@@ -280,3 +280,114 @@ describe("resolvePackages + computePackageIdentity (real node_modules)", () => {
     expect(id).toBe(id2);
   });
 });
+
+describe("packages imported by a local helper", () => {
+  /** A site with a shared folder beside it. Returns the shared helper's path. */
+  const siteWithSharedFolder = async (label: string) => {
+    const root = await realpath(await fixtureProject(label));
+    const site = join(root, "site");
+    const helper = join(root, "shared/lib/title.mjs");
+    await mkdir(join(site, "node_modules"), { recursive: true });
+    await mkdir(join(root, "shared/lib"), { recursive: true });
+    await writeFile(join(site, "package.json"), '{ "name": "site" }');
+    await writeFile(helper, "");
+    process.chdir(site);
+    resetPackageIdentity();
+    return { root, site, helper };
+  };
+  /** Write a package into the `node_modules` of `folder`. */
+  const install = async (
+    folder: string,
+    manifest: Record<string, unknown>,
+    files: Record<string, string>,
+  ) => {
+    const dir = join(folder, "node_modules", "dep");
+    await mkdir(join(dir, "dist"), { recursive: true });
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "dep", type: "module", ...manifest }),
+    );
+    for (const [name, content] of Object.entries(files))
+      await writeFile(join(dir, name), content);
+    return dir;
+  };
+  const entryFor = async (helper: string, specifier = "dep") =>
+    (await resolvePackages([specifier], helper))[0]!.resolvedPath;
+
+  it("uses the nearest copy above the helper, also one added while the process runs", async () => {
+    const { root, site, helper } = await siteWithSharedFolder("nearest");
+    const files = { "index.mjs": "export const v = 1;" };
+    const manifest = { exports: "./index.mjs" };
+
+    const inSite = await install(site, manifest, files);
+    expect(await entryFor(helper)).toBe(join(inSite, "index.mjs"));
+    const hoisted = await install(root, manifest, files);
+    expect(await entryFor(helper)).toBe(join(hoisted, "index.mjs"));
+    const shared = await install(join(root, "shared"), manifest, files);
+    expect(await entryFor(helper)).toBe(join(shared, "index.mjs"));
+    // The build script itself still uses the site's.
+    expect((await resolvePackages(["dep"]))[0]!.resolvedPath).toBe(
+      join(inSite, "index.mjs"),
+    );
+
+    await rm(join(root, "shared/node_modules"), { recursive: true });
+    expect(await entryFor(helper)).toBe(join(hoisted, "index.mjs"));
+  });
+
+  it("does not pass a broken shared copy off as the project's", async () => {
+    const { root, site, helper } = await siteWithSharedFolder("broken");
+    await install(
+      site,
+      { exports: "./index.mjs" },
+      { "index.mjs": "export const v = 1;" },
+    );
+    await install(
+      join(root, "shared"),
+      { exports: { "./other": "./x.mjs" } },
+      {},
+    );
+    expect(await entryFor(helper)).toMatch(/^MISSING:/);
+  });
+
+  it("looks for a package's own packages from that package", async () => {
+    const { root, helper } = await siteWithSharedFolder("nested");
+    const dep = await install(
+      join(root, "shared"),
+      { exports: "./index.mjs" },
+      { "index.mjs": "export { v } from 'inner';" },
+    );
+    const inner = join(dep, "node_modules/inner");
+    await mkdir(inner, { recursive: true });
+    await writeFile(
+      join(inner, "package.json"),
+      '{ "name": "inner", "type": "module", "exports": "./index.mjs" }',
+    );
+    await writeFile(join(inner, "index.mjs"), "export const v = 1;");
+    const before = await computePackageIdentity(["dep"], helper);
+    await writeFile(join(inner, "index.mjs"), "export const v = 2;");
+    expect(await computePackageIdentity(["dep"], helper)).not.toBe(before);
+  });
+
+  it("reads the package's own manifest when its entry is in dist/", async () => {
+    const { site, helper } = await siteWithSharedFolder("dist");
+    const files = {
+      "dist/index.js": "export * from './chunk.js';",
+      "dist/package.json": '{ "type": "module" }',
+    };
+    const exports = "./dist/index.js";
+    await install(site, { version: "1.0.0", exports }, files);
+    const before = await computePackageIdentity(["dep"], helper);
+    await install(site, { version: "2.0.0", exports }, files);
+    expect(await computePackageIdentity(["dep"], helper)).not.toBe(before);
+  });
+
+  it("accepts a #import that names a Node module", async () => {
+    const { site } = await siteWithSharedFolder("hash-import");
+    await writeFile(
+      join(site, "package.json"),
+      '{ "name": "site", "imports": { "#files": "fs" } }',
+    );
+    const [pkg] = await resolvePackages(["#files"], join(site, "title.mjs"));
+    expect(pkg).toMatchObject({ kind: "builtin", resolvedPath: "node:fs" });
+  });
+});

@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
@@ -255,6 +256,96 @@ export default function () {
       }
     }, 90000);
   }
+
+  // The script's own text names no package here: only its helper does.
+  const HELPER_PAGE = (
+    helper: string,
+  ) => `<!DOCTYPE html><html lang="en"><head><title>Books</title></head><body>
+<script data-bascik-build>
+import { title } from '${helper}';
+export default () => title();
+</script>
+</body></html>`;
+  const HELPER = `import { value } from 'book-title';
+export const title = () => '<cite>' + value + '</cite>';`;
+
+  for (const workers of [false, true]) {
+    it(`invalidates when a package imported by a helper's helper is upgraded (workers=${workers})`, async () => {
+      const root = packageFixtureRoot(`helper-${workers}`);
+      const install = (version: string, value: string) =>
+        writeInstalledPackage(root, "book-title", "book-title", version, value);
+      try {
+        await createPackageFixtureDirs(root);
+        await writePackageBuildConfig(root, workers);
+        await install("1.0.0", "Emma");
+        await writeFixtureFile(root, "src/lib/title.mjs", HELPER);
+        await writeFixtureFile(
+          root,
+          "src/lib/index.mjs",
+          `export { title } from './title.mjs';`,
+        );
+        await writeFixtureFile(
+          root,
+          "src/pages/index.html",
+          HELPER_PAGE("../lib/index.mjs"),
+        );
+        await runRealPackageBuild(root);
+        expect(await readDistHtml(root)).toContain("<cite>Emma</cite>");
+
+        await install("2.0.0", "Persuasion");
+        await runRealPackageBuild(root);
+        expect(await readDistHtml(root)).toContain("<cite>Persuasion</cite>");
+
+        // Nothing changed: the third build answers from the cache.
+        const { stdout } = await runRealPackageBuild(root);
+        expect(stdout).toContain("0 build scripts ran, 1 from cache");
+      } finally {
+        await cleanupFixture(root);
+      }
+    }, 90000);
+  }
+
+  it("notices a copy of a package added to, then removed from, a shared folder outside the project", async () => {
+    const root = packageFixtureRoot("shared-copy");
+    const site = join(root, "site");
+    try {
+      await createPackageFixtureDirs(site);
+      await writePackageBuildConfig(site, false);
+      // Hoisted above both the site and the shared folder.
+      await writeInstalledPackage(
+        root,
+        "book-title",
+        "book-title",
+        "1.0.0",
+        "the hoisted copy",
+      );
+      await writeFixtureFile(root, "shared/lib/title.mjs", HELPER);
+      await writeFixtureFile(
+        site,
+        "src/pages/index.html",
+        HELPER_PAGE("../../../shared/lib/title.mjs"),
+      );
+      await runRealPackageBuild(site);
+      expect(await readDistHtml(site)).toContain("the hoisted copy");
+
+      const shared = join(root, "shared");
+      await writeInstalledPackage(
+        shared,
+        "book-title",
+        "book-title",
+        "1.0.0",
+        "the shared copy",
+      );
+      await runRealPackageBuild(site);
+      expect(await readDistHtml(site)).toContain("the shared copy");
+
+      await cleanupFixture(join(shared, "node_modules"));
+      await runRealPackageBuild(site);
+      expect(await readDistHtml(site)).toContain("the hoisted copy");
+    } finally {
+      await cleanupFixture(root);
+    }
+  }, 90000);
 
   describe("cache-hit guarantees", () => {
     it("keeps emitting identical output for an unchanged package (worker and serial)", async () => {
