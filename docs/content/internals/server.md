@@ -200,7 +200,7 @@ The folder itself maps to the output root, so it is never passed to the director
 
 #### Watched exec entries
 
-With watched exec entries, `watch-source.ts` replaces the asset, page, component, and extra-path observers with one source observer. It watches the union of source roots and literal roots extracted from globs, filters events using the configured patterns, and excludes `directory.out`. Runtime import-root and API observers remain separate. Overlapping page, content, and exec watches therefore cannot race into duplicate compilation.
+With watched exec entries, `watch-source.ts` replaces the asset, page, component, and extra-path observers with one source observer. It watches the union of source roots and literal roots extracted from globs, filters events using the configured patterns, and excludes `directory.out`. Runtime import-root and API observers remain separate. Overlapping page, content, and exec watches therefore cannot race into duplicate compilation. A deleted folder waits 100 ms, as long as the watcher holds its files' own events, so it is one cycle with them.
 
 `source-cycle.ts` debounces source paths into one serialized phase cycle:
 

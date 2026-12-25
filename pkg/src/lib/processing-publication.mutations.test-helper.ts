@@ -690,7 +690,7 @@ export const MUTATIONS: readonly Mutation[] = [
     ],
     kind: "survives",
     caughtBy: [],
-    why: "pageProcessing never runs inside a holding compilation: the watcher's change event calls it outside the boot's publisher, and the exec source cycle calls processAllPages and processPageBatch instead (watch-source.ts:224-225), so its reload is never held and its check is never asked. It keeps the three publish sites alike, so a holding caller added later gets the check too",
+    why: "pageProcessing never runs inside a holding compilation: the watcher's change event calls it outside the boot's publisher, and the exec source cycle calls processAllPages and processPageBatch instead (`compile` in watch-source.ts), so its reload is never held and its check is never asked. It keeps the three publish sites alike, so a holding caller added later gets the check too",
   },
   {
     id: "held-reload-check-ignored",

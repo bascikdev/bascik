@@ -36,6 +36,9 @@ import { privateDirFor } from "./private-dir.ts";
 import { createPagesRootRemoval } from "./pages-root-removal.ts";
 import { createUnreadableWatchFolders } from "./watch-permission.ts";
 
+/** How long the watcher holds a file's `unlink`, in case an editor is replacing the file. */
+const UNLINK_HOLD_MS = 100;
+
 /** One filesystem observer owns source/exec overlap, including page edits.
  * Outputs are ignored unconditionally. No timestamp or self-write heuristic
  * suppresses legitimate source edits, including edits to a watched script.
@@ -260,7 +263,7 @@ export const watchSourceCycles = async (
   const watcher = chokidar.watch(watchRoots, {
     ignoreInitial: true,
     followSymlinks: true,
-    atomic: true,
+    atomic: UNLINK_HOLD_MS,
     awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 20 },
     ignored: createSourceWatchIgnore(watchRoots, [outRoot, privateRoot]),
   });
@@ -274,8 +277,15 @@ export const watchSourceCycles = async (
     if (!owned && !execWatchCoversPath([...watchPaths, ...execPatterns], path))
       return;
     changes.set(path, kind);
-    if (booted) cycle.enqueue(path);
-    else deferred.add(path);
+    const enqueue = () => {
+      if (!booted) deferred.add(path);
+      // A cycle that ran meanwhile may have taken a later event of this path.
+      else if (changes.has(path)) cycle.enqueue(path);
+    };
+    // A removed folder is reported at once, its files after the hold. It waits
+    // for them, so that deleting a folder is one cycle and one reload.
+    if (kind === "unlinkDir") setTimeout(enqueue, UNLINK_HOLD_MS);
+    else enqueue();
   });
   // `rm -rf src` (a folder above the pages folder), and putting it back,
   // can reach the watcher as no event at all: the folder coming back is

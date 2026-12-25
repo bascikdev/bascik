@@ -2207,12 +2207,13 @@ test.describe("Dev Server reloads the page a tab holds, once per edit", () => {
       url: (path: string) => string;
       writePage: (name: string, content: string) => Promise<void>;
       deletePage: (name: string) => Promise<void>;
+      deleteFolder: (name: string) => Promise<void>;
       open: (path: string) => Promise<number | undefined>;
       expectOneLoad: (text: string) => Promise<void>;
       resetLoads: () => void;
     }) => Promise<void>,
-    /** Runs after the pages of each edit, and holds their reloads until then. */
-    hasPostScript = false,
+    /** A script to run at each edit. A `post` one holds the reloads until it ends. */
+    execPhase?: "pre" | "post",
   ): Promise<void> => {
     const projectDir = await mkdtemp(join(tmpdir(), "bascik-page-names-"));
     const writePage = async (name: string, content: string): Promise<void> => {
@@ -2227,11 +2228,11 @@ test.describe("Dev Server reloads the page a tab holds, once per edit", () => {
         `export default { base: "${base}" };\n`,
         "utf8",
       );
-    if (hasPostScript) {
-      await writeFile(join(projectDir, "post.js"), "", "utf8");
+    if (execPhase) {
+      await writeFile(join(projectDir, "exec.js"), "", "utf8");
       await writeFile(
         join(projectDir, "bascik.config.js"),
-        'export default { pipeline: { exec: [{ script: "post.js", phase: "post", watch: "src/" }] } };\n',
+        `export default { pipeline: { exec: [{ script: "exec.js", phase: "${execPhase}", watch: "src/" }] } };\n`,
         "utf8",
       );
     }
@@ -2265,6 +2266,8 @@ test.describe("Dev Server reloads the page a tab holds, once per edit", () => {
         url,
         writePage,
         deletePage: (name) => rm(join(projectDir, `src/pages/${name}.html`)),
+        deleteFolder: (name) =>
+          rm(join(projectDir, "src/pages", name), { recursive: true }),
         open: async (path) => {
           loads = 0;
           return (await page.goto(url(path)))?.status();
@@ -2592,7 +2595,7 @@ test.describe("Dev Server reloads the page a tab holds, once per edit", () => {
           await tab.close();
         }
       },
-      true,
+      "post",
     );
   });
 
@@ -2672,9 +2675,39 @@ test.describe("Dev Server reloads the page a tab holds, once per edit", () => {
               await shown.tab.close();
             }
           },
-          hasPostScript,
+          hasPostScript ? "post" : undefined,
         );
       });
     }
   }
+
+  // The watcher reports the folder before the files in it.
+  for (const execPhase of [undefined, "pre", "post"] as const)
+    test(`a tab that shows the error of a page loads once when its folder is deleted, ${execPhase ? `with a ${execPhase} script` : "without a script"}`, async ({
+      page,
+    }) => {
+      test.setTimeout(120_000);
+      await withProject(
+        page,
+        "",
+        {
+          index: heading("Home"),
+          about: failing,
+          "404": heading("Not here"),
+          "books/emma": failing,
+        },
+        async ({ url, deleteFolder }) => {
+          const [shown] = await openTabs(page, [url("/books/emma")]);
+          await expect(overlayOf(shown.tab)).toBeVisible({ timeout: 15000 });
+          await deleteFolder("books");
+          await expect.poll(() => shown.loads, { timeout: 15000 }).toBe(1);
+          await page.waitForTimeout(1000);
+          expect(shown.loads).toBe(1);
+          await expect(shown.tab.locator("body")).toHaveText("Not here");
+          await expect(overlayOf(shown.tab)).toHaveCount(0);
+          await shown.tab.close();
+        },
+        execPhase,
+      );
+    });
 });

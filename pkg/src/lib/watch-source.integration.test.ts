@@ -258,6 +258,66 @@ describe("source observer and phase queue integration", () => {
     }
   });
 
+  // The watcher reports a removed folder at once, and the files that were in it
+  // 100 ms later (its `atomic` hold), here as chokidar orders them.
+  const removeFolder = (folder: string, page: string) => {
+    const { atomic } = mocks.watch.mock.calls[0][1];
+    setTimeout(() => watcher.emit("all", "unlink", inPages(page)), atomic);
+    watcher.emit("all", "unlinkDir", inPages(folder));
+  };
+
+  it("deleting a folder is one cycle with the pages that were in it, so a tab reloads once", async () => {
+    const said = vi.fn();
+    eventEmitter.on("file-removed", said);
+    try {
+      mocks.config.pipeline.exec = [
+        { script: "scripts/pre.ts", watch: [`${alias("")}/`] },
+      ];
+      await watchSourceCycles(vi.fn());
+      eventEmitter.emit("boot-done");
+      mocks.all.mockClear();
+      removeFolder("books", "books/emma.html");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(mocks.all).toHaveBeenCalledOnce();
+      expect(mocks.remove.mock.calls).toEqual(
+        expect.arrayContaining([
+          [inPages("books")],
+          [inPages("books/emma.html")],
+        ]),
+      );
+      expect(said.mock.calls).toEqual([[inPages("books/emma.html")]]);
+    } finally {
+      eventEmitter.off("file-removed", said);
+    }
+  });
+
+  it("a folder deleted during boot is handled once boot is done", async () => {
+    await watchSourceCycles(vi.fn());
+    mocks.all.mockClear();
+    removeFolder("books", "books/emma.html");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mocks.all).not.toHaveBeenCalled();
+    eventEmitter.emit("boot-done");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mocks.all).toHaveBeenCalledOnce();
+    expect(mocks.remove).toHaveBeenCalledWith(inPages("books"));
+  });
+
+  it("a folder put back before its files' events is built once, as the folder that is there", async () => {
+    mocks.deps.mockReturnValue([]);
+    mocks.config.pipeline.exec = [
+      { script: "scripts/pre.ts", watch: [`${alias("")}/`] },
+    ];
+    await watchSourceCycles(vi.fn());
+    eventEmitter.emit("boot-done");
+    mocks.all.mockClear();
+    watcher.emit("all", "unlinkDir", inPages("books"));
+    watcher.emit("all", "addDir", inPages("books"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mocks.all).toHaveBeenCalledOnce();
+    expect(mocks.remove).not.toHaveBeenCalled();
+  });
+
   it("a root-level glob does not watch node_modules, .git or the output (F187)", async () => {
     mocks.config.pipeline.watchPaths = ["**/*.md"];
     mocks.config.pipeline.exec = [
@@ -359,7 +419,7 @@ describe("source observer and phase queue integration", () => {
     mocks.all.mockClear();
 
     watcher.emit("all", "unlinkDir", inPages("images"));
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(150);
 
     expect(mocks.remove).toHaveBeenCalledWith(inPages("images"));
     expect(mocks.copy).not.toHaveBeenCalled();
@@ -583,7 +643,7 @@ describe("source observer when the pages folder is removed", () => {
     rmSync(pagesDir, { recursive: true, force: true });
     watcher.emit("all", "unlink", inPages("index.html"));
     watcher.emit("all", "unlinkDir", pagesDir);
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(150);
 
     expect(warnings()).toHaveLength(1);
     expect(mocks.remove).toHaveBeenCalledWith(inPages("index.html"));
