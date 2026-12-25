@@ -323,6 +323,13 @@
    * Only the page's own loads can be held (the live reload's, the ones the
    * canvas asks for). One forced from outside ends the typing: the canvas is
    * told the words (pagehide, below).
+   *
+   * And no press is lost as the page goes. The browser drops a press made after
+   * the page is gone and before the next one is drawn, and tells nobody. So the
+   * page asks the canvas first ("going"), which takes the frame's presses from
+   * then on, and loads once it is told "go". While it is still there it is
+   * handed them (takePress), stays for each, and loads after it. In use by the
+   * time it is told, it says "staying" and gets them itself again.
    */
   let loading = false;
   let held = false;
@@ -330,7 +337,19 @@
   /** The event the press began with, and whether it has moved since. */
   let pressedAt = null;
   let moved = false;
+  /** How long a finger rests before it opens the menu, as on a phone. */
+  const LONG_PRESS_MS = 500;
+  /** This press opened the menu: what else the browser makes of it (a click, a
+   * drag, its own `contextmenu`) is not used. */
+  let longPressed = false;
+  const ofLongPress = (event) => longPressed && event.pointerType === "touch";
   const inUse = () => editing !== null || pressed;
+  /** The canvas has spoken: it is there to be asked. (A page of the site can
+   * also show another one in a frame of its own.) */
+  let hasCanvas = false;
+  /** Whether the canvas was asked to take the presses, and has: "", "asked" or
+   * "go". */
+  let going = "";
 
   window.navigation?.addEventListener("navigate", (event) => {
     if (event.destination.sameDocument || event.downloadRequest !== null)
@@ -338,15 +357,58 @@
     if (design && inUse() && event.cancelable) {
       event.preventDefault();
       held = true;
+    } else if (
+      design &&
+      hasCanvas &&
+      going !== "go" &&
+      event.navigationType === "reload" &&
+      event.cancelable
+    ) {
+      event.preventDefault();
+      if (going === "") send({ type: "going" });
+      going = "asked";
     } else loading = true;
   });
+
+  /** The canvas has the presses: load, or stay when one began before that. */
+  function go() {
+    if (going !== "asked") return;
+    if (inUse()) return remain();
+    going = "go";
+    location.reload();
+  }
+  /** Load later, when what is being done is finished (settle). */
+  function remain() {
+    held = true;
+    going = "";
+    send({ type: "staying" });
+  }
+
+  /** A press the canvas took, when this page was about to load: the click it
+   * would have been here. */
+  function takePress({ x, y, detail }) {
+    if (loading) stay();
+    else if (going !== "") remain();
+    const target = document.elementFromPoint(x, y);
+    for (const type of detail === 2 ? ["click", "dblclick"] : ["click"])
+      target?.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX: x,
+          clientY: y,
+          detail,
+        }),
+      );
+    settle();
+  }
 
   /** Typing or a press begins: a load under way waits for its end. */
   function stay() {
     if (!loading) return;
     loading = false;
-    held = true;
     window.stop();
+    remain();
   }
 
   /** Typing or a press ended: load the page again if that was held. */
@@ -616,7 +678,7 @@
       const [only, ...others] = elementsOf(selected);
       if (!only || others.length > 0 || !only.contains(event.target)) return;
       const move = (now) => {
-        if (!drag && !isDrag(event, now)) return;
+        if (longPressed || (!drag && !isDrag(event, now))) return;
         drag ??= {
           element: only,
           target: null,
@@ -690,7 +752,7 @@
         }
         event.preventDefault();
         event.stopPropagation();
-        if (ignoreClick || moved) return;
+        if (ignoreClick || moved || ofLongPress(event)) return;
         // A hand not quite still can highlight a letter: it is still a click.
         if (event.detail === 1 && !event.shiftKey)
           getSelection().removeAllRanges();
@@ -851,25 +913,55 @@
       true,
     );
 
-  // With Select on, a right click selects what is under it, as a click
-  // does, and asks the canvas for its menu at that point.
+  /** Select what is under the pointer, as a click does, and ask the canvas for
+   * its menu there. False when nothing there is the page's own. */
+  function openMenu({ target, clientX: x, clientY: y }) {
+    const mark = shallow(marksFrom(target));
+    if (!mark) return false;
+    choose(target, false);
+    send({ type: "menu", at: mark.at, x, y });
+    return true;
+  }
+
+  /** The wait for a finger that rests (below). */
+  let resting;
+
+  // With Select on, a right click opens the menu.
   window.addEventListener(
     "contextmenu",
     (event) => {
       if (!design) return;
-      const mark = shallow(marksFrom(event.target));
-      if (!mark) return;
-      event.preventDefault();
-      choose(event.target, false);
-      send({
-        type: "menu",
-        at: mark.at,
-        x: event.clientX,
-        y: event.clientY,
-      });
+      clearTimeout(resting);
+      if (ofLongPress(event) || openMenu(event)) event.preventDefault();
     },
     true,
   );
+
+  // So does a finger that rests. Browsers differ: Chrome on Android sends
+  // `contextmenu` for it, Safari on an iPhone and Chrome on Linux never do. So
+  // it is timed here, and a `contextmenu` for the same press is not a second.
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      clearTimeout(resting);
+      longPressed = false;
+      // Two fingers zoom. In the words being typed, a finger highlights.
+      if (!design || event.pointerType !== "touch" || !event.isPrimary) return;
+      if (editing?.element.contains(event.target)) return;
+      const rested = () => (longPressed = openMenu(event));
+      resting = setTimeout(rested, LONG_PRESS_MS);
+    },
+    true,
+  );
+  window.addEventListener(
+    "pointermove",
+    (event) => {
+      if (pressedAt && isDrag(pressedAt, event)) clearTimeout(resting);
+    },
+    true,
+  );
+  for (const type of ["pointerup", "pointercancel"])
+    window.addEventListener(type, () => clearTimeout(resting), true);
 
   /** What a color preview set: [element, property, value and priority
    * the element's own style had for it before]. */
@@ -961,6 +1053,7 @@
       !event.data?.studio
     )
       return;
+    hasCanvas = true;
     const message = event.data;
     const at = here(message.places);
     if (message.type === "select") {
@@ -1024,6 +1117,10 @@
       // Into a component: select its own root, as a double click would.
       const tag = document.querySelector(`[${USE_MARK}="${CSS.escape(at)}"]`);
       if (tag) pick(tag, true, message.ask);
+    } else if (message.type === "go") {
+      go();
+    } else if (message.type === "press") {
+      if (design) takePress(message);
     } else if (message.type === "reload") {
       location.reload();
     } else if (message.type === "preview") {
