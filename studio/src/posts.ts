@@ -1,6 +1,7 @@
 import { lstatSync } from "node:fs";
 import { readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
+import { onlyUndoneSince, rememberSave } from "./own-changes.ts";
 import {
   deleteIfUnchanged,
   isMissing,
@@ -256,18 +257,31 @@ export async function readPost(project: Project, slug: string) {
   return { slug, ...parse(text).post, version: textHash(text) };
 }
 
+/**
+ * Save an article over the version that was read. A person who took their own
+ * save back since (Undo), when nobody else changed the file, still saves what
+ * their panel holds, which is the whole article. An agent gives no `person`.
+ */
 export async function savePost(
   project: Project,
   slug: string,
   post: Post,
   version: string,
+  person?: string,
 ) {
   const { path, text } = await source(requireFolder(project), slug);
   // Check before recovering unknown fields, then again at replacement to catch intervening edits.
-  if (textHash(text) !== version) throw new Error(stale);
+  const now = textHash(text);
+  if (
+    now !== version &&
+    !(person !== undefined && onlyUndoneSince(person, path, version, now))
+  )
+    throw new Error(stale);
   validate({ ...post });
   const eol = /^---\r\n/.test(text) ? "\r\n" : "\n";
   const after = serialize(post, parse(text).kept, eol);
+  if (person !== undefined && after !== text)
+    rememberSave(person, path, text, after);
   await writeIfUnchanged(path, text, after, stale);
   return { slug, version: textHash(after) };
 }

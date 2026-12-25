@@ -1,6 +1,6 @@
 import { AskedOnce } from "../../lib/asked-once.ts";
 import { format, type Format } from "../../lib/markdown-format.ts";
-import { sendChange } from "../../lib/saved.ts";
+import { inTurn, sendChange, sendInPlace } from "../../lib/saved.ts";
 import { say } from "../../lib/words.ts";
 
 // The content view of the side panel (studio-content.html says what it is).
@@ -14,6 +14,8 @@ import { say } from "../../lib/words.ts";
 //   entry was opened at, and only the fields that changed are sent; a
 //   refusal says why and keeps the person's words in the panel. Leaving an
 //   entry with unsaved changes asks once.
+// - Each Save has its own place in line (lib/saved.ts): it saves the words it
+//   was pressed on, over the version the save before it made.
 // - A list is typed with commas between its items; a list one of whose
 //   items has a comma in it is shown and not edited here.
 
@@ -30,6 +32,8 @@ interface Entry {
   fields: Field[];
   body: string;
   version: string;
+  /** How many saves of it are in line. */
+  saving: number;
 }
 interface Listing {
   slug: string;
@@ -106,8 +110,6 @@ let open: Entry | null = null;
 let shape = { crlf: false, lead: "" };
 /** Each field's control, by key; a field not edited here has none. */
 let controls = new Map<string, HTMLInputElement>();
-let saving = false;
-let saveAgain = false;
 const leaveAsked = new AskedOnce(back, close);
 /** Counts each move to another view: an answer that comes back after the
     person moved on is dropped, so a slow one never draws over a newer view. */
@@ -159,14 +161,25 @@ const same = (a: Value, b: Value): boolean =>
     ? a.length === b.length && a.every((item, index) => item === b[index])
     : a === b || (Number.isNaN(a) && Number.isNaN(b));
 
-/** The fields whose value is not the one the entry was opened with. */
-function changed(): Record<string, Value | null> {
+/** What each field's control holds now, by key. */
+const values = (): Map<string, Value> =>
+  new Map(
+    (open?.fields ?? []).flatMap((field) => {
+      const input = controls.get(field.key);
+      return input ? [[field.key, valueOf(field, input)] as const] : [];
+    }),
+  );
+
+/** The fields whose value is not the one the entry was read or saved with. */
+function changed(
+  entry: Entry,
+  held: Map<string, Value>,
+): Record<string, Value | null> {
   // By entries: a field may be named as something an object already has.
   const now: [string, Value | null][] = [];
-  for (const field of open?.fields ?? []) {
-    const input = controls.get(field.key);
-    if (!input) continue;
-    const value = valueOf(field, input);
+  for (const field of entry.fields) {
+    const value = held.get(field.key);
+    if (value === undefined) continue;
     // JSON has no NaN: null is refused as "is a number".
     if (!same(value, field.value)) {
       now.push([field.key, Number.isNaN(value) ? null : value]);
@@ -177,7 +190,7 @@ function changed(): Record<string, Value | null> {
 
 const dirty = (): boolean =>
   open !== null &&
-  (Object.keys(changed()).length > 0 || body.value !== open.body);
+  (Object.keys(changed(open, values())).length > 0 || body.value !== open.body);
 
 function drawDirty(): void {
   unsaved.hidden = !dirty();
@@ -238,7 +251,7 @@ function fill(entry: Entry): void {
   const unix = entry.body.replace(/\r\n/g, "\n");
   const lead = /^\n*/.exec(unix)![0];
   shape = { crlf, lead };
-  open = { ...entry, body: unix.slice(lead.length) };
+  open = { ...entry, body: unix.slice(lead.length), saving: 0 };
   controls = new Map();
   fieldsBox.replaceChildren(...open.fields.map(control));
   body.value = open.body;
@@ -500,72 +513,59 @@ newForm.addEventListener("submit", (event) => {
 /* ---- Saving ---- */
 
 async function saveEntry(): Promise<void> {
-  if (saving) {
-    saveAgain = true;
-    return;
-  }
-  if (!open || !dirty()) return;
-  saving = true;
+  if (!open) return;
   // The entry this save is of: its answer is for that one only.
   const entry = open;
-  const fields = changed();
+  entry.saving++;
+  const held = values();
   const words = body.value;
   // Written back in the file's own shape (see `shape`).
   const written = shape.lead + words;
+  const inShape = shape.crlf ? written.replace(/\n/g, "\r\n") : written;
   note.textContent = "Saving…";
-  try {
-    const response = await sendChange("/api/content", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        collection: entry.collection,
-        slug: entry.slug,
-        fields,
-        // Words that did not change are not sent: the file keeps its own.
-        ...(words === entry.body
-          ? {}
-          : { body: shape.crlf ? written.replace(/\n/g, "\r\n") : written }),
-        version: entry.version,
-      }),
-    });
-    const data = (await response.json()) as {
-      version?: string;
-      error?: string;
-    };
+  await inTurn(async (place) => {
+    let problem = "";
+    try {
+      const fields = changed(entry, held);
+      const response = await sendInPlace(place, "/api/content", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          collection: entry.collection,
+          slug: entry.slug,
+          fields,
+          // Words that did not change are not sent: the file keeps its own.
+          ...(words === entry.body ? {} : { body: inShape }),
+          version: entry.version,
+        }),
+      });
+      const data = (await response.json()) as {
+        version?: string;
+        error?: string;
+      };
+      if (response.ok && data.version)
+        Object.assign(entry, {
+          fields: entry.fields.map((field) =>
+            Object.hasOwn(fields, field.key)
+              ? { ...field, value: fields[field.key] as Value }
+              : field,
+          ),
+          body: words,
+          version: data.version,
+        });
+      else problem = data.error ?? `The studio answered ${response.status}.`;
+    } catch {
+      problem =
+        "The studio's server did not answer, so the entry may not be saved.";
+    }
+    entry.saving--;
     // Left for the list or another entry meanwhile: nothing here is its.
     if (open !== entry) return;
-    if (!response.ok || !data.version) {
-      note.textContent =
-        data.error ?? `The studio answered ${response.status}.`;
-      return;
-    }
-    open = {
-      ...entry,
-      fields: entry.fields.map((field) =>
-        Object.hasOwn(fields, field.key)
-          ? { ...field, value: fields[field.key] as Value }
-          : field,
-      ),
-      body: words,
-      version: data.version,
-    };
-    note.textContent = "Saved.";
+    note.textContent = problem || (entry.saving > 0 ? "Saving…" : "Saved.");
+    if (problem !== "") return;
     drawTitle();
     drawDirty();
-  } catch {
-    if (open === entry) {
-      note.textContent =
-        "The studio's server is not answering. The entry was not saved.";
-    }
-  } finally {
-    saving = false;
-  }
-  // Asked again while this one was on its way: save what is there now, over
-  // the version this one wrote (a refusal stops it).
-  if (saveAgain) {
-    saveAgain = false;
-    if (open !== null && note.textContent === "Saved.") await saveEntry();
-  }
+  });
 }
 
 // Reloading or closing the studio with words not saved asks first.

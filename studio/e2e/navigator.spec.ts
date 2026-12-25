@@ -220,6 +220,49 @@ test.describe("the bookshop", () => {
     await expect(page.getByTestId("studio-source-lines")).toContainText("1\n2");
   });
 
+  test("Build waits for the changes asked for before it", async ({ page }) => {
+    const asked: string[] = [];
+    let answer = () => {};
+    const answered = new Promise<void>((done) => (answer = done));
+    // Nothing is built or changed: only when each is asked for is looked at.
+    await page.route("**/api/element", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      asked.push(route.request().postDataJSON().text);
+      await answered;
+      await route.fulfill({ status: 409, json: { error: "Not saved." } });
+    });
+    await page.route("**/api/build", (route) => {
+      asked.push("build");
+      return route.fulfill({ json: { ok: true, output: "", ms: 1 } });
+    });
+    await page.route("**/api/routes?*", (route) =>
+      route.fulfill({ json: { built: null, total: 0, routes: [] } }),
+    );
+    await open(page, shop!);
+    await row(page, "Blog posts").click();
+    const build = page.getByTestId("studio-navigator-build");
+    await expect(build).toBeVisible();
+    const home = frames(page).filter({
+      has: page.locator('[title="index.html"]'),
+    });
+    await expect(home).not.toHaveAttribute("data-waiting");
+    await home
+      .frameLocator("iframe")
+      .getByRole("heading", { level: 1 })
+      .click();
+    const text = page.getByTestId("studio-inspector-text");
+    await expect(text).toHaveValue("Books for the long evenings");
+    await text.fill("Books for long evenings");
+    // The press leaves the field, which sends it.
+    await build.click();
+    await expect(build).toHaveText("Building…");
+    expect(asked).toEqual(["Books for long evenings"]);
+    answer();
+    await expect
+      .poll(() => asked)
+      .toEqual(["Books for long evenings", "build"]);
+  });
+
   test("the code editor shows any file: read only in Simple, saved with Ctrl+S in Advanced", async ({
     page,
   }) => {

@@ -20,6 +20,7 @@ import {
   savePost,
   type Post,
 } from "./posts.ts";
+import { rememberUndo } from "./own-changes.ts";
 import { openProject, watchingWrites, type Project } from "./project.ts";
 import { saved, setSaveHook, withSaves, type SaveEvent } from "./saves.ts";
 import { textHash } from "./source.ts";
@@ -223,6 +224,37 @@ test("rejects changes both before saving and during the write", async () => {
   ).rejects.toThrow(message);
   await expect(save()).rejects.toThrow(message);
   expect(await readFile(file("ink"), "utf8")).toBe(draft);
+});
+
+test("a person's save is made after they took back their own, and never over anyone else's or another window's", async () => {
+  const me = "mara@example.com";
+  await writeFile(file("ink"), book);
+  const post = await readPost(project, "ink");
+  const save = (title: string, version: string, person?: string) =>
+    savePost(project, "ink", { ...post, title }, version, person);
+  const stale = "This article changed since you opened it.";
+  const { version } = await save("First", post.version, me);
+  const first = await readFile(file("ink"), "utf8");
+  // Another window of theirs still shows the article without that save.
+  await expect(save("Other window", post.version, me)).rejects.toThrow(stale);
+  await writeFile(file("ink"), book);
+  rememberUndo(me, file("ink"), first, book);
+  await expect(save("Again", version)).rejects.toThrow(stale);
+  await expect(save("Again", version, "sam@example.com")).rejects.toThrow(
+    stale,
+  );
+  // Made again (Redo) after another window opened it: not a text that shows.
+  await writeFile(file("ink"), first);
+  rememberUndo(me, file("ink"), book, first);
+  await expect(save("Other window", post.version, me)).rejects.toThrow(stale);
+  await writeFile(file("ink"), book);
+  rememberUndo(me, file("ink"), first, book);
+  const again = await save("Again", version, me);
+  expect((await readPost(project, "ink")).title).toBe("Again");
+  // The same text put back, and not by their Undo.
+  await writeFile(file("ink"), book);
+  await expect(save("More", again.version, me)).rejects.toThrow(stale);
+  expect(await readFile(file("ink"), "utf8")).toBe(book);
 });
 
 test("creates unique drafts without replacing the first book", async () => {

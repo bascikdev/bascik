@@ -12,6 +12,9 @@
  *   source editor's) breaks the line, and the element is refused. A file
  *   found with a text the last change neither began from nor made was changed
  *   by someone else: what was kept for it is forgotten.
+ * - What a person's panel shows may be older than their own changes too (an
+ *   Undo). A value a style had before them is not someone else's (`oursSince`),
+ *   nor is an article whose save they took back (`onlyUndoneSince`).
  * - An element that a change took out, or that cannot be told for certain in
  *   the new text, is not followed: refused, never guessed.
  * - Kept in the studio's server, the newest MAX_CHANGES of each file; they
@@ -32,8 +35,12 @@ interface OwnChange {
   /** The versions it began from and made. */
   from: string;
   to: string;
+  /** The text it began from, which the history of undo.ts holds too. */
+  before: string;
   /** Where each element of the old text is in the new one. */
   places: Map<Place, Place>;
+  /** It took a change back (making it again, Redo, does not). */
+  undo: boolean;
   /** True once the file was found with it. Until then it may still be being
    * written, and the file as it was before is no one else's change. */
   found: boolean;
@@ -116,7 +123,27 @@ export function rememberChange(
   keep(person, path, {
     from: textHash(before),
     to: textHash(after),
+    before,
     places,
+    undo: false,
+    found: false,
+  });
+}
+
+/** Remember that a person is about to save a whole file: that it was theirs,
+ * and nothing of its elements. */
+export function rememberSave(
+  person: string,
+  path: string,
+  before: string,
+  after: string,
+): void {
+  keep(person, path, {
+    from: textHash(before),
+    to: textHash(after),
+    before,
+    places: new Map(),
+    undo: false,
     found: false,
   });
 }
@@ -136,7 +163,8 @@ export function rememberUndo(
     ?.findLast((each) => each.from === to && each.to === from);
   if (!made) return;
   const places = new Map([...made.places].map(([old, now]) => [now, old]));
-  keep(person, path, { from, to, places, found: true });
+  const undo = !made.undo;
+  keep(person, path, { from, to, before, places, undo, found: true });
 }
 
 /** A person's own changes from one version of a file to the one it has now,
@@ -172,3 +200,27 @@ export function followPlace(
     place,
   );
 }
+
+/** Whether only this person changed a file, as it is now, since a text of it
+ * that `had` is true of. O(their changes to it), each looked at once. */
+export function oursSince(
+  person: string,
+  path: string,
+  now: string,
+  had: (before: string) => boolean,
+): boolean {
+  const made = changesTo(person, path, now);
+  const end = made.findLastIndex((each) => each.to === now) + 1;
+  return made.slice(0, end).some(({ before }) => had(before));
+}
+
+/** Whether all that happened to a file since a version of it is that this
+ * person took their own changes back. Not that they saved it, or made a save
+ * again: from another window, that is a text this one does not show. */
+export const onlyUndoneSince = (
+  person: string,
+  path: string,
+  version: string,
+  now: string,
+): boolean =>
+  changesSince(person, path, version, now)?.every(({ undo }) => undo) ?? false;

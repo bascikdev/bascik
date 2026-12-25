@@ -21,11 +21,15 @@
  *   replaced before a later one fails is put back (one that cannot be is
  *   named in the error). At most an empty folder made for a file stays. The
  *   step stays, so the same undo works once the cause is gone.
- * - Undo takes back the newest step begun before it was pressed. It waits
- *   for the changes in progress at that moment, whose save hooks may still
- *   be running, not for one begun later. When another change wrote a file of
- *   the step after the step did, nothing is undone, whatever the file holds
- *   now, and both steps stay: the next undo takes back the later one.
+ * - Undo takes back the newest step begun before its request came. A studio
+ *   window sends it when the changes asked for before it are answered, and
+ *   those asked for after it when it is (app/src/lib/saved.ts), so that is
+ *   the last change the person meant. It waits for the changes in progress at
+ *   that moment (another window's, one whose window gave up on its answer),
+ *   whose save hooks may still be running, not for one begun later. When
+ *   another change wrote a file of the step after the step did, nothing is
+ *   undone, whatever the file holds now, and both steps stay: the next undo
+ *   takes back the later one.
  * - Steps are in the order their first file was written, not the order they
  *   finished: a slow save hook does not make a change newer. But a step that
  *   wrote over a file of another always comes after it, whichever began

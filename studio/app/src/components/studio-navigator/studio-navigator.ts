@@ -1,6 +1,7 @@
 import { humanize } from "../../lib/names.ts";
 import { mode, say } from "../../lib/words.ts";
 import type { MenuState } from "../../lib/menu.ts";
+import { allBefore } from "../../lib/saved.ts";
 
 // The navigator (studio-navigator.html says what it is). The rules:
 // - Open: from OPEN_FROM wide it is a column, open unless the person
@@ -576,6 +577,7 @@ async function build(): Promise<void> {
   building = true;
   void load();
   try {
+    await allBefore();
     const result = await postJson<{ ok: boolean; output: string; ms: number }>(
       "/api/build",
       {},

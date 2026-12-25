@@ -301,6 +301,18 @@ test("a component's look is changed again on a tag read before the person's own 
   await expect(style("blue", "green")).rejects.toThrow(
     `${PAGE} changed since this was drawn`,
   );
+  // Set over the value it had before the person's own change, or one of
+  // theirs taken back (Undo): still no one else's.
+  const path = join(made.root, CARD);
+  const blue = fileOf(made.root, CARD);
+  await style("", "green", ME);
+  const green = fileOf(made.root, CARD);
+  rememberUndo(ME, path, green, blue);
+  writeFileSync(path, blue);
+  await style("green", "blue", ME);
+  await expect(style("green", "red", "someone@example.com")).rejects.toThrow(
+    "changed since this was drawn",
+  );
   // Another value of it is someone else's.
   const now = fileOf(made.root, CARD).replace("color: blue", "color: teal");
   writeFileSync(join(made.root, CARD), now);
