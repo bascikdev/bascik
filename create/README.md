@@ -36,14 +36,17 @@ my-site/
 │   ├── extensions.json             ← Recommends official Bascik extension
 │   └── settings.json               ← Stops false VS Code errors on pages with several scripts
 ├── src/
-│   ├── components/                 ← site-meta, site-header, site-footer, feature-card, my-counter, contact-form
+│   ├── lib/site.ts                 ← The site's name and description, each written once
+│   ├── components/                 ← site-name, site-meta, site-header, site-footer, feature-card, my-counter, contact-form
 │   └── pages/                      ← index.html, about.html, contact.html, 404.html, css/styles.css, drafts/README.md
-├── bascik.config.ts                ← Inlines the global CSS and leaves src/pages/drafts/ out of the build
+├── bascik.config.ts                ← Inlines the global CSS, leaves src/pages/drafts/ out of the build, and watches src/lib/
 ├── package.json                    ← dev, build, lint, test, and e2e scripts
 └── .gitignore
 ```
 
-The starter's `bascik.config.ts` sets two options: `assets.inlineStyles` puts `src/pages/css/styles.css` in each page's HTML, and `pages.excludeFromBuild` leaves the pages in `src/pages/drafts/` out of the build. Everything else uses Bascik's built-in defaults; see [Configuration](https://bascik.dev/configuration) for the other options.
+To rename the site, change `name` in `src/lib/site.ts`: the header, the footer, every page's title, and the home page's welcome read it from there when the site is built.
+
+The starter's `bascik.config.ts` sets three options: `assets.inlineStyles` puts `src/pages/css/styles.css` in each page's HTML, `pages.excludeFromBuild` leaves the pages in `src/pages/drafts/` out of the build, and `pipeline.watchPaths` rebuilds pages in the dev server when a file in `src/lib/` changes. Everything else uses Bascik's built-in defaults; see [Configuration](https://bascik.dev/configuration) for the other options.
 
 ## Agent skills
 
