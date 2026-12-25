@@ -14,6 +14,8 @@ import {
   misplacedControls,
   readWords,
   sidewaysOverflow,
+  spilledWords,
+  wrappedLinks,
   type WordsReading,
 } from "../../e2e/page-faults.ts";
 import { withServedSite } from "../../e2e/served-site.ts";
@@ -21,8 +23,8 @@ import { TEMPLATES } from "../templates.ts";
 
 const names = TEMPLATES.map((template) => template.name);
 
-/** Long enough that a header of plain links needs a second row on a phone. */
-const SITE_NAME = "books-and-their-authors";
+/** 42 letters with nowhere to break: wider than a phone, in the header, a heading and the footer. */
+const SITE_NAME = "thebookshopwithalltheauthorsandtheirreader";
 
 /** The tallest header that is still one row: the corporate template's is 69px. */
 const ONE_ROW = 72;
@@ -43,19 +45,56 @@ const pagesOf = (site: string): string[] =>
     .sort();
 
 /** Below, at and beside the templates' breakpoints, and a very wide screen. */
-const WIDTHS = [320, 360, 480, 641, 761, 901, 1024, 1440, 3840];
+const WIDTHS = [320, 360, 414, 480, 560, 641, 761, 901, 1024, 1440, 3840];
 
-/** Puts a product in the shop's cart, so that the pages after it show a cart in use. */
-async function fillCart(page: Page, origin: string): Promise<void> {
-  await page.goto(origin);
-  await page.getByTestId("book-card-link").first().click();
-  await page.getByTestId("book-detail-add").click();
+/** Puts 99 of every product in the shop's cart, the most it holds, so that the pages after it show a full cart. */
+async function fillCart(
+  page: Page,
+  origin: string,
+  paths: string[],
+): Promise<void> {
+  for (const path of paths) {
+    if (!path.startsWith("/products/")) continue;
+    await page.goto(origin + path);
+    await page.getByTestId("book-detail-add").click();
+  }
   await page.goto(`${origin}/cart`);
-  // Every product has a line in the page; those not in the cart stay hidden.
-  await page
-    .getByTestId("cart-list-remove")
-    .filter({ visible: true })
-    .waitFor();
+  const quantities = page.getByTestId("cart-list-quantity");
+  for (const quantity of await quantities.all()) {
+    await quantity.fill("99");
+    await quantity.press("Tab");
+  }
+  await expect
+    .poll(() =>
+      quantities.evaluateAll((all) =>
+        all.map((field) => (field as HTMLInputElement).value),
+      ),
+    )
+    .toEqual(
+      paths.filter((path) => path.startsWith("/products/")).map(() => "99"),
+    );
+}
+
+/** Every width where a word in the shop's cart or on a product's page fits its column only by breaking inside it. */
+async function crampedShop(
+  page: Page,
+  origin: string,
+  paths: string[],
+): Promise<string[]> {
+  const faults: string[] = [];
+  for (const path of paths) {
+    if (path !== "/cart" && !path.startsWith("/products/")) continue;
+    await page.goto(origin + path);
+    await page.addStyleTag({
+      content: "main * { overflow-wrap: normal !important; }",
+    });
+    for (const width of WIDTHS) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const fault of await spilledWords(page))
+        faults.push(`${path} at ${width}: ${fault}`);
+    }
+  }
+  return faults;
 }
 
 /** All the words in the site under 4.5:1, and those of filled links and buttons under the pointer. */
@@ -113,7 +152,11 @@ async function misplaced(
       const overflow = await sidewaysOverflow(page);
       if (overflow > 0)
         faults.push(`${path} at ${width}: ${overflow}px too wide`);
-      for (const fault of await misplacedControls(page))
+      for (const fault of [
+        ...(await misplacedControls(page)),
+        ...(await spilledWords(page)),
+        ...(await wrappedLinks(page)),
+      ])
         faults.push(`${path} at ${width}: ${fault}`);
     }
   }
@@ -154,7 +197,7 @@ describe("every template", () => {
               colorScheme,
               viewport: { width: 1440, height: 900 },
             });
-            if (template === "shop") await fillCart(page, origin);
+            if (template === "shop") await fillCart(page, origin, paths);
             const { filled, faults } = await unreadable(page, origin, paths);
             expect(filled, `filled controls, ${colorScheme}`).toBeGreaterThan(
               0,
@@ -163,6 +206,10 @@ describe("every template", () => {
             if (colorScheme === "light")
               expect
                 .soft(await misplaced(page, origin, paths), "misplaced")
+                .toEqual([]);
+            if (template === "shop" && colorScheme === "light")
+              expect
+                .soft(await crampedShop(page, origin, paths), "cramped")
                 .toEqual([]);
             await page.close();
           }

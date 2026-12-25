@@ -27,6 +27,7 @@ The questions section: a heading and one <details> per entry in faqs.ts, printed
   color: var(--text);
   cursor: pointer;
   list-style: none;
+  overflow-wrap: anywhere;
 }
 .question::-webkit-details-marker { display: none; }
 .question::after {
@@ -1086,11 +1087,6 @@ ${SITE_HEADER_CSS}
 /* The last link is the page's call to action. */
 .menu .cta { color: var(--accent); font-weight: 600; }
 
-/* Beside the links, a long site name is cut short: the links stay on one line and the page never gets wider. */
-@media (min-width: 641px) {
-  .logo { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .panel { flex-shrink: 0; }
-}
 @media (min-width: 641px) and (max-width: 820px) {
   nav { gap: 12px; }
   .menu { gap: 0; }
@@ -1124,7 +1120,7 @@ ${SITE_HEADER_CSS}
 .toggle[hidden] { display: none; }
 
 @media (max-width: 640px) {
-  nav { height: auto; min-height: 60px; flex-wrap: wrap; row-gap: 0; }
+  nav { row-gap: 0; }
 
   .panel.static {
     display: flex;

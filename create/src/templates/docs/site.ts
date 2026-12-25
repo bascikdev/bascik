@@ -490,6 +490,7 @@ export const DOCS_SEARCH_CSS = `.root { position: relative; }
   color: var(--text-muted);
   background: var(--surface);
   font: inherit;
+  white-space: nowrap;
   cursor: pointer;
 }
 /* Without JavaScript nothing opens the dialog, so the button stays hidden. */

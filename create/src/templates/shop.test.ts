@@ -486,14 +486,16 @@ describe("shop template markup", () => {
     for (const declaration of [
       "appearance: none",
       "min-width: 0",
-      "padding-right: 3rem",
+      "padding: 8px 3rem 8px 12px",
+      // A gray fill is for a control that is off.
+      "background-color: var(--surface)",
       "background-image: var(--select-chevron)",
       "background-position: right 1rem center",
       "text-overflow: ellipsis",
     ])
       expect(rule).toContain(declaration);
-    expect(styles.indexOf(".filters select {")).toBeGreaterThan(
-      styles.indexOf(".filters select, .filters button {"),
+    expect(catalog).toContain(
+      '<button type="submit" class="btn btn-ghost" data-testid="book-catalog-apply">',
     );
     expect(
       styles.match(/--select-chevron: url\("data:image\/svg\+xml,/g),

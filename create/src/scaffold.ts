@@ -481,6 +481,8 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   font-size: 16px;
   line-height: 1.7;
+  /* A word longer than its line, such as a long site name, breaks instead of widening the page. */
+  overflow-wrap: break-word;
   margin: 0;
   min-height: 100vh;
   min-height: 100dvh;
@@ -732,7 +734,11 @@ nav {
   font-size: 1rem;
   color: var(--text);
   letter-spacing: -0.01em;
-  flex-shrink: 0;
+  /* A long site name is cut short: the header stays on one line and the page never gets wider. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .logo:hover { opacity: 0.8; }
 
@@ -753,6 +759,7 @@ nav {
   color: var(--text-muted);
   border-radius: var(--r-sm);
   text-decoration: none;
+  white-space: nowrap;
 }
 .menu a:hover { color: var(--text); background: var(--elevated); opacity: 1; }
 
@@ -825,9 +832,9 @@ nav {
      the page instead of covering it. */
   header:has(.toggle[hidden]) { position: static; }
   /* The site name keeps the place it has beside the menu button. */
-  header:has(.toggle[hidden]) nav { padding-block: 8px; }
-  header:has(.toggle[hidden]) .logo { display: flex; align-items: center; min-height: 44px; }
-  nav { min-height: 60px; height: auto; gap: 8px; flex-wrap: wrap; }
+  header:has(.toggle[hidden]) nav { flex-wrap: wrap; padding-block: 8px; }
+  header:has(.toggle[hidden]) .logo { line-height: 44px; }
+  nav { min-height: 60px; height: auto; gap: 8px; }
   .menu { flex-wrap: wrap; }
 
   .toggle:not([hidden]) { display: flex; }
@@ -996,7 +1003,8 @@ export const SITE_FOOTER_CSS = `footer {
   flex-wrap: wrap;
 }
 
-.copy { font-size: 0.85rem; color: var(--text-muted); }
+/* "anywhere", not "break-word": a flex item is otherwise as wide as its longest word. */
+.copy { font-size: 0.85rem; color: var(--text-muted); overflow-wrap: anywhere; }
 
 nav {
   display: flex;

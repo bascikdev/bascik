@@ -129,6 +129,48 @@ export const readWords = (page: Page): Promise<WordsReading[]> =>
     return readings;
   });
 
+/** Blocks on the page whose words, however long, do not fit across them. */
+export const spilledWords = (page: Page): Promise<string[]> =>
+  page.evaluate(() => {
+    const faults: string[] = [];
+    for (const element of document.body.querySelectorAll<HTMLElement>("*")) {
+      const style = getComputedStyle(element);
+      if (
+        element.closest("svg, pre, table") ||
+        style.display.startsWith("inline") ||
+        style.overflowX !== "visible" ||
+        !element.checkVisibility() ||
+        element.scrollWidth <= element.clientWidth + 1
+      )
+        continue;
+      faults.push(
+        `${element.dataset.testid ?? element.localName} "${element.textContent.trim().replace(/\s+/g, " ").slice(0, 40)}" is ${element.scrollWidth - element.clientWidth}px too narrow for its words`,
+      );
+    }
+    return faults;
+  });
+
+/** Words in the header's links and buttons that take more than one line. A number set above its link's name is two texts. */
+export const wrappedLinks = (page: Page): Promise<string[]> =>
+  page.evaluate(() => {
+    const faults: string[] = [];
+    for (const link of document.querySelectorAll("header :is(li a, button)")) {
+      const texts = document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+      while (texts.nextNode()) {
+        const range = document.createRange();
+        range.selectNodeContents(texts.currentNode);
+        const lines = [...range.getClientRects()].filter(
+          (box) => box.width > 1,
+        );
+        if (lines.some((line) => line.top >= lines[0].bottom))
+          faults.push(
+            `"${texts.currentNode.textContent!.trim()}" is on two lines`,
+          );
+      }
+    }
+    return faults;
+  });
+
 /** How far the page can be scrolled sideways, in CSS pixels. */
 export const sidewaysOverflow = (page: Page): Promise<number> =>
   page.evaluate(() => {
@@ -230,11 +272,16 @@ export const misplacedControls = (page: Page): Promise<string[]> =>
         continue;
       const range = document.createRange();
       range.selectNodeContents(texts.currentNode);
+      // Words cut short with an ellipsis end where their box does.
+      const end =
+        getComputedStyle(holder).overflowX === "visible"
+          ? Infinity
+          : holder.getBoundingClientRect().right;
       for (const box of range.getClientRects())
         for (const { element, box: control } of covered) {
           if (element.contains(holder)) continue;
           const across =
-            Math.min(box.right, control.right) -
+            Math.min(box.right, end, control.right) -
             Math.max(box.left, control.left);
           const down =
             Math.min(box.bottom, control.bottom) -

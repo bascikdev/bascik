@@ -73,15 +73,20 @@ html[data-theme="dark"] { color-scheme: dark; }
 .status { min-height: 1.7em; color: var(--accent); }
 .filters { display: flex; flex-wrap: wrap; align-items: end; gap: 14px; margin-block: 24px; }
 .filters label { display: grid; gap: 6px; font-size: 0.88rem; font-weight: 600; }
-.filters select, .filters button { min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--elevated); color: var(--text); font: inherit; }
-.filters button { font-size: 0.88rem; font-weight: 600; cursor: pointer; }
 /* The browser's own arrow ignores padding and sits against the border, so the select draws one inset to match. */
 .filters select {
+  min-height: 44px;
+  padding: 8px 3rem 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  /* White like the button beside it: a gray fill is for a control that is off. */
+  background-color: var(--surface);
+  color: var(--text);
+  font: inherit;
   appearance: none;
   /* Its label is a grid or flex item: without a zero minimum a long option widens the select instead of truncating. */
   min-width: 0;
   max-width: 100%;
-  padding-right: 3rem;
   background-image: var(--select-chevron);
   background-repeat: no-repeat;
   background-position: right 1rem center;
@@ -609,7 +614,7 @@ export async function catalogPage(request: Request, context: CatalogContext): Pr
           \${option("all", "All categories", format)}
           \${FORMATS.map(value => option(value, value, format))}
         </select></label>
-        <button type="submit" data-testid="book-catalog-apply">Apply filters</button>
+        <button type="submit" class="btn btn-ghost" data-testid="book-catalog-apply">Apply filters</button>
       </form>
     </div>
     \${selected.map(book => html\`<li>\${bookCard(book)}</li>\`)}
@@ -658,7 +663,6 @@ One product's detail page and add-to-cart button. Its illustration goes in the s
   @media (max-width: 760px) {
     article { grid-template-columns: minmax(0, 1fr); min-height: auto; padding: 24px 20px; }
     .art { width: 100%; max-width: 420px; margin-inline: auto; }
-    .specs > div { grid-template-columns: 84px minmax(0, 1fr); gap: 12px; }
   }
 </style>
 <article data-testid="book-detail">
@@ -745,7 +749,8 @@ export const CART_LIST_HTML = `<style>
     gap: 16px;
   }
   .total { margin: 0; font-size: 1.2rem; color: var(--text); }
-  @media (max-width: 640px) {
+  /* Beside three controls, a long product name needs more than a phone's width. */
+  @media (max-width: 760px) {
     .line { grid-template-columns: 56px minmax(0, 1fr) auto; }
     .about { grid-column: 2 / -1; }
     /* The quantity and the amount share a row; Remove has its own, under the amount. */
