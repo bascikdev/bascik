@@ -317,19 +317,15 @@ test.describe("Dev Server Live-Reload & Watch Engine", () => {
 
   // ── 1. Dev-mode Script Injection & SSE ─────────────────────────────────────
 
+  // Reads the answer without a tab: the reload for the file that the spec before
+  // this one removes may still be on its way, and would navigate a tab.
   test("dev server injects live-reload script with SSE connection", async ({
-    page,
+    request,
   }) => {
-    await page.goto("/scope-test");
-
-    // Confirm live-reload script tag is present in the DOM
-    const hasLiveReloadScript = await page.evaluate(() => {
-      const scripts = Array.from(document.querySelectorAll("script"));
-      return scripts.some((s) =>
-        s.textContent?.includes("/bascik-live-reload"),
-      );
-    });
-    expect(hasLiveReloadScript).toBe(true);
+    const response = await request.get("/scope-test");
+    expect(await response.text()).toMatch(
+      /<script[^>]*>[^<]*\/bascik-live-reload/,
+    );
   });
 
   test("serves a page while its transpiled HTML is available in dist", async ({
