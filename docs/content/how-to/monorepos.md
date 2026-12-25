@@ -169,9 +169,9 @@ Keep every site on the same `@bascik/bascik` version, by hoisting it to the repo
 
 ## Workspace tooling
 
-Yarn, npm, or pnpm workspaces at the repository root are optional and orthogonal to Bascik.
+Yarn, npm, or pnpm workspaces are optional.
 
-Bascik resolves bare specifiers such as `marked` or `@bascik/bascik` by climbing `node_modules` from the project directory, so a hoisted root `node_modules` works. Helpers in a shared folder try its own first.
+Bascik finds packages such as `marked` or `@bascik/bascik` in any `node_modules` from the project up, so a hoisted one works. In a shared folder, a helper file or a `src=` server script uses the folder's own `node_modules` when it has the package, and the site's when it does not. This covers `import`, not `require()`.
 
 Give each site its own `package.json` with `"type": "module"` and `dev`, `build`, and `check` scripts:
 

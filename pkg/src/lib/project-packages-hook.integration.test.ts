@@ -122,6 +122,25 @@ describe("installProjectPackagesHook", () => {
       expect(importsShared("helper.mjs")).toBe("from dep");
     });
 
+    it("finds a scoped package's subpath in the project", () => {
+      mkdirSync(join(project, "node_modules/@books/titles"), {
+        recursive: true,
+      });
+      writeFileSync(
+        join(project, "node_modules/@books/titles/package.json"),
+        '{ "name": "@books/titles", "exports": { "./html": "./html.mjs" } }',
+      );
+      writeFileSync(
+        join(project, "node_modules/@books/titles/html.mjs"),
+        "export const title = 'Emma';",
+      );
+      writeFileSync(
+        join(shared, "helper.mjs"),
+        'export { title as value } from "@books/titles/html";',
+      );
+      expect(importsShared("helper.mjs")).toBe("Emma");
+    });
+
     it("names the importing file when the project has no such package either", () => {
       writeFileSync(
         join(shared, "helper.mjs"),
@@ -149,6 +168,54 @@ describe("installProjectPackagesHook", () => {
         'export const value = await import("dep").then(() => "found", () => "not found");',
       );
       expect(importsShared("node_modules/probe/index.mjs")).toBe("not found");
+    });
+
+    describe("when the project has a file of the same name", () => {
+      const missingFile = (name: string) =>
+        new RegExp(`^ERR_MODULE_NOT_FOUND: Cannot find .*${name}`);
+
+      it("reports a missing file behind the folder's own `#` import", () => {
+        writeFileSync(
+          join(shared, "package.json"),
+          '{ "type": "module", "imports": { "#lib/*": "./src/lib/*", "#dep": "dep" } }',
+        );
+        writeFileSync(
+          join(shared, "file.mjs"),
+          'import { fmt } from "#lib/format.js"; export const value = fmt();',
+        );
+        writeFileSync(
+          join(shared, "package.mjs"),
+          'import { dep } from "#dep"; export const value = dep();',
+        );
+        expect(importsShared("file.mjs")).toMatch(
+          missingFile("src.lib.format\\.js"),
+        );
+        expect(importsShared("package.mjs")).toMatch(missingFile("dep"));
+      });
+
+      it.each([
+        ["an unbuilt `exports` file", { exports: "./dist/index.js" }, "dep"],
+        ["an unbuilt `main` file", { main: "./dist/index.js" }, "dep"],
+        ["a missing subpath file", {}, "dep/index.js"],
+      ])("reports %s in the folder's own copy", (_, manifest, specifier) => {
+        mkdirSync(join(shared, "node_modules/dep"), { recursive: true });
+        writeFileSync(
+          join(shared, "node_modules/dep/package.json"),
+          JSON.stringify({ name: "dep", type: "module", ...manifest }),
+        );
+        // The project's copy has every file the shared copy lacks.
+        writeFileSync(
+          join(project, "node_modules/dep/package.json"),
+          '{ "name": "dep", "type": "module", "main": "./index.js" }',
+        );
+        writeFileSync(
+          join(shared, "helper.mjs"),
+          `import { dep } from ${JSON.stringify(specifier)}; export const value = dep();`,
+        );
+        const out = importsShared("helper.mjs");
+        expect(out).toMatch(missingFile("index\\.js"));
+        expect(out).toContain(shared);
+      });
     });
   });
 });

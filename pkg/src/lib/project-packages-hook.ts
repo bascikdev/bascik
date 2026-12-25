@@ -11,8 +11,14 @@
  *   `imports` (`#lib/format.ts`) always resolve from the project.
  * - A helper or `src=` script in a folder outside the project, such as shared
  *   components, has no node_modules above it. Its import is tried where Node
- *   looks first, so a folder with its own node_modules keeps its own copy, and
- *   from the project only when the package was not found.
+ *   looks first, and from the project only when no folder there holds the
+ *   package. A copy that is there but broken (an unbuilt `dist`), or a `#...`
+ *   import whose file is gone, stays an error: the project's file of the same
+ *   name is a different file.
+ *
+ * It covers `import`, not `require()`: Node ignores the folder a resolve hook
+ * passes on for `require()`. The adapters' bundles follow the same rule
+ * (`project-packages-plugin.ts` in each adapter).
  *
  * Installed once per process, in development and production alike, and in the
  * child process of every build script (`handler-runner.ts`).
@@ -30,23 +36,30 @@ let installed = false;
 export const projectPackagesHook =
   (projectUrl: string): ResolveHookSync =>
   (specifier, context, next) => {
-    // A package name or `#...`, not a relative path, an absolute path or a URL.
-    const isPackage = !/^(?:\.{0,2}\/|[a-zA-Z][a-zA-Z0-9+.-]*:)/.test(
-      specifier,
-    );
     const parent = context.parentURL ?? "";
     const fromProject = () =>
       next(specifier, { ...context, parentURL: projectUrl });
-    if (isPackage && parent.startsWith("data:")) return fromProject();
-    // An installed package declares what it needs; a package it probes for
-    // and does not find stays missing.
-    if (!isPackage || parent.includes("/node_modules/"))
-      return next(specifier, context);
+    if (parent.startsWith("data:")) {
+      // A package name or `#...`, not a relative path, an absolute path or a URL.
+      const isPackage = !/^(?:\.{0,2}\/|[a-zA-Z][a-zA-Z0-9+.-]*:)/.test(
+        specifier,
+      );
+      return isPackage ? fromProject() : next(specifier, context);
+    }
     try {
       return next(specifier, context);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ERR_MODULE_NOT_FOUND")
-        throw error;
+      // An installed package declares what it needs; a package it probes for
+      // and does not find stays missing.
+      if (parent.includes("/node_modules/")) throw error;
+      // Node uses one code for a missing package and for a missing file inside
+      // a package it found. Only its message tells them apart: it quotes the
+      // package name of the import, or else a file.
+      const { code, message } = error as NodeJS.ErrnoException;
+      const missing =
+        code === "ERR_MODULE_NOT_FOUND" &&
+        /^Cannot find package '([^']+)'/.exec(message)?.[1];
+      if (!missing || !`${specifier}/`.startsWith(`${missing}/`)) throw error;
       try {
         return fromProject();
       } catch {

@@ -28,6 +28,7 @@ import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FUNCTION_DIR, FUNCTION_FILE, PUBLISH_DIR } from "./paths.js";
+import { projectPackagesPlugin } from "./project-packages-plugin.js";
 import { buildHeadersFile } from "./headers-file.js";
 
 const here = fileURLToPath(import.meta.url);
@@ -273,9 +274,6 @@ export async function build(
       platform: "node",
       target: "node20",
       absWorkingDir: projectRoot,
-      // For files outside the project, such as shared components, which have no
-      // node_modules above them. esbuild looks beside the importing file first.
-      nodePaths: [join(projectRoot, "node_modules")],
       logLevel: "silent",
       plugins: [
         fileUrlPlugin,
@@ -307,6 +305,7 @@ export async function build(
             }));
           },
         },
+        projectPackagesPlugin(projectRoot),
       ],
       // CommonJS dependencies (Stripe's SDK, for one) call require() inside an ES module bundle.
       banner: {

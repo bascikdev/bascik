@@ -35,6 +35,7 @@ import {
   generateWranglerConfig,
   resolveWorkerName,
 } from "./config.js";
+import { projectPackagesPlugin } from "./project-packages-plugin.js";
 import { buildHeadersFile, workerPageHeaderOverrides } from "./headers-file.js";
 import { build as esbuildBuild, type BuildResult, type Message } from "esbuild";
 import {
@@ -468,9 +469,6 @@ export const build = async (
       logLevel: "silent",
       metafile: true,
       absWorkingDir: projectRoot,
-      // For files outside the project, such as shared components, which have no
-      // node_modules above them. esbuild looks beside the importing file first.
-      nodePaths: [join(projectRoot, "node_modules")],
       plugins: [
         {
           name: "bascik-request-time-graph",
@@ -549,6 +547,7 @@ export const build = async (
             );
           },
         },
+        projectPackagesPlugin(projectRoot),
       ],
     });
   } catch (err) {
