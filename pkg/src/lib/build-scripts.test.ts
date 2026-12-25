@@ -3148,6 +3148,12 @@ describe("scripts.cache.environment", () => {
       ).toEqual([]);
     });
 
+    it("names PORT, a server setting that is not Bascik's own", async () => {
+      expect(await warningsFor("f(process.env.PORT)")).toEqual([
+        expect.stringContaining('Add "PORT" to scripts.cache.environment'),
+      ]);
+    });
+
     it("is silent for output that is never reused", async () => {
       cache({ enabled: false });
       await warningsFor("f(process.env.BRAND)");

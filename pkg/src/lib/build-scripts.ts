@@ -647,6 +647,7 @@ const computeScriptCacheKey = async (
   hash.update(pagePath); // BASCIK_PAGE_PATH — varies by page
   hash.update(siteUrl); // BASCIK_SITE_URL  — can affect script output
   hash.update(base); // BASCIK_BASE      — can affect script output
+  hash.update(resolve(process.cwd(), BascikConfig.directory.pages)); // BASCIK_PAGES_DIR
   hash.update(routeStr); // BASCIK_ROUTE     — varies per dynamic route
 
   // Declared environment inputs: fold each variable's name and resolved value

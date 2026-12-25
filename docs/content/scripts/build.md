@@ -544,7 +544,7 @@ Subsequent builds skip subprocess execution entirely for unchanged scripts. The 
 - The authored script body before temporary-module import rewriting
 - Whether the script runs as TypeScript (a `type="text/typescript"` tag or a `.ts` `src=`) and through a `scripts.typescript` compiler, so removing the marker re-runs the same text as JavaScript
 - The normalized paths and contents of detected local dependencies
-- The component file path (if in a component), page path, site URL (`BASCIK_SITE_URL`), deployment base (`BASCIK_BASE`), and dynamic route parameters
+- The component file path (if in a component), page path, pages folder (`BASCIK_PAGES_DIR`), site URL (`BASCIK_SITE_URL`), deployment base (`BASCIK_BASE`), and dynamic route parameters
 - The contents of the source and page files, when the script or a local helper it imports names `BASCIK_SOURCE_FILE` or `BASCIK_PAGE_FILE`, so a helper that reads its own page re-runs when the page changes
 - **Resolved package identity** for every bare, scoped, and subpath package the script or a local helper it imports uses: the resolved entry file contents plus the package manifest, resolved with Node ESM semantics and walked as a bounded graph with cycle detection, so a package upgrade or an in-place edit to a workspace/`file:`-linked package invalidates cached output even when the script text is unchanged
 
@@ -649,7 +649,7 @@ It misses other forms, such as:
 - `import { env } from "node:process"`
 - files loaded by `require()` or an `import()` you do not `await`
 
-It also names a variable the script sets itself; declare it anyway. Bascik's page, route, site URL, base and build variables need no declaration. No warning names a server or logging setting, such as `BASCIK_SERVER_PORT`: declare one a script prints.
+It also names a variable the script sets itself; declare it anyway. Bascik's page, pages folder, route, site URL, base and build variables need no declaration. No warning names one of Bascik's own server or logging settings, such as `BASCIK_SERVER_PORT`: declare one a script prints.
 
 To clear the cache manually:
 

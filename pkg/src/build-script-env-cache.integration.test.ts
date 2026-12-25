@@ -104,6 +104,49 @@ export default function () {
   }, 90000);
 });
 
+describe("a component's build script that prints BASCIK_PAGES_DIR (real CLI)", () => {
+  it("prints the new folder when directory.pages changes", async () => {
+    const root = buildScriptFixtureRoot("env-pages-dir");
+    try {
+      await createFixtureDirs(root);
+      for (const kind of ["build", "build-once"])
+        await writeFixtureFile(
+          root,
+          `src/components/folder-${kind}.html`,
+          `<p><script data-bascik-${kind}>
+import { basename } from "node:path";
+export default () => "${kind}: " + basename(process.env.BASCIK_PAGES_DIR);
+</script></p>`,
+        );
+      for (const folder of ["pages", "pages2"]) {
+        await writeFixtureFile(
+          root,
+          `src/${folder}/index.html`,
+          `<!DOCTYPE html><html lang="en"><head><title>folder</title></head><body>
+<folder-build></folder-build><folder-build-once></folder-build-once>
+</body></html>`,
+        );
+        await writeFixtureFile(
+          root,
+          "bascik.config.js",
+          `module.exports = {
+  directory: { pages: "src/${folder}" },
+  scripts: { cache: { enabled: true } },
+  pipeline: { workers: false },
+  generate: { sitemap: false, robots: false },
+};`,
+        );
+        await runRealBuildScriptBuild(root);
+        const html = await readDistHtml(root);
+        expect(html).toContain(`build: ${folder}</p>`);
+        expect(html).toContain(`build-once: ${folder}</p>`);
+      }
+    } finally {
+      await cleanupFixture(root);
+    }
+  }, 90000);
+});
+
 describe("a build script that reads an undeclared variable (real CLI)", () => {
   const page = (name: string, body: string): string =>
     `<!DOCTYPE html><html lang="en"><head><title>${name}</title></head><body>
