@@ -272,11 +272,11 @@ const refused = new Map<Field, Refused>();
     Selecting something takes them from their field, so the note keeps them, to
     copy, until the field is sent again or a later change is saved. */
 const unsaved = new Set<string>();
-/** Keep words that were not saved. Undo by its key waits for them from now on
-    (studio-canvas, "What the keys are for"). */
-function keepWords(said: string): void {
+/** Keep words that were not saved, asked for then. They hold Undo by its key
+    back (studio-canvas, "What the keys are for"). */
+function keepWords(said: string, asked: number): void {
   unsaved.add(said);
-  note.dataset.unsaved = String(performance.now());
+  note.dataset.unsaved = String(asked);
 }
 /** What else the changes since the last one was asked for have to say: why
     one was not made, or what a save hook said (it was saved; its backup or
@@ -410,6 +410,7 @@ type Save = (text: string) => Promise<string>;
  */
 async function commit(field: Field, save: Save): Promise<string> {
   const text = field.value;
+  const asked = performance.now();
   const sentIn = selections;
   forgetRefused(field);
   field.defaultValue = text;
@@ -428,7 +429,7 @@ async function commit(field: Field, save: Save): Promise<string> {
         field.value = field.defaultValue;
         if (typed && text.trim() !== "" && !unsaved.has(why)) {
           why = withTyped(why, text);
-          keepWords(why);
+          keepWords(why, asked);
           drawNote();
         }
       }
@@ -552,7 +553,7 @@ function typedIn({ op, text, value }: Change): string {
  * Change the panel's element, in its turn: a quick second click is never
  * dropped. Answers why it was not saved, "" when it was.
  */
-function change(body: Change, asked = takePlace()): Promise<string> {
+function change(body: Change, taken = takePlace()): Promise<string> {
   const target = subject;
   if (target && (body.op === "step" || body.op === "remove"))
     target.leaving = true;
@@ -566,9 +567,9 @@ function change(body: Change, asked = takePlace()): Promise<string> {
     const typed = typedIn(body);
     if (typed === "") return why;
     const said = withTyped(why, typed);
-    keepWords(said);
+    keepWords(said, place.asked);
     return said;
-  }, asked);
+  }, taken);
 }
 
 /** The value as CSS reads it: `#FFF` and `#fff` are one, in a `var()` too. */
@@ -1940,28 +1941,33 @@ function closeEditor(): void {
 
 async function saveEditor(): Promise<void> {
   if (!open || !dirty() || editorText.readOnly) return;
+  // The file this save is of: its answer is for that one only.
+  const file = open;
   const text = editorText.value;
   editorNote.textContent = "Saving…";
   try {
     const response = await sendChange("/api/file", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ file: open.file, text, version: open.version }),
+      body: JSON.stringify({ file: file.file, text, version: file.version }),
     });
     const data = (await response.json()) as {
       version?: string;
       error?: string;
       warnings?: string[];
     };
+    // Closed, or another file opened, meanwhile: nothing here is its.
+    if (open !== file) return;
     if (!response.ok || !data.version) {
       editorNote.textContent =
         data.error ?? `The studio answered ${response.status}. Not saved.`;
       return;
     }
-    open = { ...open, saved: text, version: data.version };
-    editorNote.textContent = data.warnings?.join(" ") || `Saved ${open.file}.`;
+    Object.assign(file, { saved: text, version: data.version });
+    editorNote.textContent = data.warnings?.join(" ") || `Saved ${file.file}.`;
     drawDirty();
   } catch {
+    if (open !== file) return;
     editorNote.textContent =
       "The studio's server did not answer, so the file may not be saved.";
   }

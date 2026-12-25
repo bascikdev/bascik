@@ -6,7 +6,7 @@ import { deviceName, frameName, humanize, pageName } from "../../lib/names.ts";
 import { mode as wordsMode, say as words } from "../../lib/words.ts";
 import { FIELD, writes } from "../../lib/keys.ts";
 import {
-  CHANGE_MS,
+  fetchInPlace,
   inLine,
   inTurn,
   isLast,
@@ -14,6 +14,7 @@ import {
   SAVED,
   sendChange,
   sendInPlace,
+  someUnsent,
 } from "../../lib/saved.ts";
 import {
   PAGE_STALE,
@@ -511,17 +512,19 @@ const stuck = (): string => {
 const problems = { undo: "", change: "", read: "" };
 /** When the last change's note was said. */
 let saidAt = 0;
-/** `unsaved`: it is about typed words that were not saved. */
+/** `unsaved`: it is about typed words that were not saved, asked for then. The
+ * newest of those hold Undo back (undoAgain), whatever is said after them. */
 function say(
   kind: keyof typeof problems,
   message: string,
-  unsaved = false,
+  unsaved?: number,
 ): void {
   problems[kind] = message;
   if (kind === "change") {
     saidAt = performance.now();
-    if (unsaved) status.dataset.unsaved = String(saidAt);
-    else delete status.dataset.unsaved;
+    if (message === "") delete status.dataset.unsaved;
+    else if (unsaved && unsaved > Number(status.dataset.unsaved ?? 0))
+      status.dataset.unsaved = String(unsaved);
   }
   status.textContent = problems.undo || problems.change || problems.read;
 }
@@ -1329,9 +1332,9 @@ async function checkWidths(): Promise<void> {
  * this is kept here, where only what the person does changes it.
  * Undo and Redo act on the last saved change, so they work after typing too.
  * They wait only when typed words were not saved (`data-unsaved` on the note
- * that says so, with when), until an element is chosen or a change asked for
- * after them is saved: the change before those words is not what was meant,
- * and the note may hold them.
+ * that says so, with when saving them was asked for, lib/saved.ts), until an
+ * element is chosen or a change asked for after them is saved: the change
+ * before those words is not what was meant, and the note may hold them.
  */
 let hand:
   | "element"
@@ -1340,11 +1343,10 @@ let hand:
   | number = "elsewhere";
 function handTo(next: typeof hand): void {
   hand = next;
-  if ([CLICK_NOT_USED, KEY_NOT_USED].includes(problems.change))
-    say("change", "");
+  if (NOT_USED.includes(problems.change)) say("change", "");
   if (next === "element") undoAgain();
 }
-/** Words that were not saved by then no longer hold Undo back. */
+/** Words asked for by then, and not saved, no longer hold Undo back. */
 function undoAgain(by = performance.now()): void {
   for (const note of document.querySelectorAll<HTMLElement>("[data-unsaved]"))
     if (Number(note.dataset.unsaved) <= by) delete note.dataset.unsaved;
@@ -1713,19 +1715,20 @@ window.addEventListener("message", (event) => {
     // is finished, in-frame.js), so it shows the words the file holds, not
     // words that were never saved. A page not ready is loading already. The
     // note says why, with the words.
+    const asked = performance.now();
     const notSaved = (why: string) => {
-      say("change", withTyped(why, words.slice(0, 10_000)), true);
+      say("change", withTyped(why, words.slice(0, 10_000)), asked);
       if (shown.get(frame)?.ready) tellPage(frame, { type: "reload" });
     };
     if (from === undefined || from.at !== message.at) notSaved(PAGE_STALE);
-    else if (words.length > 10_000) say("change", TOO_LONG, true);
+    else if (words.length > 10_000) say("change", TOO_LONG, asked);
     else
       void change(from, { op: "text", text: words }).then((problem) => {
         if (problem !== "") notSaved(problem);
       });
   } else if (message.type === "text-too-long" && typing.has(frame)) {
     stopTyping(frame);
-    say("change", TOO_LONG, true);
+    say("change", TOO_LONG, performance.now());
   } else if (
     message.type === "move" &&
     // Only the selected element moves, and only with Select on: a page's
@@ -1800,17 +1803,31 @@ function stopTyping(frame: string): void {
 /** A frame's page was loaded again while it was typed in. */
 function interruptTyping(frame: string, words: string): void {
   stopTyping(frame);
-  say("change", withTyped(TYPING_INTERRUPTED, words.slice(0, 10_000)), true);
+  say(
+    "change",
+    withTyped(TYPING_INTERRUPTED, words.slice(0, 10_000)),
+    performance.now(),
+  );
 }
 const TYPING_INTERRUPTED =
   "The page was loaded again while you typed, so your words were not saved. Click the text to type again.";
 const CLICK_NOT_USED =
   "That page was still loading, so nothing was selected. Click it again.";
 const KEY_NOT_USED = "Click the element first, then press the key again.";
+/** Undo's or Redo's key did nothing (keyNotUsed). */
+const undoHeld = (action: "undo" | "redo"): string =>
+  `Nothing was ${action === "undo" ? "undone" : "made again"}: what you typed before was not saved. Click an element, then press the key again.`;
+/** What no longer needs saying once the person goes on. */
+const NOT_USED = [
+  CLICK_NOT_USED,
+  KEY_NOT_USED,
+  undoHeld("undo"),
+  undoHeld("redo"),
+];
 // Reloading or closing the studio while words are being typed on the page, or
 // a change waits to be sent, asks first: they go with it, and are not saved.
 addEventListener("beforeunload", (event) => {
-  if (typing.size > 0 || inLine() > 1) event.preventDefault();
+  if (typing.size > 0 || someUnsent()) event.preventDefault();
 });
 const TOO_LONG =
   "Those words are over 10,000 characters, so they were not saved. Put long text in the source.";
@@ -2236,9 +2253,21 @@ function setHistory(next: typeof history): void {
   publish();
 }
 
-/** When the person last went on with something: chose an element, or typed. */
+/** When the person last went on with something: chose an element, typed, or
+    went to a field to type in it. */
 let wentOn = 0;
-document.addEventListener("input", () => (wentOn = performance.now()), true);
+for (const type of ["input", "pointerdown", "keydown"])
+  document.addEventListener(
+    type,
+    (event) => {
+      const goesOn =
+        event instanceof KeyboardEvent
+          ? event.key === "Tab"
+          : type === "input" || (event.target as Element).matches(FIELD);
+      if (goesOn) wentOn = performance.now();
+    },
+    true,
+  );
 
 /** What is said while Undo and Redo wait for the changes before them, in order. */
 const undosWaiting: string[] = [];
@@ -2250,11 +2279,11 @@ const undosWaiting: string[] = [];
  * reload.
  *
  * The selection goes, for its element may be gone. When the person has gone
- * on meanwhile it stays, and is read again: a selection is never taken from
- * under their hands.
+ * on meanwhile, or asked for something else, it stays, and is read again: a
+ * selection is never taken from under their hands.
  *
  * When a change before it held words that were not saved, the key does
- * nothing, as at any other time (keyNotUsed); the note says why.
+ * nothing, as at any other time (keyNotUsed), and the canvas says so.
  */
 async function undoOrRedo(
   action: "undo" | "redo",
@@ -2270,14 +2299,21 @@ async function undoOrRedo(
   if (mustWait) undosWaiting.push(waits);
   say("undo", undosWaiting[0] ?? "");
   await inTurn(async (place) => {
-    if (byKey && keyNotUsed(action)) return;
+    if (byKey && keyNotUsed(action)) {
+      // Before what the canvas has to say of those words, when it has them.
+      const ofWords = NOT_USED.reduce(
+        (all, each) => all.replace(each, ""),
+        problems.change,
+      );
+      say("change", `${undoHeld(action)} ${ofWords.trim()}`.trim());
+      return;
+    }
     let problem = "";
     try {
-      const response = await fetch("/api/undo", {
+      const response = await fetchInPlace(place, "/api/undo", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ action }),
-        signal: AbortSignal.timeout(CHANGE_MS),
       });
       const data = (await response.json()) as {
         error?: string;
@@ -2289,8 +2325,8 @@ async function undoOrRedo(
         problem = data.error ?? `The studio answered ${response.status}.`;
       else {
         problem = data.warnings?.join(" ") ?? "";
-        if (picked && wentOn > place.asked) pick({ ...picked, follows: true });
-        else if (isLast(place)) pick(null);
+        if (isLast(place) && wentOn <= place.asked) pick(null);
+        else if (picked) pick({ ...picked, follows: true });
       }
     } catch {
       problem = `The studio's server did not answer, so the last change may not be ${action === "undo" ? "undone" : "made again"}.`;
@@ -2457,7 +2493,13 @@ document.addEventListener("studio:command", (event) => {
     event as CustomEvent<{ command: Command; byKey: boolean }>
   ).detail;
   if (byKey && keyNotUsed(command)) {
-    if (problems.change === "") say("change", KEY_NOT_USED);
+    if (problems.change === "")
+      say(
+        "change",
+        command === "undo" || command === "redo"
+          ? undoHeld(command)
+          : KEY_NOT_USED,
+      );
     return;
   }
   COMMANDS[command]?.(byKey);

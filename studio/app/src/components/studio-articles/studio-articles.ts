@@ -31,7 +31,16 @@ interface Listing {
   problem?: string;
 }
 
-interface Article {
+/** What a save of an article is doing. A second one waits for the first, rather
+    than offering the version the first one replaces, and runs once it is done.
+    It is kept with the article: another one, opened meanwhile, is saved at
+    once, in its turn (lib/saved.ts). */
+interface Saving {
+  saving?: boolean;
+  saveAgain?: boolean;
+}
+
+interface Article extends Saving {
   slug: string;
   title: string;
   description: string;
@@ -95,10 +104,6 @@ let open: Article | null = null;
     its line ending (a text box reads every one as \n) and the blank lines
     before its words. A save puts both back, so only edited words change. */
 let shape = { crlf: false, lead: "" };
-/** A save on its way: a second one waits for it, rather than offering the
-    version the first one replaces, and runs once it is done. */
-let saving = false;
-let saveAgain = false;
 /** What a failed request says: the server's own words when it refused,
     else (no answer, or one that is not the studio's) that it is not
     answering. */
@@ -173,6 +178,7 @@ function fill(article: Article): void {
   draft.checked = article.draft;
   body.value = article.body;
   file.textContent = `content/posts/${article.slug}.md`;
+  remove.disabled = false;
   previewButton.hidden = article.preview === null;
   previewButton.setAttribute("aria-pressed", "false");
   preview.hidden = true;
@@ -352,15 +358,15 @@ newForm.addEventListener("submit", (event) => {
 /* ---- Saving ---- */
 
 async function saveArticle(): Promise<void> {
-  if (removing) return;
-  if (saving) {
-    saveAgain = true;
-    return;
-  }
-  if (!open || !dirty()) return;
-  saving = true;
+  if (removing || !open) return;
   // The article this save is of: its answer is for that one only.
   const article = open;
+  if (article.saving) {
+    article.saveAgain = true;
+    return;
+  }
+  if (!dirty()) return;
+  article.saving = true;
   // Its version is about to be replaced: Delete waits for the new one.
   remove.disabled = true;
   const post = fields();
@@ -373,9 +379,9 @@ async function saveArticle(): Promise<void> {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        slug: open.slug,
+        slug: article.slug,
         post: { ...post, body },
-        version: open.version,
+        version: article.version,
       }),
     });
     const data = (await response.json()) as {
@@ -390,22 +396,22 @@ async function saveArticle(): Promise<void> {
       );
       return;
     }
-    open = { ...open, ...post, version: data.version };
+    Object.assign(article, post, { version: data.version });
     note.textContent = "Saved.";
     drawDirty();
-    if (!preview.hidden && open.preview) preview.src = open.preview;
+    if (!preview.hidden && article.preview) preview.src = article.preview;
   } catch {
     if (open === article)
       note.textContent =
         "The studio's server did not answer, so the article may not be saved.";
   } finally {
-    saving = false;
-    remove.disabled = false;
+    article.saving = false;
+    if (open === article) remove.disabled = false;
   }
   // Asked again while this one was on its way: save what is there now,
   // over the version this one wrote (a refusal stops it: nothing to wait for).
-  if (saveAgain) {
-    saveAgain = false;
+  if (article.saveAgain) {
+    article.saveAgain = false;
     if (note.textContent === "Saved.") await saveArticle();
   }
 }
@@ -413,7 +419,7 @@ async function saveArticle(): Promise<void> {
 /* ---- Deleting ---- */
 
 async function removeArticle(press: MouseEvent): Promise<void> {
-  if (!open || saving || removing) return;
+  if (!open || open.saving || removing) return;
   if (dirty() && !removeAsked.confirms(press)) {
     note.textContent =
       "Your changes are not saved, and Undo cannot bring them back. Save them, or delete again to drop them too.";
@@ -482,7 +488,7 @@ let rereads = 0;
 /** Undo or redo may have changed the open article, taken it away or
     brought it back: read it again. */
 async function readAgain(): Promise<void> {
-  if (!open || saving || removing) return;
+  if (!open || open.saving || removing) return;
   const { slug, version, title: name } = open;
   const turn = ++rereads;
   let status = 0;
@@ -496,7 +502,7 @@ async function readAgain(): Promise<void> {
     return;
   }
   // A later read, a save, a delete or another article came first.
-  if (turn !== rereads || saving || removing) return;
+  if (turn !== rereads || open?.saving || removing) return;
   if (open?.slug !== slug || open.version !== version) return;
   if (status === 404) {
     if (dirty()) {

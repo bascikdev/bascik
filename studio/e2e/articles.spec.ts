@@ -11,10 +11,12 @@ const PROJECT = process.env.STUDIO_E2E_PROJECT!;
 const POSTS = join(PROJECT, "content", "posts");
 const LIST = join(POSTS, "staff-reading-list.md");
 const original = readFileSync(LIST, "utf8");
+const SECOND = join(POSTS, "second-list.md");
 
 test.afterEach(() => {
   writeFileSync(LIST, original);
   rmSync(join(POSTS, "a-quiet-month-of-mysteries.md"), { force: true });
+  rmSync(SECOND, { force: true });
 });
 
 test.beforeEach(async ({ page }) => {
@@ -138,6 +140,45 @@ test("words typed while a save is on its way are saved right after it, and leavi
   await page.close({ runBeforeUnload: true });
   expect((await asked).type()).toBe("beforeunload");
   await (await asked).dismiss();
+});
+
+test("an article is saved when Save is pressed while the one left before it is still being saved", async ({
+  page,
+}) => {
+  writeFileSync(SECOND, original.replace("The staff reading", "The second"));
+  await page.getByTestId("studio-articles-close").click();
+  await choose(page, "site", "articles");
+  await page.getByTestId("studio-articles-item-staff-reading-list").click();
+  let release: () => void = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let posts = 0;
+  await page.route("**/api/posts", async (route) => {
+    if (route.request().method() === "POST" && ++posts === 1) await held;
+    await route.fallback();
+  });
+  const note = page.getByTestId("studio-articles-note");
+  const words = page.getByTestId("studio-articles-description");
+  const back = page.getByTestId("studio-articles-back");
+  await words.fill("Six books.");
+  await page.getByTestId("studio-articles-save").click();
+  await expect(note).toHaveText("Saving…");
+  await back.click();
+  await page.waitForTimeout(SETTLE_MS);
+  await back.click();
+  await page.getByTestId("studio-articles-item-second-list").click();
+  await expect(page.getByTestId("studio-articles-title")).toHaveValue(
+    "The second list",
+  );
+  await expect(page.getByTestId("studio-articles-delete")).toBeEnabled();
+  await words.fill("Seven books.");
+  await page.getByTestId("studio-articles-save").click();
+  await expect(note).toHaveText("Saving…");
+  expect(posts).toBe(1);
+  release();
+  await expect(note).toHaveText("Saved.");
+  expect(readFileSync(SECOND, "utf8")).toContain("description: Seven books.");
+  expect(readFileSync(LIST, "utf8")).toContain("description: Six books.");
+  expect(posts).toBe(2);
 });
 
 test("a new article starts as a draft with today's date, and shows in the list", async ({

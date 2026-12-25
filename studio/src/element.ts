@@ -42,7 +42,12 @@ import {
   writeIfUnchanged,
   type Project,
 } from "./project.ts";
-import { followPlace, rememberChange, type Arrange } from "./own-changes.ts";
+import {
+  followPlace,
+  oursSince,
+  rememberChange,
+  type Arrange,
+} from "./own-changes.ts";
 import {
   duplicateElement,
   editableText,
@@ -471,7 +476,8 @@ export type ElementChange =
       property: string;
       value: string | null;
       /** Set only when the component's file is this version, or, given `was`,
-          when the property still has that value ("" for not set). */
+          when the property still has that value ("" for not set), or had it
+          before changes of the same person's alone (own-changes.ts). */
       componentVersion?: string;
       was?: string;
     };
@@ -728,10 +734,17 @@ async function variantStyle(
     );
   }
   const selector = variantSelector(component.base, current);
+  // The value it is set over: the one it has, or had before changes of the
+  // person's own (another one they waited for, an Undo).
+  const had = (html: string) =>
+    (readRule(html, selector)[change.property] ?? "") === change.was?.trim();
   if (
     change.was !== undefined &&
-    (readRule(component.html, selector)[change.property] ?? "") !==
-      change.was.trim()
+    !had(component.html) &&
+    !(
+      person !== undefined &&
+      oursSince(person, component.path, textHash(component.html), had)
+    )
   ) {
     throw new Error(stale);
   }

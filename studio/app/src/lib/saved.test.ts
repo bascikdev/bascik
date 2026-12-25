@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
+  allBefore,
   inLine,
   inTurn,
   isLast,
   SAVED,
   sendChange,
+  sendInPlace,
+  someUnsent,
   takePlace,
 } from "./saved.ts";
 
@@ -55,7 +58,11 @@ test("what is asked for is done in that order, each when the one before it is do
       did.push("one begins");
       await first.until;
       did.push("one ends");
-    }).then(() => did.push("one is heard of")),
+    }).then(async () => {
+      // As many steps as it takes: the next turn is another task.
+      for (let step = 0; step < 50; step++) await null;
+      did.push("one is heard of");
+    }),
     inTurn(async () => did.push("two")),
     inTurn(async () => did.push("three")),
   ];
@@ -105,4 +112,28 @@ test("a request that is never answered is given up on, and the next is sent", as
   const next = sendChange("/api/posts", {});
   await stuck;
   expect((await next).ok).toBe(true);
+});
+
+test("a change not sent yet would be lost with the window, also when it is the only one; one on its way would not", async () => {
+  const answer = held();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      await answer.until;
+      return new Response(null, { status: 200 });
+    }),
+  );
+  expect(someUnsent()).toBe(false);
+  const place = takePlace();
+  expect(someUnsent()).toBe(true);
+  const sent = sendInPlace(place, "/api/element", {}).then(place.leave);
+  expect(someUnsent()).toBe(false);
+  let done = false;
+  const before = allBefore().then(() => (done = true));
+  expect(someUnsent()).toBe(true);
+  await new Promise((next) => setTimeout(next));
+  expect(done).toBe(false);
+  answer.go();
+  await Promise.all([sent, before]);
+  expect(inLine()).toBe(0);
 });

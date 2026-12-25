@@ -26,9 +26,10 @@
  *   those asked for after it when it is (app/src/lib/saved.ts), so that is
  *   the last change the person meant. It waits for the changes in progress at
  *   that moment (another window's, one whose window gave up on its answer),
- *   whose save hooks may still be running, not for one begun later. When another change wrote a file of
- *   the step after the step did, nothing is undone, whatever the file holds
- *   now, and both steps stay: the next undo takes back the later one.
+ *   whose save hooks may still be running, not for one begun later. When
+ *   another change wrote a file of the step after the step did, nothing is
+ *   undone, whatever the file holds now, and both steps stay: the next undo
+ *   takes back the later one.
  * - Steps are in the order their first file was written, not the order they
  *   finished: a slow save hook does not make a change newer. But a step that
  *   wrote over a file of another always comes after it, whichever began

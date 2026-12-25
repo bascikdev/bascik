@@ -8,7 +8,11 @@
  *   and one asked for while it waits is made after it.
  * - Every way the studio has of writing a file of the site goes through
  *   `sendInPlace`, which needs a place in line. Moving a frame on the canvas
- *   is not a change to the site, and does not wait.
+ *   is not a change to the site, and does not wait. Building the site changes
+ *   none either, but is of the changes asked for before it (`allBefore`).
+ * - What came before what is told by when it was asked for (`asked`), never
+ *   by when it was answered: a change that waits was asked for before the
+ *   refusal it waits for is heard of.
  * - Nothing waits for ever: a request is given up on after CHANGE_MS, and
  *   what holds a place leaves it, whatever happened.
  * - One line per window. Another window's changes meet these in the server
@@ -19,7 +23,7 @@
 export const SAVED = "studio:saved";
 
 /** How long a change may take (a save hook has 10 s a file, src/saves.ts). */
-export const CHANGE_MS = 60_000;
+const CHANGE_MS = 60_000;
 
 /** Said when no answer came: the file may be written or not. */
 export const NO_ANSWER =
@@ -28,6 +32,8 @@ export const NO_ANSWER =
 export interface LinePlace {
   /** When it was taken, as `performance.now()` tells it. */
   asked: number;
+  /** Its request has left: the server has it, whatever becomes of the window. */
+  sent: boolean;
   /** Everything before it is answered. */
   turn: Promise<void>;
   /** Its own is answered, or not to be made: the next one's turn. */
@@ -43,6 +49,8 @@ const line = (globalThis.studioLine ??= { places: [], end: Promise.resolve() });
 
 /** How many are in line, the one being answered too. */
 export const inLine = (): number => line.places.length;
+/** Something in line would be lost with the window. */
+export const someUnsent = (): boolean => line.places.some(({ sent }) => !sent);
 /** Nothing was asked for after it. */
 export const isLast = (place: LinePlace): boolean =>
   line.places.at(-1) === place;
@@ -53,6 +61,7 @@ export function takePlace(): LinePlace {
   const left = new Promise<void>((done) => (open = done));
   const place: LinePlace = {
     asked: performance.now(),
+    sent: false,
     turn: line.end,
     leave: () => {
       line.places = line.places.filter((each) => each !== place);
@@ -79,19 +88,28 @@ export async function inTurn<T>(
   }
 }
 
-/** `fetch`, in its place in line, for a request that saves a change to the
-    site. */
-export async function sendInPlace(
-  { asked }: LinePlace,
+/** All that was asked for before now is answered. */
+export const allBefore = (): Promise<void> => inTurn(async () => undefined);
+
+/** `fetch`, in its place in line. Undo and Redo are sent with it. */
+export function fetchInPlace(
+  place: LinePlace,
   url: string,
   init: RequestInit,
 ): Promise<Response> {
-  const response = await fetch(url, {
-    ...init,
-    signal: AbortSignal.timeout(CHANGE_MS),
-  });
+  place.sent = true;
+  return fetch(url, { ...init, signal: AbortSignal.timeout(CHANGE_MS) });
+}
+
+/** The same, for a request that saves a change to the site. */
+export async function sendInPlace(
+  place: LinePlace,
+  url: string,
+  init: RequestInit,
+): Promise<Response> {
+  const response = await fetchInPlace(place, url, init);
   if (response.ok)
-    document.dispatchEvent(new CustomEvent(SAVED, { detail: asked }));
+    document.dispatchEvent(new CustomEvent(SAVED, { detail: place.asked }));
   return response;
 }
 

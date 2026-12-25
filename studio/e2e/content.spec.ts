@@ -12,9 +12,12 @@ const PROJECT = process.env.STUDIO_E2E_PROJECT!;
 const AUTHORS = join(PROJECT, "content", "authors");
 const MARA = join(AUTHORS, "mara-ellison.md");
 const original = readFileSync(MARA, "utf8");
+const THEO = join(AUTHORS, "theo-marsh.md");
+const theo = readFileSync(THEO, "utf8");
 
 test.afterEach(() => {
   writeFileSync(MARA, original);
+  writeFileSync(THEO, theo);
   rmSync(join(AUTHORS, "ines-okoye.md"), { force: true });
   rmSync(join(AUTHORS, "ines-okoye-2.md"), { force: true });
 });
@@ -127,6 +130,45 @@ test("a file changed since it was opened is not written over; leaving unsaved wo
   await page.waitForTimeout(SETTLE_MS);
   await back.click();
   await expect(page.getByTestId("studio-content-list")).toBeVisible();
+});
+
+test("an entry is saved when Save is pressed while the one left before it is still being saved, twice too", async ({
+  page,
+}) => {
+  await page.getByTestId("studio-content-collection-authors").click();
+  await page.getByTestId("studio-content-item-mara-ellison").click();
+  let release: () => void = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let posts = 0;
+  await page.route("**/api/content", async (route) => {
+    if (route.request().method() === "POST" && ++posts === 1) await held;
+    await route.fallback();
+  });
+  const note = page.getByTestId("studio-content-note");
+  const role = page.getByTestId("studio-content-field-role");
+  const save = page.getByTestId("studio-content-save");
+  const back = page.getByTestId("studio-content-back");
+  await role.fill("Essayist");
+  await save.click();
+  await expect(note).toHaveText("Saving…");
+  await back.click();
+  await page.waitForTimeout(SETTLE_MS);
+  await back.click();
+  await page.getByTestId("studio-content-item-theo-marsh").click();
+  await expect(page.getByTestId("studio-content-entry-title")).toHaveText(
+    "Theo Marsh",
+  );
+  await role.fill("Novelist");
+  await save.click();
+  await role.fill("Novelist and editor");
+  await save.click();
+  expect(posts).toBe(1);
+  release();
+  await expect.poll(() => posts).toBe(3);
+  await expect(note).toHaveText("Saved.");
+  await expect(page.getByTestId("studio-content-unsaved")).toBeHidden();
+  expect(readFileSync(THEO, "utf8")).toContain("role: Novelist and editor");
+  expect(readFileSync(MARA, "utf8")).toContain("role: Essayist");
 });
 
 test("a new entry starts with the collection's own fields", async ({

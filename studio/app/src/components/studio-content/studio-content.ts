@@ -24,7 +24,16 @@ interface Field {
   kind: Kind;
   value: Value;
 }
-interface Entry {
+/** What a save of an entry is doing. A second one waits for the first, rather
+    than offering the version the first one replaces, and runs once it is done.
+    It is kept with the entry: another one, opened meanwhile, is saved at once,
+    in its turn (lib/saved.ts). */
+interface Saving {
+  saving?: boolean;
+  saveAgain?: boolean;
+}
+
+interface Entry extends Saving {
   collection: string;
   slug: string;
   fields: Field[];
@@ -106,8 +115,6 @@ let open: Entry | null = null;
 let shape = { crlf: false, lead: "" };
 /** Each field's control, by key; a field not edited here has none. */
 let controls = new Map<string, HTMLInputElement>();
-let saving = false;
-let saveAgain = false;
 const leaveAsked = new AskedOnce(back, close);
 /** Counts each move to another view: an answer that comes back after the
     person moved on is dropped, so a slow one never draws over a newer view. */
@@ -500,14 +507,15 @@ newForm.addEventListener("submit", (event) => {
 /* ---- Saving ---- */
 
 async function saveEntry(): Promise<void> {
-  if (saving) {
-    saveAgain = true;
-    return;
-  }
-  if (!open || !dirty()) return;
-  saving = true;
+  if (!open) return;
   // The entry this save is of: its answer is for that one only.
   const entry = open;
+  if (entry.saving) {
+    entry.saveAgain = true;
+    return;
+  }
+  if (!dirty()) return;
+  entry.saving = true;
   const fields = changed();
   const words = body.value;
   // Written back in the file's own shape (see `shape`).
@@ -539,8 +547,7 @@ async function saveEntry(): Promise<void> {
         data.error ?? `The studio answered ${response.status}.`;
       return;
     }
-    open = {
-      ...entry,
+    Object.assign(entry, {
       fields: entry.fields.map((field) =>
         Object.hasOwn(fields, field.key)
           ? { ...field, value: fields[field.key] as Value }
@@ -548,7 +555,7 @@ async function saveEntry(): Promise<void> {
       ),
       body: words,
       version: data.version,
-    };
+    });
     note.textContent = "Saved.";
     drawTitle();
     drawDirty();
@@ -558,13 +565,13 @@ async function saveEntry(): Promise<void> {
         "The studio's server did not answer, so the entry may not be saved.";
     }
   } finally {
-    saving = false;
+    entry.saving = false;
   }
   // Asked again while this one was on its way: save what is there now, over
   // the version this one wrote (a refusal stops it).
-  if (saveAgain) {
-    saveAgain = false;
-    if (open !== null && note.textContent === "Saved.") await saveEntry();
+  if (entry.saveAgain) {
+    entry.saveAgain = false;
+    if (note.textContent === "Saved.") await saveEntry();
   }
 }
 
