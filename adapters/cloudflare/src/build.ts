@@ -29,6 +29,7 @@ import {
   ROUTE_RULE_MAX_LENGTH,
   classifyNodeBuiltin,
   formatUnsupportedImport,
+  withoutCoveredRules,
   type CompatSettings,
 } from "./compat.js";
 import {
@@ -95,18 +96,11 @@ export const buildInvocationRoutes = (input: {
       overflowed: true,
     };
   }
-  // Wrangler refuses a rule that a `*` rule already covers. At most
-  // PAGES_ROUTES_LIMIT rules reach this, so comparing them all is cheap.
-  const include = sorted.filter(
-    (rule) =>
-      !sorted.some(
-        (other) =>
-          other !== rule &&
-          other.endsWith("*") &&
-          rule.startsWith(other.slice(0, -1)),
-      ),
-  );
-  return { include, exclude: [], overflowed: false };
+  return {
+    include: withoutCoveredRules(sorted),
+    exclude: [],
+    overflowed: false,
+  };
 };
 
 /**

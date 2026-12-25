@@ -12,6 +12,23 @@ export const PAGES_ROUTES_LIMIT = 100;
 /** Wrangler refuses a longer rule, in `_routes.json` and in `run_worker_first`. */
 export const ROUTE_RULE_MAX_LENGTH = 100;
 
+/**
+ * The rules without repeats and without those another `*` rule covers:
+ * Wrangler refuses both. A `!` rule is an exclusion, which no rule here
+ * covers. Wrangler takes at most 100 rules, so comparing them all is cheap.
+ */
+export const withoutCoveredRules = (rules: string[]): string[] => {
+  const unique = [...new Set(rules)];
+  const wildcards = unique.filter((rule) => /^\/.*\*$/.test(rule));
+  return unique.filter(
+    (rule) =>
+      !wildcards.some(
+        (wildcard) =>
+          wildcard !== rule && rule.startsWith(wildcard.slice(0, -1)),
+      ),
+  );
+};
+
 export const WORKERS_SUPPORTED_NODE_BUILTINS: ReadonlySet<string> = new Set([
   "assert",
   "async_hooks",

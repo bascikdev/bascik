@@ -406,7 +406,7 @@ For each key at the top level of your config, the generated config has:
 - **`main`**: Always `worker.js`. Yours is replaced, and the build prints a warning that names the file and the key. An `env.<name>.main` is removed, so every environment runs `worker.js`.
 - **`assets.directory`**: Always `./public`, with a warning if you set it.
 - **`assets.binding`**: Always `ASSETS`, the binding the generated Worker serves static files through. Any other value stops the build.
-- **`assets.run_worker_first`**: The routes the build computes from your dynamic pages, API routes and 404 page, followed by the patterns you list (duplicates removed).
+- **`assets.run_worker_first`**: The routes the build computes from your dynamic pages, API routes and 404 page, followed by the patterns you list (duplicates and rules a wildcard covers removed).
 
   Your `true`, or a list with `"/*"` and no `!` patterns, gives `true`: every request reaches the Worker (see [Sending every header from the Worker](#sending-every-header-from-the-worker)).
 
@@ -468,7 +468,7 @@ The `run_worker_first` array lists **exact path patterns** that the Worker must 
 - If the path matches an **API route** (`/api/*`), the Worker dispatches to the appropriate API handler.
 - If the path matches a **dynamic page alias** (e.g. `/account.html` for `/account`), the Worker renders the corresponding dynamic page.
 
-Every other path is served by the CDN from `./public` without invoking the Worker.
+Any other path with a file in `./public` is served by the CDN without invoking the Worker.
 
 ### Selective vs. Global `run_worker_first`
 
@@ -513,7 +513,7 @@ Rules are percent-encoded (`/caf%C3%A9`), since `/café` matches no request: enc
 
 You do not copy this inventory into your own config. The build writes it into the generated `wrangler.jsonc` on every build, so it follows new pages and API routes.
 
-Patterns you list in your own `assets.run_worker_first` are added after the computed ones, so a path you want the Worker to answer first stays in the list without hiding the routes the build needs.
+Patterns you list in your own `assets.run_worker_first` are added after the computed ones. A wildcard of yours may cover computed rules: the build leaves those out, since Wrangler refuses them.
 
 ### Verified Behavior in Local workerd Tests
 
