@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { listenError } from "./listen-errors.ts";
 import { epochNow, liveReloadVersionOf, stampServedAt } from "./live-reload.ts";
@@ -1381,10 +1382,21 @@ export const createRequestHandler = () => {
         };
 
         // An error stands until a build of its file has ended well, all of
-        // its pages stored; every tab that shows it then reloads once.
+        // its pages stored; every tab that shows it then reloads once. It ends
+        // with a deleted file too, once the other pages are built again: a tab
+        // that reloaded before that would reload again for its new 404 page.
         const fileBuiltHandler = () => {
           if (
-            [...client.shownErrorsOf].some((file) => !mem.hasBuildError(file))
+            [...client.shownErrorsOf].some(
+              (file) => !mem.hasBuildError(file) && existsSync(file),
+            )
+          )
+            sendReload();
+        };
+        const fileRemovedHandler = (pagePath: string) => {
+          if (
+            client.shownErrorsOf.has(resolve(pagePath)) &&
+            !mem.hasBuildError(pagePath)
           )
             sendReload();
         };
@@ -1438,6 +1450,7 @@ export const createRequestHandler = () => {
 
         eventEmitter.on("transpiled", eventHandler);
         eventEmitter.on("file-built", fileBuiltHandler);
+        eventEmitter.on("file-removed", fileRemovedHandler);
         eventEmitter.on("asset-changed", assetChangedHandler);
         if (isBootReloadConnection || !pageInMemory)
           eventEmitter.on("boot-done", bootDoneHandler);
@@ -1453,6 +1466,7 @@ export const createRequestHandler = () => {
           sseManager.removeClient(client.id);
           eventEmitter.removeListener("transpiled", eventHandler);
           eventEmitter.removeListener("file-built", fileBuiltHandler);
+          eventEmitter.removeListener("file-removed", fileRemovedHandler);
           eventEmitter.removeListener("asset-changed", assetChangedHandler);
           eventEmitter.removeListener("boot-done", bootDoneHandler);
           eventEmitter.removeListener("page-stored", pageStoredHandler);

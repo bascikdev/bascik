@@ -902,6 +902,21 @@ describe("watchFiles – html page watcher (watcher 1)", () => {
     handler?.("/path/to/deleted.html");
     expect(removePage).toHaveBeenCalledWith("/path/to/deleted.html");
   });
+
+  it("says that a page's file was deleted once the other pages are built again", async () => {
+    const rebuild = Promise.withResolvers<string[]>();
+    vi.mocked(processAllPages).mockClear();
+    vi.mocked(processAllPages).mockReturnValueOnce(rebuild.promise);
+    getHandler(1, "unlink")?.("/path/to/deleted.html");
+    await vi.waitFor(() => expect(processAllPages).toHaveBeenCalledOnce());
+    await new Promise((r) => setTimeout(r, 0));
+    const removed = ["file-removed", "/path/to/deleted.html"];
+    expect(mockEventEmit.mock.calls).not.toContainEqual(removed);
+    rebuild.resolve([]);
+    await vi.waitFor(() =>
+      expect(mockEventEmit.mock.calls).toContainEqual(removed),
+    );
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1228,6 +1243,9 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
     releaseBootCompile.resolve();
     await watchPromise;
     expect(removePage).toHaveBeenCalledWith("/project/src/pages/old.html");
+    expect(
+      mockEventEmit.mock.calls.filter(([event]) => event === "file-removed"),
+    ).toEqual([["file-removed", "/project/src/pages/old.html"]]);
     // The boot compile may have stored the page after the first removal, so
     // it is removed again once boot ends, before the rebuild.
     expect(

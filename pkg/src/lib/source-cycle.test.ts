@@ -346,6 +346,35 @@ describe("source-owned phase cycles", () => {
     cycle.close();
   });
 
+  it("calls onSettled after the last cycle of a burst, failed or not", async () => {
+    vi.useFakeTimers();
+    const settled = vi.fn();
+    const compiled: string[] = [];
+    const cycle = createSourceCycle({
+      entries: [],
+      run: async () => {},
+      compile: async () => {
+        compiled.push(`settled ${settled.mock.calls.length} times`);
+        // An edit that arrives while the first cycle compiles.
+        if (compiled.length === 1) cycle.enqueue("src/pages/about.html");
+        else throw new Error("made-up failure");
+      },
+      emitter: new EventEmitter().on("build-error", () => {}),
+      onSettled: settled,
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      cycle.enqueue("src/pages/index.html");
+      await vi.advanceTimersByTimeAsync(200);
+      await cycle.idle();
+      expect(compiled).toEqual(["settled 0 times", "settled 0 times"]);
+      expect(settled).toHaveBeenCalledOnce();
+    } finally {
+      error.mockRestore();
+      cycle.close();
+    }
+  });
+
   it("emits a publication chosen by publishEarly while compilation is still running, and holds the rest", async () => {
     vi.useFakeTimers();
     const emitter = new EventEmitter();

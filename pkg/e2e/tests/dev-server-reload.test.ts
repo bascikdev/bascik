@@ -2206,6 +2206,7 @@ test.describe("Dev Server reloads the page a tab holds, once per edit", () => {
     run: (project: {
       url: (path: string) => string;
       writePage: (name: string, content: string) => Promise<void>;
+      deletePage: (name: string) => Promise<void>;
       open: (path: string) => Promise<number | undefined>;
       expectOneLoad: (text: string) => Promise<void>;
       resetLoads: () => void;
@@ -2263,6 +2264,7 @@ test.describe("Dev Server reloads the page a tab holds, once per edit", () => {
       await run({
         url,
         writePage,
+        deletePage: (name) => rm(join(projectDir, `src/pages/${name}.html`)),
         open: async (path) => {
           loads = 0;
           return (await page.goto(url(path)))?.status();
@@ -2628,4 +2630,51 @@ test.describe("Dev Server reloads the page a tab holds, once per edit", () => {
       },
     );
   });
+
+  // The file's error ends with the file, whether or not another page builds.
+  const failing = html(
+    '<script data-bascik-build>throw new Error("made-up failure")</script>',
+  );
+  const sites: [string, Record<string, string>, string][] = [
+    ["with a 404 page", { "404": heading("Not here") }, "Not here"],
+    ["without a 404 page", {}, "Not Found"],
+    ["whose other page fails too", { index: failing }, "Not Found"],
+  ];
+  for (const [site, others, notFound] of sites) {
+    for (const hasPostScript of [false, true]) {
+      test(`tabs that show the error of a page load once when its file is deleted, on a site ${site}${hasPostScript ? ", with a post script" : ""}`, async ({
+        page,
+      }) => {
+        test.setTimeout(120_000);
+        await withProject(
+          page,
+          "",
+          {
+            index: heading("Home"),
+            built: heading("Built"),
+            never: failing,
+            ...others,
+          },
+          async ({ url, writePage, deletePage }) => {
+            for (const name of ["built", "never"]) {
+              const [shown] = await openTabs(page, [url(`/${name}`)]);
+              if (name === "built") await writePage(name, failing);
+              await expect(overlayOf(shown.tab)).toBeVisible({
+                timeout: 15000,
+              });
+              await deletePage(name);
+              await expect(shown.tab.locator("body")).toHaveText(notFound, {
+                timeout: 15000,
+              });
+              await page.waitForTimeout(700);
+              expect(shown.loads).toBe(1);
+              await expect(overlayOf(shown.tab)).toHaveCount(0);
+              await shown.tab.close();
+            }
+          },
+          hasPostScript,
+        );
+      });
+    }
+  }
 });

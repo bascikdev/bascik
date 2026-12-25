@@ -6,6 +6,7 @@ import {
   hasCompilationPublisher,
   isHeldPublicationCurrent,
   publishFileBuilt,
+  publishFileRemoved,
   publishTranspiled,
   trackCompilationWrite,
   withCompilationPublisher,
@@ -43,6 +44,25 @@ it("hands a file's good build to the compile that runs it, and says it at once w
     expect(listener).toHaveBeenCalledOnce();
   } finally {
     eventEmitter.removeListener("file-built", listener);
+  }
+});
+
+it("hands a file's deletion to the compile that runs it, and says it at once without one", async () => {
+  const publish = vi.fn();
+  const listener = vi.fn();
+  eventEmitter.on("file-removed", listener);
+  try {
+    await withCompilationPublisher(publish, async () =>
+      publishFileRemoved("src/pages/books.html"),
+    );
+    expect(publish.mock.calls).toEqual([
+      ["file-removed", "src/pages/books.html"],
+    ]);
+    expect(listener).not.toHaveBeenCalled();
+    publishFileRemoved("src/pages/books.html");
+    expect(listener.mock.calls).toEqual([["src/pages/books.html"]]);
+  } finally {
+    eventEmitter.removeListener("file-removed", listener);
   }
 });
 

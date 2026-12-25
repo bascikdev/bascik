@@ -103,6 +103,16 @@ export const publishFileBuilt = (): void => {
 };
 
 /**
+ * Says that a page's file was deleted and the pages were built again since:
+ * the file's error ended with it, so a tab that shows it reloads.
+ */
+export const publishFileRemoved = (pagePath: string): void => {
+  const store = readCompilationPublisher();
+  if (store) store.publish("file-removed", pagePath);
+  else eventEmitter.emit("file-removed", pagePath);
+};
+
+/**
  * Whether a publication held until its compilation ended is still to be
  * sent: false once a newer job has claimed the page a held reload announces,
  * whose own reload follows when it stores.

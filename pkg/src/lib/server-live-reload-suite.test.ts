@@ -205,7 +205,7 @@ import {
 } from "./live-reload.ts";
 import { getHttpPath } from "./paths.ts";
 import { BascikConfig } from "./config.ts";
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { stat, readFile, access, open } from "node:fs/promises";
 import { Readable, Writable } from "node:stream";
 import {
@@ -686,6 +686,12 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
 
     describe("stands until a build of its file has ended well", () => {
       const RELOAD = "data: reload";
+      beforeEach(() => {
+        vi.mocked(existsSync).mockReturnValue(true);
+      });
+      afterEach(() => {
+        vi.mocked(existsSync).mockReturnValue(false);
+      });
       const fire = (event: string, payload?: object) => {
         for (const [name, handler] of mockEventEmitter.on.mock.calls)
           if (name === event) handler(payload);
@@ -772,6 +778,26 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
         expect(sent(ERROR)).toHaveLength(2);
       });
 
+      // The other pages are built again after the delete: a tab that reloaded
+      // at the first of them would reload again for its new 404 page.
+      it("or until its file is deleted and the other pages are built again", async () => {
+        const { sent } = await tabShowing("page=/books&at=/books", BOOKS);
+        vi.mocked(existsSync).mockReturnValue(false);
+        mend();
+        expect(sent(RELOAD)).toHaveLength(0);
+        fire("file-removed", "src/pages/authors.html");
+        expect(sent(RELOAD)).toHaveLength(0);
+        fire("file-removed", BOOKS);
+        fire("file-removed", BOOKS);
+        expect(sent(RELOAD)).toHaveLength(1);
+      });
+
+      it("a file that is back and fails again keeps its error", async () => {
+        const { sent } = await tabShowing("page=/books&at=/books", BOOKS);
+        fire("file-removed", BOOKS);
+        expect(sent(RELOAD)).toHaveLength(0);
+      });
+
       it("reloads no tab that shows no error", async () => {
         const { sent } = await connect("page=/404&at=/books/persuasion");
         fire("transpiled", { relativePagePath: "pages/books/emma.html" });
@@ -804,10 +830,11 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
         const { stream } = await connect("page=/books&at=/books");
         for (const [event, handler] of stream.on.mock.calls)
           if (event === "close") handler();
-        expect(mockEventEmitter.removeListener).toHaveBeenCalledWith(
-          "file-built",
-          expect.any(Function),
-        );
+        for (const event of ["file-built", "file-removed"])
+          expect(mockEventEmitter.removeListener).toHaveBeenCalledWith(
+            event,
+            expect.any(Function),
+          );
       });
     });
   });

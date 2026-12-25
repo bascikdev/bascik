@@ -6,7 +6,10 @@ import { eventEmitter, registerShutdownHandler } from "./events.ts";
 import { createSourceCycle } from "./source-cycle.ts";
 import { execWatchCoversPath, runScript } from "./exec.ts";
 import { getExecErrorAction, stopAfterExecFailure } from "./exec-policy.ts";
-import { withCompilationPublisher } from "./compilation-events.ts";
+import {
+  publishFileRemoved,
+  withCompilationPublisher,
+} from "./compilation-events.ts";
 import { clearBuildScriptCaches } from "./build-scripts.ts";
 import {
   componentsHaveBuildScripts,
@@ -61,6 +64,7 @@ export const watchSourceCycles = async (
   const privateRoot = privateDirFor(outRoot);
   const changes = new Map<string, string>();
   const deferred = new Set<string>();
+  const removedPages = new Set<string>();
   let booted = false;
   const cycle = createSourceCycle({
     entries,
@@ -76,6 +80,11 @@ export const watchSourceCycles = async (
       const route = (path: string) => path.replace(/\/$/, "") || "/";
       const pageRoute = route(getHttpPath(relativePagePath));
       return mem.openPages.some((open) => route(open) === pageRoute);
+    },
+    // A deleted page waits for no post script, and for no other page to build.
+    onSettled: () => {
+      removedPages.forEach(publishFileRemoved);
+      removedPages.clear();
     },
     // Under the default dev action ('warn') the cycle already reported a
     // build-error and retries on the next edit. Under 'error' the session ends.
@@ -186,6 +195,7 @@ export const watchSourceCycles = async (
             } else if (inPages && path.endsWith(".html")) {
               if (kind === "unlink") {
                 await removePage(path);
+                removedPages.add(path);
                 all = true;
               } else if (kind === "add") all = true;
               else pages.add(path);

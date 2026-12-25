@@ -49,6 +49,8 @@ export const createSourceCycle = (options: {
    * is what the hold exists to wait for. A tab showing a page can then reload as soon as that page is ready.
    */
   publishEarly?: (event: string, payload: unknown) => boolean;
+  /** Called after a cycle, failed or not, unless an edit already waits for the next one. */
+  onSettled?: () => void;
 }) => {
   const clock = options.clock ?? nativeClock;
   const pending = new Set<string>();
@@ -178,6 +180,7 @@ export const createSourceCycle = (options: {
       if (!hadError && !isExitInProgress()) report(error);
     } finally {
       options.emitter.removeListener("build-error", onError);
+      if (pending.size === 0 && !closed) options.onSettled?.();
       // A `rebuild` event for every cycle, failed or not (event-stream.ts).
       if (eventsRecorded())
         emitEvent({

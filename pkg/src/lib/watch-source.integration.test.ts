@@ -225,6 +225,35 @@ describe("source observer and phase queue integration", () => {
     }
   });
 
+  it("says that a page's file was deleted when its cycle ends, though another page fails", async () => {
+    consoleError.mockImplementation(() => {});
+    const said = vi.fn();
+    eventEmitter.on("file-removed", said);
+    try {
+      mocks.config.pipeline.exec = [
+        { script: "scripts/post.ts", phase: "post", watch: ["src/"] },
+      ];
+      await watchSourceCycles(vi.fn());
+      eventEmitter.emit("boot-done");
+      mocks.all.mockClear();
+      mocks.all.mockImplementationOnce(async () => {
+        expect(said).not.toHaveBeenCalled();
+        throw new Error("Another page is broken");
+      });
+      watcher.emit("all", "unlink", inPages("about.html"));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(mocks.all).toHaveBeenCalledOnce();
+      expect(said.mock.calls).toEqual([[inPages("about.html")]]);
+      // It is said once, not again after the next edit.
+      watcher.emit("all", "change", inPages("index.html"));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(said).toHaveBeenCalledOnce();
+    } finally {
+      eventEmitter.off("file-removed", said);
+      consoleError.mockClear();
+    }
+  });
+
   it("a root-level glob does not watch node_modules, .git or the output (F187)", async () => {
     mocks.config.pipeline.watchPaths = ["**/*.md"];
     mocks.config.pipeline.exec = [
@@ -539,6 +568,8 @@ describe("source observer when the pages folder is removed", () => {
     mocks.storedPages.mockReturnValue([
       { absolutePagePath: inPages("index.html") },
     ]);
+    // One that never built is not stored, and its error goes with it too.
+    mocks.failedPages.mockReturnValueOnce([inPages("never.html")]);
     mocks.copiedAssets.mockReturnValue([inPages("covers/middlemarch.txt")]);
     await watchSourceCycles(vi.fn());
     eventEmitter.emit("boot-done");
@@ -552,6 +583,7 @@ describe("source observer when the pages folder is removed", () => {
 
     expect(warnings()).toHaveLength(1);
     expect(mocks.remove).toHaveBeenCalledWith(inPages("index.html"));
+    expect(mocks.remove).toHaveBeenCalledWith(inPages("never.html"));
     expect(mocks.remove).toHaveBeenCalledWith(
       inPages("covers/middlemarch.txt"),
     );
