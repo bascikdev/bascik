@@ -267,9 +267,9 @@ describe("SseManager", () => {
   it("sends an error about pages only to the clients that show one of them", () => {
     const books = makeMockRes();
     const authors = makeMockRes();
-    sseManager.addClient(books.mockRes, "/books", null, (page) =>
+    const client = sseManager.addClient(books.mockRes, "/books", null, (page) =>
       page.endsWith("books.html"),
-    );
+    )!;
     sseManager.addClient(authors.mockRes, "/authors", null, (page) =>
       page.endsWith("authors.html"),
     );
@@ -287,6 +287,8 @@ describe("SseManager", () => {
     // Not about pages, such as an exec script.
     eventEmitter.emit("build-error", { message: "Broken" });
     expect([errors(books), errors(authors)]).toEqual([2, 1]);
+    // The server reloads the tab when these are mended.
+    expect([...client.shownErrorsOf]).toEqual(["src/pages/books.html"]);
   });
 
   it("closes client if write fails or client is unresponsive", () => {

@@ -13,6 +13,8 @@ import {
   transpilePage,
   processAllPages,
   selectivelyProcessPages,
+  processPagesDependentOnFile,
+  processPagesImportingStylesheet,
   removePage,
   pageWriteIdle,
 } from "./processing.ts";
@@ -1837,15 +1839,66 @@ describe("dynamic routes pipeline expansion", () => {
     const { rm } = await import("node:fs/promises");
     (rm as ReturnType<typeof vi.fn>).mockClear();
 
-    vi.mocked(mem.forgetFailedPage).mockClear();
+    // Its last build failed, and tabs show the error: they are told once the
+    // pages are gone, since no stored page will tell them.
+    vi.mocked(mem.forgetFailedPage).mockClear().mockReturnValueOnce(true);
+    const { eventEmitter } = await import("./events.ts");
+    vi.mocked(eventEmitter.emit).mockClear();
+    vi.mocked(mem.removeByRelativePath).mockClear();
     await pageProcessing(templatePath, {});
     spy2.mockRestore();
 
     expect(mem.forgetFailedPage).toHaveBeenCalledWith(templatePath);
+    expect(eventEmitter.emit).toHaveBeenCalledExactlyOnceWith("transpiled", {
+      relativePagePath: "pages/blog/[slug].html",
+    });
+    expect(
+      vi.mocked(eventEmitter.emit).mock.invocationCallOrder[0],
+    ).toBeGreaterThan(
+      vi.mocked(mem.removeByRelativePath).mock.invocationCallOrder[1],
+    );
     expect(mem.removeByRelativePath).toHaveBeenCalledWith("pages/blog/x.html");
     expect(mem.removeByRelativePath).toHaveBeenCalledWith("pages/blog/y.html");
     expect(rm).toHaveBeenCalledWith(expect.stringContaining("x.html"));
     expect(rm).toHaveBeenCalledWith(expect.stringContaining("y.html"));
+  });
+
+  it("an older template build that finds no routes keeps the error a newer save recorded", async () => {
+    const templatePath = "src/pages/blog/[slug].html";
+    vi.mocked(readFile).mockResolvedValue("<html><body>dyn</body></html>");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const routesModule = await import("./routes.ts");
+    let findNoRoutes!: () => void;
+    const routes = vi
+      .spyOn(routesModule, "executeRoutesScript")
+      .mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            findNoRoutes = () => done({ routes: [], cleanedHtml: "" });
+          }),
+      )
+      .mockRejectedValueOnce(new Error("Broken"));
+    vi.mocked(mem.forgetFailedPage).mockClear();
+    vi.mocked(mem.recordFailedPage).mockClear();
+    vi.mocked((await import("./events.ts")).eventEmitter.emit).mockClear();
+    try {
+      const older = processPageBatch([templatePath], {});
+      await vi.waitFor(() => expect(routes).toHaveBeenCalledTimes(1));
+      await processPageBatch([templatePath], {});
+      expect(mem.recordFailedPage).toHaveBeenCalledOnce();
+      findNoRoutes();
+      await older;
+      expect(mem.forgetFailedPage).not.toHaveBeenCalled();
+      // Nor does it tell the tabs that the error is mended.
+      const { eventEmitter } = await import("./events.ts");
+      expect(eventEmitter.emit).not.toHaveBeenCalledWith(
+        "transpiled",
+        expect.anything(),
+      );
+    } finally {
+      routes.mockRestore();
+      vi.mocked(console.error).mockRestore();
+    }
   });
 
   it("cleans up old parameter outputs when route parameters are completely replaced on re-transpile", async () => {
@@ -2319,6 +2372,8 @@ describe("monotonic dev publication & concurrency overlap", () => {
       vi.mocked(mem.storePage).mockReset();
       vi.mocked(mem.pagesWhoseLastBuildFailed).mockReset().mockReturnValue([]);
       vi.mocked(mem.pagesThisComponentIsUsedOn).mockReset().mockReturnValue([]);
+      vi.mocked(mem.pagesWithServerScriptPlan).mockReset().mockReturnValue([]);
+      vi.mocked(mem.pagesDependentOnFile).mockReset().mockReturnValue([]);
     });
 
     const jobs = {
@@ -2358,6 +2413,71 @@ describe("monotonic dev publication & concurrency overlap", () => {
         expect(await published()).toEqual(["transpiled"]);
       });
     }
+
+    // Its server script prints the component's tag, which no index names.
+    it("a page whose first build with a server script is running is built again", async () => {
+      vi.mocked(mem.pagesWithServerScriptPlan).mockImplementation(() =>
+        vi.mocked(mem.storePage).mock.calls.length > 0 ? [PAGE_REL] : [],
+      );
+      const first = await firstCompile();
+      const building = pageProcessing(PAGE_ABS);
+      await first.started;
+      await selectivelyProcessPages("src/components/site-nav.html");
+      first.end();
+      await building;
+      expect(await published()).toEqual(["transpiled", "transpiled"]);
+    });
+
+    // The same for the other files a page is built from.
+    const otherEdits = {
+      "a script it starts to import": () =>
+        processPagesDependentOnFile("src/pages/_help.ts"),
+      "a watched file it starts to read": async () => {
+        // Another page reads it already, so not every page is built again.
+        vi.mocked(mem.pagesDependentOnFile).mockReturnValueOnce([
+          "src/pages/authors.html",
+        ]);
+        await selectivelyProcessPagesForWatchPath("data/books.json");
+      },
+    };
+    for (const [name, edit] of Object.entries(otherEdits))
+      it(`${name} is edited: the page is built again`, async () => {
+        const timesStored = () =>
+          vi
+            .mocked(mem.storePage)
+            .mock.calls.filter(
+              ([page]) => resolve(page.absolutePagePath) === resolve(PAGE_ABS),
+            ).length;
+        vi.mocked(mem.pagesDependentOnFile).mockImplementation(() =>
+          timesStored() > 0 ? [PAGE_REL] : [],
+        );
+        const first = await firstCompile();
+        const building = pageProcessing(PAGE_ABS);
+        await first.started;
+        await edit();
+        expect(timesStored()).toBe(0);
+        first.end();
+        await building;
+        expect(timesStored()).toBe(2);
+      });
+
+    it("a stylesheet that its new component imports is edited: the page is built again", async () => {
+      const componentsModule = await import("./components.ts");
+      const importers = vi
+        .spyOn(componentsModule, "componentsImportingStylesheet")
+        .mockReturnValue(["card"]);
+      try {
+        const first = await firstCompile();
+        const building = pageProcessing(PAGE_ABS);
+        await first.started;
+        await processPagesImportingStylesheet("src/pages/styles/tokens.css");
+        first.end();
+        await building;
+        expect(await published()).toEqual(["transpiled", "transpiled"]);
+      } finally {
+        importers.mockRestore();
+      }
+    });
 
     it("a full rebuild with workers that succeeds: the page is built again with the newest component", async () => {
       const { WorkerPool } = await import("./worker-pool.ts");

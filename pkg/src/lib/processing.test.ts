@@ -1453,11 +1453,11 @@ describe("processPagesDependentOnFile", () => {
     });
   });
 
-  it("does nothing, not even a component reload, when no page depends on the file", async () => {
+  it("builds nothing when no page depends on the file, and has the components read again, since one may import it", async () => {
     await processPagesDependentOnFile("src/pages/unused.ts");
     const { eventEmitter } = await import("./events.ts");
     expect(eventEmitter.emit).not.toHaveBeenCalled();
-    expect(invalidateComponentListCache).not.toHaveBeenCalled();
+    expect(invalidateComponentListCache).toHaveBeenCalledOnce();
   });
 });
 
@@ -3344,6 +3344,20 @@ describe("processPagesImportingStylesheet", () => {
       await processPagesImportingStylesheet("src/pages/styles/tokens.css");
       expect(invalidateComponentListCache).not.toHaveBeenCalled();
       expect(mem.pagesThisComponentIsUsedOn).not.toHaveBeenCalled();
+    } finally {
+      importers.mockRestore();
+    }
+  });
+
+  it("has the components read again when one that no page uses yet imports the stylesheet", async () => {
+    const componentsModule = await import("./components.ts");
+    const importers = vi
+      .spyOn(componentsModule, "componentsImportingStylesheet")
+      .mockReturnValue(["my-card"]);
+    try {
+      await processPagesImportingStylesheet("src/pages/styles/tokens.css");
+      expect(invalidateComponentListCache).toHaveBeenCalledOnce();
+      expect(mem.storePage).not.toHaveBeenCalled();
     } finally {
       importers.mockRestore();
     }

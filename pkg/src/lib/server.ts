@@ -1293,10 +1293,10 @@ export const createRequestHandler = () => {
           addressPath !== null &&
           !findAddressPage() &&
           routeCouldServe(getHttpPath(sourcePath), addressPath);
-        // A tab shows the errors of the pages it reloads for, and no others:
-        // the reload when the page is built again takes the error away. So an
-        // error page shows those of the page it stands in for, and a tab that
-        // names no page shows every error.
+        // A tab shows the errors of its own page, and no others: another
+        // page's error would cover a page that works. An error page shows
+        // those of the page it stands in for, and a tab that names no page
+        // shows every error.
         const showsErrorsOf = (sourcePath: string): boolean =>
           openPaths.size === 0 ||
           [
@@ -1360,12 +1360,15 @@ export const createRequestHandler = () => {
           relativePagePath: string;
         }) => {
           if (res.destroyed) return;
-          const source = mem.getPageExact(getHttpPath(relativePagePath));
-          if (
-            !isOpenPage(relativePagePath) &&
-            !(source && couldBeAtAddress(source.absolutePagePath))
-          )
-            return;
+          // With no page at the address, no page's own reload takes away an
+          // error the tab shows, so its mending does. Once: a template
+          // stores many pages.
+          const errorMended =
+            client.shownErrorsOf.size > 0 &&
+            !findAddressPage() &&
+            [...client.shownErrorsOf].some((page) => !mem.hasBuildError(page));
+          if (!errorMended && !isOpenPage(relativePagePath)) return;
+          client.shownErrorsOf.clear();
           const gen = sseManager.getNextGeneration();
           sseManager.send(client, `data: reload ${gen}\n\n`);
         };
@@ -1441,7 +1444,16 @@ export const createRequestHandler = () => {
           eventEmitter.removeListener("page-stored", pageStoredHandler);
         });
 
-        if (isBootReloadConnection && !res.destroyed) {
+        // A tab that opens a page while its last build stands failed was not
+        // there when the error went out, and shows the content from before,
+        // or, when the page has never built, the page that says so.
+        const standingErrors = mem
+          .buildErrors()
+          .filter(([sourcePath]) => showsErrorsOf(sourcePath));
+        if (
+          isBootReloadConnection &&
+          (pageInMemory || standingErrors.length === 0)
+        ) {
           // Boot already finished, or this page landed in memory between the
           // boot page being served and its SSE connection arriving: nothing
           // further will announce it, so reload now.
@@ -1453,11 +1465,8 @@ export const createRequestHandler = () => {
             sseManager.sendError(client, bootFailure);
           else if (!mem.isBooting || pageInMemory) sendBootReload();
         } else {
-          // A tab that opens a page while its last build stands failed was not
-          // there when the error went out, and shows the content from before.
-          for (const [sourcePath, buildError] of mem.buildErrors())
-            if (showsErrorsOf(sourcePath))
-              sseManager.sendError(client, buildError);
+          for (const [sourcePath, buildError] of standingErrors)
+            sseManager.sendError(client, buildError, [sourcePath]);
         }
         return;
       }
@@ -1479,6 +1488,19 @@ export const createRequestHandler = () => {
         return res.end("Not Found");
       }
 
+      const sendBootPage = (failed: boolean) => {
+        res.respond(responseStatus, {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          ...secHeaders,
+        });
+        const bootPage = getBootPageHtml(
+          withBasePath("/bascik-live-reload?boot=1", BascikConfig.base),
+          failed,
+        );
+        return res.end(isHead ? undefined : bootPage);
+      };
+
       // During the initial transpile in dev mode, serve a boot page instead of 404 for any page
       // that has not yet finished transpiling into memory.
       if (
@@ -1487,18 +1509,24 @@ export const createRequestHandler = () => {
         !BascikConfig.isProdServer
       ) {
         responseStatus = 200;
-        res.respond(200, {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "no-store",
-          ...secHeaders,
-        });
-        const bootPage = getBootPageHtml(
-          withBasePath("/bascik-live-reload?boot=1", BascikConfig.base),
-        );
-        return res.end(isHead ? undefined : bootPage);
+        return sendBootPage(false);
       }
 
       const page = exactPage ?? mem.getPage(pathname);
+
+      // A page that has never built, on a site with no 404 page to show its
+      // error on: the boot page shows it, and reloads when it is mended.
+      if (
+        !page &&
+        mem
+          .buildErrors()
+          .some(([sourcePath]) =>
+            routeCouldServe(getHttpPath(sourcePath), toPagePath(pathname)),
+          )
+      ) {
+        responseStatus = 500;
+        return sendBootPage(true);
+      }
 
       if (!page) {
         responseStatus = 404;

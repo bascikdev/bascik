@@ -410,14 +410,18 @@ describe("pages whose last build failed", () => {
     mem.recordFailedPage("test-page");
     mem.recordFailedPage(PAGE);
     expect(mem.buildErrors()).toEqual([["test-page", { message: "Broken" }]]);
+    expect(mem.hasBuildError(resolve("test-page"))).toBe(true);
+    expect(mem.hasBuildError(PAGE)).toBe(false);
     await storeSample("test-page");
     expect(mem.buildErrors()).toEqual([]);
+    expect(mem.hasBuildError("test-page")).toBe(false);
   });
 
   it("forgets a page that has nothing left to mend", () => {
     mem.recordFailedPage(PAGE, { message: "Broken" });
-    mem.forgetFailedPage(resolve(PAGE));
+    expect(mem.forgetFailedPage(resolve(PAGE))).toBe(true);
     expect(mem.pagesWhoseLastBuildFailed()).toEqual([]);
+    expect(mem.forgetFailedPage(PAGE)).toBe(false);
   });
 
   it("forgets a page that was never stored when it is removed", () => {

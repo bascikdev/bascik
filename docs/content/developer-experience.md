@@ -60,7 +60,7 @@ A syntax error, missing `<body>`, or other page-level transpilation failure does
 - The failed route returns an error response instead of remaining on the boot screen.
 - Bascik logs the source path, stage, and error message.
 
-In development, a **build-error overlay** in the browser shows the file, line number, and stack trace at once (SSE `event: build-error`). Only tabs of the failed page show it. A mistake in a component that no page uses is named in the terminal.
+In development, a **build-error overlay** in the browser shows the file, line number, and stack trace at once (SSE `event: build-error`). Only tabs of the failed page show it. A component that cannot load is named in the terminal even if no page uses it.
 
 Fix and save the page normally; the overlay clears automatically and your page refreshes.
 

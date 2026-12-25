@@ -232,8 +232,10 @@ const loadComponentList = async (claims: PageClaims) => {
 };
 
 /**
- * Loads the components after an edit that reaches no page, so a mistake in a component that no page uses
- * is still said, in the terminal.
+ * Loads the components after an edit that reaches no page, so a component that cannot be loaded (an
+ * unclosed CSS brace, two files for one tag) is still named, in the terminal, when no page uses it. A
+ * mistake that only shows when a page is built with the component (a build script that throws, a component
+ * that contains itself) is reported for the first page that uses it.
  */
 export const checkComponentsLoad = async (): Promise<void> => {
   await loadComponentList(claimPages([]));
@@ -471,9 +473,11 @@ export const expandPageToJobs = async (
   }
   recordTemplateRoutes(pagePath, generation, templateRoutesFromResult(result));
   if (!result.routes || result.routes.length === 0) {
-    // Nothing will be stored to say that an earlier error is mended.
-    if (generation === undefined || isCurrentGeneration(pagePath, generation))
-      mem.forgetFailedPage(pagePath);
+    // An earlier error is mended, and no stored page will say so. A
+    // superseded build must not take back the error a newer one recorded.
+    const isNewest = () =>
+      generation === undefined || isCurrentGeneration(pagePath, generation);
+    const mended = isNewest() && mem.forgetFailedPage(pagePath);
     const prevGenerated = templateToGeneratedRelativePaths.get(pagePath);
     if (prevGenerated) {
       for (const staleRel of prevGenerated) {
@@ -482,6 +486,12 @@ export const expandPageToJobs = async (
       }
       templateToGeneratedRelativePaths.delete(pagePath);
     }
+    // Reloads the tabs that show the error, now that the pages are gone.
+    if (mended)
+      publishTranspiled(
+        { relativePagePath: getRelativePath(pagePath, "pages") },
+        isNewest,
+      );
     // Prompt 101: a template that now emits zero routes is an authoritative
     // rebuild of that owner with an empty output set, so a fresh targeted build
     // prunes its prior outputs. Only in build mode where ownership applies.
@@ -670,18 +680,18 @@ const bumpPageGeneration = (absolutePagePath: string): void => {
   pageGenerations.set(key, (pageGenerations.get(key) ?? 0) + 1);
 };
 
-/** The generations a job claimed, by page as the job names it, and the component edits it may have read. */
+/** The generations a job claimed, by page as the job names it, and the edits it may have read. */
 interface PageClaims {
   generations: ReadonlyMap<string, number>;
-  /** `componentEditCount` when the job claimed its pages. */
-  componentEdits: number;
+  /** `editCount` when the job claimed its pages. */
+  edits: number;
 }
 
 const claimPages = (pagePaths: string[]): PageClaims => ({
   generations: new Map(
     pagePaths.map((pagePath) => [pagePath, nextPageGeneration(pagePath)]),
   ),
-  componentEdits: componentEditCount,
+  edits: editCount,
 });
 
 /** Whether no newer job has claimed the page since this one did. */
@@ -690,33 +700,41 @@ const isNewestJob = (claims: PageClaims, pagePath: string): boolean => {
   return generation === undefined || isCurrentGeneration(pagePath, generation);
 };
 
-// Component edits the dev server has taken in: each file's newest one, by its
-// place in the count. At most one entry per component file.
-let componentEditCount = 0;
-const componentEdits = new Map<string, number>();
+// Edits the dev server has taken in of files that pages are built from (a
+// component, a script helper, an imported stylesheet, a watched path): each
+// file's newest one, by its place in the count. At most one entry per file.
+let editCount = 0;
+const edits = new Map<string, number>();
+const recordEdit = (path: string): void => {
+  edits.set(path, ++editCount);
+};
 
 /** The pages an edited component file reaches, as of the pages' last builds. */
-const pagesReachedByComponentFile = (path: string): string[] => [
-  ...mem.pagesThisComponentIsUsedOn(basename(path).split(".")[0].toLowerCase()),
-  ...pagesImportingStylesheet(path),
-  ...mem.pagesDependentOnFile(path),
-  ...mem.pagesWhoseLastBuildFailed(),
-];
+const pagesReachedByComponentFile = (path: string): string[] =>
+  withRequestRenderedPages([
+    ...mem.pagesThisComponentIsUsedOn(
+      basename(path).split(".")[0].toLowerCase(),
+    ),
+    ...pagesImportingStylesheet(path),
+    ...mem.pagesDependentOnFile(path),
+    ...mem.pagesWhoseLastBuildFailed(),
+  ]);
 
 /**
- * Rebuilds the pages of an ending job that a component edit missed: the edit
- * came while the job ran, and only the job's own outcome (stored, or failed)
- * says that the page uses the component. Without this the page keeps the old
- * component, or its error, until the next save. Resolves true when it rebuilt
- * any. Pages a newer job has claimed are left to that job.
+ * Rebuilds the pages of an ending job that an edit missed: the edit came
+ * while the job ran, and only the job's own outcome (stored, or failed) says
+ * that the page uses the file. Without this the page keeps what the file held
+ * before, or its error, until the next save. Every edit is looked up as a
+ * component's: that finds the pages of any other file too. Resolves true when
+ * it rebuilt any. Pages a newer job has claimed are left to that job.
  */
 const rebuildPagesMissedByEdits = async (
   claims: PageClaims,
 ): Promise<boolean> => {
-  if (claims.componentEdits === componentEditCount) return false;
+  if (claims.edits === editCount) return false;
   const reached = new Set(
-    [...componentEdits]
-      .filter(([, edit]) => edit > claims.componentEdits)
+    [...edits]
+      .filter(([, edit]) => edit > claims.edits)
       .flatMap(([path]) => pagesReachedByComponentFile(path))
       .map(pageGenKey),
   );
@@ -790,7 +808,7 @@ export const pageWriteIdle = async (
 };
 
 /**
- * Ends a job's pages: remembers each one that failed, rebuilds those a component edit missed, and calls
+ * Ends a job's pages: remembers each one that failed, rebuilds those an edit missed, and calls
  * `report`, which says which pages this job is still the newest for. Resolves true when it rebuilt any.
  *
  * A page that fails during component expansion (a cycle, a component build script that throws) is
@@ -864,7 +882,7 @@ export const processPageBatch = async (
   const pagesClaimed = new Map(claimed?.generations);
   const claims: PageClaims = {
     generations: pagesClaimed,
-    componentEdits: claimed?.componentEdits ?? componentEditCount,
+    edits: claimed?.edits ?? editCount,
   };
   const claimPage = (pagePath: string): number => {
     let gen = pagesClaimed.get(pagePath);
@@ -1058,6 +1076,7 @@ export const selectivelyProcessPagesForWatchPath = async (
   changedPath?: string,
 ): Promise<void> => {
   invalidateComponentListCache();
+  if (changedPath) recordEdit(changedPath);
   const dependentPages = changedPath
     ? mem.pagesDependentOnFile(changedPath)
     : [];
@@ -1084,9 +1103,11 @@ export const selectivelyProcessPagesForWatchPath = async (
 export const processPagesDependentOnFile = async (
   path: string,
 ): Promise<void> => {
+  // Before any page is found: a component no page uses yet may read the file.
+  invalidateComponentListCache();
+  recordEdit(path);
   const dependentPages = mem.pagesDependentOnFile(path);
   if (dependentPages.length === 0) return;
-  invalidateComponentListCache();
   await processPageBatch(
     componentsHaveBuildScripts()
       ? withRequestRenderedPages(dependentPages)
@@ -1111,9 +1132,11 @@ export const pagesImportingStylesheet = (path: string): string[] => [
 export const processPagesImportingStylesheet = async (
   path: string,
 ): Promise<void> => {
+  if (componentsImportingStylesheet(path).length === 0) return;
+  invalidateComponentListCache();
+  recordEdit(path);
   const pagesToTranspile = pagesImportingStylesheet(path);
   if (pagesToTranspile.length === 0) return;
-  invalidateComponentListCache();
   await processPageBatch(withRequestRenderedPages(pagesToTranspile));
 };
 
@@ -1121,14 +1144,12 @@ export const selectivelyProcessPages = async (path: string): Promise<void> => {
   invalidateComponentListCache();
   const rawFileName = basename(path);
   if (!rawFileName || rawFileName.startsWith(".")) return;
-  componentEdits.set(path, ++componentEditCount);
+  recordEdit(path);
   // A stylesheet that is not itself a component's companion still reaches the
   // pages of every component that imports it, and a module colocated in a
   // component folder (`faq-list/faqs.ts`, named after no component) reaches
   // every page whose scripts imported it.
-  const pagesToTranspile = withRequestRenderedPages(
-    pagesReachedByComponentFile(path),
-  );
+  const pagesToTranspile = pagesReachedByComponentFile(path);
   if (pagesToTranspile.length === 0) return checkComponentsLoad();
   // Enter the batch immediately so it claims each affected page generation at
   // the component event boundary. Loading components and global styles inside

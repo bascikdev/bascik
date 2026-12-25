@@ -85,6 +85,7 @@ vi.mock("./mem.js", () => ({
     trackOpenPage: vi.fn(),
     untrackOpenPage: vi.fn(),
     buildErrors: vi.fn(() => []),
+    hasBuildError: vi.fn(() => false),
     isBooting: false,
     setBootingDone: vi.fn(),
   },
@@ -221,6 +222,7 @@ const mockMem = mem as unknown as {
   trackOpenPage: ReturnType<typeof vi.fn>;
   untrackOpenPage: ReturnType<typeof vi.fn>;
   buildErrors: ReturnType<typeof vi.fn>;
+  hasBuildError: ReturnType<typeof vi.fn>;
   isBooting: boolean;
   setBootingDone: ReturnType<typeof vi.fn>;
 };
@@ -593,8 +595,7 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
     }
   });
 
-  // The reload when a page is built again is what takes its error away, so a
-  // tab gets the errors of the pages it reloads for, and no others.
+  // Another page's error would cover a page that works.
   describe("the error of a page whose build failed", () => {
     const BOOKS = "src/pages/books.html";
     const TEMPLATE = "src/pages/books/[slug].html";
@@ -626,6 +627,7 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
     );
     afterEach(() => {
       mockMem.buildErrors.mockReset().mockReturnValue([]);
+      mockMem.hasBuildError.mockReset().mockReturnValue(false);
     });
 
     const tabs: [tab: string, query: string, source: string, errors: number][] =
@@ -682,12 +684,69 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
       },
     );
 
-    it("goes away on the 404 page too, once a page is made by the template that could serve its address", async () => {
-      const { sent } = await connect("page=/404&at=/books/persuasion");
-      fireTranspiled("pages/authors.html");
-      expect(sent("data: reload")).toHaveLength(0);
-      fireTranspiled("pages/books/emma.html");
-      expect(sent("data: reload")).toHaveLength(1);
+    describe("at an address with no page", () => {
+      const RELOAD = "data: reload";
+
+      it("reloads no tab for the pages a template makes when no error was shown", async () => {
+        const { sent } = await connect("page=/404&at=/books/persuasion");
+        fireTranspiled("pages/books/emma.html");
+        fireTranspiled("pages/books/new.html");
+        expect(sent(RELOAD)).toHaveLength(0);
+      });
+
+      it.each(["told while open", "told when it opened"])(
+        "goes away with one reload once it is mended, however many pages are made: a tab %s",
+        async (when) => {
+          const opensLater = when === "told when it opened";
+          mockMem.hasBuildError.mockReturnValue(true);
+          if (opensLater)
+            mockMem.buildErrors.mockReturnValue([
+              [resolve(TEMPLATE), { message: "Broken" }],
+            ]);
+          const { sent } = await connect("page=/404&at=/books/persuasion");
+          if (!opensLater) failNow(TEMPLATE);
+          expect(sent(ERROR)).toHaveLength(1);
+
+          fireTranspiled("pages/authors.html");
+          expect(sent(RELOAD)).toHaveLength(0);
+          mockMem.hasBuildError.mockReturnValue(false);
+          fireTranspiled("pages/books/emma.html");
+          fireTranspiled("pages/books/new.html");
+          expect(sent(RELOAD)).toHaveLength(1);
+          expect(mockMem.hasBuildError).toHaveBeenCalledWith(resolve(TEMPLATE));
+        },
+      );
+
+      it("goes away from a page that the mended template no longer makes", async () => {
+        const { sent } = await connect("page=/books/emma&at=/books/emma");
+        failNow(TEMPLATE);
+        // While the page is there, its own reload takes the error away.
+        fireTranspiled("pages/books/new.html");
+        expect(sent(RELOAD)).toHaveLength(0);
+        stored({ "/books/new": "src/pages/books/new.html" });
+        fireTranspiled("pages/books/new.html");
+        expect(sent(RELOAD)).toHaveLength(1);
+      });
+
+      // Served where the site has no 404 page of its own (server.test.ts).
+      it("is shown on the page that says it did not build, which waits for the mending", async () => {
+        mockMem.hasBuildError.mockReturnValue(true);
+        mockMem.buildErrors.mockReturnValue([
+          [resolve("src/pages/new.html"), { message: "Broken" }],
+        ]);
+        const { sent } = await connect("boot=1&at=/new");
+        expect(sent(ERROR)).toHaveLength(1);
+        expect(sent(RELOAD)).toHaveLength(0);
+        mockMem.hasBuildError.mockReturnValue(false);
+        fireTranspiled("pages/authors.html");
+        expect(sent(RELOAD)).toHaveLength(1);
+      });
+
+      it("the page that says it did not build loads again at once when it was mended before it connected", async () => {
+        const { sent } = await connect("boot=1&at=/books");
+        expect(sent(ERROR)).toHaveLength(0);
+        expect(sent(RELOAD)).toHaveLength(1);
+      });
     });
   });
 

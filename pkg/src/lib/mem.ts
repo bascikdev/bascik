@@ -359,9 +359,14 @@ class MemoryStore {
     });
   }
 
-  /** The page has nothing left to mend, though nothing was stored for it. */
-  forgetFailedPage(pagePath: string): void {
-    this.#failedPages.delete(resolve(pagePath));
+  /** The page has nothing left to mend, though nothing was stored for it. True when it had failed. */
+  forgetFailedPage(pagePath: string): boolean {
+    return this.#failedPages.delete(resolve(pagePath));
+  }
+
+  /** Whether the page's last error still waits to be mended. */
+  hasBuildError(pagePath: string): boolean {
+    return this.#failedPages.get(resolve(pagePath))?.buildError !== undefined;
   }
 
   /** The pages whose last build failed and that have not been removed since. */
