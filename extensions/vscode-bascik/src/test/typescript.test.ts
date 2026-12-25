@@ -143,8 +143,9 @@ suite("TypeScript errors in script blocks", () => {
         `<p>Steam wand</p>\n<p>Milk jug</p>\n${original}`,
       );
       publishes.deliverNext();
-      // The outdated answer must leave no trace, so a diagnostic of the test's own, set after it, shows that VS Code
-      // has reported everything up to there. Only then do the answers to the measured edit arrive.
+      // The outdated answer must leave no trace, so there is nothing of its own to wait for. It is applied a moment
+      // after this diagnostic of the test's own is set, and VS Code reports what it holds up to 50 ms late, so once
+      // this one is reported the outdated answer has had its turn. Only then do the measured edit's answers arrive.
       marker.set(page, [
         new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), "marker"),
       ]);
