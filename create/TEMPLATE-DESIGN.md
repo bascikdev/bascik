@@ -11,6 +11,7 @@ Use the repository-only [UI guidance](../.github/skills/bascik-ui/SKILL.md) to s
 - Set global tokens in `src/pages/css/styles.css`; read them from components. Do not copy a single palette into every template or declare private `:root` tokens in component styles.
 - Give each template its own typography, palette, rhythm, and surface treatment. Share accessible behavior, not a generic card-and-gradient aesthetic.
 - Prefer quiet, layered contrast and intentional whitespace over repeated bordered cards, gratuitous gradients, glass, gloss, bevels, pills, or Bootstrap-like grids.
+- No colored stripe down one side of a box: no thick border, inset shadow, or thin pseudo-element on one edge of a notice, quote, or card. Use the template's own form instead. The blog sets a quote in its Georgia italic between two hairlines, corporate sets quotes in its serif and a notice between two copper rules, the docs template puts a quote on the tint of its current link, and the dashboard labels a note with its own status badge above a divider. A timeline's line and the marker of the current link in a side navigation are structure and stay. `src/templates/side-stripes.test.ts` enforces this for the templates, the examples, and the docs.
 - Preserve routes, form behavior, data, keyboard access, test hooks, and useful no-JavaScript fallbacks.
 - Use data that is clearly illustrative. Do not attribute fictional work, products, quotes, or books to real people or companies.
 - Use plain template slug names, including `shop`, `reports`, and `dashboard`.

@@ -17,7 +17,7 @@ The settings form. A demo: it saves to this browser's localStorage and nothing e
 -->
 <form class="card form" id="form" data-testid="settings-form">
   <p class="demo" data-testid="settings-form-demo-note">
-    <strong>Demo.</strong> These settings are saved in this browser only and
+    <status-badge data-bascik-prop-status="Demo"></status-badge> These settings are saved in this browser only and
     change nothing else. A real dashboard would send them to an API route that
     checks who is signed in.
   </p>
@@ -150,9 +150,8 @@ The settings form. A demo: it saves to this browser's localStorage and nothing e
 }
 
 .demo {
-  padding: var(--space-2) var(--space-3);
-  border-inline-start: 3px solid var(--color-warn);
-  background: var(--color-bg);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
   font-size: 0.9375rem;
 }
 
@@ -509,7 +508,7 @@ describe("settings-form component", () => {
 
   it("says it is a demo, and keeps its buttons off until the script runs", async () => {
     const html = await source();
-    expect(html).toContain("<strong>Demo.</strong>");
+    expect(html).toContain('data-bascik-prop-status="Demo"');
     expect(tagWithId(html, "save")).toContain('type="submit"');
     expect(tagWithId(html, "save")).toMatch(/\\bdisabled\\b/);
     expect(tagWithId(html, "needs-script")).not.toMatch(/\\bhidden\\b/);

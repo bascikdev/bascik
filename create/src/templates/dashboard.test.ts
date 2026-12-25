@@ -517,7 +517,7 @@ describe("what runs where", () => {
       /No authentication:[\s\S]*session/,
     );
     expect(file("src/components/settings-form/settings-form.html")).toContain(
-      "<strong>Demo.</strong>",
+      'data-bascik-prop-status="Demo"',
     );
   });
 

@@ -31,7 +31,7 @@ import { gzipSync } from "node:zlib";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { marked } from "marked";
+import { marked, type Token } from "marked";
 import { headingPlainText, slugFromHeadingHtml } from "./heading-slug.ts";
 import { NAV, HOME_SITELINKS, type NavSection } from "./nav.ts";
 import { readRouteMarkdown, routeContentCandidates } from "./content-path.ts";
@@ -60,7 +60,7 @@ export const SEARCH_TEXT_FILE_PATTERN = /^search-text\.[0-9a-f]{10}\.json$/;
  * The outline is what every first search waits for, so its bound is tight: it measures 39,900 bytes. Raise it
  * only for new pages and headings, never to put text into it.
  *
- * The text loads in the background: it measures 482,647 bytes. Raise its bound
+ * The text loads in the background: it measures about 480,300 bytes. Raise its bound
  * only for new content, never to fit a format that wastes space. It was raised from 470,000 to 477,000 on
  * 13 Dec 2026, when the docs copy was split into short paragraphs, lists and subheadings: the text went from
  * 466,658 to 473,854 bytes (+1.5%) and the prose from 274,956 to 277,257 words (+0.8%), after a pass that cut
@@ -71,6 +71,9 @@ export const SEARCH_TEXT_FILE_PATTERN = /^search-text\.[0-9a-f]{10}\.json$/;
  * Raised again to 484,000 on 23 Dec 2026: 1.3.0 had brought the text to 480,201 bytes, and the sections on
  * body limits on Cloudflare and Netlify, on leaving pages out of a build, and on keeping tests from sending
  * real messages bring it to 482,647.
+ * Back to about 480,300 on 24 Dec 2026 with the bound left alone: what a build writes for an example, which repeats
+ * the example's source, and the descriptions of recordings are no longer indexed (see `isBuildOutput` and
+ * `isPicture`). Look for text indexed twice like that before raising the bound again.
  *
  * Before the index was split, one bound on the raw size of a single file was raised about fifteen times, from
  * 1.33 MB to 1.52 MB, as the docs grew; every visitor downloaded all of it before seeing a result.
@@ -157,6 +160,33 @@ function renderedHeading(markdown: string): { text: string; id: string } {
 }
 
 /**
+ * A paragraph that is only an image. Its alt text describes a recording of what the section already says, in words
+ * a sighted reader does not find on the page.
+ */
+function isPicture(token: Token): boolean {
+  return (
+    token.type === "paragraph" &&
+    (token.tokens ?? []).every(
+      (part) => part.type === "image" || part.raw.trim() === "",
+    )
+  );
+}
+
+/**
+ * A code block of the HTML or CSS a build writes, known by its scoped names (`bascik__card__title`,
+ * `b_el_card_p`). It is the component shown beside it over again under longer names. The Internals pages are
+ * about that output, so there it stays.
+ */
+function isBuildOutput(token: Token, section: string): boolean {
+  return (
+    section !== "Internals" &&
+    token.type === "code" &&
+    /^(html|css)\b/.test(token.lang ?? "") &&
+    /bascik__|b_el_/.test(token.text)
+  );
+}
+
+/**
  * The search entries of one page's Markdown: the intro, then one entry per h2 and h3. The headings come from
  * marked's lexer, as the page and its "On this page" list get them, so a `## ` line inside a fenced code
  * block is text, not a section, and each anchor is the id md-renderer.ts puts on that heading. A page with
@@ -191,7 +221,7 @@ export function markdownSearchEntries(
       sections.push(cur);
       const heading = renderedHeading(token.text);
       cur = { heading: heading.text, anchor: heading.id, raw: [] };
-    } else {
+    } else if (!isPicture(token) && !isBuildOutput(token, section)) {
       cur.raw.push(token.raw);
     }
   }

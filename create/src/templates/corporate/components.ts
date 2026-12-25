@@ -514,7 +514,8 @@ The body of a legal page, such as the privacy policy or the terms: a notice that
 -->
 <style>
   .legal { padding-top: 48px; padding-bottom: 88px; }
-  .notice { margin: 0 0 28px; padding: 16px 20px; background: var(--brand-soft); border-left: 4px solid var(--brand); border-radius: var(--r-sm); }
+  .notice { margin: 0 0 28px; padding: 16px 0; border-block: 1px solid var(--brand); }
+  .notice strong { display: block; margin-bottom: 4px; color: var(--brand); font-family: var(--serif); font-size: 1.15rem; font-weight: 600; }
   .notice p { margin: 0; color: var(--text); }
 </style>
 <article class="container legal" data-testid="legal-text">
@@ -1702,9 +1703,9 @@ Quotes from authors, each a <figure> with a <blockquote> and a <figcaption>, fro
 -->
 <style>
   .quotes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }
-  .quote { margin: 0; height: 100%; padding: 24px; display: flex; flex-direction: column; gap: 16px; background: var(--surface) var(--panel); border: 1px solid var(--border); border-inline-start: 3px solid var(--brand); border-radius: var(--r); box-shadow: var(--sheen), var(--shadow); }
+  .quote { margin: 0; height: 100%; padding: 24px; display: flex; flex-direction: column; gap: 16px; background: var(--surface) var(--panel); border: 1px solid var(--border); border-radius: var(--r); box-shadow: var(--sheen), var(--shadow); }
   .quote blockquote { margin: 0; flex: 1; }
-  .quote blockquote p { margin: 0; color: var(--text); }
+  .quote blockquote p { margin: 0; color: var(--text); font-family: var(--serif); font-size: 1.15rem; line-height: 1.55; }
   .quote figcaption { font-size: 0.88rem; color: var(--text-muted); }
 </style>
 <ul class="quotes" data-testid="testimonial-list">

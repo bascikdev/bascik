@@ -57,6 +57,51 @@ describe("search sections follow the rendered headings", () => {
     );
   });
 
+  it("does not index what a build writes for an example, which repeats the example's source", () => {
+    const md = [
+      "# Page",
+      "",
+      "## Example",
+      "",
+      "```html",
+      '<p class="price">Nine dollars</p>',
+      "```",
+      "",
+      "```html",
+      "<!-- dist/index.html -->",
+      '<p class="bascik__book-card__price">Nine dollars</p>',
+      "```",
+      "",
+      "```css",
+      ".b_el_book-card_p { color: teal; }",
+      "```",
+      "",
+      "```ts",
+      'page.locator(".bascik__book-card__price");',
+      "```",
+    ].join("\n");
+    const text = sections(md).find((e) => e.heading === "Example")?.text;
+    expect(text).toBe(
+      '<p class="price">Nine dollars</p> page.locator(".bascik__book-card__price");',
+    );
+    // The Internals pages explain that output, so it stays searchable there.
+    const internals = markdownSearchEntries(md, "Label", "Internals", "/page");
+    expect(internals[1].text).toContain("teal");
+  });
+
+  it("does not index a picture's description or its file name, and keeps the text around it", () => {
+    const md = [
+      "# Page",
+      "",
+      "Before.",
+      "",
+      "![An editor showing blog/[slug].html](/assets/demos/dynamic-routes.webp)",
+      "",
+      "After ![the logo](/logo.svg) it.",
+    ].join("\n");
+    expect(sections(md)[0].text).toBe("Before. After the logo it.");
+  });
+
   it("anchors and shows a heading written with entities the way the page renders it", () => {
     const md = "# Page\n\n### My page shows &lt;li&gt; as text\n\nBody.\n";
     const [, entry] = sections(md);

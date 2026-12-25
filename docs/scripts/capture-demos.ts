@@ -412,7 +412,6 @@ const HELLO_CARD = `<article class="hello-card">
     padding: 16px 20px;
     background: var(--elevated);
     border: 1px solid var(--border);
-    border-top: 3px solid var(--accent);
     border-radius: var(--r);
   }
   .kicker { margin: 0 0 6px; color: var(--accent); font-size: 0.85rem; }

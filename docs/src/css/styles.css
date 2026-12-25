@@ -656,9 +656,15 @@ pre code {
   color: var(--accent-fg);
 }
 
-/* Live-demo callout: rendered from MD blockquotes that open with **See it live** */
-.callout-live {
-  border-left: 4px solid var(--accent);
+/* Live-demo callout: rendered from MD blockquotes that open with **See it live**. Those words sit on the slanted
+   lime tile of the logo, which also marks the current page in the header and the sidebar. */
+.docs-content .callout-live > p:first-child > strong:first-child {
+  display: table;
+  margin-bottom: 8px;
+  padding: 3px 16px;
+  clip-path: polygon(7px 0%, 100% 0%, calc(100% - 7px) 100%, 0% 100%);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .docs-content .callout-live ul {
