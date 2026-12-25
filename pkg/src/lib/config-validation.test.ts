@@ -477,11 +477,11 @@ describe("value types of boolean, cache and exec settings", () => {
       { rules: [{ userAgent: "a\nDisallow: /", disallow: "/x" }] },
     ],
     [
-      "generate.robots.rules[1].disalow",
+      "generate.robots.rules[1].disallows",
       {
         rules: [
           { userAgent: "*", allow: "/" },
-          { userAgent: "GPTBot", allow: "/", disalow: "/x" },
+          { userAgent: "GPTBot", allow: "/", disallows: "/x" },
         ],
       },
     ],
@@ -509,11 +509,11 @@ describe("value types of boolean, cache and exec settings", () => {
 
   it("calls a misspelled key in a robots rule an unknown key", () => {
     const robots = {
-      rules: [{ userAgent: "GPTBot", allow: "/", disalow: "/x" }],
+      rules: [{ userAgent: "GPTBot", allow: "/", disallows: "/x" }],
     };
     const report = formatConfigErrors(shape({ generate: { robots } }));
     expect(report).toMatch(
-      /generate\.robots\.rules\[0\]\.disalow\s+unknown key\n/,
+      /generate\.robots\.rules\[0\]\.disallows\s+unknown key\n/,
     );
     expect(report).toContain(
       'did you mean "generate.robots.rules[0].disallow"',
