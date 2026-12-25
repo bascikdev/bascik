@@ -9,6 +9,7 @@ const ROOT_SUITES = [
   "docs",
   "skills",
   "extension",
+  "studio",
   "adapter-cloudflare",
   "adapter-netlify",
 ];
@@ -95,6 +96,7 @@ export function changedWorkspaces(paths, { all = false } = {}) {
         suites.skills = true;
       else if (path.startsWith("extensions/vscode-bascik/"))
         suites.extension = true;
+      else if (path.startsWith("studio/")) suites.studio = true;
       else if (
         path.startsWith("adapters/e2e/") ||
         path.startsWith("adapters/cloudflare/")

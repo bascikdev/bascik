@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Journal by tag · Larkspur Books</title>
+    <link rel="stylesheet" href="/css/styles.css" />
+    <script data-bascik-routes type="text/typescript">
+      import { posts } from "@/lib/journal.ts";
+      export default () =>
+        [...new Set(posts().flatMap((post) => post.tags))].map((tag) => ({
+          params: { tag },
+          data: { tag },
+        }));
+    </script>
+  </head>
+  <body>
+    <site-header />
+    <main>
+      <script data-bascik-build type="text/typescript">
+        import { html } from "@bascik/bascik/html";
+        import { posts } from "@/lib/journal.ts";
+        export default () => {
+          const { data } = JSON.parse(process.env.BASCIK_ROUTE || "{}");
+          const tagged = posts().filter((post) => post.tags.includes(data?.tag));
+          return html`<h1>Tagged “${data?.tag ?? ""}”</h1>
+            <ul class="post-list">
+              ${tagged.map(
+                (post) =>
+                  html`<li><a href="/journal/${post.slug}/">${post.title}</a></li>`,
+              )}
+            </ul>`;
+        };
+      </script>
+    </main>
+  </body>
+</html>

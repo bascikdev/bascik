@@ -1,0 +1,1443 @@
+<!-- @bascik
+The inspector: what is selected inside a frame, and the controls that change it in its source file. It shows the element's text when it holds only text, the props written on a component's tag, and, for an element inside a component, the CSS properties its rule in the component's scoped `<style>` sets, so shared by every use: one row per property set, an "Add a style" select for the others, and a remove button per row. Each value field has the site's design tokens attached (a compact native `<select>` at the field's end: the tokens that fit the property, then the rest under "Other"); choosing one writes `var(--name)`. A row whose value is a color has a swatch of it, the browser's own color input (`color.ts` states which rows and which colors): while a color is picked every frame shows it, unsaved, and the commit saves it as any typed value is saved; a `light-dark()` value has a swatch for each side under the field, and a value that names a site token edits the token (`POST /api/tokens`), which the row says. For a component's tag it has a Variant control: pick one of the variants the component defines (`.root[data-variant="name"]` rules in its style block), none, or make a new one; the choice is `data-variant` on that tag, and while a variant is picked the style fields edit that variant's rule in the component. An element of a page takes no style: the panel says styles live in components and points at "Make a component" (plain markup) or a double click into the component (a component's tag). It has buttons to move the element up or down (left or right in a row), align its text, duplicate it, view its source and delete it, and, for a component's tag, to go inside the component or open its source, and, for plain markup on a page, a form that makes a component of it. An element in a component folder outside the project is marked as shared. Each change is saved when the field loses the keyboard or Enter is pressed. Above everything, after the canvas's "Check all widths" runs, it shows the review: a summary line, the findings as a list (rule, where it comes from (on this page, a shared component and how many pages use it, or outside the project) and whether it is new since the page's previous review, widths, file:line and what was measured; a finding with a source position is a button that selects its element in the frame), and what was and was not checked. After its content, `studio-connect` says how to connect an agent: directly under the intro while nothing is selected, one line after the controls once something is.
+
+Props and slots: none. Around it: a grid or flex parent that gives it a column beside the canvas (or, in a window under 1024px wide, a sheet under it, 40% of the window's height) and a height; it scrolls in itself. The page shows or hides it (the header's panel button and View, Show panel, `data-panel` on the root element, `style.css`); with nothing selected it says how to select. It needs the studio's `/api/element`, `/api/components` and `/api/tokens` routes and the studio's tokens from `style.css`.
+
+Events, on `document`: it listens for `studio:pick` and `studio:review` from `studio-canvas` and `studio:focus-insert` (Insert, Block below this: focus the add field), `studio:focus-inspector` and `studio:act` (the change itself, made to the selected element; a right-click menu closes when another element is selected, so its items always act on the one it was opened on). It reads the element only at the version its page was drawn from, and a change it sends carries that version; and sends `studio:insertable` (true when a block can be added below the selection, for the Insert menu), `studio:select` (`{ frame, at }`, a finding was chosen), `studio:described` (`{ frame, at, version }`, it has read the element), `studio:editable` (`{ at, version }` when its text can be typed over, or null), `studio:changed` (`{ from, was, at, version }`: the position and version the change was made to, the element's new position or null when it is gone, and its new file version), `studio:repick` (`{ at }`, a step of the path was chosen) and `studio:preview` (`{ at, variant, property, value }`, a color being picked, for the canvas to show in every frame before it is saved, or null to clear it). It sends `studio:noted` when its note says something new (the canvas opens the panel for it), and answers `studio:when-saved` by setting `detail.saved` to a promise that is done once every change it was asked for so far is answered (Undo waits for it). Every request that saves a change to the site, here and in the other components, goes through `lib/saved.ts`, which says `studio:saved`.
+-->
+<style>
+  .inspector {
+    /* Holds its visually hidden labels, so they scroll with it and never
+       make the page itself scroll. */
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    inline-size: 22rem;
+    block-size: 100%;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    padding: var(--space-3);
+    border-inline-start: 1px solid var(--border);
+    background: var(--surface);
+  }
+  /* Under 1024px: a sheet under the canvas, as wide as the window and
+     40% of its height (studio-canvas/narrow.ts). */
+  @media (max-width: 1023.98px) {
+    .inspector {
+      inline-size: 100%;
+      block-size: 40dvh;
+      border-inline-start: 0;
+      border-block-start: 1px solid var(--border-strong);
+      /* A white sheet over a white page: the shadow lifts it off the frame. */
+      box-shadow: 0 -6px 16px rgb(0 0 0 / 0.14);
+    }
+  }
+  /* While the source editor is open it is the panel's only content, and
+     the panel is wider (beside the canvas) or taller (as the sheet), so a
+     line of code reads whole. */
+  .inspector[data-editing="source"] > :not(.editor),
+  .inspector[data-editing="articles"] > :not([data-articles]),
+  .inspector[data-editing="content"] > :not([data-content]) {
+    display: none !important;
+  }
+  .inspector[data-editing] {
+    inline-size: min(44rem, 50vw);
+  }
+  @media (max-width: 1023.98px) {
+    .inspector[data-editing] {
+      inline-size: 100%;
+      block-size: 60dvh;
+    }
+  }
+  .body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .body[hidden],
+  .empty[hidden],
+  .shared[hidden],
+  .where[hidden],
+  .token[hidden],
+  .group[hidden] {
+    display: none;
+  }
+  .empty {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  /* Each gesture in words, its name first. */
+  .ways {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+  }
+  .ways > div {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+  .ways dt {
+    font-weight: 600;
+  }
+  .ways dd {
+    margin: 0;
+    color: var(--text-muted);
+  }
+  /* The element: its tag is code, so it is in mono. */
+  /* The selection's name: the panel's one heading, in the display face. */
+  .heading {
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-family: var(--display);
+    font-size: 1.375rem;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+  }
+  .where {
+    margin: 0;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+  /* A file path and line: code. */
+  .file {
+    margin-block-start: var(--space-1);
+    font-family: var(--mono);
+    font-size: var(--text-xs);
+  }
+  .line {
+    white-space: nowrap;
+  }
+  .shared {
+    margin: var(--space-2) 0 0;
+    padding: var(--space-1) var(--space-2);
+    border-inline-start: 2px solid var(--border-strong);
+  }
+  /* The path: one row of steps that scrolls sideways when it is long,
+     ending on the selected one. */
+  .path {
+    display: flex;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0 0 2px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    list-style: none;
+  }
+  .path:empty {
+    display: none;
+  }
+  .path > li {
+    flex: none;
+  }
+  .step {
+    min-block-size: 1.5rem;
+    padding: 0 var(--space-2);
+    border-radius: 999px;
+    color: var(--text-muted);
+  }
+  .step[aria-current="true"] {
+    border-color: var(--border-strong);
+    background: var(--pressed);
+    color: var(--text);
+    font-weight: 600;
+  }
+  /* Each section is parted from the one above by a rule and space, and
+     titled in the display face, so the panel reads as sections, not one
+     column of equal lines. */
+  .group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-inline-size: 0;
+    margin: 0;
+    padding: var(--space-3) 0 0;
+    border: 0;
+    border-block-start: 1px solid var(--border);
+  }
+  /* A floated legend is not drawn on its fieldset's edge: it is the
+     section's first item, under the rule. */
+  /* A group inside a group is a list of fields, not a section. */
+  .group .group {
+    padding: 0;
+    border: 0;
+  }
+  .legend {
+    float: inline-start;
+    margin: 0;
+    padding: 0;
+    font-family: var(--display);
+    font-size: var(--text-md);
+    font-weight: 650;
+    letter-spacing: -0.005em;
+  }
+  /* A setting that is on or off: the box and its words on one line, the
+     whole line the target (24px tall or more). */
+  .switch {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-block-size: 1.5rem;
+  }
+  .switch > input {
+    flex: none;
+    inline-size: 1rem;
+    block-size: 1rem;
+    margin: 0;
+    accent-color: var(--accent-line);
+  }
+  /* A label above its field, close to it. */
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-inline-size: 0;
+  }
+  .label {
+    color: var(--text-muted);
+  }
+  /* A field and its one action on one line, the same height. */
+  .row {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .row > :is(input, select) {
+    flex: 1 1 auto;
+  }
+  .row > button {
+    flex: none;
+  }
+  /* CSS values are code. */
+  .code {
+    font-family: var(--mono);
+    font-size: var(--text-xs);
+  }
+  /* Style rows: only the properties the rule sets. Each row is the
+     property, one field (the raw value with the token choice attached,
+     sharing one border), and a remove button. The property column is only
+     as wide as the longest property. */
+  .styles {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+  }
+  .styles:empty {
+    display: none;
+  }
+  .property {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+  }
+  .combo {
+    position: relative;
+    display: flex;
+    min-inline-size: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: var(--field);
+  }
+  /* The field's focus ring is drawn around the whole field. */
+  .combo:has(.value:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .combo > .value {
+    flex: 1 1 auto;
+    min-block-size: calc(var(--control) - 2px);
+    border: 0;
+    background: transparent;
+  }
+  .combo > .value:focus-visible {
+    outline: none;
+  }
+  /* The token choice: a compact button-sized select at the field's end,
+     showing only its chevron; the value field shows what it wrote. */
+  .token {
+    flex: none;
+    inline-size: var(--control);
+    min-block-size: calc(var(--control) - 2px);
+    padding: 0;
+    border: 0;
+    border-inline-start: 1px solid var(--border-strong);
+    border-radius: 0 var(--r-sm) var(--r-sm) 0;
+    background: transparent;
+    color: transparent;
+    appearance: none;
+    cursor: pointer;
+  }
+  .token:hover {
+    background: var(--elevated);
+  }
+  .token:focus-visible {
+    outline-offset: -3px;
+  }
+  .token :is(option, optgroup) {
+    color: var(--text);
+    background: var(--field);
+  }
+  .chevron {
+    position: absolute;
+    inset-inline-end: calc((var(--control) - 2px - 12px) / 2);
+    inset-block-start: calc(50% - 6px);
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+  .token[hidden] + .chevron {
+    display: none;
+  }
+  /* A color swatch: the browser's own color input, drawn as a square of
+     its color at the field's start, set in from the field's edge by the
+     same 3px above, below and before it. 24px: the smallest target WCAG
+     2.2 allows. Its edge is the field's (3:1), so a white swatch in a
+     white field still reads as a control. */
+  .swatch {
+    flex: none;
+    align-self: center;
+    inline-size: 1.5rem;
+    min-inline-size: 1.5rem;
+    block-size: 1.5rem;
+    min-block-size: 1.5rem;
+    margin-inline-start: 3px;
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    background: transparent;
+    appearance: none;
+    cursor: pointer;
+  }
+  .swatch::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+  .swatch::-webkit-color-swatch {
+    border: 0;
+    border-radius: 3px;
+  }
+  .swatch::-moz-color-swatch {
+    border: 0;
+    border-radius: 3px;
+  }
+  .swatch:hover {
+    border-color: var(--text);
+  }
+  /* No color yet (a row just added): the swatch keeps its solid edge, as
+     the control it is, around a stroke for "none", never a color the
+     value is not. */
+  .swatch[data-unset] {
+    background: linear-gradient(
+      to top right,
+      transparent calc(50% - 0.75px),
+      var(--border-strong) calc(50% - 0.75px) calc(50% + 0.75px),
+      transparent calc(50% + 0.75px)
+    );
+  }
+  .swatch[data-unset]::-webkit-color-swatch {
+    opacity: 0;
+  }
+  .swatch[data-unset]::-moz-color-swatch {
+    opacity: 0;
+  }
+  /* A color no picker can hold: an empty dashed square where the swatch
+     would be, with the reason as its title. Not a control, so it has
+     neither a swatch's solid edge nor a pointer. */
+  .no-swatch {
+    flex: none;
+    align-self: center;
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+    margin-inline-start: 3px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 4px;
+  }
+  /* Under a color row's field: a swatch for each side of a light-dark()
+     value, each word directly before its swatch, and what a pick changes
+     when the value is a token. */
+  .picks {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    grid-column: 2 / -1;
+    min-inline-size: 0;
+    margin-block-end: var(--space-1);
+  }
+  .pair {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .pick {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--text-muted);
+  }
+  .pick > :is(.swatch, .no-swatch) {
+    margin-inline-start: 0;
+  }
+  .picks > .where {
+    font-size: var(--text-xs);
+  }
+  /* A row's remove button keeps a button's edge: without it, its fill is
+     too near the panel's to read as a control (e2e/contrast.spec.ts). */
+  /* A spacing row's four sides: a small button under the field opens four
+     fields in one row, each named above it. */
+  /* Under its row's field, as a color row's swatches are. */
+  .spacing {
+    display: grid;
+    grid-column: 2 / -1;
+    gap: var(--space-1);
+    min-inline-size: 0;
+  }
+  .each {
+    justify-self: start;
+    min-block-size: 1.5rem;
+    padding: 0 var(--space-2);
+    font-size: var(--text-xs);
+  }
+  /* Two by two, so a token's name fits a side's field: top and right,
+     then bottom and left. */
+  .sides {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1);
+  }
+  .sides[hidden] {
+    display: none;
+  }
+  .side {
+    display: grid;
+    gap: 2px;
+    min-inline-size: 0;
+  }
+  .side > .label {
+    font-size: var(--text-xs);
+  }
+  .side > input {
+    min-inline-size: 0;
+    inline-size: 100%;
+  }
+  .remove {
+    inline-size: var(--control);
+    padding: 0;
+    color: var(--text-muted);
+  }
+  .remove:hover {
+    color: var(--text);
+  }
+  .text {
+    min-block-size: 4.5rem;
+  }
+  /* Element actions: one row of equal buttons. */
+  /* A row of labeled buttons that share the width: each says what it does,
+     with an icon before its words; three to a row at most, so the words
+     fit in the 22rem panel and in the sheet. */
+  .buttons {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: var(--space-1);
+  }
+  .buttons > button {
+    padding-inline: var(--space-2);
+  }
+  .buttons > button > svg {
+    flex: none;
+  }
+  /* The text alignment choice: three icon buttons joined, the one in use
+     pressed. */
+  .segmented {
+    display: flex;
+    align-items: center;
+    gap: 0;
+  }
+  .segmented > .label {
+    flex: 1 1 auto;
+    color: var(--text-muted);
+  }
+  .segmented > button {
+    inline-size: var(--control);
+    padding: 0;
+    border-radius: 0;
+  }
+  .segmented > button + button {
+    margin-inline-start: -1px;
+  }
+  .segmented > button:first-of-type {
+    border-start-start-radius: var(--r-sm);
+    border-end-start-radius: var(--r-sm);
+  }
+  .segmented > button:last-of-type {
+    border-start-end-radius: var(--r-sm);
+    border-end-end-radius: var(--r-sm);
+  }
+  .segmented > button[aria-pressed="true"] {
+    position: relative;
+    border-color: var(--accent-line);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  /* The source editor: the panel's whole height, the text area taking what
+     the heading and the buttons leave. */
+  .editor {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-block-size: 0;
+  }
+  .editor-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .unsaved {
+    padding: 0 var(--space-2);
+    border-radius: 999px;
+    background: var(--elevated);
+    color: var(--text);
+    font-size: var(--text-xs);
+    line-height: 1.6;
+  }
+  .editor-field {
+    display: flex;
+    flex: 1 1 auto;
+    min-block-size: 12rem;
+  }
+  .editor-field > textarea {
+    flex: 1 1 auto;
+    inline-size: 100%;
+    padding: var(--space-2);
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+    font: var(--text-xs) / 1.55 var(--mono);
+    tab-size: 2;
+    resize: none;
+  }
+  /* One focus ring around the whole field, line numbers included, as the
+     style rows' combo draws it; not the text's own, which cut across the
+     line numbers' box. */
+  .editor-field {
+    border-radius: var(--r-sm);
+  }
+  .editor-field:has(> textarea:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .editor-field > textarea:focus-visible {
+    outline: none;
+  }
+  .editor-field > textarea[readonly] {
+    background: var(--surface);
+  }
+  /* The gutter: the text's line numbers in the same face and line height,
+     right-aligned, on the panel's fill beside the field's edge. */
+  .gutter {
+    flex: none;
+    min-inline-size: 3ch;
+    margin: 0;
+    padding: calc(var(--space-2) + var(--line)) var(--space-2);
+    overflow: hidden;
+    border: var(--line) solid var(--border-strong);
+    border-inline-end: 0;
+    border-start-start-radius: var(--r-sm);
+    border-end-start-radius: var(--r-sm);
+    background: var(--elevated);
+    color: var(--text-muted);
+    font: var(--text-xs) / 1.55 var(--mono);
+    text-align: end;
+    user-select: none;
+  }
+  .editor-read {
+    margin: 0;
+    padding: var(--space-2);
+    border-radius: var(--r-sm);
+    background: var(--elevated);
+  }
+  .origin {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .origin-line {
+    margin: 0;
+  }
+  .editor-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+  .editor-actions > .where {
+    flex: 1 1 auto;
+  }
+  .editor-actions > button {
+    padding-inline: var(--space-3);
+  }
+  /* The review: a summary, then one row per finding. */
+  .review {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .review-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .review-head > .legend {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  .review-head > button {
+    flex: none;
+  }
+  .findings {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .findings:empty,
+  .more:empty {
+    display: none;
+  }
+  /* A finding: its rule, then where (widths, file:line), then the fact. */
+  .finding {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    inline-size: 100%;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    text-align: start;
+    white-space: normal;
+  }
+  button.finding {
+    border-color: var(--border-strong);
+  }
+  .finding > span {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
+  .finding-rule {
+    font-weight: 600;
+  }
+  .finding-fact {
+    color: var(--text-muted);
+  }
+  /* Whose job it is (this page, shared, outside the project) and whether
+     it is new since the page's previous review. */
+  .finding-labels {
+    color: var(--text);
+    font-size: var(--text-xs);
+  }
+  /* Widths and file:line: code. */
+  .finding-where {
+    color: var(--text-muted);
+    font-family: var(--mono);
+    font-size: var(--text-xs);
+  }
+  .lists {
+    color: var(--text-muted);
+  }
+  .lists summary {
+    cursor: pointer;
+  }
+  .lists ul {
+    margin: var(--space-1) 0 var(--space-2);
+    padding-inline-start: var(--space-3);
+  }
+  .lists li {
+    overflow-wrap: anywhere;
+  }
+  /* A text that was refused: it is not in the file, and the note says why. */
+  input[aria-invalid="true"],
+  textarea[aria-invalid="true"] {
+    text-decoration: underline wavy var(--bad);
+  }
+  .note {
+    margin: 0;
+    color: var(--text-muted);
+  }
+  .note:empty {
+    display: none;
+  }
+  /* Each thing said is a line of its own: what was typed ends where it ends. */
+  .note p {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+  .note p + p {
+    margin-top: var(--space-2);
+  }
+</style>
+<aside
+  class="inspector"
+  id="panel"
+  aria-label="Selected element"
+  data-testid="studio-panel"
+>
+  <section
+    class="review"
+    id="compare"
+    hidden
+    aria-labelledby="compare-title"
+    data-testid="studio-compare"
+  >
+    <div class="review-head">
+      <h2 class="legend" id="compare-title" data-testid="studio-compare-title">
+        What changed
+      </h2>
+      <button type="button" id="compare-hide" data-testid="studio-compare-hide">
+        Hide
+      </button>
+    </div>
+    <p
+      class="where"
+      id="compare-summary"
+      data-testid="studio-compare-summary"
+    ></p>
+    <ol
+      class="findings"
+      id="compare-changes"
+      data-testid="studio-compare-changes"
+    ></ol>
+    <p
+      class="where"
+      id="compare-shared"
+      data-testid="studio-compare-shared"
+    ></p>
+    <button type="button" id="compare-use" data-testid="studio-compare-use">
+      Use this version
+    </button>
+  </section>
+  <section
+    class="review"
+    id="review"
+    hidden
+    aria-labelledby="review-title"
+    data-testid="studio-review"
+  >
+    <div class="review-head">
+      <h2 class="legend" id="review-title" data-testid="studio-review-title">
+        Review
+      </h2>
+      <button type="button" id="review-hide" data-testid="studio-review-hide">
+        Hide
+      </button>
+    </div>
+    <p
+      class="where"
+      id="review-summary"
+      data-testid="studio-review-summary"
+    ></p>
+    <ol
+      class="findings"
+      id="findings"
+      data-testid="studio-review-findings"
+    ></ol>
+    <p class="where more" id="review-more" data-testid="studio-review-more"></p>
+    <details class="lists" id="review-lists" data-testid="studio-review-lists">
+      <summary>What was checked, at which widths</summary>
+      <ul id="review-checked" data-testid="studio-review-checked"></ul>
+      <p class="where">Not checked:</p>
+      <ul id="review-not-checked" data-testid="studio-review-not-checked"></ul>
+      <p class="where">Widths:</p>
+      <ul id="review-widths" data-testid="studio-review-widths"></ul>
+      <p class="where">Screenshots:</p>
+      <ul id="review-shots" class="file" data-testid="studio-review-shots"></ul>
+    </details>
+  </section>
+  <section
+    class="editor"
+    id="editor"
+    hidden
+    aria-labelledby="editor-title"
+    data-testid="studio-source"
+  >
+    <div class="editor-head" data-row>
+      <h2 class="legend" id="editor-title">Source</h2>
+      <span
+        class="unsaved"
+        id="editor-unsaved"
+        hidden
+        data-testid="studio-source-unsaved"
+        >Unsaved</span
+      >
+    </div>
+    <p class="where file" id="editor-file" data-testid="studio-source-file"></p>
+    <p
+      class="editor-read"
+      id="editor-read"
+      data-testid="studio-source-read-only"
+    >
+      Shown to read. Ask your AI assistant to change this file, or turn on
+      Advanced mode to edit it here.
+    </p>
+    <label class="editor-field">
+      <span class="visually-hidden" id="editor-label">Source</span>
+      <!-- Line numbers: one per line of the text, scrolled with it. -->
+      <pre
+        class="gutter"
+        id="editor-lines"
+        aria-hidden="true"
+        data-testid="studio-source-lines"
+      ></pre>
+      <textarea
+        class="code"
+        id="editor-text"
+        spellcheck="false"
+        autocomplete="off"
+        wrap="off"
+        data-testid="studio-source-text"
+      ></textarea>
+    </label>
+    <p
+      class="where"
+      id="editor-note"
+      role="status"
+      data-testid="studio-source-note"
+    ></p>
+    <div class="editor-actions" data-row>
+      <span class="where" id="editor-keys"></span>
+      <button type="button" id="editor-close" data-testid="studio-source-close">
+        Close
+      </button>
+      <button
+        class="primary"
+        type="button"
+        id="editor-save"
+        data-testid="studio-source-save"
+      >
+        Save
+      </button>
+    </div>
+  </section>
+  <div class="empty" id="empty" data-testid="studio-inspector-empty">
+    <h2 class="heading">
+      <span data-words="simple">Click something to edit it</span
+      ><span data-words="advanced">Nothing selected</span>
+    </h2>
+    <dl class="ways">
+      <div>
+        <dt>Click</dt>
+        <dd>
+          <span data-words="simple">anything on your page to change it.</span
+          ><span data-words="advanced"
+            >selects what is under the pointer in a frame.</span
+          >
+        </dd>
+      </div>
+      <div>
+        <dt>Click again</dt>
+        <dd>
+          <span data-words="simple"
+            >on selected words to type over them. Enter keeps them; Esc puts
+            them back.</span
+          ><span data-words="advanced"
+            >on selected text to type it in place: Enter saves, Escape
+            cancels.</span
+          >
+        </dd>
+      </div>
+      <div>
+        <dt>Double-click</dt>
+        <dd>
+          <span data-words="simple">a block to change the parts inside it.</span
+          ><span data-words="advanced"
+            >selects inside a component, to change its styles.</span
+          >
+        </dd>
+      </div>
+      <div>
+        <dt>Right-click</dt>
+        <dd>
+          <span data-words="simple"
+            >for what you can do: edit, move, copy or delete.</span
+          ><span data-words="advanced"
+            >shows what you can do: edit, move, view its source.</span
+          >
+        </dd>
+      </div>
+      <div>
+        <dt>Drag</dt>
+        <dd>
+          <span data-words="simple">what you clicked to a new spot.</span
+          ><span data-words="advanced"
+            >what is selected, to put it somewhere else.</span
+          >
+        </dd>
+      </div>
+    </dl>
+  </div>
+  <div
+    class="body"
+    id="inspector"
+    hidden
+    data-about-element
+    data-testid="studio-inspector"
+  >
+    <header>
+      <h2
+        class="heading"
+        id="heading"
+        data-testid="studio-inspector-heading"
+      ></h2>
+      <p
+        class="where file"
+        id="where"
+        data-words="advanced"
+        data-testid="studio-inspector-where"
+      ></p>
+      <p
+        class="shared"
+        id="shared"
+        hidden
+        data-testid="studio-inspector-shared"
+      >
+        <span data-words="simple"
+          >Other sites that use this block change too.</span
+        ><span data-words="advanced"
+          >Shared: other sites that use this folder change too.</span
+        >
+      </p>
+    </header>
+    <!-- What made this block (src/origin.ts states the rules): one plain
+         line; in Advanced the developer's line, the file and its line,
+         and the button that opens it. -->
+    <section
+      class="origin"
+      id="origin"
+      aria-label="What made this"
+      data-testid="studio-inspector-origin"
+    >
+      <p
+        class="origin-line"
+        id="origin-plain"
+        data-words="simple"
+        data-testid="studio-inspector-origin-plain"
+      ></p>
+      <p
+        class="origin-line"
+        id="origin-advanced"
+        data-words="advanced"
+        data-testid="studio-inspector-origin-advanced"
+      ></p>
+      <div class="buttons" data-row>
+        <button
+          type="button"
+          id="origin-open"
+          data-testid="studio-inspector-origin-open"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M5.5 4 2 8l3.5 4M10.5 4 14 8l-3.5 4"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+          <span data-words="simple">See its code</span
+          ><span data-words="advanced">Open in code editor</span>
+        </button>
+      </div>
+    </section>
+    <ol
+      class="path"
+      id="path"
+      aria-label="Path"
+      data-scrolls
+      data-testid="studio-inspector-path"
+    ></ol>
+    <template id="step">
+      <li>
+        <button
+          class="step"
+          type="button"
+          data-part="step"
+          data-testid="studio-inspector-step"
+        ></button>
+      </li>
+    </template>
+    <fieldset
+      class="group"
+      id="component-group"
+      hidden
+      data-testid="studio-inspector-component"
+    >
+      <legend class="legend">
+        <span data-words="simple">Reusable block</span
+        ><span data-words="advanced">Component</span>
+      </legend>
+      <p class="where" data-words="simple">
+        Change it once and every page that uses it changes.
+      </p>
+      <p
+        class="where file"
+        data-words="advanced"
+        id="component-where"
+        data-testid="studio-inspector-component-where"
+      ></p>
+      <div class="buttons" data-row>
+        <button
+          type="button"
+          id="enter"
+          title="Select the component's own markup inside the frame, to change its styles and parts"
+          data-testid="studio-inspector-enter"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M2.5 2.5h11v11h-11zM5.5 5.5h5v5h-5z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+          <span data-words="simple">Edit its parts</span
+          ><span data-words="advanced">Edit inside</span>
+        </button>
+        <button
+          data-words="advanced"
+          type="button"
+          id="component-source"
+          title="Open the component's file in the source editor"
+          data-testid="studio-inspector-component-source"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M5.5 4 2 8l3.5 4M10.5 4 14 8l-3.5 4"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+          Open its source
+        </button>
+      </div>
+      <p
+        class="where"
+        id="slots"
+        data-words="advanced"
+        data-testid="studio-inspector-slots"
+      ></p>
+    </fieldset>
+    <fieldset
+      class="group"
+      id="position-group"
+      data-testid="studio-inspector-position"
+    >
+      <legend class="legend">Position</legend>
+      <div class="buttons" data-row>
+        <button
+          type="button"
+          id="move-back"
+          data-testid="studio-inspector-move-back"
+        ></button>
+        <button
+          type="button"
+          id="move-ahead"
+          data-testid="studio-inspector-move-ahead"
+        ></button>
+      </div>
+      <div
+        class="segmented"
+        id="align"
+        role="group"
+        aria-label="Align text"
+        hidden
+        data-row
+        data-testid="studio-inspector-align"
+      >
+        <span class="label">Align text</span>
+        <button
+          type="button"
+          data-align="left"
+          aria-pressed="false"
+          aria-label="Align text left"
+          title="Align text left"
+          data-testid="studio-inspector-align-left"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M2.5 4h11M2.5 8h7M2.5 12h9"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          data-align="center"
+          aria-pressed="false"
+          aria-label="Center text"
+          title="Center text"
+          data-testid="studio-inspector-align-center"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M2.5 4h11M4.5 8h7M3.5 12h9"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          data-align="right"
+          aria-pressed="false"
+          aria-label="Align text right"
+          title="Align text right"
+          data-testid="studio-inspector-align-right"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M2.5 4h11M6.5 8h7M4.5 12h9"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+        </button>
+      </div>
+      <div class="buttons" data-row>
+        <button
+          type="button"
+          id="duplicate"
+          title="Put a copy of it right after it"
+          data-testid="studio-inspector-duplicate"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M5.25 5.25h8.5v8.5h-8.5zM10.5 3V2.25H2.25v8.25H3"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+          <span data-words="simple">Make a copy</span
+          ><span data-words="advanced">Duplicate</span>
+        </button>
+        <button
+          data-words="advanced"
+          type="button"
+          id="view-source"
+          title="Open the file it is written in, at its line, in the source editor"
+          data-testid="studio-inspector-view-source"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M5.5 4 2 8l3.5 4M10.5 4 14 8l-3.5 4"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+          View source
+        </button>
+        <button
+          type="button"
+          id="remove"
+          title="Take it out of the file"
+          data-testid="studio-inspector-remove"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.75 9h5.5l.75-9"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+          Delete
+        </button>
+      </div>
+    </fieldset>
+    <fieldset class="group" id="text-group" hidden>
+      <legend class="legend">Text</legend>
+      <label>
+        <span class="visually-hidden">Text</span>
+        <textarea
+          class="text"
+          id="text"
+          data-testid="studio-inspector-text"
+        ></textarea>
+      </label>
+    </fieldset>
+    <fieldset class="group" id="props-group" hidden>
+      <legend class="legend">
+        <span data-words="simple">Content</span
+        ><span data-words="advanced">Props</span>
+      </legend>
+      <div class="group" id="props" data-testid="studio-inspector-props"></div>
+    </fieldset>
+    <fieldset class="group" id="settings-group" hidden>
+      <legend class="legend">Settings</legend>
+      <div
+        class="group"
+        id="settings"
+        data-testid="studio-inspector-settings"
+      ></div>
+    </fieldset>
+    <template id="setting">
+      <label class="field">
+        <span class="label" data-part="name"></span>
+        <input data-part="value" autocomplete="off" />
+        <select data-part="choice" hidden></select>
+        <span class="where" data-part="hint" hidden></span>
+      </label>
+    </template>
+    <template id="setting-switch">
+      <label class="switch">
+        <input type="checkbox" data-part="value" />
+        <span data-part="name"></span>
+      </label>
+    </template>
+    <template id="prop">
+      <label class="field">
+        <span class="label" data-part="name"></span>
+        <input data-part="value" autocomplete="off" />
+      </label>
+    </template>
+    <fieldset
+      class="group"
+      id="variant-group"
+      hidden
+      data-testid="studio-inspector-variant-group"
+    >
+      <legend class="legend">
+        <span data-words="simple">Look</span
+        ><span data-words="advanced">Variant</span>
+      </legend>
+      <p class="where" data-words="simple">
+        A look changes how this block appears, not what it says.
+      </p>
+      <label>
+        <span class="visually-hidden"
+          ><span data-words="simple">Look</span
+          ><span data-words="advanced">Variant</span></span
+        >
+        <select id="variant" data-testid="studio-inspector-variant"></select>
+      </label>
+      <form
+        class="field"
+        id="new-variant"
+        hidden
+        data-testid="studio-inspector-new-variant"
+      >
+        <label class="label" for="new-variant-name"
+          ><span data-words="simple">Name the new look</span
+          ><span data-words="advanced">New variant's name</span></label
+        >
+        <div class="row" data-row>
+          <input
+            class="code"
+            id="new-variant-name"
+            required
+            pattern="[a-z0-9]+(-[a-z0-9]+)*"
+            placeholder="featured"
+            autocomplete="off"
+            title="Lowercase letters and digits, words joined by hyphens, such as featured or on-sale."
+            data-testid="studio-inspector-new-variant-name"
+          />
+          <button
+            class="primary"
+            type="submit"
+            data-testid="studio-inspector-new-variant-make"
+          >
+            Make
+          </button>
+          <button
+            type="button"
+            id="new-variant-cancel"
+            data-testid="studio-inspector-new-variant-cancel"
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+      <p
+        class="where"
+        id="variant-where"
+        data-testid="studio-inspector-variant-where"
+      ></p>
+    </fieldset>
+    <fieldset class="group" id="style-group">
+      <legend class="legend" id="style-legend">
+        <span data-words="simple">Design</span
+        ><span data-words="advanced">Style</span>
+      </legend>
+      <p
+        class="where"
+        id="style-where"
+        data-testid="studio-inspector-style-where"
+      ></p>
+      <p
+        class="where"
+        id="tokens-note"
+        hidden
+        data-testid="studio-inspector-tokens-note"
+      ></p>
+      <div
+        class="styles"
+        id="styles"
+        data-testid="studio-inspector-styles"
+      ></div>
+      <select
+        id="add-style"
+        aria-label="Add a style"
+        data-testid="studio-inspector-add-style"
+      ></select>
+    </fieldset>
+    <template id="field">
+      <div class="property" data-row data-testid="studio-inspector-style">
+        <span
+          class="label"
+          data-part="name"
+          data-testid="studio-inspector-style-name"
+        ></span>
+        <span class="combo">
+          <input class="value code" data-part="value" autocomplete="off" />
+          <select class="token" data-part="token" hidden></select>
+          <svg
+            class="chevron"
+            width="12"
+            height="12"
+            viewBox="0 0 12 12"
+            aria-hidden="true"
+          >
+            <path
+              d="M3 4.5 6 7.5 9 4.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+        </span>
+        <button class="remove" type="button" data-part="remove">
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+            <path
+              d="M3 3l6 6M9 3l-6 6"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+        </button>
+      </div>
+    </template>
+    <template id="sides">
+      <div class="spacing" data-testid="studio-inspector-sides">
+        <button
+          class="each"
+          type="button"
+          data-part="each"
+          aria-expanded="false"
+          hidden
+        >
+          Each side
+        </button>
+        <div class="sides" data-part="sides" hidden>
+          <label class="side"
+            ><span class="label">Top</span
+            ><input class="code" data-part="side-0" autocomplete="off"
+          /></label>
+          <label class="side"
+            ><span class="label">Right</span
+            ><input class="code" data-part="side-1" autocomplete="off"
+          /></label>
+          <label class="side"
+            ><span class="label">Bottom</span
+            ><input class="code" data-part="side-2" autocomplete="off"
+          /></label>
+          <label class="side"
+            ><span class="label">Left</span
+            ><input class="code" data-part="side-3" autocomplete="off"
+          /></label>
+        </div>
+      </div>
+    </template>
+  </div>
+  <form class="field" id="insert" hidden data-testid="studio-inspector-insert">
+    <label class="legend" for="insert-name"
+      ><span data-words="simple">Add a block below this</span
+      ><span data-words="advanced">Add a component after this</span></label
+    >
+    <div class="row" data-row>
+      <select
+        id="insert-name"
+        required
+        data-testid="studio-inspector-insert-name"
+      ></select>
+      <button type="submit" data-testid="studio-inspector-insert-add">
+        Add
+      </button>
+    </div>
+  </form>
+  <form
+    class="group"
+    id="extract"
+    hidden
+    data-testid="studio-inspector-extract"
+  >
+    <h3 class="legend">
+      <span data-words="simple">Save as a reusable block</span
+      ><span data-words="advanced">Make a component</span>
+    </h3>
+    <p class="where">
+      <span data-words="simple"
+        >Use it on other pages; change it once and it changes everywhere. Its
+        words stay yours to change on each page.</span
+      ><span data-words="advanced"
+        >Moves this markup into its own file, makes each text a prop, and leaves
+        the component's tag here.</span
+      >
+    </p>
+    <div class="field">
+      <label class="label" for="extract-name">Name</label>
+      <div class="row" data-row>
+        <input
+          class="code"
+          id="extract-name"
+          required
+          pattern="[a-z][a-z0-9]*(-[a-z0-9]+)+"
+          placeholder="book-card"
+          autocomplete="off"
+          title="Lowercase words joined by hyphens, such as book-card."
+          data-testid="studio-inspector-extract-name"
+        />
+        <button
+          class="primary"
+          type="submit"
+          data-testid="studio-inspector-extract-make"
+        >
+          <span data-words="simple">Save block</span
+          ><span data-words="advanced">Make component</span>
+        </button>
+      </div>
+    </div>
+  </form>
+  <div
+    class="note"
+    id="note"
+    role="status"
+    data-testid="studio-inspector-note"
+  ></div>
+  <studio-connect />
+  <studio-articles />
+  <studio-content />
+</aside>
+<script src="studio-inspector.ts"></script>

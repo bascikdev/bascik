@@ -1,0 +1,1076 @@
+/**
+ * A Bascik project on disk, as the studio reads and writes it: its pages
+ * (`src/pages/**.html`) and its components (every root its config names in
+ * `directory.components`, `src/components` when it names none). Every name
+ * that reaches the disk is checked here first, so nothing above this module
+ * can read or write outside the pages folder, the component roots, and the
+ * project's `src`: pages and components are written, and other text files
+ * under `src` (stylesheets, shared scripts) are read and, when already
+ * there, replaced.
+ */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { constants, existsSync, realpathSync } from "node:fs";
+import {
+  copyFile,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+import { saved, textBefore } from "./saves.ts";
+import { routeOf, sortPages, TEMPLATE_NAME, isTemplate } from "./page-order.ts";
+
+export { routeOf };
+
+export interface Project {
+  /** The project's folder, absolute and with links resolved. */
+  root: string;
+  pagesDir: string;
+  /**
+   * The component roots the project's config names, in its order: absolute,
+   * with links resolved when the folder is there. A root may be outside the
+   * project (a folder shared by several sites). A new component goes in the
+   * first.
+   */
+  componentRoots: string[];
+}
+
+/** The largest page or component the studio writes: 1 MiB of text. */
+export const MAX_SOURCE_BYTES = 1024 * 1024;
+
+/**
+ * A page's name is its path under `src/pages` with `/` between folders:
+ * lowercase letters, digits, `-` and `_`, ending in `.html`. That admits no
+ * `..`, no leading `/`, no backslash and no dynamic route (`[slug].html`),
+ * which is one template for many pages and not one frame.
+ */
+const PAGE_NAME = /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*\.html$/;
+
+/** A component's name is its tag: lowercase words joined by hyphens. */
+const COMPONENT_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+
+/** The names Bascik looks for a project's config under, in its order. */
+const CONFIG_FILES = [
+  "bascik.config.js",
+  "bascik.config.mjs",
+  "bascik.config.ts",
+];
+
+/** The project's own config file, when it has one. */
+export const configFile = (root: string): string | undefined =>
+  CONFIG_FILES.map((name) => join(root, name)).find((file) => existsSync(file));
+
+/**
+ * `componentRoots` are as the config writes them, relative to the project's
+ * folder or absolute: `["src/components", "../components"]`.
+ */
+export function openProject(
+  root: string,
+  componentRoots: readonly string[] = ["src/components"],
+): Project {
+  const absolute = resolve(root);
+  if (!existsSync(join(absolute, "src", "pages"))) {
+    throw new Error(
+      `${absolute} is not a Bascik project: it has no src/pages folder.`,
+    );
+  }
+  if (componentRoots.length === 0) {
+    throw new Error("A project has at least one component root.");
+  }
+  const real = realpathSync(absolute);
+  return {
+    root: real,
+    pagesDir: join(real, "src", "pages"),
+    componentRoots: componentRoots.map((entry) => {
+      const path = resolve(real, entry);
+      // A root that is not there yet holds no link.
+      return existsSync(path) ? realpathSync(path) : path;
+    }),
+  };
+}
+
+/**
+ * The component roots the project's config names, read the way Bascik's dev
+ * server reads them: the `dev` export's `directory.components` when it has
+ * one, then the default export's, then `src/components`. A string is one
+ * root. The config is imported, as the dev server imports it.
+ */
+export async function configuredComponentRoots(
+  root: string,
+): Promise<string[]> {
+  const file = configFile(resolve(root));
+  if (!file) return ["src/components"];
+  let config: {
+    default?: { directory?: { components?: unknown } };
+    dev?: { directory?: { components?: unknown } };
+  };
+  try {
+    config = await import(pathToFileURL(file).href);
+  } catch (error) {
+    throw new Error(`${file} could not be read: ${(error as Error).message}`);
+  }
+  const named =
+    config.dev?.directory?.components ??
+    config.default?.directory?.components ??
+    "src/components";
+  const roots = typeof named === "string" ? [named] : named;
+  if (
+    !Array.isArray(roots) ||
+    roots.length === 0 ||
+    !roots.every((each) => typeof each === "string" && each !== "")
+  ) {
+    throw new Error(
+      `directory.components in ${file} is not a folder or a list of folders.`,
+    );
+  }
+  return roots;
+}
+
+/**
+ * Whether the project's config leaves attribute inheritance on
+ * (`scoping.inheritAttributes`, the `dev` export first, as the dev server
+ * reads it). A variant is picked by an attribute the tag forwards to the
+ * component's root, so with it off a variant cannot reach the root.
+ */
+export async function inheritsAttributes(root: string): Promise<boolean> {
+  const file = configFile(resolve(root));
+  if (!file) return true;
+  type Scoping = { scoping?: { inheritAttributes?: unknown } };
+  let config: { default?: Scoping; dev?: Scoping };
+  try {
+    config = await import(pathToFileURL(file).href);
+  } catch (error) {
+    throw new Error(`${file} could not be read: ${(error as Error).message}`);
+  }
+  return (
+    (config.dev?.scoping?.inheritAttributes ??
+      config.default?.scoping?.inheritAttributes) !== false
+  );
+}
+
+/** The pages folder or the component root a real path is in, if any. */
+export function editableRoot(
+  project: Project,
+  real: string,
+): { kind: "page" | "component"; root: string } | null {
+  if (isInside(project.pagesDir, real)) {
+    return { kind: "page", root: project.pagesDir };
+  }
+  const root = project.componentRoots.find((each) => isInside(each, real));
+  return root ? { kind: "component", root } : null;
+}
+
+/** True when `path` is in `dir`, both real paths. */
+const isInside = (dir: string, path: string): boolean =>
+  path.startsWith(dir + sep);
+
+/**
+ * Refuse a path that a link takes outside `dir`. The name rules already
+ * refuse `..`; this covers a folder inside the project that is a link to
+ * somewhere else. Only the part of the path that exists can be a link.
+ */
+function insideOrThrow(dir: string, path: string): string {
+  // A folder that is not there yet holds no link.
+  if (!existsSync(dir)) return path;
+  let existing = path;
+  while (!existsSync(existing)) existing = dirname(existing);
+  const real = realpathSync(existing);
+  const base = realpathSync(dir);
+  if (real !== base && !real.startsWith(base + sep)) {
+    throw new Error(`${path} is outside ${dir}.`);
+  }
+  return path;
+}
+
+export function pageFile(project: Project, page: string): string {
+  if (!PAGE_NAME.test(page)) {
+    throw new Error(
+      `"${page}" is not a page name. Use lowercase letters, digits, - and _, with / between folders, ending in .html (for example blog/first-post.html).`,
+    );
+  }
+  return insideOrThrow(project.pagesDir, join(project.pagesDir, page));
+}
+
+/** Every `.html` file under `dir`, as paths relative to it, sorted. */
+async function htmlFiles(dir: string): Promise<string[]> {
+  if (!existsSync(dir)) return [];
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".html"))
+    .map((entry) =>
+      join(entry.parentPath, entry.name)
+        .slice(dir.length + 1)
+        .split(sep)
+        .join("/"),
+    )
+    .sort();
+}
+
+/**
+ * The project's pages, Home first, error pages last (page-order.ts, R1). A
+ * file whose name is not a page name is left out, and so is a dynamic
+ * route template (listTemplates).
+ */
+export async function listPages(project: Project): Promise<string[]> {
+  const files = await htmlFiles(project.pagesDir);
+  return sortPages(files.filter((file) => PAGE_NAME.test(file)));
+}
+
+/**
+ * The project's dynamic route templates (`blog/[slug]/index.html`): one
+ * file that Bascik makes many pages from. In R1 order.
+ */
+export async function listTemplates(project: Project): Promise<string[]> {
+  const files = await htmlFiles(project.pagesDir);
+  return sortPages(
+    files.filter((file) => isTemplate(file) && TEMPLATE_NAME.test(file)),
+  );
+}
+
+/** Pages and templates together, in R1 order: what the navigator lists. */
+export async function listSitePages(project: Project): Promise<string[]> {
+  const files = await htmlFiles(project.pagesDir);
+  return sortPages(
+    files.filter(
+      (file) =>
+        PAGE_NAME.test(file) || (isTemplate(file) && TEMPLATE_NAME.test(file)),
+    ),
+  );
+}
+
+/**
+ * The file of a page or a template, for reading and framing: names as
+ * TEMPLATE_NAME admits them, inside the pages folder. Writes keep pageFile.
+ */
+export function sitePageFile(project: Project, page: string): string {
+  if (!PAGE_NAME.test(page) && !TEMPLATE_NAME.test(page)) {
+    throw new Error(
+      `"${page}" is not a page of this site. Give its path under src/pages, such as about.html or blog/[slug]/index.html.`,
+    );
+  }
+  return insideOrThrow(project.pagesDir, join(project.pagesDir, page));
+}
+
+function checkSource(source: string): void {
+  if (Buffer.byteLength(source) > MAX_SOURCE_BYTES) {
+    throw new Error("The source is larger than 1 MiB.");
+  }
+}
+
+/**
+ * What hears of each project file just before the studio writes it, for the
+ * tool call in progress (after-change.ts reads the page's build before the
+ * change, to know when the dev server has built the change).
+ */
+const writeWatch = new AsyncLocalStorage<(path: string) => Promise<void>>();
+
+/** Run `run`; `before` is called with each file just before it is written. */
+export const watchingWrites = <T>(
+  before: (path: string) => Promise<void>,
+  run: () => Promise<T>,
+): Promise<T> => writeWatch.run(before, run);
+
+let temporaries = 0;
+/** A name beside `path` that no other write in flight is using. */
+export const temporaryName = (path: string): string =>
+  `${path}.${process.pid}.${temporaries++}.tmp`;
+
+/**
+ * Write through a temporary file, so a reader never sees half a file. The
+ * save hook, if any, hears of it after (saves.ts).
+ */
+async function writeWhole(path: string, source: string): Promise<void> {
+  checkSource(source);
+  await writeWatch.getStore()?.(path);
+  const before = await inTurn(path, async () => {
+    await mkdir(dirname(path), { recursive: true });
+    const held = await textBefore(path);
+    const temporary = temporaryName(path);
+    try {
+      await writeFile(temporary, source);
+      await rename(temporary, path);
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw error;
+    }
+    return held;
+  });
+  await saved(path, before, source);
+}
+
+/** True when the error says the file is not there. */
+export const isMissing = (error: unknown): boolean =>
+  (error as NodeJS.ErrnoException).code === "ENOENT";
+
+/** Why the disk refused, in plain words. */
+const REFUSALS: Record<string, string> = {
+  EACCES: "no permission",
+  EPERM: "no permission",
+  EROFS: "the disk is read-only",
+  ENOSPC: "the disk is full",
+  EDQUOT: "the disk is full",
+  EBUSY: "another program is using it",
+};
+
+/** A failed read, write or delete's reason, for a person's message. */
+export function reasonOf(error: unknown): string {
+  const { code, message } = error as NodeJS.ErrnoException;
+  if (code === undefined) return message;
+  return REFUSALS[code] ?? `the disk refused it, error ${code}`;
+}
+
+const turns = new Map<string, Promise<unknown>>();
+/**
+ * Run `job` after the ones already changing the file at `path`, so in this
+ * process a save and a delete of the same file never overlap. Another
+ * process (an agent's MCP server, an editor) does not wait here.
+ */
+async function inTurn<T>(path: string, job: () => Promise<T>): Promise<T> {
+  const run = (turns.get(path) ?? Promise.resolve()).then(job);
+  const settled = run.catch(() => undefined);
+  turns.set(path, settled);
+  try {
+    return await run;
+  } finally {
+    if (turns.get(path) === settled) turns.delete(path);
+  }
+}
+
+/**
+ * Run `job` holding the turn of every file in `paths`. They are taken in one
+ * order, whoever asks, so two such jobs never wait for each other.
+ */
+export const inTurns = <T>(
+  paths: readonly string[],
+  job: () => Promise<T>,
+): Promise<T> =>
+  [...new Set(paths)]
+    .sort()
+    .reduceRight<() => Promise<T>>(
+      (inner, path) => () => inTurn(path, inner),
+      job,
+    )();
+
+/**
+ * Put `after` in the file at `path` in place of `before`, which is what was
+ * read, through a temporary file, and only when the file still holds
+ * `before`: an editor or another agent may have saved or deleted it while
+ * the change was worked out. Otherwise nothing is written and the error is
+ * `stale`, which says what to do.
+ */
+export async function writeIfUnchanged(
+  path: string,
+  before: string,
+  after: string,
+  stale: string,
+): Promise<void> {
+  checkSource(after);
+  if (after === before) return;
+  await writeWatch.getStore()?.(path);
+  await inTurn(path, async () => {
+    const temporary = temporaryName(path);
+    try {
+      await writeFile(temporary, after);
+      if ((await readFile(path, "utf8")) !== before) throw new Error(stale);
+      await rename(temporary, path);
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw isMissing(error) ? new Error(stale) : error;
+    }
+  });
+  await saved(path, before, after);
+}
+
+/** What `deleteIfUnchanged` says: how a person knows the file, that it
+    changed since it was read, and that it is not there. */
+interface DeleteWords {
+  name: string;
+  stale: string;
+  gone: string;
+}
+
+/**
+ * Delete the file at `path`, only while it still holds `before`, which is
+ * what was read: otherwise nothing is deleted and the error is `stale`. A
+ * file that is not UTF-8 text is refused too: undo and the save hook keep
+ * its text, which could not bring it back byte for byte. The save hook, if
+ * any, hears of it after.
+ *
+ * The file is moved aside and read again there before it is deleted, so a
+ * save another process makes meanwhile is never deleted unseen: it is put
+ * back, unless a newer file has taken its place.
+ */
+export async function deleteIfUnchanged(
+  path: string,
+  before: string,
+  { name, stale, gone }: DeleteWords,
+): Promise<void> {
+  const expected = Buffer.from(before);
+  await inTurn(path, async () => {
+    const aside = temporaryName(path);
+    try {
+      const bytes = await readFile(path);
+      if (bytes.toString("utf8") !== before) throw new Error(stale);
+      if (!bytes.equals(expected)) {
+        throw new Error(
+          `${name} has characters that are not UTF-8 text, so Undo could not bring it back exactly. It was not deleted: delete the file by hand.`,
+        );
+      }
+      await rename(path, aside);
+    } catch (error) {
+      if (isMissing(error)) throw new Error(gone);
+      if ((error as NodeJS.ErrnoException).code === undefined) throw error;
+      throw new Error(
+        `${name} could not be deleted (${reasonOf(error)}). Nothing was changed.`,
+      );
+    }
+    let problem = "";
+    try {
+      if (!(await removeAside(aside, path, expected))) problem = stale;
+    } catch (error) {
+      if (error instanceof NotPutBack) throw error;
+      problem = `${name} could not be deleted (${reasonOf(error)}). Nothing was changed.`;
+    }
+    if (problem !== "") throw new Error(problem);
+  });
+  await saved(path, before, null);
+}
+
+/** Remove the file moved from `path` to `aside` if it holds `expected`; if
+    not, a save got there first: put it back, and answer false. It is put
+    back when it cannot be removed, too. */
+async function removeAside(
+  aside: string,
+  path: string,
+  expected: Buffer,
+): Promise<boolean> {
+  let removed = false;
+  try {
+    if ((await readFile(aside)).equals(expected)) {
+      await rm(aside);
+      removed = true;
+    }
+  } finally {
+    if (!removed) await putBack(aside, path);
+  }
+  return removed;
+}
+
+/** A file's text, or null when there is no file. */
+export async function textOf(path: string): Promise<string | null> {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+}
+
+/**
+ * Write `text` to a temporary file beside `path`, making the folder when it
+ * is not there, and answer its name. `path` itself is not touched.
+ */
+export async function writeBeside(path: string, text: string): Promise<string> {
+  const temporary = temporaryName(path);
+  await mkdir(dirname(path), { recursive: true });
+  try {
+    await writeFile(temporary, text);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  return temporary;
+}
+
+/**
+ * Make the file at `path` hold `after` where it holds `before` (null: no
+ * file), or answer false and leave it. `temporary` is what `writeBeside`
+ * made: it holds `after` (nothing, for a delete), and is gone afterwards.
+ * For undo, inside `inTurns`: nothing in this process can come between the
+ * look and the change. Of another process's save, a delete and a file put
+ * back lose nothing; a file replaced has the same moment `writeIfUnchanged`
+ * has.
+ */
+export async function putInPlace(
+  temporary: string,
+  path: string,
+  before: string | null,
+  after: string | null,
+): Promise<boolean> {
+  let movedAside = false;
+  try {
+    if ((await textOf(path)) !== before) return false;
+    if (after === null) {
+      await rename(path, temporary);
+      movedAside = true;
+    } else if (before !== null) await rename(temporary, path);
+    else await copyFile(temporary, path, constants.COPYFILE_EXCL);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "EEXIST" || (after === null && isMissing(error))) return false;
+    throw error;
+  } finally {
+    // Moved aside, it is the person's own file: removeAside looks after it.
+    if (!movedAside) {
+      await rm(temporary, { force: true }).catch(() => undefined);
+    }
+  }
+  return !movedAside || removeAside(temporary, path, Buffer.from(before ?? ""));
+}
+
+/** The one failure of a delete that leaves the file out of its place. */
+export class NotPutBack extends Error {}
+
+/** Move a file back to its name, unless a newer file has it. A copy, since
+    a rename would replace that file. */
+async function putBack(aside: string, path: string): Promise<void> {
+  try {
+    await copyFile(aside, path, constants.COPYFILE_EXCL);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      throw new NotPutBack(
+        `${basename(path)} was not deleted, but it could not be put back in its place either (${reasonOf(error)}). Its words are in ${basename(aside)}, beside it.`,
+      );
+    }
+  }
+  // The words are back in their place: a copy left behind loses nothing.
+  await rm(aside, { force: true }).catch(() => undefined);
+}
+
+export function pageExists(project: Project, page: string): boolean {
+  return existsSync(pageFile(project, page));
+}
+
+export async function readPage(
+  project: Project,
+  page: string,
+): Promise<string> {
+  const file = pageFile(project, page);
+  if (!existsSync(file)) throw new Error(`There is no page ${page}.`);
+  return readFile(file, "utf8");
+}
+
+export async function writePage(
+  project: Project,
+  page: string,
+  source: string,
+): Promise<void> {
+  await writeWhole(pageFile(project, page), source);
+}
+
+export async function deletePage(
+  project: Project,
+  page: string,
+): Promise<void> {
+  const file = pageFile(project, page);
+  if (!existsSync(file)) throw new Error(`There is no page ${page}.`);
+  const before = await inTurn(file, async () => {
+    const held = await textBefore(file);
+    try {
+      await rm(file);
+    } catch (error) {
+      throw new Error(
+        isMissing(error)
+          ? `There is no page ${page}.`
+          : `${page} could not be deleted (${reasonOf(error)}).`,
+      );
+    }
+    return held;
+  });
+  await saved(file, before, null);
+}
+
+export interface ComponentFile {
+  name: string;
+  /**
+   * Relative to the project, with `/` between folders. A component in a
+   * root outside the project starts with `../`.
+   */
+  path: string;
+}
+
+/**
+ * The project's components: each `.html` file under each component root,
+ * in the roots' order. O(files in the roots).
+ */
+export async function listComponents(
+  project: Project,
+): Promise<ComponentFile[]> {
+  const found: ComponentFile[] = [];
+  for (const root of project.componentRoots) {
+    for (const file of await htmlFiles(root)) {
+      const name = file.slice(file.lastIndexOf("/") + 1, -".html".length);
+      if (!COMPONENT_NAME.test(name)) continue;
+      found.push({
+        name,
+        path: relative(project.root, join(root, file)).split(sep).join("/"),
+      });
+    }
+  }
+  return found;
+}
+
+/**
+ * Where a component's template is: the file that already has that name, in
+ * whichever root holds it, or `<name>/<name>.html` in the first root for a
+ * new one. Two files with the same name are refused, as Bascik refuses them:
+ * either could be meant.
+ */
+export async function componentFile(
+  project: Project,
+  name: string,
+): Promise<string> {
+  if (!COMPONENT_NAME.test(name)) {
+    throw new Error(
+      `"${name}" is not a component name. Use lowercase words joined by hyphens (for example book-card).`,
+    );
+  }
+  const existing = (await listComponents(project)).filter(
+    (component) => component.name === name,
+  );
+  if (existing.length > 1) {
+    throw new Error(
+      `Two component files define <${name}>: ${existing.map((each) => each.path).join(" and ")}. Rename one.`,
+    );
+  }
+  const first = project.componentRoots[0]!;
+  const path = existing[0]
+    ? join(project.root, existing[0].path)
+    : join(first, name, `${name}.html`);
+  const root = existing[0]
+    ? project.componentRoots.find((each) => path.startsWith(each + sep))!
+    : first;
+  return insideOrThrow(root, path);
+}
+
+export async function readComponent(
+  project: Project,
+  name: string,
+): Promise<string> {
+  const file = await componentFile(project, name);
+  if (!existsSync(file)) throw new Error(`There is no component ${name}.`);
+  return readFile(file, "utf8");
+}
+
+export async function writeComponent(
+  project: Project,
+  name: string,
+  source: string,
+): Promise<void> {
+  await writeWhole(await componentFile(project, name), source);
+}
+
+/**
+ * Where a file of a component the project does not have yet goes:
+ * `<first component root>/<component>/<path>`. Refuses a name that is not a
+ * component's, a path that is not plain names joined by `/`, a path that
+ * leaves the folder through a link, and a file that is already there.
+ */
+export function newComponentFile(
+  project: Project,
+  component: string,
+  path: string,
+): string {
+  const parts = path.split("/");
+  if (
+    !COMPONENT_NAME.test(component) ||
+    parts.some((part) => !/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(part))
+  ) {
+    throw new Error(
+      `"${component}/${path}" is not a component's file the studio can write.`,
+    );
+  }
+  const first = project.componentRoots[0]!;
+  const file = insideOrThrow(first, join(first, component, ...parts));
+  if (existsSync(file)) {
+    throw new Error(
+      `${relative(project.root, file).split(sep).join("/")} is already there, and the studio does not write over it. Nothing was written.`,
+    );
+  }
+  return file;
+}
+
+/** Write one file of a new component (see newComponentFile). Returns the file. */
+export async function addComponentFile(
+  project: Project,
+  component: string,
+  path: string,
+  source: string,
+): Promise<string> {
+  const file = newComponentFile(project, component, path);
+  await writeWhole(file, source);
+  return file;
+}
+
+/**
+ * Take back files addComponentFile wrote in a call that then failed, and
+ * the folders that leaves empty. A file that cannot be removed is left and
+ * returned, for the error to name.
+ */
+export async function removeAddedFiles(
+  files: readonly string[],
+): Promise<string[]> {
+  const left: string[] = [];
+  for (const file of files) {
+    try {
+      const before = await textBefore(file);
+      await rm(file);
+      await saved(file, before, null);
+      // Only an empty folder goes; one that holds anything stays.
+      await rmdir(dirname(file)).catch(() => {});
+    } catch {
+      left.push(file);
+    }
+  }
+  return left;
+}
+
+/**
+ * The name a copy of a page gets when none is given: under `drafts/`, the
+ * page's name and the first free number. `index.html` gives
+ * `drafts/index-1.html`; a copy of that draft gives `drafts/index-2.html`.
+ * Looks at up to 1000 names, far more drafts than a canvas holds.
+ */
+export function draftName(project: Project, page: string): string {
+  const base = page
+    .slice(page.lastIndexOf("/") + 1, -".html".length)
+    .replace(/-\d+$/, "");
+  for (let number = 1; number <= 1000; number++) {
+    const name = `drafts/${base}-${number}.html`;
+    if (!pageExists(project, name)) return name;
+  }
+  throw new Error(`There are too many drafts of ${page}. Delete some.`);
+}
+
+/** Copy a page to a new page. Refuses a name that is taken. */
+export async function copyPage(
+  project: Project,
+  page: string,
+  as?: string,
+): Promise<string> {
+  // Read first: a page that is not there is the error to report.
+  const source = await readPage(project, page);
+  const name = as ?? draftName(project, page);
+  if (pageExists(project, name)) {
+    throw new Error(`There is already a page ${name}.`);
+  }
+  await writePage(project, name, source);
+  return name;
+}
+
+/** Files of the project's `src` a person or an agent may read as text. */
+const TEXT_FILE = /\.(html|css|ts|js|mjs|json|md|txt|svg)$/;
+/** The most files listed: more than a site's `src` holds. */
+const MAX_FILES = 2000;
+
+/** A component root as list_components writes paths: from the project's folder. */
+const shownRoot = (project: Project, root: string): string =>
+  relative(project.root, root).split(sep).join("/");
+
+/**
+ * The folders read_file and edit_file reach, as said in their errors: `src`
+ * (paths from it) and every component root outside `src` (paths from the
+ * project's folder, as list_components shows them).
+ */
+function allowedFolders(project: Project): string {
+  const outside = project.componentRoots
+    .map((root) => shownRoot(project, root))
+    .filter((root) => root !== "src" && !root.startsWith("src/"));
+  return [
+    "src (give the path from src, such as pages/css/styles.css)",
+    ...outside.map(
+      (root) =>
+        `${root}/ (give the path as list_components shows it, such as ${root}/site-header/links.ts)`,
+    ),
+  ].join(" and ");
+}
+
+/**
+ * A text file an agent may read or replace: a path from `src`, or a path
+ * from the project's folder that starts with a component root outside
+ * `src` (`../components/site-header/links.ts`, the companion files beside a
+ * shared component). No `..` beyond the root's own prefix, no absolute
+ * path, a text file only, and its real path (links followed) inside `src`
+ * or inside that root. Returns the file and the name it is shown by.
+ */
+function sourceFile(
+  project: Project,
+  path: string,
+): { file: string; shown: string } {
+  const refuse = (): never => {
+    throw new Error(
+      `"${path}" is not a text file the studio can reach. It reaches text files in ${allowedFolders(project)}.`,
+    );
+  };
+  if (path.startsWith("/") || path.includes("\\") || !TEXT_FILE.test(path)) {
+    return refuse();
+  }
+  for (const root of project.componentRoots) {
+    const prefix = shownRoot(project, root) + "/";
+    if (prefix.startsWith("src/") || !path.startsWith(prefix)) continue;
+    const rest = path.slice(prefix.length);
+    if (rest.split("/").includes("..")) return refuse();
+    return { file: linkInside(root, join(root, rest)), shown: path };
+  }
+  if (path.split("/").includes("..")) return refuse();
+  const src = join(project.root, "src");
+  return { file: linkInside(src, join(src, path)), shown: `src/${path}` };
+
+  /** insideOrThrow, with a message that names the path as it was given. */
+  function linkInside(dir: string, file: string): string {
+    try {
+      return insideOrThrow(dir, file);
+    } catch {
+      throw new Error(
+        `"${path}" leads outside its folder through a link. The studio reaches text files in ${allowedFolders(project)}.`,
+      );
+    }
+  }
+}
+
+/**
+ * Every text file under `src`, as paths from it, then every text file in
+ * each component root outside `src`, as paths from the project's folder
+ * (`../components/site-header/links.ts`), sorted. O(files).
+ */
+export async function listFiles(project: Project): Promise<string[]> {
+  const textFiles = async (dir: string): Promise<string[]> => {
+    if (!existsSync(dir)) return [];
+    const entries = await readdir(dir, {
+      recursive: true,
+      withFileTypes: true,
+    });
+    return entries
+      .filter((entry) => entry.isFile() && TEXT_FILE.test(entry.name))
+      .map((entry) =>
+        relative(dir, join(entry.parentPath, entry.name)).split(sep).join("/"),
+      );
+  };
+  const src = join(project.root, "src");
+  const found = (await textFiles(src)).sort();
+  for (const root of project.componentRoots) {
+    const shown = shownRoot(project, root);
+    if (shown === "src" || shown.startsWith("src/")) continue;
+    found.push(
+      ...(await textFiles(root)).map((file) => `${shown}/${file}`).sort(),
+    );
+  }
+  return found.slice(0, MAX_FILES);
+}
+
+/** Read a text file under `src` or beside a component: a stylesheet, a shared script, a page. */
+export async function readSourceFile(
+  project: Project,
+  path: string,
+): Promise<string> {
+  const { file, shown } = sourceFile(project, path);
+  if (!existsSync(file)) throw new Error(`There is no file ${shown}.`);
+  if ((await stat(file)).size > MAX_SOURCE_BYTES) {
+    throw new Error(`${shown} is larger than 1 MiB.`);
+  }
+  return readFile(file, "utf8");
+}
+
+/** Replace a text file under `src` or beside a component that is already there. */
+export async function writeSourceFile(
+  project: Project,
+  path: string,
+  source: string,
+): Promise<string> {
+  const { file, shown } = sourceFile(project, path);
+  if (!existsSync(file)) throw new Error(`There is no file ${shown}.`);
+  await writeWhole(file, source);
+  return shown;
+}
+
+/**
+ * Replace a text file, as `writeSourceFile`, only when it still holds
+ * `before` (what the editor opened): otherwise nothing is written and the
+ * error says so. Returns the name it is shown by.
+ */
+export async function writeSourceFileIfUnchanged(
+  project: Project,
+  path: string,
+  before: string,
+  after: string,
+): Promise<string> {
+  const { file, shown } = sourceFile(project, path);
+  if (!existsSync(file)) throw new Error(`There is no file ${shown}.`);
+  await writeIfUnchanged(
+    file,
+    before,
+    after,
+    `${shown} changed since you opened it. Copy your changes, close it and open it again.`,
+  );
+  return shown;
+}
+
+/** Where a running canvas writes down the address of the project's dev server. */
+export const serverFile = (project: Project): string =>
+  join(project.root, ".bascik", "studio", "server.json");
+
+/**
+ * The code editor's and read_file/write_file's reach over the whole project
+ * (Collin, 14 Dec 2026: "all the code has to be able to be there ... the
+ * whole code editor"): any text file under the project's folder, by its
+ * path from that folder (`src/pages/index.html`, `bascik.config.ts`,
+ * `scripts/feed.ts`, `content/posts/hello.md`), and the files of component
+ * roots outside it (`../components/site-header/links.ts`). Refused, and
+ * why:
+ * - a name or folder starting with `.` (`.env`, which holds secrets;
+ *   `.git`; `.bascik`, the tools' own state);
+ * - `node_modules` (installed code, not the site's) and `dist` (build
+ *   output, written again by every build);
+ * - an absolute path, a backslash, `..` past a component root's prefix, a
+ *   link that leads outside, a file that is not text (by extension);
+ * - more than 1 MiB.
+ */
+const PROJECT_TEXT_FILE =
+  /\.(html|css|ts|mts|cts|js|mjs|cjs|json|jsonc|md|txt|svg|xml|yml|yaml|toml)$/;
+const DENIED_FOLDERS = new Set(["node_modules", "dist"]);
+
+export function projectFile(
+  project: Project,
+  path: string,
+): { file: string; shown: string } {
+  if (path.startsWith("../")) return sourceFile(project, path);
+  const parts = path.split("/");
+  const refuse = (why: string): never => {
+    throw new Error(`"${path}" is not a file the studio can reach: ${why}`);
+  };
+  if (path === "" || path.startsWith("/") || path.includes("\\")) {
+    refuse(
+      "give its path from the project's folder, such as src/pages/index.html.",
+    );
+  }
+  if (parts.some((part) => part === "" || part === "." || part === "..")) {
+    refuse("give its path from the project's folder, without . or .. parts.");
+  }
+  if (parts.some((part) => part.startsWith("."))) {
+    refuse(
+      "files and folders starting with . (such as .env) are left out; they hold secrets and tools' own state.",
+    );
+  }
+  if (DENIED_FOLDERS.has(parts[0]!)) {
+    refuse(
+      `${parts[0]} is not the site's own code (installed packages or build output).`,
+    );
+  }
+  if (!PROJECT_TEXT_FILE.test(path)) {
+    refuse(
+      "only text files (pages, styles, scripts, config, Markdown, JSON, SVG) are reached.",
+    );
+  }
+  try {
+    return {
+      file: insideOrThrow(project.root, join(project.root, ...parts)),
+      shown: path,
+    };
+  } catch {
+    return refuse("it leads outside the project's folder through a link.");
+  }
+}
+
+/** Read a project file (projectFile's reach). */
+export async function readProjectFile(
+  project: Project,
+  path: string,
+): Promise<string> {
+  const { file, shown } = projectFile(project, path);
+  if (!existsSync(file)) throw new Error(`There is no file ${shown}.`);
+  if ((await stat(file)).size > MAX_SOURCE_BYTES) {
+    throw new Error(`${shown} is larger than 1 MiB.`);
+  }
+  return readFile(file, "utf8");
+}
+
+/**
+ * Write a project file whole, making it and its folders when they are not
+ * there (projectFile's reach). Returns whether it was made, and the name.
+ */
+export async function writeProjectFile(
+  project: Project,
+  path: string,
+  source: string,
+): Promise<{ shown: string; created: boolean }> {
+  const { file, shown } = projectFile(project, path);
+  const created = !existsSync(file);
+  await writeWhole(file, source);
+  return { shown, created };
+}
+
+/**
+ * Replace a project file only when it still holds `before` (what the editor
+ * opened), as writeSourceFileIfUnchanged does for `src`.
+ */
+export async function writeProjectFileIfUnchanged(
+  project: Project,
+  path: string,
+  before: string,
+  after: string,
+): Promise<string> {
+  const { file, shown } = projectFile(project, path);
+  if (!existsSync(file)) throw new Error(`There is no file ${shown}.`);
+  await writeIfUnchanged(
+    file,
+    before,
+    after,
+    `${shown} changed since you opened it. Copy your changes, close it and open it again.`,
+  );
+  return shown;
+}
+
+/**
+ * Every file projectFile reaches under the project's folder, by path from
+ * it, sorted; then the files of component roots outside it, as listFiles
+ * names them. At most MAX_FILES. O(files).
+ */
+export async function listProjectFiles(project: Project): Promise<string[]> {
+  const found: string[] = [];
+  const walk = async (dir: string, prefix: string): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true });
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
+      if (found.length >= MAX_FILES) return;
+      if (entry.name.startsWith(".")) continue;
+      const path = prefix + entry.name;
+      if (entry.isDirectory()) {
+        if (prefix === "" && DENIED_FOLDERS.has(entry.name)) continue;
+        await walk(join(dir, entry.name), `${path}/`);
+      } else if (entry.isFile() && PROJECT_TEXT_FILE.test(entry.name)) {
+        found.push(path);
+      }
+    }
+  };
+  await walk(project.root, "");
+  const outside = (await listFiles(project)).filter((file) =>
+    file.startsWith("../"),
+  );
+  return [...found, ...outside].slice(0, MAX_FILES);
+}
+
+/**
+ * A path as read_file and edit_file took it before the project-wide reach
+ * (from `src`: `pages/css/styles.css`), or as they take it now (from the
+ * project's folder: `src/pages/css/styles.css`, `bascik.config.ts`). The
+ * rule: a path starting with `/` (refused by the reach) or `../`, or whose first part is a file or folder
+ * at the project's root, is from the project's folder; any other is from
+ * `src`.
+ */
+export function fromProjectOrSrc(project: Project, path: string): string {
+  const first = path.split("/")[0]!;
+  if (
+    path.startsWith("/") ||
+    path.startsWith("../") ||
+    (first !== "" && existsSync(join(project.root, first)))
+  ) {
+    return path;
+  }
+  return `src/${path}`;
+}

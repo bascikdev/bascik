@@ -1,0 +1,12 @@
+# Read by `docker build -f studio/Dockerfile .` (BuildKit) in place of a
+# .dockerignore at the root.
+**/node_modules
+**/.git
+.git
+**/dist
+**/.bascik
+**/test-results
+**/playwright-report
+studio/.try
+docs/.cache
+**/*.log
