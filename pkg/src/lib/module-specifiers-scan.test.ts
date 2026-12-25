@@ -88,3 +88,44 @@ describe("char-code predicates are exhaustively equivalent to their regexes over
     });
   }
 });
+
+describe("scanScript: whether the code reads the clock", () => {
+  it.each([
+    "new Date()",
+    "new Date().getFullYear()",
+    "new Date( /* now */ )",
+    "new Date(\n  // now\n)",
+    "const now = new Date;",
+    "Date()",
+    "new globalThis.Date()",
+    "Date.now()",
+    "const clock = Date.now;",
+    "Temporal.Now.plainDateISO()",
+    "const year = (at: Date = new Date()): number => at.getFullYear();",
+    "html`&copy; ${new Date().getFullYear()}`",
+  ])("%s does", (code) => {
+    expect(scanScript(code).readsClock).toBe(true);
+  });
+
+  it.each([
+    "new Date(0)",
+    "new Date(`2026-12-24`)",
+    'new Date("2026-12-24")',
+    "new Date(post.date)",
+    "Date.parse(post.date)",
+    "Date.UTC(2026, 0)",
+    "post.date instanceof Date",
+    "const at = (when: Date) => when.getFullYear();",
+    'Temporal.PlainDate.from("2026-12-24")',
+    "calendar.Now",
+    "getDate()",
+    "// new Date()",
+    "/* Date.now() */",
+    '"new Date() and Date.now()"',
+    "'Temporal.Now'",
+    "`<code>new Date()</code>`",
+    "/Date.now()/",
+  ])("%s does not", (code) => {
+    expect(scanScript(code).readsClock).toBe(false);
+  });
+});

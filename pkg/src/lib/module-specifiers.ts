@@ -347,22 +347,51 @@ export const findCallArgumentStringLiterals = (
 ): ModuleSpecifier[] =>
   callArgumentLiteralsFromTokens(tokenizeJavaScript(source));
 
+/**
+ * True when the code reads the current time: `new Date()` or `Date()` with no
+ * argument, `new Date` without parentheses, `Date.now`, or `Temporal.Now`.
+ * `new Date(value)` does not count, nor do words in a comment, a string or the
+ * text of a template literal: none of them is an identifier token.
+ */
+const readsClockInTokens = (source: string, tokens: Token[]): boolean =>
+  tokens.some((token, index) => {
+    if (token.type !== "identifier") return false;
+    const next = tokens[index + 1];
+    const afterNext = tokens[index + 2];
+    if (token.value === "Temporal")
+      return next?.value === "." && afterNext?.value === "Now";
+    if (token.value !== "Date") return false;
+    if (next?.value === ".") return afterNext?.value === "now";
+    if (next?.value !== "(") return tokens[index - 1]?.value === "new";
+    // Numbers and template literals are not tokens, so read what is written
+    // between the parentheses.
+    return (
+      afterNext?.value === ")" &&
+      source
+        .slice(next.end, afterNext.start)
+        .replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "")
+        .trim() === ""
+    );
+  });
+
 export interface ScriptScan {
   moduleSpecifiers: ModuleSpecifier[];
   callArgumentLiterals: ModuleSpecifier[];
+  /** Whether the code reads the current time. */
+  readsClock: boolean;
 }
 
 /**
- * Tokenize `source` once and derive both the module specifiers and the
- * call-argument string literals from the same token array. Equivalent to
- * calling `findModuleSpecifiers` and `findCallArgumentStringLiterals`
- * separately, at half the lexing cost. Dependency extraction needs both.
+ * Tokenize `source` once and derive the module specifiers, the call-argument
+ * string literals and whether it reads the clock from the same token array.
+ * Dependency extraction needs all three.
  */
 export const scanScript = (source: string): ScriptScan => {
   const tokens = tokenizeJavaScript(source);
   return {
     moduleSpecifiers: moduleSpecifiersFromTokens(tokens),
     callArgumentLiterals: callArgumentLiteralsFromTokens(tokens),
+    readsClock: readsClockInTokens(source, tokens),
   };
 };
 

@@ -530,9 +530,7 @@ Component CSS can live in a `<style>` block inside the component or in a `.css` 
 
 They work the same: Bascik scopes the CSS, writes it once per page however many instances there are, and moves it into the page `<head>`, so no `<style>` tags are left in the body.
 
-If a component contains multiple `<style>` tags or both a paired `.css` file and inline `<style>` tags, Bascik combines all stylesheets before scoping.
-
-> **Readability & Maintainability:** While Bascik supports multiple `<style>` tags in a single component file, using multiple `<style>` tags (or mixing an inline `<style>` tag with a companion `.css` file) is not recommended for readability and maintainability. Choose one stylesheet pattern per component.
+Bascik combines several `<style>` tags, or `<style>` tags and a paired `.css` file, before scoping. One pattern per component is easier to read and maintain.
 
 Use paired files for most components so the HTML and CSS stay easy to scan. Inline `<style>` tags are convenient when keeping a small component in a single file is preferred.
 

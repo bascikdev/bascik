@@ -1,8 +1,13 @@
 /**
+ * What a build script prints can change while no file of the site does.
+ *
  * A build script's helper imports a package. After the package changes, or a
  * nearer copy of it is added, the next save of the page shows the new output in
  * a REAL dev server that stays up: Node remembers what it resolved for the life
  * of the process, and Bascik keeps package identities between saves.
+ *
+ * A script that reads the clock runs again on the next save too: of its page,
+ * or, for a component's build-once script, of any component.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -103,7 +108,14 @@ const page = (heading: string): string => `<!doctype html>
 </html>
 `;
 
-describe("dev server: packages imported by a build script's helper", () => {
+const clockPage = (heading: string): string => `<!doctype html>
+<html lang="en">
+  <head><title>${heading}</title></head>
+  <body><printed-at></printed-at><book-note></book-note></body>
+</html>
+`;
+
+describe("dev server: build script output that changes with no file changed", () => {
   let root: string;
   let server: DevServer | undefined;
 
@@ -138,6 +150,13 @@ describe("dev server: packages imported by a build script's helper", () => {
 export const title = () => "<cite>" + value + "</cite>";`,
     );
     await write("site/src/pages/index.html", page("Books"));
+    await write(
+      "site/src/components/printed-at.html",
+      `<p><script data-bascik-build>export default () => "at " + Date.now() + ".";</script>
+<script data-bascik-build-once>export default () => "once " + Date.now() + ".";</script></p>`,
+    );
+    await write("site/src/components/book-note.html", "<p>First note</p>");
+    await write("site/src/pages/clock.html", clockPage("Clock"));
     server = await startDevServer(join(root, "site"));
   }, 120000);
 
@@ -163,5 +182,28 @@ export const title = () => "<cite>" + value + "</cite>";`,
     expect(await save("Second save"), server!.logs()).toContain(
       "<cite>Middlemarch</cite>",
     );
+  }, 90000);
+
+  it("prints the time of the last save from a component's script", async () => {
+    const url = `${server!.base}/clock`;
+    const printedAt = (body: string) => Number(/at (\d+)\./.exec(body)?.[1]);
+    const booted = printedAt(await getBody(url));
+    expect(booted, server!.logs()).toBeGreaterThan(0);
+
+    const saving = Date.now();
+    await write("site/src/pages/clock.html", clockPage("Saved"));
+    const saved = await until(url, (body) =>
+      body.includes("<title>Saved</title>"),
+    );
+    expect(printedAt(saved), server!.logs()).toBeGreaterThanOrEqual(saving);
+  }, 90000);
+
+  it("runs a component's build-once clock script again when another component is saved", async () => {
+    const url = `${server!.base}/clock`;
+    const saving = Date.now();
+    await write("site/src/components/book-note.html", "<p>Second note</p>");
+    const saved = await until(url, (body) => body.includes("Second note"));
+    const once = Number(/once (\d+)\./.exec(saved)?.[1]);
+    expect(once, server!.logs()).toBeGreaterThanOrEqual(saving);
   }, 90000);
 });

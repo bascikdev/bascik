@@ -2448,6 +2448,76 @@ describe("build-script output cache", () => {
     expect(jsonWrites.length).toBe(0);
   });
 
+  describe("a script that reads the clock", () => {
+    const COMPONENT = "src/components/site-footer.html";
+    const YEAR =
+      "<script data-bascik-build>export default () => String(new Date().getFullYear())</script>";
+    const run = (script: string, page: string) =>
+      executeBuildScripts(script, page, null, {
+        sourceFile: COMPONENT,
+        pageFile: page,
+      });
+    const cacheFiles = (mock: { mock: { calls: any[][] } }) =>
+      mock.mock.calls.filter(([path]) => String(path).includes("script-cache"));
+
+    it("runs once for the pages that share it, and neither reads nor writes the disk cache", async () => {
+      state.readsPageContext = false;
+      resolveWith("2026");
+      mockWriteFile.mockClear();
+      mockReadFile.mockClear();
+      expect(await run(YEAR, "src/pages/index.html")).toBe("2026");
+      expect(await run(YEAR, "src/pages/about.html")).toBe("2026");
+      expect(mockExecFile).toHaveBeenCalledTimes(1);
+      expect(cacheFiles(mockWriteFile)).toEqual([]);
+      expect(cacheFiles(mockReadFile)).toEqual([]);
+    });
+
+    it("runs again after an edit to any file, while other scripts keep their output", async () => {
+      state.readsPageContext = false;
+      const plain =
+        "<script data-bascik-build>export default () => 'Emma'</script>";
+      resolveSequence([
+        { result: "2026" },
+        { result: "Emma" },
+        { result: "2027" },
+      ]);
+      expect(await run(YEAR + plain, "src/pages/index.html")).toBe("2026Emma");
+      clearBuildScriptCaches("src/pages/about.html");
+      expect(await run(YEAR + plain, "src/pages/index.html")).toBe("2027Emma");
+      expect(cacheHooks.reverseIndexHasStaleKeys()).toBe(false);
+    });
+
+    it("is found through a helper's helper, but not in a file that is not a module", async () => {
+      const files: Record<string, string> = {
+        "src/lib/site.ts": 'export { year } from "./year.ts";',
+        "src/lib/year.ts":
+          "export const year = () => new Date().getFullYear();",
+        "content/dates.md":
+          "Call `new Date()` or Date.now().\n\n    new Date()",
+      };
+      mockReadFile.mockImplementation(async (path: string) => {
+        const name = Object.keys(files).find((file) =>
+          String(path).replace(/\\/g, "/").endsWith(file),
+        );
+        if (!name) throw new Error("ENOENT");
+        return files[name];
+      });
+      resolveWith("out");
+      mockWriteFile.mockClear();
+      await run(
+        '<script data-bascik-build>import { year } from "../lib/site.ts"; export default () => String(year())</script>',
+        "src/pages/index.html",
+      );
+      expect(cacheFiles(mockWriteFile)).toEqual([]);
+
+      await run(
+        '<script data-bascik-build>export default () => render(readFileSync("content/dates.md", "utf8"))</script>',
+        "src/pages/index.html",
+      );
+      expect(cacheFiles(mockWriteFile)).toHaveLength(1);
+    });
+  });
+
   it("classifies a member-expression dynamic import as non-cacheable (runs every build, no write)", async () => {
     // `import(foo.bar)`, `import(pkg.method())`, and `import(x[0])` are
     // identifier-prefixed member expressions whose argument is computed at
