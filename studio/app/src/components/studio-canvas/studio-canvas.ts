@@ -980,18 +980,24 @@ const handed = new Set<string>();
 // element still selected, so no key acts on that one. Its page may only be
 // about to load again ("going", below): it is handed the press, and stays for
 // it. A page that is gone does not hear it, and says it left instead.
-canvas.addEventListener("mousedown", (event) => {
+// A right press is its `contextmenu`, which some systems send at the release.
+for (const type of ["mousedown", "contextmenu"] as const)
+  canvas.addEventListener(type, pressOnWaiting);
+function pressOnWaiting(event: MouseEvent): void {
   const [id, waiting] =
     [...shown].find(([, { element }]) => element === event.target) ?? [];
   if (!id || !waiting || !("waiting" in waiting.element.dataset)) return;
   if (waiting.gaveUp) return;
   handTo("elsewhere");
-  if (!waiting.ready || event.button !== 0) return pressLost(id);
+  const menu = event.type === "contextmenu";
+  if (menu) event.preventDefault();
+  else if (event.button === 2) return;
+  if (!waiting.ready || (!menu && event.button !== 0)) return pressLost(id);
   handed.add(id);
   const { x, y } = onPageOf(id, event.clientX, event.clientY);
   const page = part<HTMLIFrameElement>(waiting.element, "view").contentWindow;
-  if (page) tell({ type: "press", x, y, detail: event.detail }, page);
-});
+  if (page) tell({ type: "press", x, y, detail: event.detail, menu }, page);
+}
 /** No page had the press: nothing is selected, and it is said. It is not made
  * later: another element may be at that point once the page is drawn. */
 function pressLost(id: string): void {
@@ -1427,6 +1433,7 @@ function tell(
     x?: number;
     y?: number;
     detail?: number;
+    menu?: boolean;
   },
   only?: Window,
 ): void {

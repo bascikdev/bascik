@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { PORT } from "../playwright.config.ts";
 import { bascikBin } from "../src/routes.ts";
 import { textHash } from "../src/source.ts";
-import { choose, zoomOf } from "./menu.ts";
+import { choose, holdDrawings, zoomOf } from "./menu.ts";
 
 // Highlighted words are never a block: the Delete key removes a block only
 // when the last thing done was choosing it, by a click that did not move or
@@ -753,6 +753,54 @@ test.describe("by touch", () => {
     await expect.poll(shop).not.toContain("Poetry");
   });
 
+  test("a click that does not say it is a finger's does nothing after a long press, and what comes next is used", async ({
+    page,
+  }) => {
+    await show(page, SHOP);
+    const longPress = async () => {
+      const lift = await touch(page, "Poetry");
+      await expect(remove(page)).toBeVisible();
+      await lift();
+    };
+    await longPress();
+    await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+      "Poetry by the window, new every week.",
+    );
+    await view(page)
+      .getByText("Poetry")
+      .evaluate((element) =>
+        element.dispatchEvent(
+          new MouseEvent("click", {
+            bubbles: true,
+            cancelable: true,
+            detail: 1,
+          }),
+        ),
+      );
+    await expect(view(page).locator("[contenteditable]")).toHaveCount(0);
+    await expect(remove(page)).toBeVisible();
+    // The mouse, the keyboard, and a press on the page as it is about to load.
+    await click(page, "evenings");
+    await expect(heading(page)).toHaveText("<h1>");
+    await longPress();
+    await view(page).getByRole("link", { name: "Opening" }).press("Enter");
+    await expect(heading(page)).toHaveText("<a>");
+    await longPress();
+    const at = middle(await boxOf(page, "evenings"));
+    const drawAgain = await holdDrawings(page);
+    await view(page)
+      .locator("main")
+      .evaluate(() => location.reload());
+    await expect(page.getByTestId("studio-frame")).toHaveAttribute(
+      "data-waiting",
+      "",
+    );
+    await page.mouse.click(...at);
+    await expect(heading(page)).toHaveText("<h1>");
+    await drawAgain();
+    await ready(page);
+  });
+
   // Before the studio's own half second or after it: phones differ.
   for (const after of [300, 650])
     test(`a long press the browser has its own event for, after ${after} ms, opens the menu once`, async ({
@@ -802,6 +850,14 @@ test.describe("by touch", () => {
       await expect(remove(page)).toHaveCount(0);
       if (moved) await lift();
     }
+    // Words the page itself moves by touch: the browser takes no scroll of it.
+    await view(page)
+      .getByText("Poetry")
+      .evaluate((element) => (element.style.touchAction = "none"));
+    const lift = await touch(page, "Poetry", 60);
+    await page.waitForTimeout(900);
+    await expect(remove(page)).toHaveCount(0);
+    await lift();
     expect(files()).toEqual(original);
   });
 });

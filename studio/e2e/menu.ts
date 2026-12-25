@@ -40,6 +40,27 @@ export async function choose(
   await item.click();
 }
 
+/** Hold what the studio's page does at its next drawings, as on a slow computer:
+ * a page about to load again is told to go two drawings on. Answers with what
+ * lets them happen. */
+export async function holdDrawings(page: Page): Promise<() => Promise<void>> {
+  await page.evaluate(() => {
+    const draw = window.requestAnimationFrame;
+    const waiting: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (each) => waiting.push(each);
+    Object.assign(window, {
+      drawAgain: () => {
+        window.requestAnimationFrame = draw;
+        for (const each of waiting) draw(each);
+      },
+    });
+  });
+  return () =>
+    page.evaluate(() =>
+      (window as unknown as { drawAgain: () => void }).drawAgain(),
+    );
+}
+
 /** The canvas's zoom, from the readout in the header (1 for 100%). */
 export async function zoomOf(page: Page): Promise<number> {
   return (

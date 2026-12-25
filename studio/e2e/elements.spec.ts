@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseSource, textHash, walk } from "../src/source.ts";
-import { choose, openPages, removeFrames } from "./menu.ts";
+import { choose, holdDrawings, openPages, removeFrames } from "./menu.ts";
 import {
   RELOAD_TRIES,
   reloadDelay,
@@ -961,6 +961,11 @@ test("a page being drawn again takes no click until the studio's script runs in 
   );
   await expect(page.getByTestId("studio-inspector")).toBeHidden();
   await page.keyboard.press("Delete");
+  // A right click is said to be lost, too.
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, {
+    button: "right",
+  });
+  await expect(status).toHaveText(STILL_LOADING);
   release();
   await drawn(page);
   // Ready again: a right click opens the menu.
@@ -1024,18 +1029,7 @@ test("a click on a page that is about to load again is made there, a double clic
   page,
 }) => {
   await selectCard(page, "Ada Okafor", "Practical Type Systems");
-  // The canvas tells the page to go two drawings on: hold those.
-  await page.evaluate(() => {
-    const draw = window.requestAnimationFrame;
-    const waiting: FrameRequestCallback[] = [];
-    window.requestAnimationFrame = (each) => waiting.push(each);
-    Object.assign(window, {
-      drawAgain: () => {
-        window.requestAnimationFrame = draw;
-        for (const each of waiting) draw(each);
-      },
-    });
-  });
+  const drawAgain = await holdDrawings(page);
   const main = shelf(page).locator("main");
   await main.evaluate((main) => {
     main.dataset.old = "";
@@ -1056,12 +1050,49 @@ test("a click on a page that is about to load again is made there, a double clic
   await expect(heading).toHaveText("<p>");
   await expect(page.getByTestId("studio-canvas-status")).toHaveText("");
   await expect(main).toHaveAttribute("data-old", "");
-  await page.evaluate(() =>
-    (window as unknown as { drawAgain: () => void }).drawAgain(),
-  );
+  await drawAgain();
   await expect(main).not.toHaveAttribute("data-old");
   await drawn(page);
   await expect(heading).toHaveText("<p>");
+});
+
+test("a right click on a page that is about to load again opens the menu there, which stays as it loads", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  const drawAgain = await holdDrawings(page);
+  const main = shelf(page).locator("main");
+  await main.evaluate((main) => {
+    main.dataset.old = "";
+    location.reload();
+  });
+  await expect(shelfFrame(page)).toHaveAttribute("data-waiting", "");
+  const ada = (await shelf(page).getByText("Ada Okafor").boundingBox())!;
+  // The browser's own menu does not open over the studio's.
+  await page.evaluate(() =>
+    document.addEventListener("contextmenu", (event) => {
+      document.body.dataset.browserMenu = String(!event.defaultPrevented);
+    }),
+  );
+  await page.mouse.click(ada.x + ada.width / 2, ada.y + ada.height / 2, {
+    button: "right",
+  });
+  const menu = page.getByTestId("studio-context-menu");
+  await expect(menu).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-browser-menu",
+    "false",
+  );
+  await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
+    "Practical Type Systems",
+  );
+  await expect(page.getByTestId("studio-canvas-status")).toHaveText("");
+  await expect(main).toHaveAttribute("data-old", "");
+  await drawAgain();
+  await expect(main).not.toHaveAttribute("data-old");
+  await drawn(page);
+  await menu.getByTestId("studio-context-delete").click();
+  await expect.poll(source).toBe(without(ADA));
 });
 
 test("an open right-click menu stays while its page is drawn again, and its items still work", async ({
@@ -1683,6 +1714,39 @@ for (const press of ["a frame that is still loading", "a frame's title"])
     release();
     await drawn(page);
   });
+
+test("a press on a page that is loading stays said once the words typed on another page are saved", async ({
+  page,
+}) => {
+  await typeOver(page, linkIn(page), LINK);
+  await page.keyboard.type("All about");
+  const save = await hold(page, "POST");
+  const release = await hold(page, "GET", "**/in-frame.js*");
+  const about = page
+    .getByTestId("studio-frame")
+    .filter({ hasText: "about.html" });
+  const asked = page.waitForRequest(/\/in-frame\.js/);
+  await about
+    .frameLocator("iframe")
+    .locator("main")
+    .evaluate(() => location.reload());
+  await asked;
+  const box = (await about.boundingBox())!;
+  const sent = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" && request.url().endsWith("/api/element"),
+  );
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await sent;
+  const status = page.getByTestId("studio-canvas-status");
+  await expect(status).toHaveText(STILL_LOADING);
+  save();
+  await expect.poll(source).toBe(withLink("All about"));
+  release();
+  // The saved words are drawn: the studio has had the answer.
+  await drawn(page);
+  await expect(status).toHaveText(STILL_LOADING);
+});
 
 test("after Enter or Escape in the words the keys stay text, so Delete deletes nothing, and Undo works", async ({
   page,
