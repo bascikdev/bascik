@@ -155,11 +155,13 @@ export const createSourceCycle = (options: {
         for (const entry of matching.filter((entry) => entry.phase === "post"))
           await runEntry(entry);
         if (!hadError && !closed) {
+          // One said again goes to the end: `file-built` is said after each
+          // file, and a tab it reloads must not be reloaded by a later page's
+          // `transpiled` too.
           for (const [event, payload] of publications) {
-            heldPublications.set(`${event}:${JSON.stringify(payload)}`, [
-              event,
-              payload,
-            ]);
+            const key = `${event}:${JSON.stringify(payload)}`;
+            heldPublications.delete(key);
+            heldPublications.set(key, [event, payload]);
           }
           if (pending.size === 0) {
             // A held reload whose page a newer job has claimed since is

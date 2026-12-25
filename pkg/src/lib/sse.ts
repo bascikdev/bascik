@@ -28,6 +28,11 @@ export interface SseClient {
   showsErrorsOf: (sourcePath: string) => boolean;
   /** The source files (resolved paths) whose errors were sent to the tab since it loaded. */
   shownErrorsOf: Set<string>;
+  /**
+   * The tab's page was stored while the tab shows an error of its file. The
+   * tab reloads when that build ends: see `broadcastError` for one that fails.
+   */
+  hasNewerPage: boolean;
   isDraining: boolean;
   lastActive: number;
   /** Bound to keep `isDraining` in sync with a single drain subscription. */
@@ -162,6 +167,7 @@ export class SseManager {
       openPagePath: openPagePath ?? null,
       showsErrorsOf,
       shownErrorsOf: new Set(),
+      hasNewerPage: false,
       isDraining: false,
       lastActive: this.clock.now(),
       drainListener: () => {},
@@ -256,6 +262,12 @@ export class SseManager {
     }
   }
 
+  public sendReload(client: SseClient): void {
+    client.shownErrorsOf.clear();
+    client.hasNewerPage = false;
+    this.send(client, `data: reload ${this.getNextGeneration()}\n\n`);
+  }
+
   /** `pages` are the source files of the pages it is about, if any. */
   public sendError(
     client: SseClient,
@@ -271,13 +283,17 @@ export class SseManager {
    * the pages it stopped: those tabs reload when the page is mended, which
    * takes the overlay away. An error that is not about pages (an exec
    * script) goes to every tab.
+   *
+   * A tab whose own page was stored by the build that failed reloads instead,
+   * and is told the error, which still stands, when it connects again.
    */
   public broadcastError(error: SseBuildError, pages?: string[]): void {
     if (this.destroyed) return;
     for (const client of this.clients.values()) {
       const shown = pages?.filter(client.showsErrorsOf);
       if (shown?.length === 0) continue;
-      this.sendError(client, error, shown);
+      if (shown && client.hasNewerPage) this.sendReload(client);
+      else this.sendError(client, error, shown);
     }
   }
 

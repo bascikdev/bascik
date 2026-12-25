@@ -2210,6 +2210,8 @@ test.describe("Dev Server reloads the page a tab holds, once per edit", () => {
       expectOneLoad: (text: string) => Promise<void>;
       resetLoads: () => void;
     }) => Promise<void>,
+    /** Runs after the pages of each edit, and holds their reloads until then. */
+    hasPostScript = false,
   ): Promise<void> => {
     const projectDir = await mkdtemp(join(tmpdir(), "bascik-page-names-"));
     const writePage = async (name: string, content: string): Promise<void> => {
@@ -2224,6 +2226,14 @@ test.describe("Dev Server reloads the page a tab holds, once per edit", () => {
         `export default { base: "${base}" };\n`,
         "utf8",
       );
+    if (hasPostScript) {
+      await writeFile(join(projectDir, "post.js"), "", "utf8");
+      await writeFile(
+        join(projectDir, "bascik.config.js"),
+        'export default { pipeline: { exec: [{ script: "post.js", phase: "post", watch: "src/" }] } };\n',
+        "utf8",
+      );
+    }
     for (const [name, content] of Object.entries(pages))
       await writePage(name, content);
 
@@ -2540,6 +2550,81 @@ test.describe("Dev Server reloads the page a tab holds, once per edit", () => {
         }
         expect(home.loads).toBe(0);
         for (const { tab } of tabs) await tab.close();
+      },
+    );
+  });
+
+  test("several tabs load once when one component edit mends their pages and a post script watches it", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const card = "../components/x-card";
+    const paths = ["/", "/about", "/books"];
+    const withCard = html("<x-card></x-card>");
+    await withProject(
+      page,
+      "",
+      {
+        index: withCard,
+        about: withCard,
+        books: withCard,
+        [card]: h1("Card"),
+      },
+      async ({ url, writePage }) => {
+        const tabs = await openTabs(page, paths.map(url));
+        await writePage(
+          card,
+          '<script data-bascik-build>throw new Error("made-up failure")</script>',
+        );
+        for (const { tab } of tabs)
+          await expect(overlayOf(tab)).toBeVisible({ timeout: 15000 });
+        await writePage(card, h1("Card mended"));
+        for (const { tab } of tabs)
+          await expect(tab.getByTestId("heading")).toHaveText("Card mended", {
+            timeout: 15000,
+          });
+        await page.waitForTimeout(700);
+        for (const { tab, loads } of tabs) {
+          expect(loads).toBe(1);
+          await expect(overlayOf(tab)).toHaveCount(0);
+          await tab.close();
+        }
+      },
+      true,
+    );
+  });
+
+  test("a tab on a page that builds follows every save while another page of its template fails", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    /** Persuasion throws when `fails`. */
+    const template = (edition: string, fails: boolean): string =>
+      html(`<script data-bascik-routes>
+  export default () => ["emma", "persuasion"].map((slug) => ({ params: { slug } }));
+</script>
+<script data-bascik-build>
+  export default () => {
+    const { params } = JSON.parse(process.env.BASCIK_ROUTE);
+    if (${fails} && params.slug === "persuasion") throw new Error("made-up failure");
+    return \`<h1 data-testid="heading">\${params.slug}, ${edition}</h1>\`;
+  };
+</script>`);
+    await withProject(
+      page,
+      "",
+      { index: heading("Home"), "books/[slug]": template("first", false) },
+      async ({ writePage, open, expectOneLoad }) => {
+        expect(await open("/books/emma")).toBe(200);
+        await expectOneLoad("emma, first");
+        for (const edition of ["second", "third", "fourth"]) {
+          await writePage("books/[slug]", template(edition, true));
+          await expectOneLoad(`emma, ${edition}`);
+          await expect(overlayOf(page)).toBeVisible({ timeout: 15000 });
+        }
+        await writePage("books/[slug]", template("mended", false));
+        await expectOneLoad("emma, mended");
+        await expect(overlayOf(page)).toHaveCount(0);
       },
     );
   });

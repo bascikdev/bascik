@@ -315,6 +315,37 @@ describe("source-owned phase cycles", () => {
     cycle.close();
   });
 
+  // The server reloads a tab at `file-built` when its error is gone, and
+  // would reload it again for a later `transpiled` of its page.
+  it("sends a held file-built once, after every held reload", async () => {
+    vi.useFakeTimers();
+    const emitter = new EventEmitter();
+    const sent: string[] = [];
+    emitter.on("transpiled", (page: string) => sent.push(page));
+    emitter.on("file-built", () => sent.push("file-built"));
+    const cycle = createSourceCycle({
+      entries: [{ script: "post.ts", phase: "post", watch: ["src/"] }],
+      run: async () => {},
+      compile: async (_paths, publish) => {
+        for (const page of ["index.html", "about.html", "books.html"]) {
+          publish("transpiled", page);
+          publish("file-built");
+        }
+      },
+      emitter,
+    });
+    cycle.enqueue("src/components/x-card.html");
+    await vi.advanceTimersByTimeAsync(50);
+    await cycle.idle();
+    expect(sent).toEqual([
+      "index.html",
+      "about.html",
+      "books.html",
+      "file-built",
+    ]);
+    cycle.close();
+  });
+
   it("emits a publication chosen by publishEarly while compilation is still running, and holds the rest", async () => {
     vi.useFakeTimers();
     const emitter = new EventEmitter();

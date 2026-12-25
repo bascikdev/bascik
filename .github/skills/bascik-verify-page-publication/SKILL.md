@@ -13,7 +13,7 @@ The check is `pkg/src/lib/processing-publication.interleavings.test.ts`, a Vites
 
 ## What is verified
 
-**The promise.** After you save or delete a page in dev, the page the dev server holds in memory, the reload it sends, and the file in dist/ never go back to content older than your newest save, and a deleted page is never stored again, whatever order the rebuild jobs finish in (`processing.ts:642-648`, `676-671`, `756-776`, `1737-1755`, `1875-1891`).
+**The promise.** After you save or delete a page in dev, the page the dev server holds in memory, the reload it sends, and the file in dist/ never go back to content older than your newest save, and a deleted page is never stored again, whatever order the rebuild jobs finish in (`processing.ts:642-648`, `670-671`, `774-776`, `1750-1755`, `1889-1891`).
 
 "Older" means built from an earlier page save, an earlier site-nav save, or without the site-footer after it was added. Each rule's exact sentence is in the `Rule` objects of the check (`NoStepBack` and the rest).
 

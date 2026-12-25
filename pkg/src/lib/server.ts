@@ -1354,20 +1354,22 @@ export const createRequestHandler = () => {
           );
         };
 
-        // A stored page reloads its tab, unless the tab shows an error of the
-        // page's file: the end of a good build of that file does then (below).
-        const isReadyToShow = (relativePagePath: string): boolean => {
-          if (!isOpenPage(relativePagePath)) return false;
+        const sendReload = () => sseManager.sendReload(client);
+
+        // A stored page reloads its tab. While the tab shows an error of the
+        // page's file, the end of the file's build does: a good one through
+        // `fileBuiltHandler` below, a failed one in `broadcastError`.
+        const showStoredPage = (
+          relativePagePath: string,
+          reload: () => void,
+        ): void => {
+          if (!isOpenPage(relativePagePath)) return;
           const file = mem.getPageExact(
             getHttpPath(relativePagePath),
           )?.absolutePagePath;
-          return !file || !client.shownErrorsOf.has(resolve(file));
-        };
-
-        const sendReload = () => {
-          client.shownErrorsOf.clear();
-          const gen = sseManager.getNextGeneration();
-          sseManager.send(client, `data: reload ${gen}\n\n`);
+          if (file && client.shownErrorsOf.has(resolve(file)))
+            client.hasNewerPage = true;
+          else reload();
         };
 
         const eventHandler = ({
@@ -1375,14 +1377,12 @@ export const createRequestHandler = () => {
         }: {
           relativePagePath: string;
         }) => {
-          if (res.destroyed || !isReadyToShow(relativePagePath)) return;
-          sendReload();
+          if (!res.destroyed) showStoredPage(relativePagePath, sendReload);
         };
 
         // An error stands until a build of its file has ended well, all of
         // its pages stored; every tab that shows it then reloads once.
         const fileBuiltHandler = () => {
-          if (res.destroyed) return;
           if (
             [...client.shownErrorsOf].some((file) => !mem.hasBuildError(file))
           )
@@ -1423,7 +1423,7 @@ export const createRequestHandler = () => {
         }: {
           relativePagePath: string;
         }) => {
-          if (isReadyToShow(relativePagePath)) sendBootReload();
+          showStoredPage(relativePagePath, sendBootReload);
         };
 
         // A page already in memory during boot is served for real, and the

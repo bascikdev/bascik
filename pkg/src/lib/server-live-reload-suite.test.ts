@@ -741,6 +741,37 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
         expect(sent(RELOAD)).toHaveLength(1);
       });
 
+      it.each([
+        ["on that page", "page=/books/emma&at=/books/emma", 1],
+        ["on the page that says it did not build", "boot=1&at=/books/emma", 1],
+        ["on another page of the template", "page=/404&at=/books/evelina", 0],
+      ])(
+        "reloads a tab %s when a build that stored the page fails, and tells it the error when it connects again",
+        async (_tab, query, reloads) => {
+          const { sent } = await tabShowing(query, TEMPLATE);
+          fire("page-stored", { relativePagePath: "pages/books/emma.html" });
+          fire("transpiled", { relativePagePath: "pages/books/emma.html" });
+          expect(sent(RELOAD)).toHaveLength(0);
+          failNow(TEMPLATE);
+          expect(sent(RELOAD)).toHaveLength(reloads);
+          expect(sent(ERROR)).toHaveLength(2 - reloads);
+          // A failed build with nothing new for the tab.
+          failNow(TEMPLATE);
+          expect(sent(RELOAD)).toHaveLength(reloads);
+        },
+      );
+
+      it("an error that is not about pages does not end the wait", async () => {
+        const { sent } = await tabShowing(
+          "page=/books/emma&at=/books/emma",
+          TEMPLATE,
+        );
+        fire("transpiled", { relativePagePath: "pages/books/emma.html" });
+        fire("build-error", { message: "An exec script failed" });
+        expect(sent(RELOAD)).toHaveLength(0);
+        expect(sent(ERROR)).toHaveLength(2);
+      });
+
       it("reloads no tab that shows no error", async () => {
         const { sent } = await connect("page=/404&at=/books/persuasion");
         fire("transpiled", { relativePagePath: "pages/books/emma.html" });
