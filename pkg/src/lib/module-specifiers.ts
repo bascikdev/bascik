@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { REGEX_PRECEDING_KEYWORDS } from "./js-minifier.ts";
+import { regexLiteralEnd } from "./js-literal-spans.ts";
 
 export interface ModuleSpecifier {
   start: number;
@@ -63,15 +65,6 @@ export const __tokenizeStatsForTests = {
   },
 };
 
-const REGEX_PRECEDING_IDENTIFIERS = new Set([
-  "case",
-  "delete",
-  "return",
-  "throw",
-  "typeof",
-  "void",
-  "yield",
-]);
 const CONTROL_HEAD_KEYWORDS = new Set([
   "catch",
   "for",
@@ -86,6 +79,19 @@ interface DelimiterContext {
   character: "(" | "{" | "[";
   allowsRegexAfterClose: boolean;
 }
+
+/**
+ * Whether the operator at `index`, which follows a value, leaves it a value: `++`, `--`, or
+ * TypeScript's `!`. A `/` after one divides.
+ */
+const isPostfixOperator = (source: string, index: number): boolean => {
+  const character = source[index];
+  if (character === "!") return !isSpaceCode(source.charCodeAt(index - 1));
+  return (
+    (character === "+" || character === "-") &&
+    (source[index + 1] === character || source[index - 1] === character)
+  );
+};
 
 const tokenizeJavaScript = (source: string): Token[] => {
   __tokenizeStatsForTests.tokenizeCalls++;
@@ -169,29 +175,7 @@ const tokenizeJavaScript = (source: string): Token[] => {
       }
 
       if (character === "/" && canStartRegex) {
-        index++;
-        let inCharacterClass = false;
-        while (index < source.length) {
-          if (source[index] === "\\") {
-            index += 2;
-          } else if (source[index] === "[") {
-            inCharacterClass = true;
-            index++;
-          } else if (source[index] === "]") {
-            inCharacterClass = false;
-            index++;
-          } else if (source[index] === "/" && !inCharacterClass) {
-            index++;
-            while (
-              index < source.length &&
-              isAlphaCode(source.charCodeAt(index))
-            )
-              index++;
-            break;
-          } else {
-            index++;
-          }
-        }
+        index = regexLiteralEnd(source, index);
         canStartRegex = false;
         statementExpected = false;
         continue;
@@ -208,7 +192,9 @@ const tokenizeJavaScript = (source: string): Token[] => {
           start: tokenStart,
           end: index,
         });
-        canStartRegex = REGEX_PRECEDING_IDENTIFIERS.has(value);
+        // `post.default / 2` divides a property: only a bare keyword is one.
+        canStartRegex =
+          source[tokenStart - 1] !== "." && REGEX_PRECEDING_KEYWORDS.has(value);
         statementExpected = STATEMENT_PREFIX_KEYWORDS.has(value);
         continue;
       }
@@ -270,7 +256,7 @@ const tokenizeJavaScript = (source: string): Token[] => {
             : undefined;
         canStartRegex = delimiter?.allowsRegexAfterClose ?? false;
         statementExpected = canStartRegex;
-      } else {
+      } else if (canStartRegex || !isPostfixOperator(source, index)) {
         canStartRegex = true;
         statementExpected = character === ";";
       }

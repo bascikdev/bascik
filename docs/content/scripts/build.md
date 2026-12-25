@@ -565,7 +565,7 @@ A build script that reads the current time runs again in every build, so the yea
 
 Words in a comment or a string do not count. A helper module counts as a whole, whichever of its functions the script calls.
 
-Pages that share a script's output still share it within one build: on a Mac, a year in the footer of 1,000 pages adds about 0.3 seconds. A script that reads both the clock and its page runs for every page in every build, which adds about 4 seconds. Read the clock in a script of its own to avoid that.
+Pages that share a script's output still share it within one build: on a Mac, a year in the footer of 1,000 pages adds a few tenths of a second. A script that reads both the clock and its page runs for every page in every build, which adds several seconds. Read the clock in a script of its own to avoid that.
 
 Bascik does not see a clock read inside a package, or by another route such as `Intl.DateTimeFormat().format()` with no argument. List such a script in [`scripts.cache.exclude`](#invalidation-limits-cache-exclusions).
 

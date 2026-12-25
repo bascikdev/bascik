@@ -103,6 +103,15 @@ describe("scanScript: whether the code reads the clock", () => {
     "Temporal.Now.plainDateISO()",
     "const year = (at: Date = new Date()): number => at.getFullYear();",
     "html`&copy; ${new Date().getFullYear()}`",
+    // A `/` after a value divides, whatever closes the value.
+    "const x = a! / 2; const y = new Date().getFullYear(); // z",
+    "i++ / 2; const y = new Date(); a / b",
+    "i-- / 2; const y = new Date(); a / b",
+    "post.default / 2; const y = new Date(); a / b",
+    // A regular expression ends at its line, closed or not.
+    "const x = {} + /a\nconst y = new Date();\nconst z = a / b;",
+    "const x = /[/\r\nconst y = new Date();",
+    "const x = /a\\\nconst y = new Date();\nconst z = a / b;",
   ])("%s does", (code) => {
     expect(scanScript(code).readsClock).toBe(true);
   });
@@ -125,6 +134,14 @@ describe("scanScript: whether the code reads the clock", () => {
     "'Temporal.Now'",
     "`<code>new Date()</code>`",
     "/Date.now()/",
+    "ok && !/Date.now()/.test(code)",
+    "ok\n!/Date.now()/.test(code)",
+    "if (a) b(); else /Date.now()/.test(code)",
+    "a !== /Date.now()/",
+    "a!=/Date.now()/",
+    "a + /Date.now()/.source",
+    "++/Date.now()/.lastIndex",
+    "/[/]Date.now()/",
   ])("%s does not", (code) => {
     expect(scanScript(code).readsClock).toBe(false);
   });
