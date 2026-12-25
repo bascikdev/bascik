@@ -106,16 +106,17 @@ describe("pages-headers", () => {
     );
   });
 
-  it("has no pages.dev rule now that the Pages project is deleted, and never sends noindex for a path", () => {
+  it("has no pages.dev rule now that the Pages project is deleted, and sends noindex for no path but the Markdown copies", () => {
     const headers = pagesHeaders([]);
     expect(headers).not.toContain("pages.dev");
-    // Path-only rules apply to every host, including bascik.dev, so noindex must never be path-only.
-    const pathOnlyBlocks = headers
-      .split("\n\n")
-      .filter((block) => block.startsWith("/"));
-    expect(pathOnlyBlocks.some((block) => block.includes("X-Robots-Tag"))).toBe(
-      false,
-    );
+    // Path-only rules apply to every host, including bascik.dev, so noindex must never reach a page.
+    const rules = parseHeaderRules(siteHeaders());
+    expect(
+      headersForPath(rules, "/assets/docs/scripts/build.md")["x-robots-tag"],
+    ).toEqual(["noindex"]);
+    expect(
+      siteUrls().filter((url) => headersForPath(rules, url)["x-robots-tag"]),
+    ).toEqual([]);
   });
 
   it("keeps every workers.dev host (Worker preview URLs) out of search results without touching the custom domain", () => {

@@ -1,6 +1,14 @@
 // Unit tests for the pure functions in the public agent skills' scripts and the starter site's helpers.
 // The end-to-end checks (copy, build, lint, audit) are in examples.integration.test.ts.
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -8,6 +16,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +27,7 @@ import {
   componentTagOf,
   destinationFor,
   loadBundle,
+  missingSiteFacts,
   selectFiles,
   withLibImports,
 } from "../../skills/bascik/scripts/add-example.mjs";
@@ -39,7 +49,10 @@ import {
   resolveLink,
   siteOriginOf,
 } from "../../skills/bascik/scripts/check-links.mjs";
-import { analyzeTokens } from "../../skills/bascik-components/scripts/check-tokens.mjs";
+import {
+  analyzeTokens,
+  propertiesSetInMarkup,
+} from "../../skills/bascik-components/scripts/check-tokens.mjs";
 import {
   postSource,
   slugify,
@@ -61,6 +74,24 @@ const { footerLinks } = await import(
 );
 const { absoluteUrl, jsonLd, seo } = await starter("src/lib/seo.ts");
 const bundle = await createExamplesBundle(examplesDir);
+
+// create-bascik's sources, outside this tsconfig too.
+const { TEMPLATES } = await import(
+  fileURLToPath(new URL("../../create/src/templates.ts", import.meta.url))
+);
+/** The src/lib/site.ts a new project made from this template has. */
+const siteFileOf = (template: string): string =>
+  TEMPLATES.find(({ name }: { name: string }) => name === template)
+    .files({ siteName: "Harbor Lane Books" })
+    .find(([path]: [string]) => path === "src/lib/site.ts")[1];
+const templatesWithoutSite = [
+  "docs",
+  "landing",
+  "portfolio",
+  "shop",
+  "reports",
+  "dashboard",
+];
 
 type TagGroup = { tag: string; posts: Array<{ slug: string }> };
 
@@ -665,6 +696,165 @@ describe("add-example", () => {
       expect(written("src/pages/index.html")).toBe(true);
     });
   });
+
+  describe("the CLI in a project that has its own src/lib/site.ts", () => {
+    const mine = 'export const SITE = { name: "Harbor Lane Books" };\n';
+    let root: string;
+    const add = (...args: string[]) =>
+      spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL(
+              "../../skills/bascik/scripts/add-example.mjs",
+              import.meta.url,
+            ),
+          ),
+          ...args,
+          "--source",
+          join(root, "bundle.json"),
+        ],
+        { cwd: root, encoding: "utf8" },
+      );
+    const read = (path: string) => readFileSync(join(root, path), "utf8");
+
+    beforeEach(() => {
+      root = mkdtempSync(join(tmpdir(), "bascik-add-example-"));
+      writeFileSync(
+        join(root, "package.json"),
+        JSON.stringify({ dependencies: { "@bascik/bascik": "*" } }),
+      );
+      writeFileSync(join(root, "bundle.json"), JSON.stringify(bundle));
+    });
+    afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+    it.each([[[]], [["--force"]]])(
+      "keeps it, says so, and still copies the file that reads it (%j)",
+      (flags) => {
+        mkdirSync(join(root, "src/lib"), { recursive: true });
+        writeFileSync(join(root, "src/lib/site.ts"), mine);
+        const result = add("starter-site/scripts/feed.ts", ...flags);
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toContain("keep  src/lib/site.ts");
+        expect(read("src/lib/site.ts")).toBe(mine);
+        expect(read("scripts/feed.ts")).toContain("SITE.name");
+      },
+    );
+
+    it("names every fact it lacks, with the example's value, and writes nothing, with --force too", () => {
+      mkdirSync(join(root, "src/lib"), { recursive: true });
+      writeFileSync(join(root, "src/lib/site.ts"), mine);
+      const result = add("starter-site", "--force");
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("nothing was written");
+      expect(result.stderr).toContain('  tagline: "Fast pages, plain HTML",\n');
+      expect(result.stderr).toMatch(/^ {2}description:\s+"We build/m);
+      expect(result.stderr).toContain('  email: "hello@example.com",\n');
+      expect(result.stderr).not.toContain("name:");
+      expect(read("src/lib/site.ts")).toBe(mine);
+      expect(existsSync(join(root, "src/pages"))).toBe(false);
+    });
+
+    it("names the facts it lacks and the files that differ in one message", () => {
+      mkdirSync(join(root, "src/lib"), { recursive: true });
+      writeFileSync(join(root, "src/lib/site.ts"), siteFileOf("docs"));
+      const posts = "export const mine = 1;\n";
+      writeFileSync(join(root, "src/lib/posts.ts"), posts);
+      const result = add(
+        "starter-site/src/pages/blog",
+        "starter-site/src/lib/posts.ts",
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('export const SITE = {\n  name: "');
+      expect(result.stderr).toContain("already exist and differ");
+      expect(result.stderr).toContain("  src/lib/posts.ts  (compare with");
+      expect(read("src/lib/posts.ts")).toBe(posts);
+      expect(existsSync(join(root, "src/pages"))).toBe(false);
+    });
+
+    it("says so and writes nothing when it cannot be loaded", () => {
+      mkdirSync(join(root, "src/lib"), { recursive: true });
+      writeFileSync(join(root, "src/lib/site.ts"), "export const SITE = {");
+      const result = add("starter-site/scripts/feed.ts");
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("could not load src/lib/site.ts");
+      expect(existsSync(join(root, "scripts/feed.ts"))).toBe(false);
+    });
+
+    it("checks every create-bascik template whose site.ts exports no SITE", () => {
+      const without: string[] = [];
+      for (const { name } of TEMPLATES)
+        if (!/^export const SITE\b/m.test(siteFileOf(name))) without.push(name);
+      expect(without.toSorted()).toEqual(templatesWithoutSite.toSorted());
+    });
+
+    it.each(templatesWithoutSite)(
+      "prints the whole SITE to add in a new %s project, and copies once it is there",
+      (template) => {
+        const site = siteFileOf(template);
+        // Two of them import from Bascik, which a new project has installed.
+        mkdirSync(join(root, "node_modules/@bascik"), { recursive: true });
+        symlinkSync(
+          fileURLToPath(new URL("../../pkg", import.meta.url)),
+          join(root, "node_modules/@bascik/bascik"),
+          "junction",
+        );
+        mkdirSync(join(root, "src/lib"), { recursive: true });
+        writeFileSync(join(root, "src/lib/site.ts"), site);
+        // The blog, as the starter site's README copies it.
+        const blog = [
+          "starter-site/src/pages/blog",
+          "starter-site/src/lib/posts.ts",
+        ];
+        const refused = add(...blog);
+        expect(refused.status).toBe(1);
+        const code = 'export const SITE = {\n  name: "Example Site",\n};\n';
+        expect(refused.stderr).toBe(
+          `add-example: the copied files read SITE from your src/lib/site.ts, which exports no SITE; nothing was written. Add this to that file, with your own values, and keep what it has now, then rerun:\n${code}`,
+        );
+        expect(existsSync(join(root, "src/pages"))).toBe(false);
+
+        writeFileSync(join(root, "src/lib/site.ts"), `${site}\n${code}`);
+        const copied = add(...blog);
+        expect(copied.status, copied.stderr).toBe(0);
+        expect(existsSync(join(root, "src/pages/blog/index.html"))).toBe(true);
+      },
+    );
+
+    it("prints a SITE with every fact the whole starter site reads, which can be pasted as it is", () => {
+      mkdirSync(join(root, "src/lib"), { recursive: true });
+      writeFileSync(join(root, "src/lib/site.ts"), siteFileOf("docs"));
+      const refused = add("starter-site", "--force");
+      expect(refused.status).toBe(1);
+      const code = refused.stderr.slice(refused.stderr.indexOf("export const"));
+      for (const fact of ["name", "tagline", "description", "email"])
+        expect(code).toMatch(new RegExp(`^  ${fact}:`, "m"));
+      writeFileSync(
+        join(root, "src/lib/site.ts"),
+        `${siteFileOf("docs")}\n${code}`,
+      );
+      const copied = add("starter-site", "--force");
+      expect(copied.status, copied.stderr).toBe(0);
+    });
+
+    it("asks for every field when the file exports no SITE, and by name alone when the example has no value", () => {
+      expect(
+        missingSiteFacts(
+          ["SITE.name SITE.phone SITE.name"],
+          undefined,
+          '  name: "Example Site",\n',
+        ),
+      ).toEqual(['name: "Example Site",', 'phone: "",']);
+    });
+
+    it("copies the example's into a project without one", () => {
+      const result = add("starter-site/scripts/feed.ts");
+      expect(result.status, result.stderr).toBe(0);
+      expect(read("src/lib/site.ts")).toBe(
+        readFileSync(join(starterDir, "src/lib/site.ts"), "utf8"),
+      );
+    });
+  });
 });
 
 describe("list-components", () => {
@@ -788,6 +978,40 @@ describe("audit-seo", () => {
     );
     expect(facts.h1Count).toBe(1);
     expect(facts.imagesWithoutAlt).toBe(0);
+  });
+
+  it("counts no heading inside a template, which is not in the document until a script clones it", () => {
+    const h1Count = (body: string) => inspectPage(`<body>${body}`).h1Count;
+    expect(
+      h1Count("<h1>One</h1><template id=sent><h1>Two</h1></template>"),
+    ).toBe(1);
+    expect(
+      h1Count(
+        "<TEMPLATE><template><h1>a</h1></template><h1>b</h1></TEMPLATE\n><h1>One</h1>",
+      ),
+    ).toBe(1);
+    expect(
+      h1Count("<template shadowrootmode=open><h1>One</h1></template>"),
+    ).toBe(1);
+  });
+
+  it("does not take a tag's name in an attribute value, a comment, a title or a textarea for a tag", () => {
+    // Bascik leaves "<" and ">" as written in the attribute values of a built page.
+    const facts = inspectPage(
+      '<head><title>The <template> and <h1> tags</title><meta name="description" content="How the <template> element works, with examples"></head>' +
+        "<body><!-- a <template> and an <h1> --><h1 title='the <template> tag'>One</h1>" +
+        "<a title='<h1>, <img>'>x</a><textarea><h1><template></textarea><img src=x></body>",
+    );
+    expect(facts.h1Count).toBe(1);
+    expect(facts.imagesWithoutAlt).toBe(1);
+    expect(facts.description).toBe(
+      "How the <template> element works, with examples",
+    );
+    expect(
+      inspectPage(
+        "<body><h1>One</h1><p title='the <template> tag'>x</p><h1>Two</h1></body>",
+      ).h1Count,
+    ).toBe(2);
   });
 
   it("reads past a script or style whose lowercase is longer, such as one holding a dotted capital I", () => {
@@ -1212,6 +1436,90 @@ describe("check-tokens", () => {
     expect(byToken["warn:--brand"]).toBe(true);
     expect(byToken["error:--brand"]).toBeUndefined();
     expect(unused).toEqual(["--unused"]);
+  });
+
+  it("accepts a property that a style attribute, a prop or a script sets", () => {
+    const setInMarkup = [
+      [
+        "a.html",
+        '<style>.a { --in-css: 1px; }</style><p style="color: red; --width: 4px"></p>',
+      ],
+      [
+        "a.ts",
+        'html`<a href="https://e.com" data-bascik-prop-fill="--fill: ${n > 1 ? "9" : "2"}%; --rest: 1"></a>`',
+      ],
+      ["b.ts", 'bar.style.setProperty("--done", value);'],
+      ["c.ts", 'el.animate({ "--turn": ["0deg", "90deg"] }, 200);'],
+    ].flatMap(([file, source]) => propertiesSetInMarkup(file, source));
+    expect(setInMarkup).toEqual([
+      "--width",
+      "--fill",
+      "--rest",
+      "--done",
+      "--turn",
+    ]);
+    const { findings } = analyzeTokens({
+      globals: [],
+      components: [
+        { file: "a.css", css: ".a { width: var(--fill); gap: var(--typo); }" },
+      ],
+      setInMarkup,
+    });
+    expect(findings.map((f: { token: string }) => f.token)).toEqual(["--typo"]);
+  });
+
+  it("still reports a property that only a comment or an unrelated string names", () => {
+    const root = mkdtempSync(join(tmpdir(), "check-tokens-comments-"));
+    const card = join(root, "src/components/info-card");
+    mkdirSync(card, { recursive: true });
+    writeFileSync(join(root, "package.json"), "{}");
+    writeFileSync(
+      join(card, "info-card.html"),
+      `<!-- @bascik
+A card. style="--card-gap: 1rem" sets
+--card-gap: the space between rows
+-->
+<style>.card { gap: var(--card-gap); color: var(--accent); margin: var(--a); }</style>
+<div class="card"></div>
+<script>
+  // uses --accent: brand, once set with setProperty("--accent", brand)
+  /* { "--accent": brand } */
+</script>`,
+    );
+    writeFileSync(
+      join(card, "names.ts"),
+      `// --card-gap: rows\nexport const names = ["--a", "--b"];\nexport const pick = (on: boolean) => (on ? "--a" : "--b");\n`,
+    );
+    try {
+      const run = spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL(
+              "../../skills/bascik-components/scripts/check-tokens.mjs",
+              import.meta.url,
+            ),
+          ),
+          "--json",
+          "--root",
+          root,
+        ],
+        { encoding: "utf8" },
+      );
+      const { findings } = JSON.parse(run.stdout);
+      expect(
+        findings.map((f: { level: string; token: string }) => [
+          f.level,
+          f.token,
+        ]),
+      ).toEqual([
+        ["error", "--card-gap"],
+        ["error", "--accent"],
+        ["error", "--a"],
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Print the current text of a Bascik docs page, section by section, from the live docs index.
+// Print a Bascik docs page, or one section of it, from the Markdown the live docs publish.
 import { parseArgs } from "node:util";
 import {
   docsBaseUrl,
@@ -12,7 +12,8 @@ import {
 const HELP = `Usage: node read-doc.mjs <path> [--json]
        node read-doc.mjs --list
 
-Prints a docs page from https://bascik.dev as plain text, one section per heading.
+Prints a docs page from https://bascik.dev as Markdown, code samples included.
+With a #fragment it prints only that section.
 
 Examples:
   node read-doc.mjs /scoped-javascript
@@ -21,7 +22,7 @@ Examples:
 
 Options:
   --list   List every docs page path with its title
-  --json   Print the sections as JSON
+  --json   Print the sections of the search index as JSON (plain text, long ones shortened)
   --help   Show this message
 
 Environment:
@@ -47,6 +48,55 @@ export function listPages(entries) {
   return [...pages.values()];
 }
 
+/** The id the docs give a heading, from its Markdown. */
+const headingId = (text) =>
+  text
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    // An entity is punctuation in text, and letters in a code span, which shows it as written.
+    .replace(/(`[^`]*`)|&(?:lt|gt|amp|quot);/g, (_, code) => code ?? "")
+    .toLowerCase()
+    .replace(/[^\w\s-]/g, "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-");
+
+/** The part of a page under the heading with this id, subheadings included, or undefined. Exported for tests. */
+export function markdownSection(markdown, id) {
+  const lines = markdown.split("\n");
+  let fence = null;
+  let start = -1;
+  let depth = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const mark = /^\s*(`{3,}|~{3,})/.exec(lines[i])?.[1];
+    if (mark) {
+      if (fence === null) fence = mark;
+      else if (mark.startsWith(fence) && lines[i].trim() === mark) fence = null;
+      continue;
+    }
+    const heading = fence === null && /^(#{1,6})\s+(.*)$/.exec(lines[i]);
+    if (!heading) continue;
+    if (start >= 0 && heading[1].length <= depth)
+      return lines.slice(start, i).join("\n").trim();
+    if (start < 0 && headingId(heading[2]) === id) {
+      start = i;
+      depth = heading[1].length;
+    }
+  }
+  return start < 0 ? undefined : lines.slice(start).join("\n").trim();
+}
+
+/** A page's published Markdown, or undefined when this docs site has none for it. */
+async function fetchMarkdown(path) {
+  const url = `${docsBaseUrl()}/assets/docs${path === "/" ? "/index" : path}.md`;
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    const text = response.ok ? await response.text() : "";
+    return text.startsWith("# ") ? text : undefined;
+  } catch {
+    return undefined; // The search index is tried next, and reports a network failure.
+  }
+}
+
 function suggestions(entries, path) {
   const needle = normalizeDocPath(path).replace(/^\//, "").toLowerCase();
   const parts = needle.split(/[/-]/).filter(Boolean);
@@ -68,6 +118,21 @@ async function main() {
   });
   if (values.help) return console.log(HELP);
   if (!values.list && positionals.length === 0) fail(HELP, 2);
+
+  if (!values.list && !values.json) {
+    const page = normalizeDocPath(positionals[0]);
+    const markdown = await fetchMarkdown(page);
+    if (markdown) {
+      const id = /#(.+)$/.exec(positionals[0])?.[1];
+      const section = id && markdownSection(markdown, id);
+      console.log(
+        `Source: ${docsBaseUrl()}${page}${section ? `#${id} (one section; leave out #${id} for the whole page)` : ""}\n`,
+      );
+      if (id && !section)
+        console.log(`[No section #${id} on this page; here is all of it.]\n`);
+      return console.log(section || markdown.trim());
+    }
+  }
 
   let entries;
   try {

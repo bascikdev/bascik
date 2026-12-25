@@ -56,7 +56,7 @@ Slot suggestions are not repeated when the element already has a `data-bascik-sl
 
 ## Complete Script Directives
 
-Inside a `<script>` tag, the extension suggests the five mutually exclusive execution directives:
+Inside a `<script>` tag, the extension suggests the five mutually exclusive execution directives, `data-bascik-build`, `data-bascik-build-once`, `data-bascik-routes`, `data-bascik-server` and `data-bascik-stream`:
 
 ![The suggest widget listing data-bascik-build, data-bascik-build-once, data-bascik-routes, data-bascik-server, and data-bascik-stream](/assets/vscode/complete-script-directives@2x.webp)
 

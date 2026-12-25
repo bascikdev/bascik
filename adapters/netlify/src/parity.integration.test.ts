@@ -7,13 +7,14 @@
  * bundled is imported and called in-process as Netlify calls it:
  * `handler(request, context)`. Every request must produce the same status,
  * body bytes and response headers on both, and every path the function
- * answers must match one of its `config.path` URLPatterns (how Netlify routes
- * requests to it).
+ * answers must be routed to it by Netlify's own code: its bundler's reading of
+ * `config.path`, and Netlify Dev's match of the request path with that.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -25,6 +26,32 @@ const execFileAsync = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "../../..");
 const cli = join(repoRoot, "pkg/dist/index.js");
+
+/** Whether Netlify would send a request for `pathname` to a function with these paths. */
+const loadNetlifyRouting = async () => {
+  const netlifyCli = createRequire(import.meta.url).resolve(
+    "netlify-cli/package.json",
+  );
+  const { getRoutes } = await import(
+    pathToFileURL(
+      createRequire(netlifyCli).resolve(
+        "@netlify/zip-it-and-ship-it/dist/utils/routes.js",
+      ),
+    ).href
+  );
+  const { default: NetlifyFunction } = await import(
+    pathToFileURL(
+      join(dirname(netlifyCli), "dist/lib/functions/netlify-function.js"),
+    ).href
+  );
+  return async (paths: string[], pathname: string): Promise<boolean> =>
+    (await NetlifyFunction.prototype.matchURLPath.call(
+      { buildData: { routes: getRoutes("bascik-pages", paths) } },
+      pathname,
+      "GET",
+      async () => false,
+    )) !== undefined;
+};
 
 const write = async (root: string, rel: string, content: string) => {
   await mkdir(dirname(join(root, rel)), { recursive: true });
@@ -82,6 +109,20 @@ async function createFixture(): Promise<string> {
     html\`<p data-testid="greeting">Hello, \${new URL(request.url).searchParams.get("n") ?? "you"}</p>\`;
 </script>`,
     ),
+  );
+  for (const name of ["café", "my books", "q&a", "c++"])
+    await write(
+      root,
+      `src/pages/${name}.html`,
+      page(
+        "Named",
+        "<script data-bascik-server>export default () => '<p>live</p>';</script>",
+      ),
+    );
+  await write(
+    root,
+    "src/api/métro.ts",
+    `export const GET = () => Response.json({ line: 4 });\n`,
   );
   await write(
     root,
@@ -262,6 +303,7 @@ describe("Netlify function parity with bascik --server", () => {
   let fn: NetlifyFunction;
   let outDir: string;
   let buildOutput: string;
+  let routes: Awaited<ReturnType<typeof loadNetlifyRouting>>;
 
   beforeAll(async () => {
     root = await createFixture();
@@ -299,6 +341,7 @@ describe("Netlify function parity with bascik --server", () => {
       console.info = info;
       console.log = logLine;
     }
+    routes = await loadNetlifyRouting();
     oracle = await startOracle(root);
   }, 180_000);
 
@@ -335,11 +378,9 @@ describe("Netlify function parity with bascik --server", () => {
     }
   };
 
-  const routed = (path: string): boolean => {
+  const routed = (path: string): Promise<boolean> => {
     const pathname = new URL(path, "https://example.com").pathname;
-    return fn.config.path.some((pattern) =>
-      new URLPattern({ pathname: pattern }).test({ pathname }),
-    );
+    return routes(fn.config.path, pathname);
   };
 
   const both = async (path: string, init?: RequestInit) => ({
@@ -353,8 +394,8 @@ describe("Netlify function parity with bascik --server", () => {
   });
 
   it("leaves static pages to the CDN and keeps private files out of publish/", async () => {
-    expect(routed("/")).toBe(false);
-    expect(routed("/index.html")).toBe(false);
+    expect(await routed("/")).toBe(false);
+    expect(await routed("/index.html")).toBe(false);
     expect(existsSync(join(outDir, PUBLISH_DIR, "index.html"))).toBe(true);
     expect(existsSync(join(outDir, PUBLISH_DIR, ".bascik"))).toBe(false);
   });
@@ -376,9 +417,15 @@ describe("Netlify function parity with bascik --server", () => {
     "/stream",
     "/cards?names=Ada,Grace",
     "/cards?names=%3Cb%3E",
+    "/caf%C3%A9",
+    "/caf%C3%A9.html",
+    "/my%20books",
+    "/q&a",
+    "/q%26a",
+    "/c++",
   ]) {
     it(`page ${path}: routed, same status, bytes and headers`, async () => {
-      expect(routed(path)).toBe(true);
+      expect(await routed(path)).toBe(true);
       const { node, netlify } = await both(path);
       expect(netlify).toEqual(node);
       expect(netlify.status).toBe(200);
@@ -412,10 +459,11 @@ describe("Netlify function parity with bascik --server", () => {
     // An encoded slash stays one segment for [id] (the URL parser would
     // already have collapsed an encoded dot segment before any host saw it).
     ["/api/items/a%2Fb"],
+    ["/api/m%C3%A9tro"],
   ];
   for (const [path, init, status] of apiCases) {
     it(`API ${init?.method ?? "GET"} ${path}${status ? ` (${status})` : ""}: routed, same status, bytes and headers`, async () => {
-      expect(routed(path)).toBe(true);
+      expect(await routed(path)).toBe(true);
       const { node, netlify } = await both(path, init);
       expect(netlify).toEqual(node);
       if (status) expect(netlify.status).toBe(status);

@@ -3,6 +3,8 @@
 //  - a fresh project that copies every example with add-example.mjs, the way an assistant would
 // The browser half is e2e/examples.spec.ts.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -12,6 +14,7 @@ import {
   createWorkspace,
   examplesDir,
   output,
+  repoRoot,
   skillsDir,
   writeExamplesBundle,
   type Workspace,
@@ -20,6 +23,12 @@ import {
 const script = (path: string) => join(skillsDir, path);
 const canonicalOf = (html: string) =>
   /<link rel="?canonical"? href="?([^"\s>]+)/.exec(html)?.[1];
+/** The merge an assistant does by hand: the starter's settings without the repository-only ../components root. */
+const mergedStarterConfig = () =>
+  readFileSync(
+    join(examplesDir, "starter-site/bascik.config.ts"),
+    "utf8",
+  ).replace(/  directory: \{[\s\S]*?\n  \},\n/, "");
 const componentNames = readdirSync(join(examplesDir, "components")).sort();
 
 describe("starter site at the site root", () => {
@@ -192,6 +201,170 @@ describe("starter site under a base path", () => {
   });
 });
 
+describe("starter site after an edit of src/lib/site.ts", () => {
+  let ws: Workspace;
+
+  beforeAll(() => {
+    ws = copyExamples();
+    const facts = join(ws.dir, "starter-site/src/lib/site.ts");
+    writeFileSync(
+      facts,
+      readFileSync(facts, "utf8")
+        .replace('"Example Site"', () => `'Tom & "Runa" $& Books'`)
+        .replace("hello@example.com", "desk@books.example")
+        .replace("Fast pages, plain HTML", "Used & rare books"),
+    );
+    buildStarterSite(ws);
+  }, 180_000);
+
+  afterAll(() => ws?.remove());
+
+  it("shows the new name, tagline and email everywhere, and the old ones nowhere", () => {
+    const dist = join(ws.dir, "starter-site/dist");
+    const files = readdirSync(dist, { recursive: true, encoding: "utf8" });
+    const pages = files.filter((file) => file.endsWith(".html"));
+    expect(pages.length).toBeGreaterThan(8);
+    for (const file of files.filter((f) => /\.(html|xml|txt)$/.test(f)))
+      expect(readFileSync(join(dist, file), "utf8"), file).not.toMatch(
+        /Example Site|hello@example\.com|Fast pages, plain HTML/,
+      );
+    const name = "Tom &amp; &quot;Runa&quot; $&amp; Books";
+    for (const page of pages) {
+      const html = readFileSync(join(dist, page), "utf8");
+      expect(html.match(/<title>[^<]*/)?.[0], page).toContain(name);
+      // The header's link and the footer's line.
+      expect(html.split(`<span>${name}</span>`), page).toHaveLength(3);
+    }
+    const home = readFileSync(join(dist, "index.html"), "utf8");
+    expect(home).toMatch(/<h1>\s*Used &amp; rare books\s*<\/h1>/);
+    expect(readFileSync(join(dist, "feed.xml"), "utf8")).toContain(
+      `<title>${name}</title>`,
+    );
+    expect(readFileSync(join(dist, "about.html"), "utf8")).toContain(
+      '<a href="mailto:desk@books.example">desk@books.example</a>',
+    );
+  });
+});
+
+describe("starter site in the dev server", () => {
+  let ws: Workspace;
+  beforeAll(() => {
+    ws = copyExamples();
+  });
+  afterAll(() => ws?.remove());
+
+  it("writes the feed again when src/lib/site.ts changes", async () => {
+    const site = join(ws.dir, "starter-site");
+    const feed = () => {
+      const path = join(site, "dist/feed.xml");
+      return existsSync(path) ? readFileSync(path, "utf8") : "";
+    };
+    // Outside this package's tsconfig, so loaded by a computed path.
+    const { freePort } = await import(
+      join(repoRoot, "pkg/src/lib/free-port.test-helper.ts")
+    );
+    let log = "";
+    const dev = spawn(
+      process.execPath,
+      [
+        join(ws.dir, "node_modules/@bascik/bascik/bin/bascik.js"),
+        "--port",
+        String(await freePort()),
+      ],
+      { cwd: site, env: { ...process.env, BASCIK_SITE_URL: SITE_URL } },
+    );
+    const closed = once(dev, "close");
+    dev.stdout.on("data", (data) => (log += data));
+    dev.stderr.on("data", (data) => (log += data));
+    try {
+      await expect
+        .poll(feed, { timeout: 60_000, message: "the first feed" })
+        .toContain("<title>Example Site</title>");
+      await expect
+        .poll(() => log, { timeout: 60_000 })
+        .toContain("Server running at");
+      const facts = join(site, "src/lib/site.ts");
+      writeFileSync(
+        facts,
+        readFileSync(facts, "utf8").replace("Example Site", "Juno Books"),
+      );
+      await expect
+        .poll(feed, { timeout: 60_000, message: "the feed after the edit" })
+        .toContain("<title>Juno Books</title>");
+    } finally {
+      dev.kill();
+      await closed;
+    }
+  }, 180_000);
+});
+
+describe("add-example.mjs starter-site into a new create-bascik project", () => {
+  let ws: Workspace;
+  beforeAll(() => {
+    ws = createWorkspace();
+  });
+  afterAll(() => ws?.remove());
+
+  it("asks for the facts the new project's site.ts lacks, then builds pages that have every one", async () => {
+    // Outside this package's tsconfig, so loaded by a computed path.
+    const { scaffold } = await import(join(repoRoot, "create/src/scaffold.ts"));
+    await scaffold("my-site", ws.dir);
+    const bundle = await writeExamplesBundle(ws.dir);
+    const add = () =>
+      ws.node("my-site", [
+        script("bascik/scripts/add-example.mjs"),
+        "--source",
+        bundle,
+        "starter-site",
+        "--force",
+      ]);
+    const facts = join(ws.dir, "my-site/src/lib/site.ts");
+    const home = join(ws.dir, "my-site/src/pages/index.html");
+    const before = readFileSync(home, "utf8");
+
+    const refused = add();
+    expect(refused.status, output(refused)).toBe(1);
+    const lines = refused.stderr.match(/^ {2}\w+:.*,$/gm) ?? [];
+    expect(lines.toSorted()).toEqual([
+      '  email: "hello@example.com",',
+      '  tagline: "Fast pages, plain HTML",',
+    ]);
+    expect(readFileSync(home, "utf8")).toBe(before);
+
+    writeFileSync(
+      facts,
+      readFileSync(facts, "utf8").replace(
+        "export const SITE = {\n",
+        (start) => `${start}${lines.join("\n")}\n`,
+      ),
+    );
+    const copied = add();
+    expect(copied.status, output(copied)).toBe(0);
+    ws.write("my-site/bascik.config.ts", mergedStarterConfig());
+    const built = ws.bascik("my-site", ["--build"], {
+      BASCIK_SITE_URL: SITE_URL,
+    });
+    expect(built.status, output(built)).toBe(0);
+
+    const dist = join(ws.dir, "my-site/dist");
+    const pages = readdirSync(dist, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".html"))
+      .map((file) => [file, readFileSync(join(dist, file), "utf8")]);
+    expect(pages.length).toBeGreaterThan(8);
+    for (const [file, html] of pages) {
+      // Markup only: a page's own scripts may say `undefined`.
+      const markup = html.replace(/<script\b[\s\S]*?<\/script>/g, "");
+      expect(markup, file).not.toContain("undefined");
+      expect(markup, file).not.toMatch(/mailto:["'>\s]/);
+    }
+    const page = Object.fromEntries(pages);
+    expect(page["index.html"]).toContain(
+      "<title>my-site - Fast pages, plain HTML</title>",
+    );
+    expect(page["about.html"]).toContain("mailto:hello@example.com");
+  }, 180_000);
+});
+
 describe("add-example.mjs into a fresh project", () => {
   let ws: Workspace;
   let bundle: string;
@@ -253,15 +426,7 @@ describe("add-example.mjs into a fresh project", () => {
     );
     expect(copied.stdout).toContain("npm install");
 
-    // The merge an assistant does by hand: the starter's settings without the repository-only ../components root.
-    const starterConfig = readFileSync(
-      join(examplesDir, "starter-site/bascik.config.ts"),
-      "utf8",
-    );
-    ws.write(
-      "site/bascik.config.ts",
-      starterConfig.replace(/  directory: \{[\s\S]*?\n  \},\n/, ""),
-    );
+    ws.write("site/bascik.config.ts", mergedStarterConfig());
     const built = ws.bascik("site", ["--build"]);
     expect(built.status, output(built)).toBe(0);
     const verified = ws.node("site", [script("bascik/scripts/verify.mjs")]);

@@ -13,6 +13,7 @@ import {
 } from "./script-runner.ts";
 import { BascikConfig } from "./config.ts";
 import { EVENTS_ENV_VAR } from "./event-stream.ts";
+import { projectPackagesHook } from "./project-packages-hook.ts";
 import { describeNonErrorThrow } from "./thrown-value.ts";
 
 export type DirectiveKind = "build" | "routes";
@@ -60,6 +61,8 @@ const killSignal = "SIGTERM";
 const RUNNER_CODE = `
 import { writeFileSync } from "node:fs";
 import { Buffer } from "node:buffer";
+import { registerHooks } from "node:module";
+import { pathToFileURL } from "node:url";
 
 const resultFile = process.env.BASCIK_DIRECTIVE_RESULT_FILE;
 const kind = process.env.BASCIK_DIRECTIVE_KIND;
@@ -125,6 +128,11 @@ try {
 // Bound to its name here, so the call below holds even if a build of this
 // package renames the function.
 const describeNonErrorThrow = ${describeNonErrorThrow.toString()};
+
+// A shared helper outside the project finds the project's packages. A script runs
+// in the project's folder.
+const projectPackagesHook = ${projectPackagesHook.toString()};
+registerHooks({ resolve: projectPackagesHook(pathToFileURL(process.cwd() + "/").href) });
 
 let mod;
 try {

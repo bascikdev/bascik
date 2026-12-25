@@ -11,7 +11,9 @@ Use the repository-only [UI guidance](../.github/skills/bascik-ui/SKILL.md) to s
 - Set global tokens in `src/pages/css/styles.css`; read them from components. Do not copy a single palette into every template or declare private `:root` tokens in component styles.
 - Give each template its own typography, palette, rhythm, and surface treatment. Share accessible behavior, not a generic card-and-gradient aesthetic.
 - Prefer quiet, layered contrast and intentional whitespace over repeated bordered cards, gratuitous gradients, glass, gloss, bevels, pills, or Bootstrap-like grids.
+- No colored stripe down one side of a box: no thick border, inset shadow, or thin pseudo-element on one edge of a notice, quote, or card. Use the template's own form instead. The blog sets a quote in its Georgia italic between two hairlines, corporate sets quotes in its serif and a notice between two copper rules, the docs template puts a quote on the tint of its current link, and the dashboard labels a note with its own status badge above a divider. A timeline's line and the marker of the current link in a side navigation are structure and stay. `src/templates/side-stripes.test.ts` enforces this for the templates, the examples, and the docs.
 - Preserve routes, form behavior, data, keyboard access, test hooks, and useful no-JavaScript fallbacks.
+- Words on a filled button or link have at least 4.5:1 contrast in light and in dark, at rest and hovered. A template whose accent changes with the theme changes `--on-accent` with it. `src/templates/every-template.browser.test.ts` measures this and the phone header without JavaScript in every template.
 - Use data that is clearly illustrative. Do not attribute fictional work, products, quotes, or books to real people or companies.
 - Use plain template slug names, including `shop`, `reports`, and `dashboard`.
 - Use an accessible SVG-only light/dark control with an `aria-label`, no visible button text, and saved preference initialization before paint. At phone width the control is the labeled last row of the menu instead (see "Phone-width navigation"). Preserve the canonical Bascik favicon, not a recolored version.
@@ -35,13 +37,14 @@ Every template uses the Bascik docs site's phone navigation, unchanged from one 
 - The open menu covers the screen below the header bar and scrolls on its own; the page behind it does not scroll. It lists the links one per row, then a rule, then the theme switch as the last row.
 - The theme switch in the menu is a full-width row with a sun or moon icon and the name of the theme it switches to (`Light` or `Dark`). The icon-only theme button in the bar is not displayed at phone width. Both call the same code and stay in sync.
 - Escape closes the menu and returns focus to the menu button. Leaving phone width closes it.
-- Without JavaScript there is no menu button or theme switch, and the links stay visible as ordinary links.
+- Without JavaScript there is no menu button or theme switch, and the links stay visible as ordinary links. The header then scrolls away with the page: kept at the top with its links open, it covers what the visitor came to read or fill in.
 - A template whose links live in a sidebar component (docs, dashboard) prints the same links into the header's menu at build time and does not display the sidebar at phone width once its script has run.
 
 ## Starter site header
 
 The starter site in `examples/starter-site` uses the `site-header` and `theme-toggle` example components. They follow "Header row" and "Phone-width navigation" with these differences, because the header is copied into projects that change its links and slot:
 
+- The pages place the header through the site's own `page-header` component, which passes it the site's name from `src/lib/site.ts` and puts the theme toggle in its slot; `page-footer` does the same for `site-footer`. Neither adds an element or a style.
 - Collapse is decided by content, not a breakpoint. With the menu button hidden the links lay out in the bar; if they overflow the space beside the brand, the script shows the menu button. It measures again whenever the bar's width or the controls' size changes, and after the menu closes. The four default links and the site name "Example Site" stay in the bar from 461px up; more links or a longer name collapse at a wider width with no CSS change. The brand never shrinks while the links are in the bar; collapsed, it truncates with an ellipsis only when it alone does not fit beside the menu button (about 25 characters of the default type at 320px).
 - The open menu is the `<nav>` itself as a `popover`, opened by the menu button's `popovertarget`. The browser provides Escape, light dismiss and the Tab order after the button; the script sets `aria-expanded`, returns focus to the button after Escape or a chosen link, closes the menu when focus leaves it or the width changes, and locks the page's scroll with the scrollbar's width as padding, so nothing shifts. The menu button is the last thing in the bar.
 - The header's slot (the theme toggle) sits after the links inside the `<nav>`, so it collapses with them and is the menu's last row, below a rule. The theme toggle is one control that changes form with its container: an icon button in the bar, and a full-width row with its label inside a container query container at least 15rem wide, which the open menu is. There is no second, menu-only theme button to keep in sync.
@@ -80,7 +83,7 @@ These are different design systems, not a checklist to force onto every branch. 
 
 ## Default-template feedback
 
-- Keep warm paper, ink, and moss styling. Use the project slug consistently and greet the visitor with `Welcome to <name>` rather than a landing-page slogan.
+- Keep warm paper, ink, and moss styling. Use the project slug consistently and greet the visitor with `Welcome to <name>` rather than a landing-page slogan. The name is written once, in `src/lib/site.ts`; the header, the footer, and the greeting print it with `<site-name />`, which adds no element.
 - Provide an icon-only 44px theme control with an accessible name, pressed state, pre-paint restoration of both saved themes, and a useful system-color fallback.
 - Inline global CSS with `assets.inlineStyles: ["src/pages/css/styles.css"]`; compiled pages must have no stylesheet link or request for this file.
 - Keep the canonical Bascik favicon geometry and colors. Navigation links have deliberate resting styles without list-link underlines.
@@ -164,6 +167,7 @@ These are different design systems, not a checklist to force onto every branch. 
 - Use a 44px icon-only theme button with decorative sun/moon SVGs, a stable accessible name of "Dark theme", and `aria-pressed` for the state. Hide it without JavaScript.
 - Keep main content immediately visible on every route, with reduced-motion-aware pressed feedback. Do not introduce decorative initial entrances.
 - Preserve deliberate non-underlined resting brand/sidebar links, visible focus, and current-page cues.
+- Center each page in the space beside the sidebar on a very wide screen. A page that is one form uses `.form-page`: one centered column shared by its heading and the form. The form's buttons stay on one row down to 320px.
 - Use the scaffold's plain slug for header and page-title branding, with `dashboard` as the settings demo default. Keep race-car examples illustrative, with "Demo inventory" and numbered "Demo customer" labels, never invented work or orders attributed to real people.
 - Run `create/src/templates/dashboard-feedback.test.ts` for red-first source and fresh-scaffold production-browser regressions on the reserved port 19462 (below Linux's ephemeral range, so an outgoing connection on the runner never holds it). It cleans up its scaffold and server after verification.
 

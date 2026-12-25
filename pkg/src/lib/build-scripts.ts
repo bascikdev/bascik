@@ -83,7 +83,7 @@ import {
 } from "./script-cache.ts";
 import {
   computePackageIdentity,
-  collectPackageSpecifiers,
+  packagesAmong,
   hasDynamicImport,
   clearPackageIdentityCache,
 } from "./package-identity.ts";
@@ -171,7 +171,7 @@ const BUILD_STREAM_CONFLICT_RE = new RegExp(
 // skip the Node.js child-process spawn entirely for unchanged scripts.
 
 // Bump to invalidate all existing disk cache entries (e.g. when key composition changes).
-export const SCRIPT_CACHE_VERSION = 12;
+export const SCRIPT_CACHE_VERSION = 13;
 
 // The installed Bascik version is part of every key, so upgrading Bascik never
 // serves output that an older runner produced. SCRIPT_CACHE_VERSION still
@@ -184,6 +184,10 @@ const getBascikVersion = (): Promise<string> =>
 // the file it points at, which static dependency scanning cannot see. Such
 // scripts fold that file's content into their cache key.
 const CONTEXT_FILE_ENV_RE = /\bBASCIK_(?:SOURCE|PAGE)_FILE\b/;
+
+// Only a module's imports are packages: a Markdown file the script reads can
+// show an `import` line in a code sample.
+const MODULE_FILE_RE = /\.[cm]?[jt]sx?$/;
 
 export interface ImportRootOptions {
   /** Absolute import root that `@/` specifiers resolve against. */
@@ -219,12 +223,16 @@ const memoizedPageContextReads = new Map<string, boolean>();
 export const MAX_DEPENDENCY_SCANS = 1024;
 // Per-text cap on distinct resolution contexts (base directory, import root, cwd).
 const MAX_DEPENDENCY_SCAN_CONTEXTS = 64;
-/** What one source text refers to: local files, and environment variables by name. */
+/** What one script, or one local file it reads, refers to. */
 interface DependencyScan {
-  files: readonly string[];
+  /** Local files, as `extractScriptDeps` returns them. */
+  readonly files: readonly string[];
+  /** Packages it imports, sorted. */
+  readonly packages: readonly string[];
   /** The `files` that run with it. The others it may only read, or take a type from. */
-  runtimeImports: readonly string[];
-  environmentReads: readonly string[];
+  readonly runtimeImports: readonly string[];
+  /** Environment variables it reads, by name. */
+  readonly environmentReads: readonly string[];
 }
 // source text -> resolution context -> what it refers to. A scan is a pure
 // function of exactly these inputs (`resolveSpecifierPath` does no I/O), so a
@@ -232,6 +240,26 @@ interface DependencyScan {
 // reclaim memory. Keying by the text itself lets lookups of a dependency's
 // content (the string `depContentCache` retains) reuse its cached string hash.
 const dependencyScanCache = new Map<string, Map<string, DependencyScan>>();
+
+// Importing file and the packages it imports -> their identity. A helper shared
+// by every page has its packages resolved and read once, not once per page.
+// Package files are not watched, so any clear empties it: the next render after
+// an edit looks at the packages again.
+const packageIdentities = new Map<string, Promise<string>>();
+
+const getPackageIdentity = (
+  packages: readonly string[],
+  importer?: string,
+): Promise<string> => {
+  const memoKey = [importer ?? "", ...packages].join("\0");
+  let identity = packageIdentities.get(memoKey);
+  if (!identity) {
+    identity = computePackageIdentity([...packages], importer);
+    packageIdentities.set(memoKey, identity);
+  }
+  return identity;
+};
+
 // Reverse index: dependency (project-relative key) -> the output cache keys
 // whose hash folded that dependency's content in. Lets a per-path clear drop
 // exactly the memoized outputs that read the changed file (prompt 139). Kept
@@ -308,10 +336,12 @@ const memoizeOutput = (
  * dependency it reads, so an entry memoized under the old content could never
  * be hit again anyway; dropping it here reclaims the memory and leaves every
  * unrelated script's memo intact so it does not re-read its disk cache entry.
+ * Package identities are always dropped, because no watcher covers packages.
  *
  * Without a `filePath`, all memos are cleared.
  */
 export const clearBuildScriptCaches = (filePath?: string): void => {
+  packageIdentities.clear();
   if (filePath) {
     const absPath = resolve(process.cwd(), filePath);
     const relKey = relative(process.cwd(), absPath).replace(/\\/g, "/");
@@ -468,12 +498,17 @@ export const extractScriptDeps = (
   script: string,
   esmBaseDir: string = process.cwd(),
   options: ImportRootOptions = {},
+): string[] =>
   // Callers own the returned array; the memoized one is never exposed.
-): string[] => [
-  ...scanDependencies(script, esmBaseDir, options.importRoot ?? getImportRoot())
-    .files,
-];
+  [
+    ...scanDependencies(
+      script,
+      esmBaseDir,
+      options.importRoot ?? getImportRoot(),
+    ).files,
+  ];
 
+/** The memoized scan of one source text. */
 const scanDependencies = (
   script: string,
   esmBaseDir: string,
@@ -541,6 +576,7 @@ const scanScriptDeps = (
   }
   return {
     files: [...seen],
+    packages: packagesAmong(moduleSpecifiers),
     runtimeImports: localFiles(runtimeImports),
     environmentReads,
   };
@@ -632,6 +668,8 @@ const computeScriptCacheKey = async (
   const scan = scanDependencies(script, baseDir, importRoot);
   const queue = [...scan.files];
   const scans = new Map<string, DependencyScan>();
+  // Local modules that import packages, in the order they are reached.
+  const helpers: { file: string; packages: readonly string[] }[] = [];
   let readsContextFile = CONTEXT_FILE_ENV_RE.test(script);
 
   while (queue.length > 0) {
@@ -650,9 +688,10 @@ const computeScriptCacheKey = async (
         readsContextFile = true;
 
       // Scan file content for nested dependencies relative to the file's directory
-      const fileDir = dirname(absPath);
-      const nested = scanDependencies(content, fileDir, importRoot);
+      const nested = scanDependencies(content, dirname(absPath), importRoot);
       scans.set(relKey, nested);
+      if (nested.packages.length > 0 && MODULE_FILE_RE.test(absPath))
+        helpers.push({ file: absPath, packages: nested.packages });
       for (const n of nested.files) {
         if (!visited.has(n)) queue.push(n);
       }
@@ -696,12 +735,15 @@ const computeScriptCacheKey = async (
 
   // Resolved package inputs: the same way the child resolves these, folded in
   // deterministically and bounded (prompt 104). This is distinct from the local
-  // file deps above, and covers bare/scoped/subpath/user-linked packages.
-  const pkgSpecifiers = collectPackageSpecifiers(script);
-  if (pkgSpecifiers.length > 0) {
+  // file deps above, and covers bare/scoped/subpath/user-linked packages. The
+  // script's own packages resolve from the project, a helper's from the helper.
+  if (scan.packages.length > 0) {
     hash.update("PKG"); // explicit marker so package-less keys never collide with package keys
-    const pkgIdentity = await computePackageIdentity(pkgSpecifiers);
-    hash.update(pkgIdentity);
+    hash.update(await getPackageIdentity(scan.packages));
+  }
+  for (const { file, packages } of helpers) {
+    hash.update("HELPERPKG");
+    hash.update(await getPackageIdentity(packages, file));
   }
 
   const key = hash.digest("hex");

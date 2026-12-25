@@ -943,7 +943,7 @@ export const CHECKOUT_FORM_HTML = `<style>
   <p id="empty" data-testid="checkout-form-empty" hidden>There is nothing to check out yet. <a href="/">Choose a product first</a>.</p>
   <!-- Shown by the script when the cart has something in it. novalidate turns off the browser's
        pop-up bubbles: the script checks the fields and each one shows its message in the page. -->
-  <form id="form" novalidate data-testid="checkout-form-form" hidden>
+  <form id="form" method="post" novalidate data-testid="checkout-form-form" hidden>
     <div class="callout">
       <p>This is a demo checkout. No payment is taken and nothing you type leaves your browser.</p>
     </div>

@@ -51,6 +51,13 @@ export const SECURITY_HEADERS_RULE = `/*\n  Content-Security-Policy: frame-ances
 export const WORKERS_DEV_NOINDEX_RULE =
   "https://:worker.:subdomain.workers.dev/*\n  X-Robots-Tag: noindex\n";
 
+/**
+ * The Markdown copies of the docs pages that read-doc.mjs prints (scripts/publish-markdown.ts). The page itself is
+ * what a search should find.
+ */
+export const DOCS_MARKDOWN_NOINDEX_RULE =
+  "/assets/docs/*\n  X-Robots-Tag: noindex\n";
+
 export interface PagesHeadersOptions {
   /** Site folders that hold pages, like `/deployment/`. See `pageFolders`. */
   pageFolders?: readonly string[];
@@ -67,6 +74,7 @@ export function pagesHeaders(
   return [
     SECURITY_HEADERS_RULE,
     WORKERS_DEV_NOINDEX_RULE,
+    DOCS_MARKDOWN_NOINDEX_RULE,
     pageRule("/"),
     pageRule("/:page"),
     ...pageFolders.map((folder) => pageRule(`${folder}:page`)),

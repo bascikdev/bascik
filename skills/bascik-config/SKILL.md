@@ -167,7 +167,7 @@ export default defineConfig({
 - Exception: `src/pages/.well-known/` (top level only) is published to `/.well-known/` for RFC 8615 files such as `security.txt` or `assetlinks.json`. Dotfiles inside it stay private, the deny-list still applies to its files, and files need an extension to be served as assets.
 - `src/pages/404.html` becomes `dist/404.html`, which static hosts and both Bascik servers serve for unknown paths.
 - `src/pages/500.html` is used only by `bascik --server`. Do not port a 500 page into a static site.
-- To exclude a redirect-only page from `sitemap.xml`: `<meta name="bascik-sitemap" content="exclude">`. An authored `src/pages/robots.txt` or `sitemap.xml` takes precedence (with a warning) over generation; turn the matching `generate` flag off when you keep one deliberately.
+- To exclude a redirect-only page from `sitemap.xml`: `<meta name="bascik-sitemap" content="exclude">`. To choose which crawlers may visit, set `generate: { robots: { rules: [{ userAgent: 'GPTBot', disallow: '/' }] } }` (Bascik 1.4.0 or newer) instead of writing the file; the `Sitemap:` line is still added. An authored `src/pages/robots.txt` or `sitemap.xml` takes precedence (with a warning) over generation; turn the matching `generate` flag off when you keep one deliberately.
 
 ## Content-Security-Policy (opt in)
 

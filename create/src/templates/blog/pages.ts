@@ -93,10 +93,16 @@ nav a { text-decoration: none; }
 .prose table { margin: 0 0 20px; }
 .prose li + li { margin-top: 6px; }
 .prose blockquote {
-  padding: 4px 0 4px 20px;
-  border-left: 3px solid var(--accent);
+  margin-block: 32px;
+  padding-block: 20px;
+  border-block: 1px solid var(--border);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 1.3rem;
+  font-style: italic;
+  line-height: 1.55;
 }
-.prose blockquote p { color: var(--text-muted); margin: 0; }
+.prose blockquote p { margin: 0; }
+.prose blockquote p + p { margin-top: 12px; }
 .prose pre {
   overflow-x: auto;
   padding: 16px;

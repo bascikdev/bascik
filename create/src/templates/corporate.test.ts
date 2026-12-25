@@ -561,9 +561,11 @@ describe("corporate template: house rules", () => {
     for (const page of ["src/pages/privacy.html", "src/pages/terms.html"]) {
       expect(read(page), page).toContain("<legal-text>");
     }
-    expect(read("src/components/legal-text/legal-text.html")).toContain(
-      "<strong>Placeholder.</strong>",
-    );
+    const notice = read("src/components/legal-text/legal-text.html");
+    expect(notice).toContain("<strong>Placeholder.</strong>");
+    // Only the opening word is a line of its own: other bold words in the notice stay in the sentence.
+    expect(notice).toContain(".notice strong:first-child {");
+    expect(notice).not.toContain(".notice strong {");
   });
 
   it("covers the home page, the menu by mouse and keyboard, a service page, the form, the phone menu and the 404 in its E2E spec", () => {

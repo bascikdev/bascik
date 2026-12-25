@@ -98,6 +98,8 @@ Update `docs/content/internals/server.md` to reflect the change. This page is th
 
 **When adding code that recognizes directive scripts or sidecar placeholders in HTML** (a regex, `scriptDirectiveFinder`, `scanRequestScripts`, a `type="text/bascik-server"` test, or a tokenizer scan, in `pkg/src/` or an adapter): add it to the oracle of the printed-directives check (`pkg/src/lib/output-directives-reassembly.test.ts`), as `.github/skills/bascik-verify-printed-directives/SKILL.md` describes. Only a reader that never sees build output, or acts on nothing, stays out, listed with its reason under "Readers outside the oracle" in that skill. A recognizer the check does not ask can act on printed CMS or API HTML that `removeOutputDirectives` left, and run it at build time or on the server. Run that skill's check, too, after any change to the removal, the output splice, component expansion seams, base paths, the minifier or TypeScript guards, the sidecar, the planner, or the site graph.
 
+**The docs publish their Markdown** as `/assets/docs/<route>.md` (`docs/scripts/publish-markdown.ts`), which `skills/bascik/scripts/read-doc.mjs` prints. Its `markdownSection` finds a section by the anchor the site gives the heading, so a change to `docs/src/lib/heading-slug.ts` needs the same change to `headingId` in that script; `docs/scripts/docs-markdown.test.ts` fails otherwise.
+
 **General principle:** the files that must stay in sync are `llms.txt`, the public agent skills in `skills/`, the relevant `docs/content/internals/*.md`, and the coverage JSON files. The copilot-instructions file is the enforcement mechanism: add notes here when a new sync relationship is created.
 
 ### Coverage JSON Files

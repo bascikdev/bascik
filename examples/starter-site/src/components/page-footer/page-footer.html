@@ -1,0 +1,9 @@
+<!-- @bascik
+The footer of every page: the Site Footer example component with this site's name, from src/lib/site.ts.
+-->
+<script data-bascik-build-once type="text/typescript">
+  import { html } from "@bascik/bascik/html";
+  import { SITE } from "@/lib/site.ts";
+  export default () =>
+    html`<site-footer data-bascik-prop-name="${SITE.name}" />`;
+</script>

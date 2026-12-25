@@ -9,7 +9,7 @@
  */
 
 import type { DistPageSegment } from "./adapter-contract.ts";
-import { withBasePath } from "./base-path.ts";
+import { encodeUrlPath, withBasePath } from "./base-path.ts";
 import { createNamedOpenTagScanner } from "./element-content-scan.ts";
 import { getHtmlAttributeValue, scanRequestScripts } from "./html-patterns.ts";
 import { isPrivatePathname } from "./route-matching.ts";
@@ -124,6 +124,20 @@ export const pageAliasesFor = (httpPath: string, base: string): string[] => {
     push(`${httpPath}.html`);
   }
   return aliases;
+};
+
+/**
+ * A site path (`/café`) as requests spell it (`/caf%C3%A9`), for a host that
+ * compares its route list with the undecoded request path. First what a
+ * browser sends for a typed or linked address, then, when it differs, each
+ * segment through `encodeURIComponent`, as `sitemap.xml` writes it: they
+ * differ for `/q&a` (`/q&a`, `/q%26a`). A plain path has one spelling.
+ */
+export const requestPathsFor = (path: string): string[] => {
+  // Characters a URL would cut, trim or turn into a slash are part of the name here.
+  const literal = path.replace(/[%?#\\\s]/g, encodeURIComponent);
+  const browser = new URL(`https://site.invalid${literal}`).pathname;
+  return [...new Set([browser, encodeUrlPath(path)])];
 };
 
 /**

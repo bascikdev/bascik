@@ -2426,7 +2426,7 @@ describe("build-script output cache", () => {
     );
 
     // The mocked computePackageIdentity must have been called with the specifier.
-    expect(mockPackageIdentity).toHaveBeenCalledWith(["marked"]);
+    expect(mockPackageIdentity).toHaveBeenCalledWith(["marked"], undefined);
     const key = mockWriteFile.mock.calls.find(([p]) =>
       String(p).endsWith(".json"),
     )?.[0];
@@ -2500,7 +2500,7 @@ describe("build-script output cache", () => {
       "src/pages/test.html",
     );
     // Static `import('marked')` is fully cacheable: a .json entry is written.
-    expect(mockPackageIdentity).toHaveBeenCalledWith(["marked"]);
+    expect(mockPackageIdentity).toHaveBeenCalledWith(["marked"], undefined);
     expect(
       buildScriptMocks.writeFile.mock.calls.some(([p]) =>
         String(p).endsWith(".json"),
@@ -3158,6 +3158,21 @@ describe("scripts.cache.environment", () => {
         await warningsFor("await import(name); f(process.env.BRAND)"),
       ).toEqual([]);
     });
+
+    it.each([
+      "BASCIK_BASE",
+      "BASCIK_BUILD",
+      "BASCIK_PAGE_FILE",
+      "BASCIK_PAGE_PATH",
+      "BASCIK_PAGES_DIR",
+      "BASCIK_ROUTE",
+      "BASCIK_SITE_URL",
+      "BASCIK_SOURCE_FILE",
+    ])("is silent for %s, which Bascik provides", async (name) => {
+      expect(
+        await warningsFor(`f(process.env.${name}, process.env.BRAND)`),
+      ).toEqual([expect.stringContaining("process.env.BRAND ")]);
+    });
   });
 
   it("never persists raw env values in the cache entry", async () => {
@@ -3397,6 +3412,40 @@ describe("dependency scan memo", () => {
     expect(mockExecFile).toHaveBeenCalledTimes(pages.length);
     expect(scansOf(files.get(helperPath)!)).toBe(1);
     expect(scansOf(files.get(sharedPath)!)).toBe(1);
+  });
+
+  it("reads a shared helper once for 1,000 pages, and its packages once until something changes", async () => {
+    files.set(
+      helperPath,
+      "import { v } from 'book-title'; export const h = v;",
+    );
+    files.set("src/lib/notes.md", "import x from 'only-a-code-sample';");
+    const script =
+      "<script data-bascik-build>import { h } from '../lib/helper.ts'; readFile('src/lib/notes.md'); export default () => h;</script>";
+    resolveWith("<p>h</p>");
+    for (let page = 0; page < 1000; page++)
+      await executeBuildScripts(script, `src/pages/book-${page}.html`);
+
+    const readsOfHelper = () =>
+      mockReadFile.mock.calls.filter(([path]) =>
+        String(path).replace(/\\/g, "/").endsWith(helperPath),
+      ).length;
+    expect(readsOfHelper()).toBe(1);
+    expect(mockPackageIdentity.mock.calls).toEqual([
+      [["book-title"], resolve(process.cwd(), helperPath)],
+    ]);
+
+    // Any change in the dev server looks at the packages again, and a changed
+    // package runs the script again although no file of the project did.
+    const runs = mockExecFile.mock.calls.length;
+    clearBuildScriptCaches("src/pages/book-0.html");
+    mockPackageIdentity.mockResolvedValue("pkgid:upgraded");
+    resolveWith("<p>upgraded</p>");
+    expect(await executeBuildScripts(script, "src/pages/book-0.html")).toBe(
+      "<p>upgraded</p>",
+    );
+    expect(mockExecFile).toHaveBeenCalledTimes(runs + 1);
+    expect(readsOfHelper()).toBe(1);
   });
 
   it("rescans changed content, follows its new imports, and keys the output by the new bytes", async () => {

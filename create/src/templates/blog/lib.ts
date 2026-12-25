@@ -42,7 +42,7 @@ export default defineConfig({
     // Rebuild pages in the dev server when a post or a shared helper changes.
     watchPaths: ["content/", "src/lib/"],
     // Reads the posts and writes feed.xml into the finished output, so it runs after compilation.
-    exec: [{ script: "scripts/feed.ts", phase: "post", watch: ["content/"] }],
+    exec: [{ script: "scripts/feed.ts", phase: "post", watch: ["content/", "src/lib/"] }],
   },
   scripts: {
     cache: {

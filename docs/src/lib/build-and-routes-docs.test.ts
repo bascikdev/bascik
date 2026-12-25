@@ -228,12 +228,14 @@ describe("request-time component rendering docs", () => {
     expect(markdown).toMatch(/### `Rendering <[a-z-]+> .*failed during /);
   });
 
-  it("troubleshooting.md does not send a misspelled tag to bascik --check", async () => {
+  it("troubleshooting.md says which misspelled tags bascik --check finds, and which only the dev log shows", async () => {
     const markdown = await read("testing/troubleshooting.md");
     expect(markdown).not.toContain(
       "The production server logs neither, so check in the dev server or with `bascik --check`.",
     );
-    expect(markdown).toMatch(/misspelled tag shows only in the dev server log/);
+    expect(markdown).toMatch(
+      /other misspelling shows only in the dev server log/,
+    );
   });
 
   it("troubleshooting.md's dev log and --check samples name the same line for one component", async () => {
