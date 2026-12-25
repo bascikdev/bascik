@@ -35,6 +35,7 @@ import {
   addComponent,
   componentFile,
   editableRoot,
+  editableUtf8,
   listSitePages,
   inheritsAttributes,
   listComponents,
@@ -86,14 +87,20 @@ const NOT_EDITABLE =
 export const SELECT_AGAIN = "Select the element again.";
 
 /** The files that were written again while the studio's own write of them was
- * announced (by a save hook that formats them, or someone else), each with the version that made. */
-const rewritten = new Map<string, string>();
+ * announced (by a save hook that formats them, or someone else): the version
+ * that made, and the version that was saved before it, by whom. */
+const rewritten = new Map<
+  string,
+  { now: string; saved: string; person?: string }
+>();
+const WRITTEN_AGAIN = "by a save hook that formats files or by someone else";
 
 async function locate(
   project: Project,
   at: string,
   version?: string,
   person?: string,
+  reading = false,
 ): Promise<Located> {
   let mark = readMark(at);
   // The mark names the file from the project's folder, with `/`; a
@@ -114,17 +121,20 @@ async function locate(
   const real = await realpath(path);
   const owner = editableRoot(project, real);
   if (!owner) throw new Error(NOT_EDITABLE);
-  const bytes = await readFile(path);
-  const html = bytes.toString("utf8");
-  // Written back as UTF-8, a file in another encoding would be damaged.
-  if (!Buffer.from(html, "utf8").equals(bytes)) {
-    throw new Error(
-      `${mark.file} is not UTF-8 text, so the studio does not change it.`,
-    );
-  }
+  const html = editableUtf8(await readFile(path), mark.file);
   const now = textHash(html);
   const drawnAt = `${mark.line}:${mark.column}`;
-  const stale = `${mark.file} changed since this was drawn${rewritten.get(path) === now ? ": it was written again while your change was being saved, by a save hook that formats files or by someone else" : ""}. ${SELECT_AGAIN}`;
+  const last = rewritten.get(path);
+  const again = last?.now === now ? last : undefined;
+  // Read again after the person's own change, only the selection is lost.
+  const wasSaved =
+    reading &&
+    person !== undefined &&
+    again?.person === person &&
+    again.saved === version;
+  const stale = wasSaved
+    ? `Your change was saved. ${mark.file} was then written again, ${WRITTEN_AGAIN}. ${SELECT_AGAIN}`
+    : `${mark.file} changed since this was drawn${again ? `: it was written again while your change was being saved, ${WRITTEN_AGAIN}` : ""}. ${SELECT_AGAIN}`;
   const place =
     version !== undefined && person !== undefined
       ? followPlace(person, path, drawnAt, version, now)
@@ -233,7 +243,7 @@ export async function describeElement(
   version?: string,
   person?: string,
 ): Promise<ElementDetails> {
-  const located = await locate(project, at, version, person);
+  const located = await locate(project, at, version, person, true);
   const { mark, html, element } = located;
   const source = html.slice(element.start, element.end);
   return {
@@ -688,8 +698,8 @@ async function taggedComponent(project: Project, tag: string) {
  * Pick or make a variant: return the page with the tag's `data-variant` as
  * it is to be, and write a new variant's rule in the component. A new
  * variant's rule is written first: if the page then cannot be written and
- * the rule cannot be taken back, what is left is a variant nothing picks yet, never a tag that picks a variant
- * that is not there.
+ * the rule cannot be taken back, what is left is a variant nothing picks yet,
+ * never a tag that picks a variant that is not there.
  */
 async function variantChange(
   project: Project,
@@ -1006,7 +1016,12 @@ async function writeChecked(
   );
   // (Deleted meanwhile, it was not written again.)
   const now = await readFile(path, "utf8").catch(() => after);
-  if (now !== after) rewritten.set(path, textHash(now));
+  if (now !== after)
+    rewritten.set(path, {
+      now: textHash(now),
+      saved: textHash(after),
+      person,
+    });
 }
 
 /**

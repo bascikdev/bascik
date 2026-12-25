@@ -17,13 +17,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GATEWAY_HEADER, USER_HEADER } from "../../../src/gateway.ts";
 import { promoteDraft } from "../../../src/compare.ts";
-import { openProject, writePage } from "../../../src/project.ts";
+import { openProject } from "../../../src/project.ts";
 import {
   saved,
   setSaveHook,
   withSaves,
   type SaveEvent,
 } from "../../../src/saves.ts";
+import { overwritePage } from "../../../src/test-project.ts";
 import { history } from "../../../src/undo.ts";
 import { answer, fromAnotherPage } from "./guard.ts";
 
@@ -104,7 +105,7 @@ test("a change made through the API tells the save hook its route and user, and 
     const response = await answer(
       through({ [USER_HEADER]: encodeURIComponent("ada@example.com") }),
       async () => {
-        await writePage(project, "a.html", "<p>A</p>");
+        await overwritePage(project, "a.html", "<p>A</p>");
         return { done: true };
       },
     );
@@ -167,7 +168,7 @@ function slowProject(timeoutMs?: number) {
     /** One person's change, as the studio's API makes it. */
     save: (text: string, page = "a.html", then = (): void => undefined) =>
       answer(request("/api/page"), () =>
-        writePage(project, page, text).then(then),
+        overwritePage(project, page, text).then(then),
       ),
     /** Any other change, as the studio's API makes it. */
     change: (path: string, run: () => Promise<unknown>) =>
@@ -269,8 +270,8 @@ test("a change begun after Undo was pressed, between two writes of the one meant
   studio.slow.set("B", b.closed);
   studio.slow.set("C", c.closed);
   const twice = studio.change("/api/page", async () => {
-    await writePage(project, "a.html", "B");
-    await writePage(project, "a.html", "B again");
+    await overwritePage(project, "a.html", "B");
+    await overwritePage(project, "a.html", "B again");
   });
   await studio.onDisk("B");
   const refused = expect(studio.undo()).rejects.toThrow(

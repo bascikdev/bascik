@@ -219,10 +219,12 @@ const schema = (
   required: string[] = Object.keys(properties),
 ): ToolInputSchema => ({ type: "object", properties, required });
 
-/** The version a whole-file tool was sent; an empty one is none, as an empty
-    value is for every tool. */
+/** The version a whole-file tool was sent, with or without the label it is
+    given with (mcp.ts); an empty one is none, as an empty value is for every
+    tool. */
 const readVersion = (input: Record<string, unknown>): string | undefined =>
-  (input.version as string) || undefined;
+  (input.version as string | undefined)?.replace(/^version:/, "").trim() ||
+  undefined;
 
 /** A file's whole text, with the version a tool that replaces it needs. */
 const whole = (text: string): ToolAnswer => ({

@@ -8,7 +8,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { CHECKER } from "./after-change.ts";
 import { loadCanvas, placeBeside, placeFrame } from "./canvas.ts";
@@ -36,7 +36,14 @@ const other = vi.hoisted(() => ({
   /** Run once, as the new text is written to its temporary file. */
   atLast: null as (() => void) | null,
   /** Run once, just before a new file is put in its place. */
-  atCopy: null as (() => void) | null,
+  atPlace: null as (() => void) | null,
+  /** A disk without links: a file is only put in place by copying it. */
+  noLinks: false,
+  copies: 0,
+  /** Run once, just before such a look. */
+  beforeLook: null as (() => void) | null,
+  /** Run in order, one after each look at a claim that is in the way. */
+  atLook: [] as (() => void)[],
   /** Run once, as a folder is listed. */
   atListing: null as (() => void) | null,
   /** Run once, just after a folder was listed. */
@@ -53,11 +60,14 @@ vi.mock("node:fs", async (original) => {
       other.atLast = null;
       atLast();
     },
-    copyFileSync: (...args: Parameters<typeof real.copyFileSync>) => {
-      const { atCopy } = other;
-      other.atCopy = null;
-      atCopy?.();
-      real.copyFileSync(...args);
+    statSync: (path: string, options: { throwIfNoEntry: false }) => {
+      if (!path.endsWith(".saving.tmp")) return real.statSync(path, options);
+      const { beforeLook } = other;
+      other.beforeLook = null;
+      beforeLook?.();
+      const stats = real.statSync(path, options);
+      other.atLook.shift()?.();
+      return stats;
     },
   };
 });
@@ -75,11 +85,27 @@ vi.mock("node:fs/promises", async (original) => {
       atListed?.();
       return found;
     },
+    link: async (...args: Parameters<typeof real.link>) => {
+      const { atPlace } = other;
+      other.atPlace = null;
+      atPlace?.();
+      if (other.noLinks)
+        throw Object.assign(new Error("no links"), { code: "EPERM" });
+      await real.link(...args);
+    },
+    copyFile: async (...args: Parameters<typeof real.copyFile>) => {
+      other.copies++;
+      await real.copyFile(...args);
+    },
   };
 });
 afterEach(() => {
   other.atLast = null;
-  other.atCopy = null;
+  other.atPlace = null;
+  other.noLinks = false;
+  other.copies = 0;
+  other.beforeLook = null;
+  other.atLook = [];
   other.atListing = null;
   other.atListed = null;
   setSaveHook(null, "");
@@ -362,7 +388,7 @@ const url = async () => {
 test.each(CREATES)(
   "%s never takes the place of a file made at the same moment",
   async (_name, file, make) => {
-    for (const when of ["first write", "atLast", "atCopy"] as const) {
+    for (const when of ["first write", "atLast", "atPlace"] as const) {
       const { project, read, save, tidy } = setup();
       const appear = () => save(file, THEIRS);
       arrives = when === "first write" ? appear : () => undefined;
@@ -467,31 +493,95 @@ test("a frame the person moves while a tool changes the canvas stays where they 
   expect(read("studio.json")).toBe(moved);
 });
 
+test.each([false, true])(
+  "a new file is put in its place in one step, or copied on a disk without links (%s)",
+  async (noLinks) => {
+    const { at, read, run, tidy } = setup();
+    const file = "scripts/new.ts";
+    const make = () => run("write_file", { path: file, source: NEW });
+    other.noLinks = noLinks;
+    await make();
+    expect(read(file)).toBe(NEW);
+    expect(other.copies).toBe(noLinks ? 1 : 0);
+    tidy(file);
+    // Copied, it does not take the place of another either.
+    rmSync(at(file));
+    other.atPlace = () => writeFileSync(at(file), THEIRS);
+    await expect(make()).rejects.toThrow("already there");
+    expect(read(file)).toBe(THEIRS);
+    tidy(file);
+  },
+);
+
+/** Every byte stays when a tool refuses a file that is not UTF-8 text. */
+test.each([
+  ["edit_page", "src/pages/index.html", { page: "index.html" }],
+  ["edit_component", CARD_FILE, { name: "book-card" }],
+  ["edit_file", "src/pages/css/styles.css", {}],
+  ["write_page", "src/pages/index.html", { page: "index.html", html: NEW }],
+  ["write_component", CARD_FILE, { name: "book-card", html: NEW }],
+  [
+    "write_file",
+    "src/pages/css/styles.css",
+    { path: "src/pages/css/styles.css", source: NEW },
+  ],
+])("%s refuses a file that is not UTF-8 text", async (name, file, where) => {
+  const { at, run, tidy } = setup();
+  const latin = Buffer.from([0x61, 0xe9, 0x62]);
+  writeFileSync(at(file), latin);
+  const input = name.startsWith("edit")
+    ? { ...where, path: file, find: "a", replace: "c" }
+    : { ...where, version: textHash(latin.toString("utf8")) };
+  await expect(run(name, input)).rejects.toThrow(
+    `${basename(file)} is not UTF-8 text, so the studio does not change it.`,
+  );
+  expect(readFileSync(at(file)).equals(latin)).toBe(true);
+  tidy(file);
+});
+
+test.each(WHOLE)(
+  "%s takes a version with the label it was given with",
+  async (name, file, reader, where, key) => {
+    const { read, run } = setup();
+    const { version } = await run(reader, where);
+    await run(name, { ...where, [key]: NEW, version: `version: ${version}` });
+    expect(read(file)).toBe(NEW);
+    await expect(
+      run(name, { ...where, [key]: "", version: "version: 0123456789" }),
+    ).rejects.toThrow(STALE);
+  },
+);
+
+/** What another of the studio's processes is told when it edits the page. */
+function editElsewhere(project: Project): string {
+  const source = `
+    const { editPage, openProject } = await import(${JSON.stringify(join(import.meta.dirname, "project.ts"))});
+    const project = openProject(${JSON.stringify(project.root)});
+    await editPage(project, "index.html", { find: "Words", replace: "Theirs" })
+      .then(() => console.log("written"), (error) => console.log(error.message));`;
+  return spawnSync(
+    process.execPath,
+    ["--input-type=module", "--eval", source],
+    { encoding: "utf8" },
+  ).stdout.trim();
+}
+const SAVING =
+  "index.html is being saved by someone else at this moment, so it was left as it is. Try again.";
+
 test("while one of the studio's processes saves a file, another is refused, and neither change is lost", async () => {
   const { project, read, run, tidy } = setup();
   // A second process, as an agent's MCP server is one beside the canvas, at
   // the moment this one has read the file and is about to replace it.
   let said = "";
   other.atLast = () => {
-    const source = `
-      const { editPage, openProject } = await import(${JSON.stringify(join(import.meta.dirname, "project.ts"))});
-      const project = openProject(${JSON.stringify(project.root)});
-      await editPage(project, "index.html", { find: "Words", replace: "Theirs" })
-        .then(() => console.log("written"), (error) => console.log(error.message));`;
-    said = spawnSync(
-      process.execPath,
-      ["--input-type=module", "--eval", source],
-      { encoding: "utf8" },
-    ).stdout.trim();
+    said = editElsewhere(project);
   };
   await run("edit_page", {
     page: "index.html",
     find: "Home",
     replace: "Our shop",
   });
-  expect(said).toBe(
-    "index.html is being saved by someone else at this moment, so it was left as it is. Try again.",
-  );
+  expect(said).toBe(SAVING);
   expect(read("src/pages/index.html")).toBe(PAGE.replace("Home", "Our shop"));
   tidy("src/pages/index.html");
 });
@@ -520,6 +610,56 @@ test("a claim another process holds stops a save, a delete and an undo; one left
   const old = new Date(Date.now() - 11_000);
   utimesSync(at(`${file}.saving.tmp`), old, old);
   await run("edit_page", edit);
+  expect(read(file)).toBe(PAGE.replace("Home", "Shop"));
+  tidy(file);
+});
+
+test("a claim that another process takes while an earlier one is looked at stays, and the save is refused", async () => {
+  const { at, read, save, run } = setup();
+  const file = "src/pages/index.html";
+  const claim = `${file}.saving.tmp`;
+  const edit = { page: "index.html", find: "Home", replace: "Shop" };
+  const old = new Date(Date.now() - 11_000);
+  const claimAnew = () => {
+    rmSync(at(claim), { force: true });
+    save(claim, "theirs");
+  };
+  const refused = async () => {
+    await expect(run("edit_page", edit)).rejects.toThrow(SAVING);
+    expect(read(claim)).toBe("theirs");
+    expect(read(file)).toBe(PAGE);
+    expect(existsSync(at(`${claim}.tmp`))).toBe(false);
+  };
+
+  // Given up just before the look, and taken again just after it.
+  save(claim, "");
+  other.beforeLook = () => rmSync(at(claim));
+  other.atLook = [claimAnew];
+  await refused();
+
+  // Left by a killed studio when seen; removed and taken since.
+  utimesSync(at(claim), old, old);
+  other.atLook = [claimAnew];
+  await refused();
+
+  // Removed since, and taken just after the second look.
+  utimesSync(at(claim), old, old);
+  other.atLook = [() => rmSync(at(claim)), claimAnew];
+  await refused();
+});
+
+test("a claim that was left is removed by one process at a time", async () => {
+  const { project, at, read, save, run, tidy } = setup();
+  const file = "src/pages/index.html";
+  const claim = `${file}.saving.tmp`;
+  save(claim, "");
+  const old = new Date(Date.now() - 11_000);
+  utimesSync(at(claim), old, old);
+  let said = "";
+  // Just before this one removes it.
+  other.atLook = [() => undefined, () => (said = editElsewhere(project))];
+  await run("edit_page", { page: "index.html", find: "Home", replace: "Shop" });
+  expect(said).toBe(SAVING);
   expect(read(file)).toBe(PAGE.replace("Home", "Shop"));
   tidy(file);
 });

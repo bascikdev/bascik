@@ -32,7 +32,7 @@ import {
   readPage,
   routeOf,
   saveComponent,
-  writePage,
+  savePage,
 } from "./project.ts";
 import { testProject } from "./test-project.ts";
 
@@ -161,15 +161,13 @@ test.each([
   "",
 ])("the page name %j is refused before the disk is touched", async (name) => {
   const project = testProject();
-  await expect(writePage(project, name, "x")).rejects.toThrow(
-    /not a page name/,
-  );
+  await expect(savePage(project, name, "x")).rejects.toThrow(/not a page name/);
   await expect(readPage(project, name)).rejects.toThrow(/not a page name/);
 });
 
 test("a page is written whole, read back and deleted", async () => {
   const project = testProject();
-  await writePage(project, "blog/first-post.html", "<h1>First</h1>");
+  await savePage(project, "blog/first-post.html", "<h1>First</h1>");
   expect(await readPage(project, "blog/first-post.html")).toBe(
     "<h1>First</h1>",
   );
@@ -189,7 +187,7 @@ test("a page is written whole, read back and deleted", async () => {
 test("a source over 1 MiB is refused and nothing is written", async () => {
   const project = testProject();
   await expect(
-    writePage(project, "big.html", "x".repeat(MAX_SOURCE_BYTES + 1)),
+    savePage(project, "big.html", "x".repeat(MAX_SOURCE_BYTES + 1)),
   ).rejects.toThrow(/larger than 1 MiB/);
   expect(existsSync(join(project.pagesDir, "big.html"))).toBe(false);
 });
@@ -198,7 +196,7 @@ test("a folder that links out of the project is refused", async () => {
   const project = testProject();
   const outside = mkdtempSync(join(tmpdir(), "outside-"));
   symlinkSync(outside, join(project.pagesDir, "linked"));
-  await expect(writePage(project, "linked/page.html", "x")).rejects.toThrow(
+  await expect(savePage(project, "linked/page.html", "x")).rejects.toThrow(
     /outside/,
   );
   expect(readdirSync(outside)).toEqual([]);
@@ -364,15 +362,15 @@ test("a write that fails removes its temporary file", async () => {
   // A folder where the file should go: the last step, the rename, fails.
   mkdirSync(join(project.pagesDir, "taken.html"));
   const before = readdirSync(project.pagesDir);
-  await expect(writePage(project, "taken.html", "words")).rejects.toThrow();
+  await expect(savePage(project, "taken.html", "words")).rejects.toThrow();
   expect(readdirSync(project.pagesDir)).toEqual(before);
 });
 
 test("a delete waits for a save of the same page already begun, so the page is gone after both", async () => {
   const project = testProject();
   for (let round = 0; round < 20; round++) {
-    await writePage(project, "ink.html", "old");
-    const saving = writePage(project, "ink.html", "new");
+    await savePage(project, "ink.html", "old");
+    const saving = savePage(project, "ink.html", "new", textHash("old"));
     await Promise.resolve();
     await Promise.all([saving, deletePage(project, "ink.html")]);
     expect(pageExists(project, "ink.html")).toBe(false);
@@ -381,7 +379,7 @@ test("a delete waits for a save of the same page already begun, so the page is g
 
 test("a page that cannot be deleted says why in plain words", async () => {
   const project = testProject();
-  await writePage(project, "drafts/ink.html", "words");
+  await savePage(project, "drafts/ink.html", "words");
   const folder = join(project.pagesDir, "drafts");
   chmodSync(folder, 0o500);
   try {

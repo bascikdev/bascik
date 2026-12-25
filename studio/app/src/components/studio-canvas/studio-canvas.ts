@@ -1391,9 +1391,23 @@ function tell(
   }
 }
 
+/** Counts what is remembered: only the last one's answer is said. */
+let remembering = 0;
+/** What `remember` said, or "". */
+let notRemembered = "";
 /** Remember the selection where an agent can read it: the element once the
- * inspector has read it (`read`), and until then its frame. */
+ * inspector has read it (`read`), and until then its frame. Why it was not
+ * goes with the next one that is, and never takes the place of typed words. */
 function remember(read: boolean): void {
+  const mine = ++remembering;
+  const cameTo = (problem: string): void => {
+    if (mine !== remembering) return;
+    if (problem === "") {
+      if (notRemembered === "" || problems.change !== notRemembered) return;
+    } else if ("unsaved" in status.dataset) return;
+    notRemembered = problem;
+    say("change", problem);
+  };
   void fetch("/api/selection", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -1408,17 +1422,16 @@ function remember(read: boolean): void {
     ),
   })
     .then(async (response) => {
-      if (!response.ok) {
-        const data = (await response.json()) as { error?: string };
-        say("change", data.error ?? "The selection could not be saved.");
-      }
-    })
-    .catch(() => {
-      say(
-        "change",
-        "The studio's server is not answering. The selection was not saved.",
+      const data = (await response.json()) as { error?: string };
+      cameTo(
+        response.ok ? "" : (data.error ?? "The selection could not be saved."),
       );
-    });
+    })
+    .catch(() =>
+      cameTo(
+        "The studio's server is not answering. The selection was not saved.",
+      ),
+    );
 }
 
 /**

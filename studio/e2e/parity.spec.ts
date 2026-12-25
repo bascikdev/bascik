@@ -1,17 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PARITY } from "../src/parity.ts";
 import { choose, openPages } from "./menu.ts";
 
 // A page with one of each kind of element that has settings (a link, an
 // image, a form field), so the inspector's Settings group is on screen.
-const SETTINGS = join(
-  process.env.STUDIO_E2E_PROJECT!,
-  "src",
-  "pages",
-  "parity-settings.html",
-);
+const pageFile = (name: string) =>
+  join(process.env.STUDIO_E2E_PROJECT!, "src", "pages", name);
+const SETTINGS = pageFile("parity-settings.html");
 const SETTINGS_HTML = `<!doctype html>
 <html lang="en">
   <head>
@@ -121,21 +118,7 @@ for (const mode of ["advanced", "simple"] as const) {
 
     // A draft compared with its page: the list of changes and Use this
     // version. The page is put back as it was afterwards.
-    const write = (name: string, html: string) =>
-      page.evaluate(
-        async ([to, text]) => {
-          await fetch("/api/page", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ page: to, html: text }),
-          });
-        },
-        [name, html] as const,
-      );
-    const about: string = await page.evaluate(
-      async () =>
-        (await (await fetch("/api/page?page=about.html")).json()).html,
-    );
+    const about = readFileSync(pageFile("about.html"), "utf8");
     await page
       .getByTestId("studio-frame")
       .filter({ has: page.locator('iframe[title="about.html"]') })
@@ -146,8 +129,8 @@ for (const mode of ["advanced", "simple"] as const) {
       .getByTestId("studio-frame")
       .filter({ has: page.locator('iframe[title="drafts/about-1.html"]') });
     await expect(draft).toHaveCount(1);
-    await write(
-      "drafts/about-1.html",
+    writeFileSync(
+      pageFile("drafts/about-1.html"),
       about.replace("<h1>About</h1>", "<h1>About the shop</h1>"),
     );
     await draft.getByTestId("studio-frame-title").click();
@@ -156,7 +139,7 @@ for (const mode of ["advanced", "simple"] as const) {
     await check("a draft compared with its page");
     await page.getByTestId("studio-compare-use").click();
     await expect(draft).toHaveCount(0);
-    await write("about.html", about);
+    writeFileSync(pageFile("about.html"), about);
 
     await index(page).getByRole("heading", { level: 1 }).click();
     await expect(page.getByTestId("studio-inspector-heading")).toBeVisible();

@@ -288,7 +288,8 @@ function isThere(project: Project, page: string): boolean {
 
 /** The frames in the file, upgraded (R2a) and brought in step with the
     pages there are. `pages` may have been listed a moment before the file was
-    read: a page it lacks is looked for before its frame is dropped. `old` is true when the file needs writing as version 3. */
+    read: a page it lacks is looked for before its frame is dropped. `old` is
+    true when the file needs writing as version 3. */
 function current(
   project: Project,
   text: string | null,

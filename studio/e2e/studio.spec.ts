@@ -539,9 +539,9 @@ test("a change sent by another site's page is refused", async ({ page }) => {
     data: { id: before[0]!.id, x: 9999 },
   });
   expect(response.status()).toBe(403);
-  const written = await page.request.post("/api/page", {
+  const written = await page.request.put("/api/page", {
     headers: { origin: `http://localhost:${PROJECT_PORT}` },
-    data: { page: "index.html", html: "gone" },
+    data: { page: "index.html" },
   });
   expect(written.status()).toBe(403);
   expect(await frames(page)).toEqual(before);

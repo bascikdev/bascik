@@ -15,7 +15,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import {
   closeSync,
   constants,
-  copyFileSync,
   existsSync,
   mkdirSync,
   openSync,
@@ -28,6 +27,7 @@ import {
 } from "node:fs";
 import {
   copyFile,
+  link,
   mkdir,
   readdir,
   readFile,
@@ -333,6 +333,38 @@ export const whyNot = (error: unknown): string =>
 /** A claim this old was left by a studio that was killed: a job holds one for
     milliseconds. */
 const CLAIM_LEFT_MS = 10_000;
+const isLeft = (claimed: string): boolean => {
+  const stats = statSync(claimed, { throwIfNoEntry: false });
+  return stats !== undefined && Date.now() - stats.mtimeMs >= CLAIM_LEFT_MS;
+};
+
+const isTaken = (error: unknown): boolean =>
+  (error as NodeJS.ErrnoException).code === "EEXIST";
+
+/**
+ * Make the claim `file`, or throw when another process has it. One that was
+ * left is removed first. Only the process that has claimed the claim itself
+ * may do that, and it looks at its age again then: the one it saw may have
+ * been removed, and the file claimed anew, in between.
+ */
+function take(file: string): void {
+  const make = () => closeSync(openSync(file, "wx"));
+  try {
+    make();
+  } catch (error) {
+    if (!isTaken(error)) throw error;
+    if (isLeft(file)) {
+      const removing = `${file}.tmp`;
+      take(removing);
+      try {
+        if (isLeft(file)) rmSync(file, { force: true });
+      } finally {
+        rmSync(removing, { force: true });
+      }
+    }
+    make();
+  }
+}
 
 /**
  * Claim the file at `path` against the studio's other processes (the canvas,
@@ -340,26 +372,14 @@ const CLAIM_LEFT_MS = 10_000;
  * make. Answers how to give it up. Claimed by another, the file is being
  * saved there at this moment, and the caller is told so rather than made to
  * wait. The refusal speaks of this file only: a command that writes several
- * says itself what became of the others. A folder that takes no such file (it is not there, or cannot be
- * written) has nothing to claim: the job itself says what is wrong.
+ * says itself what became of the others. A folder that takes no such file (it
+ * is not there, or cannot be written) has nothing to claim: the job itself
+ * says what is wrong.
  */
 function claim(path: string): () => void {
   const file = `${path}.saving.tmp`;
-  const take = () => closeSync(openSync(file, "wx"));
-  const isTaken = (error: unknown): boolean =>
-    (error as NodeJS.ErrnoException).code === "EEXIST";
   try {
-    try {
-      take();
-    } catch (error) {
-      if (!isTaken(error)) throw error;
-      const { mtimeMs } = statSync(file, { throwIfNoEntry: false }) ?? {};
-      if (mtimeMs !== undefined && Date.now() - mtimeMs < CLAIM_LEFT_MS) {
-        throw error;
-      }
-      rmSync(file, { force: true });
-      take();
-    }
+    take(file);
   } catch (error) {
     if (!isTaken(error)) return () => undefined;
     throw new Error(
@@ -408,13 +428,37 @@ export const inTurns = <T>(
       job,
     )();
 
-/** A file's text now, or null when there is no file. */
+/** The text of a file that is to be changed. Written back as UTF-8, a file in
+    another encoding would be damaged, so it is refused. */
+export function editableUtf8(bytes: Buffer, name: string): string {
+  const text = bytes.toString("utf8");
+  if (Buffer.from(text).equals(bytes)) return text;
+  throw new Error(
+    `${name} is not UTF-8 text, so the studio does not change it.`,
+  );
+}
+
+/** The text now of a file to be changed, or null when there is no file. */
 function textNow(path: string): string | null {
   try {
-    return readFileSync(path, "utf8");
+    return editableUtf8(readFileSync(path), basename(path));
   } catch (error) {
     if (isMissing(error)) return null;
     throw error;
+  }
+}
+
+/**
+ * Put the file at `from` at `path` too, in one step that refuses (EEXIST) when
+ * a file is there: nobody sees half of it. On a disk without links it is
+ * copied, which refuses the same but is not one step.
+ */
+async function placeNew(from: string, path: string): Promise<void> {
+  try {
+    await link(from, path);
+  } catch (error) {
+    if (isTaken(error)) throw error;
+    await copyFile(from, path, constants.COPYFILE_EXCL);
   }
 }
 
@@ -453,12 +497,10 @@ export function changeInTurn(
     try {
       writeFileSync(temporary, after);
       if (textNow(path) !== before) throw new Error(stale);
-      if (before === null) {
-        copyFileSync(temporary, path, constants.COPYFILE_EXCL);
-      } else renameSync(temporary, path);
+      if (before === null) await placeNew(temporary, path);
+      else renameSync(temporary, path);
     } catch (error) {
-      const taken = (error as NodeJS.ErrnoException).code === "EEXIST";
-      throw taken ? new Error(stale) : error;
+      throw isTaken(error) ? new Error(stale) : error;
     } finally {
       rmSync(temporary, { force: true });
     }
@@ -720,10 +762,9 @@ export async function putInPlace(
       await rename(path, temporary);
       movedAside = true;
     } else if (before !== null) await rename(temporary, path);
-    else await copyFile(temporary, path, constants.COPYFILE_EXCL);
+    else await placeNew(temporary, path);
   } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code === "EEXIST" || (after === null && isMissing(error))) return false;
+    if (isTaken(error) || (after === null && isMissing(error))) return false;
     throw error;
   } finally {
     // Moved aside, it is the person's own file: removeAside looks after it.
@@ -737,13 +778,13 @@ export async function putInPlace(
 /** The one failure of a delete that leaves the file out of its place. */
 export class NotPutBack extends Error {}
 
-/** Move a file back to its name, unless a newer file has it. A copy, since
-    a rename would replace that file. */
+/** Move a file back to its name, unless a newer file has it: a rename would
+    replace that file. */
 async function putBack(aside: string, path: string): Promise<void> {
   try {
-    await copyFile(aside, path, constants.COPYFILE_EXCL);
+    await placeNew(aside, path);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+    if (!isTaken(error)) {
       throw new NotPutBack(
         `${basename(path)} was not deleted, but it could not be put back in its place either (${reasonOf(error)}). Its words are in ${basename(aside)}, beside it.`,
       );
@@ -764,23 +805,6 @@ export async function readPage(
   const file = pageFile(project, page);
   if (!existsSync(file)) throw new Error(`There is no page ${page}.`);
   return readFile(file, "utf8");
-}
-
-/**
- * Write a whole page, whatever its file holds: for the studio's own page
- * route (POST /api/page), whose changes Undo takes back. An agent's are not
- * steps of Undo, so its tools use savePage.
- */
-export async function writePage(
-  project: Project,
-  page: string,
-  source: string,
-): Promise<void> {
-  await changeText(
-    pageFile(project, page),
-    () => source,
-    `${page} changed at the same moment, so nothing was written. Try again.`,
-  );
 }
 
 /** Write a whole page: a new one, or, with the version read, over that text. */
@@ -980,9 +1004,9 @@ export async function addComponentFile(
 
 /**
  * Take back new files a call wrote (addComponentFile, addComponent) when it
- * then failed, and the folders that leaves empty. A file that cannot be removed, or that
- * somebody changed since, is left and returned, for the error to name; one
- * already gone needs nothing.
+ * then failed, and the folders that leaves empty. A file that cannot be
+ * removed, or that somebody changed since, is left and returned, for the error
+ * to name; one already gone needs nothing.
  */
 export async function removeAddedFiles(
   added: readonly { file: string; source: string }[],
