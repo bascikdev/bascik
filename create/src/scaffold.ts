@@ -1153,7 +1153,7 @@ export const CONTACT_FORM_CSS = `.form { max-width: 520px; }
  */
 export const CONTACT_FORM_HTML = `<style>
 ${CONTACT_FORM_CSS}</style>
-<form id="contact-form" class="form" data-testid="contact-form">
+<form id="contact-form" class="form" method="post" data-testid="contact-form">
   <div class="field">
     <label for="name">Name</label>
     <input type="text" id="name" name="name" placeholder="Your name" autocomplete="name" data-testid="contact-form-name" />
@@ -1168,6 +1168,7 @@ ${CONTACT_FORM_CSS}</style>
   </div>
   <button type="submit" class="btn" data-testid="contact-form-submit">Send message</button>
   <p id="contact-status" class="status" role="status" data-testid="contact-form-status" hidden></p>
+  <noscript><p class="status">This form needs JavaScript to send.</p></noscript>
 </form>
 <script type="text/typescript">
   const form = document.getElementById('contact-form') as HTMLFormElement;
