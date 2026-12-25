@@ -1,6 +1,5 @@
-import { describe, expect, inject, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
-  COST_RATIO_HEADROOM,
   EXTRA_SAMPLES,
   MAX_GROWTH,
   MAX_RUNS,
@@ -8,19 +7,13 @@ import {
   SAMPLES,
   MIN_SAMPLE_MS,
   NOISE_FLOOR_MS,
-  coverageEnabled,
   cpuMs,
-  expectCostRatio,
   expectGrowth,
   expectLinearTime,
   expectLinearTimeAsync,
   LINEAR_TIME_TIMEOUT_MS,
-  machineKey,
-  measureCostRatio,
-  COST_MIN_SAMPLE_MS,
   measureGrowth,
   measureGrowthAsync,
-  spliceCopies,
   minSampleMs,
   resolutionOf,
   cpuMsResolution,
@@ -134,31 +127,6 @@ describe("measureGrowth", () => {
     expect(runs).toBe(MAX_RUNS);
     expect(MAX_RUNS * 0.001).toBeLessThan(NOISE_FLOOR_MS);
     expect(growth).toBeCloseTo((MAX_RUNS * 0.01) / NOISE_FLOOR_MS, 9);
-  });
-
-  it("takes the growth over a baseline, which a fixed cost otherwise hides", () => {
-    // 50 ms per run whatever the size, plus a quadratic term: 6.25 ms at a
-    // quarter size, 100 ms at full size.
-    const cost = (n: number) => 50 + (n / 2_000) ** 2 / 100;
-    const plain = fakeClock(cost);
-    const hidden = measureGrowth(input, SIZE, plain.run, plain.clock);
-    expect(hidden.growth).toBeLessThan(MAX_GROWTH);
-    const based = fakeClock(cost);
-    const growth = measureGrowth(input, SIZE, based.run, based.clock, "");
-    expect(growth.baseMs).toBe(50);
-    expect(growth.growth).toBeCloseTo(16, 9);
-    // Linear work over the same fixed cost reads 4.
-    const linear = fakeClock((n) => 50 + n / 2_000);
-    expect(
-      measureGrowth(input, SIZE, linear.run, linear.clock, "").growth,
-    ).toBeCloseTo(4, 9);
-  });
-
-  it("refuses a baseline that leaves the part that varies unmeasured", () => {
-    // 1 ms over a 50 ms baseline at a quarter size.
-    const { clock, run } = fakeClock((n) => 50 + n / 50_000);
-    const growth = measureGrowth(input, SIZE, run, clock, "");
-    expect(() => expectGrowth(growth)).toThrow(/\(baseline\)/);
   });
 
   it("takes more samples only while the growth is in the band noise reaches", () => {
@@ -280,7 +248,7 @@ describe("measureGrowth", () => {
     resolutionMs: number,
   ) => {
     const { clock, run } = phasedTickClock(cost, gapMs);
-    return measureGrowth(input, SIZE, run, clock, undefined, resolutionMs);
+    return measureGrowth(input, SIZE, run, clock, resolutionMs);
   };
 
   it("spans several ticks per sample on a clock that counts in ticks", () => {
@@ -321,19 +289,6 @@ describe("measureGrowth", () => {
     expect(resolutionOf(() => 7)).toBe(0);
     expect(cpuMsResolution()).toBeGreaterThan(0);
     expect(cpuMsResolution()).toBeLessThan(20);
-  });
-
-  it("calibrates a cost ratio on a coarse clock without jumping to MAX_RUNS", () => {
-    const work = tickClock((n) => n);
-    const { runs, ratio } = measureCostRatio(
-      () => work.run("x".repeat(6)),
-      () => work.run("x".repeat(2)),
-      work.clock,
-    );
-    expect(runs).toBeLessThan(MAX_RUNS / 10);
-    expect(ratio).toBeGreaterThan(2);
-    expect(ratio).toBeLessThan(4);
-    expect(work.total()).toBeLessThan(5_000);
   });
 });
 
@@ -389,12 +344,6 @@ describe("expectLinearTime", () => {
     await expect(
       expectLinearTimeAsync(items, BELOW, async (list) => linear(list)),
     ).rejects.toThrow(message);
-    expect(() =>
-      measureCostRatio(
-        () => linear(items(BELOW)),
-        () => linear(items(BELOW)),
-      ),
-    ).toThrow(message);
     // A fake clock measures nothing real, so it needs no long timeout.
     let spent = 0;
     const clock = (fn: () => unknown) => {
@@ -457,131 +406,4 @@ describe("expectLinearTime", () => {
     },
     LINEAR_TIME_TIMEOUT_MS,
   );
-});
-
-describe("coverageEnabled", () => {
-  // A calibrated cost ratio takes its limit from this (request-render-
-  // security.test.ts G), so an unknown answer must fail, not fall back.
-  it("answers from the run's resolved configuration, never unknown", () => {
-    expect(inject("bascikCoverage")).toBeTypeOf("boolean");
-    expect(coverageEnabled()).toBe(inject("bascikCoverage"));
-    // Vitest's own worker state, where it still has it, agrees.
-    const internal = (
-      globalThis as {
-        __vitest_worker__?: { config?: { coverage?: { enabled?: unknown } } };
-      }
-    ).__vitest_worker__?.config?.coverage?.enabled;
-    if (internal !== undefined) expect(coverageEnabled()).toBe(internal);
-  });
-});
-
-describe("cost ratios", () => {
-  it(
-    "measures a run against reference work in the same process",
-    () => {
-      const text = "x".repeat(200_000);
-      const once = () => spliceCopies(text, 100);
-      const twice = () => {
-        spliceCopies(text, 100);
-        spliceCopies(text, 100);
-      };
-      const { ratio, runs, referenceMs } = measureCostRatio(twice, once);
-      expect(referenceMs * runs).toBeGreaterThanOrEqual(COST_MIN_SAMPLE_MS / 2);
-      // Twice the work reads about 2. GC on a shared runner pushed it to 2.79,
-      // and a reference sample that caught a pause while the run did not read
-      // 1.47 on the Node 26 CI lane; what the check must see is that the
-      // ratio tracks the work (near 2) rather than the clock (near 1 or far
-      // above 2).
-      expect(ratio).toBeGreaterThan(1.3);
-      expect(ratio).toBeLessThan(3.2);
-    },
-    LINEAR_TIME_TIMEOUT_MS,
-  );
-
-  it(`fails at ${COST_RATIO_HEADROOM} times the calibration for this run's coverage mode, and names the check and both times`, () => {
-    const calibrated = coverageEnabled()
-      ? { plain: 100, coverage: 1.5 }
-      : { plain: 1.5, coverage: 100 };
-    const at = (ratio: number) => ({
-      runMs: ratio * 10,
-      referenceMs: 10,
-      ratio,
-      runs: 1,
-    });
-    expect(() => expectCostRatio(at(2.9), calibrated, "cap")).not.toThrow();
-    expect(() => expectCostRatio(at(3.1), calibrated, "cap")).toThrow(
-      /^cap: 31\.00 ms against 10\.00 ms of reference work, 1 runs per sample, ratio 3\.10 against 3\.00/,
-    );
-  });
-
-  it("uses this machine's calibration when it has one, and only this machine's", () => {
-    const mode = coverageEnabled() ? "coverage" : "plain";
-    const at = (ratio: number) => ({
-      runMs: ratio * 10,
-      referenceMs: 10,
-      ratio,
-      runs: 1,
-    });
-    const here = { plain: 1.5, coverage: 1.5 };
-    const calibrated = {
-      plain: 0.1,
-      coverage: 0.1,
-      machines: {
-        [machineKey()]: here,
-        "other-machine": { plain: 100, coverage: 100 },
-      },
-    };
-    expect(() => expectCostRatio(at(2.9), calibrated, "cap")).not.toThrow();
-    expect(() => expectCostRatio(at(3.1), calibrated, "cap")).toThrow(
-      new RegExp(
-        `against 3\\.00 \\(twice the ${mode} calibration for ${machineKey()}\\)`,
-      ),
-    );
-    // Another machine's entry is ignored: the shared calibration applies.
-    const elsewhere = {
-      plain: 1.5,
-      coverage: 1.5,
-      machines: { "other-machine": { plain: 100, coverage: 100 } },
-    };
-    expect(() => expectCostRatio(at(3.1), elsewhere, "cap")).toThrow(
-      new RegExp(`against 3\\.00 \\(twice the ${mode} calibration\\):`),
-    );
-  });
-
-  it("repeats a cheap reference until its sample is measurable", () => {
-    let spent = 0;
-    const clock = (fn: () => unknown) => {
-      spent = 0;
-      fn();
-      return spent;
-    };
-    const { runs, ratio } = measureCostRatio(
-      () => (spent += 0.3),
-      () => (spent += 0.1),
-      clock,
-    );
-    expect(runs * 0.1).toBeGreaterThanOrEqual(COST_MIN_SAMPLE_MS);
-    expect(ratio).toBeCloseTo(3, 9);
-  });
-
-  it("sizes its samples again when the one that set the run count was the slow one", () => {
-    // The first reference sample pays a pause as long as the whole target,
-    // so one run already "reaches" it. On CI this left 14 ms samples against
-    // a 30 ms target; every later sample here is 6 ms per run.
-    let spent = 0;
-    let references = 0;
-    const clock = (fn: () => unknown) => {
-      spent = 0;
-      fn();
-      return spent;
-    };
-    const { runs, ratio, referenceMs } = measureCostRatio(
-      () => (spent += 12),
-      () => (spent += references++ === 0 ? 6 + COST_MIN_SAMPLE_MS : 6),
-      clock,
-    );
-    expect(referenceMs).toBe(6);
-    expect(referenceMs * runs).toBeGreaterThanOrEqual(COST_MIN_SAMPLE_MS / 2);
-    expect(ratio).toBeCloseTo(2, 9);
-  });
 });

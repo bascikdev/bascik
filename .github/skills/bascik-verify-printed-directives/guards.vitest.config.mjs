@@ -510,7 +510,6 @@ export default {
       "src/lib/output-directives-reassembly.test.ts",
     ],
     env: { BASCIK_VERIFY_SCOPING_TEMPLATES: "1" },
-    globalSetup: ["./vitest.coverage-setup.ts"],
     // Vitest 5 caches transformed modules on disk by file content, which
     // would replay one mutation's module in the next run.
     fsModuleCache: false,
