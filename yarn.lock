@@ -280,7 +280,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@bascik/bascik@npm:^1.2.0, @bascik/bascik@workspace:*, @bascik/bascik@workspace:pkg":
+"@bascik/bascik@npm:^1.2.0, @bascik/bascik@npm:^1.3.0, @bascik/bascik@workspace:*, @bascik/bascik@workspace:pkg":
   version: 0.0.0-use.local
   resolution: "@bascik/bascik@workspace:pkg"
   dependencies:
@@ -355,7 +355,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@bascik/studio@workspace:studio"
   dependencies:
-    "@bascik/bascik": "npm:^1.2.0"
+    "@bascik/bascik": "npm:^1.3.0"
     "@playwright/test": "npm:^1.65.1"
     "@types/node": "npm:^24.19.1"
     esbuild: "npm:^0.28.2"

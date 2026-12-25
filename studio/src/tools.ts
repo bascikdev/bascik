@@ -1043,7 +1043,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
           componentVersion: {
             type: "string",
             description:
-              'For "new-variant" and "variant-style": variant.version from describe_element.',
+              'For "variant-style", and optional for "new-variant": variant.version from describe_element.',
           },
         },
         ["at", "version", "op"],

@@ -37,7 +37,7 @@
     "trial": "node trials/run.ts"
   },
   "dependencies": {
-    "@bascik/bascik": "^1.2.0",
+    "@bascik/bascik": "^1.3.0",
     "esbuild": "^0.28.2",
     "parse5": "^8.1.1",
     "playwright-core": "1.65.1"
