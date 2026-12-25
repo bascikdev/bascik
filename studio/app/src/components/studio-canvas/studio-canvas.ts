@@ -545,9 +545,11 @@ function sayUnsaved(message: string, asked = performance.now()): void {
   say("change", "");
 }
 /** Say what a request asked for at a time came to. One with nothing to say
- * takes back only what was said before it. */
+ * takes back only what was said before it, and no hint: a press on a page still
+ * loading also saves the words just typed, and what it says is about the press. */
 function answered(asked: number, problem: string): void {
-  if (problem !== "" || saidAt <= asked) say("change", problem);
+  const stays = saidAt > asked || HINTS.includes(problems.change);
+  if (problem !== "" || !stays) say("change", problem);
 }
 /** Requests that move or open frames: they change the canvas, not the site. */
 const OF_THE_CANVAS = ["/api/frame", "/api/open"];
@@ -650,7 +652,8 @@ function loadAgainUntilReady(id: string, tries = 0): void {
  * Until a frame's page says it is ready, in-frame.js is not running in it:
  * the page cannot catch a pinch or Ctrl+wheel, a click would follow a link
  * and a right click would open the browser's own menu. So the frame takes no
- * pointer, and the canvas under it zooms instead of the browser.
+ * pointer (`data-waiting`), and the canvas under it zooms instead of the
+ * browser. A page that loads again says so before it goes ("going", below).
  */
 function waitForPage(id: string, element: HTMLElement): void {
   element.dataset.waiting = "";
@@ -986,21 +989,37 @@ function nudge(event: KeyboardEvent, id: string): void {
   });
 }
 
+/** Frames whose page was handed a press as it was about to go. */
+const handed = new Set<string>();
+
+// A press on a frame that takes none (waitForPage). It was not meant for the
+// element still selected, so no key acts on that one. Its page may only be
+// about to load again ("going", below): it is handed the press, and stays for
+// it. A page that is gone does not hear it, and says it left instead.
+canvas.addEventListener("mousedown", (event) => {
+  const [id, waiting] =
+    [...shown].find(([, { element }]) => element === event.target) ?? [];
+  if (!id || !waiting || !("waiting" in waiting.element.dataset)) return;
+  if (waiting.gaveUp) return;
+  handTo("elsewhere");
+  if (!waiting.ready || event.button !== 0) return pressLost(id);
+  handed.add(id);
+  const { x, y } = onPageOf(id, event.clientX, event.clientY);
+  const page = part<HTMLIFrameElement>(waiting.element, "view").contentWindow;
+  if (page) tell({ type: "press", x, y, detail: event.detail }, page);
+});
+/** No page had the press: nothing is selected, and it is said. It is not made
+ * later: another element may be at that point once the page is drawn. */
+function pressLost(id: string): void {
+  handed.delete(id);
+  handTo("elsewhere");
+  pick(null);
+  hint(CLICK_NOT_USED);
+}
+
 // The background: drag to pan, and a press that does not move clears the
-// selection. A press on a frame whose page is loading reaches no page
-// (waitForPage). It was not meant for the element still selected, so nothing
-// is selected and no key acts on that one; and it is said. It is not made
-// later: another element may be at that point once the page is drawn.
+// selection.
 canvas.addEventListener("pointerdown", (event) => {
-  const waiting = [...shown.values()].find(
-    ({ element }) => element === event.target,
-  );
-  if (waiting && !waiting.ready && !waiting.gaveUp) {
-    handTo("elsewhere");
-    pick(null);
-    hint(CLICK_NOT_USED);
-    return;
-  }
   if (event.target !== canvas && event.target !== world) return;
   const from = { ...view };
   follow(
@@ -1038,6 +1057,16 @@ function onScreen(id: string, x: number, y: number) {
   const box = part(view.element, "view").getBoundingClientRect();
   const scale = box.width / view.frame.width;
   return { x: box.left + x * scale, y: box.top + y * scale };
+}
+
+/** A point on screen, in a frame's page: onScreen the other way. */
+function onPageOf(id: string, clientX: number, clientY: number) {
+  const from = onScreen(id, 0, 0);
+  const to = onScreen(id, 1, 1);
+  return {
+    x: (clientX - from.x) / (to.x - from.x),
+    y: (clientY - from.y) / (to.y - from.y),
+  };
 }
 
 /** The factor a wheel's deltaY zooms by: smooth, and the same both ways. */
@@ -1370,21 +1399,22 @@ function undoAgain(by = performance.now()): void {
     if (Number(note.dataset.unsaved) <= by) delete note.dataset.unsaved;
 }
 document.addEventListener(SAVED, (event) => {
-  const asked = (event as CustomEvent<number>).detail;
-  undoAgain(asked);
-  if (saidAt <= asked) clearHint();
+  undoAgain((event as CustomEvent<number>).detail);
 });
 for (const type of ["pointerdown", "focusin", "input", "keydown"])
   document.addEventListener(
     type,
     (event) => {
       const at = event.target as Element;
+      // The keyboard's place is not only the person's doing: the site's pages,
+      // drawn again, take it back.
+      if (type !== "focusin") clearHint();
       if (
         event instanceof KeyboardEvent
           ? writes(event)
           : !at.closest("[data-about-element]") || at.matches(FIELD)
       )
-        handTo("elsewhere");
+        hand = "elsewhere";
     },
     true,
   );
@@ -1410,6 +1440,9 @@ function tell(
     marks?: string[];
     ms?: number;
     scale?: number;
+    x?: number;
+    y?: number;
+    detail?: number;
   },
   only?: Window,
 ): void {
@@ -1614,6 +1647,7 @@ window.addEventListener("message", (event) => {
   // it, by the same rules as a key pressed outside a frame (lib/menu.ts).
   if (message.type === "menu-key") {
     if (!design || typeof message.key !== "string") return;
+    clearHint();
     document.dispatchEvent(
       new CustomEvent("studio:menu-key", {
         detail: {
@@ -1627,6 +1661,21 @@ window.addEventListener("message", (event) => {
     );
     return;
   }
+  // Its page is about to load again, and does once the frame takes no pointer
+  // (in-frame.js, "no press is lost"): two frames on, that is what the browser
+  // goes by. A hidden tab draws none, and nobody presses there.
+  if (message.type === "going") {
+    if (design) entry.element.dataset.waiting = "";
+    const go = () => tell({ type: "go" }, event.source as Window);
+    if (document.hidden) go();
+    else requestAnimationFrame(() => requestAnimationFrame(go));
+    return;
+  }
+  if (message.type === "staying") {
+    handed.delete(frame);
+    if (entry.ready) delete entry.element.dataset.waiting;
+    return;
+  }
   // Its page is being loaded again (every save ends in a reload). With
   // Select off the person may have followed a link anywhere, so the frame is
   // left alone.
@@ -1634,6 +1683,7 @@ window.addEventListener("message", (event) => {
     if (!entry.ready || !design) return;
     entry.ready = false;
     waitForPage(frame, entry.element);
+    if (handed.has(frame)) pressLost(frame);
     return;
   }
   if (message.type === "typing-interrupted" && typing.has(frame)) {
@@ -1648,6 +1698,7 @@ window.addEventListener("message", (event) => {
     // The page before this one left while it was typed in, and which frame
     // its last words came from could not be told (frameOf).
     if (typing.has(frame)) interruptTyping(frame, "");
+    if (handed.has(frame)) pressLost(frame);
     entry.ready = true;
     entry.gaveUp = false;
     delete entry.element.dataset.waiting;
@@ -1869,7 +1920,8 @@ const PAGE_KEPT =
 /** Undo's or Redo's key did nothing (keyNotUsed). */
 const undoHeld = (action: "undo" | "redo"): string =>
   `Nothing was ${action === "undo" ? "undone" : "made again"}: what you typed before was not saved. Click an element, then press the key again.`;
-/** Why a press or a key did nothing: said until the next thing is done, and
+/** Why a press or a key did nothing: said until the person does the next thing
+ * (a press or a key, wherever), whatever is saved, read or drawn meanwhile, and
  * never over what went wrong with a change, or beside words not saved. */
 const HINTS = [
   CLICK_NOT_USED,

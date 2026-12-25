@@ -16,6 +16,12 @@ const home = (page: Page) =>
     .getByTestId("studio-frame")
     .filter({ hasText: "index.html" })
     .frameLocator("iframe");
+/** Its page said it is ready: until then the frame takes no pointer (the
+ * canvas under it gets a click), so a click before it selects nothing. */
+const takesClicks = (page: Page) =>
+  expect(
+    page.getByTestId("studio-frame").filter({ hasText: "index.html" }),
+  ).not.toHaveAttribute("data-waiting");
 const title = (page: Page, author: string) =>
   home(page).getByTestId("book-card").filter({ hasText: author }).locator("h2");
 
@@ -46,11 +52,7 @@ test.beforeEach(async ({ page }) => {
     .not.toMatch(/data-variant="?\w/);
   await page.goto("/");
   await expect(home(page).getByTestId("book-card")).toHaveCount(2);
-  // Its page said it is ready: until then the frame takes no pointer (the
-  // canvas under it gets a click), so a click before it selects nothing.
-  await expect(
-    page.getByTestId("studio-frame").filter({ hasText: "index.html" }),
-  ).not.toHaveAttribute("data-waiting");
+  await takesClicks(page);
 });
 test.afterAll(() => {
   writeFileSync(INDEX, INDEX_HTML);
@@ -401,6 +403,12 @@ test("a style just added is not carried to another variant or element", async ({
 
   await add.selectOption("color");
   await expect(names).toHaveText(["margin", "color"]);
+  // The page of the variant's save is drawn: a click while it loads selects
+  // nothing, and says so.
+  await expect(
+    home(page).getByTestId("book-card").filter({ hasText: "Ada Okafor" }),
+  ).toHaveAttribute("data-variant", "quiet");
+  await takesClicks(page);
   await home(page).getByText("Grace Lin").click();
   await expect(page.getByTestId("studio-inspector-title")).toHaveValue(
     "Refactoring the Monolith",
@@ -713,8 +721,8 @@ test("a value not saved yet in an added style follows its element when another s
 });
 
 /** The home page's frame has loaded a stylesheet that says `css`. */
-const drawnWith = (page: Page, css: string) =>
-  expect
+const drawnWith = async (page: Page, css: string) => {
+  await expect
     .poll(() =>
       home(page)
         .locator("html")
@@ -728,6 +736,8 @@ const drawnWith = (page: Page, css: string) =>
         .catch(() => false),
     )
     .toBe(true);
+  await takesClicks(page);
+};
 
 /**
  * Ada's card with the new variant "featured", and a style added to it: `text`
