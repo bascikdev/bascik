@@ -47,6 +47,7 @@ import type {
   TypeScriptCompileContext,
   TypeScriptCompilerOption,
 } from "./types.ts";
+import { scriptText } from "./raw-text.ts";
 
 export { hasStaticModuleSyntax };
 
@@ -1233,7 +1234,7 @@ export const transformTypeScriptScriptTags = async (
     const { index, len, open, close } = ops[i];
     result =
       result.slice(0, index) +
-      `${withoutTypeAttribute(open)}${compiled[i]}${close}` +
+      `${withoutTypeAttribute(open)}${scriptText(compiled[i])}${close}` +
       result.slice(index + len);
   }
   return result;

@@ -49,6 +49,7 @@ import {
   unbundledImportError,
   unbundledModuleImports,
 } from "./typescript.ts";
+import { scriptText } from "./raw-text.ts";
 
 // nosemgrep javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
 const DIRECTIVE_SCRIPT_RE = new RegExp(
@@ -265,11 +266,10 @@ export const inlinePageTypeScriptScripts = async (
     }
     dependencies.push(relPath, ...bundled.dependencies);
     const tag = open.replace(SRC_ATTR_RE, "");
-    // `</script` inside the code would end the element early; `<\/script`
-    // means the same in a string, template, regex or comment.
-    const escaped = compiled.replace(/<\/(script)/gi, "<\\/$1");
-    const body = escaped.endsWith("\n") ? escaped : `${escaped}\n`;
-    replacements.push(`${tag}${body}//# sourceURL=${relPath}\n</script>`);
+    const body = compiled.endsWith("\n") ? compiled : `${compiled}\n`;
+    replacements.push(
+      `${tag}${scriptText(`${body}//# sourceURL=${relPath}`)}\n</script>`,
+    );
   }
 
   let result = "";

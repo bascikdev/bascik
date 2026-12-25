@@ -87,6 +87,7 @@ import {
 } from "./config-validation.ts";
 import type { BascikComponent, ComponentList } from "./types.ts";
 import { decodeSource, stripBom } from "./source-text.ts";
+import { scriptText } from "./raw-text.ts";
 
 // Component markup handling lives in the component-* modules; this module is its public entry.
 export {
@@ -1369,7 +1370,7 @@ export const listComponents = async (
                 `<script${attrStr} data-bascik-source="${scriptInfo.relPath}">`,
                 1,
               );
-              return `${openTag}${scriptInfo.code}\n</script>`;
+              return `${openTag}${scriptText(scriptInfo.code)}\n</script>`;
             }
             return match;
           },

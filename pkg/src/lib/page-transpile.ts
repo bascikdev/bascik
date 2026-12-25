@@ -85,6 +85,7 @@ import {
   resolveInlineStylesHtml,
   resolveScriptMinifier,
 } from "./page-minification.ts";
+import { styleText } from "./raw-text.ts";
 
 /**
  * The subset of a page result the disk writer needs. `distHtml` may already be
@@ -512,7 +513,7 @@ const transpileCountedPage = async (
   }
 
   const componentStyleBlock = formattedComponentCss
-    ? `\n    <style>\n    ${formattedComponentCss}\n    </style>`
+    ? `\n    <style>\n    ${styleText(formattedComponentCss)}\n    </style>`
     : "";
   let transpiledHead = `${transpiledHeadContent}${globalStylesHtml}${componentStyleBlock}`;
   // Compress the entire head (removes newlines, collapses whitespace in inline <style> tags too)

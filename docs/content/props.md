@@ -148,7 +148,7 @@ Each of these checks is a protection that changes what you wrote, so each can be
 
 An attribute value is still escaped, so it stays one attribute.
 
-A `<script>` or `<style>` gets the text as written, with only `</script` (or `</style`) changed to `<\/script` so it cannot end the element. Turning `blockCodeBindings` off lets a prop become code. See [Turning protections off](/scripts/security#turning-protections-off).
+A `<script>` or `<style>` gets the text as written, with only a `</script` (or `</style`) in it changed so it cannot end the element: its `s` is written as an escape, which code reads as the same letter. Turning `blockCodeBindings` off lets a prop become code. See [Turning protections off](/scripts/security#turning-protections-off).
 
 This is the same prop mechanism with a different destination. It adds no variables, expressions, interpolation, or templating syntax.
 
