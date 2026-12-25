@@ -1,5 +1,6 @@
 /**
- * The resolve hook for inline server and stream scripts, which run as `data:` URL modules.
+ * The resolve hook that finds the project's packages for inline server and stream scripts, which
+ * run as `data:` URL modules, and for files in a folder outside the project.
  * registerHooks is process-wide, so each case runs in its own Node.js process.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -16,7 +17,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const hookUrl = pathToFileURL(
-  fileURLToPath(new URL("./data-url-resolve-hook.ts", import.meta.url)),
+  fileURLToPath(new URL("./project-packages-hook.ts", import.meta.url)),
 ).href;
 
 let project: string;
@@ -57,8 +58,8 @@ const runInline = (moduleSource: string) => {
   writeFileSync(
     runner,
     [
-      `import { installDataUrlResolveHook } from ${JSON.stringify(hookUrl)};`,
-      `installDataUrlResolveHook(${JSON.stringify(project)});`,
+      `import { installProjectPackagesHook } from ${JSON.stringify(hookUrl)};`,
+      `installProjectPackagesHook(${JSON.stringify(project)});`,
       `const url = "data:text/javascript;charset=utf-8," + encodeURIComponent(${JSON.stringify(moduleSource)});`,
       "try {",
       "  const mod = await import(url);",
@@ -74,7 +75,7 @@ const runInline = (moduleSource: string) => {
   }).stdout.trim();
 };
 
-describe("installDataUrlResolveHook", () => {
+describe("installProjectPackagesHook", () => {
   it("resolves a package `imports` (#) specifier from an inline script (F046)", () => {
     expect(
       runInline(
@@ -95,5 +96,59 @@ describe("installDataUrlResolveHook", () => {
     );
     expect(out).toMatch(/^ERR_PACKAGE_IMPORT_NOT_DEFINED: /);
     expect(out).toContain("#missing/x.js");
+  });
+
+  describe("from a file outside the project", () => {
+    let shared: string;
+    const importsShared = (name: string) =>
+      runInline(
+        `import { value } from ${JSON.stringify(pathToFileURL(join(shared, name)).href)}; export default () => value;`,
+      );
+
+    beforeEach(() => {
+      shared = realpathSync(
+        mkdtempSync(join(tmpdir(), "bascik shared parts-")),
+      );
+    });
+    afterEach(() => {
+      rmSync(shared, { recursive: true, force: true });
+    });
+
+    it("finds a package in the project", () => {
+      writeFileSync(
+        join(shared, "helper.mjs"),
+        'import { dep } from "dep"; export const value = dep();',
+      );
+      expect(importsShared("helper.mjs")).toBe("from dep");
+    });
+
+    it("names the importing file when the project has no such package either", () => {
+      writeFileSync(
+        join(shared, "helper.mjs"),
+        'import "no-such-package"; export const value = 1;',
+      );
+      const out = importsShared("helper.mjs");
+      expect(out).toMatch(/^ERR_MODULE_NOT_FOUND: /);
+      expect(out).toContain("no-such-package");
+      expect(out).toContain("helper.mjs");
+    });
+
+    it("does not look in the project for a missing relative file", () => {
+      writeFileSync(join(project, "value.mjs"), "export const value = 1;");
+      writeFileSync(
+        join(shared, "helper.mjs"),
+        'export { value } from "./value.mjs";',
+      );
+      expect(importsShared("helper.mjs")).toMatch(/^ERR_MODULE_NOT_FOUND: /);
+    });
+
+    it("leaves a package's own missing imports missing", () => {
+      mkdirSync(join(shared, "node_modules/probe"), { recursive: true });
+      writeFileSync(
+        join(shared, "node_modules/probe/index.mjs"),
+        'export const value = await import("dep").then(() => "found", () => "not found");',
+      );
+      expect(importsShared("node_modules/probe/index.mjs")).toBe("not found");
+    });
   });
 });

@@ -171,7 +171,7 @@ Keep every site on the same `@bascik/bascik` version, by hoisting it to the repo
 
 Yarn, npm, or pnpm workspaces at the repository root are optional and orthogonal to Bascik.
 
-Bascik resolves bare specifiers such as `marked` or `@bascik/bascik` by climbing `node_modules` from the project directory, so a hoisted root `node_modules` works with no extra configuration.
+Bascik resolves bare specifiers such as `marked` or `@bascik/bascik` by climbing `node_modules` from the project directory, so a hoisted root `node_modules` works. Helpers in a shared folder try its own first.
 
 Give each site its own `package.json` with `"type": "module"` and `dev`, `build`, and `check` scripts:
 

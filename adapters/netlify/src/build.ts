@@ -273,6 +273,9 @@ export async function build(
       platform: "node",
       target: "node20",
       absWorkingDir: projectRoot,
+      // For files outside the project, such as shared components, which have no
+      // node_modules above them. esbuild looks beside the importing file first.
+      nodePaths: [join(projectRoot, "node_modules")],
       logLevel: "silent",
       plugins: [
         fileUrlPlugin,

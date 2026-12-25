@@ -468,6 +468,9 @@ export const build = async (
       logLevel: "silent",
       metafile: true,
       absWorkingDir: projectRoot,
+      // For files outside the project, such as shared components, which have no
+      // node_modules above them. esbuild looks beside the importing file first.
+      nodePaths: [join(projectRoot, "node_modules")],
       plugins: [
         {
           name: "bascik-request-time-graph",

@@ -97,6 +97,44 @@ describe("adapter", () => {
     expect(await response.text()).toBe("<h1><p>/hello</p></h1>");
   });
 
+  it("bundles a script outside the project with the project's packages", async () => {
+    const shared = await mkdtemp(join(tmpdir(), "bascik nf shared parts-"));
+    try {
+      const script = join(shared, "title.ts");
+      await writeFile(
+        script,
+        'import { cite } from "book-titles/html";\nexport default (): string => cite("Emma");',
+      );
+      const dir = join(root, "node_modules/book-titles");
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "package.json"),
+        '{ "name": "book-titles", "type": "module", "exports": { "./html": "./html.js" } }',
+      );
+      await writeFile(
+        join(dir, "html.js"),
+        "export const cite = (title) => `<cite>${title}</cite>`;",
+      );
+      const { ctx } = await context({
+        "/book": {
+          is404: false,
+          segments: [{ kind: "script", id: "a" }],
+          jobs: {
+            a: { mode: "server", source: { kind: "module", path: script } },
+          },
+        },
+      });
+      const { workerPath } = await adapter.build(ctx);
+      const fn = await import(pathToFileURL(workerPath!).href);
+      const response: Response = await fn.default(
+        new Request("https://example.com/book"),
+      );
+      expect(await response.text()).toBe("<cite>Emma</cite>");
+    } finally {
+      await rm(shared, { recursive: true, force: true });
+    }
+  });
+
   it("writes only static files when no page is dynamic", async () => {
     const { ctx } = await context({});
     const result = await adapter.build(ctx);
