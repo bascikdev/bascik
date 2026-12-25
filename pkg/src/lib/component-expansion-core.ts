@@ -323,11 +323,13 @@ const removeMarkerComments = (html: string, opener: string): string => {
  * (source-file-markers.ts): a marker-shaped comment printed by a build script
  * is text, and removing it would close the text around it up.
  */
-export const stripSourceFileComments = (html: string): string =>
-  removeMarkerComments(
+export const stripSourceFileComments = (html: string): string => {
+  __componentScanStatsForTests.textPassBytesScanned += html.length;
+  return removeMarkerComments(
     removeMarkerComments(html, sourceFileStartPrefix()),
     sourceFileEndPrefix(),
   );
+};
 
 /**
  * `text` as it is spliced in at `start` of `page`, with a `SEAM_SEPARATOR`
@@ -702,6 +704,7 @@ export const expandComponents = (
       masked,
       offsets,
     );
+    __componentScanStatsForTests.spliceBytesCopied += transpiledHtmlBody.length;
 
     // Mask the inserted template too. Without HTML minification (the dev server, or
     // `minify.html: false`) a template keeps its comments, and a component tag named in
