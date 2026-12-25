@@ -612,15 +612,6 @@ The language server knows more rules than these, such as undeclared props and sl
 
 Hints, which are advice for the editor, are not reported by `--check`, so they never fail a CI run.
 
-#### Misspelled Component Names
-
-A hyphenated tag with no component file is always reported. Two others are reported only when they are close to a component's name:
-
-- a tag without a hyphen that is no HTML element, such as `<crad>` for `card`
-- a hyphenated tag in a build, server or stream script, or a local module one imports
-
-If such a tag is right, list it in [`components.external`](/configuration#componentsexternal).
-
 #### When a Component Counts as Used
 
 A component counts as used when its start tag is written anywhere `bascik --check` reads markup:
@@ -667,6 +658,15 @@ Every configuration validation finding is an error, because each one also stops 
 The rest of the check runs with the configuration minus the rejected settings: a mistyped `http.port` leaves `directory.pages` and every other valid setting in place, so pages and components are checked in the folders you configured. A rejected `directory.pages` is reported once, as a configuration error.
 
 Success exits with code `0` when no errors are found.
+
+### Misspelled Component Names
+
+A hyphenated tag in a page or a component with no component file is always reported. Two others are reported only when they are one slip from a component's name, that is one letter added, missing or changed, or two neighbors swapped:
+
+- a tag without a hyphen that is no HTML, SVG or MathML element, such as `<crad>` for `card`
+- a hyphenated tag of five characters or more in a build, server or stream script, or a local module one imports
+
+If such a tag is right, list it in [`components.external`](/configuration#componentsexternal).
 
 ### Failing CI on warnings with `--strict`
 

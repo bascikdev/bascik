@@ -57,6 +57,7 @@ import { BascikConfig } from "./config.ts";
 import { blankHtmlComments, maskElementContents } from "./shielding.ts";
 import { blankForeignCdata } from "./component-masking.ts";
 import { createExternalTagMatcher } from "./external-components.ts";
+import { SVG_AND_MATHML_ELEMENTS } from "./reserved-element-names.ts";
 import {
   scanApiRouteFiles,
   fileToApiRoutePath,
@@ -75,6 +76,7 @@ import { config as userConfig, modeOverrides } from "./userConfig.ts";
 import { findConfigFile } from "./config-file-names.ts";
 import {
   validateUserConfig,
+  EXTERNAL_TAG_NAME,
   PLAUSIBLE_TAG_NAME,
   PRESERVE_WILDCARD_PATTERN,
 } from "./config-validation.ts";
@@ -299,8 +301,9 @@ export const extractCustomTagOccurrences = (html: string): TagOccurrence[] =>
 /**
  * Start tags without a hyphen that are neither an HTML element nor a component, but one slip away from a
  * component's name: `<crad>` for `card`, `<sitehead>` for `site-head`. A hyphen marks a tag as a component
- * on its own; without one, only the near name does. SVG and MathML have element names of their own, so
- * their contents are left out.
+ * on its own; without one, only the near name does. SVG and MathML elements are left out by name, and so is
+ * everything inside `<svg>` and `<math>`, where other vocabularies such as Content MathML may appear. A name
+ * `components.external` cannot list is left out too: the author could not silence it.
  */
 export const extractMisspelledTagOccurrences = (
   html: string,
@@ -314,8 +317,10 @@ export const extractMisspelledTagOccurrences = (
       const tag = matched.toLowerCase();
       if (
         tag.length < 3 ||
+        !EXTERNAL_TAG_NAME.test(tag) ||
         HYPHENATED_TAG_NAME.test(tag) ||
         NATIVE_HTML_ELEMENTS.has(tag) ||
+        SVG_AND_MATHML_ELEMENTS.has(tag) ||
         names.includes(tag)
       )
         return undefined;
@@ -357,6 +362,18 @@ const scanTagOccurrences = (
 };
 
 const HYPHENATED_TAG_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/;
+
+/**
+ * Whether `tag`, read in a script, is a misspelled component name. `<` is also "less than" there, so it takes
+ * a hyphen, one slip from a component's name, and five characters: `i<n-k ` is a subtraction.
+ */
+const isMisspelledInScript = (
+  tag: string,
+  componentNames: Iterable<string>,
+): boolean =>
+  tag.length >= 5 &&
+  HYPHENATED_TAG_NAME.test(tag) &&
+  [...componentNames].some((name) => isOneSlipApart(tag, name.toLowerCase()));
 
 /**
  * Start tags of components whose names the hyphen scan cannot see: no hyphen (`card`), an underscore
@@ -1226,12 +1243,7 @@ const checkProjectFiles = async (options: {
   for (const { filePath, uses } of scriptUses) {
     for (const [tag, line] of uses.tags) {
       if (knownComponents.has(tag)) usedComponents.add(tag);
-      // `<` is also "less than" and a type argument in a script, so a tag
-      // there is reported only when it is close to a component's name.
-      else if (
-        HYPHENATED_TAG_NAME.test(tag) &&
-        suggestComponentName(tag, knownComponents)
-      )
+      else if (isMisspelledInScript(tag, knownComponents))
         addUnmatchedTag(tag, { filePath: toDisplay(filePath), line });
     }
     for (const comp of knownComponents)

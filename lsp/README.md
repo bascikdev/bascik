@@ -26,7 +26,7 @@ Provides editor-agnostic intelligence for Bascik HTML components, props, slots, 
   - Undeclared prop attributes on component tags.
   - Misplaced `data-bascik-slot` attributes.
   - Scoping compatibility checks in CSS and JavaScript.
-  - Unbalanced `{` or `}` in a component's `<style>` or companion stylesheet (`css-unbalanced-braces`, an error, because the build stops on it).
+  - Unbalanced `{` or `}` in a component's `<style>` or companion stylesheet (`css-unbalanced-braces`, an error, because the build stops on it). In a page's `<style>` or a global stylesheet it is a warning: the build does not stop there.
   - A component selector or class query that only preserved elements (`scoping.preserve`, `data-bascik-preserve`) answer, so it never matches (`css-preserved-target`, `js-preserved-target`).
   - A `throw`, `Promise.reject()` or Promise executor `reject()` in a script or module that runs in Node, whose value can never be an `Error`, such as `throw "not found"` (`throw-non-error`). Only an `Error` carries a stack trace that names the line.
   - In-file ignore comment support (`<!-- bascik-ignore -->`, `/* bascik-ignore */`, `// bascik-ignore`).

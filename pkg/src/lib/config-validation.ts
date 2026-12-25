@@ -369,6 +369,8 @@ const MOVED_KEY_MESSAGES: Record<string, string> = {
 };
 
 export const PLAUSIBLE_TAG_NAME = /^[a-zA-Z][a-zA-Z0-9-]{0,49}$/;
+/** An exact `components.external` name. A component's name may hold an underscore, so a tag near one may too. */
+export const EXTERNAL_TAG_NAME = /^[a-zA-Z][a-zA-Z0-9_-]{0,49}$/;
 /**
  * A preserve wildcard: 1 to 50 characters from [a-zA-Z0-9-*] containing at
  * least one `*`. `*` is the only metacharacter; consecutive `*` behave as one.
@@ -1188,7 +1190,7 @@ export const validateConfigShape = (
       external.forEach((entry, index) => {
         if (
           typeof entry !== "string" ||
-          (!PLAUSIBLE_TAG_NAME.test(entry) &&
+          (!EXTERNAL_TAG_NAME.test(entry) &&
             !PRESERVE_WILDCARD_PATTERN.test(entry))
         ) {
           push(
@@ -1469,6 +1471,12 @@ const validatePositiveIntegers = (
   }
 };
 
+/**
+ * A crawler's name in robots.txt. RFC 9309 has letters, `-` and `_`; digits and `.` are in names real crawlers
+ * publish, such as MJ12bot and archive.org_bot. With a space, a version or a URL no crawler would match it.
+ */
+const ROBOTS_USER_AGENT = /^(?:\*|[a-zA-Z0-9._-]+)$/;
+
 const ROBOTS_RULE_KEYS = ["userAgent", "allow", "disallow"];
 
 /**
@@ -1511,16 +1519,13 @@ const validateRobots = (robots: unknown, push: Push): void => {
     if (
       names.length === 0 ||
       !names.every(
-        (name) =>
-          typeof name === "string" &&
-          !isBlank(name) &&
-          !/[#\u0000-\u001f\u007f]/.test(name),
+        (name) => typeof name === "string" && ROBOTS_USER_AGENT.test(name),
       )
     )
       push(
         `${at}.userAgent`,
         rule.userAgent,
-        'expected a crawler name such as "GPTBot", "*" for every other crawler, or an array of names',
+        'expected a crawler name such as "GPTBot", without spaces or a version, "*" for every other crawler, or an array of names',
       );
     for (const field of ["allow", "disallow"] as const)
       if (

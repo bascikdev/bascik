@@ -708,10 +708,12 @@ describe("checkProject", () => {
     });
 
     describe("misspelled component names", () => {
-      const unmatched = async (page: string) => {
+      const unmatched = async (
+        page: string,
+        names = ["grid", "card", "step", "plan_card", "site-head"],
+      ) => {
         await setupProject({ "pages/index.html": page });
         listPagesMock.mockResolvedValue([join(workDir, "pages/index.html")]);
-        const names = ["grid", "card", "step", "plan_card", "site-head"];
         listComponentsMock.mockResolvedValue(
           Object.fromEntries(
             names.map((name) => [
@@ -746,6 +748,60 @@ describe("checkProject", () => {
               "<!-- <crad> --><code><crad></code><script>a<crad ></script>",
           ),
         ).toEqual([]);
+      });
+
+      it("leaves alone a bare SVG element, whose <svg> can be in another file, and what <math> holds", async () => {
+        expect(
+          await unmatched(
+            // `sep` is Content MathML, one letter from `step`.
+            "<stop offset='0'/>\n<math><cn type='rational'>1<sep/>2</cn></math>",
+          ),
+        ).toEqual([]);
+      });
+
+      it("leaves alone a tag whose name components.external cannot list", async () => {
+        expect(await unmatched("<card:></card:><card.></card.>")).toEqual([]);
+      });
+
+      it("leaves alone what components.external lists, in markup and in a script", async () => {
+        const original = (BascikConfig as any).components;
+        (BascikConfig as any).components = {
+          external: ["crad", "plan_crad", "site-haed"],
+        };
+        try {
+          expect(
+            await unmatched(
+              "<crad></crad><plan_crad></plan_crad><cards></cards>\n" +
+                "<script data-bascik-build>export default () => `<site-haed></site-haed>`;</script>",
+            ),
+          ).toEqual([["<cards>", "card", 1]]);
+        } finally {
+          (BascikConfig as any).components = original;
+        }
+      });
+
+      it("leaves alone a subtraction after a less-than sign, and a name two slips away in a script", async () => {
+        expect(
+          await unmatched(
+            "<script data-bascik-build>\n" +
+              "  export default () => { if (i<n-k && k) return `<side-haad></side-haad>`; };\n" +
+              "</script>",
+            ["n-i", "site-head"],
+          ),
+        ).toEqual([]);
+      });
+
+      it.each([
+        "data-bascik-build",
+        "data-bascik-build-once",
+        "data-bascik-server",
+        "data-bascik-stream",
+      ])("reports a near name in a %s script", async (directive) => {
+        expect(
+          await unmatched(
+            `<p>x</p>\n<script ${directive}>\n  export default () => "<site-haed></site-haed>";\n</script>`,
+          ),
+        ).toEqual([["<site-haed>", "site-head", 3]]);
       });
 
       it("reports a near name in a build script's template, and no other tag there", async () => {

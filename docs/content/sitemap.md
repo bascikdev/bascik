@@ -85,7 +85,7 @@ Disallow: /internal/
 Sitemap: https://example.com/sitemap.xml
 ```
 
-- **`userAgent`** (required): a crawler's name, an array of them, or `"*"` for every crawler no other rule names.
+- **`userAgent`** (required): a crawler's name, without spaces or a version (`GPTBot`, not `GPTBot/1.0`), an array of them, or `"*"` for every crawler no other rule names.
 - **`allow`** and **`disallow`**: a URL path that starts with `/`, or an array of them. A rule needs at least one of the two. When both match a page, the longer path wins.
 - **A crawler follows only the rule that names it**, not the `"*"` rule as well. To close the site to everyone but one crawler, disallow `/` for `"*"` and give that crawler `allow: "/"`.
 - **Paths are written as given**, without [`base`](/configuration#base) added.

@@ -443,7 +443,7 @@ describe("value types of boolean, cache and exec settings", () => {
       {
         rules: [
           {
-            userAgent: ["GPTBot", "CCBot"],
+            userAgent: ["GPTBot", "MJ12bot", "archive.org_bot"],
             allow: "/a",
             disallow: ["/", "/*.pdf$"],
           },
@@ -506,6 +506,23 @@ describe("value types of boolean, cache and exec settings", () => {
       key,
     ]);
   });
+
+  it.each([
+    "Google Bot",
+    "GPTBot/1.0",
+    "User-agent: GPTBot",
+    "Goo*",
+    "GPTBot#",
+    "",
+  ])(
+    "rejects the robots.txt crawler name %j, which no crawler matches",
+    (userAgent) => {
+      const robots = { rules: [{ userAgent, disallow: "/" }] };
+      expect(shape({ generate: { robots } }).map((error) => error.key)).toEqual(
+        ["generate.robots.rules[0].userAgent"],
+      );
+    },
+  );
 
   it.each(["class", "id", "name"])(
     "rejects a non-boolean scoping.attributes.%s",
@@ -1930,6 +1947,9 @@ describe("components.external", () => {
       validateConfigShape({
         components: { external: ["heading-anchors", "vendor-*", "*-widget"] },
       }),
+    ).toHaveLength(0);
+    expect(
+      validateConfigShape({ components: { external: ["crad", "plan_crad"] } }),
     ).toHaveLength(0);
     expect(validateConfigShape({ components: { external: [] } })).toHaveLength(
       0,

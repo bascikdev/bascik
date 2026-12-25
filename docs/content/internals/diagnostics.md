@@ -109,7 +109,9 @@ export const extractCustomTagOccurrences = (html: string): TagOccurrence[] => {
 
 Standard HTML tags (`<div>`, `<p>`, `<span>`) contain no hyphens and are ignored.
 
-The exception is a tag one slip from a component's name (`extractMisspelledTagOccurrences`): one letter added, missing or changed, or two neighbors swapped. HTML elements and the contents of `<svg>` and `<math>` are skipped.
+The exception is a tag one slip from a component's name (`extractMisspelledTagOccurrences`): one letter added, missing or changed, or two neighbors swapped. HTML, SVG and MathML elements are skipped by name, since a component can hold a bare `<stop>` for an `<svg>` in another file, and so is everything inside `<svg>` and `<math>`. A name `components.external` cannot list is skipped too.
+
+In a build, server or stream script, `<` also means "less than", so only a hyphenated tag of five characters or more, one slip from a component's name, is reported (`isMisspelledInScript`).
 
 ### Raw-Text Content Stripping (`stripElementContents`)
 
