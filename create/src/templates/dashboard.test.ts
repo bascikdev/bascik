@@ -516,8 +516,9 @@ describe("what runs where", () => {
     expect(file("src/components/live-orders/live-orders.html")).toMatch(
       /No authentication:[\s\S]*session/,
     );
-    expect(file("src/components/settings-form/settings-form.html")).toContain(
-      'data-bascik-prop-status="Demo"',
+    // The badge's word starts the sentence, so a screen reader reads "Demo form: these settings".
+    expect(file("src/components/settings-form/settings-form.html")).toMatch(
+      /data-bascik-prop-status="Demo"><\/status-badge> form: these settings/,
     );
   });
 

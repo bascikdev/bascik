@@ -67,6 +67,10 @@ describe("search sections follow the rendered headings", () => {
       '<p class="price">Nine dollars</p>',
       "```",
       "",
+      "```css",
+      "p { color: teal; }",
+      "```",
+      "",
       "```html",
       "<!-- dist/index.html -->",
       '<p class="bascik__book-card__price">Nine dollars</p>',
@@ -82,11 +86,36 @@ describe("search sections follow the rendered headings", () => {
     ].join("\n");
     const text = sections(md).find((e) => e.heading === "Example")?.text;
     expect(text).toBe(
-      '<p class="price">Nine dollars</p> page.locator(".bascik__book-card__price");',
+      '<p class="price">Nine dollars</p> p { color: teal; } page.locator(".bascik__book-card__price");',
     );
-    // The Internals pages explain that output, so it stays searchable there.
+    // The Internals pages explain that output, so its scoped names stay searchable there.
     const internals = markdownSearchEntries(md, "Label", "Internals", "/page");
-    expect(internals[1].text).toContain("teal");
+    expect(internals[1].text).toContain("b_el_book-card_p");
+  });
+
+  it("keeps build output that says something its section does not", () => {
+    const md = [
+      "# Page",
+      "",
+      "## Source and output in one block",
+      "",
+      "```css",
+      "/* you write */",
+      "@media (prefers-reduced-motion: reduce) { .card { animation: none; } }",
+      "/* Bascik emits */",
+      "@media (prefers-reduced-motion: reduce) { .bascik__card__card { animation: none; } }",
+      "```",
+      "",
+      "## Source shown on another page",
+      "",
+      "```html",
+      '<p class="bascik__card__note">Streamed in batches</p>',
+      "```",
+    ].join("\n");
+    const [, both, alone] = sections(md);
+    expect(both.text).toContain("prefers-reduced-motion");
+    expect(both.text).toContain("animation: none");
+    expect(alone.text).toContain("Streamed in batches");
   });
 
   it("does not index a picture's description or its file name, and keeps the text around it", () => {

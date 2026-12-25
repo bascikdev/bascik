@@ -17,9 +17,9 @@ The settings form. A demo: it saves to this browser's localStorage and nothing e
 -->
 <form class="card form" id="form" data-testid="settings-form">
   <p class="demo" data-testid="settings-form-demo-note">
-    <status-badge data-bascik-prop-status="Demo"></status-badge> These settings are saved in this browser only and
-    change nothing else. A real dashboard would send them to an API route that
-    checks who is signed in.
+    <status-badge data-bascik-prop-status="Demo"></status-badge> form: these settings are saved in this browser only
+    and change nothing else. A real dashboard would send them to an API route
+    that checks who is signed in.
   </p>
   <p
     class="problem"

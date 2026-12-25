@@ -413,7 +413,7 @@ Output is shared only within one file, never between different components or pag
 
 Build scripts run as isolated Node.js ESM modules during transpilation.
 
-When a build script throws an exception (such as `ENOENT`, a syntax error, or a failed network fetch), Bascik intercepts the error and reports it cleanly without crashing the dev server or CLI runner.
+When a build script throws an exception (such as `ENOENT`, a `ReferenceError` from a typo, a syntax error, or a failed network fetch), Bascik intercepts the error and reports it cleanly without crashing the dev server or CLI runner.
 
 In the dev server, the error also appears as an overlay in every open browser, and saving the fix dismisses it:
 

@@ -515,7 +515,7 @@ The body of a legal page, such as the privacy policy or the terms: a notice that
 <style>
   .legal { padding-top: 48px; padding-bottom: 88px; }
   .notice { margin: 0 0 28px; padding: 16px 0; border-block: 1px solid var(--brand); }
-  .notice strong { display: block; margin-bottom: 4px; color: var(--brand); font-family: var(--serif); font-size: 1.15rem; font-weight: 600; }
+  .notice strong:first-child { display: block; margin-bottom: 4px; color: var(--brand); font-family: var(--serif); font-size: 1.15rem; font-weight: 600; }
   .notice p { margin: 0; color: var(--text); }
 </style>
 <article class="container legal" data-testid="legal-text">
