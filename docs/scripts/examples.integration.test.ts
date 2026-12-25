@@ -192,6 +192,48 @@ describe("starter site under a base path", () => {
   });
 });
 
+describe("starter site after an edit of src/lib/site.ts", () => {
+  let ws: Workspace;
+
+  beforeAll(() => {
+    ws = copyExamples();
+    const facts = join(ws.dir, "starter-site/src/lib/site.ts");
+    writeFileSync(
+      facts,
+      readFileSync(facts, "utf8")
+        .replace('"Example Site"', () => `'Tom & "Runa" $& Books'`)
+        .replace("hello@example.com", "desk@books.example"),
+    );
+    buildStarterSite(ws);
+  }, 180_000);
+
+  afterAll(() => ws?.remove());
+
+  it("shows the new name and email everywhere, and the old ones nowhere", () => {
+    const dist = join(ws.dir, "starter-site/dist");
+    const files = readdirSync(dist, { recursive: true, encoding: "utf8" });
+    const pages = files.filter((file) => file.endsWith(".html"));
+    expect(pages.length).toBeGreaterThan(8);
+    for (const file of files.filter((f) => /\.(html|xml|txt)$/.test(f)))
+      expect(readFileSync(join(dist, file), "utf8"), file).not.toMatch(
+        /Example Site|hello@example\.com/,
+      );
+    const name = "Tom &amp; &quot;Runa&quot; $&amp; Books";
+    for (const page of pages) {
+      const html = readFileSync(join(dist, page), "utf8");
+      expect(html.match(/<title>[^<]*/)?.[0], page).toContain(name);
+      // The header's link and the footer's line.
+      expect(html.split(`<span>${name}</span>`), page).toHaveLength(3);
+    }
+    expect(readFileSync(join(dist, "feed.xml"), "utf8")).toContain(
+      `<title>${name}</title>`,
+    );
+    expect(readFileSync(join(dist, "about.html"), "utf8")).toContain(
+      '<a href="mailto:desk@books.example">desk@books.example</a>',
+    );
+  });
+});
+
 describe("add-example.mjs into a fresh project", () => {
   let ws: Workspace;
   let bundle: string;

@@ -42,6 +42,7 @@ Every template uses the Bascik docs site's phone navigation, unchanged from one 
 
 The starter site in `examples/starter-site` uses the `site-header` and `theme-toggle` example components. They follow "Header row" and "Phone-width navigation" with these differences, because the header is copied into projects that change its links and slot:
 
+- The pages place the header through the site's own `page-header` component, which passes it the site's name from `src/lib/site.ts` and puts the theme toggle in its slot; `page-footer` does the same for `site-footer`. Neither adds an element or a style.
 - Collapse is decided by content, not a breakpoint. With the menu button hidden the links lay out in the bar; if they overflow the space beside the brand, the script shows the menu button. It measures again whenever the bar's width or the controls' size changes, and after the menu closes. The four default links and the site name "Example Site" stay in the bar from 461px up; more links or a longer name collapse at a wider width with no CSS change. The brand never shrinks while the links are in the bar; collapsed, it truncates with an ellipsis only when it alone does not fit beside the menu button (about 25 characters of the default type at 320px).
 - The open menu is the `<nav>` itself as a `popover`, opened by the menu button's `popovertarget`. The browser provides Escape, light dismiss and the Tab order after the button; the script sets `aria-expanded`, returns focus to the button after Escape or a chosen link, closes the menu when focus leaves it or the width changes, and locks the page's scroll with the scrollbar's width as padding, so nothing shifts. The menu button is the last thing in the bar.
 - The header's slot (the theme toggle) sits after the links inside the `<nav>`, so it collapses with them and is the menu's last row, below a rule. The theme toggle is one control that changes form with its container: an icon button in the bar, and a full-width row with its label inside a container query container at least 15rem wide, which the open menu is. There is no second, menu-only theme button to keep in sync.
@@ -80,7 +81,7 @@ These are different design systems, not a checklist to force onto every branch. 
 
 ## Default-template feedback
 
-- Keep warm paper, ink, and moss styling. Use the project slug consistently and greet the visitor with `Welcome to <name>` rather than a landing-page slogan.
+- Keep warm paper, ink, and moss styling. Use the project slug consistently and greet the visitor with `Welcome to <name>` rather than a landing-page slogan. The name is written once, in `src/lib/site.ts`; the header, the footer, and the greeting print it with `<site-name />`, which adds no element.
 - Provide an icon-only 44px theme control with an accessible name, pressed state, pre-paint restoration of both saved themes, and a useful system-color fallback.
 - Inline global CSS with `assets.inlineStyles: ["src/pages/css/styles.css"]`; compiled pages must have no stylesheet link or request for this file.
 - Keep the canonical Bascik favicon geometry and colors. Navigation links have deliberate resting styles without list-link underlines.

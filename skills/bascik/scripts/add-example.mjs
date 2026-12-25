@@ -43,6 +43,7 @@ src/api -> directory.api (its "../lib/" imports are corrected when it moves), an
 bascik.config.ts, package.json, and README.md are printed, never copied: merge them by hand.
 
 Nothing is written when any file would overwrite a different existing file, unless you pass --force.
+A src/lib/site.ts you already have is always kept, with --force too: it holds your site's name and other facts.
 
 Options:
   --list            List every example
@@ -60,6 +61,9 @@ const REFERENCE_ONLY = new Set([
   "package.json",
   "README.md",
 ]);
+
+/** Holds what is true of one site (its name, description, email), so a project's own copy is never replaced. */
+const SITE_FACTS = "src/lib/site.ts";
 
 /** Load the examples bundle from a URL or a local file. Exported for tests. */
 export async function loadBundle(
@@ -432,6 +436,7 @@ async function main() {
   }
 
   const existingComponents = listComponents(roots, root);
+  const show = (path) => relative(root, path).replace(/\\/g, "/");
   const plan = [];
   const printed = [];
   for (const { example, file } of selected) {
@@ -462,13 +467,22 @@ async function main() {
         );
       }
     }
+    if (
+      file.path === SITE_FACTS &&
+      existsSync(destination) &&
+      readFileSync(destination, "utf8") !== file.content
+    ) {
+      console.log(
+        `keep  ${show(destination)}  (your site's facts; the copied files import SITE from it, so add any field they use and yours lacks)`,
+      );
+      continue;
+    }
     const content = file.path.startsWith("src/api/")
       ? withLibImports(file.content, destination, layout)
       : file.content;
     plan.push({ example, file: { ...file, content }, destination });
   }
 
-  const show = (path) => relative(root, path).replace(/\\/g, "/");
   const conflicts = plan.filter(
     ({ file, destination }) =>
       existsSync(destination) &&

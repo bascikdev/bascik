@@ -12,20 +12,21 @@
     </script>
     <script data-bascik-build type="text/typescript">
       import { seo } from "@/lib/seo.ts";
+      import { SITE } from "@/lib/site.ts";
       export default () => {
         const { data }: { data: { tag: string } } = JSON.parse(
           process.env.BASCIK_ROUTE || "{}",
         );
         return seo({
-          title: `Posts tagged "${data.tag}" - Example Site`,
-          description: `Every post on the Example Site blog tagged ${data.tag}, newest first.`,
+          title: `Posts tagged "${data.tag}" - ${SITE.name}`,
+          description: `Every post on the ${SITE.name} blog tagged ${data.tag}, newest first.`,
         });
       };
     </script>
   </head>
 
   <body>
-    <site-header><theme-toggle /></site-header>
+    <page-header />
     <main id="main" class="container" data-testid="blog-tag-main">
       <script data-bascik-build type="text/typescript">
         import { html } from "@bascik/bascik/html";
@@ -39,6 +40,6 @@
       </script>
       <p><a href="/blog/tags/">All tags</a></p>
     </main>
-    <site-footer />
+    <page-footer />
   </body>
 </html>

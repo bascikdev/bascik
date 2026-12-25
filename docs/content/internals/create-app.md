@@ -61,7 +61,12 @@ Running `npx create-bascik <name>` writes this structure:
         styles.css
       drafts/
         README.md
+    lib/
+      site.ts            the site's name and description
     components/
+      site-name/
+        site-name.html
+        site-name.test.ts
       site-meta/
         site-meta.html
         site-meta.test.ts
@@ -84,6 +89,7 @@ Running `npx create-bascik <name>` writes this structure:
 
 The starter's components demonstrate:
 
+- `site-name`: a build script that prints the name from `src/lib/site.ts`. The header, the footer, and the home page's welcome use it.
 - `feature-card`: named slots and semantic selectors, with only a short `.body` class where a class is useful.
 - `my-counter`: scoped JS with two independent instances on the home page.
 - `contact-form`: a contact form.
@@ -192,7 +198,7 @@ What a template owns and what it is given:
 - **Read-only fixtures:** `netlifyIncludedFiles` lists exact fixture paths for Netlify's `functions.included_files`. The shop includes its seeded `data/racing.db`; other templates add no inclusion rule. Server-backed templates run on `bascik --server` without an adapter, not a plain static host. Cloudflare uses a dedicated D1 `DB` binding rather than the local SQLite file.
 - **Packages:** a site that imports a package beyond `@bascik/bascik` lists it in the template's `dependencies`. It must be installed in this repo's root `node_modules`, where the integration test links it from.
 - **Reuse:** the default template's pieces are exported from `scaffold.ts` (`SITE_META_HTML`, `HOST_RUNTIME`, and so on). Import what fits; do not copy it.
-- **Site name:** put `context.siteName` through `escapeHtml` from `scaffold.ts` before writing it into a page.
+- **Site name:** write `context.siteName` once, as `JSON.stringify(siteName)` in `src/lib/site.ts`, with the site's other facts. Build scripts print them with `html`, which escapes them.
 
 Templates follow the same house rules as the docs examples: TypeScript, component-first pages, semantic HTML, a `data-testid` on every component root and interactive part, a skip link first in the header, one `<main id="main">` per page, and books and authors as demo data.
 

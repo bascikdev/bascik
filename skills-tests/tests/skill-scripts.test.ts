@@ -1,6 +1,14 @@
 // Unit tests for the pure functions in the public agent skills' scripts and the starter site's helpers.
 // The end-to-end checks (copy, build, lint, audit) are in examples.integration.test.ts.
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -663,6 +671,59 @@ describe("add-example", () => {
         false,
       );
       expect(written("src/pages/index.html")).toBe(true);
+    });
+  });
+
+  describe("the CLI in a project that has its own src/lib/site.ts", () => {
+    const mine = 'export const SITE = { name: "Harbor Lane Books" };\n';
+    let root: string;
+    const add = (...args: string[]) =>
+      spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL(
+              "../../skills/bascik/scripts/add-example.mjs",
+              import.meta.url,
+            ),
+          ),
+          ...args,
+          "--source",
+          join(root, "bundle.json"),
+        ],
+        { cwd: root, encoding: "utf8" },
+      );
+    const read = (path: string) => readFileSync(join(root, path), "utf8");
+
+    beforeEach(() => {
+      root = mkdtempSync(join(tmpdir(), "bascik-add-example-"));
+      writeFileSync(
+        join(root, "package.json"),
+        JSON.stringify({ dependencies: { "@bascik/bascik": "*" } }),
+      );
+      writeFileSync(join(root, "bundle.json"), JSON.stringify(bundle));
+    });
+    afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+    it.each([[[]], [["--force"]]])(
+      "keeps it, says so, and still copies the file that reads it (%j)",
+      (flags) => {
+        mkdirSync(join(root, "src/lib"), { recursive: true });
+        writeFileSync(join(root, "src/lib/site.ts"), mine);
+        const result = add("starter-site/scripts/feed.ts", ...flags);
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toContain("keep  src/lib/site.ts");
+        expect(read("src/lib/site.ts")).toBe(mine);
+        expect(read("scripts/feed.ts")).toContain("SITE.name");
+      },
+    );
+
+    it("copies the example's into a project without one", () => {
+      const result = add("starter-site/scripts/feed.ts");
+      expect(result.status, result.stderr).toBe(0);
+      expect(read("src/lib/site.ts")).toBe(
+        readFileSync(join(starterDir, "src/lib/site.ts"), "utf8"),
+      );
     });
   });
 });

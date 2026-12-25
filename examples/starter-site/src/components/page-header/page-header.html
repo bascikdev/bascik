@@ -1,0 +1,9 @@
+<!-- @bascik
+The header of every page: the Site Header example component with this site's name, from src/lib/site.ts, and the theme toggle.
+-->
+<script data-bascik-build-once type="text/typescript">
+  import { html } from "@bascik/bascik/html";
+  import { SITE } from "@/lib/site.ts";
+  export default () =>
+    html`<site-header data-bascik-prop-name="${SITE.name}"><theme-toggle /></site-header>`;
+</script>

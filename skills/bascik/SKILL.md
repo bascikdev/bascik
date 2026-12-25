@@ -284,7 +284,7 @@ The script downloads from bascik.dev, maps files to the project's configured fol
 
 1. `npm create bascik my-site -y`, or read the existing project first with `list-components.mjs`. Add `BASCIK_SITE_URL=https://example.com` to `.env`.
 2. Plan the pages and URLs (one purpose and one `<h1>` each), then the components each page is made of: the shared layout (head, header, footer), one component per section with a job, and one per repeated block. Plan repeated content (a collection in `content/`) and anything that needs a server (API routes, per-request markup). Ask when the plan is unclear.
-3. Copy the foundation: `add-example.mjs starter-site`, or only the parts you need. Then replace the example name, navigation (`src/components/site-header/links.ts`), colors (tokens in `src/pages/css/styles.css`), and every page's `seo({ title, description })`.
+3. Copy the foundation: `add-example.mjs starter-site`, or only the parts you need. Then replace the site's name, description, and email (all in `src/lib/site.ts`), navigation (`src/components/site-header/links.ts`), colors (tokens in `src/pages/css/styles.css`), and every page's `seo({ title, description })`.
 4. Add components (`new-component.mjs --script inline` or `--script ts`), then pages as lists of their tags, and interactive examples. Load the companion skill for each area.
 5. Before launch: `npx bascik --build`, then `verify.mjs`, `audit-components.mjs`, `check-links.mjs`, the `bascik-seo` audit, and the `bascik-components` token check. The starter site README's "Build and Check It" section has the manual checklist.
 

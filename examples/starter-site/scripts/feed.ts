@@ -12,8 +12,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { esc } from "@bascik/bascik/html";
 import { getPosts } from "../src/lib/posts.ts";
+import { SITE } from "../src/lib/site.ts";
 
-const FEED_TITLE = "Example Site";
 const MAX_ENTRIES = 20;
 
 const outDir = process.env.BASCIK_OUT_DIR ?? "dist";
@@ -48,7 +48,7 @@ if (!siteUrl) {
   );
   const xml = `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
-  <title>${esc(FEED_TITLE)}</title>
+  <title>${esc(SITE.name)}</title>
   <link href="${url("/")}" />
   <link rel="self" href="${url("/feed.xml")}" />
   <id>${url("/")}</id>

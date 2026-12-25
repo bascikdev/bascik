@@ -264,24 +264,24 @@ async function liveReload(layout: Layout): Promise<Frame[]> {
       "src/components/feature-card/feature-card.html",
     );
 
-    // Beat 1: edit a page. The brand name in the heading is the lime green word.
+    // Beat 1: edit a page. The heading's first word changes; the site's name after it comes from src/lib/site.ts.
     await openFile(editor, "index.html");
-    const heading = await readLine(pageFile, "<span>my-site</span>");
-    const endOfName = heading.column + "<span>my-site".length;
-    await selectBackwards(editor, heading.line, endOfName, "my-site".length);
+    const heading = await readLine(pageFile, "<h1>Welcome to");
+    const endOfWord = heading.column + "<h1>Welcome".length;
+    await selectBackwards(editor, heading.line, endOfWord, "Welcome".length);
     await rig.snap(frames, INTRO_HOLD + 400);
-    for (const chunk of ["A", "c", "m", "e"]) {
+    for (const chunk of ["H", "e", "l", "l", "o"]) {
       await editor.keyboard.type(chunk);
       await rig.snap(frames, 220);
     }
     await rig.snap(frames, 700);
     await press(editor, "Meta+s");
     await rig.page.waitForFunction(
-      () => document.querySelector("h1 span")?.textContent === "Acme",
+      () => document.querySelector("h1")?.textContent?.startsWith("Hello to"),
       null,
       { timeout: 15_000 },
     );
-    if (!(await readFile(pageFile, "utf8")).includes("<span>Acme</span>"))
+    if (!(await readFile(pageFile, "utf8")).includes("<h1>Hello to"))
       throw new Error("The heading edit did not save as expected");
     await rig.snap(frames, 2600);
 
@@ -428,7 +428,7 @@ const HELLO_PAGE = `<!DOCTYPE html>
   <site-meta />
 </head>
 <body>
-  <site-header data-bascik-prop-brand="my-site" />
+  <site-header />
   <main class="container">
 
   </main>
@@ -531,7 +531,7 @@ const STREAM_PAGE = `<!DOCTYPE html>
   </style>
 </head>
 <body>
-  <site-header data-bascik-prop-brand="my-site" />
+  <site-header />
   <main>
     <section class="section">
       <div class="container">
@@ -551,7 +551,7 @@ const STREAM_PAGE = `<!DOCTYPE html>
       </div>
     </section>
   </main>
-  <site-footer data-bascik-prop-brand="my-site" />
+  <site-footer />
 </body>
 </html>
 `;
@@ -689,7 +689,7 @@ const LINT_PAGE = `<!DOCTYPE html>
   </script>
   <feature-card>
     <h3>Unclosed card</h3>
-  <site-footer data-bascik-prop-brand="my-site" />
+  <site-footer />
 </body>
 </html>
 `;
@@ -738,7 +738,7 @@ const NOTES_PAGE = `<!DOCTYPE html>
   <site-meta />
 </head>
 <body>
-  <site-header data-bascik-prop-brand="my-site" />
+  <site-header />
   <main>
     <section class="section">
       <div class="container">
@@ -867,7 +867,7 @@ const GREET_PAGE = `<!DOCTYPE html>
   <site-meta />
 </head>
 <body>
-  <site-header data-bascik-prop-brand="my-site" />
+  <site-header />
   <main>
     <section class="section">
       <div class="container">
@@ -1181,7 +1181,7 @@ const BLOG_TEMPLATE = `<!DOCTYPE html>
   <site-meta />
 </head>
 <body>
-  <site-header data-bascik-prop-brand="my-site" />
+  <site-header />
   <main class="section container">
     <script data-bascik-routes>
       export default () => [
