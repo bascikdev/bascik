@@ -21,13 +21,13 @@ import {
   listExamples,
   loadCatalog,
 } from "./examples.ts";
-import { declaredProps } from "./source.ts";
+import { declaredProps, textHash } from "./source.ts";
 import {
   addFrame,
+  frameBeside,
   frameRoute,
   loadCanvas,
   openPage,
-  placeBeside,
   placeFrame,
   removeFrame,
   type Frame,
@@ -38,6 +38,7 @@ import {
   createVariant,
   describeElement,
   readChange,
+  SELECT_AGAIN,
   type ElementChange,
 } from "./element.ts";
 import { readTokens } from "./tokens.ts";
@@ -68,18 +69,22 @@ import {
   fromProjectOrSrc,
   projectFile,
   readProjectFile,
-  writeProjectFile,
+  saveProjectFile,
+  editComponent,
+  editPage,
+  editProjectFile,
   componentFile,
   pageExists,
   listPages,
+  OPEN_AGAIN,
+  whyNot,
   pageFile,
   readComponent,
   readPage,
-  readSourceFile,
   routeOf,
-  writeComponent,
-  writePage,
-  writeSourceFile,
+  saveComponent,
+  savePage,
+  type Edit,
   type Project,
 } from "./project.ts";
 
@@ -96,9 +101,15 @@ export interface ToolInputSchema {
   required?: readonly string[];
 }
 
-/** A tool's answer with images: text, then images, base64. */
+/** A tool's answer with more than text: images, base64, or a file's version. */
 export interface ToolAnswer {
   text: string;
+  /**
+   * The version of the file read or written whole, for the tool that
+   * replaces it. Sent as a text of its own, so it is never taken for a part
+   * of the file.
+   */
+  version?: string;
   images: { data: string; mimeType: "image/png" | "image/jpeg" }[];
 }
 
@@ -208,6 +219,33 @@ const schema = (
   required: string[] = Object.keys(properties),
 ): ToolInputSchema => ({ type: "object", properties, required });
 
+/** The version a whole-file tool was sent, with or without the label it is
+    given with (mcp.ts); an empty one is none, as an empty value is for every
+    tool. */
+const readVersion = (input: Record<string, unknown>): string | undefined =>
+  (input.version as string | undefined)?.replace(/^version:/, "").trim() ||
+  undefined;
+
+/** A file's whole text, with the version a tool that replaces it needs. */
+const whole = (text: string): ToolAnswer => ({
+  text,
+  version: textHash(text),
+  images: [],
+});
+
+/** What was said of a file written whole, with the version it has now. */
+const wrote = (source: string, text: string): ToolAnswer => ({
+  ...whole(source),
+  text,
+});
+
+/** The version a tool that writes a whole file takes. */
+const READ_VERSION = {
+  type: "string",
+  description:
+    "To replace what is there: the version given with its text when you read it, or by your last write. A project whose save hook formats files may have written it again since: when a write is refused as changed, read it again. Leave it out to create.",
+} as const;
+
 const json = (value: unknown): string => JSON.stringify(value, null, 2);
 
 const describeFrame = (frame: Frame) => ({
@@ -250,7 +288,13 @@ export function studioTools(
     run: async (input) => {
       const { value, note } = await checked(
         project,
-        async () => tool.run(input),
+        async () => {
+          try {
+            return await tool.run(input);
+          } catch (error) {
+            throw forAgent(error);
+          }
+        },
         options.checker ?? CHECKER,
       );
       if (note === null) return value;
@@ -259,6 +303,54 @@ export function studioTools(
         : { ...value, text: `${value.text}\n\n${note}` };
     },
   }));
+}
+
+/** What a refusal tells the person at the canvas to do, and what an agent can
+    do instead. */
+const AGENT_WORDS: readonly [person: string, agent: string][] = [
+  [
+    SELECT_AGAIN,
+    "Read it again (describe_element or read_component) and make the change to what it holds now. To change what the person has selected, ask them to select it again.",
+  ],
+  [
+    OPEN_AGAIN,
+    "Read it again, make your change to what it holds now, and send the new version.",
+  ],
+];
+
+/** A refusal written for the person, as an agent can act on it. */
+function forAgent(error: unknown): unknown {
+  if (!(error instanceof Error)) return error;
+  const told = AGENT_WORDS.reduce(
+    (message, [person, agent]) => message.replace(person, agent),
+    error.message,
+  );
+  return told === error.message ? error : new Error(told);
+}
+
+/**
+ * Where a page just written shows, to end the sentence that says it was
+ * written: the page is there whatever becomes of its frame, so a frame that
+ * could not be added never makes the call a failure.
+ */
+const shownIn = (frame: Promise<Frame>, where = ""): Promise<string> =>
+  frame.then(
+    ({ id }) => `, in frame ${id}${where}.`,
+    (error) =>
+      `. It could not be put on the canvas: ${whyNot(error)} Do not write the page again: open_page shows it.`,
+  );
+
+/** The person's selection follows the element a change was made to. The
+    change is made by now: when the element cannot be found again (somebody
+    changed the file since), its frame alone stays selected. */
+async function followSelection(
+  project: Project,
+  frame: string,
+  { at, version }: { at: string | null; version: string },
+): Promise<void> {
+  await saveSelection(project, { frame, at, version }).catch(() =>
+    saveSelection(project, { frame, at: null }),
+  );
 }
 
 function toolsOf(project: Project, examples: string | undefined): Tool[] {
@@ -371,11 +463,14 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
           input.as as string | undefined,
         );
         await noteDraft(project, as, input.page as string);
-        const frame = await placeBeside(project, as, input.page as string);
+        const shown = await shownIn(
+          frameBeside(project, as, input.page as string),
+          " beside the original",
+        );
         return told(
           project,
           [pageFile(project, as)],
-          `Copied ${input.page} to ${as}, served at ${routeOf(as)}, in frame ${frame.id} beside the original.`,
+          `Copied ${input.page} to ${as}, served at ${routeOf(as)}${shown}`,
         );
       },
     },
@@ -401,6 +496,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
           draft,
           await listPages(project),
           input.page as string | undefined,
+          true,
         );
         return told(
           project,
@@ -774,10 +870,12 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
             "The path from the project's folder, such as src/pages/css/styles.css or bascik.config.ts.",
         },
       }),
-      run: (input) =>
-        readProjectFile(
-          project,
-          fromProjectOrSrc(project, input.path as string),
+      run: async (input) =>
+        whole(
+          await readProjectFile(
+            project,
+            fromProjectOrSrc(project, input.path as string),
+          ),
         ),
     },
     {
@@ -795,17 +893,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
       }),
       run: async (input) => {
         const path = fromProjectOrSrc(project, input.path as string);
-        const source = await readProjectFile(project, path);
-        const { shown } = await writeProjectFile(
-          project,
-          path,
-          replaceOnce(
-            source,
-            input.find as string,
-            input.replace as string,
-            path,
-          ),
-        );
+        const shown = await editProjectFile(project, path, editOf(input));
         return told(
           project,
           [projectFile(project, shown).file],
@@ -816,26 +904,34 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
     {
       name: "write_file",
       description:
-        'Create a text file, or replace all of one, by its path from the project\'s folder: a build task (scripts/llms-txt.ts), a form handler (src/api/contact.ts), a dynamic route template (src/pages/blog/[slug]/index.html), a shared script, a stylesheet. Folders are made as needed. 1 MiB at most. .env, other files starting with ".", node_modules and dist are refused. For pages and components prefer write_page and write_component, which check more. Afterwards tell the person in plain words what the file does for their site.',
-      inputSchema: schema({
-        path: {
-          type: "string",
-          description:
-            "The path from the project's folder, such as scripts/feed.ts.",
+        'Create a text file, or replace all of one you have read (send the version read_file gave), by its path from the project\'s folder: a build task (scripts/llms-txt.ts), a form handler (src/api/contact.ts), a dynamic route template (src/pages/blog/[slug]/index.html), a shared script, a stylesheet. Folders are made as needed. 1 MiB at most. .env, other files starting with ".", node_modules and dist are refused. For pages and components prefer write_page and write_component, which check more. Afterwards tell the person in plain words what the file does for their site.',
+      inputSchema: schema(
+        {
+          path: {
+            type: "string",
+            description:
+              "The path from the project's folder, such as scripts/feed.ts.",
+          },
+          source: { type: "string", description: "The whole file." },
+          version: READ_VERSION,
         },
-        source: { type: "string", description: "The whole file." },
-      }),
+        ["path", "source"],
+      ),
       run: async (input) => {
-        const { shown, created } = await writeProjectFile(
+        const source = input.source as string;
+        const version = readVersion(input);
+        const shown = await saveProjectFile(
           project,
           input.path as string,
-          input.source as string,
+          source,
+          version,
         );
-        return told(
+        const answer = await told(
           project,
           [projectFile(project, shown).file],
-          `${created ? "Created" : "Replaced"} ${shown}.`,
+          `${version === undefined ? "Created" : "Replaced"} ${shown}.`,
         );
+        return wrote(source, answer);
       },
     },
     {
@@ -938,7 +1034,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
             `<${component}> already has the variant "${name}". Change its look with edit_component, and pick it for one tag with set_variant or data-variant="${name}" on that tag.`,
           );
         }
-        const selector = await createVariant(project, component, name);
+        const { selector } = await createVariant(project, component, name);
         return told(
           project,
           [await componentFile(project, component)],
@@ -970,11 +1066,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
           selection.version ?? "",
           { op: "variant", name },
         );
-        await saveSelection(project, {
-          frame: selection.frame,
-          at: done.at,
-          version: done.version,
-        });
+        await followSelection(project, selection.frame, done);
         return told(
           project,
           [markFile(selection.at)],
@@ -1082,11 +1174,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
         // The person's inspector follows the element it shows.
         const selection = await loadSelection(project);
         if (selection?.at === at) {
-          await saveSelection(project, {
-            frame: selection.frame,
-            at: done.at,
-            version: done.version,
-          });
+          await followSelection(project, selection.frame, done);
         }
         return told(
           project,
@@ -1148,27 +1236,36 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
       name: "read_page",
       description: "Read a page's HTML source.",
       inputSchema: schema({ page: PAGE }),
-      run: (input) => readPage(project, input.page as string),
+      run: async (input) =>
+        whole(await readPage(project, input.page as string)),
     },
     {
       name: "write_page",
       description:
-        "Create a page, or replace all of an existing page, with the HTML given. A new page gets a frame on the canvas. A page is a whole document that reads as a list of component tags: keep the site's own head, header and footer components (read another page first), and put a new section in its own component. Use no pictures from other sites. Write no style attributes: styles go in a component's scoped <style>. For a look the person asked for (a brand, a mood), set the site's tokens with set_tokens first, so the shared header and footer match the page. Then review_page, and fix every finding at its source, a shared component of this project included (say which pages change).",
-      inputSchema: schema({
-        page: PAGE,
-        html: { type: "string", description: "The whole page." },
-      }),
+        "Create a page, or replace all of one you have read (send the version read_page gave), with the HTML given. A new page gets a frame on the canvas. A page is a whole document that reads as a list of component tags: keep the site's own head, header and footer components (read another page first), and put a new section in its own component. Use no pictures from other sites. Write no style attributes: styles go in a component's scoped <style>. For a look the person asked for (a brand, a mood), set the site's tokens with set_tokens first, so the shared header and footer match the page. Then review_page, and fix every finding at its source, a shared component of this project included (say which pages change).",
+      inputSchema: schema(
+        {
+          page: PAGE,
+          html: { type: "string", description: "The whole page." },
+          version: READ_VERSION,
+        },
+        ["page", "html"],
+      ),
       run: async (input) => {
         const page = input.page as string;
-        const existed = pageExists(project, page);
-        await writePage(project, page, input.html as string);
+        const html = input.html as string;
+        const version = readVersion(input);
+        await savePage(project, page, html, version);
         // The page the agent wrote is shown: its frame, or a new one.
-        const { frame } = await openPage(project, page);
-        return told(
+        const shown = await shownIn(
+          openPage(project, page).then(({ frame }) => frame),
+        );
+        const answer = await told(
           project,
           [pageFile(project, page)],
-          `${existed ? "Replaced" : "Created"} ${page}, served at ${routeOf(page)}, in frame ${frame.id}. Call render_page to check that it builds.`,
+          `${version === undefined ? "Created" : "Replaced"} ${page}, served at ${routeOf(page)}${shown} Call render_page to check that it builds.`,
         );
+        return wrote(html, answer);
       },
     },
     {
@@ -1182,16 +1279,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
       }),
       run: async (input) => {
         const page = input.page as string;
-        await writePage(
-          project,
-          page,
-          replaceOnce(
-            await readPage(project, page),
-            input.find as string,
-            input.replace as string,
-            page,
-          ),
-        );
+        await editPage(project, page, editOf(input));
         return told(project, [pageFile(project, page)], `Changed ${page}.`);
       },
     },
@@ -1211,24 +1299,30 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
       inputSchema: schema({
         name: { type: "string", description: "The tag name." },
       }),
-      run: (input) => readComponent(project, input.name as string),
+      run: async (input) =>
+        whole(await readComponent(project, input.name as string)),
     },
     {
       name: "write_component",
       description:
-        "Create a component, or replace an existing one's template, in whichever component folder has it; a new one goes in the first folder the config names. One component is one section or part, not a page. Order: <style>, then the markup with one semantic root element, then an optional <script>. Its CSS is scoped to it; write no style attributes. Tokens first: var(--name) from list_tokens for every color and length the site has a token for; for a new look, change the tokens with set_tokens rather than writing new colors here. A look for only some uses is a variant (create_variant), not a copy of the component. Children passed to the tag go where an element with data-bascik-slot is (the element itself is replaced, so style its parent); a native <slot> is not one. The answer lists warnings (a literal value the site has a token for, its own palette, page-sized markup): fix them.",
-      inputSchema: schema({
-        name: {
-          type: "string",
-          description: "The tag name: lowercase words joined by hyphens.",
+        "Create a component, or replace the whole template of one you have read (send the version read_component gave), in whichever component folder has it; a new one goes in the first folder the config names. One component is one section or part, not a page. Order: <style>, then the markup with one semantic root element, then an optional <script>. Its CSS is scoped to it; write no style attributes. Tokens first: var(--name) from list_tokens for every color and length the site has a token for; for a new look, change the tokens with set_tokens rather than writing new colors here. A look for only some uses is a variant (create_variant), not a copy of the component. Children passed to the tag go where an element with data-bascik-slot is (the element itself is replaced, so style its parent); a native <slot> is not one. The answer lists warnings (a literal value the site has a token for, its own palette, page-sized markup): fix them.",
+      inputSchema: schema(
+        {
+          name: {
+            type: "string",
+            description: "The tag name: lowercase words joined by hyphens.",
+          },
+          html: { type: "string", description: "The whole template." },
+          version: READ_VERSION,
         },
-        html: { type: "string", description: "The whole template." },
-      }),
+        ["name", "html"],
+      ),
       run: async (input) => {
         const html = input.html as string;
         const name = input.name as string;
-        await writeComponent(project, name, html);
-        return told(
+        const version = readVersion(input);
+        await saveComponent(project, name, html, version);
+        const answer = await told(
           project,
           [await componentFile(project, name)],
           withWarnings(
@@ -1236,6 +1330,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
             styleWarnings(html, (await readTokens(project)).tokens),
           ),
         );
+        return wrote(html, answer);
       },
     },
     {
@@ -1249,13 +1344,7 @@ function toolsOf(project: Project, examples: string | undefined): Tool[] {
       }),
       run: async (input) => {
         const name = input.name as string;
-        const html = replaceOnce(
-          await readComponent(project, name),
-          input.find as string,
-          input.replace as string,
-          `<${name}>`,
-        );
-        await writeComponent(project, name, html);
+        const html = await editComponent(project, name, editOf(input));
         return told(
           project,
           [await componentFile(project, name)],
@@ -1442,19 +1531,8 @@ async function projectUrl(project: Project): Promise<string> {
   );
 }
 
-/** `source` with the one place `find` is at replaced. `where` names it in errors. */
-function replaceOnce(
-  source: string,
-  find: string,
-  replace: string,
-  where: string,
-): string {
-  const at = find === "" ? -1 : source.indexOf(find);
-  if (at === -1) throw new Error(`${where} does not contain that text.`);
-  if (source.indexOf(find, at + 1) !== -1) {
-    throw new Error(
-      `That text is in ${where} more than once. Include more of what is around it.`,
-    );
-  }
-  return source.slice(0, at) + replace + source.slice(at + find.length);
-}
+/** The piece an edit tool replaces, from its input. */
+const editOf = (input: Record<string, unknown>): Edit => ({
+  find: input.find as string,
+  replace: input.replace as string,
+});

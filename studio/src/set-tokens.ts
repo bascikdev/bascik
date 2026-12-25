@@ -88,7 +88,7 @@ export async function setTokens(
     path,
     before,
     css,
-    `${file} changed since it was read. Call set_tokens again.`,
+    `${file} changed since it was read. Try again.`,
   );
   return { file, path, changes, pages: await pagesLinking(project, path) };
 }

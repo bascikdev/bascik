@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { openProject, writeSourceFile } from "./project.ts";
+import { editProjectFile, openProject } from "./project.ts";
 import { siteStamp } from "./thumbs.ts";
 
 let root: string;
@@ -29,7 +29,12 @@ it("reads the site's stamp while files are being saved", async () => {
   let saving = true;
   const saves = (async () => {
     for (let i = 0; saving; i++) {
-      await writeSourceFile(project, "pages/styles.css", `a { top: ${i}px; }`);
+      await editProjectFile(project, "src/pages/styles.css", {
+        find: `top: ${i};`,
+        replace: `top: ${i + 1};`,
+      });
+      // A save is one turn of the event loop: let the reads have theirs.
+      await new Promise((done) => setImmediate(done));
     }
   })();
   try {

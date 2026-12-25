@@ -577,6 +577,90 @@ test("a change whose answer is lost is never said to be unsaved, nor shown as sa
   await expect(part(page, "note")).toHaveText("");
 });
 
+const status = (page: Page) => page.getByTestId("studio-canvas-status");
+
+test("a change that was saved is said to be, when its element is lost to someone else's; the note goes with the next selection", async ({
+  page,
+}) => {
+  holdAnswers();
+  await typeInto(page, { title: "A New Title" });
+  await expect.poll(() => read(INDEX)).toContain("A New Title");
+  const theirs = read(INDEX).replace("Grace Lin", "Grace Q. Lin");
+  writeFileSync(file(INDEX), theirs);
+  letAnswersGo();
+  const saved =
+    "Your change was saved. src/pages/index.html was then written again, by a save hook that formats files or by someone else. Select the element again.";
+  await expect(part(page, "note")).toHaveText(saved);
+  await expect(status(page)).toHaveText(saved);
+  expect(read(INDEX)).toBe(theirs);
+  await expect(card(page, "Grace Q. Lin")).toHaveCount(1);
+  await ada(page).click();
+  await holds(page, { title: "A New Title" });
+  await expect(part(page, "note")).toHaveText("");
+  await expect(status(page)).toHaveText("");
+});
+
+test("words typed on the page that were refused stay in the note when the selection is lost too", async ({
+  page,
+}) => {
+  // Why the selection cannot be remembered comes after the refusal.
+  let release = () => {};
+  const released = new Promise<void>((done) => (release = done));
+  await page.route("**/api/selection", async (route) => {
+    await released;
+    await route.continue();
+  });
+  const heading = frame(page)
+    .frameLocator("iframe")
+    .getByRole("heading", { level: 1 });
+  await heading.click();
+  await expect(part(page, "heading")).toContainText("h1");
+  await heading.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Lost words");
+  writeFileSync(file(INDEX), read(INDEX).replace("Grace Lin", "Grace Q. Lin"));
+  await page.keyboard.press("Enter");
+  const note = /changed since this was drawn.* What you typed: Lost words$/;
+  await expect(status(page)).toHaveText(note);
+  const answers = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/selection") && response.status() === 400,
+  );
+  release();
+  await (await answers).finished();
+  await drawingDone(page);
+  await expect(status(page)).toHaveText(note);
+});
+
+test("why an earlier selection was not remembered is not said once another is", async ({
+  page,
+}) => {
+  let release = () => {};
+  const released = new Promise<void>((done) => (release = done));
+  await page.route(
+    "**/api/selection",
+    async (route) => {
+      await released;
+      await route.fulfill({ status: 400, json: { error: "Too late" } });
+    },
+    { times: 1 },
+  );
+  const refusal = page.waitForResponse((response) => response.status() === 400);
+  for (const author of ["Grace Lin", "Ada Okafor"]) {
+    const remembered = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/selection") &&
+        response.request().postDataJSON().at,
+    );
+    await card(page, author).click();
+    expect((await remembered).status()).toBe(200);
+  }
+  release();
+  await (await refusal).finished();
+  await drawingDone(page);
+  await expect(status(page)).toHaveText("");
+});
+
 test("every refused text stays, marked, with the reason, until a later change is saved or the element is selected again", async ({
   page,
 }) => {
@@ -1040,7 +1124,6 @@ test("Undo waits for the changes asked for before it, and takes back the last of
 
 /* ---- Undo keeps its place among the changes asked for around it ---- */
 
-const status = (page: Page) => page.getByTestId("studio-canvas-status");
 const heading = (page: Page) =>
   frame(page).frameLocator("iframe").getByRole("heading", { level: 1 });
 const pressUndo = {

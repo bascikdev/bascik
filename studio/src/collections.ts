@@ -37,7 +37,7 @@
 import { lstatSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { writeIfUnchanged, type Project } from "./project.ts";
+import { OPEN_AGAIN, writeIfUnchanged, type Project } from "./project.ts";
 import { saved } from "./saves.ts";
 import { textHash } from "./source.ts";
 
@@ -63,8 +63,7 @@ const MAX_NAME = 80;
 const MAX_TEXT = 2000;
 const MAX_ITEMS = 100;
 const MAX_BODY = 512 * 1024;
-const STALE =
-  "This entry changed since you opened it. Copy your changes, close it and open it again.";
+const STALE = `This entry changed since you opened it. ${OPEN_AGAIN}`;
 
 const named = (what: string, name: unknown): string => {
   if (typeof name !== "string" || name.length > MAX_NAME || !NAME.test(name)) {

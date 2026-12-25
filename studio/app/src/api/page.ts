@@ -1,8 +1,8 @@
-// /api/page: GET ?page=about.html reads a page's source, POST replaces it,
-// and PUT copies it to a new draft page.
+// /api/page: GET ?page=about.html reads a page's source, and PUT copies it to
+// a new draft page.
 import { placeBeside } from "../../../src/canvas.ts";
 import { noteDraft } from "../../../src/compare.ts";
-import { copyPage, readPage, writePage } from "../../../src/project.ts";
+import { copyPage, readPage } from "../../../src/project.ts";
 import { answer } from "../lib/guard.ts";
 import { project } from "../lib/studio.ts";
 
@@ -17,12 +17,6 @@ export const GET = async (request: Request): Promise<Response> => {
     return Response.json({ error: (error as Error).message }, { status: 404 });
   }
 };
-
-export const POST = (request: Request): Promise<Response> =>
-  answer(request, async (body) => {
-    if (typeof body.html !== "string") throw new Error("html must be text.");
-    await writePage(project, String(body.page), body.html);
-  });
 
 /** Copy a page to a draft, with its frame beside the original's. */
 async function copy(page: string): Promise<string> {

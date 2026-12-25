@@ -13,8 +13,9 @@
  * - Undo never overwrites what someone else wrote (an editor, or an agent
  *   over MCP, which runs in another process and makes no steps). When a file
  *   of the step no longer holds what the step wrote, nothing is undone, the
- *   step is dropped, and the error says which file. One instant is left:
- *   what another program saves between the last look at a file and its
+ *   step is dropped, and the error says which file. A file an agent is saving
+ *   at that moment is not touched either, and the step stays. One instant is
+ *   left: what an editor saves between the last look at a file and its
  *   replacement is lost (`putInPlace`).
  * - An undo happens whole or changes nothing (`putFiles`): every new text is
  *   written beside its file before the first file is replaced, and a file
@@ -274,7 +275,12 @@ export function putFiles(
         changed,
       };
     },
-  );
+  ).catch((error: Error) => ({
+    // A file another of the studio's processes is saving: nothing was begun.
+    written: [],
+    problem: `Nothing was ${done}: ${error.message}`,
+    changed: null,
+  }));
 }
 
 export class History {

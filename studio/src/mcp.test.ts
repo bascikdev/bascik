@@ -2,6 +2,7 @@ import { PassThrough } from "node:stream";
 import { expect, test } from "vitest";
 import { answer, invalidToolInput, serveMcp } from "./mcp.ts";
 import { readPage } from "./project.ts";
+import { textHash } from "./source.ts";
 import { testProject } from "./test-project.ts";
 import { STUDIO_INSTRUCTIONS, studioTools, type Tool } from "./tools.ts";
 
@@ -80,6 +81,7 @@ test("a client connects, lists the tools and writes a page", async () => {
           /^Created books\.html, served at \/books, in frame f\d+\./,
         ),
       },
+      { type: "text", text: `version: ${textHash("<h1>Books</h1>")}` },
     ],
     isError: false,
   });
@@ -116,7 +118,11 @@ test("what goes wrong is answered, and the server goes on", async () => {
   }
   expect(replies[5].result.content[0].text).toMatch(/not a page name/);
   expect(replies[6].result).toEqual({
-    content: [{ type: "text", text: "<h1>Home</h1>" }],
+    // The page's text by itself, then the version that write_page takes.
+    content: [
+      { type: "text", text: "<h1>Home</h1>" },
+      { type: "text", text: `version: ${textHash("<h1>Home</h1>")}` },
+    ],
     isError: false,
   });
 });

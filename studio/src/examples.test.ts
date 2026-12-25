@@ -13,6 +13,7 @@ import {
   loadCatalog,
 } from "./examples.ts";
 import { serveMcp } from "./mcp.ts";
+import { setSaveHook } from "./saves.ts";
 import { listFiles, openProject, type Project } from "./project.ts";
 import { testProject } from "./test-project.ts";
 import { STUDIO_INSTRUCTIONS, studioTools } from "./tools.ts";
@@ -323,6 +324,38 @@ test("a write that fails part way takes back what it wrote, so the project is as
   expect(await listFiles(project)).toContain(
     "components/book-card/book-card.html",
   );
+});
+
+test("add_example neither writes over nor takes back what somebody else wrote meanwhile", async () => {
+  const project = testProject();
+  const folder = join(project.root, "src/components/book-card");
+  const links = join(folder, "links.ts");
+  const card = join(folder, "book-card.html");
+  onTestFinished(() => setSaveHook(null, ""));
+  // Once the card is written, somebody changes it and makes the next file.
+  setSaveHook(({ after }) => {
+    if (after === null || existsSync(links)) return;
+    writeFileSync(card, "<article>Theirs</article>\n");
+    writeFileSync(links, "// theirs\n");
+  }, project.root);
+  const bundle = {
+    version: 1,
+    examples: [
+      component("book-card", {
+        "book-card.html": "<article>Book</article>\n",
+        "links.ts": "export const links = [];\n",
+      }),
+    ],
+  };
+  await expect(
+    tool(project, "add_example", bundleFile(project, bundle)).run({
+      name: "book-card",
+    }),
+  ).rejects.toThrow(
+    "The example book-card could not be written (src/components/book-card/links.ts is already there, and the studio does not write over it. Nothing was written.). These files were written and are still there, since they could not be removed or somebody changed them; see what they hold before trying again: src/components/book-card/book-card.html.",
+  );
+  expect(readFileSync(card, "utf8")).toBe("<article>Theirs</article>\n");
+  expect(readFileSync(links, "utf8")).toBe("// theirs\n");
 });
 
 test("an example that would bring a site, or a second tag the project already has, is refused whole", async () => {

@@ -31,12 +31,13 @@
  *    version 3 file is never upgraded again.
  */
 import { existsSync } from "node:fs";
-import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  changeInTurn,
   listSitePages,
   sitePageFile,
-  temporaryName,
+  textOf,
+  whyNot,
   type Project,
 } from "./project.ts";
 import { laidOutByOldStudio } from "./canvas-upgrade.ts";
@@ -46,7 +47,7 @@ import {
   routeMatches,
   routeOf,
 } from "./page-order.ts";
-import { saved, textBefore } from "./saves.ts";
+import { saved } from "./saves.ts";
 
 export interface Frame {
   /** `f1`, `f2`, ...: one frame per id. */
@@ -164,14 +165,11 @@ function checkFrame(value: unknown): Frame {
  * version 3 (so needs the R2a upgrade). No file is an empty canvas, with
  * nothing to upgrade.
  */
-async function readFrames(
-  project: Project,
-): Promise<{ frames: Frame[]; old: boolean }> {
-  const file = canvasFile(project);
-  if (!existsSync(file)) return { frames: [], old: false };
+function readFrames(text: string | null): { frames: Frame[]; old: boolean } {
+  if (text === null) return { frames: [], old: false };
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(file, "utf8"));
+    parsed = JSON.parse(text);
   } catch (error) {
     throw new Error(`studio.json is not JSON: ${(error as Error).message}`);
   }
@@ -279,18 +277,31 @@ export function upgradeFrames(frames: readonly Frame[]): Frame[] {
   return laid;
 }
 
+/** Whether the site has this page or template now. */
+function isThere(project: Project, page: string): boolean {
+  try {
+    return existsSync(sitePageFile(project, page));
+  } catch {
+    return false;
+  }
+}
+
 /** The frames in the file, upgraded (R2a) and brought in step with the
-    pages there are. `old` is true when the file needs writing as version 3. */
-async function current(
+    pages there are. `pages` may have been listed a moment before the file was
+    read: a page it lacks is looked for before its frame is dropped. `old` is
+    true when the file needs writing as version 3. */
+function current(
   project: Project,
-): Promise<{ saved: Frame[]; frames: Frame[]; old: boolean }> {
-  const { frames: saved, old } = await readFrames(project);
+  text: string | null,
+  pages: string[],
+): { saved: Frame[]; frames: Frame[]; old: boolean } {
+  const { frames: saved, old } = readFrames(text);
   const upgraded = old ? upgradeFrames(saved) : saved;
-  return {
-    saved,
-    frames: reconcile(upgraded, await listSitePages(project)),
-    old,
-  };
+  const listed = new Set(pages);
+  const since = saved
+    .map((frame) => frame.page)
+    .filter((page) => !listed.has(page) && isThere(project, page));
+  return { saved, frames: reconcile(upgraded, [...pages, ...since]), old };
 }
 
 /**
@@ -302,7 +313,11 @@ async function current(
  * one.) A canvas with nothing new is only read.
  */
 export async function loadCanvas(project: Project): Promise<Frame[]> {
-  const { saved, frames, old } = await current(project);
+  const { saved, frames, old } = current(
+    project,
+    await textOf(canvasFile(project)),
+    await listSitePages(project),
+  );
   const known = new Set(saved.map((frame) => frame.id));
   if (!old && frames.every((frame) => known.has(frame.id))) return frames;
   return update(project, (now) => ({ frames: now, result: now }));
@@ -310,23 +325,33 @@ export async function loadCanvas(project: Project): Promise<Frame[]> {
 
 let queue: Promise<unknown> = Promise.resolve();
 
-/** Change the canvas: `change` gets the current frames and returns the new. */
+/**
+ * Change the canvas: `change` gets the current frames and returns the new.
+ * The file is read and written in one turn (`changeInTurn`), so a frame the
+ * person moves while an agent's tool works keeps its place.
+ */
 function update<Result>(
   project: Project,
   change: (frames: Frame[]) => { frames: Frame[]; result: Result },
 ): Promise<Result> {
   const run = queue.then(async () => {
-    const { frames, result } = change((await current(project)).frames);
     const file = canvasFile(project);
-    const before = await textBefore(file);
-    const after =
-      JSON.stringify({ version: CANVAS_VERSION, frames }, null, 2) + "\n";
-    if (after === before) return result;
-    const temporary = temporaryName(file);
-    await writeFile(temporary, after);
-    await rename(temporary, file);
-    await saved(file, before, after);
-    return result;
+    const pages = await listSitePages(project);
+    let result: Result;
+    const { before, after } = await changeInTurn(
+      file,
+      (text) => {
+        const changed = change(current(project, text, pages).frames);
+        result = changed.result;
+        const { frames } = changed;
+        return (
+          JSON.stringify({ version: CANVAS_VERSION, frames }, null, 2) + "\n"
+        );
+      },
+      "The canvas was changed by someone else at the same moment, so this change to it was not made. Try again.",
+    );
+    if (after !== before) await saved(file, before, after);
+    return result!;
   });
   queue = run.catch(() => undefined);
   return run;
@@ -344,13 +369,39 @@ const overlap = (a: Frame, b: Frame): boolean =>
   a.y < b.y + b.height &&
   b.y < a.y + a.height;
 
+/** Refuse one more frame than the canvas holds. */
+function checkRoom(frames: Frame[]): void {
+  if (frames.length < MAX_FRAMES) return;
+  throw new Error(
+    `The canvas holds at most ${MAX_FRAMES} frames, and it has ${frames.length}. Remove a frame first.`,
+  );
+}
+
+/**
+ * `frameBeside` for a page just made for the person. The page is there
+ * whatever becomes of its frame, so a failure says so, and how to see it.
+ */
+export async function placeBeside(
+  project: Project,
+  page: string,
+  source: string,
+): Promise<Frame> {
+  try {
+    return await frameBeside(project, page, source);
+  } catch (error) {
+    throw new Error(
+      `${page} was made, but it could not be put on the canvas. ${whyNot(error)} Do not make the page again: open it from the list of pages.`,
+    );
+  }
+}
+
 /**
  * Put a page's frame just to the right of another page's, on its row: a
  * copy sits beside what it was copied from. A page with no frame gets one;
  * when `source` has none, the new frame goes where placeNew puts it. A
  * frame already there is stepped past. O(frames squared) at worst; a canvas has tens.
  */
-export function placeBeside(
+export function frameBeside(
   project: Project,
   page: string,
   source: string,
@@ -362,11 +413,7 @@ export function placeBeside(
     // Under R2 a new page has no frame yet: it gets one here.
     let moved = frames.find((frame) => frame.page === page);
     if (!moved) {
-      if (frames.length >= MAX_FRAMES) {
-        throw new Error(
-          `The canvas holds at most ${MAX_FRAMES} frames, and it has ${frames.length}. ${page} was made; remove a frame to see it.`,
-        );
-      }
+      checkRoom(frames);
       moved = {
         id: nextId(frames),
         page,
@@ -434,11 +481,7 @@ export function addFrame(
   if (wrong) return Promise.reject(new Error(wrong));
   const own = isTemplate(page) ? route : undefined;
   return update(project, (frames) => {
-    if (frames.length >= MAX_FRAMES) {
-      throw new Error(
-        `The canvas holds at most ${MAX_FRAMES} frames, and it has ${frames.length}. Remove a frame first.`,
-      );
-    }
+    checkRoom(frames);
     const frame: Frame = {
       id: nextId(frames),
       page,
