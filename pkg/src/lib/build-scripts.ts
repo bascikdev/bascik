@@ -165,6 +165,22 @@ const BUILD_STREAM_CONFLICT_RE = new RegExp(
 
 const PROCESS_ENV_READ_RE = /\bprocess\.env\.([A-Za-z_$][A-Za-z0-9_$]*)\b/g;
 
+/**
+ * The variables Bascik itself gives a build script. The cache key covers them
+ * already (computeScriptCacheKey), and declaring one could not help: they are
+ * set for the script's process, not in the CLI's environment.
+ */
+const PROVIDED_ENV_NAMES: ReadonlySet<string> = new Set([
+  "BASCIK_BASE",
+  "BASCIK_BUILD",
+  "BASCIK_PAGE_FILE",
+  "BASCIK_PAGE_PATH",
+  "BASCIK_PAGES_DIR",
+  "BASCIK_ROUTE",
+  "BASCIK_SITE_URL",
+  "BASCIK_SOURCE_FILE",
+]);
+
 // ─── Build-script output cache ───────────────────────────────────────────────
 // Caches child-process output on disk, keyed by a SHA-256 hash of the script
 // content plus the content of any local files it references. Subsequent builds
@@ -578,7 +594,8 @@ export const resolveBuildScriptImports = (
 
 /**
  * Return the names of statically visible `process.env.NAME` reads in `script`
- * that are NOT declared in `scripts.cache.environment`. Only called when the
+ * that are NOT declared in `scripts.cache.environment`, leaving out the ones
+ * Bascik provides (`PROVIDED_ENV_NAMES`). Only called when the
  * environment declaration is configured, so projects that never declare env
  * inputs get no warning. Never fails a build; the caller warns once per name.
  */
@@ -588,7 +605,7 @@ export const detectUndeclaredEnvReads = (script: string): string[] => {
   const seen = new Set<string>();
   for (const match of script.matchAll(PROCESS_ENV_READ_RE)) {
     const name = match[1];
-    if (!declared.has(name)) seen.add(name);
+    if (!declared.has(name) && !PROVIDED_ENV_NAMES.has(name)) seen.add(name);
   }
   return [...seen];
 };
