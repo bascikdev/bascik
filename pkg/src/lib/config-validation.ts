@@ -156,7 +156,7 @@ const KNOWN_KEYS: Record<string, unknown> = {
   assets: { inlineStyles: null, exclude: null, symlink: null },
   generate: {
     sitemap: null,
-    robots: null,
+    robots: { rules: null },
     sitemapLastmod: null,
     cspHashes: null,
     manifest: null,
@@ -476,6 +476,7 @@ export const validateConfigShape = (
     const value = raw[section];
     if (isPlainObject(value)) validateBooleans(value, section, keys, push);
   }
+  if (isPlainObject(raw.generate)) validateRobots(raw.generate.robots, push);
   if (isPlainObject(raw.scoping) && raw.scoping.attributes !== undefined) {
     const attributes = raw.scoping.attributes;
     if (!isPlainObject(attributes))
@@ -1316,10 +1317,7 @@ const OBJECT_SECTIONS = [
 
 /** Settings that take only true or false, by section. */
 const BOOLEAN_LEAVES: readonly (readonly [string, readonly string[]])[] = [
-  [
-    "generate",
-    ["sitemap", "robots", "sitemapLastmod", "cspHashes", "manifest"],
-  ],
+  ["generate", ["sitemap", "sitemapLastmod", "cspHashes", "manifest"]],
   ["scoping", ["scriptBlocks", "inheritAttributes", "deduplicateCss"]],
   [
     "logging",
@@ -1469,6 +1467,81 @@ const validatePositiveIntegers = (
     if (typeof field !== "number" || !Number.isSafeInteger(field) || field <= 0)
       push(`${prefix}.${key}`, field, "expected a positive whole number");
   }
+};
+
+const ROBOTS_RULE_KEYS = ["userAgent", "allow", "disallow"];
+
+/**
+ * `generate.robots`: true, false, or `{ rules }`. Each value becomes one line
+ * of robots.txt, so a line break, or a `#` (which starts a comment there),
+ * would write something other than what the config says.
+ */
+const validateRobots = (robots: unknown, push: Push): void => {
+  if (robots === undefined || typeof robots === "boolean") return;
+  const key = "generate.robots";
+  if (!isPlainObject(robots)) {
+    push(key, robots, "expected true, false, or an object { rules? }");
+    return;
+  }
+  if (robots.rules === undefined) return;
+  if (!Array.isArray(robots.rules)) {
+    push(
+      `${key}.rules`,
+      robots.rules,
+      "expected an array of { userAgent, allow?, disallow? }",
+    );
+    return;
+  }
+  const toList = (value: unknown): unknown[] =>
+    value === undefined ? [] : Array.isArray(value) ? value : [value];
+  robots.rules.forEach((rule: unknown, index) => {
+    const at = `${key}.rules[${index}]`;
+    if (!isPlainObject(rule)) {
+      push(at, rule, "expected an object { userAgent, allow?, disallow? }");
+      return;
+    }
+    for (const name of Object.keys(rule))
+      if (!ROBOTS_RULE_KEYS.includes(name))
+        push(
+          `${at}.${name}`,
+          undefined,
+          suggestKey(name, ROBOTS_RULE_KEYS, `${at}.`),
+        );
+    const names = toList(rule.userAgent);
+    if (
+      names.length === 0 ||
+      !names.every(
+        (name) =>
+          typeof name === "string" &&
+          !isBlank(name) &&
+          !/[#\u0000-\u001f\u007f]/.test(name),
+      )
+    )
+      push(
+        `${at}.userAgent`,
+        rule.userAgent,
+        'expected a crawler name such as "GPTBot", "*" for every other crawler, or an array of names',
+      );
+    for (const field of ["allow", "disallow"] as const)
+      if (
+        !toList(rule[field]).every(
+          (path) =>
+            typeof path === "string" &&
+            /^\/[^#\s\u0000-\u001f\u007f]*$/.test(path),
+        )
+      )
+        push(
+          `${at}.${field}`,
+          rule[field],
+          'expected a URL path that starts with "/", or an array of them; write a space as %20 and a # as %23',
+        );
+    if (toList(rule.allow).length + toList(rule.disallow).length === 0)
+      push(
+        at,
+        rule,
+        'expected allow or disallow; use allow: "/" for the whole site',
+      );
+  });
 };
 
 /** `security`: seven named protections, no master switch. */

@@ -344,9 +344,25 @@ export interface AssetsOptions {
   symlink: boolean;
 }
 
+/** One group of `robots.txt`: the crawlers it is for, and what they may visit. */
+export interface RobotsRule {
+  /** Crawler names such as `"GPTBot"`, or `"*"` for every crawler no other rule names. */
+  userAgent: string | string[];
+  /** URL paths these crawlers may visit, written as given. Each starts with `/`. */
+  allow?: string | string[];
+  /** URL paths these crawlers are asked not to visit. `"/"` is the whole site. */
+  disallow?: string | string[];
+}
+
+export interface RobotsOptions {
+  /** Written in order, in place of the default "every crawler may visit everything". */
+  rules?: RobotsRule[];
+}
+
 export interface GenerateOptions {
   sitemap: boolean;
-  robots: boolean;
+  /** `true` lets every crawler in; an object writes your own rules. */
+  robots: boolean | RobotsOptions;
   sitemapLastmod: boolean;
   cspHashes: boolean;
   manifest: boolean;

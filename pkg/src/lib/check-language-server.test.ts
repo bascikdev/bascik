@@ -176,7 +176,7 @@ describe("languageServerTargets", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  it("covers pages (markup only), every component root, and the API folder (scripts only)", () => {
+  it("covers pages and their stylesheets, every component root, and the API folder (scripts only)", () => {
     const original = BascikConfig.directory;
     (BascikConfig as { directory: typeof original }).directory = {
       ...original,
@@ -187,7 +187,7 @@ describe("languageServerTargets", () => {
     try {
       const targets = languageServerTargets(root);
       expect(targets).toEqual([
-        { path: join(root, "src/pages"), extensions: ["html"] },
+        { path: join(root, "src/pages"), extensions: ["html", "css"] },
         { path: join(root, "src/components") },
         { path: join(root, "shared/ui") },
         {
@@ -197,6 +197,22 @@ describe("languageServerTargets", () => {
       ]);
     } finally {
       (BascikConfig as { directory: typeof original }).directory = original;
+    }
+  });
+
+  it("covers a stylesheet assets.inlineStyles names outside the pages folder", async () => {
+    await writeFile(join(root, "theme.css"), ".a { color: red; }\n");
+    const original = BascikConfig.assets;
+    (BascikConfig as { assets: typeof original }).assets = {
+      ...original,
+      inlineStyles: ["theme.css", "gone.css"],
+    };
+    try {
+      const targets = languageServerTargets(root);
+      expect(targets).toContainEqual({ path: join(root, "theme.css") });
+      expect(targets).not.toContainEqual({ path: join(root, "gone.css") });
+    } finally {
+      (BascikConfig as { assets: typeof original }).assets = original;
     }
   });
 

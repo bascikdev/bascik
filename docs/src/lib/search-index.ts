@@ -71,12 +71,14 @@ export const SEARCH_TEXT_FILE_PATTERN = /^search-text\.[0-9a-f]{10}\.json$/;
  * Raised again to 484,000 on 23 Dec 2026: 1.3.0 had brought the text to 480,201 bytes, and the sections on
  * body limits on Cloudflare and Netlify, on leaving pages out of a build, and on keeping tests from sending
  * real messages bring it to 482,647.
+ * Raised again to 486,000 on 24 Dec 2026: the text stood at 483,987 bytes, and the sections on robots.txt rules
+ * and on misspelled component names bring it to 484,670 (+0.1%).
  *
  * Before the index was split, one bound on the raw size of a single file was raised about fifteen times, from
  * 1.33 MB to 1.52 MB, as the docs grew; every visitor downloaded all of it before seeing a result.
  */
 export const SEARCH_INDEX_MAX_COMPRESSED_BYTES = 45_000;
-export const SEARCH_TEXT_MAX_COMPRESSED_BYTES = 484_000;
+export const SEARCH_TEXT_MAX_COMPRESSED_BYTES = 486_000;
 
 /** The size of a file as a host sends it. */
 export const compressedSize = (json: string): number =>

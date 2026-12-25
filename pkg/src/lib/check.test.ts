@@ -707,6 +707,73 @@ describe("checkProject", () => {
       expect(human).toContain("did you mean <my-card>?");
     });
 
+    describe("misspelled component names", () => {
+      const unmatched = async (page: string) => {
+        await setupProject({ "pages/index.html": page });
+        listPagesMock.mockResolvedValue([join(workDir, "pages/index.html")]);
+        const names = ["grid", "card", "step", "plan_card", "site-head"];
+        listComponentsMock.mockResolvedValue(
+          Object.fromEntries(
+            names.map((name) => [
+              name,
+              { fileName: join(workDir, `components/${name}.html`) },
+            ]),
+          ),
+        );
+        return (await checkProject()).items
+          .filter((i) => i.category === "unmatched-tag")
+          .map((i) => [i.message, i.suggestion, i.locations[0].line]);
+      };
+
+      it("reports a tag without a hyphen that is one slip from a component", async () => {
+        expect(
+          await unmatched(
+            "<crad></crad>\n<cards></cards>\n<sitehead></sitehead>\n<plan_crad/>",
+          ),
+        ).toEqual([
+          ["<crad>", "card", 1],
+          ["<cards>", "card", 2],
+          ["<sitehead>", "site-head", 3],
+          ["<plan_crad>", "plan_card", 4],
+        ]);
+      });
+
+      it("leaves alone HTML and SVG elements, unknown names near nothing, and text", async () => {
+        expect(
+          await unmatched(
+            "<nav></nav><card></card><Card></Card><widget></widget>\n" +
+              "<svg><linearGradient><stop offset='0'/></linearGradient></svg>\n" +
+              "<!-- <crad> --><code><crad></code><script>a<crad ></script>",
+          ),
+        ).toEqual([]);
+      });
+
+      it("reports a near name in a build script's template, and no other tag there", async () => {
+        expect(
+          await unmatched(
+            "<p>x</p>\n<script data-bascik-build>\n" +
+              "  const small = 1<max-size ;\n" +
+              "  const cart: Set<Cart> = new Set();\n" +
+              "  export default () => `<site-haed></site-haed><model-viewer></model-viewer>`;\n" +
+              "</script>",
+          ),
+        ).toEqual([["<site-haed>", "site-head", 5]]);
+      });
+
+      it("prefers the component with two letters swapped over one two edits away", async () => {
+        await setupProject({ "pages/index.html": "<my-crad></my-crad>" });
+        listPagesMock.mockResolvedValue([join(workDir, "pages/index.html")]);
+        listComponentsMock.mockResolvedValue({
+          "my-grid": { fileName: join(workDir, "components/my-grid.html") },
+          "my-card": { fileName: join(workDir, "components/my-card.html") },
+        });
+        const found = (await checkProject()).items.find(
+          (i) => i.category === "unmatched-tag",
+        );
+        expect(found?.suggestion).toBe("my-card");
+      });
+    });
+
     it("narrows build-script exemption: suppresses unused warning when component name appears as string literal in build script", async () => {
       await setupProject({
         "pages/index.html":

@@ -51,6 +51,48 @@ Allow: /
 Sitemap: https://example.com/sitemap.xml
 ```
 
+## Choosing which crawlers may visit
+
+Set `generate.robots` to an object with `rules`. Bascik writes them in place of the default, and still adds the `Sitemap:` line.
+
+This config asks two AI crawlers to stay away, and every other crawler to skip one folder:
+
+```ts
+import { defineConfig } from "@bascik/bascik";
+
+export default defineConfig({
+  generate: {
+    robots: {
+      rules: [
+        { userAgent: ["GPTBot", "ClaudeBot"], disallow: "/" },
+        { userAgent: "*", disallow: "/internal/" },
+      ],
+    },
+  },
+});
+```
+
+It writes this `dist/robots.txt`:
+
+```text
+User-agent: GPTBot
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: *
+Disallow: /internal/
+
+Sitemap: https://example.com/sitemap.xml
+```
+
+- **`userAgent`** (required): a crawler's name, an array of them, or `"*"` for every crawler no other rule names.
+- **`allow`** and **`disallow`**: a URL path that starts with `/`, or an array of them. A rule needs at least one of the two. When both match a page, the longer path wins.
+- **A crawler follows only the rule that names it**, not the `"*"` rule as well. To close the site to everyone but one crawler, disallow `/` for `"*"` and give that crawler `allow: "/"`.
+- **Paths are written as given**, without [`base`](/configuration#base) added.
+- An empty list writes the default file.
+
+> **`robots.txt` is a request, not a lock.** Some crawlers ignore it, and a disallowed page can still appear in search results. To keep a page out of results, leave it crawlable and add `<meta name="robots" content="noindex">`.
+
 ## Authored file precedence and source-tree checks
 
 If you author your own `src/pages/robots.txt` or `src/pages/sitemap.xml`, Bascik preserves your authored file and skips writing the generated version.
@@ -178,7 +220,7 @@ export default {
 };
 ```
 
-> **Missing site URL with generation enabled.** If `generate.sitemap` or `generate.robots` is `true` but no site URL is available from any source, the build **fails** with an error showing how to set `BASCIK_SITE_URL`.
+> **Missing site URL with generation enabled.** If `generate.sitemap` or `generate.robots` is on but no site URL is available from any source, the build **fails** with an error showing how to set `BASCIK_SITE_URL`.
 
 The build cannot produce absolute URLs without a base URL, and a warning on every zero-config build would train you to ignore Bascik warnings.
 

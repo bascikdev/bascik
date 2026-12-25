@@ -227,7 +227,22 @@ const editDistance = (a: string, b: string): number => {
   return prev[b.length];
 };
 
-/** Suggest closest component name if within edit distance <= 2. */
+/** Whether one letter added, missing or changed, or two neighbors swapped, turns `a` into `b`. */
+const isOneSlipApart = (a: string, b: string): boolean => {
+  const shorter = Math.min(a.length, b.length);
+  let start = 0;
+  while (start < shorter && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < shorter - start && a.at(-1 - end) === b.at(-1 - end)) end++;
+  const restA = a.slice(start, a.length - end);
+  const restB = b.slice(start, b.length - end);
+  return (
+    (restA.length <= 1 && restB.length <= 1) ||
+    (restA.length === 2 && restB === restA[1] + restA[0])
+  );
+};
+
+/** Suggest closest component name if within edit distance <= 2. Two swapped letters count as one edit. */
 export const suggestComponentName = (
   tag: string,
   knownComponents: Iterable<string>,
@@ -236,7 +251,9 @@ export const suggestComponentName = (
   let bestMatch: { candidate: string; distance: number } | undefined;
   for (const candidate of knownComponents) {
     const normCandidate = candidate.toLowerCase();
-    const distance = editDistance(normTag, normCandidate);
+    const distance = isOneSlipApart(normTag, normCandidate)
+      ? 1
+      : editDistance(normTag, normCandidate);
     if (
       distance <= 2 &&
       (bestMatch === undefined || distance < bestMatch.distance)
@@ -280,6 +297,35 @@ export const extractCustomTagOccurrences = (html: string): TagOccurrence[] =>
   );
 
 /**
+ * Start tags without a hyphen that are neither an HTML element nor a component, but one slip away from a
+ * component's name: `<crad>` for `card`, `<sitehead>` for `site-head`. A hyphen marks a tag as a component
+ * on its own; without one, only the near name does. SVG and MathML have element names of their own, so
+ * their contents are left out.
+ */
+export const extractMisspelledTagOccurrences = (
+  html: string,
+  componentNames: Iterable<string>,
+): TagOccurrence[] => {
+  const names = [...componentNames].map((name) => name.toLowerCase());
+  return scanTagOccurrences(
+    html,
+    /<([a-z][^\t\n\f\r \/>]*)(?=[\t\n\f\r \/>])/gi,
+    (matched) => {
+      const tag = matched.toLowerCase();
+      if (
+        tag.length < 3 ||
+        HYPHENATED_TAG_NAME.test(tag) ||
+        NATIVE_HTML_ELEMENTS.has(tag) ||
+        names.includes(tag)
+      )
+        return undefined;
+      return names.some((name) => isOneSlipApart(tag, name)) ? tag : undefined;
+    },
+    ["svg", "math"],
+  );
+};
+
+/**
  * Shared scan: comments blanked (newlines kept), element contents that are not markup stripped, then every
  * start tag `re` matches is reported with its line. The tag name ends where a browser ends it: at tag
  * whitespace (a newline included, so attributes may start on the next line), `/` or `>`. The whole text is
@@ -289,12 +335,14 @@ const scanTagOccurrences = (
   html: string,
   re: RegExp,
   toTag: (matched: string) => string | undefined,
+  skipInside: string[] = [],
 ): TagOccurrence[] => {
   // Blank comments first (newlines kept). Only the comments the browser
   // sees: `<!--` inside a <style>, script or <textarea> is that element's text.
   // A tag written in an SVG or MathML CDATA section is text too.
-  const stripped = stripElementContents(
-    blankForeignCdata(blankHtmlComments(html)),
+  const stripped = maskElementContents(
+    stripElementContents(blankForeignCdata(blankHtmlComments(html))),
+    skipInside,
   );
   const occurrences: TagOccurrence[] = [];
   let counted = 0;
@@ -467,8 +515,8 @@ const COMPUTED_TAG_NAME_RE = /<[a-zA-Z0-9-]*\$\{|<[a-zA-Z0-9-]*["']\s*\+/g;
 
 /** What a script (or a module it imports) says about component use. */
 interface ScriptUses {
-  /** Lowercased start-tag names written in it. */
-  tags: Set<string>;
+  /** Lowercased start-tag names written in it, each with the 1-based line of its first use. */
+  tags: Map<string, number>;
   /** The text, for the quoted-name check. */
   text: string;
   /** 1-based lines where a tag name is built in code. */
@@ -476,12 +524,18 @@ interface ScriptUses {
 }
 
 const scanScriptUses = (text: string, lineOffset: number): ScriptUses => {
-  const tags = new Set<string>();
-  for (const match of text.matchAll(START_TAG_NAME_RE))
-    tags.add(match[1].toLowerCase());
-  const computedLines: number[] = [];
+  const tags = new Map<string, number>();
   let counted = 0;
   let line = lineOffset + 1;
+  for (const match of text.matchAll(START_TAG_NAME_RE)) {
+    for (; counted < match.index; counted++)
+      if (text.charCodeAt(counted) === 10) line++;
+    const tag = match[1].toLowerCase();
+    if (!tags.has(tag)) tags.set(tag, line);
+  }
+  const computedLines: number[] = [];
+  counted = 0;
+  line = lineOffset + 1;
   for (const match of text.matchAll(COMPUTED_TAG_NAME_RE)) {
     for (; counted < match.index; counted++)
       if (text.charCodeAt(counted) === 10) line++;
@@ -1094,6 +1148,7 @@ const checkProjectFiles = async (options: {
           occurrences: [
             ...extractCustomTagOccurrences(html),
             ...extractUnhyphenatedTagOccurrences(html, knownComponents),
+            ...extractMisspelledTagOccurrences(html, knownComponents),
           ],
           directiveScripts: extractDirectiveScripts(html),
         };
@@ -1135,6 +1190,12 @@ const checkProjectFiles = async (options: {
   );
   const usedComponents = new Set<string>();
   const unmatchedTagLocations = new Map<string, FindingLocation[]>();
+  const addUnmatchedTag = (tag: string, location: FindingLocation): void => {
+    if (isExternalTag(tag)) return;
+    const list = unmatchedTagLocations.get(tag) ?? [];
+    list.push(location);
+    unmatchedTagLocations.set(tag, list);
+  };
   const componentGraph = new Map<string, Set<string>>();
   const componentPathByName = new Map<string, string>();
   const componentNameByPath = new Map<string, string>();
@@ -1163,8 +1224,16 @@ const checkProjectFiles = async (options: {
   scriptUses.push(...scriptReader.modules);
   const computedTagSites: FindingLocation[] = [];
   for (const { filePath, uses } of scriptUses) {
-    for (const tag of uses.tags)
+    for (const [tag, line] of uses.tags) {
       if (knownComponents.has(tag)) usedComponents.add(tag);
+      // `<` is also "less than" and a type argument in a script, so a tag
+      // there is reported only when it is close to a component's name.
+      else if (
+        HYPHENATED_TAG_NAME.test(tag) &&
+        suggestComponentName(tag, knownComponents)
+      )
+        addUnmatchedTag(tag, { filePath: toDisplay(filePath), line });
+    }
     for (const comp of knownComponents)
       if (
         !usedComponents.has(comp) &&
@@ -1201,10 +1270,8 @@ const checkProjectFiles = async (options: {
     for (const { tag, line } of occurrences) {
       if (knownComponents.has(tag)) {
         usedComponents.add(tag);
-      } else if (!isExternalTag(tag)) {
-        const list = unmatchedTagLocations.get(tag) ?? [];
-        list.push({ filePath: displayPath, line });
-        unmatchedTagLocations.set(tag, list);
+      } else {
+        addUnmatchedTag(tag, { filePath: displayPath, line });
       }
     }
   }

@@ -584,7 +584,7 @@ Project-level findings (missing site URL, config validation, pages directory) ci
 | Duplicate route resolution from page paths                                                             | `duplicate-route-resolution`   | Error    |
 | Multiple API route files resolving to one URL, or ambiguous catch-all pairs                            | `route-collision`              | Error    |
 | Malformed or non-final API catch-all (`[...]`, `x[...a]`, `[...a]/b.ts`)                               | `invalid-catch-all`            | Error    |
-| Unmatched component tag usage                                                                          | `unmatched-tag`                | Warning  |
+| Unmatched or misspelled component tag                                                                  | `unmatched-tag`                | Warning  |
 | A stylesheet `<link>` to a file `assets.inlineStyles` or `pages.excludeFromBuild` keeps out of `dist/` | `inlined-stylesheet-link`      | Warning  |
 | Unused component file                                                                                  | `unused-component`             | Warning  |
 | WHATWG HTML5 parse errors in compiled `dist/` HTML files                                               | `dist-html-spec`               | Error    |
@@ -593,23 +593,33 @@ Project-level findings (missing site URL, config validation, pages directory) ci
 
 The per-file checks, from `@bascik/language-server`:
 
-| Check                                                                                               | Rule id                                | Severity                 |
-| --------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------------------ |
-| Unknown `data-bascik-*` attributes                                                                  | `unknown-bascik-attribute`             | Warning                  |
-| A script tag with two directives, such as `data-bascik-build` and `data-bascik-server`              | `script-mode-conflict`                 | Error                    |
-| A value on `data-bascik-build` or `data-bascik-build-once` (`data-bascik-build="page"`)             | `unknown-directive-value`              | Warning                  |
-| A declared component prop passed without the `data-bascik-prop-` prefix (auto-fixable with `--fix`) | `missing-prop-prefix`                  | Warning                  |
-| API route file with no recognized method export and no default export                               | `missing-method-handler`               | Error                    |
-| Method-like API export with wrong casing (`get`, `Post`)                                            | `invalid-method-case`                  | Warning                  |
-| A `_middleware.ts` file in the API folder                                                           | `middleware-unsupported`               | Error                    |
-| Component template convention (`<style>` above markup, `<script>` below markup)                     | `component-structure-order`            | Warning                  |
-| An inline build, routes, server or stream script with no `export default`                           | `server-script-missing-default-export` | Error                    |
-| A server or stream script that imports `@bascik/bascik` other than `@bascik/bascik/html`            | `server-script-bascik-import`          | Error                    |
-| CSS or JavaScript in a component that cannot be scoped                                              | `css-*`, `js-*`                        | Error or warning by rule |
+| Check                                                                                               | Rule id                                | Severity                           |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------- | ---------------------------------- |
+| Unknown `data-bascik-*` attributes                                                                  | `unknown-bascik-attribute`             | Warning                            |
+| A script tag with two directives, such as `data-bascik-build` and `data-bascik-server`              | `script-mode-conflict`                 | Error                              |
+| A value on `data-bascik-build` or `data-bascik-build-once` (`data-bascik-build="page"`)             | `unknown-directive-value`              | Warning                            |
+| A declared component prop passed without the `data-bascik-prop-` prefix (auto-fixable with `--fix`) | `missing-prop-prefix`                  | Warning                            |
+| API route file with no recognized method export and no default export                               | `missing-method-handler`               | Error                              |
+| Method-like API export with wrong casing (`get`, `Post`)                                            | `invalid-method-case`                  | Warning                            |
+| A `_middleware.ts` file in the API folder                                                           | `middleware-unsupported`               | Error                              |
+| Component template convention (`<style>` above markup, `<script>` below markup)                     | `component-structure-order`            | Warning                            |
+| An inline build, routes, server or stream script with no `export default`                           | `server-script-missing-default-export` | Error                              |
+| A server or stream script that imports `@bascik/bascik` other than `@bascik/bascik/html`            | `server-script-bascik-import`          | Error                              |
+| An unclosed `{` or a stray `}` in a stylesheet or a `<style>` block                                 | `css-unbalanced-braces`                | Error in a component, else warning |
+| CSS or JavaScript in a component that cannot be scoped                                              | `css-*`, `js-*`                        | Error or warning by rule           |
 
 The language server knows more rules than these, such as undeclared props and slots and unsafe patterns in server scripts. They are all reported by `bascik --check` too. See [Linter](/tools/linter) for the full list and how to suppress one by its rule id.
 
 Hints, which are advice for the editor, are not reported by `--check`, so they never fail a CI run.
+
+#### Misspelled Component Names
+
+A hyphenated tag with no component file is always reported. Two others are reported only when they are close to a component's name:
+
+- a tag without a hyphen that is no HTML element, such as `<crad>` for `card`
+- a hyphenated tag in a build, server or stream script, or a local module one imports
+
+If such a tag is right, list it in [`components.external`](/configuration#componentsexternal).
 
 #### When a Component Counts as Used
 

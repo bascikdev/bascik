@@ -410,7 +410,6 @@ describe("value types of boolean, cache and exec settings", () => {
 
   it.each([
     ["generate", "sitemap"],
-    ["generate", "robots"],
     ["generate", "sitemapLastmod"],
     ["generate", "cspHashes"],
     ["generate", "manifest"],
@@ -432,6 +431,80 @@ describe("value types of boolean, cache and exec settings", () => {
     }
     expect(shape({ [section]: { [key]: false } })).toEqual([]);
     expect(shape({ [section]: { [key]: true } })).toEqual([]);
+  });
+
+  it("accepts generate.robots as true, false, or an object of rules", () => {
+    for (const robots of [
+      true,
+      false,
+      {},
+      { rules: [] },
+      { rules: [{ userAgent: "*", disallow: "/" }] },
+      {
+        rules: [
+          {
+            userAgent: ["GPTBot", "CCBot"],
+            allow: "/a",
+            disallow: ["/", "/*.pdf$"],
+          },
+        ],
+      },
+    ])
+      expect(shape({ generate: { robots } }), JSON.stringify(robots)).toEqual(
+        [],
+      );
+  });
+
+  it.each([
+    ["generate.robots", "false"],
+    ["generate.robots", null],
+    ["generate.robots", [{ userAgent: "*", disallow: "/" }]],
+    ["generate.robots.rule", { rule: [] }],
+    ["generate.robots.rules", { rules: { userAgent: "*", disallow: "/" } }],
+    ["generate.robots.rules[0]", { rules: ["GPTBot"] }],
+    ["generate.robots.rules[0]", { rules: [{ userAgent: "GPTBot" }] }],
+    [
+      "generate.robots.rules[0]",
+      { rules: [{ userAgent: "GPTBot", allow: [], disallow: [] }] },
+    ],
+    ["generate.robots.rules[0].userAgent", { rules: [{ disallow: "/" }] }],
+    [
+      "generate.robots.rules[0].userAgent",
+      { rules: [{ userAgent: [], disallow: "/" }] },
+    ],
+    [
+      "generate.robots.rules[0].userAgent",
+      { rules: [{ userAgent: "a\nDisallow: /", disallow: "/x" }] },
+    ],
+    [
+      "generate.robots.rules[1].disalow",
+      {
+        rules: [
+          { userAgent: "*", allow: "/" },
+          { userAgent: "GPTBot", allow: "/", disalow: "/x" },
+        ],
+      },
+    ],
+    [
+      "generate.robots.rules[0].disallow",
+      { rules: [{ userAgent: "*", disallow: "drafts" }] },
+    ],
+    [
+      "generate.robots.rules[0].disallow",
+      { rules: [{ userAgent: "*", disallow: "" }] },
+    ],
+    [
+      "generate.robots.rules[0].disallow",
+      { rules: [{ userAgent: "*", disallow: ["/ok", "/a #b"] }] },
+    ],
+    [
+      "generate.robots.rules[0].allow",
+      { rules: [{ userAgent: "*", allow: "/\nDisallow: /" }] },
+    ],
+  ])("reports %s for %j", (key, robots) => {
+    expect(shape({ generate: { robots } }).map((error) => error.key)).toEqual([
+      key,
+    ]);
   });
 
   it.each(["class", "id", "name"])(
