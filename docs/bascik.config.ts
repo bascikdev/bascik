@@ -68,6 +68,17 @@ export default defineConfig({
         // Publishes /assets/examples.json for skills/bascik/scripts/add-example.mjs.
       },
       {
+        script: "scripts/publish-markdown.ts",
+        phase: "parallel",
+        watch: [
+          "content/",
+          "scripts/docs-markdown.ts",
+          "src/lib/nav.ts",
+          "src/lib/content-path.ts",
+        ],
+        // Publishes /assets/docs/<route>.md for skills/bascik/scripts/read-doc.mjs.
+      },
+      {
         script: "scripts/generate-press-kit.ts",
         phase: "parallel",
         watch: [
@@ -127,6 +138,7 @@ export const build = defineConfig({
       { script: "scripts/generate-search-index.ts", phase: "parallel" },
       { script: "scripts/publish-agent-skill.ts", phase: "parallel" },
       { script: "scripts/publish-examples.ts", phase: "parallel" },
+      { script: "scripts/publish-markdown.ts", phase: "parallel" },
       { script: "scripts/generate-press-kit.ts", phase: "parallel" },
       { script: "scripts/generate-llms-txt.ts", phase: "parallel" },
       { script: "scripts/generate-og-images.ts", phase: "parallel" },
