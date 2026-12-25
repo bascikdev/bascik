@@ -1,7 +1,7 @@
 import { parseFragment, type DefaultTreeAdapterTypes as Tree } from "parse5";
 import { expect, test } from "vitest";
 import { placed } from "./own-changes.ts";
-import { parseSource, positionOf, walk } from "./source.ts";
+import { offsetOf, parseSource, positionOf, walk } from "./source.ts";
 import {
   readPieces,
   setWords,
@@ -81,22 +81,27 @@ test.each(["h1", "h6", "p", "li", "blockquote", "figcaption"])(
   },
 );
 
-test.each([
-  ["an empty box", "<div></div>"],
+test.each<[string, string, string?]>([
   ["a menu of links", '<nav><a href="/">Home</a> <a href="/x">X</a></nav>'],
-  ["a paragraph never closed", "<p>One"],
   ["a stray end tag", "<p>One</b> two</p>"],
   ["a bold never closed", "<p>One <b>two</p>"],
   ["a script among the words", "<p>One <script>1</script></p>"],
   ["a build script's place", "<p>One <template>x</template></p>"],
   ["a list in the words", "<li>One <ul><li></li></ul></li>"],
-  ["a form's text", "<textarea>One</textarea>"],
-  ["a drawing's text", "<svg><text>One</text></svg>"],
-  ["a choice", "<select><option>One</option></select>"],
-])("%s is not a text", (_, html) => {
+  ["an empty box", "<div></div>", "no words in this <div>"],
+  ["an emptied pre", "<pre></pre>", "no words in this <pre>"],
+  ["an emptied button", "<button> </button>", "no words in this <button>"],
+  ["a link in no text", '<a href="/"></a>', "no words in this <a>"],
+  ["a box with a picture", "<div><img /></div>", "no words in this <div>"],
+  ["a picture", "<img />", "no words in this <img>"],
+  ["a paragraph never closed", "<p>One", "no end tag"],
+  ["a form's text", "<textarea>One</textarea>", "is changed in the source"],
+  ["a drawing's text", "<svg><text>One</text></svg>", "changed in the source"],
+  ["a choice", "<select><option>One</option></select>", "in the source"],
+])("%s is not a text, and why is said", (_, html, why = "more than words") => {
   const tag = /^<([a-z]+)/.exec(html)![1]!;
   expect(wordsIn(html, FILE, "page")[mark(html, tag)]).toBeUndefined();
-  expect(() => write(html, tag, ["New"])).toThrow("holds more than words");
+  expect(() => write(html, tag, ["New"])).toThrow(why);
 });
 
 test("an icon with no text among the words is kept whole; a link that holds only a picture can be given words", () => {
@@ -304,24 +309,189 @@ test("a link with no words left goes with its tag, whichever way it was emptied"
     ).toBe(gone);
   // Typed in on its own: the link round the bold is empty then too.
   for (const tag of ["a", "b"]) {
-    const { html: after, gone: isGone, starts } = write(html, tag, [""]);
+    const { html: after, start, starts } = write(html, tag, [""]);
     expect(after).toBe(gone);
-    expect(isGone).toBe(true);
+    expect(start).toBeNull();
     expect(starts).toEqual([]);
   }
   // The end of a sentence has no space left over.
   expect(write("<p>Read <a>this</a></p>", "a", [""]).html).toBe("<p>Read</p>");
-  // All the words of its text: that is empty, and can be typed in again.
-  const item = '<li><!-- x --><a href="/"><b>Home</b></a></li>';
-  for (const tag of ["a", "b"]) {
-    const { html: empty, element } = write(item, tag, [""]);
-    expect(empty).toBe("<li><!-- x --></li>");
-    expect(element.tag).toBe("li");
-    expect(write(empty, "li", ["New"]).html).toBe("<li><!-- x -->New</li>");
-  }
+  // A bold with all the words of its text: that is empty, and typed in again.
+  const { html: empty } = write("<h2><!-- x --><b>Hours</b></h2>", "b", [""]);
+  expect(empty).toBe("<h2><!-- x --></h2>");
+  expect(write(empty, "h2", ["New"]).html).toBe("<h2><!-- x -->New</h2>");
   // In no text: the link stays.
   const menu = '<nav><a href="/">Home</a></nav>';
   expect(write(menu, "a", [""]).html).toBe('<nav><a href="/"></a></nav>');
+});
+
+const drawnEnds = [
+  ["both ends", "one<b> two </b>three"],
+  ["its start", "one<b> two</b>three"],
+  ["its end", "one<b>two </b>three"],
+  ["its end, in the file twice", "one<b>two </b>\n  three"],
+  ["a line break", "one<b><br />two</b>three"],
+  ["a bold in it", "one<b><i> two </i></b>three"],
+];
+test.each(drawnEnds)(
+  "emptying a bold that held the space at %s keeps one space",
+  (_, content) => {
+    const html = `<p>${content}</p>`;
+    const at = mark(html, "b");
+    // By itself, and in its sentence.
+    for (const after of [
+      write(html, "b", [""]).html,
+      write(html, "p", ["one", { at, pieces: [""] }, "three"]).html,
+    ])
+      expect(after.replace(/\s+/g, " ")).toBe("<p>one three</p>");
+  },
+);
+
+test("a space is left only where it keeps two words apart, and only one", () => {
+  for (const [content, after] of [
+    ["one<b>two</b>three", "onethree"],
+    ["one <b>two </b>three", "one three"],
+    ["one<b> two</b> three", "one three"],
+    ["<b>two </b>three", "three"],
+    ["one<b> two</b>", "one"],
+    ["one<b> two </b><br>three", "one<br>three"],
+  ])
+    expect(write(`<p>${content}</p>`, "b", [""]).html).toBe(`<p>${after}</p>`);
+  expect(
+    write("<p>one<b> two </b><i> three </i>four</p>", "p", [
+      "one",
+      { at: `${FILE}:1:7`, pieces: [] },
+      { at: `${FILE}:1:19`, pieces: [] },
+      "four",
+    ]).html,
+  ).toBe("<p>one four</p>");
+  // In a pre too, where a line it held is a line.
+  expect(write("<pre>a<b> b </b>c</pre>", "b", [""]).html).toBe(
+    "<pre>a c</pre>",
+  );
+  expect(write("<pre>a <b> b </b>c</pre>", "b", [""]).html).toBe(
+    "<pre>a c</pre>",
+  );
+  expect(write("<pre>a<b>\nb </b>c</pre>", "b", [""]).html).toBe(
+    "<pre>a\nc</pre>",
+  );
+});
+
+test("a bold typed in by itself keeps a space typed at its end, as its sentence draws it", () => {
+  const typed = (content: string, text: string) =>
+    write(`<p>${content}</p>`, "b", [text]).html.slice(3, -4);
+  expect(typed("one <b>two</b>three", "two ")).toBe("one <b>two </b>three");
+  expect(typed("one<b>two</b> three", " two")).toBe("one<b> two</b> three");
+  // Not one that no one would see: at the end of the text, or after another.
+  expect(typed("one <b>two</b>", "2 ")).toBe("one <b>2</b>");
+  expect(typed("one <b>two</b>", " 2")).toBe("one <b>2</b>");
+  // One in the file beside it, not drawn until now, stays as it is written.
+  expect(typed("one <b>two </b>\n  three", "2")).toBe("one <b>2</b>\n  three");
+  // What is round it keeps its exact source.
+  const round = "&copy; one <!-- x -->\n  <b>two</b>  and\n three";
+  expect(typed(round, "2")).toBe(round.replace("two", "2"));
+});
+
+test("where a part starts is told when what is before it changed too", () => {
+  const { html, start } = write("<p>one <b>two</b></p>", "b", ["\ntwo"]);
+  expect(html).toBe("<p>one<b><br />two</b></p>");
+  expect(start).toBe(html.indexOf("<b>"));
+});
+
+test.each([
+  ["a menu item", '<li><a href="/about">', "About", "</a></li>"],
+  ["a heading", '<h2>\n  <a href="/about">', "About", "</a>\n</h2>"],
+  [
+    "a heading with an icon",
+    '<h2><img src="i.svg" alt="" /> <a href="/about">',
+    "About",
+    "</a></h2>",
+  ],
+  ["a bold link", '<li><b><a href="/about">', "About", "</a></b></li>"],
+  ["a button's tag", '<buy-button><a href="/x">', "Buy", "</a></buy-button>"],
+])(
+  "the only link of %s stays with its address when emptied, and takes the next words",
+  (_, before, words, after) => {
+    const html = before + words + after;
+    const text = /^<([\w-]+)/.exec(html)![1]!;
+    const empty = before + after;
+    const icon = html.includes("<img") ? [{ at: mark(html, "img") }, " "] : [];
+    const link = { at: mark(html, "a") };
+    const bold = html.includes("<b>");
+    const inLink = (pieces: Piece[]) =>
+      bold
+        ? { at: mark(html, "b"), pieces: [{ ...link, pieces }] }
+        : { ...link, pieces };
+    // Emptied by itself, in its text, or with the link left out of that.
+    expect(write(html, "a", [""]).html).toBe(empty);
+    expect(write(html, "a", ["\n"]).start).toBe(html.indexOf("<a"));
+    for (const left of [[inLink([""])], [""], ["\n"], []])
+      expect(write(html, text, [...icon, ...left]).html).toBe(empty);
+    // The page may type there again, in the link or in the text round it.
+    const read = wordsIn(empty, FILE, "page");
+    expect(read[mark(empty, "a")]).toEqual({ kind: "words", children: [] });
+    expect(write(empty, "a", ["New"]).html).toBe(before + "New" + after);
+    for (const typed of [
+      [inLink(["New"])],
+      ["New"],
+      ["New", inLink([""])],
+      [inLink([]), " New"],
+    ])
+      expect(write(empty, text, [...icon, ...typed]).html).toBe(
+        before + "New" + after,
+      );
+  },
+);
+
+test("the spaces round an only link stay when it is emptied", () => {
+  const html = '<h2><img src="1" /> <a href="/">Read</a> <img src="2" /></h2>';
+  expect(write(html, "a", [""]).html).toBe(html.replace("Read", ""));
+});
+
+test("words typed beside a link with only a picture stay beside it", () => {
+  const html = '<li><a href="/"><img src="x.png" /></a></li>';
+  const link = { at: mark(html, "a") };
+  expect(write(html, "li", [link, " Home"]).html).toBe(
+    html.replace("</li>", " Home</li>"),
+  );
+});
+
+test("a bold in an only link goes, and the link stays", () => {
+  const html = '<li><!-- x --><a href="/"><b>Home</b></a></li>';
+  const { html: empty, start } = write(html, "b", [""]);
+  expect(empty).toBe('<li><!-- x --><a href="/"></a></li>');
+  expect(start).toBeNull();
+});
+
+test("a link emptied beside other words goes; one that never had words stays", () => {
+  // The other words can be another link's, or a prop's.
+  expect(
+    write('<li><a href="/1">One</a>, <a href="/2">Two</a></li>', "a", [""])
+      .html,
+  ).toBe('<li>, <a href="/2">Two</a></li>');
+  expect(
+    write(
+      '<p><b data-bascik-prop-by>x</b> <a href="/1">One</a></p>',
+      "a",
+      [""],
+      { kind: "component" },
+    ).html,
+  ).toBe("<p><b data-bascik-prop-by>x</b></p>");
+  expect(
+    write(
+      '<p><a href="/1">One</a> <b data-bascik-prop-by>x</b></p>',
+      "a",
+      [""],
+      { kind: "component" },
+    ).html,
+  ).toBe("<p><b data-bascik-prop-by>x</b></p>");
+  const two = '<li><a href="/1"></a><a href="/2"></a></li>';
+  expect(write(two, "a", ["One"]).html).toBe(two.replace('1">', '1">One'));
+  const html = '<h2>Hours <a class="anchor" href="#hours"></a></h2>';
+  expect(wordsIn(html, FILE, "page")[mark(html, "a")]).toBeUndefined();
+  expect(write(html, "h2", ["Times ", { at: mark(html, "a") }]).html).toBe(
+    html.replace("Hours", "Times"),
+  );
 });
 
 test("a card among the words that holds more than words is kept whole", () => {
@@ -340,9 +510,8 @@ test("a component's tag left without words stays, with its props, and takes new 
     ["<h2>", " <b>x</b></h2>"],
   ]) {
     const html = before + card("four stars") + after;
-    const { html: empty, gone } = write(html, "star-rating", [""]);
+    const { html: empty } = write(html, "star-rating", [""]);
     expect(empty).toBe(before + card("") + after);
-    expect(gone).toBe(false);
     expect(write(empty, "star-rating", ["five"]).html).toBe(
       before + card("five") + after,
     );
@@ -379,9 +548,8 @@ test.each([
 
 test("a text with no words left is empty, and takes new ones", () => {
   for (const left of [[], [""], ["\n"], [" \u00a0"]]) {
-    const { html, gone } = write("<main><p>\n  One\n</p></main>", "p", left);
+    const { html } = write("<main><p>\n  One\n</p></main>", "p", left);
     expect(html).toBe("<main><p></p></main>");
-    expect(gone).toBe(false);
     expect(write(html, "p", ["Two"]).html).toBe("<main><p>Two</p></main>");
   }
   // A picture among them is not words, and stays.
@@ -461,6 +629,48 @@ test("a prop the tag does not have yet is written on it, and only on a component
   expect(() =>
     write(html, "book-card", [{ at: mark(html, "b") }], { prop: "title" }),
   ).toThrow("text only");
+});
+
+test("an empty prop or slot name is a value, not a place to fill, however it is written", () => {
+  for (const value of ['=""', "=''", ' = ""', "= "]) {
+    const kind = "component";
+    const html = `<article>
+  <site-button data-bascik-prop-label${value}>Go</site-button>
+  <h2 data-bascik-prop-title${value}>Books</h2>
+  <p>By <b data-bascik-slot${value}>Ada</b></p>
+</article>`;
+    const words = wordsIn(html, COMPONENT, kind);
+    const at = (tag: string) => mark(html, tag, 0, COMPONENT);
+    expect(words[at("site-button")]).toEqual({
+      kind: "tag",
+      props: ["label"],
+      children: [],
+    });
+    expect(words[at("h2")]).toEqual({ kind: "words", children: [] });
+    expect(words[at("p")]).toEqual({ kind: "words", children: [at("b")] });
+    expect(words[at("b")]).toEqual({ kind: "words", children: [] });
+    for (const [tag, old] of [
+      ["site-button", "Go"],
+      ["h2", "Books"],
+      ["b", "Ada"],
+    ])
+      expect(write(html, tag!, ["New"], { kind }).html).toBe(
+        html.replace(`>${old}<`, ">New<"),
+      );
+    expect(
+      write(html, "site-button", ["New"], { kind, prop: "label" }).html,
+    ).toMatch(/data-bascik-prop-label ?= ?["']New["']/);
+  }
+  // Without a value it is a place to fill, and gives the tag nothing.
+  for (const bare of ["", " ", "\n"]) {
+    const html = `<site-button data-bascik-prop-label${bare}>Go</site-button>`;
+    expect(wordsIn(html, "x.html", "component")).toEqual({
+      "x.html:1:1": { kind: "tag", props: [], children: null },
+    });
+    expect(() =>
+      write(html, "site-button", ["New"], { kind: "component" }),
+    ).toThrow("written somewhere else");
+  }
 });
 
 test("in a component, words that show a prop are not written over there", () => {
@@ -551,7 +761,11 @@ const TYPED = [
 ];
 
 /** A text as a browser holds it: an element by its id. */
-type Drawn = (string | { id: string; inside: Drawn })[];
+type Drawn = (
+  | string
+  /** `held`: what it began or ended with, when that is a space or a line. */
+  | { id: string; inside: Drawn; held?: string }
+)[];
 
 /** A paragraph's content as a browser reads it (parse5's tree builder, which
  * the studio's own reading does not use). */
@@ -621,7 +835,9 @@ function tidy(drawn: Drawn): Drawn {
 }
 
 /** Without the links and bolds that have no words, and what is round them one
- * text; a typed line break is one that is drawn. */
+ * text, with the space such a one held marked; a typed line break is one that
+ * is drawn. */
+const LEFT = { " ": "\uE005", "\n": "\uE006" } as Record<string, string>;
 function settled(drawn: Drawn, breaks: boolean): Drawn {
   const out: Drawn = [""];
   const add = (text: string) => out.push((out.pop() as string) + text);
@@ -634,15 +850,72 @@ function settled(drawn: Drawn, breaks: boolean): Drawn {
       out.push(each, "");
     } else {
       const inside = settled(each.inside, breaks);
+      const isSpace = inside.some(
+        (part) => typeof part === "string" && /[^\S\n]|\uE005/.test(part),
+      );
       if (isWords(inside)) out.push({ id: each.id, inside }, "");
+      else if (each.held === "\n" && !breaks) add(LEFT["\n"]!);
+      else if (each.held || isSpace) add(LEFT[" "]!);
     }
   }
   return out;
 }
+
+/** A marked space is drawn when it is all that keeps two words apart. */
+function apart(drawn: Drawn): Drawn {
+  const text = (of: Drawn): string =>
+    of
+      .map((each) =>
+        typeof each === "string"
+          ? each
+          : each.id === "br"
+            ? "\n"
+            : each.id.startsWith("img")
+              ? "x"
+              : text(each.inside),
+      )
+      .join("");
+  const line = text(drawn);
+  const marks = [...line.matchAll(/[\uE005\uE006]/g)].map(
+    ({ 0: found, index }) => {
+      const before = line.slice(0, index).replace(/[\uE005\uE006]+$/, "");
+      const isKept =
+        /[^ \t\n\f]$/.test(before) &&
+        /^[^ \t\n\f\uE005\uE006]/.test(line.slice(index + 1));
+      return isKept ? (found === LEFT["\n"] ? "\n" : " ") : "";
+    },
+  );
+  const read = (of: Drawn): Drawn =>
+    of.map((each) =>
+      typeof each === "string"
+        ? each.replace(/[\uE005\uE006]/g, () => marks.shift()!)
+        : { id: each.id, inside: read(each.inside) },
+    );
+  return read(drawn);
+}
+/** What a link or bold begins or ends with, when that is a space or a line. */
+function heldBy(inside: Drawn): string {
+  const end = (of: Drawn, isLast: boolean): string => {
+    for (const each of isLast ? of.toReversed() : of) {
+      const text =
+        typeof each === "string"
+          ? each
+          : each.id === "br"
+            ? "\n"
+            : each.id.startsWith("img")
+              ? "x"
+              : end(each.inside, isLast);
+      if (text !== "") return text.at(isLast ? -1 : 0)!;
+    }
+    return "";
+  };
+  const ends = [end(inside, false), end(inside, true)];
+  return ["\n", " "].find((each) => ends.includes(each)) ?? "";
+}
 const isWords = (drawn: Drawn): boolean =>
   drawn.some((each) =>
     typeof each === "string"
-      ? /\S/.test(each)
+      ? /[^\s\uE005\uE006]/.test(each)
       : each.id.startsWith("img") || isWords(each.inside),
   );
 
@@ -714,7 +987,11 @@ for (const tag of ["p", "pre"]) {
         const whole =
           picked === "whole" || each.id === "br" || each.id.startsWith("img");
         pieces.push(whole ? { at } : { at, pieces: inner.pieces });
-        now.push(whole ? each : { id: each.id, inside: inner.now });
+        now.push(
+          whole
+            ? each
+            : { id: each.id, inside: inner.now, held: heldBy(each.inside) },
+        );
       }
       return { pieces, now };
     };
@@ -744,7 +1021,7 @@ for (const tag of ["p", "pre"]) {
         },
         () => (["whole", "words", "words", "gone"] as const)[below(4)]!,
       );
-      let wanted = settled(drawn, !asWritten);
+      let wanted = apart(settled(drawn, !asWritten));
       if (!isWords(wanted)) wanted = [""];
       const { html: after } = write(html, tag, pieces);
       const seen = `seed ${seed}: ${JSON.stringify({ html, pieces, after })}`;
@@ -767,6 +1044,27 @@ for (const tag of ["p", "pre"]) {
       );
       const seen = `seed ${seed}: ${JSON.stringify(html)}`;
       expect(write(html, tag, same.pieces).html, seen).toBe(html);
+      // Nor does a link or bold typed in by itself, with the same words.
+      const parts = (pieces: Piece[]): void => {
+        for (const each of pieces) {
+          if (typeof each === "string" || !each.pieces) continue;
+          const [column, line] = each.at.split(":").reverse().map(Number);
+          const start = offsetOf(html, {
+            file: FILE,
+            line: line!,
+            column: column!,
+          });
+          const nth = [...walk(parseSource(html))]
+            .filter(({ tag: name }) => name === (html[start + 1] ?? ""))
+            .findIndex((found) => found.start === start);
+          expect(
+            write(html, html[start + 1]!, each.pieces, { nth }).html,
+            seen,
+          ).toBe(html);
+          parts(each.pieces);
+        }
+      };
+      parts(same.pieces);
 
       // One letter typed anywhere: the file is as it was but for the letter,
       // and for a `<`, an `&`, a `&copy` or a space beside it that now could be
@@ -814,12 +1112,29 @@ test("a file of the largest size, with a text of ten thousand links, is read and
 });
 
 test("what is left empty is found once, however deep the bold in bold", () => {
-  const depth = 1500;
+  const depth = 990;
   const html = `<p>a ${"<b>".repeat(depth)}x${"</b>".repeat(depth)}</p>`;
   const started = performance.now();
   expect(write(html, "b", [""], { nth: depth - 1 }).html).toBe("<p>a</p>");
-  // Reading each one's content again, at every step out, took 40 s.
+  // Reading each one's content again at every step out is what made it slow.
   expect(performance.now() - started).toBeLessThan(5000);
+});
+
+test("elements nested past what is read are refused in plain words, at any depth", () => {
+  for (const depth of [1100, 50_000]) {
+    const html = `<p>a ${"<b>".repeat(depth)}x${"</b>".repeat(depth)}</p>`;
+    const said = "more than 1000 elements one inside another";
+    expect(() => wordsIn(html, FILE, "page")).toThrow(said);
+    expect(() =>
+      setWords(html, "page", 0, { pieces: ["x"] }, () => -1),
+    ).toThrow(said);
+  }
+  let pieces: unknown = [];
+  for (let depth = 0; depth < 50_000; depth++) pieces = [{ at: "x", pieces }];
+  expect(() => readPieces(pieces)).toThrow("Those are not words");
+  // As many side by side are nothing special.
+  const wide = `<p>${"<b>x</b>".repeat(5000)}</p>`;
+  expect(Object.keys(wordsIn(wide, FILE, "page"))).toHaveLength(5001);
 });
 
 test("many elements on one line are each placed without reading the line again", () => {

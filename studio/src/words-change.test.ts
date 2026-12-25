@@ -16,7 +16,7 @@ import {
 import { placed } from "./own-changes.ts";
 import { textHash } from "./source.ts";
 import { testProject } from "./test-project.ts";
-import type { Piece } from "./words.ts";
+import { wordsIn, type Piece } from "./words.ts";
 
 const PAGE = "src/pages/index.html";
 const CARD = "src/components/book-card/book-card.html";
@@ -159,6 +159,108 @@ test("a sentence that still names a link its person emptied is saved without it"
   expect(fileOf(other.root)).toContain('<p id="h">Five six</p>');
 });
 
+test("a sentence of the page drawn before keeps the space that an emptied bold left", async () => {
+  const html = "<p>one<b> two </b>three<i>x</i></p>\n";
+  const at = (column: number) => `${PAGE}:1:${column}`;
+  const sentence = (bold: Piece[], first = "one"): Piece[] => [
+    first,
+    { at: at(7), pieces: bold },
+    "three",
+    { at: at(24), pieces: ["y"] },
+  ];
+  const start = async () => {
+    const made = testProject({ [PAGE]: html });
+    const save = (mark: string, pieces: Piece[]) =>
+      changeElement(made, mark, textHash(html), { op: "words", pieces }, ME);
+    await save(at(7), [""]);
+    expect(fileOf(made.root)).toBe("<p>one three<i>x</i></p>\n");
+    return { made, save };
+  };
+  for (const [bold, first] of [
+    [[""], "one"],
+    [[""], "1"],
+    [[" "], "one"],
+  ] as const) {
+    const { made, save } = await start();
+    await save(at(1), sentence([...bold], first));
+    expect(fileOf(made.root)).toBe(`<p>${first} three<i>y</i></p>\n`);
+  }
+});
+
+test("a menu item's link, emptied, takes new words from the page drawn before, and is still the same link", async () => {
+  const html = '<ul><li><a href="/about">About</a></li></ul>\n';
+  const [item, link] = [`${PAGE}:1:5`, `${PAGE}:1:9`];
+  for (const [mark, pieces] of [
+    [link, ["Us"]],
+    [item, [{ at: link, pieces: ["Us"] }]],
+    [item, ["Us"]],
+  ] as [string, Piece[]][]) {
+    const made = testProject({ [PAGE]: html });
+    const save = (at: string, pieces: Piece[]) =>
+      changeElement(made, at, textHash(html), { op: "words", pieces }, ME);
+    expect((await save(link, [""])).at).toBe(link);
+    expect(fileOf(made.root)).toBe(html.replace("About<", "<"));
+    expect((await describeElement(made, link, textHash(html), ME)).at).toBe(
+      link,
+    );
+    await save(mark, pieces);
+    expect(fileOf(made.root)).toBe(html.replace("About<", "Us<"));
+  }
+});
+
+test("the element typed in is told where it is now, also when a space before it went", async () => {
+  const html = "<p>one <b>two</b></p>\n";
+  const made = testProject({ [PAGE]: html });
+  const change = { op: "words", pieces: ["\ntwo"] } as const;
+  const { at } = await changeElement(
+    made,
+    `${PAGE}:1:8`,
+    textHash(html),
+    { ...change, pieces: [...change.pieces] },
+    ME,
+  );
+  expect(fileOf(made.root)).toBe("<p>one<b><br />two</b></p>\n");
+  expect(at).toBe(`${PAGE}:1:7`);
+});
+
+test("a place for the component's own prop is not typed over with a value", async () => {
+  const card = "<article><x-label data-bascik-prop-title>x</x-label></article>";
+  const made = testProject({ [CARD]: card });
+  for (const change of [
+    { op: "words", prop: "title", pieces: ["New"] } as const,
+    { op: "prop", name: "title", value: "New" } as const,
+  ])
+    await expect(
+      changeElement(
+        made,
+        `${CARD}:1:10`,
+        textHash(card),
+        readChange({ ...change }),
+      ),
+    ).rejects.toThrow('shows the "title" of the component it is in');
+  expect(fileOf(made.root, CARD)).toBe(card);
+  // Nor is it a prop given on that tag.
+  const { props } = await describeElement(made, `${CARD}:1:10`, textHash(card));
+  expect(props).toEqual({});
+});
+
+test("a page nested too deep to read is refused in plain words, when read and when typed in", async () => {
+  const depth = 20_000;
+  const html = `<h1>Books</h1>${"<b>".repeat(depth)}x${"</b>".repeat(depth)}\n`;
+  const made = testProject({ [PAGE]: html, [CARD]: COMPONENT });
+  const said = "more than 1000 elements one inside another";
+  const files = await wordsOf(made, [PAGE, CARD]);
+  expect(files[PAGE]).toEqual({ error: expect.stringContaining(said) });
+  expect(files[CARD]).toHaveProperty("words");
+  await expect(
+    changeElement(made, `${PAGE}:1:1`, textHash(html), {
+      op: "words",
+      pieces: ["New"],
+    }),
+  ).rejects.toThrow(said);
+  expect(fileOf(made.root)).toBe(html);
+});
+
 test("a heading whose words were taken out from beside its icon takes new ones from the same drawn page", async () => {
   const html = '<h2><img src="i.svg" alt="" /> Opening hours</h2>\n';
   const made = testProject({ [PAGE]: html });
@@ -253,6 +355,50 @@ ${one.repeat(NASTY.length)}</body>
   expect(seen.title).toEqual(NASTY.flatMap((text) => [text, text, text]));
   expect(seen.alt).toEqual(NASTY.flatMap((text) => [text, text, text]));
   expect(seen.content).toEqual(NASTY.flatMap((text) => [text, "One", "One"]));
+}, 60_000);
+
+test("the words said to be a component's own are the ones a build draws from its file", () => {
+  const html = `<article>
+<h2 data-testid="a" data-bascik-prop-title>own</h2>
+<h2 data-testid="b" data-bascik-prop-title="">own</h2>
+<h2 data-testid="c" data-bascik-prop-title=''>own</h2>
+<h2 data-testid="d" data-bascik-prop-title=>own</h2>
+<h2 data-testid="e" data-bascik-prop-title >own</h2>
+<h2 data-testid="f" data-bascik-prop-title="x">own</h2>
+<div data-testid="g"><b data-bascik-slot="">own</b></div>
+<div data-testid="h"><b data-bascik-slot>own</b></div>
+</article>
+`;
+  const made = testProject({
+    [PAGE]: `<!doctype html>
+<html lang="en"><head><title>x</title></head><body>
+<book-card data-bascik-prop-title="given">given</book-card>
+</body></html>
+`,
+    [CARD]: html,
+    "package.json": '{ "type": "module" }',
+  });
+  const bascik = join(import.meta.dirname, "../../pkg/bin/bascik.js");
+  const build = spawnSync(
+    process.execPath,
+    [bascik, "--build", "--site-url", "https://example.com"],
+    { cwd: made.root, encoding: "utf8" },
+  );
+  expect(build.status, build.stdout + build.stderr).toBe(0);
+  const drawn = fileOf(made.root, "dist/index.html");
+  const words = wordsIn(html, CARD, "component");
+  for (const { element, place } of placed(html)) {
+    const id = element.attributes.find((each) => each.name === "data-testid");
+    if (!id) continue;
+    const [text] = new RegExp(`data-testid="?${id.value}\\b[^]*?(own|given)`)
+      .exec(drawn)!
+      .slice(1);
+    const inner = element.children[0];
+    const at = inner
+      ? `${CARD}:${placed(html).find((each) => each.element.start === inner.start)!.place}`
+      : `${CARD}:${place}`;
+    expect(words[at]?.kind === "words", id.value).toBe(text === "own");
+  }
 }, 60_000);
 
 test("words are refused, and the file kept, when anyone else changed it meanwhile", async () => {

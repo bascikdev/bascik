@@ -294,6 +294,18 @@ test("what differs is also said in plain words", () => {
   ).toMatchObject({ plain: 'Its words: "a" is now "b"' });
 });
 
+test("a prop emptied is told from one not given; another attribute needs no value", () => {
+  const card = (attributes: string) =>
+    `<body><book-card ${attributes}></book-card></body>`;
+  const detail = (before: string, after: string) =>
+    compareSources(card(before), "a.html", card(after), "b.html").changes[0]!
+      .detail;
+  expect(detail("data-bascik-prop-title", 'data-bascik-prop-title=""')).toBe(
+    'title added: ""',
+  );
+  expect(detail("", "hidden")).toBe('hidden added: ""');
+});
+
 test("a difference outside the blocks is said even when blocks changed too", () => {
   const before = "<body><p>a</p><script>one()</script></body>";
   const after = "<body><p>b</p><script>two()</script></body>";

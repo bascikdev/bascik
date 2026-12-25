@@ -14,6 +14,9 @@ import { Tokenizer, TokenizerMode, type Token } from "parse5";
 export interface SourceAttribute {
   name: string;
   value: string;
+  /** Whether it is written with a value, an empty one too: `alt=""`, not
+   * `alt`. To Bascik only a prop or slot without one is a place to fill. */
+  hasValue: boolean;
   /** Where the whole attribute is, name through closing quote. */
   start: number;
   end: number;
@@ -63,6 +66,8 @@ const TEXT_MODES: Record<
   plaintext: TokenizerMode.PLAINTEXT,
 };
 
+const EQUALS = /[ \t\n\f\r]*=/y;
+
 /**
  * The top-level elements of `html`, each with its descendants. O(length).
  * `onComment` hears where each comment starts and ends.
@@ -94,12 +99,14 @@ export function parseSource(
           startTagEnd: location.endOffset,
           end: location.endOffset,
           contentEnd: location.endOffset,
-          attributes: token.attrs.map((attribute) => ({
-            name: attribute.name,
-            value: attribute.value,
-            start: location.attrs![attribute.name]!.startOffset,
-            end: location.attrs![attribute.name]!.endOffset,
-          })),
+          attributes: token.attrs.map(({ name, value }) => {
+            const { startOffset: start, endOffset } = location.attrs![name]!;
+            EQUALS.lastIndex = start + name.length;
+            const hasValue = EQUALS.test(html);
+            // The tokenizer leaves the `=` out of an attribute like `alt=>`.
+            const end = Math.max(endOffset, hasValue ? EQUALS.lastIndex : 0);
+            return { name, value, hasValue, start, end };
+          }),
           children: [],
           parent,
           hasText: false,
@@ -156,11 +163,15 @@ export function withoutComments(html: string): string {
   return kept.join(" ");
 }
 
-/** Every element, parents before children, in the order of the text. */
+/** Every element, parents before children, in the order of the text. Any
+ * depth: a list whose items are never closed is read as one in another. */
 export function* walk(roots: SourceElement[]): Generator<SourceElement> {
-  for (const element of roots) {
+  const next = roots.toReversed();
+  for (let element = next.pop(); element; element = next.pop()) {
     yield element;
-    yield* walk(element.children);
+    for (let at = element.children.length - 1; at >= 0; at--) {
+      next.push(element.children[at]!);
+    }
   }
 }
 
@@ -252,7 +263,7 @@ const escapeAttribute = (text: string): string =>
 const splice = (html: string, from: number, to: number, text: string): string =>
   html.slice(0, from) + text + html.slice(to);
 
-function needsExtent(element: SourceElement, verb: string): void {
+export function needsExtent(element: SourceElement, verb: string): void {
   if (element.closed === "open") {
     throw new Error(
       `This <${element.tag}> has no end tag, so the studio cannot tell where it ends. Add </${element.tag}> in the source to ${verb} it.`,
@@ -506,6 +517,16 @@ export function insertAfter(
   return insertBeside(html, element, "after", text);
 }
 
+/** The props whose words an element of a component shows. One written with a
+ * value, an empty one too, is given to the component whose tag it is on. */
+export const filledProps = (element: SourceElement): string[] =>
+  element.attributes
+    .filter(
+      ({ name, hasValue }) =>
+        name.startsWith(PROP) && name !== PROP && !hasValue,
+    )
+    .map(({ name }) => name.slice(PROP.length));
+
 /**
  * The props a component's template declares, each with what shows when it is
  * not written: the text of the element it fills, else the value of the
@@ -515,10 +536,8 @@ export function declaredProps(template: string): Record<string, string> {
   const props: Record<string, string> = {};
   const elements = [...walk(parseSource(template))];
   for (const element of elements) {
-    for (const attribute of element.attributes) {
-      if (!attribute.name.startsWith(PROP) || attribute.name === PROP) continue;
-      props[attribute.name.slice(PROP.length)] ??=
-        editableText(template, element) ?? "";
+    for (const name of filledProps(element)) {
+      props[name] ??= editableText(template, element) ?? "";
     }
   }
   // After every text, so a prop that fills both keeps its text as default.

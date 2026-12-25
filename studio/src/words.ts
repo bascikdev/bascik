@@ -23,12 +23,18 @@
  * - White space is one space, and none at the two ends, as a browser shows
  *   it. `asWritten` keeps every space, for a text drawn that way (a `pre`).
  * - A text with no words left is empty. A link or bold with none left in a
- *   sentence goes, with its tag. A component's tag stays, with its props.
+ *   sentence goes, with its tag, and leaves the space it held. A component's
+ *   tag stays, with its props.
+ * - A link that holds all the words of its text (a menu item, a heading)
+ *   stays when they are taken out, so its address is not lost unseen. What is
+ *   typed in that text next goes into the link.
  */
 import { parseFragment } from "parse5";
 import { placed } from "./own-changes.ts";
 import {
   elementAt,
+  filledProps,
+  needsExtent,
   parseSource,
   setAttribute,
   UNMARKED,
@@ -53,14 +59,16 @@ export type Words =
 export type Piece = string | { at: string; pieces?: Piece[] };
 
 /** The words as the canvas sent them, checked. */
-export function readPieces(value: unknown): Piece[] {
-  if (!Array.isArray(value)) throw new Error("Those are not words.");
+export function readPieces(value: unknown, depth = 0): Piece[] {
+  if (!Array.isArray(value) || depth > MAX_DEPTH) {
+    throw new Error("Those are not words.");
+  }
   return value.map((piece) => {
     if (typeof piece === "string") return piece;
     if (typeof piece?.at !== "string") throw new Error("Those are not words.");
     return piece.pieces === undefined
       ? { at: piece.at }
-      : { at: piece.at, pieces: readPieces(piece.pieces) };
+      : { at: piece.at, pieces: readPieces(piece.pieces, depth + 1) };
   });
 }
 
@@ -80,14 +88,11 @@ const CLOSED = names(
 const PROP = "data-bascik-prop-";
 const SLOT = "data-bascik-slot";
 
-const has = (element: SourceElement, name: string): boolean =>
-  element.attributes.some((each) => each.name === name);
 const isComponent = (element: SourceElement): boolean =>
   element.tag.includes("-");
-const propOf = (element: SourceElement): string | undefined =>
-  element.attributes
-    .find((each) => each.name.startsWith(PROP) && each.value === "")
-    ?.name.slice(PROP.length);
+/** The most elements one inside another in a file whose words are read. A
+ * browser draws 512; the functions here call themselves once for each. */
+const MAX_DEPTH = 1000;
 
 /** A file as its words are read. */
 interface Source {
@@ -97,6 +102,11 @@ interface Source {
   /** Every element whose words can be typed over (for a component's tag, the
    * words between its tags), by where it starts. */
   typed: Map<number, SourceElement>;
+  /** Where each element starts that has text in it, or shows a prop. */
+  worded: Set<number>;
+  /** Whether what an element shows is written on, or between, the tags that
+   * use the component. */
+  isFilled: (element: SourceElement) => boolean;
 }
 
 /** The stretches of text between an element's children: one more than them. */
@@ -140,10 +150,11 @@ function cutAtComments(
 function readSource(html: string, kind: "page" | "component"): Source {
   const comments = new Map<number, number>();
   const roots = parseSource(html, (start, end) => comments.set(start, end));
-  /** What it shows is written on, or between, the tags that use it. */
+  refuseTooDeep(roots);
   const isFilled = (element: SourceElement) =>
     kind === "component" &&
-    (propOf(element) !== undefined || isDefaultSlot(element));
+    (filledProps(element).length > 0 || isDefaultSlot(element));
+  const worded = new Set<number>();
   /** `fit`: it holds only what a sentence holds. `own`: it has text of its
    * own. `part`: it is typed over as a part of the sentence it is in, unless
    * it is empty: that is an icon, kept whole. */
@@ -152,7 +163,7 @@ function readSource(html: string, kind: "page" | "component"): Source {
     { fit: boolean; own: boolean; part: boolean }
   >();
   const fits = (child: SourceElement) =>
-    !has(child, SLOT) &&
+    !isInSlot(child) &&
     ((child.closed !== "open" &&
       (WHOLE.has(child.tag) || isComponent(child))) ||
       (PHRASE.has(child.tag) &&
@@ -166,6 +177,13 @@ function readSource(html: string, kind: "page" | "component"): Source {
       .filter(({ comment }) => !comment)
       .map(({ source }) => source);
     const own = text.some((each) => /[^ \t\n\f\r]/.test(each));
+    if (
+      own ||
+      isFilled(element) ||
+      element.children.some((each) => worded.has(each.start))
+    ) {
+      worded.add(element.start);
+    }
     seen.set(element, {
       fit:
         element.closed === "tag" &&
@@ -182,16 +200,37 @@ function readSource(html: string, kind: "page" | "component"): Source {
   roots.forEach(look);
 
   const typed = new Map<number, SourceElement>();
-  const add = (element: SourceElement): void => {
+  /** `isEmpty`: the text it is in has no words. A link there had them. */
+  const add = (element: SourceElement, isEmpty: boolean): void => {
     if (typed.has(element.start)) return;
     typed.set(element.start, element);
-    element.children.filter((child) => seen.get(child)?.part).forEach(add);
+    for (const child of element.children) {
+      if (seen.get(child)?.part || (isEmpty && isEmptyLink(child))) {
+        add(child, isEmpty);
+      }
+    }
   };
+  const isEmptyLink = (element: SourceElement) =>
+    element.tag === "a" && !isFilled(element);
   for (const [element, { fit, own }] of seen) {
     if (!fit || UNMARKED.has(element.tag) || isFilled(element)) continue;
-    if (own || TEXTS.has(element.tag) || isComponent(element)) add(element);
+    if (own || TEXTS.has(element.tag) || isComponent(element)) {
+      add(element, !worded.has(element.start));
+    }
   }
-  return { html, comments, typed };
+  return { html, comments, typed, worded, isFilled };
+}
+
+function refuseTooDeep(roots: SourceElement[]): void {
+  let level = roots;
+  for (let depth = 0; level.length > 0; depth++) {
+    if (depth > MAX_DEPTH) {
+      throw new Error(
+        `This file has more than ${MAX_DEPTH} elements one inside another, so its words cannot be typed over. Look in the source for tags that are never closed.`,
+      );
+    }
+    level = level.flatMap((each) => each.children);
+  }
 }
 
 /**
@@ -216,13 +255,13 @@ export function wordsIn(
       : null;
     if (isComponent(element)) {
       const props = element.attributes
-        .filter((each) => each.name.startsWith(PROP))
+        .filter((each) => each.name.startsWith(PROP) && each.hasValue)
         .map((each) => each.name.slice(PROP.length));
       words[at] = { kind: "tag", props, children };
     } else if (children) {
       words[at] = { kind: "words", children };
     } else if (kind === "component" && element.closed === "tag") {
-      const name = propOf(element);
+      const [name] = filledProps(element);
       if (name !== undefined) words[at] = { kind: "prop", name };
       else if (showsSlot(html, element)) words[at] = { kind: "slot" };
     }
@@ -242,7 +281,12 @@ function showsSlot(html: string, element: SourceElement): boolean {
   );
 }
 const isDefaultSlot = (element: SourceElement): boolean =>
-  element.attributes.some((each) => each.name === SLOT && each.value === "");
+  element.attributes.some((each) => each.name === SLOT && !each.hasValue);
+/** A slot, or what fills one. One with an empty name is neither. */
+const isInSlot = (element: SourceElement): boolean =>
+  element.attributes.some(
+    (each) => each.name === SLOT && (!each.hasValue || each.value !== ""),
+  );
 
 /* ---- Writing ---- */
 
@@ -255,6 +299,8 @@ interface Unit {
   next?: Unit;
   /** A tag or a comment, not text. */
   markup?: true;
+  /** The space a link or bold held that went: drawn only between words. */
+  spare?: true;
   /** For tags: where each marked element of it starts in the old source, in
    * order; null for one that is new. */
   starts?: (number | null)[];
@@ -320,14 +366,11 @@ function unitsOf(source: string, { asWritten, quote }: Manner): Unit[] {
   return units;
 }
 
-const EMPTY: Content = { runs: [[]], children: [] };
-
-/** An element's content; `emptied`, a child of it, is taken to have none. */
+/** An element's content. */
 function contentOf(
   source: Source,
   element: SourceElement,
   how: Manner,
-  emptied?: SourceElement,
 ): Content {
   return {
     runs: gapsOf(element).map(([from, to]) =>
@@ -340,11 +383,9 @@ function contentOf(
     children: element.children.map((child) => ({
       element: child,
       content:
-        child === emptied
-          ? EMPTY
-          : source.typed.has(child.start) && !isComponent(child)
-            ? contentOf(source, child, how)
-            : null,
+        source.typed.has(child.start) && !isComponent(child)
+          ? contentOf(source, child, how)
+          : null,
     })),
   };
 }
@@ -366,8 +407,13 @@ function tagsOf(html: string, { element, content }: Child): Unit[] {
     markup: true as const,
     starts,
   });
+  // An empty link has its place among the words, as a picture has.
+  const drawn = content && element.tag === "a" && !hasWords(content);
   return content
-    ? [tag(start, startTagEnd, [start]), tag(contentEnd, end, [])]
+    ? [
+        tag(start, startTagEnd, [start], drawn ? OBJECT : ""),
+        tag(contentEnd, end, []),
+      ]
     : [tag(start, end, startsOf([element]), DRAWN[element.tag] ?? OBJECT)];
 }
 
@@ -402,6 +448,19 @@ function collapse(units: Iterable<Unit>): void {
   if (space) space.text = "";
 }
 
+/** Take away a space left where a link or bold went, unless it is what keeps
+ * two words apart. */
+function dropSpare(units: Unit[]): void {
+  for (const each of [units.toReversed(), units]) {
+    let isApart = true;
+    for (const unit of each) {
+      if (unit.text === "") continue;
+      if (unit.spare && isApart) unit.text = "";
+      else isApart = /^[ \t\n\f]$/.test(unit.text);
+    }
+  }
+}
+
 /** The words a person typed, as units still to be written. */
 function typedUnits(text: string, { asWritten, quote }: Manner): Unit[] {
   let typed = text.replace(/\0/g, "").replace(/\r\n?/g, "\n");
@@ -421,11 +480,16 @@ const NOT_ITS_WORDS =
  * took it out, -1 when there is none. */
 export type StartOf = (at: string) => number | null;
 
-/** Whether a piece has nothing to read in it. */
-const isBlank = (piece: Piece): boolean =>
-  typeof piece === "string"
-    ? !/\S/.test(piece)
-    : (piece.pieces?.every(isBlank) ?? false);
+/** All the text of some pieces. */
+const allText = (pieces: Piece[]): string =>
+  pieces
+    .map((each) =>
+      typeof each === "string" ? each : allText(each.pieces ?? []),
+    )
+    .join("");
+
+const textOf = (units: Unit[]): string =>
+  units.map((unit) => unit.text).join("");
 
 /** `old` with new words. A child that is not in `pieces` is gone. */
 function withPieces(
@@ -439,32 +503,206 @@ function withPieces(
     old.children.map(({ element }, at) => [element.start, at]),
   );
   let last = -1;
-  for (const piece of pieces) {
+  for (const [index, piece] of pieces.entries()) {
+    const run = content.runs.at(-1)!;
     if (typeof piece === "string") {
-      for (const unit of typedUnits(piece, how))
-        content.runs.at(-1)!.push(unit);
+      for (const unit of typedUnits(piece, how)) run.push(unit);
       continue;
     }
     const start = startOf(piece.at);
     // Its tag went when it was emptied; the page drawn before still has it.
-    if (start === null && piece.pieces?.every(isBlank)) continue;
+    if (start === null && piece.pieces) {
+      const typed = allText(piece.pieces);
+      if (!/\S/.test(typed)) {
+        // The space it left there is in the file, not on that page.
+        const now = textOf(old.runs[last + 1]!);
+        const next = pieces[index + 1];
+        const isKept =
+          now.startsWith(`${textOf(run)} `) ||
+          (typeof next === "string" && now.endsWith(` ${next}`));
+        if (isKept || SPACE.test(typed)) run.push(spareSpace());
+        continue;
+      }
+    }
     const at = places.get(start ?? -1) ?? -1;
     const child = old.children[at];
     if (!child || at <= last || (piece.pieces && !child.content)) {
       throw new Error(NOT_ITS_WORDS);
     }
     last = at;
-    if (!piece.pieces) {
-      content.children.push(child);
-    } else {
-      const inner = withPieces(child.content!, piece.pieces, startOf, how);
-      // No words left in it: it goes, and what is around it is one text.
-      if (!hasWords(inner)) continue;
-      content.children.push({ element: child.element, content: inner });
-    }
+    content.children.push(
+      piece.pieces
+        ? {
+            element: child.element,
+            content: withPieces(child.content!, piece.pieces, startOf, how),
+          }
+        : child,
+    );
     content.runs.push([]);
   }
   return content;
+}
+
+/** A space, not the line a browser leaves in an emptied text. */
+const SPACE = /[^\S\n]/;
+const spareSpace = (text = " "): Unit => ({ text, source: "", spare: true });
+
+/** The first or the last thing a content draws. */
+function endOf({ runs, children }: Content, side: "first" | "last"): string {
+  const isFirst = side === "first";
+  const find = (run: Unit[]) =>
+    isFirst
+      ? run.find(({ text }) => text !== "")
+      : run.findLast(({ text }) => text !== "");
+  for (let step = 0; step <= children.length; step++) {
+    const at = isFirst ? step : children.length - step;
+    const unit = find(runs[at]!);
+    if (unit) return unit.text;
+    const child = children[isFirst ? at : at - 1];
+    if (!child) continue;
+    const { element, content } = child;
+    const text = content
+      ? endOf(content, side)
+      : (DRAWN[element.tag] ?? OBJECT);
+    if (text !== "") return text;
+  }
+  return "";
+}
+
+/** `now` without the links, bolds and the like that have no words left. What
+ * is around each is one text, with the space it held. One that had none
+ * before stays, and so does what is in `kept`. */
+function pruned(
+  now: Content,
+  old: Content,
+  kept: Set<SourceElement>,
+  how: Manner,
+): Content {
+  const before = new Map(
+    old.children.map((child) => [child.element, child.content]),
+  );
+  const content: Content = { runs: [[...now.runs[0]!]], children: [] };
+  for (const [at, { element, content: words }] of now.children.entries()) {
+    const was = before.get(element);
+    const inner = words && was ? pruned(words, was, kept, how) : words;
+    const run = now.runs[at + 1]!;
+    if (!inner || hasWords(inner) || !hasWords(was!) || kept.has(element)) {
+      content.children.push({ element, content: inner });
+      content.runs.push([...run]);
+      continue;
+    }
+    const ends = [endOf(was!, "first"), endOf(was!, "last")];
+    const last = content.runs.at(-1)!;
+    if (how.asWritten && ends.includes("\n")) last.push(spareSpace("\n"));
+    else if (
+      ends.some((each) => each === " " || each === "\n") ||
+      inner.runs.some((units) => SPACE.test(textOf(units)))
+    ) {
+      last.push(spareSpace());
+    }
+    for (const unit of run) last.push(unit);
+  }
+  return content;
+}
+
+/** The way to the link that holds all the words of a text, or to the only
+ * empty link of a text without words (one with a picture had none to lose);
+ * null when there is none. */
+function onlyLink({ worded }: Source, text: Content): Child[] | null {
+  const links: Child[][] = [];
+  let hasOthers = false;
+  const look = ({ runs, children }: Content, way: Child[]): void => {
+    hasOthers ||= runs.some((run) => /\S/.test(textOf(run)));
+    for (const child of children) {
+      if (hasOthers) return;
+      if (!child.content) hasOthers = worded.has(child.element.start);
+      else if (child.element.tag === "a") links.push([...way, child]);
+      else look(child.content, [...way, child]);
+    }
+  };
+  look(text, []);
+  if (hasOthers) return null;
+  const full = links.filter((way) => worded.has(way.at(-1)!.element.start));
+  const [link, ...more] =
+    full.length > 0
+      ? full
+      : links.filter((way) => !hasWords(way.at(-1)!.content!));
+  return link && more.length === 0 ? link : null;
+}
+
+/** A text with the words written around its only link put into it: `way`
+ * leads there. `typed`: those found on the way. */
+function wordsInLink(
+  { runs, children }: Content,
+  way: Child[],
+  how: Manner,
+  typed: string[] = [],
+): Content {
+  const [link, ...rest] = way;
+  // The line a browser leaves in an emptied text is no line break.
+  const blank = (text: string) =>
+    typedUnits(how.asWritten ? text : text.replaceAll("\n", ""), how);
+  if (!link) {
+    if (typed.length === 0) {
+      return { runs: runs.map((run) => blank(textOf(run))), children };
+    }
+    const last = [...runs.at(-1)!, ...typedUnits(typed.join(" "), how)];
+    return { runs: runs.with(-1, last), children };
+  }
+  runs = [...runs];
+  children = [...children];
+  let at = children.findIndex(({ element }) => element === link.element);
+  if (at === -1) {
+    // It was left out of the new words: back to where it was.
+    at = children.filter(
+      ({ element }) => element.start < link.element.start,
+    ).length;
+    runs.splice(at + 1, 0, []);
+    const none: Content = { runs: [[]], children: [] };
+    children.splice(at, 0, { element: link.element, content: none });
+  }
+  runs = runs.map((run, index) => {
+    const text = textOf(run);
+    const words = text.trim();
+    if (words !== "") typed.push(words);
+    const from = text.indexOf(words);
+    const around = [text.slice(0, from), text.slice(from + words.length)];
+    return blank(words === "" ? text : around[index <= at ? 0 : 1]!);
+  });
+  const content = wordsInLink(children[at]!.content!, rest, how, typed);
+  children[at] = { element: link.element, content };
+  return { runs, children };
+}
+
+/** Whether there is text in what `way` leads to. */
+function hasText(content: Content, [next, ...rest]: Child[]): boolean {
+  if (next) {
+    const child = content.children.find(
+      (each) => each.element === next.element,
+    );
+    return child?.content ? hasText(child.content, rest) : false;
+  }
+  return (
+    content.runs.some((run) => /\S/.test(textOf(run))) ||
+    content.children.some((each) => each.content && hasText(each.content, []))
+  );
+}
+
+/** A content with other words in the part that `way` leads to. */
+function withPart(
+  { runs, children }: Content,
+  [next, ...rest]: SourceElement[],
+  part: Content,
+): Content {
+  if (!next) return part;
+  return {
+    runs,
+    children: children.map((child) =>
+      child.element === next
+        ? { element: next, content: withPart(child.content!, rest, part) }
+        : child,
+    ),
+  };
 }
 
 /** Whether anything is left to read or see. The line a browser leaves in an
@@ -474,14 +712,6 @@ const hasWords = ({ runs, children }: Content): boolean =>
   children.some(({ element, content }) =>
     content ? hasWords(content) : !(element.tag in DRAWN),
   );
-
-/** A content without the child that starts at `start`. */
-function without({ runs, children }: Content, start: number): Content {
-  const at = children.findIndex((each) => each.element.start === start);
-  const copy = runs.map((run) => run.map((unit) => ({ ...unit })));
-  copy.splice(at, 2, [...copy[at]!, ...copy[at + 1]!]);
-  return { runs: copy, children: children.toSpliced(at, 1) };
-}
 
 /** Typed text as it is written in the file. */
 function written(text: string, { asWritten, quote, line }: Manner): string {
@@ -524,9 +754,16 @@ function align(old: Unit[], text: string, how: Manner): Unit[] {
   }
   const typed = text.slice(start, end);
   const breaks = how.asWritten ? [] : (typed.match(/\n/g) ?? []);
+  // A space that was not drawn and now is stays as it was written.
+  const same =
+    !how.asWritten &&
+    typed === " " &&
+    old
+      .slice(Math.max(0, from - 1), to)
+      .find(({ source }) => SPACES.test(source));
   const now: Unit = {
     text: typed,
-    source: written(typed, how),
+    source: same ? same.source : written(typed, how),
     starts: breaks.map(() => null),
   };
   // Typed where the first letter it takes the place of was.
@@ -574,10 +811,10 @@ function* merged(
   }
 }
 
-/** The source of a list. What is kept beside something new is looked at
+/** A list as it is written. What is kept beside something new is looked at
  * again: a space that was not drawn stays only where it still is not, and an
  * `&` or `<` that was only that does not begin something with what follows. */
-function sourceOf(units: Unit[], how: Manner): string {
+function sourceOf(units: Unit[], how: Manner): Unit[] {
   /** Whether nothing is drawn after a unit on its line. */
   const endsLine: boolean[] = [];
   let ends = true;
@@ -597,15 +834,13 @@ function sourceOf(units: Unit[], how: Manner): string {
       endsLine[at]
     );
   });
-  return kept
-    .map((unit, at) => {
-      const after = kept[at + 1];
-      const joined = after && !after.markup && after !== unit.next;
-      return joined && /^(<|&[^;]*)$/.test(unit.source)
-        ? written(unit.text, how)
-        : unit.source;
-    })
-    .join("");
+  return kept.map((unit, at) => {
+    const after = kept[at + 1];
+    const joined = after && !after.markup && after !== unit.next;
+    return joined && /^(<|&[^;]*)$/.test(unit.source)
+      ? { ...unit, source: written(unit.text, how) }
+      : unit;
+  });
 }
 
 export interface NewWords {
@@ -618,22 +853,44 @@ export interface NewWords {
 
 export interface WrittenWords {
   html: string;
-  /** The element whose content was written. */
+  /** The element whose content was written: the one asked for, or the
+   * sentence it is a part of. */
   element: SourceElement;
-  /** Whether that is the sentence around the one asked for, which had no
-   * words left and is gone. */
-  gone: boolean;
-  /** Where each marked element now in it started, in order; null for one
-   * that is new. */
+  /** Where the one asked for starts now: null when it went with its last
+   * word. */
+  start: number | null;
+  /** Where each marked element now in what was written started, in order;
+   * null for one that is new. */
   starts: (number | null)[];
 }
 
-/** The sentence a link, bold or the like is a part of. */
-function sentenceOf(
-  { typed }: Source,
-  { tag, parent }: SourceElement,
-): SourceElement | null {
-  return PHRASE.has(tag) && parent && typed.has(parent.start) ? parent : null;
+/** A text and the parts of it down to an element, the outermost first. */
+function wayTo({ typed }: Source, element: SourceElement): SourceElement[] {
+  const way = [element];
+  for (
+    let { tag, parent } = element;
+    PHRASE.has(tag) && parent && typed.has(parent.start);
+    { tag, parent } = parent
+  ) {
+    way.push(parent);
+  }
+  return way.reverse();
+}
+
+/** Why an element has no words to type over. */
+function refusal(source: Source, element: SourceElement): string {
+  const { tag, start, closed } = element;
+  if (source.isFilled(element)) {
+    return "These words are written somewhere else: where this component is used. Change them there.";
+  }
+  if (CLOSED.has(tag)) return `What a <${tag}> holds is changed in the source.`;
+  if (!source.worded.has(start)) {
+    const none = `There are no words in this <${tag}> to type over.`;
+    return closed === "self"
+      ? none
+      : `${none} Write the first ones in the source.`;
+  }
+  return "This holds more than words. Change its parts one at a time, or use the source.";
 }
 
 /** The file with new words in the element that starts at `start`. O(length). */
@@ -646,57 +903,77 @@ export function setWords(
 ): WrittenWords {
   const source = readSource(html, kind);
   if (words.prop !== undefined) return setProp(source, start, words);
-  let element = source.typed.get(start);
-  if (!element) {
-    throw new Error(
-      "This holds more than words, or its words are written somewhere else. Change its parts one at a time, or use the source.",
-    );
+  const asked = source.typed.get(start);
+  if (!asked) {
+    const element = elementAt(html, start);
+    needsExtent(element, "type in");
+    throw new Error(refusal(source, element));
   }
+  // A part of a sentence is written with the sentence around it, which says
+  // what spaces are drawn and what is left when the part is emptied.
+  const [element, ...way] = wayTo(source, asked) as [
+    SourceElement,
+    ...SourceElement[],
+  ];
   const how: Manner = {
     asWritten: words.asWritten || isInPre(element),
     line: html.includes("\r\n") ? "\r\n" : "\n",
   };
-  const readOld = (from: SourceElement): Content => {
-    const content = contentOf(source, from, how);
+  const readContent = (): Content => {
+    const content = contentOf(source, element, how);
     // A browser does not draw a line break right after <pre>.
-    const [first] = content.runs[0]!;
-    if (from.tag === "pre" && first?.text === "\n") first.text = "";
-    if (!how.asWritten) collapse(flat(html, content));
+    const [line] = content.runs[0]!;
+    if (element.tag === "pre" && line?.text === "\n") line.text = "";
     return content;
   };
-  let old = readOld(element);
-  let now = withPieces(old, words.pieces, startOf, how);
-  // Nothing left of a part of a sentence: the sentence is written without it.
-  // The outermost such part is found first, so what is around is read once.
-  if (!hasWords(now)) {
-    let part = element;
-    let around = sentenceOf(source, part);
-    while (around && !hasWords(contentOf(source, around, how, part))) {
-      part = around;
-      around = sentenceOf(source, part);
-    }
-    if (around || part !== element) {
-      element = around ?? part;
-      old = readOld(element);
-      now = around ? without(old, part.start) : EMPTY;
-    }
-  }
+  const old = readContent();
+  if (!how.asWritten) collapse(flat(html, old));
+  const part = way.reduce(
+    ({ children }, next) =>
+      children.find((child) => child.element === next)!.content!,
+    old,
+  );
+  const typed = withPieces(part, words.pieces, startOf, how);
+  // Around it as it is written: a space not drawn before can be drawn now.
+  let now = way.length > 0 ? withPart(readContent(), way, typed) : typed;
+  const link = onlyLink(source, old);
+  const isKept = link !== null && !hasText(now, link);
+  now = pruned(
+    now,
+    old,
+    new Set(isKept ? link.map((each) => each.element) : []),
+    how,
+  );
+  if (isKept) now = wordsInLink(now, link, how);
+  dropSpare([...flat(html, now)]);
   if (!how.asWritten) collapse(flat(html, now));
-  const units = hasWords(now)
-    ? [...merged(html, old, now, how)]
-    : old.runs.flat().filter((unit) => unit.markup);
-  let content = sourceOf(units, how);
+  const units =
+    isKept || hasWords(now)
+      ? [...merged(html, old, now, how)]
+      : old.runs.flat().filter((unit) => unit.markup);
+  const written = sourceOf(units, how);
   const [first] = units;
   if (element.tag === "pre" && !first?.markup && first?.text[0] === "\n") {
-    content = how.line + content;
+    written.unshift({ text: "", source: how.line });
   }
+  const at = written.findIndex((unit) => unit.starts?.[0] === start);
+  const sourceTo = (end?: number) =>
+    written
+      .slice(0, end)
+      .map((unit) => unit.source)
+      .join("");
   return {
     html:
       html.slice(0, element.startTagEnd) +
-      content +
+      sourceTo() +
       html.slice(element.contentEnd),
     element,
-    gone: element.start !== start,
+    start:
+      way.length === 0
+        ? start
+        : at === -1
+          ? null
+          : element.startTagEnd + sourceTo(at).length,
     starts: units.flatMap((unit) => unit.starts ?? []),
   };
 }
@@ -731,13 +1008,17 @@ function setProp(
     collapse(old);
     collapse(now);
   }
-  const textOf = (units: Unit[]) => units.map((unit) => unit.text).join("");
   const text = textOf(now);
   const starts = startsOf(element.children);
   if (opening && textOf(old) === text) {
-    return { html, element, gone: false, starts };
+    return { html, element, start, starts };
   }
-  const value = text === "" ? "" : sourceOf(align(old, text, how), how);
+  const value =
+    text === ""
+      ? ""
+      : sourceOf(align(old, text, how), how)
+          .map((unit) => unit.source)
+          .join("");
   return {
     html:
       attribute && opening?.[1]
@@ -747,7 +1028,7 @@ function setProp(
           html.slice(attribute.end - 1)
         : setAttribute(html, element, name, text),
     element,
-    gone: false,
+    start,
     starts,
   };
 }

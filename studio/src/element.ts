@@ -53,6 +53,7 @@ import {
   editableText,
   declaredProps,
   elementAt,
+  filledProps,
   insertAfter,
   extractComponent,
   moveElement,
@@ -229,7 +230,8 @@ export interface ElementDetails {
   line: number;
   /** Its text, when it holds only text; null when it holds elements. */
   text: string | null;
-  /** The props written on it: `title` for `data-bascik-prop-title`. */
+  /** The props given on it, an empty one too: `title` for
+   * `data-bascik-prop-title="…"`. One without a value gives nothing. */
   props: Record<string, string>;
   /**
    * What this kind of element is set to do (settings.ts): a link's address,
@@ -304,7 +306,7 @@ export async function describeElement(
     text: editableText(html, element),
     props: Object.fromEntries(
       element.attributes
-        .filter((attribute) => attribute.name.startsWith(PROP))
+        .filter(({ name, hasValue }) => name.startsWith(PROP) && hasValue)
         .map((attribute) => [
           attribute.name.slice(PROP.length),
           attribute.value,
@@ -364,15 +366,21 @@ async function originOf(
   });
 }
 
-/** The slots a component's template declares, in order, once each. */
+/** The slots a component's template declares, in order, once each; "default"
+ * is the one without a name. */
 export function slotsOf(template: string): string[] {
   const names = [
     ...template.matchAll(
-      /\sdata-bascik-slot(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g,
+      /\sdata-bascik-slot(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*)))?/g,
     ),
-  ].map(
-    (match) => (match[1] ?? match[2] ?? match[3] ?? "").trim() || "default",
-  );
+  ]
+    // With an empty name it is no slot: Bascik draws the element as it is.
+    .map((match) =>
+      match[0].includes("=")
+        ? (match[1] ?? match[2] ?? match[3] ?? "").trim()
+        : "default",
+    )
+    .filter((name) => name !== "");
   return [...new Set(names)];
 }
 
@@ -1033,6 +1041,21 @@ async function changeNow(
       ...same,
       ...(await variantStyle(project, located, change, person)),
     };
+  const prop =
+    change.op === "prop"
+      ? change.name
+      : change.op === "words"
+        ? change.prop
+        : undefined;
+  if (
+    prop !== undefined &&
+    located.kind === "component" &&
+    filledProps(located.element).includes(prop)
+  ) {
+    throw new Error(
+      `This shows the "${prop}" of the component it is in. Change it where that component is used, or in the source.`,
+    );
+  }
   const words =
     change.op === "words"
       ? setWords(
@@ -1067,7 +1090,11 @@ async function changeNow(
     arrangedBy(located, change, beside, words),
   );
   return {
-    at: words?.gone ? null : markAfter(located, change, html),
+    at: words
+      ? words.start === null
+        ? null
+        : positionOf(html, located.mark.file, words.start)
+      : markAfter(located, change, html),
     version: textHash(html),
   };
 }

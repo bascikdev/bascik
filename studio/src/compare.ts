@@ -309,8 +309,12 @@ function detailOf(
   const names = new Set(
     [...was.attributes, ...now.attributes].map((each) => each.name),
   );
+  // A prop without a value is not given: its default is drawn. With an empty
+  // one, nothing is.
   const value = (element: SourceElement, name: string) =>
-    element.attributes.find((each) => each.name === name)?.value;
+    element.attributes.find(
+      (each) => each.name === name && (each.hasValue || !name.startsWith(PROP)),
+    )?.value;
   const differs: string[] = [];
   const plainly: string[] = [];
   const said = (shown: string, old?: string, next?: string) =>
