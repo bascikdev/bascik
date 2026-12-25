@@ -100,8 +100,8 @@ nav a, .logo { text-decoration: none; }
 .prose th { color: var(--text); font-weight: 600; }
 .prose td { color: var(--text-muted); }
 .prose blockquote {
-  margin-inline: 0; padding: 4px 0 4px 18px;
-  border-inline-start: 2px solid var(--accent);
+  margin-inline: 0; padding: 14px 20px;
+  border-radius: var(--r); background: var(--accent-dim);
 }
 .prose blockquote p { color: var(--text); margin: 0; }
 

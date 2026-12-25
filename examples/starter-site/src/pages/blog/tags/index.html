@@ -4,17 +4,17 @@
     <site-head />
     <script data-bascik-build type="text/typescript">
       import { seo } from "@/lib/seo.ts";
+      import { SITE } from "@/lib/site.ts";
       export default () =>
         seo({
-          title: "Tags - Example Site",
-          description:
-            "Every topic the Example Site blog covers, with the number of posts for each.",
+          title: `Tags - ${SITE.name}`,
+          description: `Every topic the ${SITE.name} blog covers, with the number of posts for each.`,
         });
     </script>
   </head>
 
   <body>
-    <site-header><theme-toggle /></site-header>
+    <page-header />
     <main id="main" class="container" data-testid="blog-tags-main">
       <h1>Tags</h1>
       <script data-bascik-build type="text/typescript">
@@ -30,6 +30,6 @@
         };
       </script>
     </main>
-    <site-footer />
+    <page-footer />
   </body>
 </html>

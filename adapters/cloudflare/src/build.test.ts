@@ -108,6 +108,72 @@ describe("buildInvocationRoutes: Cloudflare's 100-rule limit", () => {
   });
 });
 
+describe("buildInvocationRoutes: names a URL escapes", () => {
+  const include = (dynamicPagePaths: string[], base = "/") =>
+    buildInvocationRoutes({ base, dynamicPagePaths, hasApiRoutes: true })
+      .include;
+
+  it("lists them percent-encoded, as Cloudflare compares them", () => {
+    expect(include(["/café", "/q&a"], "/à lire/")).toEqual([
+      "/%C3%A0%20lire/_routes.json",
+      "/%C3%A0%20lire/_worker.js",
+      "/%C3%A0%20lire/api/*",
+      "/%C3%A0%20lire/caf%C3%A9",
+      "/%C3%A0%20lire/caf%C3%A9.html",
+      "/%C3%A0%20lire/caf%C3%A9/",
+      "/%C3%A0%20lire/q%26a",
+      "/%C3%A0%20lire/q%26a.html",
+      "/%C3%A0%20lire/q%26a/",
+      "/%C3%A0%20lire/q&a",
+      "/%C3%A0%20lire/q&a.html",
+      "/%C3%A0%20lire/q&a/",
+    ]);
+    const past = Array.from({ length: 60 }, (_, i) => `/p${i}`);
+    expect(include(past, "/à lire/")).toEqual(["/%C3%A0%20lire/*"]);
+  });
+
+  it("cuts a rule past 100 characters to a wildcard, with no rule it makes redundant", () => {
+    const long = `/${"é".repeat(20)}`;
+    const cut = `${encodeURI(long).slice(0, 99)}*`;
+    expect(include([long, `${long}/suite`])).toEqual([
+      cut,
+      "/_routes.json",
+      "/_worker.js",
+      "/api/*",
+    ]);
+    // Exactly at the limit stays exact; its longer aliases become wildcards.
+    const atLimit = `/${"a".repeat(99)}`;
+    expect(include([atLimit])).toEqual([
+      "/_routes.json",
+      "/_worker.js",
+      `${atLimit.slice(0, 99)}*`,
+      "/api/*",
+    ]);
+  });
+
+  it("for Pages, cuts a rule before `+` or a parenthesis", () => {
+    const pages = (dynamicPagePaths: string[], base = "/") =>
+      buildInvocationRoutes({
+        base,
+        dynamicPagePaths,
+        hasApiRoutes: false,
+        variant: "pages",
+      }).include;
+    expect(pages(["/café", "/a+b", "/my (new) books"])).toEqual([
+      "/_routes.json",
+      "/_worker.js",
+      "/a*",
+      "/caf%C3%A9",
+      "/caf%C3%A9.html",
+      "/caf%C3%A9/",
+      "/my%20*",
+    ]);
+    // The one rule left past the limit, under a base with a `+`.
+    const past = Array.from({ length: 60 }, (_, i) => `/p${i}`);
+    expect(pages(past, "/c++/")).toEqual(["/c*"]);
+  });
+});
+
 describe("detectControlCollisions", () => {
   it("rejects authored files that would shadow generated control files", () => {
     const problems = detectControlCollisions(

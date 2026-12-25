@@ -277,6 +277,45 @@ describe("fresh dashboard production browser regressions on 19462", () => {
     }
   }, 60_000);
 
+  it("keeps the settings buttons on one row, and the page in the middle on a very wide screen", async () => {
+    const page = await browser.newPage();
+    const box = async (testId: string) =>
+      (await page.getByTestId(testId).boundingBox())!;
+    const middle = ({ x, width }: { x: number; width: number }) =>
+      x + width / 2;
+    // The sidebar stays at the edge; a page is centered in the space beside it.
+    const offCenter = async (testId: string) => {
+      const sidebar = await box("app-sidebar");
+      const space = {
+        x: sidebar.width,
+        width: page.viewportSize()!.width - sidebar.width,
+      };
+      return Math.abs(middle(await box(testId)) - middle(space));
+    };
+    try {
+      await page.goto(`${url}/settings`);
+      for (const width of [320, 360, 390, 767, 768, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        const save = await box("settings-form-save");
+        const reset = await box("settings-form-reset");
+        expect(reset.y, `${width}px`).toBe(save.y);
+        expect(reset.x, `${width}px`).toBeGreaterThan(save.x + save.width);
+      }
+      for (const width of [1440, 1920, 2560, 3840, 5120]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await offCenter("settings-form"), `${width}px`).toBeLessThan(1);
+        const heading = page.getByRole("heading", { level: 1 });
+        expect((await heading.boundingBox())!.x, `${width}px`).toBe(
+          (await box("settings-form")).x,
+        );
+      }
+      await page.goto(`${url}/orders`);
+      expect(await offCenter("orders-main")).toBeLessThan(1);
+    } finally {
+      await page.close();
+    }
+  });
+
   it("keeps the core dashboard and navigation usable without JavaScript", async () => {
     const page = await browser.newPage({ javaScriptEnabled: false });
     try {

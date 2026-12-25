@@ -16,7 +16,7 @@ Both, and they do different jobs. Each rule lives in exactly one of them.
 
 `bascik --check` also runs the linter.
 
-When `@bascik/language-server` is installed, `bascik --check` hands it your pages, components, and API routes and lists what it finds, so one command covers both halves and an editor squiggle always matches what CI reports.
+When `@bascik/language-server` is installed, `bascik --check` hands it your pages, stylesheets, components, and API routes and lists what it finds, so one command covers both halves and an editor squiggle always matches what CI reports.
 
 The full list of which rule lives where is in [Diagnostics](/internals/diagnostics#where-each-rule-lives).
 
@@ -134,6 +134,8 @@ A component's `<style>` block or companion stylesheet with a `{` that is never c
 Every component's CSS goes into one stylesheet for the page, so a missing `}` would nest every rule after it, including other components' rules, and a stray `}` would make the browser drop the rule after it.
 
 The build stops on the same brace and names the same file and line, and the dev server shows it in the error overlay.
+
+The same brace in a page's `<style>` block or in a global stylesheet, such as `src/pages/css/styles.css`, is a warning: the build does not stop there, but the browser reads the rest of that stylesheet wrongly.
 
 Braces inside strings, comments, and `url(...)` do not count.
 

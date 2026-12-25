@@ -27,8 +27,8 @@ describe("default starter feedback", () => {
     }
   });
   it("welcomes the project name instead of a product slogan", () => {
-    expect(indexPage("default")).toContain(
-      "<h1>Welcome to <span>default</span></h1>",
+    expect(indexPage()).toContain(
+      "<h1>Welcome to <span><site-name /></span></h1>",
     );
   });
   it("provides an accessible icon-only theme control", () => {
@@ -54,9 +54,7 @@ describe("default starter feedback", () => {
     expect(MY_COUNTER_HTML).not.toContain("val.style");
     expect(MY_COUNTER_HTML).not.toContain("dataset.state");
     expect(MY_COUNTER_HTML).not.toContain("count < 0");
-    expect(indexPage("default")).toContain(
-      "CSS monitors the reflected numeric",
-    );
+    expect(indexPage()).toContain("CSS monitors the reflected numeric");
   });
   it("ships the canonical SVG without recoloring the brand", () => {
     expect(FAVICON_SVG.replace(/\s+/g, " ").replace(" >", ">").trim()).toBe(

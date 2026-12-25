@@ -15,6 +15,7 @@ type Manifest = {
   name: string;
   version: string;
   private?: boolean;
+  scripts?: Record<string, string>;
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
@@ -214,5 +215,27 @@ describe("release.yml instructions", () => {
     for (const [, tag, push] of commands) {
       expect(push.trim().split(/\s{2,}/)[0]).toBe(`git push origin ${tag}`);
     }
+  });
+});
+
+describe("root scripts", () => {
+  it("call only scripts their workspace has", () => {
+    const { workspaces, scripts } = JSON.parse(
+      readFileSync(join(repoDir, "package.json"), "utf8"),
+    ) as { workspaces: string[]; scripts: Record<string, string> };
+    const scriptsOf = new Map(
+      workspaces.map((dir) => {
+        const { name, scripts = {} } = manifest(dir);
+        return [name, new Set(["exec", ...Object.keys(scripts)])];
+      }),
+    );
+    const calls = Object.values(scripts).flatMap((command) => [
+      ...command.matchAll(/yarn workspace (\S+) (\S+)/g),
+    ]);
+    expect(calls.length).toBeGreaterThan(0);
+    const missing = calls.filter(
+      ([, name, script]) => !scriptsOf.get(name)?.has(script),
+    );
+    expect(missing.map(([call]) => call)).toEqual([]);
   });
 });

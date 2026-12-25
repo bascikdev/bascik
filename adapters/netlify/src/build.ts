@@ -15,6 +15,7 @@
 
 import {
   pageAliasesFor,
+  requestPathsFor,
   type AdapterBuildContext,
   type AdapterBuildResult,
   type SiteGraph,
@@ -51,8 +52,31 @@ export const fileUrlPlugin: Plugin = {
   },
 };
 
-/** Characters URLPattern treats as syntax in a path; a literal one is escaped. */
+/** Characters URLPattern treats as syntax in a path. */
 const URL_PATTERN_SYNTAX = /[:*?+(){}\\]/g;
+
+/**
+ * A path URLPattern reads literally. Each escaped character is in a `{}`
+ * group, because Netlify's bundler decides by itself whether a path is a
+ * pattern: one with only a backslash in it is compared as plain text,
+ * backslash included, and never matches.
+ */
+const literalPattern = (path: string): string =>
+  path.replace(URL_PATTERN_SYNTAX, (c) => `{\\${c}}`);
+
+/**
+ * The spellings of a site path to list. Netlify compares the undecoded
+ * request path with the list, and Netlify Dev lowercases it first, so
+ * `/café` is listed as `/caf%C3%A9` and `/caf%c3%a9` too. The path as written
+ * stays, for a host that decodes it first.
+ */
+const spellingsOf = (path: string, requestPaths: string[]): string[] => [
+  path,
+  ...requestPaths,
+  ...requestPaths.map((p) =>
+    p.replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()),
+  ),
+];
 
 /**
  * An API route as a Netlify `config.path` pattern (URLPattern syntax):
@@ -66,7 +90,7 @@ export function apiRoutePattern(path: string): string {
       if (/^\[\.\.\.[^\]]+\]$/.test(segment)) return "*";
       const param = /^\[([^\]]+)\]$/.exec(segment);
       if (param) return `:${param[1]!.replace(/[^A-Za-z0-9_]/g, "_")}`;
-      return segment.replace(URL_PATTERN_SYNTAX, (c) => `\\${c}`);
+      return literalPattern(segment);
     })
     .join("/");
 }
@@ -79,11 +103,19 @@ export function functionPaths(
   const paths = new Set<string>();
   for (const path of Object.keys(graph.pages)) {
     for (const alias of pageAliasesFor(path, graph.base))
-      paths.add(alias.replace(URL_PATTERN_SYNTAX, (c) => `\\${c}`));
+      for (const spelling of spellingsOf(alias, requestPathsFor(alias)))
+        paths.add(literalPattern(spelling));
   }
   const pages = [...paths].sort();
   const api = [
-    ...new Set((graph.apiRoutes ?? []).map((r) => apiRoutePattern(r.path))),
+    ...new Set(
+      (graph.apiRoutes ?? []).flatMap((r) =>
+        // Only the browser's spelling: it leaves the brackets of `[id]` alone.
+        spellingsOf(r.path, requestPathsFor(r.path).slice(0, 1)).map(
+          apiRoutePattern,
+        ),
+      ),
+    ),
   ];
   return [...pages, ...api];
 }
