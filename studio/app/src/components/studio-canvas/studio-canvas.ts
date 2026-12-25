@@ -981,6 +981,8 @@ const handed = new Set<string>();
 // about to load again ("going", below): it is handed the press, and stays for
 // it. A page that is gone does not hear it, and says it left instead.
 // A right press is its `contextmenu`, which some systems send at the release.
+// Where the page has nothing to select, neither press selects anything, and it
+// is not said: the same as on a page that is ready.
 for (const type of ["mousedown", "contextmenu"] as const)
   canvas.addEventListener(type, pressOnWaiting);
 function pressOnWaiting(event: MouseEvent): void {

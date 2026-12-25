@@ -1095,6 +1095,37 @@ test("a right click on a page that is about to load again opens the menu there, 
   await expect.poll(source).toBe(without(ADA));
 });
 
+test("a right press on a page that is about to load again says and changes nothing where the menu comes at the release", async ({
+  page,
+}) => {
+  await selectCard(page, "Grace Lin", "Refactoring the Monolith");
+  const drawAgain = await holdDrawings(page);
+  await shelf(page)
+    .locator("main")
+    .evaluate(() => location.reload());
+  await expect(shelfFrame(page)).toHaveAttribute("data-waiting", "");
+  const ada = (await shelf(page).getByText("Ada Okafor").boundingBox())!;
+  // Windows sends `contextmenu` at the release, macOS and Linux with the
+  // press: sent one by one here, so it is the same test on each.
+  const send = (type: string) =>
+    shelfFrame(page).evaluate(
+      (frame, { type, x, y }) => {
+        const at = { button: 2, clientX: x, clientY: y };
+        frame.dispatchEvent(new MouseEvent(type, { bubbles: true, ...at }));
+      },
+      { type, x: ada.x + ada.width / 2, y: ada.y + ada.height / 2 },
+    );
+  const chosen = page.getByTestId("studio-inspector-title");
+  await send("mousedown");
+  await expect(page.getByTestId("studio-canvas-status")).toHaveText("");
+  await expect(chosen).toHaveValue("Refactoring the Monolith");
+  await send("contextmenu");
+  await expect(page.getByTestId("studio-context-menu")).toBeVisible();
+  await expect(chosen).toHaveValue("Practical Type Systems");
+  await drawAgain();
+  await drawn(page);
+});
+
 test("an open right-click menu stays while its page is drawn again, and its items still work", async ({
   page,
 }) => {
