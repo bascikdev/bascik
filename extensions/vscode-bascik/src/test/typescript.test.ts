@@ -3,6 +3,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import {
   activateExtension,
+  holdPublishes,
   rangeOf,
   replaceUnsaved,
   typeScriptDiagnostics,
@@ -109,21 +110,50 @@ suite("TypeScript errors in script blocks", () => {
         ),
       "The rpm error should be published first",
     );
-    // Every TypeScript range VS Code holds after the edit, with the text it covered at that moment.
+    // The text covered by every TypeScript range published after the edit. VS Code reports a change up to 50 ms late,
+    // and also reports other extensions' diagnostics for the page, so a report after the edit can still find the
+    // diagnostics published for the text before it. Those were right when published, so they are left out.
     const seen: string[] = [];
-    let edited = false;
+    let heldBeforeEdit: Set<vscode.Diagnostic> | undefined;
+    const marker = vscode.languages.createDiagnosticCollection("marker");
+    let markerReported = false;
     const listener = vscode.languages.onDidChangeDiagnostics((event) => {
-      if (!edited) return;
+      if (!heldBeforeEdit) return;
       if (!event.uris.some((uri) => uri.toString() === page.toString())) return;
       for (const diagnostic of typeScriptDiagnostics(page))
-        seen.push(document.getText(diagnostic.range));
+        if (!heldBeforeEdit.has(diagnostic))
+          seen.push(document.getText(diagnostic.range));
+      markerReported ||= marker.has(page);
     });
+    const publishes = holdPublishes(page);
+    let edits: vscode.Disposable | undefined;
     try {
-      edited = true;
+      // A slow computer: the server's answer to a first edit is still on its way when the measured edit lands.
+      await replaceUnsaved(document, `${original}<!-- Steam wand -->\n`);
+      await waitLong(
+        () => publishes.held.length > 0,
+        "The server should answer the first edit",
+      );
+      edits = vscode.workspace.onDidChangeTextDocument((event) => {
+        if (event.document === document && event.contentChanges.length > 0)
+          heldBeforeEdit ??= new Set(typeScriptDiagnostics(page));
+      });
       await replaceUnsaved(
         document,
         `<p>Steam wand</p>\n<p>Milk jug</p>\n${original}`,
       );
+      publishes.deliverNext();
+      // The outdated answer must leave no trace, so there is nothing of its own to wait for. It is applied a moment
+      // after this diagnostic of the test's own is set, and VS Code reports what it holds up to 50 ms late, so once
+      // this one is reported the outdated answer has had its turn. Only then do the measured edit's answers arrive.
+      marker.set(page, [
+        new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), "marker"),
+      ]);
+      await waitLong(
+        () => markerReported,
+        "VS Code should report the test's own diagnostic",
+      );
+      publishes.release();
       // Bascik's own check publishes for the new text first; TypeScript's check follows.
       await waitLong(
         () =>
@@ -140,7 +170,10 @@ suite("TypeScript errors in script blocks", () => {
         `Every published TypeScript range should cover rpm or label; saw ${JSON.stringify(seen)}`,
       );
     } finally {
+      publishes.release();
+      edits?.dispose();
       listener.dispose();
+      marker.dispose();
       await replaceUnsaved(document, original);
     }
   });
