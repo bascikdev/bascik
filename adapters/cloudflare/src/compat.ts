@@ -9,6 +9,8 @@ import { relative } from "node:path";
 export const CLOUDFLARE_COMPATIBILITY_DATE = "2026-08-01";
 export const CLOUDFLARE_COMPATIBILITY_FLAGS = ["nodejs_compat"] as const;
 export const PAGES_ROUTES_LIMIT = 100;
+/** Wrangler refuses a longer rule, in `_routes.json` and in `run_worker_first`. */
+export const ROUTE_RULE_MAX_LENGTH = 100;
 
 export const WORKERS_SUPPORTED_NODE_BUILTINS: ReadonlySet<string> = new Set([
   "assert",

@@ -78,7 +78,10 @@ const headerName = (lower: string): string =>
   );
 
 interface Rule {
+  /** The path as Cloudflare compares it, percent-encoded: `/caf%C3%A9`. */
   path: string;
+  /** The path line as the author wrote it: `/café`. */
+  written: string;
   /** Index of the path line in the authored lines. */
   line: number;
   /** Index just past the rule's last line. */
@@ -88,6 +91,17 @@ interface Rule {
   /** Header names the rule removes with `! Name`, lowercased. */
   unsets: Set<string>;
 }
+
+/** A rule's path as Cloudflare reads it (its own extractPathname): percent-encoded. */
+const encodedRulePath = (line: string): string =>
+  line.startsWith("/") ? new URL(`//${line}`, "relative://").pathname : line;
+
+/**
+ * The one URL the asset layer serves a page at, each segment through
+ * `encodeURIComponent`; it redirects any other spelling there.
+ */
+const encodedPagePath = (path: string): string =>
+  path.split("/").map(encodeURIComponent).join("/");
 
 /** The rules of a _headers text, as Cloudflare reads them (indentation is not significant). */
 const parseRules = (lines: string[]): Rule[] => {
@@ -99,7 +113,8 @@ const parseRules = (lines: string[]): Rule[] => {
     if (PATH_LINE.test(line)) {
       if (rule) rule.end = index;
       rule = {
-        path: line,
+        path: encodedRulePath(line),
+        written: line,
         line: index,
         end: lines.length,
         sets: new Set(),
@@ -215,7 +230,7 @@ export const buildHeadersFile = ({
         csp.policy,
         csp.hashes[route],
       );
-      const path = `${prefix}${route}`;
+      const path = encodedPagePath(`${prefix}${route}`);
       const line = `  ${headerName(name)}: ${value}`;
       // An author's rule that sets or removes this header on the page wins.
       const authorDecides = [...effective.values()].some(
@@ -366,10 +381,10 @@ export const workerPageHeaderOverrides = ({
     if (!names.length) continue;
     const page = workerPages
       .map((p) => `${prefix}${p}`)
-      .find((p) => ruleMatches(rule.path, p));
+      .find((p) => ruleMatches(rule.path, encodedPagePath(p)));
     if (!page) continue;
     warnings.push(
-      `[bascik] --target cloudflare: your _headers rule ${rule.path} sets ${[...new Set(names)].map(headerName).join(", ")}, ` +
+      `[bascik] --target cloudflare: your _headers rule ${rule.written} sets ${[...new Set(names)].map(headerName).join(", ")}, ` +
         `but ${page} is rendered by the Worker and _headers rules reach static files only, so that page keeps ` +
         `Bascik's value. To change the header on every page, set it in security.headers.`,
     );

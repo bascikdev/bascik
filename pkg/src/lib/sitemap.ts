@@ -33,7 +33,7 @@ import { listPages } from "./file-system.ts";
 import { getRelativePath } from "./file-system.ts";
 import { getHttpPath } from "./paths.ts";
 import { readStartTagAttributes, scanHtml } from "./html-scanner.ts";
-import { composeSiteUrl } from "./base-path.ts";
+import { composeSiteUrl, encodeUrlPath } from "./base-path.ts";
 import { manifestCollector } from "./manifest.ts";
 import { logInfo } from "./log.ts";
 
@@ -50,15 +50,7 @@ export const escapeXml = (value: string): string =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
 
-/**
- * Percent-encode each segment of an already canonical URL path for a sitemap.
- * Empty segments are retained so directory-index trailing slashes remain canonical.
- */
-export const encodeUrlPath = (urlPath: string): string =>
-  urlPath
-    .split("/")
-    .map((segment) => encodeURIComponent(segment))
-    .join("/");
+export { encodeUrlPath };
 
 /**
  * True when a relative page path resolves to the site's 404 page

@@ -468,19 +468,19 @@ The `run_worker_first` array lists **exact path patterns** that the Worker must 
 - If the path matches an **API route** (`/api/*`), the Worker dispatches to the appropriate API handler.
 - If the path matches a **dynamic page alias** (e.g. `/account.html` for `/account`), the Worker renders the corresponding dynamic page.
 
-Requests **not** listed in `run_worker_first` are served directly by the CDN from `./public`; the Worker is never invoked, which eliminates execution cost and latency for purely static content.
+Every other path is served by the CDN from `./public` without invoking the Worker.
 
 ### Selective vs. Global `run_worker_first`
 
 - **Selective patterns** (recommended for most projects): Only list paths that must execute server code. The generated list for a site with API routes and one stream page, `["/_routes.json", "/_worker.js", "/api/*", "/stream", "/stream.html", "/stream/"]`, routes API and stream requests through the Worker, while everything else (`/`, `/about`, `/blog/*`, etc.) is served statically from the CDN.
 
-- **Global `["/*"]`**: Routes **every** request through the Worker first. The Worker then forwards non-matching requests to `env.ASSETS.fetch(request)`, which the CDN serves. This is appropriate when you need **every** request to pass through your middleware (redirects, authentication, headers, observability), but it forfeits the static-asset Worker bypass for all paths.
+- **Global `["/*"]`**: Routes **every** request through the Worker first. The Worker then forwards non-matching requests to `env.ASSETS.fetch(request)`, which the CDN serves. Use it when **every** request must pass through your middleware (redirects, authentication, headers, observability).
 
 ### Why a Global Application-Owned Wrapper Must Receive Every Request
 
 If you deploy your own Worker script that wraps Bascik's (see [Composition and Custom Worker Wrappers](#composition-and-custom-worker-wrappers)), **that wrapper receives every request** only if its config sets `run_worker_first: true` or `["/*"]`. Without the `/*` pattern, the CDN serves static assets directly, and your wrapper never executes for those paths.
 
-Defining `main: "worker.js"` alone does **not** guarantee the Worker executes before asset serving. The `run_worker_first` array is what controls which paths the Worker handles first. If you only list selective paths (e.g. `["/api/*"]`), the CDN will serve everything else directly, and your wrapper will not run for those paths.
+Defining `main: "worker.js"` alone does **not** guarantee the Worker executes before asset serving.
 
 ### Middleware Composition Is an Application Responsibility
 
@@ -492,12 +492,12 @@ Bascik's generated Worker handles dynamic pages and API routes; application-owne
 
 ### Tradeoff: Routing All Requests Through the Worker
 
-Setting `run_worker_first: ["/*"]` means **every** request passes through the Worker. The Worker then forwards unmatched requests to `env.ASSETS.fetch(request)`, which the CDN serves. The tradeoff is:
+Setting `run_worker_first: ["/*"]` means **every** request passes through the Worker. The tradeoff is:
 
 - **Pros:** Full control over every request; can enforce redirects, authentication, headers, and observability uniformly.
 - **Cons:** Static assets are no longer served directly by the CDN without Worker involvement, increasing latency and compute cost for purely static content.
 
-For most projects, selective `run_worker_first` patterns (only `/api/*` and dynamic page paths) provide the best balance: dynamic content executes in the Worker, while static assets bypass it entirely.
+For most projects, the selective patterns the build writes are the better choice.
 
 ### Keeping Application Configuration Aligned with Bascik's Route Inventory
 
@@ -508,6 +508,8 @@ Bascik generates an inventory of invocation routes during build (`buildInvocatio
 - `/api/*` if the project has API routes
 - `/_routes.json` and `/_worker.js` (generated control files on Pages), which the Worker answers with 404 on every target. A `src/pages/_routes.json` or `src/pages/_worker.js` fails the build, since it would never be served; a `src/pages/worker.js` or `wrangler.jsonc` deploys as a normal file, because the generated ones sit beside `public/`, not in it
 - `/*` if the overflow limit is exceeded
+
+Rules are percent-encoded (`/caf%C3%A9`), since `/café` matches no request: encode your own too. One over 100 characters is cut and ends in `*`.
 
 You do not copy this inventory into your own config. The build writes it into the generated `wrangler.jsonc` on every build, so it follows new pages and API routes.
 
