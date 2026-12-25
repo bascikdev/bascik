@@ -55,9 +55,14 @@ const direction = (orientation: number): Buffer =>
 
 /** Whether a PNG moves. `sharp` opens such a one as a single still. */
 export function pngMoves(png: Buffer): boolean {
-  // How many frames it has stands before the picture.
-  const at = png.subarray(0, Math.max(0, png.indexOf("IDAT"))).indexOf("acTL");
-  return at > 0 && png.readUInt32BE(at + 4) > 1;
+  // How many frames it has stands before the picture. By the parts and not by
+  // the letters, which a note may hold as well.
+  for (let at = 8; at + 12 <= png.length; at += 12 + png.readUInt32BE(at)) {
+    const kind = nameAt(png, at + 4);
+    if (kind === "IDAT") return false;
+    if (kind === "acTL") return png.readUInt32BE(at + 8) > 1;
+  }
+  return false;
 }
 
 /* ---- Color ---- */

@@ -7,11 +7,13 @@ import { cleanWith } from "../src/media-convert.ts";
 import {
   HOSTILE,
   madeUp,
+  nestedUses,
   numbers,
   ordinary,
   OUTSIDE,
   PACKED,
   packedAway,
+  REPEATING,
 } from "../src/test-drawings.ts";
 
 // drawing.ts against a real browser. Every drawing is opened as a page of
@@ -117,6 +119,35 @@ test("no drawing we wrote runs or asks for anything", async ({ page }) => {
     expect(await asksFor(page, text), text).toEqual([]);
     // It opens as a drawing, not as the browser's own page about a mistake.
     expect(await page.locator("parsererror").count(), text).toBe(0);
+  }
+});
+
+test("a drawing we take is drawn soon, however often its parts repeat", async ({
+  page,
+}) => {
+  const blurred =
+    '<g filter="blur(3px)"><rect width="40" height="30"/></g><path/>';
+  const most = (inside?: string): string => {
+    let taken = "";
+    for (let levels = 1; ; levels++) {
+      const drawing = readDrawing(Buffer.from(nestedUses(levels, 2, inside)));
+      if ("refused" in drawing) return taken;
+      taken = drawing.svg;
+    }
+  };
+  for (const [name, text] of [
+    ["the most of nested parts", most()],
+    ["the most of nested blurs", most(blurred)],
+    ...REPEATING,
+  ] as const) {
+    expect(text).not.toBe("");
+    const started = performance.now();
+    expect(await asksFor(page, text), name).toEqual([]);
+    await page.screenshot();
+    const took = performance.now() - started;
+    console.log(`${name}: ${Math.round(took)} ms`);
+    // Ten times what it took on a busy Mac; what is refused never ends.
+    expect(took, name).toBeLessThan(20_000);
   }
 });
 

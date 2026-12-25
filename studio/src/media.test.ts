@@ -39,9 +39,12 @@ test("every refusal is the design's own sentence", () => {
       "This drawing needs something from another website, so we cannot use it. Save it as a plain SVG or a PNG.",
     "drawing-has-photo":
       "This drawing has a photo inside it that says where it was taken, or that we could not check. Save the drawing as a PNG, and add that.",
+    "drawing-has-font":
+      "This drawing brings its own lettering, which we cannot use. Save it as a PNG.",
     "file-too-large": "That file is larger than 20 MB, the most we take.",
     "moving-too-large":
       "This moving picture is very large. Add it as a video instead.",
+    "moving-png": "We cannot use a moving PNG. Save it as a GIF or a video.",
     "video-too-large":
       "That video is larger than 2 GB. Make it shorter: on an iPhone, open it in Photos, tap Edit and drag the ends.",
     "video-unreadable":

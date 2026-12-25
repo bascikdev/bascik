@@ -448,9 +448,19 @@ test("png: whether it moves", () => {
     return pngPart("acTL", data);
   };
   const png = (...parts: Buffer[]) =>
-    Buffer.concat([...parts, pngPart("IDAT", Buffer.from("acTL books"))]);
+    Buffer.concat([
+      Buffer.alloc(8),
+      ...parts,
+      pngPart("IDAT", Buffer.from("acTL books")),
+    ]);
   expect(pngMoves(png(frames(2)))).toBe(true);
   expect(pngMoves(png(frames(1)))).toBe(false);
   expect(pngMoves(png())).toBe(false);
+  // After the picture it says nothing, for browsers and for us.
+  expect(pngMoves(Buffer.concat([png(), frames(2)]))).toBe(false);
   expect(pngMoves(Buffer.from("acTL"))).toBe(false);
+  // The letters in a note are not the part.
+  const note = (words: string) => pngPart("tEXt", Buffer.from(words));
+  expect(pngMoves(png(note("Title\0IDAT"), frames(2)))).toBe(true);
+  expect(pngMoves(png(note("Title\0acTL books")))).toBe(false);
 });

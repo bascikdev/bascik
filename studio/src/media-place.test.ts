@@ -246,6 +246,33 @@ test("svg: a pushed drawing is judged with every photo inside it", async () => {
   }
   // Where nothing shows it, it is in the file all the same.
   expect(drawing(svg(`<g data-original="${address}"/>`))).toBe(true);
+  // However its address is spelled, and wherever it is.
+  const bytes = Buffer.from(placed, "base64").toString("hex");
+  const percent = bytes.replace(/../g, "%$&");
+  for (const spelled of [
+    `data:image/jpeg,${percent}`,
+    `data:,${percent}`,
+    `data:image/jpeg;base6&#52;,${placed}`,
+    `&#100;ata:im&#10;age/jpeg,${percent}`,
+    `DATA: image/jpeg ;base64 ,${placed}`,
+  ]) {
+    for (const inside of [
+      `<image data-original="${spelled}"/>`,
+      `<a href="${spelled}"/>`,
+      `<metadata>${spelled}</metadata>`,
+      `<x:note xmlns:x="urn:x" x:from="${spelled}"/>`,
+    ]) {
+      expect(drawing(svg(inside)), inside.slice(0, 99)).toBe(true);
+    }
+  }
+  for (const spelled of [
+    `data:image/jpeg,${percent}`,
+    `data:image/jpeg;base64,${placed}`,
+  ]) {
+    expect(drawing(svg(`<!--${spelled}--><?a ${spelled}?>`))).toBe(true);
+  }
+  // Words about data are no address.
+  expect(drawing(svg("<text>Our data: books, authors</text>"))).toBe(false);
   // A kind that is not read there, and drawings that would be refused.
   const heic = fixture("sideways.heic").toString("base64");
   expect(image(`data:image/png;base64,${heic}`)).toBe(true);
@@ -486,6 +513,26 @@ test("a video with no description, a damaged one, or no picture cannot be read",
   ]) {
     expect(await judge(bytes)).toBeUndefined();
   }
+});
+
+test("a film in fragments may not say how long it is", async () => {
+  const video = lasting({ mvhd: 0, elst: null, mdhd: 0, stts: 0 });
+  expect(await judge(video)).toBeUndefined();
+  // Its description says there are fragments, and nothing more.
+  const at = video.indexOf("moov") - 4;
+  const size = video.readUInt32BE(at);
+  const moov = Buffer.concat([video.subarray(at, at + size), box("mvex")]);
+  moov.writeUInt32BE(moov.length);
+  const open = Buffer.concat([
+    video.subarray(0, at),
+    moov,
+    video.subarray(at + size),
+  ]);
+  const facts = await readVideo(
+    async (offset, length) => open.subarray(offset, offset + length),
+    open.length,
+  );
+  expect(facts).toMatchObject({ seconds: 0, fragments: true, cut: false });
 });
 
 test("the film itself is never read: a 2 GB video needs a few small reads", async () => {

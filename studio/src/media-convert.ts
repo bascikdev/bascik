@@ -15,7 +15,7 @@
  * - Without `sharp`, a JPG, PNG, WebP or GIF of at most 1.5 MB is written out
  *   without its notes (media-plain.ts), in the size it has.
  * - A PNG that moves is written out like that with `sharp` too, which would
- *   make it a still. A larger one is refused: it is a video.
+ *   make it a still. One over 1.5 MB is refused.
  * - Without ffmpeg, an H.264 MP4 is taken as it is, unless it says where it
  *   was taken or has a track of words, which may.
  * - All the work is done in a folder of its own, and put in place when
@@ -280,7 +280,7 @@ async function readyPhoto(
   const movingPng = type === "png" && pngMoves(await readFile(source));
   if (!tools.sharp || movingPng) {
     if (bytes > WEB_PHOTO_BYTES) {
-      return refuse(movingPng ? "moving-too-large" : "no-sharp");
+      return refuse(movingPng ? "moving-png" : "no-sharp");
     }
     const content = await readFile(source);
     const size = pictureSize(content, type);
@@ -360,9 +360,11 @@ async function mustWrite(work: string): Promise<void> {
   }
 }
 
-/** Each photo inside a drawing saved afresh, in its own kind, upright and
-    with nothing hidden in it. A drawing is not made smaller, so what a JPG
-    loses must not show. All of them have PHOTO_MS together. */
+/** Each photo inside a drawing saved afresh, upright and with nothing hidden
+    in it. A drawing is not made smaller, so what a JPG loses must not show.
+    A WebP becomes a PNG, which keeps every pixel too: a lossless WebP of 98
+    megapixels took 3 GB to write, and the PNG 1.2 GB. All of them have
+    PHOTO_MS together. */
 export function cleanWith(sharp: typeof Sharp): CleanPicture {
   const end = Date.now() + PHOTO_MS;
   return async (picture) => {
@@ -386,7 +388,9 @@ export function cleanWith(sharp: typeof Sharp): CleanPicture {
         format === "jpeg"
           ? photo.jpeg({ quality: 95, chromaSubsampling: "4:4:4" })
           : format === "webp"
-            ? photo.webp({ lossless: true })
+            ? pages > 1
+              ? photo.webp({ lossless: true })
+              : photo.png()
             : format === "png" || format === "gif"
               ? photo.toFormat(format)
               : null;
@@ -501,7 +505,8 @@ async function readyVideo(
     const ended = await runCommand(
       tools.ffmpeg.command,
       args,
-      videoMs(seconds),
+      // A film in fragments may not say how long it is.
+      videoMs(seconds || MAX_VIDEO_SECONDS),
     );
     if (ended.missing) return refuse("no-ffmpeg");
     if (ended.late) return refuse("video-took-too-long");

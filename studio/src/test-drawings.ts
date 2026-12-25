@@ -100,7 +100,6 @@ export const HOSTILE: [string, DrawingRefusal][] = [
     `<use href="${OUT}/a.svg#a"/>`,
     `<filter id="f"><feImage href="${OUT}/a"/></filter><path filter="url(#f)" d="M0 0h9v9z"/>`,
     `<linearGradient xlink:href="${OUT}/a.svg#g"/>`,
-    `<a href="${OUT}/books"><text>Books</text></a>`,
     `<g xml:base="${OUT}/"><use href="#a"/></g>`,
     `<image width="9" height="9"><set attributeName="href" to="${OUT}/a"/></image>`,
     `<image width="9" height="9"><set attributeName="&#x0000068;ref" to="${OUT}/a"/></image>`,
@@ -205,10 +204,21 @@ export const HOSTILE: [string, DrawingRefusal][] = [
   [svg("<style>a{width:expression(1)}</style>"), UNREADABLE],
   [svg('<set attributeName="nonsense" to="1"/>'), UNREADABLE],
   [svg('<use href="data:image/svg+xml,a"/>'), UNREADABLE],
+  // What the count of what is drawn could not follow.
+  [svg('<path><set attributeName="class" to="a"/></path>'), UNREADABLE],
+  [svg('<path id="%61"/>'), UNREADABLE],
+  [svg('<style>path{D:path("M0 0h1")}</style>'), UNREADABLE],
+  [svg('<marker/><set href="#a" attributeName="d" to="M0 0h1"/>'), UNREADABLE],
   // A font inside: nothing here can write one out again.
   [
     svg("<style>@font-face{src:url(data:font/woff2;base64,AA)}</style>"),
-    UNREADABLE,
+    "drawing-has-font",
+  ],
+  [
+    svg(
+      "<style>@font-face{src:url('data:application/x-font-ttf;base64,AA')}</style>",
+    ),
+    "drawing-has-font",
   ],
   // A picture packed where nobody looks.
   [svg("<text>data:image/jpeg;base64,/9j/4AAQ</text>"), PHOTO],
@@ -216,6 +226,324 @@ export const HOSTILE: [string, DrawingRefusal][] = [
   [svg("<style>a{content:'data:image/jpeg;base64,/9j/4AAQ'}</style>"), PHOTO],
   [svg('<image href="data:image/png;base64,AA*A"/>'), PHOTO],
   [svg('<image href="data:image/png"/>'), PHOTO],
+];
+
+const SHAPE = '<path d="M0 0L30 30L0 30z"/>';
+/** Parts that hold others, and the property that shows each. */
+const HOLDERS = {
+  pattern: ['pattern width="9" height="9"', "fill"],
+  mask: ["mask", "mask"],
+  clipPath: ["clipPath", "clip-path"],
+  marker: ['marker markerWidth="9" markerHeight="9"', "marker-start"],
+  filter: ["filter", "filter"],
+} as const;
+
+/** `uses` of a part in each of so many, one in another: a few lines that
+    stand for `uses` ** `levels` shapes. */
+export const nestedUses = (levels: number, uses: number, inside = SHAPE) =>
+  svg(
+    `<g id="a0">${inside}</g>` +
+      Array.from(
+        { length: levels },
+        (_, i) =>
+          `<g id="a${i + 1}">${`<use href="#a${i}"/>`.repeat(uses)}</g>`,
+      ).join(""),
+  );
+
+/** Parts one in another by a property, `says` how: the property and the
+    level it shows, as an attribute or a style. */
+const nested = (
+  kind: keyof typeof HOLDERS,
+  says: (property: string, level: number) => string,
+): string => {
+  const [open, property] = HOLDERS[kind];
+  let parts = "";
+  for (let i = 0; i <= 25; i++) {
+    const shown = i === 0 ? "" : says(property, i - 1);
+    const shape = SHAPE.replace("/>", ` class="c${i}" id="i${i}" ${shown}/>`);
+    // A filter shows a part by its address.
+    const inside =
+      kind === "filter"
+        ? `<feImage href="#g${i}"/>`.repeat(3)
+        : shape.repeat(3);
+    parts += `<g id="g${i}">${shape}</g><${open} id="a${i}">${inside}</${kind}>`;
+  }
+  return parts;
+};
+const attribute = (property: string, level: number) =>
+  `${property}="url(#a${level})"`;
+/** The same by a style sheet, whose selectors ask for what `chosen` says. */
+const bySheet = (
+  chosen: (level: number) => string,
+  value = (level: number) => `url(#a${level})`,
+  wrap = (sheet: string) => sheet,
+): string =>
+  svg(
+    `<style>${wrap(Array.from({ length: 25 }, (_, i) => `${chosen(i + 1)}{mask:${value(i)}}`).join(""))}</style>${nested("mask", () => "")}`,
+  );
+
+/** Small drawings that ask a browser for far more than they hold. */
+export const ENDLESS: [string, string][] = [
+  ["use, two of two", nestedUses(19, 2)],
+  ["use, ten of ten", nestedUses(7, 10)],
+  [
+    "use, a long chain",
+    svg(
+      `<g id="a0">${SHAPE}</g>${Array.from({ length: 1000 }, (_, i) => `<use id="a${i + 1}" href="#a${i}"/>`).join("")}`,
+    ),
+  ],
+  [
+    "use, a chain with few copies",
+    svg(
+      `<g id="a0">${SHAPE}</g>${Array.from({ length: 300 }, (_, i) => `<use id="a${i + 1}" href="#a${i}"/>`).join("")}`,
+    ),
+  ],
+  [
+    "use, a long chain with its start at the end",
+    svg(
+      `${Array.from({ length: 9_000 }, (_, i) => `<use id="a${i}" href="#a${i + 1}"/>`).join("")}<g id="a9000"/>`,
+    ),
+  ],
+  ["use, of a blur", nestedUses(4, 10, '<g filter="blur(3px)"><text/></g>')],
+  [
+    "use, by %41 and a line end",
+    nestedUses(19, 2).replaceAll('"#a', '"#%6&#10;1'),
+  ],
+  [
+    "use, of a line of tiny dashes",
+    nestedUses(
+      3,
+      10,
+      '<path stroke="#000" stroke-dasharray=".001" d="M0 0H400"/>',
+    ),
+  ],
+  [
+    "use, of a line of tiny dashes by a style",
+    nestedUses(3, 10, "<style>path{stroke-dasharray:.001}</style><path/>"),
+  ],
+  [
+    "use, of a long line",
+    svg(
+      `<path id="a" d="M0 0${"h1v1".repeat(5_000)}"/>${'<use href="#a"/>'.repeat(600)}`,
+    ),
+  ],
+  ...[
+    "<text><textPath href='#a'/></text>",
+    "<animateMotion><mpath href='#a'/></animateMotion>",
+  ].map((follows): [string, string] => [
+    `a long line, followed by many: ${follows}`,
+    svg(`<path id="a" d="M0 0${"h1v1".repeat(5_000)}"/>${follows.repeat(600)}`),
+  ]),
+  ...Object.keys(HOLDERS).map((kind): [string, string] => [
+    `${kind}, by attributes`,
+    svg(nested(kind as keyof typeof HOLDERS, attribute)),
+  ]),
+  [
+    "each kind in another",
+    svg(
+      nestedUses(4, 10).replace(/<svg[^>]*>|<\/svg>/g, "") +
+        `<mask id="m"><use href="#a4"/></mask><pattern id="p" width="9" height="9"><rect mask="url(#m)"/><rect mask="url(#m)"/></pattern><clipPath id="c"><text fill="url(#p)"/></clipPath>${'<rect clip-path="url(#c)"/>'.repeat(9)}`,
+    ),
+  ],
+  [
+    "mask, by a style of its own",
+    svg(nested("mask", (name, level) => `style="${name}:url(#a${level})"`)),
+  ],
+  [
+    "mask, put in by an animation",
+    svg(
+      nested("mask", () => "").replace(
+        /class="c(\d+)" id="i\d+" \/>/g,
+        (_, level) =>
+          `><set attributeName="mask" to="url(#a${Number(level) - 1})"/></path>`,
+      ),
+    ),
+  ],
+  [
+    "a color, put in by an animation",
+    svg(
+      `<pattern id="p" width="9" height="9">${SHAPE.repeat(1_000)}</pattern>${'<path><set attributeName="fill" to="url(#p)"/></path>'.repeat(300)}`,
+    ),
+  ],
+  ["mask, by a class", bySheet((i) => `.c${i}`)],
+  ["mask, by a name", bySheet((i) => `#i${i}`)],
+  ["mask, by more than a class", bySheet((i) => `mask > .c${i}:not(.b):hover`)],
+  ["mask, by one of many", bySheet((i) => `.b, rect ~ g, .c${i}, a`)],
+  ["mask, by a class in brackets", bySheet((i) => `mask :is(.c${i})`)],
+  ["mask, by a value of an attribute", bySheet((i) => `[class="c${i}"]`)],
+  ["mask, by any in the drawing", bySheet(() => "svg :hover")],
+  ["mask, by any with a class", bySheet(() => "svg [class]")],
+  [
+    "mask, by one of a very long list",
+    svg(
+      `<style>.a,.${"b".repeat(1_000_001)}[x].d,.c{mask:url(#m)}</style><mask id="m"><path class="a"/></mask>`,
+    ),
+  ],
+  ["mask, by every path", bySheet(() => "path")],
+  [
+    "mask, in a rule for screens",
+    bySheet(
+      (i) => `.c${i}`,
+      undefined,
+      (sheet) => `@media all{${sheet}}`,
+    ),
+  ],
+  [
+    "mask, in a rule in a rule",
+    bySheet(
+      (i) => `&amp; .c${i}`,
+      undefined,
+      (sheet) => `svg{${sheet}}`,
+    ),
+  ],
+  [
+    "mask, by a step of an animation",
+    bySheet(
+      () => "12.5%",
+      undefined,
+      (sheet) => `@keyframes a{${sheet}}`,
+    ),
+  ],
+  [
+    "mask, by a name of the style's own",
+    bySheet(
+      (i) => `.c${i}`,
+      (i) => `var(--m${i});--m${i}:url("#a${i}")`,
+    ),
+  ],
+  ["mask, after brackets that do not fit", bySheet((i) => `.b (]{}.c${i}`)],
+  [
+    "a name of the style's own, twice in the next",
+    svg(
+      `<style>svg{--a0:blur(3px);${Array.from({ length: 25 }, (_, i) => `--a${i + 1}:var(--a${i}) var(--a${i});`).join("")}}g{filter:var(--a25)}</style><g>${SHAPE}</g>`,
+    ),
+  ],
+  [
+    "a mask that each child takes over",
+    svg(
+      `<mask id="m">${SHAPE.repeat(100)}</mask><g mask="url(#m)">${'<path mask="inherit"/>'.repeat(3_000)}</g>`,
+    ),
+  ],
+  [
+    "gradients that borrow, a long chain",
+    svg(
+      `<linearGradient id="a0"/>${Array.from({ length: 3000 }, (_, i) => `<linearGradient id="a${i + 1}" href="#a${i}"/><rect fill="url(#a${i + 1})"/>`).join("")}`,
+    ),
+  ],
+  [
+    "a gradient of many stops",
+    svg(
+      `<linearGradient id="g">${"<stop/>".repeat(1000)}</linearGradient><linearGradient id="h" href="#g"/><g fill="url(#h)">${"<path/>".repeat(400)}</g>`,
+    ),
+  ],
+  [
+    "a color from around, in each other",
+    svg(
+      Array.from(
+        { length: 6 },
+        (_, i) =>
+          `<g ${i % 2 ? "stroke" : "fill"}="url(#p${i})"><pattern id="p${i + 1}" width="9" height="9">${SHAPE.repeat(20)}</pattern></g>`,
+      ).join("") +
+        `<pattern id="p0" width="9" height="9">${SHAPE.repeat(20)}</pattern><path fill="url(#p6)"/>`,
+    ),
+  ],
+  [
+    "a marker at each point of a line",
+    svg(
+      `<marker id="m">${SHAPE.repeat(100)}</marker><path marker-mid="url(#m)" d="M0 0${"h1".repeat(3_000)}"/>`,
+    ),
+  ],
+  [
+    "a line's pattern, in the marker at each point",
+    svg(
+      `<pattern id="p" width="9" height="9">${SHAPE.repeat(100)}</pattern><marker id="m">${'<path fill="context-stroke"/>'.repeat(10)}</marker><path stroke="url(#p)" marker-mid="url(#m)" d="M0 0${"h1".repeat(500)}"/>`,
+    ),
+  ],
+  [
+    "many rules for all",
+    svg(`<style>${"*{x:y}".repeat(9_000)}</style>${"<g/>".repeat(9_000)}`),
+  ],
+  [
+    "a long line in a style, for each element",
+    svg(
+      `<style>rect{clip-path:polygon(${"1px 2px,".repeat(5_000)}1px 2px)}</style>${"<rect/>".repeat(500)}`,
+    ),
+  ],
+  [
+    "blurs in a style, for each element",
+    svg(
+      `<style>rect{filter:${"blur(1px) ".repeat(90)}}</style>${"<rect/>".repeat(500)}`,
+    ),
+  ],
+  [
+    "a property that is a word of our own language",
+    nestedUses(
+      19,
+      2,
+      `<style>g{constructor:1;__proto__:url(#a0)}</style><path/>`,
+    ),
+  ],
+  [
+    "a line that an animation puts in, with a marker at each point",
+    svg(
+      `<marker id="m">${SHAPE.repeat(100)}</marker><path marker-mid="url(#m)"><set attributeName="d" to="M0 0${"h1".repeat(3_000)}"/></path>`,
+    ),
+  ],
+  // Parts that lead back to themselves.
+  ["use, of itself", svg('<g id="a"><use href="#a"/></g>')],
+  [
+    "a mask and a clip in a circle",
+    svg(
+      '<mask id="a"><path clip-path="url(#b)"/></mask><clipPath id="b"><path mask="url(#a)"/></clipPath>',
+    ),
+  ],
+  ["a gradient of itself", svg('<linearGradient id="a" href="#a"/>')],
+];
+
+/** Large ordinary drawings that repeat much, as maps, charts and pages of
+    words do. */
+export const REPEATING: [string, string][] = [
+  [
+    "a page of 6,000 letters from a PDF",
+    svg(
+      `<defs>${Array.from({ length: 90 }, (_, i) => `<g id="glyph-0-${i}"><path d="${"M 9.8 12.4 C 9.8 14.2 8.1 15.9 6.2 15.9 L 1.1 15.9 ".repeat(8)}"/></g>`).join("")}</defs>${Array.from({ length: 6_000 }, (_, i) => `<g fill="rgb(0%,0%,0%)" fill-opacity="1"><use xlink:href="#glyph-0-${i % 90}" x="${i % 400}" y="${i % 300}"/></g>`).join("")}`,
+    ),
+  ],
+  [
+    "a chart of 20,000 points",
+    svg(
+      `<style>*{stroke-linejoin: round; stroke-linecap: butt}</style><defs><path id="m1" d="M 0 3 C 0.795609 3 1.55874 2.683901 2.12132 2.12132 C 2.683901 1.55874 3 0.795609 3 0 Z" style="stroke: #1f77b4"/><clipPath id="c"><rect width="400" height="300"/></clipPath></defs><g clip-path="url(#c)">${Array.from({ length: 20_000 }, (_, i) => `<use xlink:href="#m1" x="${i % 400}" y="${i % 299}" style="fill: #1f77b4; stroke: #1f77b4"/>`).join("")}</g>`,
+    ),
+  ],
+  [
+    "a map of 30,000 shapes and 3,000 signs",
+    svg(
+      `<style>.road{fill:none;stroke:#888;stroke-dasharray:4 2}.park{fill:url(#hatch)}.sign{fill:#24c}</style><defs><clipPath id="c"><rect width="400" height="300"/></clipPath><pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse"><path stroke="#0a0" d="M0 0L4 4"/></pattern><symbol id="s" viewBox="0 0 9 9">${'<path class="sign" d="M0 0L9 9H0z"/>'.repeat(8)}</symbol></defs><g clip-path="url(#c)">${'<path class="road" d="M1.5 2.25L30.1 40.2 55 61 70 80 99 120"/>'.repeat(28_000)}${'<path class="park" d="M1.5 2.25L30.1 40.2 55 61z"/>'.repeat(2_000)}${'<use href="#s" width="9" height="9"/>'.repeat(3_000)}</g>`,
+    ),
+  ],
+  [
+    "a board of 500 cards with shadows",
+    svg(
+      Array.from(
+        { length: 500 },
+        (_, i) =>
+          `<g filter="url(#f${i})"><rect width="90" height="60" rx="8" fill="#fff"/></g><defs><filter id="f${i}" width="100" height="70" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="b"/><feColorMatrix in="SourceAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="h"/><feOffset dy="4"/><feGaussianBlur stdDeviation="6"/><feComposite in2="h" operator="out"/><feColorMatrix values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.25 0"/><feBlend in2="b" result="e"/><feBlend in="SourceGraphic" in2="e"/></filter></defs>`,
+      ).join(""),
+    ),
+  ],
+  [
+    "a graph of 5,000 arrows",
+    svg(
+      `<marker id="a" markerWidth="9" markerHeight="9" orient="auto"><path d="M0 0L9 4.5 0 9z" fill="context-stroke"/></marker><g stroke="#333" marker-end="url(#a)">${'<path d="M9 9C40 20 60 80 99 120"/>'.repeat(5_000)}</g>`,
+    ),
+  ],
+  [
+    "icons in a gradient from the drawing itself",
+    svg(
+      `${SHAPE.repeat(500)}<defs><linearGradient id="g"><stop/></linearGradient></defs>`,
+      ' fill="url(#g)"',
+    ),
+  ],
 ];
 
 /** A drawing with a photo in a place that nothing shows it from. The drawing

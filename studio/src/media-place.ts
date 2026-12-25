@@ -18,7 +18,7 @@
  * - An SVG that came by a push (one that is added is written out again,
  *   drawing.ts): the same, each picture inside it by that picture's own kind,
  *   and doubt when drawing.ts would refuse it or finds fewer pictures than it
- *   names.
+ *   names, however their addresses are spelled.
  * - Anything else that is kept as it is (GIF, PDF): the same as a JPG. A HEIC
  *   is never kept, so it is not judged.
  *
@@ -324,12 +324,20 @@ function webpPlace(bytes: Buffer, work: Work): boolean {
   return false;
 }
 
+/** The start of an address that holds a file, up to its comma: a picture, or
+    any other kind that is written without spaces. */
+const PACKED =
+  /data:(?:\s*image\/[^,]{0,200}|[\w/+.;=-]{0,200}),|;\s*base64\s*,/gi;
+
 function drawingPlace(bytes: Buffer, work: Work): boolean {
   if (anyPlace(bytes, work)) return true;
-  const drawing = readDrawing(bytes);
+  let named = 0;
+  const drawing = readDrawing(bytes, (words) => {
+    // Browsers leave the ends of lines out of an address.
+    for (const _ of words.replace(/[\t\n\r]/g, "").matchAll(PACKED)) named++;
+  });
   if ("refused" in drawing) return true;
   // One in a place that nothing shows it from is in the file all the same.
-  const named = bytes.toString("latin1").match(/base64\s*,/gi)?.length ?? 0;
   if (named > drawing.pictures.length) return true;
   return drawing.pictures.some((picture) => {
     const type = typeOf(picture.subarray(0, HEAD_BYTES));
@@ -368,7 +376,8 @@ export interface VideoFacts {
       with what a trim cut off left out. */
   seconds: number;
   /** True for a film in fragments, whose length only reading all of it would
-      tell: `seconds` is then no more than what it says. */
+      tell: `seconds` is then no more than what it says, and 0 when it says
+      nothing, as when it was written while it was recorded. */
   fragments: boolean;
   /** The picture's kind as the file names it: `avc1` is H.264. */
   codec: string;
@@ -376,7 +385,8 @@ export interface VideoFacts {
   height: number;
   hdr: boolean;
   /** True when the file ends before its film does, as after a download that
-      broke. A film that names no length of its own hides that. */
+      broke. Two things hide that: a film that names no length of its own, and
+      a film in fragments that ends exactly between two of them. */
   cut: boolean;
   /** Whether it says where it was taken, or may. */
   place: boolean;
@@ -635,7 +645,7 @@ export async function readVideo(
   }
   const picture = movie.tracks.find((track) => track.handler === "vide");
   const seconds = secondsOf(movie);
-  if (!picture || !(seconds > 0)) return null;
+  if (!picture || !(seconds > 0 || movie.fragments)) return null;
   return {
     seconds,
     fragments: movie.fragments,

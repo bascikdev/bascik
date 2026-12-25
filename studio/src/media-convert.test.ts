@@ -26,6 +26,7 @@ import { readVideo, saysWhere } from "./media-place.ts";
 import { plainPhoto } from "./media-plain.ts";
 import {
   addMedia,
+  cleanWith,
   findTools,
   PHOTO_MS,
   runCommand,
@@ -407,7 +408,7 @@ test("a photo inside a drawing is saved afresh, and says nothing", async () => {
     const [, type, base64] = /data:image\/(\w+);base64,([^"]*)/.exec(
       ours.toString(),
     )!;
-    expect(type).toBe(kind);
+    expect(type).toBe(kind === "webp" ? "png" : kind);
     const seen = await sharp(Buffer.from(base64!, "base64")).metadata();
     expect([seen.exif, seen.xmp, seen.orientation]).toEqual([
       undefined,
@@ -477,7 +478,7 @@ async function movingPng(): Promise<Buffer> {
   ]);
 }
 
-test("a PNG that moves keeps moving, by itself and in a drawing; a large one is a video", async () => {
+test("a PNG that moves keeps moving, by itself and in a drawing; a large one is refused", async () => {
   const png = await movingPng();
   // The reason for the rule. When this fails, sharp can do it itself.
   expect((await sharp(png).metadata()).pages ?? 1).toBe(1);
@@ -501,7 +502,19 @@ test("a PNG that moves keeps moving, by itself and in a drawing; a large one is 
   );
   const large = put("large.png", png);
   truncateSync(large, 1_500_001);
-  await refusal(large, WITH_SHARP, "moving-too-large");
+  await refusal(large, WITH_SHARP, "moving-png");
+});
+
+test("a WebP inside a drawing becomes a PNG of the same pixels", async () => {
+  const webp = await sharp({
+    create: { width: 30, height: 20, channels: 4, background: "#2468ac80" },
+  })
+    .webp()
+    .toBuffer();
+  const saved = (await cleanWith(sharp)(webp))!;
+  expect((await sharp(saved).metadata()).format).toBe("png");
+  const pixels = (bytes: Buffer) => sharp(bytes).raw().toBuffer();
+  expect(await pixels(saved)).toEqual(await pixels(webp));
 });
 
 test("a PDF and a font are kept as they are, or refused", async () => {
@@ -1140,6 +1153,24 @@ test.runIf(here.ffmpeg)(
       file: put("a.mp4", open),
     });
     expect(record.seconds).toBe(60);
+  },
+);
+
+test.runIf(here.ffmpeg)(
+  "a film in fragments that does not say its length is taken when it is whole",
+  async () => {
+    const file = join(folder(), "a.mp4");
+    // prettier-ignore
+    await runCommand("ffmpeg", [
+      "-v", "error", "-f", "lavfi", "-i", "testsrc=s=320x240:r=10:d=8", "-pix_fmt", "yuv420p",
+      "-g", "20", "-movflags", "frag_keyframe+empty_moov", file,
+    ], 30_000);
+    await refusal(file, NONE, "no-ffmpeg");
+    const { record } = await addMedia(testProject(), here, { file });
+    expect(record.seconds).toBe(8);
+    const film = readFileSync(file);
+    const cut = put("b.mp4", film.subarray(0, film.length - 500));
+    await refusal(cut, here, "video-unreadable");
   },
 );
 

@@ -1,6 +1,14 @@
+import { Worker } from "node:worker_threads";
 import { expect, test, vi } from "vitest";
 import { readDrawing, writeDrawing, type CleanPicture } from "./drawing.ts";
-import { HOSTILE, ordinary, packedAway, svg } from "./test-drawings.ts";
+import {
+  ENDLESS,
+  HOSTILE,
+  ordinary,
+  packedAway,
+  REPEATING,
+  svg,
+} from "./test-drawings.ts";
 
 const PNG = Buffer.from("\x89PNG\r\n\x1a\nbooks", "latin1");
 const JPG = Buffer.from("\xff\xd8\xff books", "latin1");
@@ -226,3 +234,111 @@ test("pictures that grow when they are cleaned are counted before the next", asy
   const two = svg(`<image href="${picture(PNG)}"/>`.repeat(2));
   expect(await write(two, clean)).toHaveProperty("svg");
 });
+
+test.each(ENDLESS)(
+  "a drawing that is drawn too many times over is refused: %s",
+  (_, text) => {
+    // Answered at once.
+    const started = performance.now();
+    expect(readDrawing(Buffer.from(text))).toEqual({
+      refused: "photo-too-large",
+    });
+    expect(performance.now() - started).toBeLessThan(2_000);
+  },
+);
+
+test.each(REPEATING)("a large drawing that repeats is taken: %s", (_, text) => {
+  expect(readDrawing(Buffer.from(text))).toHaveProperty("svg");
+});
+
+test("what looks like too much and is not is taken", () => {
+  for (const text of [
+    // The mask is in the group it is for, and does not take it over.
+    '<g mask="url(#m)"><mask id="m"><path/></mask><path/></g>',
+    // An element that moves another, or itself, by its name.
+    '<path id="a"><set href="#a" attributeName="x" to="1"/><animateMotion><mpath href="#a"/></animateMotion></path>',
+    // Values that do nothing, and one that many take over once.
+    `<g style="stroke-dasharray:none;opacity:1;mix-blend-mode: normal " id="b"><path stroke-dasharray="none"/></g>${'<use href="#b"/>'.repeat(9_000)}`,
+    `<g stroke-dasharray="4 2">${"<path/>".repeat(9_000)}</g>`,
+    // A name that is not there, and no name.
+    '<use href="#b"/><use href="#"/><path fill="url(#b)"/>',
+    // Another class of the same elements.
+    '<style>.a{clip-path:url(#c)}</style><clipPath id="c"><path class="b"/></clipPath><path class="a"/>',
+    '<style>:root{--a:url(#g)}path{fill:var(--a)}</style><linearGradient id="g"><stop/></linearGradient><path/>',
+  ]) {
+    expect(readDrawing(Buffer.from(svg(text))), text).toHaveProperty("svg");
+  }
+});
+
+test("the count grows with the file and not faster", () => {
+  // Each names all: a mark, a class and a block for every element.
+  const n = 40_000;
+  const many = (make: (i: number) => string) =>
+    Array.from({ length: n }, (_, i) => make(i)).join("");
+  const text = svg(
+    `<style>.a{fill:${"url(#g) ".repeat(n)}}${many((i) => `.b${i}{fill:url(#g)}`)}</style><linearGradient id="g"/><g class="a">${many((i) => `<g id="g${i}" class="b${i}"/>`)}</g>`,
+  );
+  const started = performance.now();
+  expect(readDrawing(Buffer.from(text))).toHaveProperty("svg");
+  expect(performance.now() - started).toBeLessThan(5_000);
+});
+
+test("a link is left out, and what it holds is kept", async () => {
+  const link = (address: string) =>
+    written(
+      svg(
+        `<a ${address} target="_blank" class="b" transform="scale(2)"><text>Books</text></a>`,
+      ),
+    );
+  for (const address of [
+    'href="http://example.com/books"',
+    'xlink:href="books.html"',
+    'href="#a"',
+    'href="mailto:books@example.com"',
+    `href="${picture(PNG)}"`,
+  ]) {
+    const ours = await link(address);
+    expect(ours).toContain(
+      '<a class="b" transform="scale(2)"><text>Books</text></a>',
+    );
+    expect(ours).not.toMatch(/href|example/);
+  }
+});
+
+test("ordinary selectors are taken", async () => {
+  const style =
+    "path:nth-child(2n+1),g>:nth-last-child(1),path:nth-of-type(2),path:nth-last-of-type(2){fill:red}";
+  expect(await written(svg(`<style>${style}</style>`))).toContain(
+    style.replaceAll(">", "&gt;"),
+  );
+});
+
+test("a style of millions of parts is read in little memory", async () => {
+  /** What the drawing is refused for, in a thread that may keep no more than
+      `most` MB of our own objects; each word copied would take 100 MB. */
+  const inside = (piece: string, many: number, most: number) =>
+    new Promise((done) => {
+      const worker = new Worker(
+        `const { workerData: { file, piece, many }, parentPort } = require("node:worker_threads");
+        import(file).then(({ readDrawing }) => {
+          const style = "<style>" + piece.repeat(many) + "(</style>";
+          const text = '<svg xmlns="http://www.w3.org/2000/svg">' + style + "</svg>";
+          parentPort.postMessage(readDrawing(Buffer.from(text)).refused ?? "taken");
+        });`,
+        {
+          eval: true,
+          workerData: {
+            file: new URL("./drawing.ts", import.meta.url).href,
+            piece,
+            many,
+          },
+          resourceLimits: { maxOldGenerationSizeMb: most },
+        },
+      );
+      worker.once("message", done);
+      worker.once("error", (error) => done(error.message));
+    });
+  expect(await inside("a ", 5_000_000, 72)).toBe("taken");
+  expect(await inside("'' ", 2_000_000, 72)).toBe("taken");
+  expect(await inside("'' ", 2_000_001, 72)).toBe("photo-too-large");
+}, 60_000);
