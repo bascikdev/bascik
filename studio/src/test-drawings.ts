@@ -239,6 +239,17 @@ export const HOSTILE: [string, DrawingRefusal][] = [
     ),
     FONT,
   ],
+  // Safari uses the letters in a part that is left out as well.
+  ...[
+    ["<metadata>", "</metadata>"],
+    ['<x:note xmlns:x="urn:x">', "</x:note>"],
+    ['<g requiredExtensions="http://example.com/x">', "</g>"],
+  ].map(([start, end]): [string, DrawingRefusal] => [
+    svg(
+      `${start}<font><font-face font-family="a"/><glyph unicode="A" d="M0 0h9v9z"/></font>${end}<text font-family="a">A</text>`,
+    ),
+    FONT,
+  ]),
   // Words that only Safari still draws.
   [svg('<text id="a">A</text><text><tref href="#a"/></text>'), UNREADABLE],
   [svg('<text><altGlyph href="#a">A</altGlyph></text>'), UNREADABLE],

@@ -265,6 +265,15 @@ test.each([
   expect(refusal(part + names.repeat(600))).toBe("photo-too-large");
 });
 
+test.each([
+  ["in two attributes", '<path fill="url(#a)" stroke="url(#a)"/>'],
+  ["in one style", '<path style="fill:url(#a);stroke:url(#a)"/>'],
+])("a part counts each time one element names it: %s", (_, names) => {
+  const part = `<pattern id="a">${thousand}</pattern>`;
+  expect(refusal(part + names.repeat(200))).toBeNull();
+  expect(refusal(part + names.repeat(300))).toBe("photo-too-large");
+});
+
 test("parts that repeat one another are counted to the end", () => {
   const doubled = (levels: number) =>
     '<g id="a0"/>' +
