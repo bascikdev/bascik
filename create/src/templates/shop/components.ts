@@ -73,7 +73,8 @@ html[data-theme="dark"] { color-scheme: dark; }
 .status { min-height: 1.7em; color: var(--accent); }
 .filters { display: flex; flex-wrap: wrap; align-items: end; gap: 14px; margin-block: 24px; }
 .filters label { display: grid; gap: 6px; font-size: 0.88rem; font-weight: 600; }
-.filters select, .filters button { padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--elevated); color: var(--text); font: inherit; }
+.filters select, .filters button { min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--elevated); color: var(--text); font: inherit; }
+.filters button { font-size: 0.88rem; font-weight: 600; cursor: pointer; }
 /* The browser's own arrow ignores padding and sits against the border, so the select draws one inset to match. */
 .filters select {
   appearance: none;
@@ -734,6 +735,8 @@ export const CART_LIST_HTML = `<style>
     font: inherit;
   }
   .amount { min-width: 5em; text-align: right; }
+  /* The product's name inside it is hidden, and the button's own gap would still push the word off center. */
+  .line > button { gap: 0; }
   .summary {
     display: flex;
     flex-wrap: wrap;
@@ -745,6 +748,9 @@ export const CART_LIST_HTML = `<style>
   @media (max-width: 640px) {
     .line { grid-template-columns: 56px minmax(0, 1fr) auto; }
     .about { grid-column: 2 / -1; }
+    /* The quantity and the amount share a row; Remove has its own, under the amount. */
+    .quantity { grid-column: 1 / 3; }
+    .line > button { grid-column: 1 / -1; justify-self: end; }
   }
 </style>
 <section class="section" data-testid="cart-list">

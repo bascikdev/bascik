@@ -824,6 +824,9 @@ nav {
   /* Without JavaScript there is no menu button: the links wrap under the logo, and the header scrolls away with
      the page instead of covering it. */
   header:has(.toggle[hidden]) { position: static; }
+  /* The site name keeps the place it has beside the menu button. */
+  header:has(.toggle[hidden]) nav { padding-block: 8px; }
+  header:has(.toggle[hidden]) .logo { display: flex; align-items: center; min-height: 44px; }
   nav { min-height: 60px; height: auto; gap: 8px; flex-wrap: wrap; }
   .menu { flex-wrap: wrap; }
 
@@ -1117,15 +1120,16 @@ output {
   .btn-primary:hover { background: var(--accent-hover, var(--accent)); color: var(--on-accent, #18191b); }
   .btn-ghost:hover   { border-color: var(--accent); color: var(--accent); }
 }
+.btn:disabled { opacity: 0.5; pointer-events: none; }
 `;
 
 /** Interactive counter: two instances on a page stay fully independent. */
 export const MY_COUNTER_HTML = `<style>
 ${MY_COUNTER_CSS}</style>
 <div class="counter" role="group" aria-label="Counter" data-testid="my-counter">
-  <button id="btn-dec" type="button" class="btn btn-ghost" aria-label="Decrease" data-testid="my-counter-dec">−</button>
+  <button id="btn-dec" type="button" class="btn btn-ghost" aria-label="Decrease" data-testid="my-counter-dec" disabled>−</button>
   <output id="count-val" class="value" data-value="0" aria-live="polite" data-testid="my-counter-value">0</output>
-  <button id="btn-inc" type="button" class="btn btn-primary" aria-label="Increase" data-testid="my-counter-inc">+</button>
+  <button id="btn-inc" type="button" class="btn btn-primary" aria-label="Increase" data-testid="my-counter-inc" disabled>+</button>
 </div>
 <script type="text/typescript">
   // Each instance has scoped ids. Reflect the raw number; CSS alone detects its minus sign.
@@ -1136,8 +1140,13 @@ ${MY_COUNTER_CSS}</style>
     val.textContent = String(count);
     val.dataset.value = String(count);
   };
-  document.getElementById('btn-dec')!.addEventListener('click', () => show(count - 1));
-  document.getElementById('btn-inc')!.addEventListener('click', () => show(count + 1));
+  // The buttons do nothing without this script, so they are off until it runs.
+  const decrease = document.getElementById('btn-dec') as HTMLButtonElement;
+  const increase = document.getElementById('btn-inc') as HTMLButtonElement;
+  decrease.addEventListener('click', () => show(count - 1));
+  increase.addEventListener('click', () => show(count + 1));
+  decrease.disabled = false;
+  increase.disabled = false;
 </script>
 `;
 
@@ -1154,6 +1163,8 @@ export const CONTACT_FORM_CSS = `.form { max-width: 520px; }
   border-radius: var(--r-sm); color: var(--text); font-family: inherit;
   font-size: 0.9rem; padding: 10px 14px;
 }
+.field input::placeholder,
+.field textarea::placeholder { color: var(--text-muted); opacity: 1; }
 .field input:focus,
 .field textarea:focus { border-color: var(--accent); }
 .field textarea { min-height: 120px; resize: vertical; }

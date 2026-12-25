@@ -509,6 +509,12 @@ describe("shop template markup", () => {
     );
   });
 
+  it("keeps the word on the cart's Remove button centered beside its hidden product name", () => {
+    expect(file("src/components/cart-list/cart-list.html")).toMatch(
+      /\.line > button \{ gap: 0; \}/,
+    );
+  });
+
   it("announces cart and form changes in live regions", () => {
     for (const name of [
       "book-detail",

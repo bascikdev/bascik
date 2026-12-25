@@ -852,6 +852,10 @@ cite {
   text-decoration: none;
   cursor: pointer;
 }
+/* A display of its own beats the hidden attribute: the print button stays hidden without its script. */
+.button[hidden] {
+  display: none;
+}
 .button:hover {
   background: var(--surface-soft);
   border-color: var(--link);

@@ -310,7 +310,7 @@ The home page's one h1, a focused product promise, and a CSS-built preview of a 
 h1 { max-width: 11ch; font-size: clamp(3rem, 6.7vw, 5.5rem); margin-bottom: 24px; }
 h1 span { color: var(--accent); }
 .lede { max-width: 48ch; font-size: clamp(1.05rem, 1.6vw, 1.2rem); margin-bottom: 30px; }
-.hero-actions { gap: 12px; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
 .reassurance { margin: 18px 0 0; font-size: 0.84rem; }
 .preview {
   min-width: 0;
@@ -1085,6 +1085,17 @@ ${SITE_HEADER_CSS}
 
 /* The last link is the page's call to action. */
 .menu .cta { color: var(--accent); font-weight: 600; }
+
+/* Beside the links, a long site name is cut short: the links stay on one line and the page never gets wider. */
+@media (min-width: 641px) {
+  .logo { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .panel { flex-shrink: 0; }
+}
+@media (min-width: 641px) and (max-width: 820px) {
+  nav { gap: 12px; }
+  .menu { gap: 0; }
+  .menu a { padding-inline: 8px; }
+}
 
 .theme-toggle {
   display: inline-flex;
