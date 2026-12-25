@@ -1145,17 +1145,24 @@ const asksToLeave = (page: Page) =>
     () => !dispatchEvent(new Event("beforeunload", { cancelable: true })),
   );
 
-/** Type over the page's heading, and leave it with Enter, which sends it. */
-async function typeOnPage(page: Page, words: string, times = 1) {
+/** Type over the page's heading, or its paragraph, and leave it with Enter,
+    which sends it. */
+async function typeOnPage(
+  page: Page,
+  words: string,
+  times = 1,
+  tag: "h1" | "p" = "h1",
+) {
+  const element =
+    tag === "h1"
+      ? heading(page)
+      : frame(page).frameLocator("iframe").locator("main > p");
   await expect(frame(page)).not.toHaveAttribute("data-waiting");
-  await heading(page).click();
-  await expect(part(page, "heading")).toHaveText("<h1>");
+  await element.click();
+  await expect(part(page, "heading")).toHaveText(`<${tag}>`);
   await drawingDone(page);
-  await heading(page).click();
-  await expect(heading(page)).toHaveAttribute(
-    "contenteditable",
-    "plaintext-only",
-  );
+  await element.click();
+  await expect(element).toHaveAttribute("contenteditable", "plaintext-only");
   await page.keyboard.press("ControlOrMeta+a");
   if (times > 1) await page.keyboard.insertText(words.repeat(times));
   else await page.keyboard.type(words);
@@ -1414,6 +1421,63 @@ const refuseOnPage = (page: Page) =>
   );
 const HELD =
   "Nothing was undone: what you typed before was not saved. Click an element, then press the key again.";
+
+/** A style typed in the panel is refused once Grace's card is selected, so the
+    panel's note has what was typed, and Undo's key is held back. */
+async function refuseInPanel(page: Page): Promise<void> {
+  const release = await holdRequest(page);
+  await typeInto(page, { margin: "6px}" });
+  await card(page, "Grace Lin").click();
+  await expect(part(page, "author")).toHaveValue("Grace Lin");
+  release();
+  await expect(part(page, "note")).toContainText("What you typed: 6px}");
+  await expect(part(page, "note")).toHaveAttribute("data-unsaved");
+  await drawingDone(page);
+}
+
+test("Undo by its key takes back a change still being saved, asked for once words before it were known to be refused", async ({
+  page,
+}) => {
+  await refuseInPanel(page);
+  const sent = changesAsked(page);
+  holdAnswers();
+  await typeInto(page, { title: "Meant" });
+  await expect.poll(() => read(INDEX)).toContain('title="Meant"');
+  await pressUndo.key(page);
+  await expect(status(page)).toHaveText(UNDO_WAITS);
+  letAnswersGo();
+  await expect.poll(() => sent).toEqual(["Meant", "undo"]);
+  await expect.poll(() => read(INDEX)).toBe(INDEX_HTML);
+  await expect(status(page)).toHaveText("");
+});
+
+test("Undo by its key held back says so at once when nothing is being saved, until an element is clicked, and never over what an Undo came to", async ({
+  page,
+}) => {
+  await typeInto(page, { color: "red" });
+  await expect.poll(featured).toBe("margin: 0; color: red;");
+  await drawingDone(page);
+  await refuseInPanel(page);
+  const sent = changesAsked(page);
+  await pressUndo.key(page);
+  await expect(status(page)).toHaveText(HELD);
+  expect(sent).toEqual([]);
+  await page.route("**/api/undo", (route) =>
+    route.fulfill({ status: 409, json: { error: "Refused." } }),
+  );
+  await pressUndo.menu(page);
+  await expect(status(page)).toHaveText("Refused.");
+  await pressUndo.key(page);
+  await drawingDone(page);
+  await expect(status(page)).toHaveText("Refused.");
+  await page.unroute("**/api/undo");
+  await expect(frame(page)).not.toHaveAttribute("data-waiting");
+  await ada(page).click();
+  await expect(part(page, "author")).toHaveValue("Ada Okafor");
+  await pressUndo.key(page);
+  await expect.poll(featured).toBe("margin: 0;");
+  await expect(status(page)).toHaveText("");
+});
 
 test("Undo by its key takes back a change that waited while words typed on the page before it were refused", async ({
   page,
@@ -1703,61 +1767,190 @@ for (const [what, path, view, open, field] of [
         const now = readFileSync(inContent(path), "utf8");
         expect(now).toContain(": First words\n");
         await expect(words(page, "note")).not.toContainText("changed since");
-        if (view === "articles")
-          await expect(words(page, field)).toHaveValue("First words");
+        await expect(words(page, field)).toHaveValue("First words");
+        await expect(words(page, "note")).toHaveText("");
+        await expect(words(page, "save")).toBeDisabled();
       });
+
+    test(`${what} left while it is saved is saved all the same, and when that fails the canvas says so`, async ({
+      page,
+    }) => {
+      const leaveIt = async () => {
+        await words(page, "back").click();
+        await expect(words(page, "note")).toHaveText(
+          "Your changes are still being saved. Wait for that, or go again to leave now.",
+        );
+        await page.waitForTimeout(SETTLE_MS);
+        await words(page, "back").click();
+        await expect(words(page, "list")).toBeVisible();
+      };
+      holdAnswers();
+      await opened(page);
+      await saveIt(page, "First words");
+      await words(page, field).fill("Second words");
+      await words(page, "back").click();
+      await expect(words(page, "note")).toContainText("are not saved.");
+      await words(page, field).fill("First words");
+      await leaveIt();
+      letAnswersGo();
+      await expect
+        .poll(() => readFileSync(inContent(path), "utf8"))
+        .toContain(": First words\n");
+      await expect(status(page)).toHaveText("");
+
+      // The save waits for another change, and someone else is first.
+      await choose(page, "edit", "undo");
+      await expect
+        .poll(() => readFileSync(inContent(path), "utf8"))
+        .toBe(original);
+      await words(page, open.at(-1)!).click();
+      const refusal =
+        /^You left “[^”]+” while it was being saved, and that failed\. This (article|entry) changed since you opened it\. Open it again to see what it has\.$/;
+      let release = () => {};
+      const released = new Promise<void>((done) => (release = done));
+      await page.route(
+        `**/api/${api}`,
+        async (route) => {
+          await released;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      await saveIt(page, "Mine");
+      const theirs = original.replace(/\n$/, " Theirs.\n");
+      writeFileSync(inContent(path), theirs);
+      await leaveIt();
+      release();
+      await expect(status(page)).toHaveText(refusal);
+      expect(readFileSync(inContent(path), "utf8")).toBe(theirs);
+    });
+
+    test(`the question about leaving ${what} still being saved is asked again once that save is refused`, async ({
+      page,
+    }) => {
+      let release = () => {};
+      const released = new Promise<void>((done) => (release = done));
+      await opened(page);
+      await page.route(
+        `**/api/${api}`,
+        async (route) => {
+          await released;
+          await route.fulfill({ status: 409, json: { error: "Refused." } });
+        },
+        { times: 1 },
+      );
+      await saveIt(page, "Mine");
+      await words(page, "back").click();
+      await expect(words(page, "back")).toHaveText("Leave now");
+      release();
+      await expect(words(page, "note")).toHaveText("Refused.");
+      await page.waitForTimeout(SETTLE_MS);
+      await words(page, "back").click();
+      await expect(words(page, "note")).toContainText("are not saved.");
+      await expect(words(page, field)).toHaveValue("Mine");
+    });
   });
 }
 
-test("an article is saved again after an Undo that took back its own save, and not once someone else changed it", async ({
+for (const [what, name, view, open, field, line] of [
+  [
+    "an article",
+    "posts/staff-reading-list.md",
+    "articles",
+    ["item-staff-reading-list"],
+    "description",
+    "description:",
+  ],
+  [
+    "an entry",
+    "authors/mara-ellison.md",
+    "content",
+    ["collection-authors", "item-mara-ellison"],
+    "field-role",
+    "role:",
+  ],
+] as const)
+  test(`${what} is saved again after an Undo that took back its own save, and not once someone else changed it`, async ({
+    page,
+  }) => {
+    const file = inContent(name);
+    const original = readFileSync(file, "utf8");
+    const part = (name: string) => page.getByTestId(`studio-${view}-${name}`);
+    const save = async (text: string) => {
+      await part(field).fill(text);
+      await part("save").click();
+    };
+    try {
+      await typeInto(page, { color: "red" });
+      await drawingDone(page);
+      await choose(page, "site", view);
+      for (const each of open) await part(each).click();
+      holdAnswers();
+      await save("First words");
+      await pressUndo.menu(page);
+      await save("Later words");
+      letAnswersGo();
+      // Not said of the first save, while the second waits.
+      await expect(part("note")).toHaveText("Saved.");
+      expect(readFileSync(file, "utf8")).toContain(": Later words\n");
+
+      // Typed and not saved yet when Undo is answered: kept, and saved too.
+      await part(field).fill("Typed words");
+      await pressUndo.menu(page);
+      await expect(part("note")).toHaveText(
+        `This ${what.split(" ")[1]}'s file changed. What you typed is still here, and is not saved.`,
+      );
+      expect(readFileSync(file, "utf8")).toBe(original);
+      await part("save").click();
+      await expect(part("note")).toHaveText("Saved.");
+      expect(readFileSync(file, "utf8")).toContain(": Typed words\n");
+
+      holdAnswers();
+      await save("More words");
+      await expect
+        .poll(() => readFileSync(file, "utf8"))
+        .toContain(": More words\n");
+      await pressUndo.menu(page);
+      letAnswersGo();
+      await expect(part(field)).toHaveValue("Typed words");
+      const theirs = original.replace(line, `${line} Their`);
+      writeFileSync(file, theirs);
+      await save("Mine");
+      await expect(part("note")).toContainText("changed since you opened it");
+      await expect(part(field)).toHaveValue("Mine");
+      expect(readFileSync(file, "utf8")).toBe(theirs);
+    } finally {
+      letAnswersGo();
+      writeFileSync(file, original);
+    }
+  });
+
+test("an entry saved after an Undo of its last save has all that the panel shows, not only what changed since", async ({
   page,
 }) => {
-  const file = inContent("posts/staff-reading-list.md");
+  const file = inContent("authors/mara-ellison.md");
   const original = readFileSync(file, "utf8");
-  const part = (name: string) => page.getByTestId(`studio-articles-${name}`);
-  const save = async (text: string) => {
-    await part("description").fill(text);
-    await part("save").click();
-  };
+  const part = (name: string) => page.getByTestId(`studio-content-${name}`);
   try {
     await typeInto(page, { color: "red" });
     await drawingDone(page);
-    await choose(page, "site", "articles");
-    await part("item-staff-reading-list").click();
+    await choose(page, "site", "content");
+    await part("collection-authors").click();
+    await part("item-mara-ellison").click();
     holdAnswers();
-    await save("First words");
-    await pressUndo.menu(page);
-    await save("Later words");
-    letAnswersGo();
-    // Not said of the first save, while the second waits.
-    await expect(part("note")).toHaveText("Saved.");
-    expect(readFileSync(file, "utf8")).toContain(": Later words\n");
-
-    // Typed and not saved yet when Undo is answered: kept, and saved too.
-    await part("description").fill("Typed words");
-    await pressUndo.menu(page);
-    await expect(part("note")).toHaveText(
-      "This article's file changed. What you typed is still here, and is not saved.",
-    );
-    expect(readFileSync(file, "utf8")).toBe(original);
+    await part("field-role").fill("Essayist");
     await part("save").click();
-    await expect(part("note")).toHaveText("Saved.");
-    expect(readFileSync(file, "utf8")).toContain(": Typed words\n");
-
-    holdAnswers();
-    await save("More words");
-    await expect
-      .poll(() => readFileSync(file, "utf8"))
-      .toContain(": More words\n");
     await pressUndo.menu(page);
+    await part("body").fill("More.");
+    await part("save").click();
     letAnswersGo();
-    await expect(part("description")).toHaveValue("Typed words");
-    const theirs = original.replace("description:", "description: Their");
-    writeFileSync(file, theirs);
-    await save("Mine");
-    await expect(part("note")).toContainText("changed since you opened it");
-    await expect(part("description")).toHaveValue("Mine");
-    expect(readFileSync(file, "utf8")).toBe(theirs);
+    await expect(part("note")).toHaveText("Saved.");
+    await expect(part("field-role")).toHaveValue("Essayist");
+    expect(readFileSync(file, "utf8")).toBe(
+      original
+        .replace("role: Novelist", "role: Essayist")
+        .replace(/Mara Ellison writes[^]*/, "More."),
+    );
   } finally {
     letAnswersGo();
     writeFileSync(file, original);
@@ -1872,6 +2065,61 @@ test("words typed on the page, refused because an assistant wrote the page while
   await typeOnPage(page, "Mine again");
   await expect.poll(() => read(INDEX)).toContain("<h1>Mine again</h1>");
   await expect(status(page)).toHaveText("");
+});
+
+test("two texts typed on the page and both refused are both said, with the reason once", async ({
+  page,
+}) => {
+  writeFileSync(
+    file(INDEX),
+    INDEX_HTML.replace("</h1>", "</h1>\n      <p>Open late.</p>"),
+  );
+  await expect(
+    frame(page).frameLocator("iframe").getByText("Open late."),
+  ).toBeVisible();
+  // The element is chosen again, since its place in the file is another now.
+  await page.reload();
+  await expect(ada(page)).toHaveCSS("margin-top", "0px");
+  await expect(frame(page)).not.toHaveAttribute("data-waiting");
+  await ada(page).getByText("Ada Okafor").click();
+  await expect(part(page, "style-where")).toContainText("Variant featured");
+  await drawingDone(page);
+  const said = await status(page).evaluateHandle((note) => {
+    const all: string[] = [];
+    new MutationObserver(() => all.push(note.textContent)).observe(note, {
+      childList: true,
+    });
+    return all;
+  });
+  holdAnswers();
+  await loadedAgainAfter(page, () => typeInto(page, { color: "red" }));
+  await typeOnPage(page, "First words");
+  await typeOnPage(page, "Second words", 1, "p");
+  await editPage(project(), "index.html", {
+    find: "Grace Lin",
+    replace: "Grace Q. Lin",
+  });
+  letAnswersGo();
+  const both =
+    "src/pages/index.html changed since this was drawn. Select the element again. What you typed: First words\nWhat you typed: Second words";
+  await expect.poll(() => status(page).textContent()).toBe(both);
+  for (const each of await said.jsonValue())
+    expect(each.split("changed since").length).toBeLessThan(3);
+  // The next change takes them away. The page is loaded again for each of
+  // them, and for the assistant's edit: it takes no click meanwhile.
+  await expect(async () => {
+    await ada(page).click();
+    await expect(part(page, "style-where")).toContainText("Variant featured", {
+      timeout: 1000,
+    });
+  }).toPass();
+  await loadedAgainAfter(page, () => typeInto(page, { padding: "9px" }));
+  await expect(status(page)).toHaveText("");
+  await drawingDone(page);
+  // And they are not said again with the next ones.
+  await refuseOnPage(page);
+  await typeOnPage(page, "Refused");
+  await expect(status(page)).toHaveText("Not saved. What you typed: Refused");
 });
 
 test("a second style set while an assistant writes the same component is saved beside its edit, and Undo takes back only that style", async ({

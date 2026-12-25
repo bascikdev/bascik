@@ -1,4 +1,9 @@
 import { AskedOnce, SETTLE_MS } from "../../lib/asked-once.ts";
+import {
+  failedAfterLeaving,
+  NOT_SAVED,
+  STILL_SAVING,
+} from "../../lib/leaving.ts";
 import { format, type Format } from "../../lib/markdown-format.ts";
 import { inTurn, sendChange, sendInPlace } from "../../lib/saved.ts";
 import { say } from "../../lib/words.ts";
@@ -10,7 +15,8 @@ import { say } from "../../lib/words.ts";
 //   source editor is closed or closes cleanly (`studio:close-source`).
 // - Nothing is written until Save or Ctrl/Cmd+S, and only over the version
 //   the article was opened at; a refusal says why and keeps the person's
-//   words in the panel. Leaving an article with unsaved changes asks once.
+//   words in the panel. Leaving an article with unsaved changes asks once,
+//   and says so when they are on their way (lib/leaving.ts).
 // - Each Save has its own place in line (lib/saved.ts): it saves the words it
 //   was pressed on, over the version the save before it made.
 // - Delete works as deleting a block does: at once, and Edit, Undo brings the
@@ -46,6 +52,8 @@ interface Article {
   preview: string | null;
   /** How many saves of it are in line. */
   saving: number;
+  /** What the last of them saves. */
+  sent: string;
 }
 
 // Each id is written out in getElementById: Bascik scopes a component's ids
@@ -163,7 +171,7 @@ function fill(article: Article): void {
   const unix = article.body.replace(/\r\n/g, "\n");
   const lead = /^\n*/.exec(unix)![0];
   shape = { crlf, lead };
-  open = { ...article, body: unix.slice(lead.length), saving: 0 };
+  open = { ...article, body: unix.slice(lead.length), saving: 0, sent: "" };
   article = open;
   title.value = article.title;
   description.value = article.description;
@@ -215,10 +223,10 @@ function closePanel(press: MouseEvent): void {
 /** Leave the open article: true when there is nothing unsaved, or the
     person was told once and asks again. */
 function leave(press: MouseEvent): boolean {
-  if (!dirty() || leaveAsked.confirms(press)) return true;
-  note.textContent =
-    "Your changes are not saved. Save them, or go again to drop them.";
-  back.textContent = "Leave without saving";
+  if (!open || !dirty() || leaveAsked.confirms(press)) return true;
+  const onItsWay = open.saving > 0 && open.sent === JSON.stringify(fields());
+  note.textContent = onItsWay ? STILL_SAVING : NOT_SAVED;
+  back.textContent = onItsWay ? "Leave now" : "Leave without saving";
   return false;
 }
 
@@ -361,6 +369,7 @@ async function saveArticle(): Promise<void> {
   // Its version is about to be replaced: Delete waits for the new one.
   remove.disabled = true;
   const post = fields();
+  article.sent = JSON.stringify(post);
   // Written back in the file's own shape (see `shape`).
   const written = shape.lead + post.body;
   const body = shape.crlf ? written.replace(/\n/g, "\r\n") : written;
@@ -393,11 +402,15 @@ async function saveArticle(): Promise<void> {
     }
     article.saving--;
     // Left for the list or another article meanwhile: nothing here is its.
-    if (open !== article) return;
+    if (open !== article) {
+      if (problem !== "" && article.saving === 0)
+        failedAfterLeaving(article.title, problem);
+      return;
+    }
     remove.disabled = article.saving > 0;
     note.textContent = problem || (article.saving > 0 ? "Saving…" : "Saved.");
-    if (problem !== "") return;
     drawDirty();
+    if (problem !== "") return;
     if (!preview.hidden && article.preview) preview.src = article.preview;
   });
 }

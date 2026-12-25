@@ -24,6 +24,7 @@ import {
   sendInPlace,
   someUnsent,
 } from "../../lib/saved.ts";
+import { LEFT_UNSAVED } from "../../lib/leaving.ts";
 import {
   PAGE_STALE,
   SEVERAL_TEXTS,
@@ -547,10 +548,21 @@ function say(kind: "undo" | "change" | "read", message: string): void {
     `${problems.change} ${problems.typed}`.trim() ||
     problems.read;
 }
-/** Say that words typed on the page, asked for then, were not saved. The
- * newest of those hold Undo back (undoAgain), whatever is said after them. */
-function sayUnsaved(message: string, asked = performance.now()): void {
-  problems.typed = message;
+/** Words typed on the page that were not saved, by why. */
+const lostWords = new Map<string, string>();
+/** Say that words typed on the page, asked for then, were not saved, and why.
+ * The newest of those hold Undo back (undoAgain), whatever is said after them.
+ * While they do, more words are said beside them, a line each. */
+function sayUnsaved(why: string, words = "", asked = performance.now()): void {
+  if (!("unsaved" in status.dataset)) lostWords.clear();
+  const before = lostWords.get(why);
+  lostWords.set(
+    why,
+    before === undefined
+      ? withTyped(why, words)
+      : `${before}\n${withTyped("", words).trim()}`.trim(),
+  );
+  problems.typed = [...lostWords.values()].join("\n");
   status.dataset.unsaved = String(
     Math.max(asked, Number(status.dataset.unsaved ?? 0)),
   );
@@ -1413,7 +1425,12 @@ function undoAgain(by = performance.now()): void {
     if (Number(note.dataset.unsaved) <= by) delete note.dataset.unsaved;
 }
 document.addEventListener(SAVED, (event) => {
-  undoAgain((event as CustomEvent<number>).detail);
+  const asked = (event as CustomEvent<number>).detail;
+  undoAgain(asked);
+  // What the note has of them goes too, wherever the change was made.
+  if (saidAt > asked) return;
+  problems.typed = "";
+  say("read", problems.read);
 });
 for (const type of ["pointerdown", "focusin", "input", "keydown"])
   document.addEventListener(
@@ -1432,12 +1449,10 @@ for (const type of ["pointerdown", "focusin", "input", "keydown"])
     },
     true,
   );
-/** True when a command's key does nothing now, by the rule above. */
-const keyNotUsed = (command: Command): boolean =>
-  command === "delete" || command === "duplicate"
-    ? hand !== "element"
-    : (command === "undo" || command === "redo") &&
-      document.querySelector("[data-unsaved]") !== null;
+/** Whether words not saved hold Undo's and Redo's keys back, by the rule
+ * above. */
+const undoIsHeld = (): boolean =>
+  document.querySelector("[data-unsaved]") !== null;
 
 /* ---- Elements: what is selected inside a frame ---- */
 
@@ -1875,11 +1890,11 @@ window.addEventListener("message", (event) => {
     // note says why, with the words.
     const asked = performance.now();
     const notSaved = (why: string) => {
-      sayUnsaved(withTyped(why, words.slice(0, 10_000)), asked);
+      sayUnsaved(why, words.slice(0, 10_000), asked);
       if (shown.get(frame)?.ready) tellPage(frame, { type: "reload" });
     };
     if (from === undefined || from.at !== message.at) notSaved(PAGE_STALE);
-    else if (words.length > 10_000) sayUnsaved(TOO_LONG, asked);
+    else if (words.length > 10_000) sayUnsaved(TOO_LONG, "", asked);
     else
       void change(from, {
         op: "words",
@@ -2057,7 +2072,7 @@ function stopTyping(frame: string): void {
 /** A frame's page was loaded again while it was typed in. */
 function interruptTyping(frame: string, words: string): void {
   stopTyping(frame);
-  sayUnsaved(withTyped(TYPING_INTERRUPTED, words.slice(0, 10_000)));
+  sayUnsaved(TYPING_INTERRUPTED, words.slice(0, 10_000));
 }
 const TYPING_INTERRUPTED =
   "The page was loaded again while you typed, so your words were not saved. Click the text to type again.";
@@ -2076,7 +2091,7 @@ const NOT_OPENED =
 const PRESS_ENTER = "Press Enter to type in these words.";
 const PAGE_KEPT =
   "The Delete key leaves the main content alone, because it holds the page. To remove it, choose Delete in the Edit menu.";
-/** Undo's or Redo's key did nothing (keyNotUsed). */
+/** Undo's or Redo's key did nothing (undoIsHeld). */
 const undoHeld = (action: "undo" | "redo"): string =>
   `Nothing was ${action === "undo" ? "undone" : "made again"}: what you typed before was not saved. Click an element, then press the key again.`;
 /** Why a press or a key did nothing: said until the person does the next thing
@@ -2101,6 +2116,9 @@ const isHint = (message: string): boolean =>
 const clearHint = (): void => {
   if (isHint(problems.change)) say("change", "");
 };
+document.addEventListener(LEFT_UNSAVED, (event) =>
+  say("change", (event as CustomEvent<string>).detail),
+);
 function hint(message: string): void {
   if (
     problems.typed === "" &&
@@ -2330,8 +2348,12 @@ const pickColors = (): { fill: string; edge: string } => {
 };
 
 /** Change an element in its source, as its page was drawn, in its turn. The
-    selection follows it. Answers with why it was not made, or "". */
-const change = ({ at, version }: Drawn, body: object): Promise<string> =>
+    selection follows it. Answers with why it was not made, or "", and says so;
+    why typed words were not saved is said with them (sayUnsaved). */
+const change = (
+  { at, version }: Drawn,
+  body: { op: string } & Record<string, unknown>,
+): Promise<string> =>
   inTurn(async (place) => {
     let problem = "";
     try {
@@ -2353,7 +2375,7 @@ const change = ({ at, version }: Drawn, body: object): Promise<string> =>
     } catch {
       problem = NO_ANSWER;
     }
-    answered(place.asked, problem);
+    if (problem === "" || body.op !== "words") answered(place.asked, problem);
     return problem;
   });
 
@@ -2558,8 +2580,9 @@ const undosWaiting: string[] = [];
  * on meanwhile, or asked for something else, it stays, and is read again: a
  * selection is never taken from under their hands.
  *
- * When a change before it held words that were not saved, the key does
- * nothing, as at any other time (keyNotUsed), and the canvas says so.
+ * When words asked for before it were not saved, and nothing was saved after
+ * them, its key does nothing (undoIsHeld), and the canvas says so. That is
+ * known in its turn only: a change before it may still be on its way.
  */
 async function undoOrRedo(
   action: "undo" | "redo",
@@ -2575,8 +2598,9 @@ async function undoOrRedo(
   if (mustWait) undosWaiting.push(waits);
   say("undo", undosWaiting[0] ?? "");
   await inTurn(async (place) => {
-    if (byKey && keyNotUsed(action)) {
-      // Before what else the last change came to.
+    if (byKey && undoIsHeld()) {
+      if (!mustWait) return hint(undoHeld(action));
+      // It was said to wait: before what else the last change came to.
       const came = HINTS.reduce(
         (all, each) => all.replace(each, ""),
         problems.change,
@@ -2780,14 +2804,12 @@ document.addEventListener("studio:command", (event) => {
     hint(PAGE_KEPT);
     return;
   }
-  if (byKey && keyNotUsed(command)) {
-    hint(
-      command === "undo" || command === "redo"
-        ? undoHeld(command)
-        : hand === "scripted"
-          ? SCRIPTED
-          : KEY_NOT_USED,
-    );
+  if (
+    byKey &&
+    (command === "delete" || command === "duplicate") &&
+    hand !== "element"
+  ) {
+    hint(hand === "scripted" ? SCRIPTED : KEY_NOT_USED);
     return;
   }
   COMMANDS[command]?.(byKey);

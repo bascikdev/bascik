@@ -194,6 +194,67 @@ test("a new entry starts with the collection's own fields", async ({
   );
 });
 
+test("a new entry taken away by Undo, or brought back, is what the panel shows", async ({
+  page,
+}) => {
+  const part = (name: string) => page.getByTestId(`studio-content-${name}`);
+  await part("collection-authors").click();
+  await part("new-title").fill("Ines Okoye");
+  await part("new-title").press("Enter");
+  await expect(part("field-name")).toHaveValue("Ines Okoye");
+  await choose(page, "edit", "undo");
+  await expect(part("list-note")).toContainText("“Ines Okoye” was taken away.");
+  await expect(part("item-theo-marsh")).toBeVisible();
+  await expect(part("item-ines-okoye")).toHaveCount(0);
+  await expect(part("up")).toBeFocused();
+  // The list is drawn again, and the collections with how many each has.
+  await choose(page, "edit", "redo");
+  await expect(part("item-ines-okoye")).toBeVisible();
+  await expect(part("new-title")).not.toBeFocused();
+  await part("up").click();
+  await expect(part("collection-authors")).toContainText("3 entries");
+  await choose(page, "edit", "undo");
+  await expect(part("collection-authors")).toContainText("2 entries");
+
+  // Words typed in it are kept.
+  await choose(page, "edit", "redo");
+  await part("collection-authors").click();
+  await part("item-ines-okoye").click();
+  await part("field-role").fill("Poet");
+  await choose(page, "edit", "undo");
+  await expect(part("note")).toContainText("This entry's file is gone.");
+  await expect(part("field-role")).toHaveValue("Poet");
+  await choose(page, "edit", "redo");
+  await expect(part("note")).toBeEmpty();
+  await part("save").click();
+  await expect(part("note")).toHaveText("Saved.");
+  // Undo of that save, from a field that has no undo of its own.
+  await part("field-featured").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(part("field-role")).toHaveValue("");
+  await expect(part("field-featured")).toBeFocused();
+});
+
+test("Ctrl or Cmd with S on an entry with nothing changed saves nothing", async ({
+  page,
+}) => {
+  let saves = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/api/content"))
+      saves++;
+  });
+  const note = page.getByTestId("studio-content-note");
+  await page.getByTestId("studio-content-collection-authors").click();
+  await page.getByTestId("studio-content-item-mara-ellison").click();
+  const role = page.getByTestId("studio-content-field-role");
+  await role.press("ControlOrMeta+s");
+  await expect(note).toBeEmpty();
+  await role.fill("Essayist");
+  await role.press("ControlOrMeta+s");
+  await expect(note).toHaveText("Saved.");
+  expect(saves).toBe(1);
+});
+
 test("a slow answer never draws over the view the person moved to", async ({
   page,
 }) => {
