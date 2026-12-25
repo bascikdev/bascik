@@ -21,6 +21,7 @@ const RUN = `fetch('${OUT}/ran')`;
 const PROGRAM = "drawing-has-program";
 const LOADS = "drawing-loads-from-elsewhere";
 const PHOTO = "drawing-has-photo";
+const FONT = "drawing-has-font";
 const UNREADABLE = "photo-unreadable";
 
 /** Each hostile drawing and the answer to it. */
@@ -204,17 +205,43 @@ export const HOSTILE: [string, DrawingRefusal][] = [
   [svg("<style>a{width:expression(1)}</style>"), UNREADABLE],
   [svg('<set attributeName="nonsense" to="1"/>'), UNREADABLE],
   [svg('<use href="data:image/svg+xml,a"/>'), UNREADABLE],
-  // A font inside: nothing here can write one out again.
+  // A font inside: nothing here can write one out again. Whatever its address
+  // is called, a browser reads a font there.
+  ...[
+    "font/woff2;base64,AA",
+    "application/x-font-ttf;base64,AA",
+    "x-font/woff;base64,AA",
+    "binary/octet-stream;base64,AA",
+    ";base64,AA",
+    "image/svg+xml,a",
+  ].map((font): [string, DrawingRefusal] => [
+    svg(
+      `<style>a{x:y}@FONT-FACE{font-family:"}";src:local(a),url('data:${font}')}</style>`,
+    ),
+    FONT,
+  ]),
+  // Letters drawn in the file, and another name for a font.
   [
-    svg("<style>@font-face{src:url(data:font/woff2;base64,AA)}</style>"),
-    "drawing-has-font",
+    svg(
+      '<font><font-face font-family="a"/><glyph unicode="A" d="M0 0h9v9z"/></font><text font-family="a">A</text>',
+    ),
+    FONT,
   ],
   [
     svg(
-      "<style>@font-face{src:url('data:application/x-font-ttf;base64,AA')}</style>",
+      '<font-face font-family="a"><font-face-src><font-face-name name="Courier"/></font-face-src></font-face><text font-family="a">A</text>',
     ),
-    "drawing-has-font",
+    FONT,
   ],
+  [
+    svg(
+      '<font-face><font-face-src><font-face-uri href="data:font/woff;base64,AA"/></font-face-src></font-face>',
+    ),
+    FONT,
+  ],
+  // Words that only Safari still draws.
+  [svg('<text id="a">A</text><text><tref href="#a"/></text>'), UNREADABLE],
+  [svg('<text><altGlyph href="#a">A</altGlyph></text>'), UNREADABLE],
   // A picture packed where nobody looks.
   [svg("<text>data:image/jpeg;base64,/9j/4AAQ</text>"), PHOTO],
   [svg('<g id="data:image/jpeg;base64,/9j/4AAQ"/>'), PHOTO],

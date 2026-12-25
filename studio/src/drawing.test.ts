@@ -79,6 +79,11 @@ test("each picture inside goes through the caller, and is written afresh", async
   });
 });
 
+test("a picture in a style after a font by name is still a picture", async () => {
+  const text = `<style>@font-face{font-family:b;src:local(c)}a{fill:url(${picture(PNG)})}</style>`;
+  expect(await written(svg(text))).toContain("a{fill:url(data:image/png;");
+});
+
 test("a picture that cannot be cleaned refuses the drawing", async () => {
   const text = svg(`<image href="${picture(JPG)}"/>`);
   const refused = { refused: "drawing-has-photo" };

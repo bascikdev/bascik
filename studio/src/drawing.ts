@@ -80,16 +80,18 @@ const ELEMENTS = words(`
   feTurbulence animate animateMotion animateTransform mpath set`);
 
 /** The drawing's own elements that no browser draws: words about it, and
-    what SVG once had or never got (Inkscape still writes some). */
+    what SVG once had or never got (Inkscape still writes some). Safari still
+    draws `tref` and `altGlyph`, so those two are not here. */
 const NOT_DRAWN = words(`
   title desc metadata view cursor color-profile
-  font font-face font-face-src font-face-uri font-face-name font-face-format
-  glyph missing-glyph hkern vkern altGlyph altGlyphDef altGlyphItem glyphRef
-  tref flowRoot flowRegion flowRegionExclude flowPara flowSpan flowDiv
+  flowRoot flowRegion flowRegionExclude flowPara flowSpan flowDiv
   flowLine solidColor solidcolor hatch hatchpath mesh meshgradient meshrow
   meshpatch animateColor`);
 
 const PROGRAMS = words("script handler listener");
+
+/** Letters drawn in the file, or another name for a font. Safari uses both. */
+const FONTS = words("font font-face");
 
 /** Written as they are: no browser reads a style in them. */
 const PLAIN = words("id class d points systemLanguage");
@@ -327,6 +329,7 @@ function read(bytes: Uint8Array, hear?: (words: string) => void): Reading {
       leftOut = true; // A drawing program's notes to itself.
     } else {
       if (PROGRAMS.has(local)) refuse("drawing-has-program");
+      if (FONTS.has(local)) refuse("drawing-has-font");
       if (NOT_DRAWN.has(local) || isForOneProgram(given)) leftOut = true;
       else if (local === "foreignObject") {
         refuse("drawing-loads-from-elsewhere");
@@ -597,11 +600,15 @@ function writeStyle(
   if (css.includes("\\")) refuse("photo-unreadable");
   let written = "";
   let from = 0;
+  let inFontFace = false;
   // Not `replace`, which finds every part before it hands over the first: a
   // million comments that never end would each be looked for to the end.
   for (const found of css.matchAll(CSS)) {
     if (--room.styleParts < 0) refuse("photo-too-large");
-    written += css.slice(from, found.index) + writePart(found, pictures, names);
+    const between = css.slice(from, found.index);
+    if (between.includes("}")) inFontFace = false;
+    if (/^@font-face$/i.test(found[0])) inFontFace = true;
+    written += between + writePart(found, pictures, names, inFontFace);
     from = found.index + found[0].length;
   }
   return written + css.slice(from);
@@ -611,13 +618,14 @@ function writePart(
   [part, double, single, bare]: RegExpExecArray,
   pictures: Buffer[],
   names: string[],
+  inFontFace: boolean,
 ): string {
   const inside = double ?? single ?? bare;
   if (inside !== undefined) {
     const address = inside.trim();
-    // Nothing here can write a font out again.
-    if (/^data:(font|application)\//i.test(address)) refuse("drawing-has-font");
     if (/^data:/i.test(address)) {
+      // Whatever it is called. Nothing here can write a font out again.
+      if (inFontFace) refuse("drawing-has-font");
       return `url(${writePicture(address, pictures)})`;
     }
     if (address && !address.startsWith("#")) {
