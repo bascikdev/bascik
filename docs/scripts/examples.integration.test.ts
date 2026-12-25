@@ -211,21 +211,22 @@ describe("starter site after an edit of src/lib/site.ts", () => {
       facts,
       readFileSync(facts, "utf8")
         .replace('"Example Site"', () => `'Tom & "Runa" $& Books'`)
-        .replace("hello@example.com", "desk@books.example"),
+        .replace("hello@example.com", "desk@books.example")
+        .replace("Fast pages, plain HTML", "Used & rare books"),
     );
     buildStarterSite(ws);
   }, 180_000);
 
   afterAll(() => ws?.remove());
 
-  it("shows the new name and email everywhere, and the old ones nowhere", () => {
+  it("shows the new name, tagline and email everywhere, and the old ones nowhere", () => {
     const dist = join(ws.dir, "starter-site/dist");
     const files = readdirSync(dist, { recursive: true, encoding: "utf8" });
     const pages = files.filter((file) => file.endsWith(".html"));
     expect(pages.length).toBeGreaterThan(8);
     for (const file of files.filter((f) => /\.(html|xml|txt)$/.test(f)))
       expect(readFileSync(join(dist, file), "utf8"), file).not.toMatch(
-        /Example Site|hello@example\.com/,
+        /Example Site|hello@example\.com|Fast pages, plain HTML/,
       );
     const name = "Tom &amp; &quot;Runa&quot; $&amp; Books";
     for (const page of pages) {
@@ -234,6 +235,8 @@ describe("starter site after an edit of src/lib/site.ts", () => {
       // The header's link and the footer's line.
       expect(html.split(`<span>${name}</span>`), page).toHaveLength(3);
     }
+    const home = readFileSync(join(dist, "index.html"), "utf8");
+    expect(home).toMatch(/<h1>\s*Used &amp; rare books\s*<\/h1>/);
     expect(readFileSync(join(dist, "feed.xml"), "utf8")).toContain(
       `<title>${name}</title>`,
     );

@@ -16,6 +16,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -70,6 +71,24 @@ const { footerLinks } = await import(
 );
 const { absoluteUrl, jsonLd, seo } = await starter("src/lib/seo.ts");
 const bundle = await createExamplesBundle(examplesDir);
+
+// create-bascik's sources, outside this tsconfig too.
+const { TEMPLATES } = await import(
+  fileURLToPath(new URL("../../create/src/templates.ts", import.meta.url))
+);
+/** The src/lib/site.ts a new project made from this template has. */
+const siteFileOf = (template: string): string =>
+  TEMPLATES.find(({ name }: { name: string }) => name === template)
+    .files({ siteName: "Harbor Lane Books" })
+    .find(([path]: [string]) => path === "src/lib/site.ts")[1];
+const templatesWithoutSite = [
+  "docs",
+  "landing",
+  "portfolio",
+  "shop",
+  "reports",
+  "dashboard",
+];
 
 type TagGroup = { tag: string; posts: Array<{ slug: string }> };
 
@@ -740,6 +759,62 @@ describe("add-example", () => {
       expect(result.status).toBe(1);
       expect(result.stderr).toContain("could not load src/lib/site.ts");
       expect(existsSync(join(root, "scripts/feed.ts"))).toBe(false);
+    });
+
+    it("checks every create-bascik template whose site.ts exports no SITE", () => {
+      const without: string[] = [];
+      for (const { name } of TEMPLATES)
+        if (!/^export const SITE\b/m.test(siteFileOf(name))) without.push(name);
+      expect(without.toSorted()).toEqual(templatesWithoutSite.toSorted());
+    });
+
+    it.each(templatesWithoutSite)(
+      "prints the whole SITE to add in a new %s project, and copies once it is there",
+      (template) => {
+        const site = siteFileOf(template);
+        // Two of them import from Bascik, which a new project has installed.
+        mkdirSync(join(root, "node_modules/@bascik"), { recursive: true });
+        symlinkSync(
+          fileURLToPath(new URL("../../pkg", import.meta.url)),
+          join(root, "node_modules/@bascik/bascik"),
+          "junction",
+        );
+        mkdirSync(join(root, "src/lib"), { recursive: true });
+        writeFileSync(join(root, "src/lib/site.ts"), site);
+        // The blog, as the starter site's README copies it.
+        const blog = [
+          "starter-site/src/pages/blog",
+          "starter-site/src/lib/posts.ts",
+        ];
+        const refused = add(...blog);
+        expect(refused.status).toBe(1);
+        const code = 'export const SITE = {\n  name: "Example Site",\n};\n';
+        expect(refused.stderr).toBe(
+          `add-example: the copied files read SITE from your src/lib/site.ts, which exports no SITE; nothing was written. Add this to that file, with your own values, and keep what it has now, then rerun:\n${code}`,
+        );
+        expect(existsSync(join(root, "src/pages"))).toBe(false);
+
+        writeFileSync(join(root, "src/lib/site.ts"), `${site}\n${code}`);
+        const copied = add(...blog);
+        expect(copied.status, copied.stderr).toBe(0);
+        expect(existsSync(join(root, "src/pages/blog/index.html"))).toBe(true);
+      },
+    );
+
+    it("prints a SITE with every fact the whole starter site reads, which can be pasted as it is", () => {
+      mkdirSync(join(root, "src/lib"), { recursive: true });
+      writeFileSync(join(root, "src/lib/site.ts"), siteFileOf("docs"));
+      const refused = add("starter-site", "--force");
+      expect(refused.status).toBe(1);
+      const code = refused.stderr.slice(refused.stderr.indexOf("export const"));
+      for (const fact of ["name", "tagline", "description", "email"])
+        expect(code).toMatch(new RegExp(`^  ${fact}:`, "m"));
+      writeFileSync(
+        join(root, "src/lib/site.ts"),
+        `${siteFileOf("docs")}\n${code}`,
+      );
+      const copied = add("starter-site", "--force");
+      expect(copied.status, copied.stderr).toBe(0);
     });
 
     it("asks for every field when the file exports no SITE, and by name alone when the example has no value", () => {

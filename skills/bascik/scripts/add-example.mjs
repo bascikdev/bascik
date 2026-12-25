@@ -45,7 +45,8 @@ bascik.config.ts, package.json, and README.md are printed, never copied: merge t
 
 Nothing is written when any file would overwrite a different existing file, unless you pass --force.
 A src/lib/site.ts you already have is always kept, with --force too: it holds your site's name and other facts. When
-the copied files read a fact it lacks, nothing is written and the missing lines are printed for you to add.
+the copied files read a fact it lacks, nothing is written and the missing lines are printed for you to add (the whole
+SITE object when it exports none).
 
 Options:
   --list            List every example
@@ -507,11 +508,9 @@ async function main() {
   // A field the kept file lacks would print "undefined" on a page of a build that passes, so stop here instead.
   if (keptFacts) {
     const path = show(keptFacts.destination);
-    let site;
+    let facts;
     try {
-      ({ SITE: site } = await import(
-        pathToFileURL(keptFacts.destination).href
-      ));
+      facts = await import(pathToFileURL(keptFacts.destination).href);
     } catch (error) {
       fail(
         `add-example: could not load ${path} to check it has the facts the copied files read; nothing was written. ${error.message}`,
@@ -519,13 +518,17 @@ async function main() {
     }
     const missing = missingSiteFacts(
       plan.map(({ file }) => file.content),
-      site,
+      facts.SITE,
       keptFacts.exampleSource,
     );
-    if (missing.length)
+    if (missing.length) {
+      const lines = missing.map((line) => `  ${line}`).join("\n");
       fail(
-        `add-example: the copied files read facts your ${path} lacks; nothing was written. Add these lines to the SITE object it exports, with your own values, then rerun:\n${missing.map((line) => `  ${line}`).join("\n")}`,
+        "SITE" in facts
+          ? `add-example: the copied files read facts your ${path} lacks; nothing was written. Add these lines to the SITE object it exports, with your own values, then rerun:\n${lines}`
+          : `add-example: the copied files read SITE from your ${path}, which exports no SITE; nothing was written. Add this to that file, with your own values, and keep what it has now, then rerun:\nexport const SITE = {\n${lines}\n};`,
       );
+    }
   }
 
   const conflicts = plan.filter(

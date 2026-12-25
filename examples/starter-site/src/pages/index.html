@@ -21,7 +21,13 @@
   <body>
     <page-header />
     <main id="main" class="container" data-testid="home-main">
-      <h1>Fast pages, plain HTML</h1>
+      <h1>
+        <script data-bascik-build-once type="text/typescript">
+          import { html } from "@bascik/bascik/html";
+          import { SITE } from "@/lib/site.ts";
+          export default () => html`${SITE.tagline}`;
+        </script>
+      </h1>
       <p>
         Replace this copy with what the site is for, who it is for, and the one
         thing a visitor should do next.
