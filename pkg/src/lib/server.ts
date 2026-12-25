@@ -92,7 +92,11 @@ import {
 } from "./host-guard.ts";
 import { setUnhandledRejectionPolicy } from "./crash-policy.ts";
 import { isApiPathname } from "./api-routes.ts";
-import { InvalidApiPathError, isPrivatePathname } from "./route-matching.ts";
+import {
+  InvalidApiPathError,
+  isPrivatePathname,
+  routeCouldServe,
+} from "./route-matching.ts";
 import {
   resolveResponseSecurity,
   type ResponseSecurity,
@@ -1280,10 +1284,35 @@ export const createRequestHandler = () => {
           (shownPath === "/500" ? mem.getPageExact("/404") : undefined);
         const addressPage = findAddressPage();
 
+        const openPaths = new Set(
+          [shownPath, addressPath].filter((path) => path !== null),
+        );
+        // An address with no page has a page file that could make it: one
+        // whose first build failed, or a template.
+        const couldBeAtAddress = (sourcePath: string): boolean =>
+          addressPath !== null &&
+          !findAddressPage() &&
+          routeCouldServe(getHttpPath(sourcePath), addressPath);
+        // A tab shows the errors of the pages it reloads for, and no others:
+        // the reload when the page is built again takes the error away. So an
+        // error page shows those of the page it stands in for, and a tab that
+        // names no page shows every error.
+        const showsErrorsOf = (sourcePath: string): boolean =>
+          openPaths.size === 0 ||
+          [
+            shownPath ? mem.getPageExact(shownPath) : undefined,
+            findAddressPage(),
+          ].some(
+            (page) =>
+              page && resolve(page.absolutePagePath) === resolve(sourcePath),
+          ) ||
+          couldBeAtAddress(sourcePath);
+
         const client = sseManager.addClient(
           res,
           shownPath ?? addressPath,
           shownPage ? liveReloadVersionOf(shownPage.content.toString()) : null,
+          showsErrorsOf,
         );
         if (!client) {
           // The manager was destroyed (shutdown) or filled between the check
@@ -1293,9 +1322,6 @@ export const createRequestHandler = () => {
         }
         // Tracked only once the client is registered, so every trackOpenPage
         // is paired with the untrackOpenPage in the close handler below.
-        const openPaths = new Set(
-          [shownPath, addressPath].filter((path) => path !== null),
-        );
         for (const path of openPaths) mem.trackOpenPage(path);
 
         // An error page that connects after the page it stands in for was
@@ -1334,7 +1360,12 @@ export const createRequestHandler = () => {
           relativePagePath: string;
         }) => {
           if (res.destroyed) return;
-          if (!isOpenPage(relativePagePath)) return;
+          const source = mem.getPageExact(getHttpPath(relativePagePath));
+          if (
+            !isOpenPage(relativePagePath) &&
+            !(source && couldBeAtAddress(source.absolutePagePath))
+          )
+            return;
           const gen = sseManager.getNextGeneration();
           sseManager.send(client, `data: reload ${gen}\n\n`);
         };
@@ -1419,11 +1450,14 @@ export const createRequestHandler = () => {
           // of reloading into a 404. The next stored page reloads this tab.
           const bootFailure = getBootFailure();
           if (bootFailure && !pageInMemory)
-            sseManager.send(
-              client,
-              `event: build-error\ndata: ${JSON.stringify(bootFailure)}\n\n`,
-            );
+            sseManager.sendError(client, bootFailure);
           else if (!mem.isBooting || pageInMemory) sendBootReload();
+        } else {
+          // A tab that opens a page while its last build stands failed was not
+          // there when the error went out, and shows the content from before.
+          for (const [sourcePath, buildError] of mem.buildErrors())
+            if (showsErrorsOf(sourcePath))
+              sseManager.sendError(client, buildError);
         }
         return;
       }

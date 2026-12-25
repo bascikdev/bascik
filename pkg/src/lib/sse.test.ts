@@ -264,6 +264,31 @@ describe("SseManager", () => {
     expect(frames1[0]).toContain('"file":"pages/a.html"');
   });
 
+  it("sends an error about pages only to the clients that show one of them", () => {
+    const books = makeMockRes();
+    const authors = makeMockRes();
+    sseManager.addClient(books.mockRes, "/books", null, (page) =>
+      page.endsWith("books.html"),
+    );
+    sseManager.addClient(authors.mockRes, "/authors", null, (page) =>
+      page.endsWith("authors.html"),
+    );
+    const errors = ({ writes }: { writes: string[] }) =>
+      writes.filter((w) => w.startsWith("event: build-error")).length;
+
+    eventEmitter.emit("build-error", { message: "Broken" }, [
+      "src/pages/index.html",
+      "src/pages/books.html",
+    ]);
+    expect([errors(books), errors(authors)]).toEqual([1, 0]);
+    // A mistake no page has: the terminal says it.
+    eventEmitter.emit("build-error", { message: "Broken" }, []);
+    expect([errors(books), errors(authors)]).toEqual([1, 0]);
+    // Not about pages, such as an exec script.
+    eventEmitter.emit("build-error", { message: "Broken" });
+    expect([errors(books), errors(authors)]).toEqual([2, 1]);
+  });
+
   it("closes client if write fails or client is unresponsive", () => {
     const mockRes: any = {
       destroyed: false,

@@ -404,6 +404,22 @@ describe("pages whose last build failed", () => {
     expect(mem.pagesWhoseLastBuildFailed()).toEqual([]);
   });
 
+  it("keeps the error a page's newest build failed with until the page is stored", async () => {
+    mem.recordFailedPage("test-page", { message: "Broken" });
+    // An older job that fails later says nothing about the page as it is.
+    mem.recordFailedPage("test-page");
+    mem.recordFailedPage(PAGE);
+    expect(mem.buildErrors()).toEqual([["test-page", { message: "Broken" }]]);
+    await storeSample("test-page");
+    expect(mem.buildErrors()).toEqual([]);
+  });
+
+  it("forgets a page that has nothing left to mend", () => {
+    mem.recordFailedPage(PAGE, { message: "Broken" });
+    mem.forgetFailedPage(resolve(PAGE));
+    expect(mem.pagesWhoseLastBuildFailed()).toEqual([]);
+  });
+
   it("forgets a page that was never stored when it is removed", () => {
     mem.recordFailedPage(PAGE);
     mem.recordFailedPage("pages/other.html");

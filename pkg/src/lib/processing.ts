@@ -152,10 +152,13 @@ import type {
   TranspilePageResult,
 } from "./types.ts";
 import { READY_GRACE_MS, WorkerPool } from "./worker-pool.ts";
+import type { SseBuildError } from "./sse.ts";
 import { isExitInProgress, registerExitStopper } from "./exit-stoppers.ts";
 
 import {
   PageProcessingError,
+  describeComponentLoadFailure,
+  describePageError,
   normalizePageError,
   publishBuildError,
   reportComponentLoadFailure,
@@ -205,20 +208,35 @@ const hasBuildOnceScript = (html: string): boolean =>
   findBuildOnceScript(html) !== -1;
 
 /**
- * Loads every component for a batch of pages. A failure is reported to the browser and then rethrown, so
- * callers still see it. Dev boot recognizes it (`isComponentLoadFailure`) and keeps the server up so a
- * fixed component recovers; a production build fails.
+ * Loads every component for the pages of a job. A failure stops all of them: it is remembered and reported
+ * as the failure of each page, so mending the component rebuilds them, and then rethrown, so callers still
+ * see it. Dev boot recognizes it (`isComponentLoadFailure`) and keeps the server up so a fixed component
+ * recovers; a production build fails.
  *
  * `transpilePage` has its own `listComponents()` call and does not use this. Its callers publish the error
  * themselves (`pageProcessing` reports every failure), so using it there would report each one twice.
  */
-const loadComponentList = async () => {
+const loadComponentList = async (claims: PageClaims) => {
   try {
     return await listComponents();
   } catch (error) {
-    reportComponentLoadFailure(error);
+    const pages = [...claims.generations.keys()];
+    const buildError = describeComponentLoadFailure(error);
+    await endPageBuilds(
+      claims,
+      pages.map((pagePath) => ({ pagePath, buildError })),
+      (isNewest) => reportComponentLoadFailure(error, pages.filter(isNewest)),
+    );
     throw error;
   }
+};
+
+/**
+ * Loads the components after an edit that reaches no page, so a mistake in a component that no page uses
+ * is still said, in the terminal.
+ */
+export const checkComponentsLoad = async (): Promise<void> => {
+  await loadComponentList(claimPages([]));
 };
 
 /**
@@ -453,6 +471,9 @@ export const expandPageToJobs = async (
   }
   recordTemplateRoutes(pagePath, generation, templateRoutesFromResult(result));
   if (!result.routes || result.routes.length === 0) {
+    // Nothing will be stored to say that an earlier error is mended.
+    if (generation === undefined || isCurrentGeneration(pagePath, generation))
+      mem.forgetFailedPage(pagePath);
     const prevGenerated = templateToGeneratedRelativePaths.get(pagePath);
     if (prevGenerated) {
       for (const staleRel of prevGenerated) {
@@ -649,6 +670,65 @@ const bumpPageGeneration = (absolutePagePath: string): void => {
   pageGenerations.set(key, (pageGenerations.get(key) ?? 0) + 1);
 };
 
+/** The generations a job claimed, by page as the job names it, and the component edits it may have read. */
+interface PageClaims {
+  generations: ReadonlyMap<string, number>;
+  /** `componentEditCount` when the job claimed its pages. */
+  componentEdits: number;
+}
+
+const claimPages = (pagePaths: string[]): PageClaims => ({
+  generations: new Map(
+    pagePaths.map((pagePath) => [pagePath, nextPageGeneration(pagePath)]),
+  ),
+  componentEdits: componentEditCount,
+});
+
+/** Whether no newer job has claimed the page since this one did. */
+const isNewestJob = (claims: PageClaims, pagePath: string): boolean => {
+  const generation = claims.generations.get(pagePath);
+  return generation === undefined || isCurrentGeneration(pagePath, generation);
+};
+
+// Component edits the dev server has taken in: each file's newest one, by its
+// place in the count. At most one entry per component file.
+let componentEditCount = 0;
+const componentEdits = new Map<string, number>();
+
+/** The pages an edited component file reaches, as of the pages' last builds. */
+const pagesReachedByComponentFile = (path: string): string[] => [
+  ...mem.pagesThisComponentIsUsedOn(basename(path).split(".")[0].toLowerCase()),
+  ...pagesImportingStylesheet(path),
+  ...mem.pagesDependentOnFile(path),
+  ...mem.pagesWhoseLastBuildFailed(),
+];
+
+/**
+ * Rebuilds the pages of an ending job that a component edit missed: the edit
+ * came while the job ran, and only the job's own outcome (stored, or failed)
+ * says that the page uses the component. Without this the page keeps the old
+ * component, or its error, until the next save. Resolves true when it rebuilt
+ * any. Pages a newer job has claimed are left to that job.
+ */
+const rebuildPagesMissedByEdits = async (
+  claims: PageClaims,
+): Promise<boolean> => {
+  if (claims.componentEdits === componentEditCount) return false;
+  const reached = new Set(
+    [...componentEdits]
+      .filter(([, edit]) => edit > claims.componentEdits)
+      .flatMap(([path]) => pagesReachedByComponentFile(path))
+      .map(pageGenKey),
+  );
+  const missed = [...claims.generations.keys()].filter(
+    (pagePath) =>
+      reached.has(pageGenKey(pagePath)) && isNewestJob(claims, pagePath),
+  );
+  if (missed.length === 0) return false;
+  await processPageBatch(missed);
+  return true;
+};
+
 const queueTranspiledPageWrite = (result: PageWriteInput): Promise<void> => {
   const pagePath = result.absolutePagePath;
   const current = pageProcessingQueues.get(pagePath) ?? Promise.resolve();
@@ -710,7 +790,9 @@ export const pageWriteIdle = async (
 };
 
 /**
- * Reports page errors as {@link reportPageErrors} does, after remembering each failed page in dev.
+ * Ends a job's pages: remembers each one that failed, rebuilds those a component edit missed, and calls
+ * `report`, which says which pages this job is still the newest for. Resolves true when it rebuilt any.
+ *
  * A page that fails during component expansion (a cycle, a component build script that throws) is
  * never stored, so no component index names it; remembering it lets a component edit rebuild it
  * (finding 40). It is recorded first because a compile scope makes the report throw.
@@ -719,22 +801,38 @@ export const pageWriteIdle = async (
  * read the newest files and reports for itself. Reported late, it would open the error overlay on a
  * page that has already loaded without the mistake, and nothing would take it away.
  */
-const reportAndRememberPageErrors = (
-  pageErrors: PageProcessingError[],
-  /** The generation the failed job claimed for each page. */
-  claimed: ReadonlyMap<string, number>,
-) => {
-  if (BascikConfig.isBuild) return reportPageErrors(pageErrors);
-  for (const error of pageErrors) mem.recordFailedPage(error.pagePath);
-  reportPageErrors(
-    pageErrors.filter(({ pagePath }) => {
-      const generation = claimed.get(pagePath);
-      return (
-        generation === undefined || isCurrentGeneration(pagePath, generation)
-      );
-    }),
-  );
+const endPageBuilds = async (
+  claims: PageClaims,
+  failures: { pagePath: string; buildError: SseBuildError }[],
+  report: (isNewest: (pagePath: string) => boolean) => void,
+): Promise<boolean> => {
+  if (BascikConfig.isBuild) {
+    report(() => true);
+    return false;
+  }
+  const isNewest = (pagePath: string) => isNewestJob(claims, pagePath);
+  for (const { pagePath, buildError } of failures)
+    mem.recordFailedPage(pagePath, isNewest(pagePath) ? buildError : undefined);
+  // Claims the pages at once, so their errors are then superseded.
+  const rebuilt = rebuildPagesMissedByEdits(claims);
+  report(isNewest);
+  return rebuilt;
 };
+
+/** {@link endPageBuilds} for a job whose pages failed one by one, or not at all. */
+const endPageBuildsWithErrors = (
+  claims: PageClaims,
+  pageErrors: PageProcessingError[],
+): Promise<boolean> =>
+  endPageBuilds(
+    claims,
+    pageErrors.map((error) => ({
+      pagePath: error.pagePath,
+      buildError: describePageError(error),
+    })),
+    (isNewest) =>
+      reportPageErrors(pageErrors.filter(({ pagePath }) => isNewest(pagePath))),
+  );
 
 export const processPageBatch = async (
   pageInputs: (string | PageJob)[],
@@ -744,16 +842,16 @@ export const processPageBatch = async (
   /** Receives every page's build-script counts, for the boot summary line. */
   scriptStats?: BuildScriptStats,
   /**
-   * Generations the caller claimed for some pages before it read them; those
-   * pages are not claimed again here.
+   * What the caller claimed for some pages before it read them; those pages
+   * are not claimed again here.
    */
-  claimed?: ReadonlyMap<string, number>,
+  claimed?: PageClaims,
 ): Promise<string[]> => {
   // A shared syntax checker that stopped in an earlier build gets a fresh start.
   resetModuleCheckerForBuild();
   const pageErrors = [...initialPageErrors];
   if (pageInputs.length === 0) {
-    reportAndRememberPageErrors(pageErrors, claimed ?? new Map());
+    await endPageBuildsWithErrors(claimed ?? claimPages([]), pageErrors);
     return [];
   }
 
@@ -763,11 +861,15 @@ export const processPageBatch = async (
   // a newer edit that already became visible. Claiming at dispatch time (in
   // runJob) would let a deletion or newer request that runs first take a LOWER
   // number and reverse the ordering.
-  const pagesClaimed = new Map<string, number>();
+  const pagesClaimed = new Map(claimed?.generations);
+  const claims: PageClaims = {
+    generations: pagesClaimed,
+    componentEdits: claimed?.componentEdits ?? componentEditCount,
+  };
   const claimPage = (pagePath: string): number => {
     let gen = pagesClaimed.get(pagePath);
     if (gen === undefined) {
-      gen = claimed?.get(pagePath) ?? nextPageGeneration(pagePath);
+      gen = nextPageGeneration(pagePath);
       pagesClaimed.set(pagePath, gen);
     }
     return gen;
@@ -780,7 +882,7 @@ export const processPageBatch = async (
     }
   }
 
-  if (!componentList) componentList = await loadComponentList();
+  if (!componentList) componentList = await loadComponentList(claims);
   if (globalStylesHtml === undefined)
     globalStylesHtml = await resolveInlineStylesHtml();
 
@@ -815,7 +917,7 @@ export const processPageBatch = async (
     }
   }
   if (jobs.length === 0) {
-    reportAndRememberPageErrors(pageErrors, pagesClaimed);
+    await endPageBuildsWithErrors(claims, pageErrors);
     return [];
   }
 
@@ -945,7 +1047,7 @@ export const processPageBatch = async (
     }
   }
 
-  reportAndRememberPageErrors(pageErrors, pagesClaimed);
+  await endPageBuildsWithErrors(claims, pageErrors);
 
   return results
     .map((r) => r?.relativePagePath ?? null)
@@ -956,27 +1058,21 @@ export const selectivelyProcessPagesForWatchPath = async (
   changedPath?: string,
 ): Promise<void> => {
   invalidateComponentListCache();
-  const [pages, componentList, globalStylesHtml] = await Promise.all([
-    listPages(),
-    loadComponentList(),
-    resolveInlineStylesHtml(),
-  ]);
-  const pageList = pages ?? [];
-
-  let pagesToProcess = pageList;
-  if (changedPath) {
-    const dependentPages = mem.pagesDependentOnFile(changedPath);
-    if (dependentPages.length > 0) {
-      // The component list was invalidated above; a component build script
-      // may read the edited file, and for a component met only in script
-      // output only the manifest build ran it (D6, as in watch-source.ts).
-      pagesToProcess = componentsHaveBuildScripts()
-        ? withRequestRenderedPages(dependentPages)
-        : dependentPages;
-    }
+  const dependentPages = changedPath
+    ? mem.pagesDependentOnFile(changedPath)
+    : [];
+  if (dependentPages.length === 0) {
+    await processPageBatch((await listPages()) ?? []);
+    return;
   }
-
-  await processPageBatch(pagesToProcess, componentList, globalStylesHtml);
+  // The component list was invalidated above; a component build script may
+  // read the edited file, and for a component met only in script output only
+  // the manifest build ran it (D6, as in watch-source.ts).
+  await processPageBatch(
+    componentsHaveBuildScripts()
+      ? withRequestRenderedPages(dependentPages)
+      : dependentPages,
+  );
 };
 
 /**
@@ -1025,18 +1121,15 @@ export const selectivelyProcessPages = async (path: string): Promise<void> => {
   invalidateComponentListCache();
   const rawFileName = basename(path);
   if (!rawFileName || rawFileName.startsWith(".")) return;
-  const componentName = rawFileName.split(".")[0].toLowerCase();
-  if (!componentName) return;
+  componentEdits.set(path, ++componentEditCount);
   // A stylesheet that is not itself a component's companion still reaches the
   // pages of every component that imports it, and a module colocated in a
   // component folder (`faq-list/faqs.ts`, named after no component) reaches
   // every page whose scripts imported it.
-  const pagesToTranspile = withRequestRenderedPages([
-    ...mem.pagesThisComponentIsUsedOn(componentName),
-    ...pagesImportingStylesheet(path),
-    ...mem.pagesDependentOnFile(path),
-    ...mem.pagesWhoseLastBuildFailed(),
-  ]);
+  const pagesToTranspile = withRequestRenderedPages(
+    pagesReachedByComponentFile(path),
+  );
+  if (pagesToTranspile.length === 0) return checkComponentsLoad();
   // Enter the batch immediately so it claims each affected page generation at
   // the component event boundary. Loading components and global styles inside
   // processPageBatch happens only after those claims. Otherwise a newer direct
@@ -1306,27 +1399,24 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
     // rebuild for that page, and one that came earlier, whose job may still
     // be compiling what it read then, is superseded by it: this rebuild
     // reads after it.
-    const generations = new Map(
-      pageList.map((pagePath) => [pagePath, nextPageGeneration(pagePath)]),
-    );
-    return { pageList, pool, generations };
+    return { pageList, pool, claims: claimPages(pageList) };
   });
   const phase: PagePoolPhase = { listed };
   if (useWorkers) pagePoolPhases.add(phase);
   let pageList: string[];
   let pool: PagePool | null;
-  let generations: Map<string, number>;
+  let claims: PageClaims;
   let componentList: ComponentList;
   let globalStylesHtml: string;
   try {
-    [{ pageList, pool, generations }, componentList, globalStylesHtml] =
+    [{ pageList, pool, claims }, componentList, globalStylesHtml] =
       await Promise.all([
         listed,
         // Loaded only once the pages are listed and their generations taken:
         // a component edit that lands while it loads then claims after this
         // rebuild and supersedes it, instead of the rebuild claiming over the
         // edit and storing the old component.
-        listed.then(() => loadComponentList()),
+        listed.then(({ claims }) => loadComponentList(claims)),
         resolveInlineStylesHtml(),
       ]);
   } catch (error) {
@@ -1375,7 +1465,7 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
           return await expandPageToJobs(
             pagePath,
             scriptStats,
-            generations.get(pagePath),
+            claims.generations.get(pagePath),
           );
         } catch (error) {
           expansionErrors.push(
@@ -1420,10 +1510,6 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
     ];
     const results: PageWorkerResult[] = [];
     const pageErrors: PageProcessingError[] = [...expansionErrors];
-    // Claimed when the pages were listed (above). A worker result is
-    // published only if its generation is still the latest when it lands.
-    const pagesClaimed = generations;
-
     // Apply main-thread side effects for one worker result. The page bytes
     // arrived as a transferred ArrayBuffer (prompt 86); wrap them in a Buffer
     // view (no copy) and hand that view to the store and the disk writer.
@@ -1432,7 +1518,9 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
       job: PageJob,
     ): Promise<PageWorkerResult | null> => {
       try {
-        const generation = pagesClaimed.get(job.pagePath)!;
+        // Claimed when the pages were listed (above). A worker result is
+        // published only if its generation is still the latest when it lands.
+        const generation = claims.generations.get(job.pagePath)!;
         const result = await pool.run(job);
         // The worker counted its own scripts; the summary is printed here.
         if (result?.buildScripts)
@@ -1556,7 +1644,7 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
       startManifestFromSources();
       await compiled;
 
-      reportAndRememberPageErrors(pageErrors, pagesClaimed);
+      await endPageBuildsWithErrors(claims, pageErrors);
     } finally {
       // Always terminate — otherwise a rejected job leaves worker threads
       // alive and the CLI hangs on exit instead of reporting the failure.
@@ -1577,7 +1665,7 @@ export const processAllPages = async (options?: { useWorkers?: boolean }) => {
       globalStylesHtml,
       expansionErrors,
       scriptStats,
-      generations,
+      claims,
     );
   }
 
@@ -1629,7 +1717,8 @@ export const pageProcessing = (
   // older page write or reads source. A broad component rebuild that was
   // observed earlier must not claim ownership after this newer page event and
   // publish stale source over it merely because the direct job was queued.
-  const generation = nextPageGeneration(pagePath);
+  const claims = claimPages([pagePath]);
+  const generation = claims.generations.get(pagePath)!;
   const current = pageProcessingQueues.get(pagePath) ?? Promise.resolve();
   let resolveAvailable!: (relativePagePath: string | undefined) => void;
   let rejectAvailable!: (error: unknown) => void;
@@ -1697,6 +1786,7 @@ export const pageProcessing = (
             publishTranspiled({ relativePagePath }, () =>
               isCurrentGeneration(pagePath, generation),
             );
+            await rebuildPagesMissedByEdits(claims);
             resolveAvailable(relativePagePath);
             return relativePagePath;
           }
@@ -1718,21 +1808,34 @@ export const pageProcessing = (
           globalStylesHtml,
           [],
           undefined,
-          new Map([[pagePath, generation]]),
+          claims,
         );
         resolveAvailable(relativePaths[0]);
         return relativePaths[0];
       } catch (error) {
-        // Not when a newer job has claimed the page: see
-        // `reportAndRememberPageErrors`.
-        if (
-          !BascikConfig.isBuild &&
-          isCurrentGeneration(pagePath, generation)
-        ) {
-          publishBuildError(normalizePageError(pagePath, error));
+        let failure = error;
+        try {
+          // A component mended while this save was building: the page was
+          // built again without the mistake, and that build reported for
+          // itself.
+          const pageError = normalizePageError(pagePath, error);
+          const rebuilt = await endPageBuilds(
+            claims,
+            [{ pagePath, buildError: describePageError(pageError) }],
+            (isNewest) => {
+              if (!BascikConfig.isBuild && isNewest(pagePath))
+                publishBuildError(pageError);
+            },
+          );
+          if (rebuilt) {
+            resolveAvailable(undefined);
+            return undefined;
+          }
+        } catch (newerError) {
+          failure = newerError;
         }
-        rejectAvailable(error);
-        throw error;
+        rejectAvailable(failure);
+        throw failure;
       }
     })
     .finally(() => {

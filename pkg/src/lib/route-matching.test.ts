@@ -4,8 +4,24 @@ import {
   hasHiddenSegment,
   isBascikFolderName,
   matchApiRoute,
+  routeCouldServe,
   WELL_KNOWN_SEGMENT,
 } from "./route-matching.ts";
+
+describe("routeCouldServe", () => {
+  it.each([
+    ["/books", "/books", true],
+    ["/books/", "/books", true],
+    ["/", "/", true],
+    ["/books/[slug]", "/books/emma", true],
+    ["/books/[slug]", "/books", false],
+    ["/books/[slug]", "/authors/austen", false],
+    ["/books/[slug]", "/books/emma/reviews", false],
+    ["/books", "/authors", false],
+  ])("%s at %s: %s", (route, path, could) => {
+    expect(routeCouldServe(route, path)).toBe(could);
+  });
+});
 
 describe("isBascikFolderName", () => {
   it.each([

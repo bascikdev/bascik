@@ -12,6 +12,7 @@ import {
 } from "./event-stream.ts";
 import { isExitInProgress } from "./exit-stoppers.ts";
 import { isHeldPublicationCurrent } from "./compilation-events.ts";
+import { pagesOfFailure } from "./page-diagnostics.ts";
 import {
   nativeClock,
   type FrameworkClock,
@@ -63,12 +64,16 @@ export const createSourceCycle = (options: {
     // A failing exec script is named by its entry. A compile failure may carry the file and line of the
     // build script that threw, found through the wrappers the compile scope puts around it.
     const location = entry ? undefined : locateBuildError(error);
-    options.emitter.emit("build-error", {
-      code: entry ? "exec" : errorCodeOf(error),
-      message: error instanceof Error ? error.message : String(error),
-      file: entry?.script,
-      ...(location ?? {}),
-    });
+    options.emitter.emit(
+      "build-error",
+      {
+        code: entry ? "exec" : errorCodeOf(error),
+        message: error instanceof Error ? error.message : String(error),
+        file: entry?.script,
+        ...(location ?? {}),
+      },
+      pagesOfFailure(error),
+    );
   };
   const runEntry = async (entry: ExecEntry) => {
     try {

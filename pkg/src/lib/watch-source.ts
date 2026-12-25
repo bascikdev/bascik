@@ -15,7 +15,12 @@ import {
 } from "./components.ts";
 import { mem } from "./mem.ts";
 import { getHttpPath } from "./paths.ts";
-import { processAllPages, processPageBatch, removePage } from "./processing.ts";
+import {
+  checkComponentsLoad,
+  processAllPages,
+  processPageBatch,
+  removePage,
+} from "./processing.ts";
 import {
   copyStaticAssets,
   copyReplicatePath,
@@ -216,6 +221,7 @@ export const watchSourceCycles = async (
             if (staticAssetsInvalidated) await copyStaticAssets();
             if (all) await processAllPages();
             else if (pages.size) await processPageBatch([...pages]);
+            else if (shouldInvalidateComponents) await checkComponentsLoad();
           } catch (error) {
             if (pagesRootRemoval.isMissing()) return;
             throw error;

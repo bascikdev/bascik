@@ -8,6 +8,11 @@ import {
 } from "./compilation-events.ts";
 import { BuildScriptError } from "./build-error.ts";
 import {
+  PageProcessingAggregateError,
+  PageProcessingError,
+  reportComponentLoadFailure,
+} from "./page-diagnostics.ts";
+import {
   markShutdownStarted,
   resetShutdownStateForTests,
 } from "./exit-stoppers.ts";
@@ -49,6 +54,55 @@ describe("source-owned phase cycles", () => {
       [{ relativePagePath: "2.html" }],
     ]);
     cycle.close();
+  });
+
+  it.each([
+    {
+      name: "pages that failed",
+      failure: () =>
+        new PageProcessingAggregateError([
+          new PageProcessingError("src/pages/books.html", "expand", "bad"),
+          new PageProcessingError("src/pages/authors.html", "expand", "bad"),
+        ]),
+      pages: ["src/pages/books.html", "src/pages/authors.html"],
+    },
+    {
+      name: "pages stopped by a component that does not load",
+      failure: () => {
+        const failure = new Error("bad component");
+        reportComponentLoadFailure(failure, ["src/pages/books.html"]);
+        return failure;
+      },
+      pages: ["src/pages/books.html"],
+    },
+    {
+      name: "no pages",
+      failure: () => new Error("EACCES"),
+      pages: undefined,
+    },
+  ])("says which pages a compile failure is about: $name", async (failing) => {
+    vi.useFakeTimers();
+    const emitter = new EventEmitter();
+    const reported: unknown[] = [];
+    emitter.on("build-error", (_error, pages) => reported.push(pages));
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const cycle = createSourceCycle({
+      entries: [],
+      run: vi.fn(),
+      emitter,
+      compile: async () => {
+        throw failing.failure();
+      },
+    });
+    cycle.enqueue("src/components/x.html");
+    await vi.advanceTimersByTimeAsync(50);
+    await cycle.idle();
+    expect(reported).toEqual([failing.pages]);
+    cycle.close();
+    consoleError.mockRestore();
+    vi.useRealTimers();
   });
 
   it("reports a located build-error when compilation fails inside a component build script", async () => {
@@ -520,7 +574,10 @@ describe("source-owned phase cycles", () => {
           await cycle.idle();
           expect(current.postStarted).toBe(false);
           expect(testErrorListener.mock.calls).toEqual([
-            [{ code: "other", message: failure.message, file: undefined }],
+            [
+              { code: "other", message: failure.message, file: undefined },
+              undefined,
+            ],
           ]);
           expect(emittedPublications).toEqual(expectedPublications);
         } else {
@@ -549,7 +606,10 @@ describe("source-owned phase cycles", () => {
       expect(parallelTasks).toHaveLength(101);
       expect(emittedPublications).toHaveLength(100);
       expect(testErrorListener.mock.calls).toEqual([
-        [{ code: "other", message: failure.message, file: undefined }],
+        [
+          { code: "other", message: failure.message, file: undefined },
+          undefined,
+        ],
       ]);
       expect(consoleSpy.mock.calls).toEqual([
         ["[bascik] source cycle error:", failure],

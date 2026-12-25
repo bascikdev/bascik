@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   components: vi.fn(),
   planPages: vi.fn(),
   failedPages: vi.fn(),
+  checkComponents: vi.fn(),
   buildScripts: vi.fn(),
   importers: vi.fn(),
   clear: vi.fn(),
@@ -63,6 +64,7 @@ vi.mock("./exec.ts", async (importOriginal) => ({
 vi.mock("./processing.ts", () => ({
   processAllPages: mocks.all,
   processPageBatch: mocks.batch,
+  checkComponentsLoad: mocks.checkComponents,
   removePage: mocks.remove,
 }));
 // Every member watch-source.ts and pages-root-removal.ts read. A missing one
@@ -390,6 +392,19 @@ describe("source observer and phase queue integration", () => {
     expect(mocks.batch).toHaveBeenCalledExactlyOnceWith([
       inPages("index.html"),
     ]);
+  });
+
+  it("loads the components when one that no page uses changes, so its mistakes are said", async () => {
+    await watchSourceCycles(vi.fn());
+    eventEmitter.emit("boot-done");
+    mocks.checkComponents.mockClear();
+    mocks.deps.mockReturnValue([]);
+    watcher.emit("all", "change", inPages("index.html"));
+    await vi.advanceTimersByTimeAsync(50);
+    expect(mocks.checkComponents).not.toHaveBeenCalled();
+    watcher.emit("all", "change", resolve("src/components/unused.html"));
+    await vi.advanceTimersByTimeAsync(50);
+    expect(mocks.checkComponents).toHaveBeenCalledOnce();
   });
 
   it("rebuilds a page whose last build failed when a component file changes, though no index names it (finding 40)", async () => {

@@ -185,6 +185,8 @@ Because no job reads its inputs before it claims, the job that claimed last read
 
 A job that fails follows the same rule: its error reaches the overlay only if its generation is still the latest, because the newer job reports for itself.
 
+A component edit finds its pages by what their last build used, so it misses a page whose running build is the first to use the component. When a job ends, stored or failed, it looks up again the component edits that arrived after its claim and rebuilds the pages they missed.
+
 The disk-write queue is versioned:
 
 - A queued write carries its page's generation and is skipped if that generation is superseded.

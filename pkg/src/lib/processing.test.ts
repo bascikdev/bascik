@@ -125,6 +125,7 @@ vi.mock("./mem.js", () => ({
     recordFailedDependencies: vi.fn(),
     clearFailedDependencies: vi.fn(),
     recordFailedPage: vi.fn(),
+    forgetFailedPage: vi.fn(),
     pagesWhoseLastBuildFailed: vi.fn(() => []),
     openPages: [] as string[],
     trackOpenPage: vi.fn(),
@@ -2804,6 +2805,7 @@ describe("processAllPages – side effects", () => {
     expect(mem.recordFailedPage).toHaveBeenCalledTimes(1);
     expect(mem.recordFailedPage).toHaveBeenCalledWith(
       expect.stringMatching(/src\/pages\/broken\.html$/),
+      expect.objectContaining({ message: expect.any(String) }),
     );
     errorSpy.mockRestore();
   });
@@ -2821,6 +2823,7 @@ describe("processAllPages – side effects", () => {
     ).rejects.toThrow("validate markup");
     expect(mem.recordFailedPage).toHaveBeenCalledWith(
       expect.stringMatching(/scoped-broken\.html$/),
+      expect.objectContaining({ message: expect.any(String) }),
     );
   });
 
@@ -3456,13 +3459,26 @@ describe("component load failures (a component build script that throws)", () =>
 
     const errors = await emitted();
     expect(errors).toHaveLength(1);
-    expect(errors[0][1]).toEqual({
+    const shown = {
       message: expect.stringContaining("Strin is not defined"),
       code: "build-script",
       file: "components/site-footer.html",
       line: 37,
       column: 16,
-    });
+    };
+    expect(errors[0].slice(1)).toEqual([shown, ["src/pages/index.html"]]);
+    // Remembered as this page's failure, so mending the component rebuilds it.
+    expect(mem.recordFailedPage).toHaveBeenCalledWith(
+      "src/pages/index.html",
+      shown,
+    );
+  });
+
+  it("says the mistake in a component that no page uses, for the terminal alone", async () => {
+    await expect(
+      selectivelyProcessPages("src/components/site-footer.html"),
+    ).rejects.toBeInstanceOf(BuildScriptError);
+    expect((await emitted()).map(([, , pages]) => pages)).toEqual([[]]);
   });
 
   it("publishes for the processAllPages path that a newly added component takes", async () => {
@@ -3482,7 +3498,9 @@ describe("component load failures (a component build script that throws)", () =>
     await expect(
       selectivelyProcessPagesForWatchPath("nav.mjs"),
     ).rejects.toBeInstanceOf(BuildScriptError);
-    expect(await emitted()).toHaveLength(1);
+    expect((await emitted()).map(([, , pages]) => pages)).toEqual([
+      ["src/pages/index.html"],
+    ]);
   });
 
   it("publishes a message-only build-error for a failure that has no location", async () => {

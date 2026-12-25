@@ -16,6 +16,7 @@
  *   npx playwright test --config e2e/playwright.dev.config.ts
  */
 import { test, expect, type Page } from "@playwright/test";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -1284,6 +1285,110 @@ test.describe("Dev Server Live-Reload & Watch Engine", () => {
 
     await tab1.close();
     await tab2.close();
+  });
+
+  test("a build error shows only on the tabs of its own page, also one opened later, and leaves them all when it is mended", async ({
+    context,
+  }) => {
+    const [tab, later, other] = [
+      await context.newPage(),
+      await context.newPage(),
+      await context.newPage(),
+    ];
+    const overlayOf = (page: Page) =>
+      page.getByTestId("bascik-build-error-overlay");
+    await tab.goto("/scope-test");
+    // The connection of a tab that loads takes a moment; its first message
+    // says that the server knows the tab.
+    const connected = other.waitForResponse("**/bascik-live-reload*");
+    await other.goto("/isolation-test");
+    await connected;
+    await other.evaluate(() => {
+      document.documentElement.dataset.untouched = "yes";
+    });
+
+    await writeFile(
+      pagePath,
+      originalPageContent.replace(/<body>[\s\S]*<\/body>/, "<body></body>"),
+      "utf8",
+    );
+    await expect(overlayOf(tab)).toBeVisible({ timeout: 15000 });
+    // It still shows the content from before the mistake, so it says so.
+    await later.goto("/scope-test");
+    await expect(overlayOf(later)).toBeVisible({ timeout: 15000 });
+    await expect(overlayOf(other)).toHaveCount(0);
+
+    await writeFile(pagePath, originalPageContent, "utf8");
+    await expect(overlayOf(tab)).toHaveCount(0, { timeout: 15000 });
+    await expect(overlayOf(later)).toHaveCount(0, { timeout: 15000 });
+    await expect(overlayOf(other)).toHaveCount(0);
+    await expect(other.locator("html")).toHaveAttribute(
+      "data-untouched",
+      "yes",
+    );
+    for (const page of [tab, later, other]) await page.close();
+  });
+
+  test("a component mended while a page that starts to use it is building: the page catches up without another save", async ({
+    page,
+  }) => {
+    const gate = await mkdtemp(join(tmpdir(), "bascik-mended-while-building-"));
+    const started = join(gate, "started");
+    const release = join(gate, "release");
+    try {
+      // A new component rebuilds every page. This one contains itself, which
+      // fails each page that uses it.
+      const { reload } = await subscribeToServerReload("/isolation-test");
+      await writeFile(
+        dynamicCreatedCompPath,
+        "<p>broken</p><dynamic-created-comp></dynamic-created-comp>\n",
+        "utf8",
+      );
+      await reload;
+      await page.goto("/isolation-test");
+
+      // The page's build waits in its build script until the test lets it go.
+      await writeFile(
+        secondPagePath,
+        originalSecondPageContent.replace(
+          "</body>",
+          () => `<dynamic-created-comp></dynamic-created-comp>
+<script data-bascik-build>
+  import { existsSync, writeFileSync } from "node:fs";
+  export default async () => {
+    writeFileSync(${JSON.stringify(started)}, "");
+    while (!existsSync(${JSON.stringify(release)}))
+      await new Promise((done) => setTimeout(done, 20));
+    return "";
+  };
+</script>
+</body>`,
+        ),
+        "utf8",
+      );
+      await expect
+        .poll(() => existsSync(started), { timeout: 15000 })
+        .toBe(true);
+      await writeFile(
+        dynamicCreatedCompPath,
+        '<p data-testid="mended-while-building">mended</p>\n',
+        "utf8",
+      );
+      // Longer than the watcher takes to report the edit.
+      await page.waitForTimeout(1000);
+      await writeFile(release, "");
+
+      await expect(page.getByTestId("mended-while-building")).toHaveText(
+        "mended",
+        { timeout: 15000 },
+      );
+      await expect(page.getByTestId("bascik-build-error-overlay")).toHaveCount(
+        0,
+      );
+    } finally {
+      await writeFile(release, "");
+      await rm(gate, { recursive: true, force: true });
+    }
   });
 
   // ── 9. Missing-import recovery: creating a previously missing helper rebuilds the page ──

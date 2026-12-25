@@ -102,10 +102,12 @@ vi.mock("./mem.js", () => ({
     removePage: vi.fn(),
     removeByRelativePath: vi.fn(),
     pagesThisComponentIsUsedOn: vi.fn(() => []),
+    pagesWithServerScriptPlan: vi.fn(() => []),
     pagesDependentOnFile: vi.fn(() => []),
     recordFailedDependencies: vi.fn(),
     clearFailedDependencies: vi.fn(),
     recordFailedPage: vi.fn(),
+    forgetFailedPage: vi.fn(),
     pagesWhoseLastBuildFailed: vi.fn(() => []),
     openPages: [] as string[],
     trackOpenPage: vi.fn(),
@@ -329,13 +331,17 @@ describe("processAllPages – worker failures in dev", () => {
     )();
     await processAllPages({ useWorkers: true });
     const { eventEmitter } = await import("./events.ts");
-    expect(eventEmitter.emit).toHaveBeenCalledWith("build-error", {
-      message: `transpile page: ${message}`,
-      code: "build-script",
-      file: "components/site-footer.html",
-      line: 7,
-      column: 3,
-    });
+    expect(eventEmitter.emit).toHaveBeenCalledWith(
+      "build-error",
+      {
+        message: `transpile page: ${message}`,
+        code: "build-script",
+        file: "components/site-footer.html",
+        line: 7,
+        column: 3,
+      },
+      [PAGE_PATH],
+    );
     const printed = vi.mocked(console.error).mock.calls.flat().join("\n");
     expect(printed).toContain("transpile page:");
     expect(printed).not.toContain("worker transpile");
@@ -1831,9 +1837,11 @@ describe("dynamic routes pipeline expansion", () => {
     const { rm } = await import("node:fs/promises");
     (rm as ReturnType<typeof vi.fn>).mockClear();
 
+    vi.mocked(mem.forgetFailedPage).mockClear();
     await pageProcessing(templatePath, {});
     spy2.mockRestore();
 
+    expect(mem.forgetFailedPage).toHaveBeenCalledWith(templatePath);
     expect(mem.removeByRelativePath).toHaveBeenCalledWith("pages/blog/x.html");
     expect(mem.removeByRelativePath).toHaveBeenCalledWith("pages/blog/y.html");
     expect(rm).toHaveBeenCalledWith(expect.stringContaining("x.html"));
@@ -2166,6 +2174,11 @@ describe("monotonic dev publication & concurrency overlap", () => {
         first.fail();
         await broken;
         expect(await published()).toEqual(["transpiled"]);
+        // Nor kept for a tab that opens the page later.
+        expect(mem.recordFailedPage).toHaveBeenLastCalledWith(
+          PAGE_ABS,
+          undefined,
+        );
       });
 
       it(`${name}: is published while it is the newest`, async () => {
@@ -2242,6 +2255,240 @@ describe("monotonic dev publication & concurrency overlap", () => {
       fail(new Error("Broken"));
       await broken;
       expect(await published()).toEqual(["transpiled"]);
+    });
+  });
+
+  // Only a page's own build says which components it uses now. An edit that
+  // comes while it is still building does not find the page, so the page kept
+  // its error, or the component as it was, until the next save.
+  describe("a component edited while a page that starts to use it is building", () => {
+    const PAGE = "<!DOCTYPE html><html><body><h1>Books</h1></body></html>";
+    const editCard = () => selectivelyProcessPages("src/components/card.html");
+    /** What the browser was told, in order. */
+    const published = async () => {
+      const { eventEmitter } = await import("./events.ts");
+      return (eventEmitter.emit as ReturnType<typeof vi.fn>).mock.calls.map(
+        ([event]) => event,
+      );
+    };
+    /** The first compile waits, then ends as told; later ones pass. */
+    const firstCompile = async () => {
+      const { executeBuildScripts } = await import("./build-scripts.ts");
+      let end!: (failure?: Error) => void;
+      const started = new Promise<void>((begun) =>
+        (
+          executeBuildScripts as ReturnType<typeof vi.fn>
+        ).mockImplementationOnce((html: string) => {
+          begun();
+          return new Promise((done, fail) => {
+            end = (failure) => (failure ? fail(failure) : done(html));
+          });
+        }),
+      );
+      return { started, end: (failure?: Error) => end(failure) };
+    };
+
+    beforeEach(async () => {
+      vi.mocked(readFile).mockReset();
+      vi.mocked(readFile).mockResolvedValue(PAGE);
+      vi.mocked(listPages).mockResolvedValue([PAGE_ABS]);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const componentsModule = await import("./components.ts");
+      vi.spyOn(componentsModule, "listComponents").mockResolvedValue({});
+      // The index as the real store keeps it: a page is found by what its
+      // last build used, or because that build failed.
+      const failed = new Set<string>();
+      let usesCard = false;
+      vi.mocked(mem.recordFailedPage).mockImplementation((page) => {
+        failed.add(page);
+      });
+      vi.mocked(mem.storePage).mockImplementation(async (page) => {
+        failed.delete(page.absolutePagePath);
+        usesCard = true;
+      });
+      vi.mocked(mem.pagesWhoseLastBuildFailed).mockImplementation(() => [
+        ...failed,
+      ]);
+      vi.mocked(mem.pagesThisComponentIsUsedOn).mockImplementation((name) =>
+        usesCard && name === "card" ? [PAGE_REL] : [],
+      );
+    });
+    afterEach(() => {
+      vi.mocked(console.error).mockRestore();
+      vi.mocked(mem.recordFailedPage).mockReset();
+      vi.mocked(mem.storePage).mockReset();
+      vi.mocked(mem.pagesWhoseLastBuildFailed).mockReset().mockReturnValue([]);
+      vi.mocked(mem.pagesThisComponentIsUsedOn).mockReset().mockReturnValue([]);
+    });
+
+    const jobs = {
+      "a page save": () => pageProcessing(PAGE_ABS),
+      "a rebuild of some pages": () => processPageBatch([PAGE_ABS]),
+      "a full rebuild": () => processAllPages({ useWorkers: false }),
+    };
+    for (const [name, job] of Object.entries(jobs)) {
+      it(`${name} that fails: the page is built again, and the old error is not shown`, async () => {
+        const first = await firstCompile();
+        const building = job();
+        await first.started;
+        await editCard();
+        first.end(new Error("Broken"));
+        await building;
+        expect(await published()).toEqual(["transpiled"]);
+        expect(mem.storePage).toHaveBeenCalledTimes(1);
+      });
+
+      it(`${name} that succeeds: the page is built again with the newest component`, async () => {
+        const first = await firstCompile();
+        const building = job();
+        await first.started;
+        await editCard();
+        first.end();
+        await building;
+        expect(await published()).toEqual(["transpiled", "transpiled"]);
+      });
+
+      it(`${name}: an edit of a component the page does not use builds nothing again`, async () => {
+        const first = await firstCompile();
+        const building = job();
+        await first.started;
+        await selectivelyProcessPages("src/components/site-nav.html");
+        first.end();
+        await building;
+        expect(await published()).toEqual(["transpiled"]);
+      });
+    }
+
+    it("a full rebuild with workers that succeeds: the page is built again with the newest component", async () => {
+      const { WorkerPool } = await import("./worker-pool.ts");
+      let finish!: () => void;
+      const run = vi.fn(
+        () =>
+          new Promise(
+            (done) =>
+              void (finish = () =>
+                done({
+                  relativePagePath: PAGE_REL,
+                  absolutePagePath: PAGE_ABS,
+                  distHtmlBytes: new TextEncoder().encode(PAGE),
+                  usedComponentsNames: ["card"],
+                  fileDependencies: [],
+                })),
+          ),
+      );
+      vi.mocked(WorkerPool).mockImplementationOnce(function (this: any) {
+        this.run = run;
+        this.terminate = vi.fn(async () => {});
+        this.shrink = vi.fn(async () => {});
+        this.grow = vi.fn();
+        this.configure = vi.fn();
+      } as never);
+      const building = processAllPages({ useWorkers: true });
+      await vi.waitFor(() => expect(run).toHaveBeenCalled());
+      await editCard();
+      finish();
+      await building;
+      expect(await published()).toEqual(["transpiled", "transpiled"]);
+    });
+
+    it("a full rebuild: an edit while the components load counts too", async () => {
+      const componentsModule = await import("./components.ts");
+      let load!: () => void;
+      const list = vi
+        .spyOn(componentsModule, "listComponents")
+        .mockImplementationOnce(
+          () => new Promise((done) => void (load = () => done({}))),
+        );
+      const building = processAllPages({ useWorkers: false });
+      await vi.waitFor(() => expect(list).toHaveBeenCalled());
+      await editCard();
+      load();
+      await building;
+      expect(await published()).toEqual(["transpiled", "transpiled"]);
+    });
+
+    it("an edit from before the page's build began builds nothing again", async () => {
+      await editCard();
+      const first = await firstCompile();
+      const building = pageProcessing(PAGE_ABS);
+      await first.started;
+      await selectivelyProcessPages("src/components/site-nav.html");
+      first.end();
+      await building;
+      expect(await published()).toEqual(["transpiled"]);
+    });
+
+    it("a page that a newer save has claimed is left to that save", async () => {
+      const first = await firstCompile();
+      const building = processPageBatch([PAGE_ABS]);
+      await first.started;
+      await editCard();
+      await pageProcessing(PAGE_ABS);
+      first.end(new Error("Broken"));
+      await building;
+      expect(await published()).toEqual(["transpiled"]);
+    });
+
+    it("a page save that failed is found by a later edit", async () => {
+      const first = await firstCompile();
+      const building = pageProcessing(PAGE_ABS);
+      await first.started;
+      first.end(new Error("Broken"));
+      await expect(building).rejects.toThrow("Broken");
+      await editCard();
+      expect(await published()).toEqual(["build-error", "transpiled"]);
+    });
+
+    it("components that did not load: the page is built again", async () => {
+      const componentsModule = await import("./components.ts");
+      let fail!: (error: Error) => void;
+      vi.spyOn(componentsModule, "listComponents").mockImplementationOnce(
+        () => new Promise((_, reject) => void (fail = reject)),
+      );
+      const building = processPageBatch([PAGE_ABS]);
+      await vi.waitFor(() => expect(fail).toBeDefined());
+      await editCard();
+      fail(new Error("Broken"));
+      await expect(building).rejects.toThrow("Broken");
+      expect(mem.storePage).toHaveBeenCalledTimes(1);
+      const { eventEmitter } = await import("./events.ts");
+      const errors = vi
+        .mocked(eventEmitter.emit)
+        .mock.calls.filter(([event]) => event === "build-error");
+      // Shown on no tab: the rebuild has the page.
+      expect(errors.map(([, , pages]) => pages)).toEqual([[]]);
+    });
+
+    it("a page save whose second build cannot load the components fails with that error, not the older one", async () => {
+      const componentsModule = await import("./components.ts");
+      const first = await firstCompile();
+      const building = pageProcessing(PAGE_ABS);
+      await first.started;
+      await editCard();
+      vi.spyOn(componentsModule, "listComponents").mockRejectedValueOnce(
+        new Error("Cannot be loaded"),
+      );
+      first.end(new Error("Broken"));
+      await expect(building).rejects.toThrow("Cannot be loaded");
+    });
+
+    it("an edit that breaks the component again is the error that is reported", async () => {
+      const first = await firstCompile();
+      const { executeBuildScripts } = await import("./build-scripts.ts");
+      const building = pageProcessing(PAGE_ABS);
+      await first.started;
+      await editCard();
+      vi.mocked(executeBuildScripts).mockRejectedValueOnce(
+        new Error("Broken differently"),
+      );
+      first.end(new Error("Broken"));
+      await building;
+      const { eventEmitter } = await import("./events.ts");
+      const errors = vi
+        .mocked(eventEmitter.emit)
+        .mock.calls.filter(([event]) => event === "build-error");
+      expect(errors).toHaveLength(1);
+      expect(errors[0][1].message).toContain("Broken differently");
     });
   });
 

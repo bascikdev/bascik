@@ -1316,7 +1316,7 @@ describe("watchFiles – add before ready (initialScanDone = false)", () => {
       const { componentCaptured, releaseBootCompile, watchPromise } =
         await bootWithPausedCompile();
       const failure = new Error("[bascik] nav.html is broken");
-      reportComponentLoadFailure(failure);
+      reportComponentLoadFailure(failure, []);
       await componentCaptured["change"]?.("/project/src/components/nav.html");
       releaseBootCompile.reject(failure);
       await watchPromise;
@@ -2364,7 +2364,7 @@ describe("watchFiles – a component that fails to load at dev boot", () => {
   it("keeps the dev server up, prints the located message only, and records the boot failure", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const error = located();
-    reportComponentLoadFailure(error);
+    reportComponentLoadFailure(error, []);
     mockProcessAllPages.mockRejectedValueOnce(error);
 
     await expect(watchFiles()).resolves.toBeUndefined();
@@ -2380,7 +2380,7 @@ describe("watchFiles – a component that fails to load at dev boot", () => {
   it("rebuilds every page when a component changes while the boot failure stands", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const error = located();
-    reportComponentLoadFailure(error);
+    reportComponentLoadFailure(error, []);
     mockProcessAllPages.mockRejectedValueOnce(error);
     await watchFiles();
     mockProcessAllPages.mockClear();

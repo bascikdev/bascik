@@ -84,6 +84,7 @@ vi.mock("./mem.js", () => ({
     getPageExact: vi.fn(),
     trackOpenPage: vi.fn(),
     untrackOpenPage: vi.fn(),
+    buildErrors: vi.fn(() => []),
     isBooting: false,
     setBootingDone: vi.fn(),
   },
@@ -170,7 +171,7 @@ vi.mock("./paths.js", () => ({
   // exercised: pages/404.html → /404, pages/blog/index.html → /blog/.
   getHttpPath: vi.fn((p: string) =>
     p
-      .replace(/^pages/, "")
+      .replace(/^(?:.*\/)?pages/, "")
       .replace(/\.html$/, "")
       .replace(/\/index$/, "/"),
   ),
@@ -186,6 +187,7 @@ vi.mock("./mime.js", () => ({
 
 // ─── Imports (after mocks) ────────────────────────────────────────────────────
 
+import { resolve } from "node:path";
 import { startHttp2Server } from "./http2.ts";
 import {
   getSseManager,
@@ -218,6 +220,7 @@ const mockMem = mem as unknown as {
   getPageExact: ReturnType<typeof vi.fn>;
   trackOpenPage: ReturnType<typeof vi.fn>;
   untrackOpenPage: ReturnType<typeof vi.fn>;
+  buildErrors: ReturnType<typeof vi.fn>;
   isBooting: boolean;
   setBootingDone: ReturnType<typeof vi.fn>;
 };
@@ -588,6 +591,104 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
       log.mockRestore();
       error.mockRestore();
     }
+  });
+
+  // The reload when a page is built again is what takes its error away, so a
+  // tab gets the errors of the pages it reloads for, and no others.
+  describe("the error of a page whose build failed", () => {
+    const BOOKS = "src/pages/books.html";
+    const TEMPLATE = "src/pages/books/[slug].html";
+    const ERROR = "event: build-error";
+    const failNow = (source: string) => {
+      const [, handler] = mockEventEmitter.on.mock.calls.find(
+        (c: any[]) => c[0] === "build-error",
+      ) as [string, (error: { message: string }, pages: string[]) => void];
+      handler({ message: "Broken" }, [resolve(source)]);
+    };
+    const stored = (pages: Record<string, string>) =>
+      mockMem.getPageExact.mockImplementation((path: string) =>
+        Object.hasOwn(pages, path)
+          ? makePage({
+              relativePagePath: `pages${path}.html`,
+              absolutePagePath: pages[path],
+            })
+          : undefined,
+      );
+    beforeEach(() =>
+      stored({
+        "/books": BOOKS,
+        "/books/emma": TEMPLATE,
+        "/books/new": "src/pages/books/new.html",
+        "/authors": "src/pages/authors.html",
+        "/404": "src/pages/404.html",
+        "/500": "src/pages/500.html",
+      }),
+    );
+    afterEach(() => {
+      mockMem.buildErrors.mockReset().mockReturnValue([]);
+    });
+
+    const tabs: [tab: string, query: string, source: string, errors: number][] =
+      [
+        ["on the page", "page=/books&at=/books", BOOKS, 1],
+        ["on another page", "page=/authors&at=/authors", BOOKS, 0],
+        [
+          "on a page its template made",
+          "page=/books/emma&at=/books/emma",
+          TEMPLATE,
+          1,
+        ],
+        ["on a 500 page in its place", "page=/500&at=/books", BOOKS, 1],
+        ["on a 500 page in another's place", "page=/500&at=/authors", BOOKS, 0],
+        [
+          "on the 404 page where it was never built",
+          "page=/404&at=/new",
+          "src/pages/new.html",
+          1,
+        ],
+        [
+          "on the 404 page where its template was never built",
+          "page=/404&at=/books/persuasion",
+          TEMPLATE,
+          1,
+        ],
+        ["on the 404 page elsewhere", "page=/404&at=/new", BOOKS, 0],
+        ["that names no page", "", BOOKS, 1],
+        ["that names its page and no address", "page=/books", BOOKS, 1],
+        [
+          "on a page of its own where a template has the same address",
+          "page=/books/new&at=/books/new",
+          TEMPLATE,
+          0,
+        ],
+      ];
+    it.each(tabs)(
+      "reaches a tab %s: %s",
+      async (_tab, query, source, errors) => {
+        const { sent } = await connect(query);
+        failNow(source);
+        expect(sent(ERROR)).toHaveLength(errors);
+      },
+    );
+
+    it.each(tabs)(
+      "is shown to a tab that opens later %s: %s",
+      async (_tab, query, source, errors) => {
+        mockMem.buildErrors.mockReturnValue([
+          [resolve(source), { message: "Broken" }],
+        ]);
+        const { sent } = await connect(query);
+        expect(sent(ERROR)).toHaveLength(errors);
+      },
+    );
+
+    it("goes away on the 404 page too, once a page is made by the template that could serve its address", async () => {
+      const { sent } = await connect("page=/404&at=/books/persuasion");
+      fireTranspiled("pages/authors.html");
+      expect(sent("data: reload")).toHaveLength(0);
+      fireTranspiled("pages/books/emma.html");
+      expect(sent("data: reload")).toHaveLength(1);
+    });
   });
 
   // A 404 or 500 page is shown at another page's address.
