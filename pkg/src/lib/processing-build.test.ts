@@ -2178,6 +2178,48 @@ describe("monotonic dev publication & concurrency overlap", () => {
       });
     }
 
+    // A routes script that throws leaves the batch no page to compile, so its
+    // error is reported before any compile: once by the batch that read the
+    // template, once for a full rebuild that read it before its batch.
+    const TEMPLATE = "src/pages/books/[slug].html";
+    const routesJobs = {
+      "a component rebuild": () => processPageBatch([TEMPLATE], {}),
+      "a full rebuild": () => processAllPages({ useWorkers: false }),
+    };
+    for (const [name, job] of Object.entries(routesJobs))
+      for (const superseded of [true, false])
+        it(`${name}, routes script: is ${superseded ? "not published after the mended page's reload" : "published while it is the newest"}`, async () => {
+          (listPages as ReturnType<typeof vi.fn>).mockResolvedValue([TEMPLATE]);
+          const componentsModule = await import("./components.ts");
+          vi.spyOn(componentsModule, "listComponents").mockResolvedValue({});
+          const routesModule = await import("./routes.ts");
+          let fail!: () => void;
+          const routes = vi
+            .spyOn(routesModule, "executeRoutesScript")
+            .mockResolvedValue({
+              routes: [{ params: { slug: "emma" }, data: {} }],
+              cleanedHtml: PAGE,
+            })
+            .mockImplementationOnce(
+              () =>
+                new Promise((_, reject) => {
+                  fail = () => reject(new Error("Broken"));
+                }),
+            );
+          try {
+            const broken = job();
+            await vi.waitFor(() => expect(routes).toHaveBeenCalled());
+            if (superseded) await processPageBatch([TEMPLATE], {});
+            fail();
+            await broken;
+            expect(await published()).toEqual([
+              superseded ? "transpiled" : "build-error",
+            ]);
+          } finally {
+            routes.mockRestore();
+          }
+        });
+
     it("a full rebuild with workers: is not published after the mended page's reload", async () => {
       (listPages as ReturnType<typeof vi.fn>).mockResolvedValue([PAGE_ABS]);
       const componentsModule = await import("./components.ts");
