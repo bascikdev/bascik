@@ -530,7 +530,7 @@ the script's submit handler.
     color: #ff9d8a;
   }
 </style>
-<form id="form" data-testid="contact-form">
+<form id="form" method="post" data-testid="contact-form">
   <div class="field">
     <label for="name">Name</label>
     <input
@@ -579,6 +579,7 @@ the script's submit handler.
     role="status"
     data-testid="contact-form-status"
   ></p>
+  <noscript><p class="status">This form needs JavaScript to send.</p></noscript>
 </form>
 <script type="text/typescript">
   type Field = HTMLInputElement | HTMLTextAreaElement;

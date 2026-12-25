@@ -15,7 +15,7 @@ export const SETTINGS_FILES: TemplateFile[] = [
     `<!-- @bascik
 The settings form. A demo: it saves to this browser's localStorage and nothing else reads the values. settings-form.ts validates and stores them; its styles are in settings-form.css. Without JavaScript the buttons stay disabled and a note says why.
 -->
-<form class="card form" id="form" data-testid="settings-form">
+<form class="card form" id="form" method="post" data-testid="settings-form">
   <p class="demo" data-testid="settings-form-demo-note">
     <strong>Demo.</strong> These settings are saved in this browser only and
     change nothing else. A real dashboard would send them to an API route that
