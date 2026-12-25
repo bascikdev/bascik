@@ -362,9 +362,8 @@ async function mustWrite(work: string): Promise<void> {
 
 /** Each photo inside a drawing saved afresh, upright and with nothing hidden
     in it. A drawing is not made smaller, so what a JPG loses must not show.
-    A WebP becomes a PNG, which keeps every pixel too: a lossless WebP of 98
-    megapixels took 3 GB to write, and the PNG 1.2 GB. All of them have
-    PHOTO_MS together. */
+    A WebP becomes a PNG, which keeps every pixel too and is lighter to write.
+    All of them have PHOTO_MS together. */
 export function cleanWith(sharp: typeof Sharp): CleanPicture {
   const end = Date.now() + PHOTO_MS;
   return async (picture) => {
