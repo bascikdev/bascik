@@ -44,10 +44,17 @@ The element keeps the template's own text and Bascik warns. To hand a value to a
 <!-- demo:basic-props-css -->
 
 ```css
-.alert-box {
+aside {
   padding: 20px;
   border: 1px solid #3a3d40;
-  border-left: 3px solid #d3ff8d;
+}
+
+strong {
+  display: inline-block;
+  padding: 3px 16px;
+  clip-path: polygon(7px 0%, 100% 0%, calc(100% - 7px) 100%, 0% 100%);
+  background: #d3ff8d;
+  color: #18191b;
 }
 ```
 

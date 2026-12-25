@@ -184,6 +184,8 @@ async function openEditorAndBrowser({
           : STACKED_BROWSER_HEIGHT,
     },
     deviceScaleFactor: 2,
+    // The starter follows the system theme. Dark matches the editor above it and the other recordings.
+    colorScheme: "dark",
   });
   await page.goto(server.url + path);
   const capture = await createCapture(vscode.page);
@@ -401,23 +403,22 @@ async function errorOverlay(): Promise<Frame[]> {
 }
 
 /** A component the starter does not have. Its file name is its tag name: nothing registers or imports it. */
-const HELLO_CARD = `<article class="hello-card">
-  <p class="kicker">One file. One tag.</p>
-  <h2 class="title">Vanilla HTML, ready to reuse.</h2>
-</article>
-
-<style>
+const HELLO_CARD = `<style>
   .hello-card {
     margin-top: 18px;
     padding: 16px 20px;
     background: var(--elevated);
     border: 1px solid var(--border);
-    border-top: 3px solid var(--accent);
     border-radius: var(--r);
   }
   .kicker { margin: 0 0 6px; color: var(--accent); font-size: 0.85rem; }
   .title { margin: 0; font-size: 1.2rem; }
 </style>
+
+<article class="hello-card">
+  <p class="kicker">One file. One tag.</p>
+  <h2 class="title">Vanilla HTML, ready to reuse.</h2>
+</article>
 `;
 
 /** A page that does not use the component yet. The blank line in `<main>` is where its tag gets typed. */
@@ -480,9 +481,13 @@ async function componentTag(): Promise<Frame[]> {
   try {
     const pageFile = join(rig.project.dir, "src/pages/hello.html");
 
-    // Beat 1: the component is one file. The tab shows its name and folder.
+    // Beat 1: the component is one file. The tab shows its name and folder, and the pane its markup, below the styles.
     await openFile(editor, "hello-card.html");
-    await gotoLine(editor, 1, 1);
+    const markup = await readLine(
+      join(rig.project.dir, "src/components/hello-card/hello-card.html"),
+      '<p class="kicker">',
+    );
+    await gotoLine(editor, markup.line, 1);
     await rig.snap(frames, INTRO_HOLD + 1600);
 
     // Beat 2: use the file name as a tag. The editor suggests it, with no import anywhere.

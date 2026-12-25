@@ -31,7 +31,7 @@ import { gzipSync } from "node:zlib";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { marked } from "marked";
+import { marked, type Token } from "marked";
 import { headingPlainText, slugFromHeadingHtml } from "./heading-slug.ts";
 import { NAV, HOME_SITELINKS, type NavSection } from "./nav.ts";
 import { readRouteMarkdown, routeContentCandidates } from "./content-path.ts";
@@ -57,10 +57,10 @@ export const SEARCH_TEXT_FILE_PATTERN = /^search-text\.[0-9a-f]{10}\.json$/;
  * Upper bounds on the two files, measured as a visitor pays for them: compressed. A host serves JSON with
  * gzip or better, so `compressedSize` uses gzip.
  *
- * The outline is what every first search waits for, so its bound is tight: it measures 39,900 bytes. Raise it
+ * The outline is what every first search waits for, so its bound is tight: it measures 40,448 bytes. Raise it
  * only for new pages and headings, never to put text into it.
  *
- * The text loads in the background: it measures 482,647 bytes. Raise its bound
+ * The text loads in the background: it measures 482,668 bytes. Raise its bound
  * only for new content, never to fit a format that wastes space. It was raised from 470,000 to 477,000 on
  * 13 Dec 2026, when the docs copy was split into short paragraphs, lists and subheadings: the text went from
  * 466,658 to 473,854 bytes (+1.5%) and the prose from 274,956 to 277,257 words (+0.8%), after a pass that cut
@@ -71,14 +71,17 @@ export const SEARCH_TEXT_FILE_PATTERN = /^search-text\.[0-9a-f]{10}\.json$/;
  * Raised again to 484,000 on 23 Dec 2026: 1.3.0 had brought the text to 480,201 bytes, and the sections on
  * body limits on Cloudflare and Netlify, on leaving pages out of a build, and on keeping tests from sending
  * real messages bring it to 482,647.
- * Raised again to 486,000 on 24 Dec 2026: the text stood at 483,987 bytes, and the sections on robots.txt rules
- * and on misspelled component names bring it to 484,670 (+0.1%).
+ * Left at 484,000 on 24 Dec 2026. Build output that only repeats the example beside it, and the descriptions of
+ * recordings, are no longer indexed (see `sectionText` and `isPicture`), which took out about 2,400 bytes. That
+ * made room for the sections on robots.txt rules, on misspelled component names, on the starter's src/lib/site.ts
+ * and on encoded addresses: together they measure 482,668. Look for text indexed twice like that before raising
+ * the bound again.
  *
  * Before the index was split, one bound on the raw size of a single file was raised about fifteen times, from
  * 1.33 MB to 1.52 MB, as the docs grew; every visitor downloaded all of it before seeing a result.
  */
 export const SEARCH_INDEX_MAX_COMPRESSED_BYTES = 45_000;
-export const SEARCH_TEXT_MAX_COMPRESSED_BYTES = 486_000;
+export const SEARCH_TEXT_MAX_COMPRESSED_BYTES = 484_000;
 
 /** The size of a file as a host sends it. */
 export const compressedSize = (json: string): number =>
@@ -159,6 +162,58 @@ function renderedHeading(markdown: string): { text: string; id: string } {
 }
 
 /**
+ * A paragraph that is only an image. Its alt text describes a recording, often in words a sighted reader does not
+ * find on the page, so it is not indexed. A term people search for belongs in the section's prose.
+ */
+function isPicture(token: Token): boolean {
+  return (
+    token.type === "paragraph" &&
+    (token.tokens ?? []).every(
+      (part) => part.type === "image" || part.raw.trim() === "",
+    )
+  );
+}
+
+/**
+ * A code block that shows HTML or CSS a build writes, known by its scoped names (`bascik__card__title`,
+ * `b_el_card_p`). The Internals pages are about that output, so there it is ordinary text.
+ */
+function showsBuildOutput(token: Token, section: string): boolean {
+  return (
+    section !== "Internals" &&
+    token.type === "code" &&
+    /^(html|css)\b/.test(token.lang ?? "") &&
+    /bascik__|b_el_/.test(token.text)
+  );
+}
+
+/** The words of a text, with the scoped names a build writes left out. */
+const wordsOf = (text: string): string[] =>
+  text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}_-]+/u)
+    .filter((word) => word && !/^(bascik__|b_el_)/.test(word));
+
+/**
+ * The searchable text of one section. A block of build output is left out only when every word in it, scoped names
+ * aside, is also in the rest of the section's text: it repeats the source beside it, so no search loses the
+ * section. A block that says something more, such as one that shows the source and the output together, stays.
+ */
+function sectionText(tokens: Token[], section: string): string {
+  const join = (kept: Token[]) => searchText(kept.map((t) => t.raw).join(""));
+  const rest = new Set(
+    wordsOf(join(tokens.filter((token) => !showsBuildOutput(token, section)))),
+  );
+  return join(
+    tokens.filter(
+      (token) =>
+        !showsBuildOutput(token, section) ||
+        !wordsOf(stripMd(token.raw)).every((word) => rest.has(word)),
+    ),
+  );
+}
+
+/**
  * The search entries of one page's Markdown: the intro, then one entry per h2 and h3. The headings come from
  * marked's lexer, as the page and its "On this page" list get them, so a `## ` line inside a fenced code
  * block is text, not a section, and each anchor is the id md-renderer.ts puts on that heading. A page with
@@ -178,9 +233,13 @@ export function markdownSearchEntries(
   const sections: {
     heading: string | null;
     anchor: string | null;
-    raw: string[];
+    tokens: Token[];
   }[] = [];
-  let cur: (typeof sections)[number] = { heading: null, anchor: null, raw: [] };
+  let cur: (typeof sections)[number] = {
+    heading: null,
+    anchor: null,
+    tokens: [],
+  };
   let pastH1 = !hasH1;
   for (const token of tokens) {
     if (token.type === "heading" && token.depth === 1) {
@@ -192,9 +251,9 @@ export function markdownSearchEntries(
     if (token.type === "heading" && (token.depth === 2 || token.depth === 3)) {
       sections.push(cur);
       const heading = renderedHeading(token.text);
-      cur = { heading: heading.text, anchor: heading.id, raw: [] };
-    } else {
-      cur.raw.push(token.raw);
+      cur = { heading: heading.text, anchor: heading.id, tokens: [] };
+    } else if (!isPicture(token)) {
+      cur.tokens.push(token);
     }
   }
   sections.push(cur);
@@ -206,7 +265,7 @@ export function markdownSearchEntries(
       section,
       path: href,
       heading: null,
-      text: searchText(sections[0].raw.join("")),
+      text: sectionText(sections[0].tokens, section),
     },
   ];
   for (const sec of sections.slice(1)) {
@@ -217,7 +276,7 @@ export function markdownSearchEntries(
       section,
       path: `${href}#${sec.anchor}`,
       heading: sec.heading,
-      text: searchText(sec.raw.join("")),
+      text: sectionText(sec.tokens, section),
     });
   }
   return entries;

@@ -11,6 +11,7 @@ Use the repository-only [UI guidance](../.github/skills/bascik-ui/SKILL.md) to s
 - Set global tokens in `src/pages/css/styles.css`; read them from components. Do not copy a single palette into every template or declare private `:root` tokens in component styles.
 - Give each template its own typography, palette, rhythm, and surface treatment. Share accessible behavior, not a generic card-and-gradient aesthetic.
 - Prefer quiet, layered contrast and intentional whitespace over repeated bordered cards, gratuitous gradients, glass, gloss, bevels, pills, or Bootstrap-like grids.
+- No colored stripe down one side of a box: no thick border, inset shadow, or thin pseudo-element on one edge of a notice, quote, or card. Use the template's own form instead. The blog sets a quote in its Georgia italic between two hairlines, corporate sets quotes in its serif and a notice between two copper rules, the docs template puts a quote on the tint of its current link, and the dashboard labels a note with its own status badge above a divider. A timeline's line and the marker of the current link in a side navigation are structure and stay. `src/templates/side-stripes.test.ts` enforces this for the templates, the examples, and the docs.
 - Preserve routes, form behavior, data, keyboard access, test hooks, and useful no-JavaScript fallbacks.
 - Words on a filled button or link have at least 4.5:1 contrast in light and in dark, at rest and hovered. A template whose accent changes with the theme changes `--on-accent` with it. `src/templates/every-template.browser.test.ts` measures this and the phone header without JavaScript in every template.
 - Use data that is clearly illustrative. Do not attribute fictional work, products, quotes, or books to real people or companies.
@@ -166,6 +167,7 @@ These are different design systems, not a checklist to force onto every branch. 
 - Use a 44px icon-only theme button with decorative sun/moon SVGs, a stable accessible name of "Dark theme", and `aria-pressed` for the state. Hide it without JavaScript.
 - Keep main content immediately visible on every route, with reduced-motion-aware pressed feedback. Do not introduce decorative initial entrances.
 - Preserve deliberate non-underlined resting brand/sidebar links, visible focus, and current-page cues.
+- Center each page in the space beside the sidebar on a very wide screen. A page that is one form uses `.form-page`: one centered column shared by its heading and the form. The form's buttons stay on one row down to 320px.
 - Use the scaffold's plain slug for header and page-title branding, with `dashboard` as the settings demo default. Keep race-car examples illustrative, with "Demo inventory" and numbered "Demo customer" labels, never invented work or orders attributed to real people.
 - Run `create/src/templates/dashboard-feedback.test.ts` for red-first source and fresh-scaffold production-browser regressions on the reserved port 19462 (below Linux's ephemeral range, so an outgoing connection on the runner never holds it). It cleans up its scaffold and server after verification.
 
