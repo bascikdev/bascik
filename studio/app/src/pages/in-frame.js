@@ -19,7 +19,12 @@
   let GREEN = "#1f4a00";
   const HEX = /^#[0-9a-f]{6}$/i;
   const USE_MARK = "data-bascik-used-at";
+  /** How far a press moves before it is a drag, in pixels of the screen: a
+   * hand is as steady at any zoom of the canvas (clientX is the page's). */
   const DRAG_START = 5;
+  const isDrag = (from, to) =>
+    Math.hypot(to.screenX - from.screenX, to.screenY - from.screenY) >=
+    DRAG_START;
 
   let design = true;
   /** The selected element's mark and which attribute carries it. */
@@ -48,8 +53,9 @@
     window.parent.postMessage({ studio: true, ...message }, studio);
 
   /** The keys are not the chosen block's until one is chosen again
-   * (studio-canvas.ts, "What the keys are for"). */
-  const keysOff = () => send({ type: "keys-off" });
+   * (studio-canvas.ts, "What the keys are for"). `scripted`: words a script
+   * made were clicked, so clicking them again changes nothing. */
+  const keysOff = (scripted = false) => send({ type: "keys-off", scripted });
 
   const layer = document.createElement("div");
   layer.setAttribute("aria-hidden", "true");
@@ -321,8 +327,8 @@
   let loading = false;
   let held = false;
   let pressed = false;
-  /** Where the press began, and whether it has moved since. */
-  let pressedAt = { x: 0, y: 0 };
+  /** The event the press began with, and whether it has moved since. */
+  let pressedAt = null;
   let moved = false;
   const inUse = () => editing !== null || pressed;
 
@@ -355,7 +361,7 @@
     (event) => {
       if (!design || event.button !== 0) return;
       pressed = true;
-      pressedAt = { x: event.clientX, y: event.clientY };
+      pressedAt = event;
       moved = false;
       stay();
       // A press on an image, or on a button whose words cannot be highlighted,
@@ -372,9 +378,7 @@
     "pointermove",
     (event) => {
       if (!pressed || moved || event.pointerType === "touch") return;
-      moved =
-        Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) >=
-        DRAG_START;
+      moved = isDrag(pressedAt, event);
       if (moved) keysOff();
     },
     true,
@@ -611,14 +615,8 @@
       // component drawn several times has no one place on the page.
       const [only, ...others] = elementsOf(selected);
       if (!only || others.length > 0 || !only.contains(event.target)) return;
-      const start = { x: event.clientX, y: event.clientY };
       const move = (now) => {
-        if (
-          !drag &&
-          Math.hypot(now.clientX - start.x, now.clientY - start.y) < DRAG_START
-        ) {
-          return;
-        }
+        if (!drag && !isDrag(event, now)) return;
         drag ??= {
           element: only,
           target: null,
@@ -673,7 +671,8 @@
    * block around them is shown, and the keys are not its. */
   function choose(target, deep) {
     pick(target, deep);
-    if (deep || highlighted() || isLooseText(target)) keysOff();
+    const scripted = isLooseText(target);
+    if (deep || highlighted() || scripted) keysOff(scripted);
   }
 
   // In design mode a click selects, and the page does not get it: a link is
@@ -692,6 +691,9 @@
         event.preventDefault();
         event.stopPropagation();
         if (ignoreClick || moved) return;
+        // A hand not quite still can highlight a letter: it is still a click.
+        if (event.detail === 1 && !event.shiftKey)
+          getSelection().removeAllRanges();
         // A second click on selected text that can be typed over types.
         const typable = type === "click" ? editableElement() : null;
         if (typable && typable.contains(event.target)) {

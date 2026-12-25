@@ -1337,6 +1337,8 @@ async function checkWidths(): Promise<void> {
 let hand:
   | "element"
   | "elsewhere"
+  /** On words a script made: not the element's, however often clicked. */
+  | "scripted"
   /** On the element asked for under this number (ask), once its page says. */
   | number = "elsewhere";
 function handTo(next: typeof hand): void {
@@ -1567,7 +1569,7 @@ window.addEventListener("message", (event) => {
     return;
   }
   if (message.type === "keys-off") {
-    handTo("elsewhere");
+    handTo(message.scripted === true ? "scripted" : "elsewhere");
     return;
   }
   if (message.type === "words-kept") {
@@ -1823,12 +1825,14 @@ const TYPING_INTERRUPTED =
 const CLICK_NOT_USED =
   "That page was still loading, so nothing was selected. Click it again.";
 const KEY_NOT_USED = "Click the element first, then press the key again.";
+const SCRIPTED =
+  "Your site puts these words together, so they can't be typed here. Ask your assistant to change them.";
 const WORDS_KEPT = "Those words were not deleted.";
 const PAGE_KEPT =
   "The Delete key leaves the main content alone, because it holds the page. To remove it, choose Delete in the Edit menu.";
 /** Why a press or a key did nothing: said until the next thing is done, and
  * never over what went wrong with a change (words not saved are only there). */
-const HINTS = [CLICK_NOT_USED, KEY_NOT_USED, WORDS_KEPT, PAGE_KEPT];
+const HINTS = [CLICK_NOT_USED, KEY_NOT_USED, SCRIPTED, WORDS_KEPT, PAGE_KEPT];
 const clearHint = (): void => {
   if (HINTS.includes(problems.change)) say("change", "");
 };
@@ -2434,10 +2438,7 @@ const COMMANDS: Record<Command, (byKey: boolean) => void> = {
   undo: (byKey) => void undoOrRedo("undo", byKey),
   redo: (byKey) => void undoOrRedo("redo", byKey),
   duplicate: () => act({ op: "duplicate" }),
-  delete: (byKey) => {
-    if (byKey && picked && isKeptFromKey(picked)) hint(PAGE_KEPT);
-    else act({ op: "remove" });
-  },
+  delete: () => act({ op: "remove" }),
   "move-back": () => act({ op: "step", by: -1 }),
   "move-ahead": () => act({ op: "step", by: 1 }),
   "type-text": typeOnPage,
@@ -2479,8 +2480,13 @@ document.addEventListener("studio:command", (event) => {
   const { command, byKey } = (
     event as CustomEvent<{ command: Command; byKey: boolean }>
   ).detail;
+  // First, since a click would not give the key what is kept from it.
+  if (byKey && command === "delete" && picked && isKeptFromKey(picked)) {
+    hint(PAGE_KEPT);
+    return;
+  }
   if (byKey && keyNotUsed(command)) {
-    hint(KEY_NOT_USED);
+    hint(hand === "scripted" ? SCRIPTED : KEY_NOT_USED);
     return;
   }
   COMMANDS[command]?.(byKey);

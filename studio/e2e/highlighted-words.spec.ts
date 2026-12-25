@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { PORT } from "../playwright.config.ts";
 import { bascikBin } from "../src/routes.ts";
 import { textHash } from "../src/source.ts";
-import { choose } from "./menu.ts";
+import { choose, zoomOf } from "./menu.ts";
 
 // Highlighted words are never a block: the Delete key removes a block only
 // when the last thing done was choosing it, by a click that did not move or
@@ -186,6 +186,8 @@ const status = (page: Page) => page.getByTestId("studio-canvas-status");
 const heading = (page: Page) => page.getByTestId("studio-inspector-heading");
 const WORDS_KEPT = "Those words were not deleted.";
 const KEY_NOT_USED = "Click the element first, then press the key again.";
+const SCRIPTED =
+  "Your site puts these words together, so they can't be typed here. Ask your assistant to change them.";
 const HOLDS_PAGE =
   "The Delete key leaves the main content alone, because it holds the page. To remove it, choose Delete in the Edit menu.";
 
@@ -385,10 +387,10 @@ for (const hook of HOOKS)
     });
 
     // The browser highlights nothing on a double click in a link: the line is
-    // the one for a key with no block.
+    // the one for words a script made.
     for (const [where, name, word, line] of [
-      ["in the menu", SHOP, "Events", KEY_NOT_USED],
-      ["in the article list", "journal/index.html", "editions", KEY_NOT_USED],
+      ["in the menu", SHOP, "Events", SCRIPTED],
+      ["in the article list", "journal/index.html", "editions", SCRIPTED],
       ["beside bold words", SHOP, "Bring", WORDS_KEPT],
     ] as const)
       test(`a word ${where}, double clicked, deletes nothing`, async ({
@@ -399,6 +401,30 @@ for (const hook of HOOKS)
         await page.keyboard.press("Delete");
         await nothingChanged(page, hook);
         await expect(status(page)).toHaveText(line);
+      });
+
+    for (const [where, name, word, line] of [
+      ["in an article", ARTICLE, "counter", HOLDS_PAGE],
+      ["in the article list", "journal/index.html", "editions", SCRIPTED],
+      ["in the menu", SHOP, "Events", SCRIPTED],
+    ] as const)
+      test(`a click on a word a script made ${where}, then Delete, removes nothing and says why, each time`, async ({
+        page,
+      }) => {
+        if (name === ARTICLE) await showArticle(page);
+        else await show(page, name);
+        for (const time of [1, 2]) {
+          await click(page, word);
+          await expect(heading(page)).toBeVisible();
+          // The click has put the line of the time before away.
+          await expect(status(page), `click ${time}`).toHaveText("");
+          await page.keyboard.press("Delete");
+          await expect(status(page), `Delete ${time}`).toHaveText(line);
+        }
+        // Nor does the key that copies a block say to click it again.
+        await page.keyboard.press("ControlOrMeta+d");
+        await expect(status(page)).toHaveText(SCRIPTED);
+        await nothingChanged(page, hook);
       });
 
     test("Delete after Escape out of a heading's words leaves the heading", async ({
@@ -506,6 +532,52 @@ test("a press that moved and came back chooses nothing", async ({ page }) => {
   await expect(page.getByTestId("studio-inspector")).toBeHidden();
 });
 
+/** Press on these words, move so many pixels of the screen, and release. */
+async function unsteadyClick(page: Page, words: string, by: number) {
+  const [x, y] = middle(await boxOf(page, words));
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + by, y, { steps: by });
+  await page.mouse.up();
+}
+
+// The distance is the hand's, on the screen: a zoomed out page moves further
+// under it.
+for (const [zoom, outBy, still] of [
+  ["at the zoom a page opens at", 0, 3],
+  ["zoomed out", 3, 2],
+] as const)
+  test(`${zoom}, a click by a hand that moves ${still} pixels chooses, types and gives the block to the Delete key; a drag does not`, async ({
+    page,
+  }) => {
+    await show(page, SHOP);
+    const opened = await zoomOf(page);
+    expect(opened).toBeLessThan(0.6);
+    for (let step = 0; step < outBy; step++)
+      await choose(page, "view", "zoom-out");
+    if (outBy > 0) expect(await zoomOf(page)).toBeLessThan(0.3);
+
+    await unsteadyClick(page, "Books for long evenings", 6);
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId("studio-inspector")).toBeHidden();
+
+    await unsteadyClick(page, "evenings", still);
+    await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+      "Books for long evenings",
+    );
+    await unsteadyClick(page, "evenings", still);
+    await expect(view(page).locator("h1[contenteditable]")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+
+    await unsteadyClick(page, "Poetry", still);
+    await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+      /Poetry/,
+    );
+    expect(await highlighted(page)).toBe("");
+    await page.keyboard.press("Delete");
+    await expect.poll(shop).not.toContain("Poetry");
+  });
+
 test("words highlighted from the text being typed in to outside it choose nothing, and Delete removes no block", async ({
   page,
 }) => {
@@ -599,17 +671,6 @@ test("a heading highlighted whole by three clicks is not deleted once its page i
   // A change waits for what is chosen to be read first.
   await page.waitForTimeout(1500);
   expect(shop()).toBe(original["src/pages/shop.html"]);
-});
-
-test("a click on a word a script made, then Delete, removes nothing", async ({
-  page,
-}) => {
-  await show(page, SHOP);
-  await click(page, "Events");
-  await expect(heading(page)).toBeVisible();
-  await page.keyboard.press("Delete");
-  await nothingChanged(page, 0);
-  await expect(status(page)).toHaveText(KEY_NOT_USED);
 });
 
 test("a card is not offered for typing on the page, where its title would be saved with its words", async ({
