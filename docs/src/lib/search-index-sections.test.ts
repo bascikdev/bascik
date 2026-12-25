@@ -57,6 +57,80 @@ describe("search sections follow the rendered headings", () => {
     );
   });
 
+  it("does not index what a build writes for an example, which repeats the example's source", () => {
+    const md = [
+      "# Page",
+      "",
+      "## Example",
+      "",
+      "```html",
+      '<p class="price">Nine dollars</p>',
+      "```",
+      "",
+      "```css",
+      "p { color: teal; }",
+      "```",
+      "",
+      "```html",
+      "<!-- dist/index.html -->",
+      '<p class="bascik__book-card__price">Nine dollars</p>',
+      "```",
+      "",
+      "```css",
+      ".b_el_book-card_p { color: teal; }",
+      "```",
+      "",
+      "```ts",
+      'page.locator(".bascik__book-card__price");',
+      "```",
+    ].join("\n");
+    const text = sections(md).find((e) => e.heading === "Example")?.text;
+    expect(text).toBe(
+      '<p class="price">Nine dollars</p> p { color: teal; } page.locator(".bascik__book-card__price");',
+    );
+    // The Internals pages explain that output, so its scoped names stay searchable there.
+    const internals = markdownSearchEntries(md, "Label", "Internals", "/page");
+    expect(internals[1].text).toContain("b_el_book-card_p");
+  });
+
+  it("keeps build output that says something its section does not", () => {
+    const md = [
+      "# Page",
+      "",
+      "## Source and output in one block",
+      "",
+      "```css",
+      "/* you write */",
+      "@media (prefers-reduced-motion: reduce) { .card { animation: none; } }",
+      "/* Bascik emits */",
+      "@media (prefers-reduced-motion: reduce) { .bascik__card__card { animation: none; } }",
+      "```",
+      "",
+      "## Source shown on another page",
+      "",
+      "```html",
+      '<p class="bascik__card__note">Streamed in batches</p>',
+      "```",
+    ].join("\n");
+    const [, both, alone] = sections(md);
+    expect(both.text).toContain("prefers-reduced-motion");
+    expect(both.text).toContain("animation: none");
+    expect(alone.text).toContain("Streamed in batches");
+  });
+
+  it("does not index a picture's description or its file name, and keeps the text around it", () => {
+    const md = [
+      "# Page",
+      "",
+      "Before.",
+      "",
+      "![An editor showing blog/[slug].html](/assets/demos/dynamic-routes.webp)",
+      "",
+      "After ![the logo](/logo.svg) it.",
+    ].join("\n");
+    expect(sections(md)[0].text).toBe("Before. After the logo it.");
+  });
+
   it("anchors and shows a heading written with entities the way the page renders it", () => {
     const md = "# Page\n\n### My page shows &lt;li&gt; as text\n\nBody.\n";
     const [, entry] = sections(md);
@@ -109,6 +183,19 @@ describe("search sections follow the rendered headings", () => {
       heading: "Only section",
       text: "Body.",
     });
+  });
+});
+
+describe("text that only a picture showed", () => {
+  it("names each script directive in the section on completing them", async () => {
+    const section = (await buildSearchEntries()).find(
+      ({ path }) =>
+        path === "/tools/vscode-extension#complete-script-directives",
+    );
+    for (const kind of ["build", "build-once", "routes", "server", "stream"])
+      expect(section?.text).toMatch(
+        new RegExp(`data-bascik-${kind}(?![\\w-])`),
+      );
   });
 });
 

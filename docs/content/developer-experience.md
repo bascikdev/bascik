@@ -62,7 +62,7 @@ A syntax error, missing `<body>`, or other page-level transpilation failure does
 
 In development, a **build-error overlay** in the browser shows the file, line number, and stack trace at once (SSE `event: build-error`). Only tabs of the failed page show it. A component that cannot load is named in the terminal even if no page uses it.
 
-Fix and save the page normally; the overlay clears automatically and your page refreshes.
+Fix and save the page normally; the overlay clears automatically and your page refreshes. Here a typo in a build script throws a `ReferenceError`:
 
 ![An editor above a browser. A typo in a build script, String changed to Strin, is saved and the browser shows a Bascik Build Error overlay naming the file and the ReferenceError. Restoring the letter and saving dismisses the overlay](/assets/demos/error-overlay@2x.webp)
 

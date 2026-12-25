@@ -368,6 +368,45 @@ describe("scaffold-to-compiler integration", () => {
     expect(indexHtml).not.toMatch(/<link\b[^>]*href="[^"]*styles\.css/);
   }, 45_000);
 
+  it("one edit of src/lib/site.ts changes the name and description on every page", async () => {
+    const parentDir = await createTempDir("site-facts");
+    const projectDir = join(parentDir, "facts-site");
+    await scaffold("facts-site", parentDir);
+    const siteFile = join(projectDir, "src/lib/site.ts");
+    const source = await readFile(siteFile, "utf8");
+    const edited = source
+      .replace('"facts-site"', () => `'Tom & "Runa" $& Books'`)
+      .replace("A fast, modern website built with Bascik.", "Used books.");
+    expect(edited).not.toContain("facts-site");
+    await writeFile(siteFile, edited, "utf8");
+
+    const built = await runBascikBuild(projectDir);
+    expect(built.exitCode, built.stderr).toBe(0);
+    const name = "Tom &amp; &quot;Runa&quot; $&amp; Books";
+    for (const [page, title] of [
+      ["index", "Home"],
+      ["about", "About"],
+      ["contact", "Contact"],
+      ["404", "404"],
+    ]) {
+      const html = await readFile(
+        join(projectDir, `dist/${page}.html`),
+        "utf8",
+      );
+      expect(html, page).not.toContain("facts-site");
+      expect(html, page).toContain(`<title>${title} - ${name}</title>`);
+      expect(html, page).toContain('content="Used books."');
+      // The header's logo and the footer's line, with no space added after the name.
+      expect(html, page).toContain(
+        `data-testid="site-header-logo">${name}</a>`,
+      );
+      expect(html, page).toContain(`<span>${name}</span>`);
+    }
+    expect(
+      await readFile(join(projectDir, "dist/index.html"), "utf8"),
+    ).toContain(`<h1>Welcome to <span>${name}</span></h1>`);
+  }, 45_000);
+
   it("compiles scaffolded project with workers enabled in config", async () => {
     const parentDir = await createTempDir("workers");
     const projectName = "worker-site";

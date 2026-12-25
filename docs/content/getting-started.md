@@ -41,6 +41,7 @@ To add Bascik to an existing project instead, see [Manual Setup](#manual-setup).
 `npm create bascik` scaffolds a complete starter site:
 
 - Pages, and components with unit tests
+- `src/lib/site.ts`, the site's name and description: change them there and every page follows
 - Playwright E2E browser tests
 - Global CSS and a `vite.config.ts`
 - `.vscode/extensions.json`, recommending the official Bascik extension
@@ -50,7 +51,7 @@ To add Bascik to an existing project instead, see [Manual Setup](#manual-setup).
 
 Its component scripts are TypeScript (`<script type="text/typescript">`). Every component root and interactive part carries a `data-testid` for tests.
 
-There is no `bascik.config.ts`: the starter uses Bascik's built-in defaults.
+Its `bascik.config.ts` inlines the global CSS, leaves `src/pages/drafts/` out of the build, and watches `src/lib/`.
 
 ### Set the Site URL Before Building
 

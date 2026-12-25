@@ -72,7 +72,7 @@ p {
 .card {
   padding: 20px;
   background: #2a1712;
-  border-left: 4px solid #ff8a5c;
+  border: 1px solid #ff8a5c;
 }
 
 .tag {
@@ -151,7 +151,7 @@ p {
 .bascik__alert-card__card {
   padding: 20px;
   background: #2a1712;
-  border-left: 4px solid #ff8a5c;
+  border: 1px solid #ff8a5c;
 }
 
 .bascik__alert-card__tag {
@@ -285,7 +285,7 @@ Define your design tokens once in a global stylesheet, then consume them inside 
   .card {
     padding: 24px 28px;
     background: var(--card-bg); /* global: Bascik leaves untouched */
-    border-top: 3px solid var(--brand);
+    border: 1px solid var(--brand);
     border-radius: 10px;
   }
   .label {
@@ -303,7 +303,7 @@ Define your design tokens once in a global stylesheet, then consume them inside 
 .bascik__brand-card__card {
   padding: 24px 28px;
   background: var(--card-bg);
-  border-top: 3px solid var(--brand);
+  border: 1px solid var(--brand);
   border-radius: 10px;
 }
 .bascik__brand-card__label {

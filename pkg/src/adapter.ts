@@ -22,6 +22,7 @@ export {
 } from "./lib/adapter-dev-platform.ts";
 export {
   pageAliasesFor,
+  requestPathsFor,
   detectPublicCollisions,
   isPublicAssetPath,
   splitDistPageIntoSegments,

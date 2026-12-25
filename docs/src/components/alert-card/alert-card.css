@@ -1,7 +1,7 @@
 .card {
   padding: 20px;
   background: #2a1712;
-  border-left: 4px solid #ff8a5c;
+  border: 1px solid #ff8a5c;
 }
 
 .tag {
