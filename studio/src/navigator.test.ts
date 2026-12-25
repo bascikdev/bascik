@@ -405,7 +405,10 @@ const facts = (over: Partial<OriginFacts>): OriginFacts => ({
 });
 
 test("what made a block: each rule, plain and advanced", () => {
-  expect(blockOrigin(facts({})).plain).toBe("Written on this page.");
+  expect(blockOrigin(facts({}))).toMatchObject({
+    plain: "Written on this page.",
+    pages: 1,
+  });
   expect(
     blockOrigin(
       facts({
@@ -429,10 +432,13 @@ test("what made a block: each rule, plain and advanced", () => {
         file: "src/components/book-card/book-card.html",
         kind: "component",
         page: null,
-        usedOn: () => 1,
+        usedOn: (name) => (name === "book-card" ? 3 : 0),
       }),
-    ).plain,
-  ).toBe("Part of the book card block, used on 1 page.");
+    ),
+  ).toMatchObject({
+    plain: "Part of the book card block, used on 3 pages.",
+    pages: 3,
+  });
   expect(
     blockOrigin(
       facts({
@@ -443,6 +449,7 @@ test("what made a block: each rule, plain and advanced", () => {
       }),
     ),
   ).toMatchObject({
+    pages: 12,
     kind: "template",
     plain:
       "Part of the layout every blog post uses. Each post's words come from Articles when the site builds.",

@@ -1170,8 +1170,8 @@ function changesAsked(page: Page): string[] {
   page.on("request", (request) => {
     if (request.method() !== "POST") return;
     if (!/\/api\/(undo|element)$/.test(request.url())) return;
-    const { action, value, text, op } = request.postDataJSON();
-    sent.push(action ?? value ?? text ?? op);
+    const { action, value, text, pieces, op } = request.postDataJSON();
+    sent.push(action ?? value ?? text ?? pieces?.join("") ?? op);
   });
   return sent;
 }
@@ -1408,7 +1408,7 @@ test("Undo by its key takes back a change that waited while words asked for befo
 /** The words "Refused", typed on the page, are not saved. */
 const refuseOnPage = (page: Page) =>
   page.route("**/api/element", (route) =>
-    route.request().postDataJSON()?.text === "Refused"
+    route.request().postDataJSON()?.pieces?.join("") === "Refused"
       ? route.fulfill({ status: 409, json: { error: "Not saved." } })
       : route.fallback(),
   );

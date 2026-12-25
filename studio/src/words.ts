@@ -54,9 +54,16 @@ export type Words =
   | { kind: "prop"; name: string }
   /** What is written between the tags that use the component. */
   | { kind: "slot" }
-  /** A component's tag: the props written on it, and the elements among the
-   * words between its tags (null when what is there is not a text). */
-  | { kind: "tag"; props: string[]; children: string[] | null };
+  /** A component's tag: its name, the props written on it, those it passes on
+   * from the component it is in, and the elements among the words between its
+   * tags (null when what is there is not a text). */
+  | {
+      kind: "tag";
+      name: string;
+      props: string[];
+      passes: string[];
+      children: string[] | null;
+    };
 
 /** New words, in order: text, and the elements kept among it, by their marks.
  * One with `pieces` gets new words too; one without stays as it is. */
@@ -261,7 +268,14 @@ export function wordsIn(
       const props = element.attributes
         .filter((each) => each.name.startsWith(PROP) && each.hasValue)
         .map((each) => each.name.slice(PROP.length));
-      words[at] = { kind: "tag", props, children };
+      const passes = kind === "component" ? filledProps(element) : [];
+      words[at] = {
+        kind: "tag",
+        name: element.tag,
+        props,
+        passes,
+        children,
+      };
     } else if (children) {
       words[at] = { kind: "words", children };
     } else if (kind === "component" && element.closed === "tag") {
@@ -887,6 +901,21 @@ export interface NewWords {
   prop?: string;
   /** Every space is drawn as written: a `pre`, or a style that says so. */
   asWritten?: boolean;
+  /** The words the file may have: the ones typed over, and the ones the page
+   * was drawn with, when those were undone since. A page drawn before the
+   * person's own last change can show older ones, and new ones made from
+   * those would take that change back: they are refused. */
+  was?: string[];
+}
+
+/** Refuse words typed over others than the text has now. */
+function sameWords(was: string[] | undefined, now: string): void {
+  const letters = (text: string) =>
+    text.replaceAll(OBJECT, "").replace(/\s+/g, "");
+  if (was && !was.some((each) => letters(each) === letters(now)))
+    throw new Error(
+      "These words had changed since the page was drawn, so yours were not saved over them.",
+    );
 }
 
 export interface WrittenWords {
@@ -971,6 +1000,7 @@ export function setWords(
       children.find((child) => child.element === next)!.content!,
     old,
   );
+  sameWords(words.was, textOf([...flat(html, part)]));
   const typed = withPieces(part, words.pieces, startOf, how);
   // Around it as it is written: a space not drawn before can be drawn now.
   let now = way.length > 0 ? withPart(readContent(), way, typed) : typed;
@@ -1023,7 +1053,7 @@ const isInPre = (element: SourceElement | null): boolean =>
 function setProp(
   { html }: Source,
   start: number,
-  { prop, pieces, asWritten = false }: NewWords,
+  { prop, pieces, asWritten = false, was }: NewWords,
 ): WrittenWords {
   const element = elementAt(html, start);
   if (
@@ -1047,6 +1077,8 @@ function setProp(
     collapse(old);
     collapse(now);
   }
+  // Without the prop, what is drawn is the component's own.
+  if (attribute) sameWords(was, textOf(old));
   const text = textOf(now);
   const starts = startsOf(element.children);
   if (opening && textOf(old) === text) {

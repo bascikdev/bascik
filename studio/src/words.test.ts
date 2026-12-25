@@ -193,15 +193,17 @@ test("a component's tag says its props, and whether there are words between its 
   };
   expect(tag("A <b>good</b> one", ' data-bascik-prop-title="x"')).toEqual({
     kind: "tag",
+    name: "book-card",
     props: ["title"],
+    passes: [],
     children: [`${FILE}:1:41`],
   });
-  expect(tag("")).toEqual({ kind: "tag", props: [], children: [] });
+  expect(tag("")).toMatchObject({ props: [], children: [] });
   expect(tag("<p>One</p>")).toMatchObject({ children: null });
   expect(tag('One <b data-bascik-slot="x">two</b>')).toMatchObject({
     children: null,
   });
-  expect(wordsIn("<book-card />", FILE, "page")).toEqual({
+  expect(wordsIn("<book-card />", FILE, "page")).toMatchObject({
     [`${FILE}:1:1`]: { kind: "tag", props: [], children: null },
   });
 });
@@ -1007,9 +1009,10 @@ test("an empty prop or slot name is a value, not a place to fill, however it is 
 </article>`;
     const words = wordsIn(html, COMPONENT, kind);
     const at = (tag: string) => mark(html, tag, 0, COMPONENT);
-    expect(words[at("site-button")]).toEqual({
+    expect(words[at("site-button")]).toMatchObject({
       kind: "tag",
       props: ["label"],
+      passes: [],
       children: [],
     });
     expect(words[at("h2")]).toEqual({ kind: "words", children: [] });
@@ -1030,8 +1033,8 @@ test("an empty prop or slot name is a value, not a place to fill, however it is 
   // Without a value it is a place to fill, and gives the tag nothing.
   for (const bare of ["", " ", "\n"]) {
     const html = `<site-button data-bascik-prop-label${bare}>Go</site-button>`;
-    expect(wordsIn(html, "x.html", "component")).toEqual({
-      "x.html:1:1": { kind: "tag", props: [], children: null },
+    expect(wordsIn(html, "x.html", "component")).toMatchObject({
+      "x.html:1:1": { props: [], passes: ["label"], children: null },
     });
     expect(() =>
       write(html, "site-button", ["New"], { kind: "component" }),

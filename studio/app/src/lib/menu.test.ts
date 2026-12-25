@@ -88,7 +88,7 @@ describe("the menus", () => {
       block: block({ typeable: false, canAddBelow: false }),
     });
     expect(item(words, "type-text")!.disabled).toBe(
-      "Only plain words the page writes itself, in one place, can be typed over.",
+      "This holds more than one text. Double-click the words you mean.",
     );
     expect(item(words, "insert-block")!.disabled).toBe(
       "The site has no blocks to add yet.",

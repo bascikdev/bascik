@@ -50,6 +50,7 @@ import {
   oursSince,
   placed,
   rememberChange,
+  textAt,
   type Arrange,
 } from "./own-changes.ts";
 import {
@@ -210,19 +211,31 @@ async function locate(
 }
 
 /** What can be typed over in a file, by mark (words.ts), in one version of
- * it; or why that cannot be said. */
+ * it; or why that cannot be said. `stale`: someone else changed the file since
+ * that version. */
 export type FileWords =
-  { version: string; words: Record<string, Words> } | { error: string };
+  | { version: string; words: Record<string, Words> }
+  | { error: string; stale?: true };
 
 /** The words of the files a page is drawn from, by file. One that is not the
- * site's own to change does not keep the others from being typed in. */
+ * site's own to change does not keep the others from being typed in. `drawn`:
+ * the version of each the page was drawn from, when that is asked for: one
+ * from before the person's own changes is as good as the file's own now. */
 export async function wordsOf(
   project: Project,
   files: string[],
+  drawn: Record<string, string> = {},
+  person = "",
 ): Promise<Record<string, FileWords>> {
   const read = async (file: string): Promise<FileWords> => {
     try {
-      const { html, version, kind } = await readTemplate(project, file);
+      const template = await readTemplate(project, file);
+      const { path, html: now, version: current, kind } = template;
+      const version = drawn[file] ?? current;
+      const html =
+        version === current ? now : textAt(person, path, version, current);
+      if (html === null)
+        return { error: changedSince(file, template), stale: true };
       return { version, words: wordsIn(html, file, kind) };
     } catch (error) {
       return { error: (error as Error).message };
@@ -597,6 +610,7 @@ export function readChange(body: Record<string, unknown>): ElementChange {
       pieces: readPieces(body.pieces),
       asWritten: body.asWritten === true,
       ...(body.prop === undefined ? {} : { prop: body.prop }),
+      ...(Array.isArray(body.was) ? { was: body.was.filter(isText) } : {}),
     };
   }
   if (

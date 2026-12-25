@@ -425,6 +425,44 @@ test("an element of another file is not one among the words", async () => {
   expect(fileOf(made.root)).toBe(HTML);
 });
 
+test("words made from ones a page still showed after its person changed them are refused, and those that change stands on are not", async () => {
+  const made = project();
+  /** Typed on the page of the first text, over what it showed then. */
+  const typed = (id: string, was: string, pieces: Piece[], prop?: string) =>
+    changeElement(
+      made,
+      AT[id]!,
+      textHash(HTML),
+      readChange({ op: "words", pieces, was: [was], prop }),
+      ME,
+    );
+  await type(made, "b", ["More books"]);
+  await typed("j", "One", ["Two"], "title");
+  const now = fileOf(made.root);
+  const refused = "These words had changed since the page was drawn";
+  for (const old of [
+    typed("b", "Books", ["Books here"]),
+    typed("j", "One", ["One more"], "title"),
+  ])
+    await expect(old).rejects.toThrow(refused);
+  expect(fileOf(made.root)).toBe(now);
+  // The page not drawn again yet, with the first change still on it.
+  await typed("b", "More  books ", ["More books here"]);
+  await typed("j", "Two", ["Two more"], "title");
+  // Undone since: the file has the words the page was drawn with.
+  await changeElement(
+    made,
+    AT.e!,
+    textHash(HTML),
+    readChange({ op: "words", pieces: ["laws"], was: ["rules", "Undone"] }),
+    ME,
+  );
+  // Its links, bold, images and `&copy;` are not a difference.
+  await typed("c", "Read the laws ©\nnow ", ["Read on"]);
+  for (const words of ["More books here", 'title="Two more"', "Read on"])
+    expect(fileOf(made.root)).toContain(words);
+});
+
 test("a prop typed over changes that tag only, in the page", async () => {
   const made = project();
   const change = readChange({
@@ -495,6 +533,22 @@ test("the words of the files a page is drawn from are read with each file's vers
       [`${CARD}:1:${COMPONENT.indexOf("<p>") + 1}`]: { kind: "slot" },
     },
   });
+});
+
+test("a page drawn before the person's own changes is told its words as it was drawn; one drawn before someone else's is not", async () => {
+  const made = project();
+  const drawn = { [PAGE]: textHash(HTML) };
+  await type(made, "b", ["More books"]);
+  expect(await wordsOf(made, [PAGE], drawn, ME)).toEqual(
+    await wordsOf(project(), [PAGE]),
+  );
+  // For anyone else the file is another one now, and so it is after them.
+  const stale = { [PAGE]: { error: expect.any(String), stale: true } };
+  expect(await wordsOf(made, [PAGE], drawn, "other@example.com")).toEqual(
+    stale,
+  );
+  writeFileSync(join(made.root, PAGE), `${fileOf(made.root)}<p>Theirs</p>\n`);
+  expect(await wordsOf(made, [PAGE], drawn, ME)).toEqual(stale);
 });
 
 test("a file outside the site is not read, by name or through a link, and the others are", async () => {

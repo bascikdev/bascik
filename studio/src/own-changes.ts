@@ -204,6 +204,16 @@ export function followPlace(
   );
 }
 
+/** The text a file had in a version of it, when all that changed it since is
+ * this person's own; else null. */
+export const textAt = (
+  person: string,
+  path: string,
+  version: string,
+  now: string,
+): string | null =>
+  changesSince(person, path, version, now)?.[0]?.before ?? null;
+
 /** Whether only this person changed a file, as it is now, since a text of it
  * that `had` is true of. O(their changes to it), each looked at once. */
 export function oursSince(

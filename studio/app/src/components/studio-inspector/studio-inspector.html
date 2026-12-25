@@ -3,7 +3,7 @@ The inspector: what is selected inside a frame, and the controls that change it 
 
 Props and slots: none. Around it: a grid or flex parent that gives it a column beside the canvas (or, in a window under 1024px wide, a sheet under it, 40% of the window's height) and a height; it scrolls in itself. The page shows or hides it (the header's panel button and View, Show panel, `data-panel` on the root element, `style.css`); with nothing selected it says how to select. It needs the studio's `/api/element`, `/api/components` and `/api/tokens` routes and the studio's tokens from `style.css`.
 
-Events, on `document`: it listens for `studio:pick` and `studio:review` from `studio-canvas` and `studio:focus-insert` (Insert, Block below this: focus the add field), `studio:focus-inspector` and `studio:act` (the change itself, made to the selected element; a right-click menu closes when another element is selected, so its items always act on the one it was opened on). It reads the element only at the version its page was drawn from, and a change it sends carries that version; and sends `studio:insertable` (true when a block can be added below the selection, for the Insert menu), `studio:select` (`{ frame, at }`, a finding was chosen), `studio:described` (`{ frame, at, version }`, it has read the element), `studio:editable` (`{ at, version }` when its text can be typed over, or null), `studio:changed` (`{ from, was, at, version }`: the position and version the change was made to, the element's new position or null when it is gone, and its new file version), `studio:repick` (`{ at }`, a step of the path was chosen) and `studio:preview` (`{ at, variant, property, value }`, a color being picked, for the canvas to show in every frame before it is saved, or null to clear it). It sends `studio:noted` when its note says something new (the canvas opens the panel for it). Every request that saves a change to the site, here and in the other components, stands in one line with Undo and Redo (`lib/saved.ts`, which says `studio:saved`).
+Events, on `document`: it listens for `studio:pick` and `studio:review` from `studio-canvas` and `studio:focus-insert` (Insert, Block below this: focus the add field), `studio:focus-inspector` and `studio:act` (the change itself, made to the selected element; a right-click menu closes when another element is selected, so its items always act on the one it was opened on). It reads the element only at the version its page was drawn from, and a change it sends carries that version; and sends `studio:insertable` (true when a block can be added below the selection, for the Insert menu), `studio:select` (`{ frame, at }`, a finding was chosen), `studio:described` (`{ frame, at, version }`, it has read the element), `studio:changed` (`{ from, was, at, version }`: the position and version the change was made to, the element's new position or null when it is gone, and its new file version), `studio:repick` (`{ at }`, a step of the path was chosen) and `studio:preview` (`{ at, variant, property, value }`, a color being picked, for the canvas to show in every frame before it is saved, or null to clear it). It sends `studio:noted` when its note says something new (the canvas opens the panel for it). Every request that saves a change to the site, here and in the other components, stands in one line with Undo and Redo (`lib/saved.ts`, which says `studio:saved`).
 -->
 <style>
   .inspector {
@@ -861,20 +861,23 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
         <dt>Click again</dt>
         <dd>
           <span data-words="simple"
-            >on selected words to type over them. Enter keeps them; Esc puts
-            them back.</span
+            >on selected words to type over them. Enter or Esc keeps it. Undo
+            puts it back.</span
           ><span data-words="advanced"
-            >on selected text to type it in place: Enter saves, Escape
-            cancels.</span
+            >on selected text to type it in place. Enter or Esc keeps it. Undo
+            puts it back.</span
           >
         </dd>
       </div>
       <div>
         <dt>Double-click</dt>
         <dd>
-          <span data-words="simple">a block to change the parts inside it.</span
+          <span data-words="simple"
+            >a word to type over it, or a block to change the parts inside
+            it.</span
           ><span data-words="advanced"
-            >selects inside a component, to change its styles.</span
+            >opens a word to type over it, and selects inside a component, to
+            change its styles.</span
           >
         </dd>
       </div>

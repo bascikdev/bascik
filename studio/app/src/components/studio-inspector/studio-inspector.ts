@@ -1221,15 +1221,6 @@ function drawVariant(details: Details): void {
       );
 }
 
-/** Tell the canvas whether the element's words can be typed on the page. */
-const sayEditable = ({ text, at, version }: Details): void => {
-  document.dispatchEvent(
-    new CustomEvent("studio:editable", {
-      detail: text === null ? null : { at, version },
-    }),
-  );
-};
-
 const byTestId = (id: string): HTMLElement | null =>
   inspector.querySelector(`[data-testid="${CSS.escape(id)}"]`);
 
@@ -1256,7 +1247,6 @@ function draw(details: Details, pick: Pick): void {
   subject.look = `${component} ${current}`;
   subject.styles = { ...style };
   drawnFor = selections;
-  sayEditable(details);
   styleUsable(true);
   // Every field is drawn from the file.
   refused.clear();
@@ -1503,7 +1493,6 @@ function hide(): void {
   shown = null;
   subject = null;
   drawnFor = NONE;
-  document.dispatchEvent(new CustomEvent("studio:editable", { detail: null }));
   extract.hidden = true;
   insert.hidden = true;
   sayInsertable();

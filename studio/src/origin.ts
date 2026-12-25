@@ -49,6 +49,9 @@ export interface BlockOrigin {
   file: string;
   /** Its line in that file. */
   line: number;
+  /** How many pages the file it is written in draws; null when the site has
+   * not been built, for a template. */
+  pages: number | null;
   /** The directive scripts in its source, each with its line in `file`. */
   scripts: { kind: ScriptKind; line: number }[];
 }
@@ -115,7 +118,18 @@ function layoutLine(facts: OriginFacts): string {
 export function blockOrigin(facts: OriginFacts): BlockOrigin {
   const at = `${facts.file}:${facts.line}`;
   const scripts = scriptsIn(facts.source, facts.line);
-  const base = { file: facts.file, line: facts.line, scripts };
+  const drawnOn =
+    facts.kind === "component"
+      ? facts.usedOn(basename(facts.file, ".html"))
+      : facts.page && isTemplate(facts.page)
+        ? facts.routes
+        : 1;
+  const base = {
+    file: facts.file,
+    line: facts.line,
+    pages: drawnOn,
+    scripts,
+  };
   const kinds = SCRIPT_ORDER.filter((kind) =>
     scripts.some((script) => script.kind === kind),
   );
