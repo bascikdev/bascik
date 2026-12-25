@@ -796,7 +796,9 @@ nav {
 
 @media (max-width: 640px) {
   .container { padding: 0 16px; }
-  /* Without JavaScript there is no menu button: the links wrap under the logo. */
+  /* Without JavaScript there is no menu button: the links wrap under the logo, and the header scrolls away with
+     the page instead of covering it. */
+  header:has(.toggle[hidden]) { position: static; }
   nav { min-height: 60px; height: auto; gap: 8px; flex-wrap: wrap; }
   .menu { flex-wrap: wrap; }
 

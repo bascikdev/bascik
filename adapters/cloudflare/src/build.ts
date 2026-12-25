@@ -35,6 +35,7 @@ import {
   generateWranglerConfig,
   resolveWorkerName,
 } from "./config.js";
+import { projectPackagesPlugin } from "./project-packages-plugin.js";
 import { buildHeadersFile, workerPageHeaderOverrides } from "./headers-file.js";
 import { build as esbuildBuild, type BuildResult, type Message } from "esbuild";
 import {
@@ -546,6 +547,7 @@ export const build = async (
             );
           },
         },
+        projectPackagesPlugin(projectRoot),
       ],
     });
   } catch (err) {

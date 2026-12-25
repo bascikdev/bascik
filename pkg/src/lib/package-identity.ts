@@ -22,12 +22,17 @@
  * `node_modules` and honors `import` export conditions, subpath exports, and any
  * user-registered loader hooks, exactly like the executed child.
  *
+ * A package that a local helper imports, or that another package imports, is
+ * looked for from the importing file, as Node does: a helper in a shared folder
+ * uses that folder's own copy when there is one. When no folder above a file
+ * outside `node_modules` has the package, it is looked for from the project.
+ *
  * Identity composition (folded deterministically into the script cache key):
  *   - builtin (`node:fs`, `fs`): runtime name only. Hashing Node's own install
  *     tree would bake machine/registry state into every cache key.
  *   - installed (realpath under `<cwd>/node_modules`): content hash of the
- *     resolved entry file + the package manifest (covers version/metadata and
- *     npm-bundled or override content changes), plus a bounded recursive hash of
+ *     resolved entry file + the package manifest (the nearest package.json with a
+ *     name; covers version/metadata and override content changes), plus a bounded recursive hash of
  *     the packages this package imports.
  *   - userlinked (realpath outside `<cwd>/node_modules`, e.g. workspace / file:
  *     / PnP): same entry + manifest, plus a bounded transitive graph walk of its
@@ -42,7 +47,8 @@
  */
 
 import { createHash } from "node:crypto";
-import { isBuiltin } from "node:module";
+import { existsSync } from "node:fs";
+import { isBuiltin, registerHooks } from "node:module";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -50,10 +56,12 @@ import {
   classifySpecifier,
   scanScript,
   hasDynamicImportExpression,
+  type ModuleSpecifier,
 } from "./module-specifiers.ts";
+import { DEV_GENERATION_PARAM } from "./module-graph.ts";
 
 /** Bump together with SCRIPT_CACHE_VERSION whenever identity composition changes. */
-export const PACKAGE_IDENTITY_VERSION = 1;
+export const PACKAGE_IDENTITY_VERSION = 2;
 
 /** Depth budget for the package graph walk. Guards against unbounded traversal. */
 export const MAX_PACKAGE_GRAPH_DEPTH = 32;
@@ -84,18 +92,22 @@ export const isExternalPackageSpecifier = (value: string): boolean => {
 };
 
 /**
- * Distinct external package specifiers (bare, scoped, subpath) a script uses,
- * derived from the same single-pass tokenization as `extractScriptDeps`, in a
- * stable sorted order.
+ * Distinct external package specifiers (bare, scoped, subpath) among the module
+ * specifiers of one scan (`scanScript`), in a stable sorted order.
  */
-export const collectPackageSpecifiers = (script: string): string[] => {
-  const { moduleSpecifiers } = scanScript(script);
+export const packagesAmong = (
+  moduleSpecifiers: readonly ModuleSpecifier[],
+): string[] => {
   const seen = new Set<string>();
   for (const { value } of moduleSpecifiers) {
     if (isExternalPackageSpecifier(value)) seen.add(value);
   }
   return [...seen].sort();
 };
+
+/** The external packages `script` imports. */
+export const collectPackageSpecifiers = (script: string): string[] =>
+  packagesAmong(scanScript(script).moduleSpecifiers);
 
 /**
  * Non-cacheable classification: true when the script's dependency graph cannot
@@ -123,6 +135,9 @@ const nodeModulesPrefix = async (): Promise<string> => {
   }
 };
 
+/** The folder build scripts run from, so a script's own packages resolve from here. */
+const resolverDir = (): string =>
+  join(cwd(), "node_modules", ".cache", "bascik");
 const RESOLVER_FILE = "bascik-package-resolver.mjs";
 const RESOLVER_SOURCE =
   "export const resolveFor = (spec) => import.meta.resolve(spec, import.meta.url);\n";
@@ -130,7 +145,6 @@ const RESOLVER_SOURCE =
 let resolverModule: Promise<{
   resolveFor: (spec: string) => string;
 } | null> | null = null;
-const resolvedSpecMemo = new Map<string, ResolvedPackage>();
 const entrySpecifiersMemo = new Map<string, string[]>();
 const MAX_PACKAGE_IDENTITY_MEMO = 256;
 
@@ -146,7 +160,7 @@ const resolverModuleRef = async (): Promise<{
   resolveFor: (spec: string) => string;
 } | null> => {
   if (resolverModule) return resolverModule;
-  const dir = join(cwd(), "node_modules", ".cache", "bascik");
+  const dir = resolverDir();
   const file = join(dir, RESOLVER_FILE);
   try {
     await mkdir(dir, { recursive: true });
@@ -174,8 +188,73 @@ const resolverModuleRef = async (): Promise<{
   return resolverModule;
 };
 
-/** Convert a `file://` URL into its absolute filesystem path (no realpath). */
-const fileURLToPathname = (url: string): string => fileURLToPath(url);
+// Node remembers a resolution by its parent URL for the life of the process, so
+// a copy added nearer to the importing file would never be found by a running
+// dev server. Each lookup names its parent under a new query, the one the dev
+// module graph removes from a URL.
+let lookups = 0;
+
+/**
+ * The URL `specifier` resolves to when `parentFile` imports it. Throws Node's
+ * error when it does not resolve.
+ *
+ * `import.meta.resolve` always resolves from the module that calls it, so a
+ * hook that lasts for this one synchronous call names the parent instead.
+ */
+const resolveFromFile = (
+  specifier: string,
+  parentFile: string,
+  resolveFor: (spec: string) => string,
+): string => {
+  const parentURL = `${pathToFileURL(parentFile).href}?${DEV_GENERATION_PARAM}=lookup-${++lookups}`;
+  const hooks = registerHooks({
+    resolve: (spec, context, next) => next(spec, { ...context, parentURL }),
+  });
+  try {
+    return resolveFor(specifier);
+  } finally {
+    hooks.deregister();
+  }
+};
+
+/** Whether a `node_modules` folder above `file` holds the package of `specifier`. */
+const hasPackageAbove = (specifier: string, file: string): boolean => {
+  const name = specifier
+    .split("/", specifier.startsWith("@") ? 2 : 1)
+    .join("/");
+  for (let dir = dirname(file); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, "node_modules", name))) return true;
+    if (dirname(dir) === dir) return false;
+  }
+};
+
+/**
+ * The URL `specifier` resolves to for `parentFile`: from the folders above that
+ * file, or, for a file outside `node_modules` when no folder there has the
+ * package, from the project. A copy that is there but broken stays an error.
+ *
+ * The folders are checked here, not by letting Node fail: after a failure Node
+ * remembers for the life of the process that they hold no such package.
+ */
+const resolveForFile = (
+  specifier: string,
+  parentFile: string,
+  resolveFor: (spec: string) => string,
+): string => {
+  const looksInProject =
+    !specifier.startsWith("#") &&
+    !parentFile.includes(`${sep}node_modules${sep}`) &&
+    !hasPackageAbove(specifier, parentFile);
+  if (looksInProject) {
+    try {
+      const inProject = join(cwd(), "package.json");
+      return resolveFromFile(specifier, inProject, resolveFor);
+    } catch {
+      // Not there either. A package can still import itself by its own name.
+    }
+  }
+  return resolveFromFile(specifier, parentFile, resolveFor);
+};
 
 /**
  * Classify a realpath'd resolved entry file.
@@ -200,13 +279,15 @@ const realpathOf = async (path: string): Promise<string> => {
 
 /**
  * Resolve every external package specifier the way the executed child will,
- * ordered by a stable specifier sort. A specifier that cannot resolve now is
+ * ordered by a stable specifier sort. `parentFile` is the realpath of the file
+ * that imports them; without it, they are the build script's own. A specifier that cannot resolve now is
  * recorded with a stable MISSING marker so its identity is explicit; because an
  * unresolved package never produces a successful cached output, this cannot
  * silently replay stale content.
  */
 export const resolvePackages = async (
   specifiers: string[],
+  parentFile: string = join(resolverDir(), RESOLVER_FILE),
 ): Promise<ResolvedPackage[]> => {
   const resolved: ResolvedPackage[] = [];
   const plain = [...new Set(specifiers)].sort();
@@ -234,15 +315,9 @@ export const resolvePackages = async (
   const resolveFor = ref.resolveFor;
 
   for (const spec of externals) {
-    const memoKey = `${cwd()}\u0000${spec}`;
-    const memoized = resolvedSpecMemo.get(memoKey);
-    if (memoized && !memoized.resolvedPath.startsWith("MISSING:")) {
-      resolved.push(memoized);
-      continue;
-    }
     let resolvedUrl: string;
     try {
-      resolvedUrl = resolveFor(spec);
+      resolvedUrl = resolveForFile(spec, parentFile, resolveFor);
     } catch {
       resolved.push({
         specifier: spec,
@@ -251,19 +326,21 @@ export const resolvePackages = async (
       });
       continue;
     }
-    const pathname = fileURLToPathname(resolvedUrl);
-    const realPath = await realpathOf(pathname);
-    const kind = await classifyKind(realPath);
-    const pkg: ResolvedPackage = {
-      specifier: spec,
-      kind,
-      resolvedPath: realPath,
-    };
-    if (resolvedSpecMemo.size >= MAX_PACKAGE_IDENTITY_MEMO) {
-      resolvedSpecMemo.delete(resolvedSpecMemo.keys().next().value as string);
+    if (!resolvedUrl.startsWith("file:")) {
+      // A package.json "imports" entry can name a Node module (`#files`).
+      resolved.push({
+        specifier: spec,
+        kind: "builtin",
+        resolvedPath: resolvedUrl,
+      });
+      continue;
     }
-    resolvedSpecMemo.set(memoKey, pkg);
-    resolved.push(pkg);
+    const realPath = await realpathOf(fileURLToPath(resolvedUrl));
+    resolved.push({
+      specifier: spec,
+      kind: await classifyKind(realPath),
+      resolvedPath: realPath,
+    });
   }
   return resolved;
 };
@@ -277,6 +354,18 @@ const readMaybe = async (path: string): Promise<string | null> => {
     return await readFile(path, "utf8");
   } catch {
     return null;
+  }
+};
+
+/**
+ * The manifest of the package `entry` belongs to: the nearest package.json with
+ * a name. A `dist/package.json` that only sets `type` is not the package's own.
+ */
+const readManifest = async (entry: string): Promise<string | null> => {
+  for (let dir = dirname(entry); ; dir = dirname(dir)) {
+    const manifest = await readMaybe(join(dir, "package.json"));
+    if (manifest !== null && /"name"\s*:/.test(manifest)) return manifest;
+    if (dirname(dir) === dir) return null;
   }
 };
 
@@ -295,11 +384,15 @@ const hashUpdate = (
  * specifier, kind, and realpath, then the resolved entry file content and the
  * package manifest. Builtins contribute only their runtime name. Every package
  * (installed or userlinked) then contributes a recursive hash of the packages it
- * itself imports, resolved from the project tree, bounded by the depth budget
+ * itself imports, resolved from its own entry file, bounded by the depth budget
  * and cycle-detected on the (kind, realpath) tuple.
+ *
+ * `importer` is the local helper that imports `specifiers`; without it, they are
+ * the build script's own imports.
  */
 export const computePackageIdentity = async (
   specifiers: string[],
+  importer?: string,
 ): Promise<string> => {
   const hash = createHash("sha256");
   hashUpdate(hash, `pkgid:${PACKAGE_IDENTITY_VERSION}`);
@@ -325,9 +418,7 @@ export const computePackageIdentity = async (
     // and npm-bundled/local-override content changes at a fixed version matter.
     const entry = await readMaybe(pkg.resolvedPath);
     hashUpdate(hash, entry === null ? "MISSING" : entry);
-    const manifest = await readMaybe(
-      join(dirname(pkg.resolvedPath), "package.json"),
-    );
+    const manifest = await readManifest(pkg.resolvedPath);
     hashUpdate(hash, manifest === null ? "nomanifest" : manifest);
 
     // Recurse into the packages this one imports so a change in a transitive
@@ -354,12 +445,16 @@ export const computePackageIdentity = async (
       }
     }
     for (const spec of childSpecs) {
-      const children = await resolvePackages([spec]);
+      const children = await resolvePackages([spec], pkg.resolvedPath);
       for (const child of children) await visit(child, depth + 1);
     }
   };
 
-  const roots = await resolvePackages(specifiers);
+  const roots = await resolvePackages(
+    specifiers,
+    // Node imports a symlinked helper from the folder it really is in.
+    importer === undefined ? undefined : await realpathOf(importer),
+  );
   for (const root of roots) await visit(root, 0);
   return hash.digest("hex");
 };
@@ -367,12 +462,10 @@ export const computePackageIdentity = async (
 /** Reset resolver caching between tests/fixtures (avoids cross-cwd staleness). */
 export const resetPackageIdentity = (): void => {
   resolverModule = null;
-  resolvedSpecMemo.clear();
   entrySpecifiersMemo.clear();
 };
 
-/** Clear memoized package specifier resolutions. */
+/** Clear the memoized scans of package entry files. */
 export const clearPackageIdentityCache = (): void => {
-  resolvedSpecMemo.clear();
   entrySpecifiersMemo.clear();
 };

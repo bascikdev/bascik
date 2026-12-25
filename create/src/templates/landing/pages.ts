@@ -372,7 +372,7 @@ export const LANDING_STYLES_CSS = `${STYLES_CSS}
   --accent: light-dark(var(--landing-accent), #a8b8ff);
   --accent-hover: light-dark(#344fb7, #c0cbff);
   --accent-dim: light-dark(#e9edff, #2b3450);
-  --on-accent: #fff;
+  --on-accent: light-dark(#fff, #151a26);
   --error: light-dark(#a83d42, #ffaaa8);
   --text: light-dark(#172139, #eff2f8);
   --text-muted: light-dark(#5d6880, #b6bfd0);
