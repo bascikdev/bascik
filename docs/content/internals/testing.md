@@ -377,8 +377,6 @@ export default defineConfig({
             "src/**/*.linear-time.test.ts",
           ],
           env: { BASCIK_VERIFY_SCOPING_TEMPLATES: "1" },
-          // Whether the run collects coverage, for calibrated cost ratios.
-          globalSetup: ["./vitest.coverage-setup.ts"],
         },
       },
       {
@@ -388,7 +386,6 @@ export default defineConfig({
           // Projects inherit the root `benchmark.include`; run benchmarks once.
           benchmark: { exclude: ["bench/**"] },
           env: { BASCIK_VERIFY_SCOPING_TEMPLATES: "1" },
-          globalSetup: ["./vitest.coverage-setup.ts"],
         },
       },
       {
@@ -397,7 +394,6 @@ export default defineConfig({
           include: ["src/**/*.linear-time.test.ts"],
           benchmark: { exclude: ["bench/**"] },
           env: { BASCIK_VERIFY_SCOPING_TEMPLATES: "1" },
-          globalSetup: ["./vitest.coverage-setup.ts"],
         },
       },
     ],
@@ -491,14 +487,13 @@ Tests that guard against super-linear work on hostile input (masking, tag and at
 
 - A run too fast to time is repeated within a sample.
 - A growth in the band that load reaches is sampled again.
-- A fixed cost both sizes share is measured as a `baseline` and taken out.
 - A full-size ceiling still fails catastrophic regressions.
 
-Work that a cap keeps linear but slow is checked with `expectCostRatio` against reference work in the same process, with separate limits with and without coverage.
+Component expansion is counted, not timed: a pass repeated for each usage, up to the usage limit, is linear but slow. `expansionWork` counts the characters read and copied.
 
 > **Placement.** A test that measures growth goes in a `*.linear-time.test.ts` file and sets `LINEAR_TIME_TIMEOUT_MS` as its timeout, because Windows counts CPU time in coarse ticks and the check takes seconds there. The helper throws in a test of the `unit` project, and in a test with a shorter timeout.
 
-The language server's tests share the same approach (`lsp/src/linear-time.test.util.ts`), and so do the agent skills' tests (`skills-tests/tests/linear-time.test-helper.ts`, which also throws in the `unit` project).
+The agent skills' tests use the same helper, and the language server's tests share the approach (`lsp/src/linear-time.test.util.ts`).
 
 For architecture ownership, cancellation rules, and timeout surfaces, see [Time Boundaries](/internals/time-boundaries).
 

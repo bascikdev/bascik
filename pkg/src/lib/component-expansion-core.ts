@@ -702,6 +702,7 @@ export const expandComponents = (
       masked,
       offsets,
     );
+    __componentScanStatsForTests.spliceBytesCopied += transpiledHtmlBody.length;
 
     // Mask the inserted template too. Without HTML minification (the dev server, or
     // `minify.html: false`) a template keeps its comments, and a component tag named in

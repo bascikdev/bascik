@@ -106,7 +106,8 @@ describe("TypeScript block diagnostics: linear time", () => {
             throw new Error("unexpected diagnostics");
         };
       };
-      expect(growthOf(keystrokeIn(10), keystrokeIn(40))).toBeLessThan(8);
+      // At 10 and 40 blocks a rescan of the page per block read 2: TypeScript's fixed cost hid it. Here it reads 12.
+      expect(growthOf(keystrokeIn(100), keystrokeIn(400))).toBeLessThan(8);
     },
     LINEAR_TIME_TIMEOUT_MS,
   );
@@ -201,7 +202,8 @@ describe("TypeScript block diagnostics: linear time", () => {
             throw new Error("unexpected diagnostics");
         };
       };
-      expect(growthOf(keystrokeIn(50), keystrokeIn(200))).toBeLessThan(8);
+      // At 50 and 200 scripts a rescan of the page per script read 4: TypeScript's fixed cost hid it.
+      expect(growthOf(keystrokeIn(200), keystrokeIn(800))).toBeLessThan(8);
     },
     LINEAR_TIME_TIMEOUT_MS,
   );

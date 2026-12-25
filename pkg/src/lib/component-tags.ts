@@ -651,11 +651,16 @@ export const findMatchingClose = (
   // after this one is the leftmost from here too: reuse it instead of
   // searching again past every open tag before it.
   let closeMatch: CloseMatch | null | undefined;
+  /** `answer`, with the text read up to `end` counted. */
+  const readTo = (end: number, answer: number): number => {
+    __componentScanStatsForTests.closeSearchBytesScanned += end - contentStart;
+    return answer;
+  };
   while (pos < maskedHtml.length) {
     if (closeMatch === undefined || (closeMatch && closeMatch.index < pos))
       closeMatch = closes(pos);
     const openMatch = openTags.next(pos);
-    if (!closeMatch) return -1;
+    if (!closeMatch) break;
     if (!openMatch || closeMatch.index < openMatch.start) {
       // A close inside another tag or a bogus comment is part of it.
       if (attributeScan.isInsideTag(closeMatch.index)) {
@@ -663,7 +668,7 @@ export const findMatchingClose = (
         continue;
       }
       depth--;
-      if (depth === 0) return closeMatch.index;
+      if (depth === 0) return readTo(closeMatch.index, closeMatch.index);
       pos = closeMatch.end;
     } else {
       if (!attributeScan.isInsideTag(openMatch.start)) {
@@ -678,7 +683,7 @@ export const findMatchingClose = (
       pos = openMatch.end;
     }
   }
-  return -1;
+  return readTo(maskedHtml.length, -1);
 };
 
 interface CloseTokens {
@@ -773,12 +778,15 @@ export const createMatchingCloseFinder = (
     )
       tokens.answers[tokens.pending.pop()!] = start;
     tokens.pending.push(token + 1);
+    __componentScanStatsForTests.closeSearchBytesScanned += end - pos;
     tokens.pos = end;
     return true;
   };
 
   const finish = (tokens: CloseTokens): false => {
     tokens.done = true;
+    __componentScanStatsForTests.closeSearchBytesScanned +=
+      masked.length - tokens.pos;
     for (const boundary of tokens.pending) tokens.answers[boundary] = -1;
     tokens.pending = [];
     return false;

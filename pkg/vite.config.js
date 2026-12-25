@@ -14,9 +14,6 @@ export default defineConfig({
       reporter: ["text", "json-summary", "lcov"],
       reportsDirectory: "./coverage",
       include: ["src/**/*.ts"],
-      // Test helpers too: a calibrated cost ratio's reference work
-      // (linear-time.test-helper.ts) must run at the same speed with and
-      // without coverage.
       exclude: ["src/**/*.test.ts", "src/**/*.test-helper.ts"],
     },
     projects: [
@@ -30,8 +27,6 @@ export default defineConfig({
           ],
           // Recompute every reused scoping result and fail on any difference (scoping-template.ts).
           env: { BASCIK_VERIFY_SCOPING_TEMPLATES: "1" },
-          // Whether the run collects coverage, for calibrated cost ratios.
-          globalSetup: ["./vitest.coverage-setup.ts"],
         },
       },
       {
@@ -43,10 +38,7 @@ export default defineConfig({
           benchmark: { exclude: ["bench/**"] },
           env: { BASCIK_VERIFY_SCOPING_TEMPLATES: "1" },
           // The leak guard fails the run when a test leaves a process running.
-          globalSetup: [
-            "./vitest.coverage-setup.ts",
-            "./vitest.leak-guard-setup.ts",
-          ],
+          globalSetup: ["./vitest.leak-guard-setup.ts"],
         },
       },
       {
@@ -62,7 +54,6 @@ export default defineConfig({
           // LINEAR_TIME_TIMEOUT_MS, which the helper requires, and the helper
           // refuses to measure in the `unit` project at all.
           env: { BASCIK_VERIFY_SCOPING_TEMPLATES: "1" },
-          globalSetup: ["./vitest.coverage-setup.ts"],
         },
       },
     ],

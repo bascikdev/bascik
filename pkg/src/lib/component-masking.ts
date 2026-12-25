@@ -186,6 +186,7 @@ const maskInDocumentOrder = (
   /** The tag state at the end, when `wantEndState`. */
   endState: TagState;
 } => {
+  __componentScanStatsForTests.maskBytesScanned += html.length;
   const starts: number[] = [];
   const ends: number[] = [];
   let comments = commentsOn && html.includes("<!--");

@@ -76,7 +76,8 @@ describe("TypeScript language features: linear time", () => {
             if (!help) throw new Error("no signature help");
           };
         };
-        expect(growthOf(requestIn(10), requestIn(40))).toBeLessThan(8);
+        // At 10 and 40 blocks a rescan of the page per block read 2: TypeScript's fixed cost hid it. Here it reads 14.
+        expect(growthOf(requestIn(200), requestIn(800))).toBeLessThan(8);
       },
       LINEAR_TIME_TIMEOUT_MS,
     );
