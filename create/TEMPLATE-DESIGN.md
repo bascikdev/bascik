@@ -12,6 +12,7 @@ Use the repository-only [UI guidance](../.github/skills/bascik-ui/SKILL.md) to s
 - Give each template its own typography, palette, rhythm, and surface treatment. Share accessible behavior, not a generic card-and-gradient aesthetic.
 - Prefer quiet, layered contrast and intentional whitespace over repeated bordered cards, gratuitous gradients, glass, gloss, bevels, pills, or Bootstrap-like grids.
 - Preserve routes, form behavior, data, keyboard access, test hooks, and useful no-JavaScript fallbacks.
+- Words on a filled button or link have at least 4.5:1 contrast in light and in dark, at rest and hovered. A template whose accent changes with the theme changes `--on-accent` with it. `src/templates/every-template.browser.test.ts` measures this and the phone header without JavaScript in every template.
 - Use data that is clearly illustrative. Do not attribute fictional work, products, quotes, or books to real people or companies.
 - Use plain template slug names, including `shop`, `reports`, and `dashboard`.
 - Use an accessible SVG-only light/dark control with an `aria-label`, no visible button text, and saved preference initialization before paint. At phone width the control is the labeled last row of the menu instead (see "Phone-width navigation"). Preserve the canonical Bascik favicon, not a recolored version.
@@ -35,7 +36,7 @@ Every template uses the Bascik docs site's phone navigation, unchanged from one 
 - The open menu covers the screen below the header bar and scrolls on its own; the page behind it does not scroll. It lists the links one per row, then a rule, then the theme switch as the last row.
 - The theme switch in the menu is a full-width row with a sun or moon icon and the name of the theme it switches to (`Light` or `Dark`). The icon-only theme button in the bar is not displayed at phone width. Both call the same code and stay in sync.
 - Escape closes the menu and returns focus to the menu button. Leaving phone width closes it.
-- Without JavaScript there is no menu button or theme switch, and the links stay visible as ordinary links.
+- Without JavaScript there is no menu button or theme switch, and the links stay visible as ordinary links. The header then scrolls away with the page: kept at the top with its links open, it covers what the visitor came to read or fill in.
 - A template whose links live in a sidebar component (docs, dashboard) prints the same links into the header's menu at build time and does not display the sidebar at phone width once its script has run.
 
 ## Starter site header
