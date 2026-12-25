@@ -991,3 +991,48 @@ describe("runsWorkerFirst: the authored run_worker_first that sends every reques
     ).toBe(false);
   });
 });
+
+describe("build: modules in a folder outside the project", () => {
+  /** A package with `exports`, as @bascik/bascik has. */
+  const writePackage = async (folder: string, copy: string) => {
+    const dir = join(folder, "node_modules/book-titles");
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, "package.json"),
+      '{ "name": "book-titles", "type": "module", "exports": { "./html": "./html.js" } }',
+    );
+    await writeFile(join(dir, "html.js"), `export const copy = "${copy}";`);
+  };
+
+  it("uses the project's packages, and the folder's own copy when it has one", async () => {
+    const project = await createProject();
+    const shared = await realpath(
+      await mkdtemp(join(tmpdir(), "bascik cf shared parts-")),
+    );
+    projects.push(shared);
+    await writePackage(project.root, "the project's copy");
+    const helper = join(shared, "helper.ts");
+    await writeFile(
+      helper,
+      'import { copy } from "book-titles/html";\nexport const GET = () => new Response(copy);',
+    );
+    const worker = async () => {
+      const graph = await graphFor(project);
+      graph.apiRoutes = [
+        {
+          path: "/api/title",
+          filePath: helper,
+          paramNames: [],
+          isDynamic: false,
+        },
+      ];
+      return readFile((await runBuild(project, graph)).workerPath!, "utf8");
+    };
+    expect(await worker()).toContain("the project's copy");
+
+    await writePackage(shared, "the shared copy");
+    const withOwnCopy = await worker();
+    expect(withOwnCopy).toContain("the shared copy");
+    expect(withOwnCopy).not.toContain("the project's copy");
+  });
+});

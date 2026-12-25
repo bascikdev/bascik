@@ -26,6 +26,7 @@ import { installExecPublication } from "./exec-publication.ts";
 import { startServer } from "./server.ts";
 import { BascikConfig } from "./config.ts";
 import { installModuleGraphHook } from "./module-graph.ts";
+import { installProjectPackagesHook } from "./project-packages-hook.ts";
 import { getImportRoot } from "./import-root.ts";
 import { sourceWatchRoot } from "./watch-root.ts";
 import { resolve } from "node:path";
@@ -64,6 +65,9 @@ export interface DevServerHandle {
 export const startDevServer = (
   options: DevServerOptions = {},
 ): DevServerHandle => {
+  // Before the module graph hook, which then records the file that really
+  // imports a package found through the project.
+  installProjectPackagesHook(process.cwd());
   // Dev-only dependency generations (prompt 138): the `node:module` resolve
   // hook must be registered before the first request can import a runtime
   // module, so it is installed ahead of binding the port. This is the only

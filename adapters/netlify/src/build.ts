@@ -28,6 +28,7 @@ import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FUNCTION_DIR, FUNCTION_FILE, PUBLISH_DIR } from "./paths.js";
+import { projectPackagesPlugin } from "./project-packages-plugin.js";
 import { buildHeadersFile } from "./headers-file.js";
 
 const here = fileURLToPath(import.meta.url);
@@ -304,6 +305,7 @@ export async function build(
             }));
           },
         },
+        projectPackagesPlugin(projectRoot),
       ],
       // CommonJS dependencies (Stripe's SDK, for one) call require() inside an ES module bundle.
       banner: {
