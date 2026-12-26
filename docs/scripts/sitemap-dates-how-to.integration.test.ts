@@ -1,11 +1,13 @@
 /**
  * Runs the script and the config of content/how-to/sitemap-dates.md exactly as a reader copies them: in a made-up
- * bookshop whose commits have known dates, through a real `bascik --build`, in a full clone and in a shallow one.
+ * bookshop whose commits have known dates, through a real `bascik --build`, in a full clone, in a shallow one, and in
+ * copies that have no commit or no git at all.
  * The site is a folder of its repository, not the whole of it, and is published under a base path.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -29,6 +31,16 @@ const codeBlock = (file: string): string => {
     .map((match) => match[1])
     .find((code) => code.startsWith(`// ${file}\n`));
   if (!block) throw new Error(`the how-to shows no ${file}`);
+  return block;
+};
+
+/** The how-to's other markdownFor, the one that also looks for an index.md. */
+const markdownForIndexFiles = (): string => {
+  const block =
+    /```ts\n(const markdownFor = (?:(?!```)[\s\S])*index\.md(?:(?!```)[\s\S])*)```/.exec(
+      HOW_TO,
+    )?.[1];
+  if (!block) throw new Error("the how-to shows no markdownFor for index.md");
   return block;
 };
 
@@ -68,17 +80,28 @@ const commit = (date: string, files: Record<string, string>) => {
   git(date, "commit", "-qm", "Books");
 };
 
-/** Clones the bookshop, builds it, and returns each page's date with the build's output. */
-const buildClone = (name: string, ...cloneOptions: string[]) => {
-  const clone = join(folder, name);
+/** Clones the bookshop and returns the folder of its site. */
+const clone = (name: string, ...cloneOptions: string[]) => {
+  const target = join(folder, name);
   execFileSync("git", [
     "clone",
     "-q",
     ...cloneOptions,
     pathToFileURL(origin).href,
-    clone,
+    target,
   ]);
-  const site = join(clone, "site");
+  return join(target, "site");
+};
+
+/** Copies the bookshop without its git history and returns the folder of its site. */
+const copyWithoutGit = (name: string) => {
+  const site = join(folder, name, "site");
+  cpSync(join(origin, "site"), site, { recursive: true });
+  return site;
+};
+
+/** Builds a site and returns each page's date with the build's output. */
+const buildSite = (site: string) => {
   // Not committed yet, so no commit dates it.
   writeFileSync(join(site, "content/new.md"), "# Not committed\n");
   symlinkSync(
@@ -97,7 +120,13 @@ const buildClone = (name: string, ...cloneOptions: string[]) => {
     {
       cwd: site,
       encoding: "utf8",
-      env: { ...process.env, NO_COLOR: "1", VITEST: "" },
+      // Commits here fall on another day in Los Angeles than in UTC, so a date in local time shows.
+      env: {
+        ...process.env,
+        NO_COLOR: "1",
+        VITEST: "",
+        TZ: "America/Los_Angeles",
+      },
       timeout: 60_000,
       killSignal: "SIGKILL",
     },
@@ -113,7 +142,17 @@ const buildClone = (name: string, ...cloneOptions: string[]) => {
         ),
       ].map(([, loc, day]) => [loc.replace("https://books.example", ""), day]),
     );
-  return { site, output, dates, sitemap };
+  return { output, dates, sitemap };
+};
+
+const expectNoDates = ({ output, dates }: ReturnType<typeof buildSite>) => {
+  expect(Object.keys(dates())).toHaveLength(7);
+  expect(Object.values(dates()).filter(Boolean)).toEqual([]);
+  expect(output).toContain(
+    "sitemap dates: no full git history here, so no page is dated.",
+  );
+  // git's own words for the same thing would read like a broken build.
+  expect(output).not.toContain("fatal:");
 };
 
 beforeAll(() => {
@@ -132,15 +171,17 @@ beforeAll(() => {
     "content/index.md": "# Books\n",
     "content/about.md": "# About\n",
     "content/contact.md": "# Contact, before the page had a form\n",
+    "content/guides/index.md": "# Reading guides\n",
     "content/books/salt-road.md": "# Salt Road\n",
     "content/books/café.md": "# Café\n",
     "src/pages/index.html": page("Books"),
     "src/pages/about.html": page("About"),
     "src/pages/contact.html": page("Contact"),
+    "src/pages/guides.html": page("Reading guides"),
     "src/pages/new.html": page("New"),
     "src/pages/books/[slug].html": page("Book", BOOK_ROUTES),
   });
-  // Half past eleven at night in Denver is already the next day in UTC.
+  // Half past eleven at night in Los Angeles is already the next day in UTC.
   commit("2026-03-14T23:30:00-07:00", {
     "content/books/salt-road.md": "# Salt Road, second edition\n",
   });
@@ -160,7 +201,8 @@ afterAll(() => {
 
 describe("the script in the how-to Sitemap Dates from Git", () => {
   it("dates each page by the last commit of its Markdown file", () => {
-    const { site, output, dates, sitemap } = buildClone("full");
+    const site = clone("full");
+    const { output, dates, sitemap } = buildSite(site);
     const expected = {
       "/shop/": "2026-01-05",
       "/shop/about": "2026-04-01",
@@ -168,27 +210,46 @@ describe("the script in the how-to Sitemap Dates from Git", () => {
       "/shop/books/salt-road": "2026-03-15",
       // Its Markdown file was deleted, so the day of that commit says nothing about the page.
       "/shop/contact": undefined,
+      // Its text is content/guides/index.md, which markdownFor as printed does not look for.
+      "/shop/guides": undefined,
       "/shop/new": undefined,
     };
     expect(dates()).toEqual(expected);
     expect(output).toContain("sitemap dates: 4 added.");
 
     // A targeted build keeps the sitemap and runs the script on it again.
+    const runAgain = () =>
+      execFileSync(process.execPath, ["scripts/sitemap-dates.ts"], {
+        cwd: site,
+        env: { ...process.env, BASCIK_BASE: "/shop/" },
+      });
     const before = readFileSync(sitemap, "utf8");
-    execFileSync(process.execPath, ["scripts/sitemap-dates.ts"], {
-      cwd: site,
-      env: { ...process.env, BASCIK_BASE: "/shop/" },
-    });
+    runAgain();
     expect(readFileSync(sitemap, "utf8")).toBe(before);
+
+    // With the how-to's markdownFor for index files, the guides are dated too and nothing else changes.
+    const script = join(site, "scripts/sitemap-dates.ts");
+    const withIndexFiles = readFileSync(script, "utf8").replace(
+      /const markdownFor = [\s\S]*?;\n/,
+      () => markdownForIndexFiles(),
+    );
+    writeFileSync(script, withIndexFiles);
+    runAgain();
+    expect(dates()).toEqual({ ...expected, "/shop/guides": "2026-01-05" });
   }, 90_000);
 
   it("dates nothing in a shallow clone, and says why", () => {
-    const { output, dates } = buildClone("shallow", "--depth=1");
-    expect(Object.keys(dates())).toHaveLength(6);
-    expect(Object.values(dates()).filter(Boolean)).toEqual([]);
-    expect(output).toContain(
-      "sitemap dates: no full git history here, so no page is dated.",
-    );
+    expectNoDates(buildSite(clone("shallow", "--depth=1")));
+  }, 90_000);
+
+  it("dates nothing in a repository without a commit, and the build succeeds", () => {
+    const site = copyWithoutGit("no-commit");
+    execFileSync("git", ["init", "-q", dirname(site)]);
+    expectNoDates(buildSite(site));
+  }, 90_000);
+
+  it("dates nothing outside a git repository, and the build succeeds", () => {
+    expectNoDates(buildSite(copyWithoutGit("no-git")));
   }, 90_000);
 });
 

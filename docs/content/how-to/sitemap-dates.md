@@ -23,14 +23,19 @@ const sitemap = join(process.env.BASCIK_OUT_DIR ?? "dist", "sitemap.xml");
 const base = process.env.BASCIK_BASE ?? "/";
 
 const git = (...args: string[]) =>
-  execFileSync("git", args, { encoding: "utf8", maxBuffer: 2 ** 30 });
+  execFileSync("git", args, {
+    encoding: "utf8",
+    maxBuffer: 2 ** 30,
+    stdio: "pipe",
+  });
 
 // A shallow clone holds only the newest commits, so its dates would be wrong.
 function hasFullHistory(): boolean {
   try {
+    git("rev-parse", "--verify", "HEAD");
     return git("rev-parse", "--is-shallow-repository").trim() === "false";
   } catch {
-    return false; // git is not installed, or this is not a git repository
+    return false; // no git, no git repository here, or no commit in it yet
   }
 }
 
@@ -78,6 +83,15 @@ Change `markdownFor` if your site keeps its text elsewhere. For posts in `conten
 ```ts
 const markdownFor = (path: string) =>
   `content${path.replace("/blog/", "/posts/")}.md`;
+```
+
+If some pages keep their text in an `index.md`, such as `/guides` in `content/guides/index.md`, look there when there is no `content/guides.md`:
+
+```ts
+const markdownFor = (path: string) => {
+  const file = `content${path.replace(/\/$/, "/index")}.md`;
+  return existsSync(file) ? file : file.replace(/\.md$/, "/index.md");
+};
 ```
 
 ## 2. Run it after each build
