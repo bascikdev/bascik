@@ -1703,6 +1703,53 @@ const openFile = (page: Page, file: string, line = 0) =>
     { file, line },
   );
 
+/** Hold the next reading of an article, an entry or a source file, or its next
+    save, until `answer` is called, which waits for the view to have it. */
+const holdNextOf = async (
+  page: Page,
+  api: "posts" | "content" | "file",
+  method: "GET" | "POST",
+) => {
+  let release = () => {};
+  const released = new Promise<void>((done) => (release = done));
+  let taken = () => {};
+  const asked = new Promise<void>((done) => (taken = done));
+  let held = true;
+  await page.route(
+    (url) =>
+      url.pathname === `/api/${api}` &&
+      (method === "POST" || /slug=|file=/.test(url.search)),
+    async (route) => {
+      if (!held || route.request().method() !== method) return route.fallback();
+      held = false;
+      // Read now, and answered later.
+      const response = method === "GET" ? await route.fetch() : undefined;
+      taken();
+      await released;
+      await (response ? route.fulfill({ response }) : route.continue());
+    },
+  );
+  return {
+    asked,
+    answer: async () => {
+      const answered = page.waitForResponse(
+        (response) =>
+          response.request().method() === method &&
+          new URL(response.url()).pathname === `/api/${api}`,
+      );
+      release();
+      await (await answered).finished();
+      // The view has read the answer by the time this is drawn.
+      await page.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => setTimeout(done, 50)),
+          ),
+      );
+    },
+  };
+};
+
 for (const {
   what,
   view,
@@ -1815,49 +1862,8 @@ for (const {
       await expect(part(page, "save")).toBeDisabled();
       return sent;
     };
-    /** Hold the reading of it that comes next, or its next save, until the
-        returned function is called, which waits for the view to have it. */
-    const holdNext = async (page: Page, method: "GET" | "POST") => {
-      let release = () => {};
-      const released = new Promise<void>((done) => (release = done));
-      let taken = () => {};
-      const asked = new Promise<void>((done) => (taken = done));
-      let held = true;
-      await page.route(
-        (url) =>
-          url.pathname === `/api/${api}` &&
-          (method === "POST" || /slug=|file=/.test(url.search)),
-        async (route) => {
-          if (!held || route.request().method() !== method)
-            return route.fallback();
-          held = false;
-          // Read now, and answered later.
-          const response = method === "GET" ? await route.fetch() : undefined;
-          taken();
-          await released;
-          await (response ? route.fulfill({ response }) : route.continue());
-        },
-      );
-      return {
-        asked,
-        answer: async () => {
-          const answered = page.waitForResponse(
-            (response) =>
-              response.request().method() === method &&
-              new URL(response.url()).pathname === `/api/${api}`,
-          );
-          release();
-          await (await answered).finished();
-          // The view has read the answer by the time this is drawn.
-          await page.evaluate(
-            () =>
-              new Promise((done) =>
-                requestAnimationFrame(() => setTimeout(done, 50)),
-              ),
-          );
-        },
-      };
-    };
+    const holdNext = (page: Page, method: "GET" | "POST") =>
+      holdNextOf(page, api, method);
     /** Leave it; `asks` is the question, which the second press answers. */
     const leaveIt = async (page: Page, asks: string) => {
       await part(page, back).click();
@@ -2003,10 +2009,15 @@ for (const {
       await opened(page);
       holdAnswers();
       await saveIt(page, "First words");
+      await fileHas("First words");
+      const later = await holdNext(page, "POST");
       await pressUndo.menu(page);
       await saveIt(page, "Later words");
       letAnswersGo();
-      // Not said of the first save, while the second waits.
+      // Sent once the first save and the Undo are answered: not saved yet.
+      await later.asked;
+      await expect(part(page, "note")).toHaveText("Saving…");
+      await later.answer();
       await expect(part(page, "note")).toHaveText(saved);
       expect(now()).toContain(`${line} Later words\n`);
 
@@ -2112,6 +2123,36 @@ for (const {
       await fileHas("First words");
     });
 
+    test(`why ${what} was not saved stays said when Undo before it was answered meanwhile`, async ({
+      page,
+    }) => {
+      await opened(page);
+      holdAnswers();
+      await saveIt(page, "First words");
+      await fileHas("First words");
+      await page.route(`**/api/${api}`, (route) =>
+        route.request().method() === "POST"
+          ? route.fulfill({ status: 409, json: { error: "Refused." } })
+          : route.fallback(),
+      );
+      const read = await holdNext(page, "GET");
+      const reads: string[] = [];
+      page.on("request", (request) => {
+        if (/[?&](slug|file)=/.test(request.url())) reads.push(request.url());
+      });
+      await pressUndo.menu(page);
+      await saveIt(page, "Later words");
+      letAnswersGo();
+      await expect(part(page, "note")).toHaveText("Refused.");
+      // A reading that the Undo asked for says nothing over it.
+      if (reads.length > 0) {
+        await read.asked;
+        await read.answer();
+      }
+      await expect(part(page, "note")).toHaveText("Refused.");
+      await holdsWords(page, "Later words");
+    });
+
     for (const width of [360, 768])
       test(`why ${what} is not left at once is in view beside the button that leaves it at ${width}px`, async ({
         page,
@@ -2123,9 +2164,201 @@ for (const {
         await expect(part(page, "note")).toContainText("are not saved.");
         await expect(part(page, "note")).toBeInViewport({ ratio: 1 });
         await expect(part(page, back)).toBeInViewport({ ratio: 1 });
+        if (view === "source") return;
+        // Nor does it cover what the keyboard goes to at the lower edge.
+        const button = part(page, "heading");
+        await button.evaluate((button) => {
+          const panel = button.closest('[data-testid="studio-panel"]')!;
+          panel.scrollTop +=
+            button.getBoundingClientRect().bottom -
+            panel.getBoundingClientRect().bottom;
+        });
+        await button.focus();
+        const at = (await button.boundingBox())!;
+        const note = (await part(page, "note").boundingBox())!;
+        expect(at.y + at.height).toBeLessThanOrEqual(note.y);
       });
   });
 }
+
+test.describe("the source editor", () => {
+  const MARA = "content/authors/mara-ellison.md";
+  const path = () => inContent("authors/mara-ellison.md");
+  const source = (page: Page, name: string) =>
+    page.getByTestId(`studio-source-${name}`);
+  const anArticle = (page: Page) =>
+    page.getByTestId("studio-articles-item-staff-reading-list");
+  let original = "";
+  test.beforeEach(() => {
+    original = readFileSync(path(), "utf8");
+  });
+  test.afterEach(() => {
+    letAnswersGo();
+    writeFileSync(path(), original);
+  });
+  const openMara = async (page: Page) => {
+    await openFile(page, MARA);
+    await expect(source(page, "text")).toHaveValue(original);
+  };
+
+  test("a file that is slow to read does not replace the one chosen after it", async ({
+    page,
+  }) => {
+    const read = await holdNextOf(page, "file", "GET");
+    await openFile(page, MARA);
+    await read.asked;
+    await openFile(page, `src/${CARD}`);
+    await expect(source(page, "text")).toHaveValue(CARD_HTML);
+    await read.answer();
+    await expect(source(page, "file")).toHaveText(`src/${CARD}`);
+    await expect(source(page, "text")).toHaveValue(CARD_HTML);
+  });
+
+  test("a file that is slow to read does not open the editor again once it was closed", async ({
+    page,
+  }) => {
+    await openFile(page, `src/${CARD}`);
+    await expect(source(page, "text")).toHaveValue(CARD_HTML);
+    const read = await holdNextOf(page, "file", "GET");
+    await openFile(page, MARA);
+    await read.asked;
+    await source(page, "close").click();
+    await read.answer();
+    await expect(source(page, "text")).toBeHidden();
+  });
+
+  test("a file that is slow to read does not open over the articles", async ({
+    page,
+  }) => {
+    const read = await holdNextOf(page, "file", "GET");
+    await openFile(page, MARA);
+    await read.asked;
+    await choose(page, "site", "articles");
+    await expect(anArticle(page)).toBeVisible();
+    await read.answer();
+    await expect(source(page, "text")).toBeHidden();
+    await expect(anArticle(page)).toBeVisible();
+  });
+
+  test("text typed and saved while its file is read again is not replaced by the text from before", async ({
+    page,
+  }) => {
+    await openMara(page);
+    const read = await holdNextOf(page, "file", "GET");
+    await openFile(page, MARA);
+    await read.asked;
+    const mine = `${original}More.\n`;
+    await source(page, "text").fill(mine);
+    await source(page, "save").click();
+    await expect(source(page, "note")).toHaveText(`Saved ${MARA}.`);
+    await read.answer();
+    await expect(source(page, "text")).toHaveValue(mine);
+    await expect(source(page, "unsaved")).toBeHidden();
+  });
+
+  test("Redo of a file that was gone does not bring the editor back over the articles", async ({
+    page,
+  }) => {
+    const iris = inContent("authors/iris-vale.md");
+    const content = (name: string) =>
+      page.getByTestId(`studio-content-${name}`);
+    try {
+      await choose(page, "site", "content");
+      await content("collection-authors").click();
+      await content("new-title").fill("Iris Vale");
+      await content("start").click();
+      await expect(content("edit")).toBeVisible();
+      await openFile(page, "content/authors/iris-vale.md");
+      await expect(source(page, "text")).toHaveValue(/Iris Vale/);
+      await pressUndo.menu(page);
+      await expect(source(page, "note")).toContainText("There is no file");
+      await choose(page, "site", "articles");
+      await expect(anArticle(page)).toBeVisible();
+      const reads: string[] = [];
+      page.on("request", (request) => {
+        if (request.url().includes("/api/file?")) reads.push(request.url());
+      });
+      const redone = page.waitForResponse((response) =>
+        response.url().endsWith("/api/undo"),
+      );
+      await choose(page, "edit", "redo");
+      await (await redone).finished();
+      await drawingDone(page);
+      expect(existsSync(iris)).toBe(true);
+      expect(reads).toEqual([]);
+      await expect(source(page, "text")).toBeHidden();
+      await expect(anArticle(page)).toBeVisible();
+    } finally {
+      rmSync(iris, { force: true });
+    }
+  });
+
+  test("the note that the file changed goes when Redo makes it as it was", async ({
+    page,
+  }) => {
+    await openMara(page);
+    await source(page, "text").fill("First words\n");
+    await source(page, "save").click();
+    await expect(source(page, "note")).toHaveText(`Saved ${MARA}.`);
+    await source(page, "text").fill("Typed words\n");
+    await pressUndo.menu(page);
+    await expect(source(page, "note")).toHaveText(
+      "This file changed. What you typed is still here, and is not saved.",
+    );
+    await choose(page, "edit", "redo");
+    await expect(source(page, "note")).toHaveText("");
+    await expect(source(page, "text")).toHaveValue("Typed words\n");
+  });
+
+  test("Ctrl or Cmd with S saves words typed back while a save waits", async ({
+    page,
+  }) => {
+    await openMara(page);
+    holdAnswers();
+    await source(page, "text").fill("First words\n");
+    await source(page, "save").click();
+    await expect.poll(() => readFileSync(path(), "utf8")).toBe("First words\n");
+    await source(page, "text").fill(original);
+    await page.keyboard.press("ControlOrMeta+s");
+    letAnswersGo();
+    await expect(source(page, "note")).toHaveText(`Saved ${MARA}.`);
+    await expect.poll(() => readFileSync(path(), "utf8")).toBe(original);
+    await expect(source(page, "unsaved")).toBeHidden();
+  });
+
+  test("a file chosen again from the list, with text not saved, stays where it was scrolled", async ({
+    page,
+  }) => {
+    await openMara(page);
+    await source(page, "text").fill("A line of words.\n".repeat(200));
+    const where = () =>
+      source(page, "text").evaluate((box) => {
+        const { selectionStart, scrollTop } = box as HTMLTextAreaElement;
+        return { selectionStart, scrollTop };
+      });
+    await source(page, "text").evaluate((box) => {
+      (box as HTMLTextAreaElement).setSelectionRange(100, 100);
+      box.scrollTop = 900;
+    });
+    const before = await where();
+    expect(before.scrollTop).toBeGreaterThan(0);
+    // Text not saved is kept without a reading, so this is all there is.
+    await openFile(page, MARA);
+    expect(await where()).toEqual(before);
+  });
+
+  test("closing the tab asks first while text is not saved, and only then", async ({
+    page,
+  }) => {
+    await openMara(page);
+    expect(await asksToLeave(page)).toBe(false);
+    await source(page, "text").fill("Mine");
+    expect(await asksToLeave(page)).toBe(true);
+    await source(page, "save").click();
+    await expect(source(page, "note")).toHaveText(`Saved ${MARA}.`);
+    expect(await asksToLeave(page)).toBe(false);
+  });
+});
 
 test("a file chosen again in the navigator keeps the text typed in the source editor, and goes to the line asked for", async ({
   page,
