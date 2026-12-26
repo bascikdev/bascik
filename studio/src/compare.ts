@@ -36,12 +36,13 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import {
+  deleteIfUnchanged,
   deletePage,
   pageExists,
   pageFile,
   readPage,
   temporaryName,
-  writePage,
+  writeIfUnchanged,
   type Project,
 } from "./project.ts";
 import { plainSetting } from "./settings.ts";
@@ -594,13 +595,20 @@ export function comparisonText(result: Comparison): string {
  * Make a draft the real page: the page gets the draft's source and the
  * draft is deleted. `page` left out is the page the draft is a draft of.
  * The page is written first, so a failure in between leaves both pages,
- * never neither. Gives back the page that was replaced.
+ * never neither, and the error says so: the same again only deletes the
+ * draft. Gives back the page that was replaced.
+ *
+ * A change made to the page meanwhile is kept, and nothing is replaced. One
+ * made to the draft once it was read is deleted with it for the person, whose
+ * Undo brings the draft back as it was then; an agent's change is no step of
+ * Undo, so for an `agent` the draft is kept, and it is said.
  */
 export async function promoteDraft(
   project: Project,
   draft: string,
   pages: readonly string[],
   page?: string,
+  agent = false,
 ): Promise<string> {
   const original = page ?? (await originalOf(project, draft, pages));
   if (original === null) {
@@ -625,8 +633,30 @@ export async function promoteDraft(
   if (!pageExists(project, original)) {
     throw new Error(`There is no page ${original}.`);
   }
-  await writePage(project, original, await readPage(project, draft));
-  await deletePage(project, draft);
+  const before = await readPage(project, original);
+  const after = await readPage(project, draft);
+  await writeIfUnchanged(
+    pageFile(project, original),
+    before,
+    after,
+    `${original} changed at the same moment, so nothing was replaced. Compare ${draft} with it again before using it.`,
+  );
+  try {
+    if (agent) {
+      await deleteIfUnchanged(pageFile(project, draft), after, {
+        name: draft,
+        stale: `${draft} changed at the same moment, so it was kept. Compare the two to see what is new in it.`,
+        gone: `There is no page ${draft}.`,
+      });
+    } else await deletePage(project, draft);
+  } catch (error) {
+    // Deleted by someone else meanwhile, it is gone as was asked.
+    if (pageExists(project, draft)) {
+      throw new Error(
+        `${original} now has what ${draft} had, but ${(error as Error).message}`,
+      );
+    }
+  }
   await forgetDraft(project, draft);
   return original;
 }

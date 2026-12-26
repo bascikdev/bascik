@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseSource, textHash, walk } from "../src/source.ts";
+import { PROJECT_PORT } from "../playwright.config.ts";
 import { choose, holdDrawings, openPages, removeFrames } from "./menu.ts";
 import {
   RELOAD_TRIES,
@@ -11,6 +12,8 @@ import {
 
 const PROJECT = process.env.STUDIO_E2E_PROJECT!;
 const SHELF = join(PROJECT, "src", "pages", "shelf.html");
+const ABOUT = join(PROJECT, "src", "pages", "about.html");
+const ABOUT_HTML = readFileSync(ABOUT, "utf8").replace(/ data-mark="\d+"/, "");
 
 const card = (title: string, author: string) =>
   `      <book-card data-bascik-prop-title="${title}" data-bascik-prop-author="${author}" />`;
@@ -113,12 +116,25 @@ const showsFile = async (page: Page) => {
 test.beforeEach(async ({ page }) => {
   if (!existsSync(SHELF) || source() !== SHELF_HTML)
     writeFileSync(SHELF, SHELF_HTML);
+  // The dev server hears of files in the order they were written. Once it
+  // gives another page as written after this one, it has heard of every write
+  // to it, the last test's too, and none loads the page again under a click.
+  const mark = `data-mark="${Date.now()}"`;
+  writeFileSync(ABOUT, ABOUT_HTML.replace("<html", `<html ${mark}`));
+  await expect
+    .poll(async () =>
+      (await fetch(`http://localhost:${PROJECT_PORT}/about`)).text(),
+    )
+    .toContain(mark);
   // The page this spec writes is opened, as the navigator opens it.
   await openPages(page, "shelf.html");
   await page.goto("/");
   await drawn(page);
 });
-test.afterAll(() => rmSync(SHELF, { force: true }));
+test.afterAll(() => {
+  rmSync(SHELF, { force: true });
+  writeFileSync(ABOUT, ABOUT_HTML);
+});
 
 test("clicking text selects it, and editing it changes the page's file", async ({
   page,
@@ -1618,7 +1634,11 @@ test("words refused in one element do not cut off the words being typed in the n
 const breakBuild = async (page: Page) => {
   const putBack = cardSaved(
     (html) =>
-      `${html}\n<script data-bascik-build>throw new Error("Broken");</script>\n`,
+      `${html}\n<script data-bascik-build>
+import { readFileSync } from "node:fs";
+const page = readFileSync(process.env.BASCIK_PAGE_FILE, "utf8");
+throw new Error("Broken: " + page.match(/about">([^<]*)/)?.[1]);
+</script>\n`,
   );
   const frames = page.getByTestId("studio-frame");
   const overlay = (frame: Locator) =>
@@ -1629,6 +1649,11 @@ const breakBuild = async (page: Page) => {
       for (let n = 0; n < (await frames.count()); n++)
         await expect(overlay(frames.nth(n))).toBeVisible();
     },
+    /** The page saved with these words was built, and failed too. Mended while
+     * it is still being built, the dev server can say that it failed after the
+     * mended page has loaded, and the error then stays open over it. */
+    failedWith: (words: string) =>
+      expect(overlay(shelfFrame(page))).toContainText(`Broken: ${words}`),
     mend: async () => {
       putBack();
       await expect(overlay(shelfFrame(page))).toHaveCount(0);
@@ -1695,10 +1720,11 @@ for (const where of ["on the page", "in the panel"])
       await page.keyboard.press("ControlOrMeta+a");
     }
     await page.keyboard.type("All about");
-    const { putBack, opened, mend } = await breakBuild(page);
+    const { putBack, opened, failedWith, mend } = await breakBuild(page);
     try {
       await opened();
       await expect.poll(source).toBe(withLink("All about"));
+      await failedWith("All about");
       await mend();
     } finally {
       putBack();
@@ -2357,10 +2383,11 @@ test("a build error that takes the keyboard while words are typed keeps the word
 }) => {
   await typeOver(page, linkIn(page), LINK);
   await page.keyboard.type("All about");
-  const { putBack, opened } = await breakBuild(page);
+  const { putBack, opened, failedWith } = await breakBuild(page);
   try {
     await opened();
     await expect.poll(source).toBe(withLink("All about"));
+    await failedWith("All about");
     await page.keyboard.press("Backspace");
     await page.keyboard.press("Escape");
     await page.keyboard.press("Backspace");

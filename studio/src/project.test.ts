@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vitest";
+import { textHash } from "./source.ts";
 import { rmSync } from "node:fs";
 import {
   configuredComponentRoots,
@@ -21,7 +22,7 @@ import {
   listSitePages,
   listTemplates,
   readProjectFile,
-  writeProjectFile,
+  saveProjectFile,
   listComponents,
   listPages,
   MAX_SOURCE_BYTES,
@@ -30,8 +31,8 @@ import {
   readComponent,
   readPage,
   routeOf,
-  writeComponent,
-  writePage,
+  saveComponent,
+  savePage,
 } from "./project.ts";
 import { testProject } from "./test-project.ts";
 
@@ -81,12 +82,17 @@ test("the project-wide reach: config, scripts and articles in; secrets, packages
     "src/pages/index.html",
   ]);
   expect(await readProjectFile(project, "scripts/feed.ts")).toBe("// feed");
+  expect(await saveProjectFile(project, "scripts/llms-txt.ts", "// llms")).toBe(
+    "scripts/llms-txt.ts",
+  );
   expect(
-    await writeProjectFile(project, "scripts/llms-txt.ts", "// llms"),
-  ).toEqual({ shown: "scripts/llms-txt.ts", created: true });
-  expect(
-    await writeProjectFile(project, "scripts/llms-txt.ts", "// llms 2"),
-  ).toEqual({ shown: "scripts/llms-txt.ts", created: false });
+    await saveProjectFile(
+      project,
+      "scripts/llms-txt.ts",
+      "// llms 2",
+      textHash("// llms"),
+    ),
+  ).toBe("scripts/llms-txt.ts");
   for (const [path, why] of [
     [".env", /secrets/],
     ["src/.env", /secrets/],
@@ -98,19 +104,19 @@ test("the project-wide reach: config, scripts and articles in; secrets, packages
     ["src/pages/logo.png", /text files/],
   ] as const) {
     await expect(readProjectFile(project, path), path).rejects.toThrow(why);
-    await expect(writeProjectFile(project, path, "x"), path).rejects.toThrow(
+    await expect(saveProjectFile(project, path, "x"), path).rejects.toThrow(
       why,
     );
   }
   await expect(
-    writeProjectFile(
+    saveProjectFile(
       project,
       "scripts/big.ts",
       "x".repeat(MAX_SOURCE_BYTES + 1),
     ),
   ).rejects.toThrow(/larger than 1 MiB/);
   symlinkSync(tmpdir(), join(project.root, "outside"));
-  await expect(writeProjectFile(project, "outside/x.ts", "x")).rejects.toThrow(
+  await expect(saveProjectFile(project, "outside/x.ts", "x")).rejects.toThrow(
     /outside the project's folder/,
   );
 });
@@ -155,15 +161,13 @@ test.each([
   "",
 ])("the page name %j is refused before the disk is touched", async (name) => {
   const project = testProject();
-  await expect(writePage(project, name, "x")).rejects.toThrow(
-    /not a page name/,
-  );
+  await expect(savePage(project, name, "x")).rejects.toThrow(/not a page name/);
   await expect(readPage(project, name)).rejects.toThrow(/not a page name/);
 });
 
 test("a page is written whole, read back and deleted", async () => {
   const project = testProject();
-  await writePage(project, "blog/first-post.html", "<h1>First</h1>");
+  await savePage(project, "blog/first-post.html", "<h1>First</h1>");
   expect(await readPage(project, "blog/first-post.html")).toBe(
     "<h1>First</h1>",
   );
@@ -183,7 +187,7 @@ test("a page is written whole, read back and deleted", async () => {
 test("a source over 1 MiB is refused and nothing is written", async () => {
   const project = testProject();
   await expect(
-    writePage(project, "big.html", "x".repeat(MAX_SOURCE_BYTES + 1)),
+    savePage(project, "big.html", "x".repeat(MAX_SOURCE_BYTES + 1)),
   ).rejects.toThrow(/larger than 1 MiB/);
   expect(existsSync(join(project.pagesDir, "big.html"))).toBe(false);
 });
@@ -192,7 +196,7 @@ test("a folder that links out of the project is refused", async () => {
   const project = testProject();
   const outside = mkdtempSync(join(tmpdir(), "outside-"));
   symlinkSync(outside, join(project.pagesDir, "linked"));
-  await expect(writePage(project, "linked/page.html", "x")).rejects.toThrow(
+  await expect(savePage(project, "linked/page.html", "x")).rejects.toThrow(
     /outside/,
   );
   expect(readdirSync(outside)).toEqual([]);
@@ -202,14 +206,19 @@ test("a component is found where it is, and a new one gets its own folder", asyn
   const project = testProject({
     "src/components/site-nav.html": "<nav>old</nav>",
   });
-  await writeComponent(project, "site-nav", "<nav>new</nav>");
-  await writeComponent(project, "book-card", "<article></article>");
+  await saveComponent(
+    project,
+    "site-nav",
+    "<nav>new</nav>",
+    textHash("<nav>old</nav>"),
+  );
+  await saveComponent(project, "book-card", "<article></article>");
   expect(await readComponent(project, "site-nav")).toBe("<nav>new</nav>");
   expect(await listComponents(project)).toEqual([
     { name: "book-card", path: "src/components/book-card/book-card.html" },
     { name: "site-nav", path: "src/components/site-nav.html" },
   ]);
-  await expect(writeComponent(project, "../x", "x")).rejects.toThrow(
+  await expect(saveComponent(project, "../x", "x")).rejects.toThrow(
     /not a component name/,
   );
   await expect(readComponent(project, "missing-one")).rejects.toThrow(
@@ -240,14 +249,19 @@ test("components are listed from every root, and a new one goes in the first", a
     "<button></button>",
   );
   // An existing component is written where it is, in whichever root.
-  await writeComponent(project, "theme-toggle", "<button>new</button>");
+  await saveComponent(
+    project,
+    "theme-toggle",
+    "<button>new</button>",
+    textHash("<button></button>"),
+  );
   expect(
     readFileSync(
       join(project.root, "..", "shared/theme-toggle/theme-toggle.html"),
       "utf8",
     ),
   ).toBe("<button>new</button>");
-  await writeComponent(project, "book-card", "<article></article>");
+  await saveComponent(project, "book-card", "<article></article>");
   expect(
     existsSync(join(project.root, "src/components/book-card/book-card.html")),
   ).toBe(true);
@@ -264,7 +278,7 @@ test("two components with one name in two roots are refused, as Bascik refuses t
   await expect(readComponent(project, "book-card")).rejects.toThrow(
     "Two component files define <book-card>: src/components/book-card.html and ../shared/book-card.html. Rename one.",
   );
-  await expect(writeComponent(project, "book-card", "x")).rejects.toThrow(
+  await expect(saveComponent(project, "book-card", "x")).rejects.toThrow(
     "Two component files",
   );
 });
@@ -278,11 +292,11 @@ test("a component file in a root that links out of it is refused", async () => {
   symlinkSync(join(base, "secret"), join(base, "shared", "linked"));
   // A new component named "linked" would go in shared/linked/, which is a
   // link out of the root.
-  await expect(writeComponent(project, "linked", "x")).rejects.toThrow(
+  await expect(saveComponent(project, "linked", "x")).rejects.toThrow(
     /outside/,
   );
   expect(readdirSync(join(base, "secret"))).toEqual(["away.html"]);
-  await writeComponent(project, "fresh-card", "<p></p>");
+  await saveComponent(project, "fresh-card", "<p></p>");
   expect(existsSync(join(base, "shared/fresh-card/fresh-card.html"))).toBe(
     true,
   );
@@ -348,15 +362,15 @@ test("a write that fails removes its temporary file", async () => {
   // A folder where the file should go: the last step, the rename, fails.
   mkdirSync(join(project.pagesDir, "taken.html"));
   const before = readdirSync(project.pagesDir);
-  await expect(writePage(project, "taken.html", "words")).rejects.toThrow();
+  await expect(savePage(project, "taken.html", "words")).rejects.toThrow();
   expect(readdirSync(project.pagesDir)).toEqual(before);
 });
 
 test("a delete waits for a save of the same page already begun, so the page is gone after both", async () => {
   const project = testProject();
   for (let round = 0; round < 20; round++) {
-    await writePage(project, "ink.html", "old");
-    const saving = writePage(project, "ink.html", "new");
+    await savePage(project, "ink.html", "old");
+    const saving = savePage(project, "ink.html", "new", textHash("old"));
     await Promise.resolve();
     await Promise.all([saving, deletePage(project, "ink.html")]);
     expect(pageExists(project, "ink.html")).toBe(false);
@@ -365,7 +379,7 @@ test("a delete waits for a save of the same page already begun, so the page is g
 
 test("a page that cannot be deleted says why in plain words", async () => {
   const project = testProject();
-  await writePage(project, "drafts/ink.html", "words");
+  await savePage(project, "drafts/ink.html", "words");
   const folder = join(project.pagesDir, "drafts");
   chmodSync(folder, 0o500);
   try {

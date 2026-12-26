@@ -12,6 +12,7 @@ import {
 } from "./tools.ts";
 import type { Review, ReviewFinding } from "./review/review.ts";
 import { describeElement } from "./element.ts";
+import { textHash } from "./source.ts";
 import { saveSelection } from "./selection.ts";
 import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -670,10 +671,18 @@ test("the navigator's tools: list_pages, list_routes, open_page, with their guar
 test("write_file creates and replaces files in the project's reach, and refuses the rest", async () => {
   const { project, run } = setup();
   expect(
-    await run("write_file", { path: "scripts/llms-txt.ts", source: "// a" }),
+    await run("write_file", {
+      path: "scripts/llms-txt.ts",
+      source: "// a",
+      version: "",
+    }),
   ).toMatch(/^Created scripts\/llms-txt\.ts\./);
   expect(
-    await run("write_file", { path: "scripts/llms-txt.ts", source: "// b" }),
+    await run("write_file", {
+      path: "scripts/llms-txt.ts",
+      source: "// b",
+      version: textHash("// a"),
+    }),
   ).toMatch(/^Replaced scripts\/llms-txt\.ts\./);
   expect(readFileSync(join(project.root, "scripts/llms-txt.ts"), "utf8")).toBe(
     "// b",

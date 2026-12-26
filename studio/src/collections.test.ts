@@ -9,6 +9,7 @@ import {
   saveEntry,
 } from "./collections.ts";
 import { invalidToolInput } from "./mcp.ts";
+import { rememberUndo } from "./own-changes.ts";
 import { testProject } from "./test-project.ts";
 import { studioTools } from "./tools.ts";
 
@@ -234,6 +235,48 @@ test("a value sent back as it was read is kept as the file has it", async () => 
     entry.version,
   );
   expect(read(p, "content/events/t.md")).toBe(text.replace("T\n", "T2\n"));
+});
+
+test("words sent back with other line ends only are kept as the file has them", async () => {
+  const text = "---\ntitle: T\n---\n\nOne\r\ntwo\nthree\n";
+  const p = testProject({ "content/events/t.md": text });
+  const { version } = await readEntry(p, "events", "t");
+  await saveEntry(
+    p,
+    "events",
+    "t",
+    { fields: { title: "T2" }, body: "\nOne\ntwo\nthree\n" },
+    version,
+  );
+  expect(read(p, "content/events/t.md")).toBe(text.replace("T\n", "T2\n"));
+});
+
+test("a person's save of an entry is made after they took back their own, and never over anyone else's", async () => {
+  const me = "mara@example.com";
+  const p = project();
+  const path = join(p.root, "content/team/ada-okafor.md");
+  const { version: opened } = await readEntry(p, "team", "ada-okafor");
+  const save = (name: string, version: string, person?: string) =>
+    saveEntry(p, "team", "ada-okafor", { fields: { name } }, version, person);
+  const stale = "This entry changed since you opened it.";
+  const { version } = await save("First", opened, me);
+  const first = readFileSync(path, "utf8");
+  // Another window of theirs still shows the entry without that save.
+  await expect(save("Other window", opened, me)).rejects.toThrow(stale);
+  writeFileSync(path, ADA);
+  rememberUndo(me, path, first, ADA);
+  await expect(save("Again", version)).rejects.toThrow(stale);
+  await expect(save("Again", version, "sam@example.com")).rejects.toThrow(
+    stale,
+  );
+  // What the file has already is saved, as the version it has.
+  expect((await save("Ada Okafor", version, me)).version).toBe(opened);
+  const again = await save("Again", version, me);
+  expect(readFileSync(path, "utf8")).toBe(ADA.replace("Ada Okafor", "Again"));
+  // The same text put back, and not by their Undo.
+  writeFileSync(path, ADA);
+  await expect(save("More", again.version, me)).rejects.toThrow(stale);
+  expect(readFileSync(path, "utf8")).toBe(ADA);
 });
 
 test("a new entry takes the collection's own fields, empty, with its title", async () => {

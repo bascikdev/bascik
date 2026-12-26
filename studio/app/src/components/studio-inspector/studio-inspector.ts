@@ -10,8 +10,15 @@ import { elementName, humanize, pageName, styleName } from "../../lib/names.ts";
 import { mode, say } from "../../lib/words.ts";
 import { withTyped, type Drawn } from "../../lib/menu.ts";
 import { AskedOnce } from "../../lib/asked-once.ts";
+import { failedAfterLeaving, STILL_SAVING } from "../../lib/leaving.ts";
 import { tidyValue } from "../../lib/css-value.ts";
-import { sendChange } from "../../lib/saved.ts";
+import {
+  inTurn,
+  NO_ANSWER,
+  sendInPlace,
+  takePlace,
+  type LinePlace,
+} from "../../lib/saved.ts";
 import { KIND_NAME, offersFor } from "../../lib/kinds.ts";
 import {
   isOneSide,
@@ -265,11 +272,11 @@ const refused = new Map<Field, Refused>();
     Selecting something takes them from their field, so the note keeps them, to
     copy, until the field is sent again or a later change is saved. */
 const unsaved = new Set<string>();
-/** Keep words that were not saved. Undo by its key waits for them from now on
-    (studio-canvas, "What the keys are for"). */
-function keepWords(said: string): void {
+/** Keep words that were not saved, asked for then. They hold Undo by its key
+    back (studio-canvas, "What the keys are for"). */
+function keepWords(said: string, asked: number): void {
   unsaved.add(said);
-  note.dataset.unsaved = String(performance.now());
+  note.dataset.unsaved = String(asked);
 }
 /** What else the changes since the last one was asked for have to say: why
     one was not made, or what a save hook said (it was saved; its backup or
@@ -403,6 +410,7 @@ type Save = (text: string) => Promise<string>;
  */
 async function commit(field: Field, save: Save): Promise<string> {
   const text = field.value;
+  const asked = performance.now();
   const sentIn = selections;
   forgetRefused(field);
   field.defaultValue = text;
@@ -421,7 +429,7 @@ async function commit(field: Field, save: Save): Promise<string> {
         field.value = field.defaultValue;
         if (typed && text.trim() !== "" && !unsaved.has(why)) {
           why = withTyped(why, text);
-          keepWords(why);
+          keepWords(why, asked);
           drawNote();
         }
       }
@@ -456,9 +464,8 @@ function saves(field: Field, save: Save): void {
 /** A change as `/api/element` takes it (src/element.ts checks it). */
 type Change = { op?: string } & Record<string, unknown>;
 
-/** How long a reading may take, and a change (a save hook has 10 s a file). */
+/** How long a reading may take. */
 const READ_MS = 10_000;
-const CHANGE_MS = 60_000;
 
 /** What the server answers to a change. */
 interface Answer {
@@ -472,28 +479,25 @@ interface Answer {
 
 /** Send a change. With no answer, or one that is not the studio's, the file
     may be written or not, and `error` says so. */
-async function post(path: string, body: object): Promise<Answer> {
+async function post(
+  place: LinePlace,
+  path: string,
+  body: object,
+): Promise<Answer> {
   try {
-    const response = await sendChange(path, {
+    const response = await sendInPlace(place, path, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(CHANGE_MS),
     });
     const data = (await response.json()) as Answer;
     return response.ok
       ? data
       : { error: data.error ?? `The studio answered ${response.status}.` };
   } catch {
-    return {
-      error:
-        "The studio's server did not answer, so the change may not be saved. Select the element again to see what the file has.",
-    };
+    return { error: NO_ANSWER };
   }
 }
-
-/** The change being sent, which the next one waits for. */
-let changing: Promise<unknown> = Promise.resolve();
 
 /**
  * Wait until the selection is read. A redrawn frame asks for another
@@ -507,17 +511,19 @@ async function selectionRead(): Promise<void> {
   } while (last !== reading);
 }
 
-/** Run a change after the ones before it, and say in the note what came of it.
-    The panel waits for its answer. */
-function inTurn(run: () => Promise<string>): Promise<string> {
+/** Make a change in its turn (lib/saved.ts), and say in the note what came of
+    it. The panel waits for its answer. */
+function make(
+  run: (place: LinePlace) => Promise<string>,
+  place = takePlace(),
+): Promise<string> {
   const target = subject;
   const older = [...refused];
   const olderWords = [...unsaved];
   notices.clear();
   drawNote();
   if (target) target.saving = (target.saving ?? 0) + 1;
-  // A change never stops the ones after it.
-  const ran = changing.then(run).catch((error: Error) => error.message);
+  const ran = inTurn(run, place).catch((error: Error) => error.message);
   const sent = ran.then((why) => {
     if (target?.saving && --target.saving === 0) target.leaving = false;
     if (why === "") {
@@ -527,7 +533,6 @@ function inTurn(run: () => Promise<string>): Promise<string> {
     drawNote();
     return why;
   });
-  changing = sent;
   // After what the field does with the answer.
   void sent.then(() => setTimeout(settle));
   return sent;
@@ -545,17 +550,16 @@ function typedIn({ op, text, value }: Change): string {
 }
 
 /**
- * Change the panel's element, one change at a time: the next waits until the
- * one before is answered, so a quick second click is never dropped. Answers
- * why it was not saved, "" when it was.
+ * Change the panel's element, in its turn: a quick second click is never
+ * dropped. Answers why it was not saved, "" when it was.
  */
-function change(body: Change): Promise<string> {
+function change(body: Change, taken = takePlace()): Promise<string> {
   const target = subject;
   if (target && (body.op === "step" || body.op === "remove"))
     target.leaving = true;
-  return inTurn(async () => {
+  return make(async (place) => {
     if (!target) return "Select an element first, then try once more.";
-    const why = await send(target, body);
+    const why = await send(place, target, body);
     if (why === "") return "";
     // A list or a switch shows what was picked at once: it is drawn as the
     // file has it.
@@ -563,9 +567,9 @@ function change(body: Change): Promise<string> {
     const typed = typedIn(body);
     if (typed === "") return why;
     const said = withTyped(why, typed);
-    keepWords(said);
+    keepWords(said, place.asked);
     return said;
-  });
+  }, taken);
 }
 
 /** The value as CSS reads it: `#FFF` and `#fff` are one, in a `var()` too. */
@@ -577,7 +581,11 @@ function asCss(property: string, value: string): string {
 }
 
 /** Send a change for an element, and tell the canvas its new mark. */
-async function send(target: Subject, body: Change): Promise<string> {
+async function send(
+  place: LinePlace,
+  target: Subject,
+  body: Change,
+): Promise<string> {
   const { at: from, version, look } = target;
   // Deleted: a second Delete has nothing left to do. Otherwise its place is
   // not known (moved beside its twin), and the change is not made unsaid.
@@ -588,7 +596,12 @@ async function send(target: Subject, body: Change): Promise<string> {
   }
   const property = body.op === "variant-style" ? String(body.property) : "";
   const was = target.styles?.[property] ?? "";
-  const data = await post("/api/element", { at: from, version, was, ...body });
+  const data = await post(place, "/api/element", {
+    at: from,
+    version,
+    was,
+    ...body,
+  });
   if (data.error !== undefined || data.version === undefined) {
     const why = data.error ?? "The studio gave no version.";
     return target === subject && drawnFor === selections
@@ -640,10 +653,10 @@ const changeToken = (
   token: Token,
   next: (was: string) => string,
 ): Promise<string> =>
-  inTurn(async () => {
+  make(async (place) => {
     const { name, value: was } = token;
     const value = next(was);
-    const data = await post("/api/tokens", { name, value, was });
+    const data = await post(place, "/api/tokens", { name, value, was });
     if (data.error !== undefined) return data.error;
     for (const each of data.warnings ?? []) notices.add(each);
     token.value = value;
@@ -1044,7 +1057,7 @@ function addStyleRow(property: string, value: string, added = false): void {
           input.value = composed();
           return commit(input, save);
         }
-        return inTurn(() =>
+        return make(() =>
           Promise.resolve(
             `${property} ${NAMES[index]} takes one value, such as 8px or a token. "${side}" is more than one.`,
           ),
@@ -1715,14 +1728,6 @@ componentSource.addEventListener("click", () => {
 /** The reading of the selection in progress, which an action waits for. */
 let reading: Promise<void> = Promise.resolve();
 
-/** What the menus and keys asked for is made, or in the queue. */
-let acted: Promise<void> = Promise.resolve();
-document.addEventListener("studio:when-saved", (event) => {
-  (event as CustomEvent<{ saved: Promise<unknown> }>).detail.saved = acted.then(
-    () => changing,
-  );
-});
-
 // The canvas's menus and keys act on the element selected when they were
 // used, once it is read, and not on one selected while it was read.
 document.addEventListener("studio:act", (event) => {
@@ -1732,11 +1737,14 @@ document.addEventListener("studio:act", (event) => {
     return;
   }
   const mine = selections;
-  acted = selectionRead().then(() => {
+  // Its place is from when it was asked for, not from when it can be made.
+  const place = takePlace();
+  void selectionRead().then(() => {
     if (mine === selections && drawnFor === selections) {
-      void change(wanted);
+      void change(wanted, place);
       return;
     }
+    place.leave();
     // Selected, it could not be read: the note says why, and that the change
     // was not made.
     if (mine === selections)
@@ -1825,15 +1833,41 @@ editorKeys.textContent = /Mac|iPhone|iPad/.test(navigator.platform)
   : "Ctrl+S saves";
 
 /**
- * The open file: its name as marks name files, the text it had on disk
- * when opened or last saved, and that text's version. The rules: a save
- * is explicit (the Save button, or Ctrl or Cmd with S), never automatic;
- * it is written only over the version opened, so an agent's change made
- * meanwhile is never overwritten (the server refuses, and the note says
- * what to do); closing with changes not saved asks once, in the note.
+ * The open file. The rules:
+ * - A save is explicit (the Save button, or Ctrl or Cmd with S), never
+ *   automatic, and written only over the version opened, so an agent's change
+ *   made meanwhile is never overwritten (the server refuses, and the note says
+ *   what to do). Changes the person took back with Undo are not in its way
+ *   (src/source-file.ts).
+ * - Each Save has its own place in line (lib/saved.ts): it saves the text it
+ *   was pressed on, over the version the save before it made.
+ * - After Edit, Undo or Redo the file is read again. With nothing unsaved the
+ *   editor shows what it holds now; unsaved text is kept, and the note says
+ *   what happened.
+ * - Typed text goes only when the person drops it: closing with changes not
+ *   saved asks once (lib/leaving.ts), and the same file chosen again keeps
+ *   them.
  */
-let open: { file: string; saved: string; version: string } | null = null;
+interface OpenFile {
+  /** Its name, as marks name files. */
+  file: string;
+  /** The text it had on disk when opened or last saved, as the text box shows
+      it, and whether its lines end in CRLF there. */
+  saved: string;
+  crlf: boolean;
+  version: string;
+  /** How many saves of it are in line. */
+  saving: number;
+  /** What the last of them saves. */
+  sent: string;
+}
+let open: OpenFile | null = null;
 const closeAsked = new AskedOnce(editorClose);
+/** Counts what is asked to be shown here, and each closing: a file read for
+    an earlier one is not opened. */
+let openings = 0;
+/** The file the editor names and could not open, as Redo may bring it back. */
+let missing = "";
 
 const dirty = () => open !== null && editorText.value !== open.saved;
 
@@ -1844,44 +1878,69 @@ function drawDirty(): void {
   editorClose.textContent = "Close";
 }
 
+/** What `/api/file` answers to a reading. */
+interface FileRead {
+  text?: string;
+  version?: string;
+  error?: string;
+}
+
+function fillEditor(file: string, text: string, version: string): void {
+  // The text box shows every line's end as \n.
+  const saved = text.replace(/\r\n?/g, "\n");
+  const crlf = text.includes("\r\n");
+  open = { file, saved, crlf, version, saving: 0, sent: "" };
+  missing = "";
+  editorText.value = saved;
+  editorNote.textContent = "";
+  drawDirty();
+  drawLines();
+}
+
+/** Text not saved stays: no file is opened over it, nor its own again. */
+function keepsTyped(file: string): boolean {
+  if (!dirty()) return false;
+  showEditor();
+  if (open!.file !== file)
+    editorNote.textContent = `${open!.file} has changes that are not saved. Save or close it before opening another file.`;
+  return true;
+}
+
 async function openEditor(where: {
   file: string;
   line: number;
 }): Promise<void> {
-  if (dirty() && open?.file !== where.file) {
-    showEditor();
-    editorNote.textContent = `${open!.file} has changes that are not saved. Save or close it before opening another file.`;
+  const mine = ++openings;
+  if (keepsTyped(where.file)) {
+    if (open!.file === where.file) goToLine(where.line);
     return;
   }
+  const was = open?.version;
+  let data: FileRead;
+  let status = 0;
   try {
     const response = await fetch(
       `/api/file?${new URLSearchParams({ file: where.file })}`,
     );
-    const data = (await response.json()) as {
-      text?: string;
-      version?: string;
-      error?: string;
-    };
-    if (!response.ok || data.text === undefined || !data.version) {
-      notOpened(
-        where.file,
-        data.error ?? `The studio answered ${response.status}.`,
-      );
-      return;
-    }
-    open = { file: where.file, saved: data.text, version: data.version };
-    editorText.value = data.text;
+    status = response.status;
+    data = (await response.json()) as FileRead;
   } catch {
-    notOpened(
-      where.file,
-      "The studio's server is not answering. The file was not opened.",
-    );
+    data = {
+      error: "The studio's server is not answering. The file was not opened.",
+    };
+  }
+  // Something was typed meanwhile, or something else was asked for.
+  if (mine !== openings || keepsTyped(where.file)) return;
+  if (data.text === undefined || !data.version) {
+    notOpened(where.file, data.error ?? `The studio answered ${status}.`);
     return;
   }
+  // Typed and saved meanwhile: what was read is older than what is shown.
+  const older =
+    open?.file === where.file && (open.saving > 0 || open.version !== was);
+  if (!older) fillEditor(where.file, data.text, data.version);
   editorFile.textContent = where.file;
   editorLabel.textContent = `Source of ${where.file}`;
-  editorNote.textContent = "";
-  drawDirty();
   drawEditable();
   showEditor();
   drawLines();
@@ -1894,23 +1953,29 @@ async function openEditor(where: {
     editorLines.scrollTop = 0;
     return;
   }
-  // The element's line selected, so it is found at a glance, and scrolled
-  // into view.
+  goToLine(where.line);
+}
+
+/** The element's line selected, so it is found at a glance, and scrolled into
+    view. Line 0 is none: what is in view stays. */
+function goToLine(line: number): void {
+  if (line <= 0) return;
   const lines = editorText.value.split("\n");
   const start = lines
-    .slice(0, Math.max(0, where.line - 1))
-    .reduce((sum, line) => sum + line.length + 1, 0);
-  const end = start + (lines[where.line - 1]?.length ?? 0);
+    .slice(0, line - 1)
+    .reduce((sum, each) => sum + each.length + 1, 0);
+  const end = start + (lines[line - 1]?.length ?? 0);
   editorText.focus();
   editorText.setSelectionRange(start, end);
   const lineHeight = parseFloat(getComputedStyle(editorText).lineHeight) || 18;
-  editorText.scrollTop = Math.max(0, (where.line - 4) * lineHeight);
+  editorText.scrollTop = Math.max(0, (line - 4) * lineHeight);
   editorLines.scrollTop = editorText.scrollTop;
 }
 
 /** A file that could not be opened: the editor says why, and holds nothing. */
 function notOpened(file: string, why: string): void {
   open = null;
+  missing = file;
   editorText.value = "";
   editorFile.textContent = file;
   editorNote.textContent = why;
@@ -1925,41 +1990,110 @@ function showEditor(): void {
 }
 
 function closeEditor(): void {
+  openings++;
   open = null;
+  missing = "";
   editor.hidden = true;
   delete panelElement.dataset.editing;
   editorText.value = "";
 }
 
 async function saveEditor(): Promise<void> {
-  if (!open || !dirty() || editorText.readOnly) return;
+  // The file this save is of: its answer is for that one only.
+  const file = open;
+  if (!file || editorText.readOnly || (!dirty() && file.saving === 0)) return;
   const text = editorText.value;
+  file.saving++;
+  file.sent = text;
   editorNote.textContent = "Saving…";
-  try {
-    const response = await sendChange("/api/file", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ file: open.file, text, version: open.version }),
-    });
-    const data = (await response.json()) as {
-      version?: string;
-      error?: string;
-      warnings?: string[];
-    };
-    if (!response.ok || !data.version) {
-      editorNote.textContent =
-        data.error ?? `The studio answered ${response.status}. Not saved.`;
+  await inTurn(async (place) => {
+    let problem = "";
+    let warnings = "";
+    try {
+      const response = await sendInPlace(place, "/api/file", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          file: file.file,
+          text: file.crlf ? text.replace(/\n/g, "\r\n") : text,
+          version: file.version,
+        }),
+      });
+      const data = (await response.json()) as {
+        version?: string;
+        error?: string;
+        warnings?: string[];
+      };
+      if (response.ok && data.version) {
+        Object.assign(file, { saved: text, version: data.version });
+        warnings = data.warnings?.join(" ") ?? "";
+      } else
+        problem =
+          data.error ?? `The studio answered ${response.status}. Not saved.`;
+    } catch {
+      problem =
+        "The studio's server did not answer, so the file may not be saved.";
+    }
+    file.saving--;
+    // Closed, or another file opened, meanwhile: nothing here is its.
+    if (open !== file) {
+      if (problem !== "" && file.saving === 0)
+        failedAfterLeaving(file.file, problem);
       return;
     }
-    open = { ...open, saved: text, version: data.version };
-    editorNote.textContent = data.warnings?.join(" ") || `Saved ${open.file}.`;
-    drawDirty();
-  } catch {
     editorNote.textContent =
-      "The studio's server is not answering. The file was not saved.";
-  }
+      problem ||
+      (file.saving > 0 ? "Saving…" : warnings || `Saved ${file.file}.`);
+    drawDirty();
+  });
 }
 
+let rereads = 0;
+/** Undo or redo may have changed the open file, or taken it away: read it
+    again. */
+async function readEditorAgain(file: OpenFile): Promise<void> {
+  if (file.saving) return;
+  const { version } = file;
+  const mine = ++rereads;
+  let now: FileRead;
+  try {
+    const response = await fetch(
+      `/api/file?${new URLSearchParams({ file: file.file })}`,
+    );
+    if (response.status !== 404 && !response.ok) return;
+    now = (await response.json()) as FileRead;
+  } catch {
+    // No answer: the canvas says so, and what is on screen stays.
+    return;
+  }
+  // A later read, a save or another file came first.
+  if (mine !== rereads || open !== file) return;
+  if (file.saving || file.version !== version) return;
+  if (now.version === version) {
+    // As it was opened: what an earlier undo or redo said no longer holds.
+    editorNote.textContent = "";
+    drawDirty();
+  } else if (dirty()) {
+    editorNote.textContent = now.version
+      ? "This file changed. What you typed is still here, and is not saved."
+      : `${now.error ?? "This file cannot be read."} Copy anything you want to keep, then close it.`;
+  } else if (now.text !== undefined && now.version) {
+    const { scrollTop, selectionStart, selectionEnd } = editorText;
+    fillEditor(file.file, now.text, now.version);
+    editorText.setSelectionRange(selectionStart, selectionEnd);
+    editorText.scrollTop = scrollTop;
+  } else notOpened(file.file, now.error ?? "This file cannot be read.");
+}
+document.addEventListener("studio:undone", () => {
+  if (open) void readEditorAgain(open);
+  else if (missing && panelElement.dataset.editing === "source")
+    void openEditor({ file: missing, line: 0 });
+});
+
+// Reloading or closing the studio with text not saved asks first.
+addEventListener("beforeunload", (event) => {
+  if (dirty()) event.preventDefault();
+});
 editorText.addEventListener("input", () => {
   drawDirty();
   drawLines();
@@ -1967,9 +2101,11 @@ editorText.addEventListener("input", () => {
 editorSave.addEventListener("click", () => void saveEditor());
 editorClose.addEventListener("click", (press) => {
   if (dirty() && !closeAsked.confirms(press)) {
-    editorClose.textContent = "Close without saving";
-    editorNote.textContent =
-      "Your changes are not saved. Save them, or close again to drop them.";
+    const onItsWay = open!.saving > 0 && open!.sent === editorText.value;
+    editorClose.textContent = onItsWay ? "Close now" : "Close without saving";
+    editorNote.textContent = onItsWay
+      ? STILL_SAVING
+      : "Your changes are not saved. Save them, or close again to drop them.";
     return;
   }
   closeEditor();
@@ -1992,6 +2128,8 @@ document.addEventListener(
 // closed at once when nothing is unsaved, else kept with the usual note.
 document.addEventListener("studio:close-source", (event) => {
   const asked = (event as CustomEvent<{ closed: boolean }>).detail;
+  // A file still being read is not opened over that view.
+  openings++;
   if (open === null) return;
   if (dirty()) {
     asked.closed = false;

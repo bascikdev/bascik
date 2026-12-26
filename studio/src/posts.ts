@@ -1,9 +1,11 @@
 import { lstatSync } from "node:fs";
 import { readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
+import { onlyUndoneSince, rememberSave } from "./own-changes.ts";
 import {
   deleteIfUnchanged,
   isMissing,
+  OPEN_AGAIN,
   writeIfUnchanged,
   type Project,
 } from "./project.ts";
@@ -21,8 +23,7 @@ export interface Post {
 }
 
 const words = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const stale =
-  "This article changed since you opened it. Copy your changes, close it and open it again.";
+const stale = `This article changed since you opened it. ${OPEN_AGAIN}`;
 const staleDelete =
   "This article changed since you opened it, so it was not deleted. Open it again to see what changed, then delete it.";
 
@@ -256,34 +257,54 @@ export async function readPost(project: Project, slug: string) {
   return { slug, ...parse(text).post, version: textHash(text) };
 }
 
+/**
+ * Save an article over the version that was read. A person who took their own
+ * save back since (Undo), when nobody else changed the file, still saves what
+ * their panel holds, which is the whole article. An agent gives no `person`.
+ */
 export async function savePost(
   project: Project,
   slug: string,
   post: Post,
   version: string,
+  person?: string,
 ) {
   const { path, text } = await source(requireFolder(project), slug);
   // Check before recovering unknown fields, then again at replacement to catch intervening edits.
-  if (textHash(text) !== version) throw new Error(stale);
+  const now = textHash(text);
+  if (
+    now !== version &&
+    !(person !== undefined && onlyUndoneSince(person, path, version, now))
+  )
+    throw new Error(stale);
   validate({ ...post });
   const eol = /^---\r\n/.test(text) ? "\r\n" : "\n";
   const after = serialize(post, parse(text).kept, eol);
+  if (person !== undefined && after !== text)
+    rememberSave(person, path, text, after);
   await writeIfUnchanged(path, text, after, stale);
   return { slug, version: textHash(after) };
 }
 
 /**
  * Delete an article's file, only over the version that was read, as a save
- * is: an article someone changed since is not deleted. Nothing else changes:
+ * is, with the same of a save the person took back since: an article someone
+ * changed since is not deleted. Nothing else changes:
  * links to it on other pages stay as they are (delete_page does the same).
  */
 export async function deletePost(
   project: Project,
   slug: string,
   version: string,
+  person?: string,
 ) {
   const { path, text } = await source(requireFolder(project), slug);
-  if (textHash(text) !== version) throw new Error(staleDelete);
+  const now = textHash(text);
+  if (
+    now !== version &&
+    !(person !== undefined && onlyUndoneSince(person, path, version, now))
+  )
+    throw new Error(staleDelete);
   await deleteIfUnchanged(path, text, {
     name: `The article ${slug}`,
     stale: staleDelete,

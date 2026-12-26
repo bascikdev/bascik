@@ -3,11 +3,19 @@
  * `<temporary>/project`; a file named `../shared/x.html` goes beside it, for
  * a component root outside the project.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { onTestFinished } from "vitest";
-import { openProject, type Project } from "./project.ts";
+import { openProject, savePage, type Project } from "./project.ts";
+import { textHash } from "./source.ts";
 
 export function testProject(
   files: Record<string, string> = {},
@@ -30,3 +38,16 @@ export function testProject(
  */
 export const notChecked = (pages: string): string =>
   `\n\nNot checked: the studio's canvas is not running, so no page was looked at. Start it with bascik-studio. Run review_page on ${pages} before saying it is done.`;
+
+/** Write a whole page over what its file holds now. */
+export function overwritePage(
+  project: Project,
+  page: string,
+  text: string,
+): Promise<void> {
+  const file = join(project.pagesDir, page);
+  const version = existsSync(file)
+    ? textHash(readFileSync(file, "utf8"))
+    : undefined;
+  return savePage(project, page, text, version);
+}

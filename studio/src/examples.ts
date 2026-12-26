@@ -203,7 +203,8 @@ export interface AddedExample {
  *   or would define a tag the project already has: refused.
  * - It names a site among the examples it uses: refused.
  * And one after writing has begun: a write that fails (a full disk, a
- * folder that cannot be written) takes back the files this call wrote, and
+ * folder that cannot be written, a file somebody made at the same moment)
+ * takes back the files this call wrote, and
  * the error says the project is as it was, or names what could not be
  * removed.
  */
@@ -268,32 +269,32 @@ export async function addExample(
   }
   // Every destination is checked before the first file is written.
   for (const each of plan) newComponentFile(project, each.component, each.path);
-  const files: string[] = [];
+  const added: { file: string; source: string }[] = [];
   try {
     for (const each of plan) {
-      files.push(
-        await addComponentFile(
-          project,
-          each.component,
-          each.path,
-          each.content,
-        ),
+      const file = await addComponentFile(
+        project,
+        each.component,
+        each.path,
+        each.content,
       );
+      added.push({ file, source: each.content });
     }
   } catch (error) {
     // A disk that fills, a folder that cannot be written: take back what
     // this call wrote, so the project is as it was and a retry is not
     // refused as "already there".
-    const left = await removeAddedFiles(files);
+    const left = await removeAddedFiles(added);
     throw new Error(
       `The example ${name} could not be written (${(error as Error).message}). ${
         left.length === 0
           ? "The files already written were removed: nothing was added."
-          : `These files were written and could not be removed; delete them before trying again: ${left.map((file) => shown(project, file)).join(", ")}.`
+          : `These files were written and are still there, since they could not be removed or somebody changed them; see what they hold before trying again: ${left.map((file) => shown(project, file)).join(", ")}.`
       }`,
     );
   }
 
+  const files = added.map(({ file }) => file);
   const html =
     example.files.find((file) => file.path === `${name}.html`)?.content ?? "";
   // A prop whose default is empty stays out of the tag to copy: an empty one

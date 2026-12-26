@@ -27,7 +27,9 @@
  *   field keeps its kind: a date stays a real date, a number a number.
  *   Fields are not added or removed here.
  * - A save names the version it read; when the file changed since, it is
- *   refused and nothing is written.
+ *   refused and nothing is written, unless all that happened to it is that
+ *   the same person took their own saves back (own-changes.ts): their panel
+ *   sends all it holds, so the file has what they see.
  * - A new entry takes the field names of the collection's first entry (by
  *   file name), each empty for its kind (a date is today, a `draft` switch
  *   on), with its `title` (or `name`, when the collection has no title)
@@ -37,7 +39,8 @@
 import { lstatSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { writeIfUnchanged, type Project } from "./project.ts";
+import { onlyUndoneSince, rememberSave } from "./own-changes.ts";
+import { OPEN_AGAIN, writeIfUnchanged, type Project } from "./project.ts";
 import { saved } from "./saves.ts";
 import { textHash } from "./source.ts";
 
@@ -63,8 +66,7 @@ const MAX_NAME = 80;
 const MAX_TEXT = 2000;
 const MAX_ITEMS = 100;
 const MAX_BODY = 512 * 1024;
-const STALE =
-  "This entry changed since you opened it. Copy your changes, close it and open it again.";
+const STALE = `This entry changed since you opened it. ${OPEN_AGAIN}`;
 
 const named = (what: string, name: unknown): string => {
   if (typeof name !== "string" || name.length > MAX_NAME || !NAME.test(name)) {
@@ -523,7 +525,9 @@ export async function readEntry(
 /**
  * Save an entry's fields and words over the version that was read. `fields`
  * holds the values to set, by key; a key left out keeps its value, and a key
- * the entry does not have is refused.
+ * the entry does not have is refused. Words that differ from the file's only
+ * in how their lines end stay as the file has them: a text box does not show
+ * that. An agent gives no `person`.
  */
 export async function saveEntry(
   project: Project,
@@ -531,12 +535,18 @@ export async function saveEntry(
   slug: string,
   change: { fields: Record<string, unknown>; body?: unknown },
   version: string,
+  person?: string,
 ): Promise<{ collection: string; slug: string; version: string }> {
   const { path, text } = await source(
     collectionFolder(project, collection),
     slug,
   );
-  if (textHash(text) !== version) throw new Error(STALE);
+  const now = textHash(text);
+  if (
+    now !== version &&
+    !(person !== undefined && onlyUndoneSince(person, path, version, now))
+  )
+    throw new Error(STALE);
   const { segments, body, head, foot, eol } = parse(text);
   const known = new Set(segments.flatMap((each) => each.field?.key ?? []));
   for (const key of Object.keys(change.fields)) {
@@ -569,8 +579,11 @@ export async function saveEntry(
       ? segment.raw
       : line({ ...field, value }, eol, segment);
   }
-  const after = `${head}${front}${foot}${next}`;
-  if (after === text) return { collection, slug, version };
+  const unix = (words: string) => words.replace(/\r\n/g, "\n");
+  const words = unix(next) === unix(body) ? body : next;
+  const after = `${head}${front}${foot}${words}`;
+  if (after === text) return { collection, slug, version: now };
+  if (person !== undefined) rememberSave(person, path, text, after);
   await writeIfUnchanged(path, text, after, STALE);
   return { collection, slug, version: textHash(after) };
 }

@@ -10,8 +10,9 @@ import {
   MAX_LISTED,
   type Checker,
 } from "./after-change.ts";
-import { writeComponent, writePage, type Project } from "./project.ts";
+import { editComponent, editPage, type Project } from "./project.ts";
 import type { Review, ReviewFinding } from "./review/review.ts";
+import { textHash } from "./source.ts";
 import { testProject } from "./test-project.ts";
 import { studioTools } from "./tools.ts";
 
@@ -144,8 +145,12 @@ test("a page with no build yet (a new page, a failed build) counts as rebuilt on
   const answer = await tool(project, checker, "write_page").run({
     page: "contact.html",
     html: "<h1>New</h1>",
+    version: textHash("<h1>Contact</h1>"),
   });
-  expect(answer).toContain("Checked contact.html after this change");
+  expect(answer).toMatchObject({
+    text: expect.stringContaining("Checked contact.html after this change"),
+    version: textHash("<h1>New</h1>"),
+  });
   expect(calls.at(-1)).toBe("review contact.html");
   expect(calls.at(-2)).toBe("version contact.html 9 <h1>New</h1>");
 });
@@ -187,7 +192,7 @@ test("a call that writes nothing, or changes no page, asks nothing and answers a
   const { checker, calls } = fake(project, ["7", "8"]);
   expect(
     await tool(project, checker, "read_page").run({ page: "contact.html" }),
-  ).toBe("<h1>Contact</h1>");
+  ).toMatchObject({ text: "<h1>Contact</h1>" });
   expect(calls).toEqual([]);
   // A new component no page uses yet.
   expect(
@@ -195,7 +200,7 @@ test("a call that writes nothing, or changes no page, asks nothing and answers a
       name: "site-note",
       html: "<aside>Note</aside>",
     }),
-  ).toBe("Wrote the component <site-note>.");
+  ).toMatchObject({ text: "Wrote the component <site-note>." });
   expect(calls).toEqual(["url"]);
   // A refused call: nothing was written, and its error is the answer.
   await expect(
@@ -231,8 +236,11 @@ test("a change of several files waits for the build after the last write, and fo
   const { note } = await checked(
     project,
     async () => {
-      await writeComponent(project, "book-card", "<article>A book</article>");
-      await writePage(project, "index.html", "<book-card /><h1>Books</h1>");
+      await editComponent(project, "book-card", {
+        find: "Book",
+        replace: "A book",
+      });
+      await editPage(project, "index.html", { find: "Home", replace: "Books" });
     },
     checker,
   );
