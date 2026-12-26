@@ -40,10 +40,13 @@ export interface ScannedJavaScript {
   values: ValueSpan[];
 }
 
+// Outside ASCII, whatever is not a space can only be part of a name (`prixé`).
 const isIdentifierStart = (character: string): boolean =>
-  /[A-Za-z_$]/.test(character);
+  /[A-Za-z_$]|[^\x00-\x7f\s]/.test(character);
+const isLineBreak = (character: string | undefined): boolean =>
+  character !== undefined && /[\n\r\u2028\u2029]/.test(character);
 const isIdentifierPart = (character: string): boolean =>
-  /[A-Za-z0-9_$]/.test(character);
+  /[A-Za-z0-9_$]|[^\x00-\x7f\s]/.test(character);
 const CONTROL_HEAD_KEYWORDS = new Set([
   "catch",
   "for",
@@ -212,8 +215,11 @@ const scanJavaScriptSource = (source: string): ScannedJavaScript => {
       const regexStart = index;
       index++;
       let inCharacterClass = false;
-      while (index < source.length) {
-        if (source[index] === "\\") index += 2;
+      // One that is not closed ends at its line: a regex cannot hold a line
+      // break, escaped or not.
+      while (index < source.length && !isLineBreak(source[index])) {
+        if (source[index] === "\\" && !isLineBreak(source[index + 1]))
+          index += 2;
         else if (source[index] === "[") {
           inCharacterClass = true;
           index++;

@@ -100,11 +100,7 @@ npx @bascik/language-server --check --typescript
 
 Each error is reported at its line and column with TypeScript's number as the rule, such as `(TS2322)`, and fails the run like any other error.
 
-The check uses the project's own `typescript` package, or, when the project cannot resolve one, a `typescript` the `@bascik/language-server` package can resolve from where it is installed (a pnpm strict layout or a global install, for example).
-
-It must be TypeScript 5 or 6 (`npm install --save-dev typescript@6`); TypeScript 7 publishes no language service and TypeScript 4 cannot resolve `.ts` imports as Bascik does, so both are skipped.
-
-Without a usable TypeScript the run prints one `note:` line saying why and checks everything else.
+It needs TypeScript 5 or 6, found as [`bascik --check --typescript`](/cli#typescript-errors-with-typescript) finds it. Without a usable one the run prints one `note:` line saying why and checks everything else.
 
 > **Why opt-in.** TypeScript errors are opt-in so that adding the language server to an existing project's CI never fails it on errors its build ignores.
 

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>CSS variables in attributes</title>
+    <style>
+      :root {
+        /* The component has a --paint of its own. */
+        --paint: rgb(0, 0, 250);
+      }
+    </style>
+  </head>
+
+  <body>
+    <h1>CSS variables in attributes</h1>
+    <script data-bascik-server>
+      export default () => `
+        <section data-testid="rust">
+          <drawn-mark data-bascik-prop-tone="rust" data-bascik-prop-tint="var(--paint)"></drawn-mark>
+        </section>
+        <section data-testid="teal">
+          <drawn-mark data-bascik-prop-tone="teal"></drawn-mark>
+        </section>`;
+    </script>
+  </body>
+</html>

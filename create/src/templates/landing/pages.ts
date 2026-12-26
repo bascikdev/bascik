@@ -362,7 +362,7 @@ export const NOT_FOUND_HTML = `<!doctype html>
 export const LANDING_STYLES_CSS = `${STYLES_CSS}
 /* ── Landing page ── */
 :root {
-  --landing-accent: #4263d8;
+  --landing-accent: #3f5fd2;
   --bg: light-dark(#f6f7fb, #151a26);
   --surface: light-dark(#fff, #202736);
   --surface-top: light-dark(#fff, #293244);

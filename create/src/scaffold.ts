@@ -95,7 +95,7 @@ export interface StarterTemplate {
  * rejects a compatibility date newer than itself and the adapter pins a recent one.
  */
 const WRANGLER_VERSION = "^4.153.0";
-const NETLIFY_CLI_VERSION = "^27.20.1";
+const NETLIFY_CLI_VERSION = "^27.29.0";
 
 export const PACKAGE_JSON = (
   name: string,
@@ -481,6 +481,8 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   font-size: 16px;
   line-height: 1.7;
+  /* A word longer than its line, such as a long site name, breaks instead of widening the page. */
+  overflow-wrap: break-word;
   margin: 0;
   min-height: 100vh;
   min-height: 100dvh;
@@ -732,7 +734,11 @@ nav {
   font-size: 1rem;
   color: var(--text);
   letter-spacing: -0.01em;
-  flex-shrink: 0;
+  /* A long site name is cut short: the header stays on one line and the page never gets wider. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .logo:hover { opacity: 0.8; }
 
@@ -753,6 +759,7 @@ nav {
   color: var(--text-muted);
   border-radius: var(--r-sm);
   text-decoration: none;
+  white-space: nowrap;
 }
 .menu a:hover { color: var(--text); background: var(--elevated); opacity: 1; }
 
@@ -824,7 +831,10 @@ nav {
   /* Without JavaScript there is no menu button: the links wrap under the logo, and the header scrolls away with
      the page instead of covering it. */
   header:has(.toggle[hidden]) { position: static; }
-  nav { min-height: 60px; height: auto; gap: 8px; flex-wrap: wrap; }
+  /* The site name keeps the place it has beside the menu button. */
+  header:has(.toggle[hidden]) nav { flex-wrap: wrap; padding-block: 8px; }
+  header:has(.toggle[hidden]) .logo { line-height: 44px; }
+  nav { min-height: 60px; height: auto; gap: 8px; }
   .menu { flex-wrap: wrap; }
 
   .toggle:not([hidden]) { display: flex; }
@@ -993,7 +1003,8 @@ export const SITE_FOOTER_CSS = `footer {
   flex-wrap: wrap;
 }
 
-.copy { font-size: 0.85rem; color: var(--text-muted); }
+/* "anywhere", not "break-word": a flex item is otherwise as wide as its longest word. */
+.copy { font-size: 0.85rem; color: var(--text-muted); overflow-wrap: anywhere; }
 
 nav {
   display: flex;
@@ -1117,15 +1128,16 @@ output {
   .btn-primary:hover { background: var(--accent-hover, var(--accent)); color: var(--on-accent, #18191b); }
   .btn-ghost:hover   { border-color: var(--accent); color: var(--accent); }
 }
+.btn:disabled { opacity: 0.5; pointer-events: none; }
 `;
 
 /** Interactive counter: two instances on a page stay fully independent. */
 export const MY_COUNTER_HTML = `<style>
 ${MY_COUNTER_CSS}</style>
 <div class="counter" role="group" aria-label="Counter" data-testid="my-counter">
-  <button id="btn-dec" type="button" class="btn btn-ghost" aria-label="Decrease" data-testid="my-counter-dec">−</button>
+  <button id="btn-dec" type="button" class="btn btn-ghost" aria-label="Decrease" data-testid="my-counter-dec" disabled>−</button>
   <output id="count-val" class="value" data-value="0" aria-live="polite" data-testid="my-counter-value">0</output>
-  <button id="btn-inc" type="button" class="btn btn-primary" aria-label="Increase" data-testid="my-counter-inc">+</button>
+  <button id="btn-inc" type="button" class="btn btn-primary" aria-label="Increase" data-testid="my-counter-inc" disabled>+</button>
 </div>
 <script type="text/typescript">
   // Each instance has scoped ids. Reflect the raw number; CSS alone detects its minus sign.
@@ -1136,8 +1148,13 @@ ${MY_COUNTER_CSS}</style>
     val.textContent = String(count);
     val.dataset.value = String(count);
   };
-  document.getElementById('btn-dec')!.addEventListener('click', () => show(count - 1));
-  document.getElementById('btn-inc')!.addEventListener('click', () => show(count + 1));
+  // The buttons do nothing without this script, so they are off until it runs.
+  const decrease = document.getElementById('btn-dec') as HTMLButtonElement;
+  const increase = document.getElementById('btn-inc') as HTMLButtonElement;
+  decrease.addEventListener('click', () => show(count - 1));
+  increase.addEventListener('click', () => show(count + 1));
+  decrease.disabled = false;
+  increase.disabled = false;
 </script>
 `;
 
@@ -1150,10 +1167,12 @@ export const CONTACT_FORM_CSS = `.form { max-width: 520px; }
 }
 .field input,
 .field textarea {
-  width: 100%; background: var(--elevated); border: 1px solid var(--border);
+  width: 100%; background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--r-sm); color: var(--text); font-family: inherit;
   font-size: 0.9rem; padding: 10px 14px;
 }
+.field input::placeholder,
+.field textarea::placeholder { color: var(--text-muted); opacity: 1; }
 .field input:focus,
 .field textarea:focus { border-color: var(--accent); }
 .field textarea { min-height: 120px; resize: vertical; }

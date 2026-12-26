@@ -31,9 +31,9 @@
  *   - builtin (`node:fs`, `fs`): runtime name only. Hashing Node's own install
  *     tree would bake machine/registry state into every cache key.
  *   - installed (realpath under `<cwd>/node_modules`): content hash of the
- *     resolved entry file + the package manifest (the nearest package.json with a
- *     name; covers version/metadata and override content changes), plus a bounded recursive hash of
- *     the packages this package imports.
+ *     resolved entry file + the package manifest (the nearest package.json with
+ *     a name; covers version/metadata and override content changes), plus a
+ *     bounded recursive hash of the packages this package imports.
  *   - userlinked (realpath outside `<cwd>/node_modules`, e.g. workspace / file:
  *     / PnP): same entry + manifest, plus a bounded transitive graph walk of its
  *     own package imports, because its content can change in place without a
@@ -280,10 +280,10 @@ const realpathOf = async (path: string): Promise<string> => {
 /**
  * Resolve every external package specifier the way the executed child will,
  * ordered by a stable specifier sort. `parentFile` is the realpath of the file
- * that imports them; without it, they are the build script's own. A specifier that cannot resolve now is
- * recorded with a stable MISSING marker so its identity is explicit; because an
- * unresolved package never produces a successful cached output, this cannot
- * silently replay stale content.
+ * that imports them; without it, they are the build script's own. A specifier
+ * that cannot resolve now is recorded with a stable MISSING marker so its
+ * identity is explicit; because an unresolved package never produces a
+ * successful cached output, this cannot silently replay stale content.
  */
 export const resolvePackages = async (
   specifiers: string[],
@@ -425,8 +425,8 @@ export const computePackageIdentity = async (
     // dependency (reached through a subpath export or a linked workspace
     // package) invalidates this key. Only the actually-imported graph is walked
     // (bounded depth + visited set), so unrelated installed packages are never
-    // hashed. Local relative files a package's entry imports are covered by the
-    // entry content hash in the common hoisted layout.
+    // hashed. The package's other files are not read: a change to one of them
+    // counts only with a change to the entry or the manifest.
     let childSpecs: string[];
     if (entry === null) {
       childSpecs = [];

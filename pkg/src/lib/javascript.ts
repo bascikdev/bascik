@@ -156,6 +156,7 @@ const DIRECTIVE_SCRIPT_RE = new RegExp(
   "i",
 );
 import { getScriptType, isJavaScriptScript } from "./script-types.ts";
+import { scopeCustomPropertiesInTag } from "./style-attributes.ts";
 import { findJsLiteralSpans } from "./js-literal-spans.ts";
 import { sourceLinePadding, takeScriptLine } from "./script-source-lines.ts";
 import {
@@ -186,7 +187,7 @@ import {
   declaredCssClassNames,
   scopeCssClassSelectors,
   declaredCustomPropertyNames,
-  scopeCustomPropertiesInStyleValue,
+  scopedCustomPropertyNames,
   unescapeCssIdentifier,
   escapeCssIdentifierTail,
 } from "./styles.ts";
@@ -403,6 +404,26 @@ const replaceBalancedCall = (
   return result;
 };
 /**
+ * Finds the opening tags, loosely. It handles nested attributes because we
+ * only process the attributes inside the matched tag brackets.
+ * `/<[a-zA-Z0-9-]+(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?>/g`, in linear time.
+ */
+const createElementTagScanner = (
+  html: string,
+  isScriptCodeAt: (index: number) => boolean,
+): OpenTagScanner =>
+  createOpenTagScanner(html, (start) => {
+    let index = start + 1;
+    while (isTagNameCode(html.charCodeAt(index))) index++;
+    if (index === start + 1) return -1;
+    const code = html.charCodeAt(index);
+    if (code !== 0x3e && !isRegexWhitespace(code)) return -1;
+    // `count<max && ok` in script code is a comparison, not a tag.
+    if (isScriptCodeAt(start)) return -1;
+    return code === 0x3e ? index : index + 1;
+  });
+
+/**
  * Replaces attributes inside HTML tags, taking care to ignore attribute-like
  * substrings that appear inside other string attribute values (e.g. `data-foo='class="fake"'`).
  */
@@ -427,21 +448,9 @@ const replaceSafeAttr = (
   // nosemgrep javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
   const attrQuickCheck = new RegExp(`\\s${attrName}\\s*=`, "i");
 
-  // This simple regex identifies tags loosely. It handles nested attributes
-  // because we only process the attributes inside the matched tag brackets.
-  // `/<[a-zA-Z0-9-]+(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?>/g`, in linear time.
   return replaceOpenTags(
     html,
-    createOpenTagScanner(html, (start) => {
-      let index = start + 1;
-      while (isTagNameCode(html.charCodeAt(index))) index++;
-      if (index === start + 1) return -1;
-      const code = html.charCodeAt(index);
-      if (code !== 0x3e && !isRegexWhitespace(code)) return -1;
-      // `count<max && ok` in script code is a comparison, not a tag.
-      if (isScriptCodeAt(start)) return -1;
-      return code === 0x3e ? index : index + 1;
-    }),
+    createElementTagScanner(html, isScriptCodeAt),
     (tagMatch) => {
       if (!attrQuickCheck.test(tagMatch)) return tagMatch;
       // First, find all proper string boundaries in this tag to ignore false matches.
@@ -612,7 +621,7 @@ export const prefixElementAttribute = (
   // and "a stylesheet that defines nothing" must behave the same.)
   let scopedClassesSet: Set<string> | null = null;
   // Custom property names the component's stylesheets declare, so the same
-  // names are renamed inside the template's `style` attributes.
+  // names are renamed in the template's attributes that hold CSS.
   let declaredCustomProperties: Set<string> = new Set();
   if (attribute === "class") {
     const cssSources: string[] = [];
@@ -738,39 +747,26 @@ export const prefixElementAttribute = (
     ),
   );
 
-  if (
-    attribute === "class" &&
-    declaredCustomProperties.size > 0 &&
-    /\sstyle\s*=/i.test(scopedAttrsHtml)
-  ) {
-    const styleShield = (() => {
-      const commentShield = shieldHtmlComments(scopedAttrsHtml);
-      const rawElements = shieldElementContents(commentShield.html, [
-        "style",
-        "textarea",
-      ]);
-      return {
-        html: rawElements.html,
-        restore: (value: string) =>
-          commentShield.restore(rawElements.restore(value)),
-      };
-    })();
-    scopedAttrsHtml = styleShield.restore(
-      replaceSafeAttr(
-        styleShield.html,
-        "style",
-        (fullMatch, prefix, quotedVal, tag) => {
-          // A custom element tag, such as a nested component, takes the
-          // value as written: it reads the global name, as it does on a page.
-          if (/^<[a-zA-Z0-9]*-/.test(tag)) return fullMatch;
-          const quote = quotedVal[0] === '"' || quotedVal[0] === "'" ? 1 : 0;
-          const value = quotedVal.slice(quote, quotedVal.length - quote);
-          return `${prefix}${quotedVal.slice(0, quote)}${scopeCustomPropertiesInStyleValue(
-            value,
-            declaredCustomProperties,
-            scopeKey,
-          )}${quotedVal.slice(quotedVal.length - quote)}`;
-        },
+  const scopedCustomProperties = scopedCustomPropertyNames(
+    declaredCustomProperties,
+    scopeKey,
+  );
+  if (declaredCustomProperties.size > 0) {
+    const commentShield = shieldHtmlComments(scopedAttrsHtml);
+    const rawElements = shieldElementContents(commentShield.html, [
+      "style",
+      "textarea",
+    ]);
+    scopedAttrsHtml = commentShield.restore(
+      rawElements.restore(
+        replaceOpenTags(
+          rawElements.html,
+          createElementTagScanner(
+            rawElements.html,
+            createScriptCodeLookup(rawElements.html),
+          ),
+          (tag) => scopeCustomPropertiesInTag(tag, scopedCustomProperties),
+        ),
       ),
     );
   }
@@ -1223,9 +1219,13 @@ export const prefixElementAttribute = (
     // Record the mapping so executeBuildScripts scopes that output the same way.
     if (
       scopedClassesSet &&
-      (scopedClassesSet.size > 0 || allElementClasses.length > 0)
+      (scopedClassesSet.size > 0 ||
+        allElementClasses.length > 0 ||
+        declaredCustomProperties.size > 0)
     ) {
       const scope: OutputScope = { classes: {}, elements: {} };
+      if (declaredCustomProperties.size > 0)
+        scope.properties = scopedCustomProperties;
       for (const className of scopedClassesSet) {
         scope.classes[className] = minifyAttributeName(
           `bascik__${scopeKey}__${className}`,
