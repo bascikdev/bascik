@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import { ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
@@ -116,6 +117,46 @@ export async function replaceUnsaved(
     text,
   );
   assert.ok(await vscode.workspace.applyEdit(edit), "The edit should apply");
+}
+
+/**
+ * Holds what the language server publishes for a page, as a slow computer would, so a test decides when each answer
+ * arrives. The server is a child process of the extension host, where the tests run too, and its messages are that
+ * process's "message" events.
+ */
+export function holdPublishes(page: vscode.Uri): {
+  /** The answers that have reached the extension host and not the extension, oldest first. */
+  held: (() => void)[];
+  deliverNext: () => void;
+  /** Delivers the rest in order and holds nothing more. */
+  release: () => void;
+} {
+  const held: (() => void)[] = [];
+  const { emit } = ChildProcess.prototype;
+  ChildProcess.prototype.emit = function (
+    this: ChildProcess,
+    ...event: unknown[]
+  ) {
+    const deliver = () => Reflect.apply(emit, this, event) as boolean;
+    const message = event[1] as
+      { method?: string; params?: { uri?: string } } | undefined;
+    if (
+      event[0] !== "message" ||
+      message?.method !== "textDocument/publishDiagnostics" ||
+      message.params?.uri !== page.toString()
+    )
+      return deliver();
+    held.push(deliver);
+    return true;
+  };
+  return {
+    held,
+    deliverNext: () => held.shift()?.(),
+    release: () => {
+      ChildProcess.prototype.emit = emit;
+      for (const deliver of held.splice(0)) deliver();
+    },
+  };
 }
 
 /** The cross-file fixture: a page importing `@/lib/frother-settings.ts` and `../lib/frother-speed.ts`. */
