@@ -148,22 +148,34 @@ async function fetchFromWorker(
     assets: { run_worker_first: string[] };
   };
   const mf = new Miniflare({
-    modules: true,
-    modulesRoot: dir,
-    scriptPath: join(dir, "worker.js"),
-    compatibilityDate: wrangler.compatibility_date,
-    compatibilityFlags: wrangler.compatibility_flags,
-    // The asset layer answers first, and the Worker runs for the routes the
-    // generated config lists, as on Cloudflare.
-    assets: {
-      directory: join(dir, "public"),
-      binding: "ASSETS",
-      routerConfig: {
-        has_user_worker: true,
-        invoke_user_worker_ahead_of_assets: false,
-        static_routing: { user_worker: wrangler.assets.run_worker_first },
+    enableDevRegistry: false,
+    workers: [
+      {
+        config: {
+          name: "worker",
+          compatibilityDate: wrangler.compatibility_date,
+          compatibilityFlags: wrangler.compatibility_flags,
+          manifest: {
+            mainModule: "worker.js",
+            modulesRoot: dir,
+            modules: {
+              "worker.js": {
+                type: "esm",
+                contents: await readFile(join(dir, "worker.js"), "utf8"),
+              },
+            },
+          },
+          env: { ASSETS: { type: "assets" } },
+          // The asset layer answers first, and the Worker runs for the routes
+          // the generated config lists, as on Cloudflare.
+          assets: {
+            directory: join(dir, "public"),
+            hasUserWorker: true,
+            runWorkerFirst: wrangler.assets.run_worker_first,
+          },
+        },
       },
-    },
+    ],
   });
   try {
     const response = await mf.dispatchFetch(`http://localhost${path}`);

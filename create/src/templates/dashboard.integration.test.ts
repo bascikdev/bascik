@@ -317,20 +317,32 @@ describe("dashboard template, built and served", () => {
       assets: { run_worker_first: string[] };
     };
     const worker = new Miniflare({
-      modules: true,
-      modulesRoot: dir,
-      scriptPath: join(dir, "worker.js"),
-      compatibilityDate: wrangler.compatibility_date,
-      compatibilityFlags: wrangler.compatibility_flags,
-      assets: {
-        directory: join(dir, "public"),
-        binding: "ASSETS",
-        routerConfig: {
-          has_user_worker: true,
-          invoke_user_worker_ahead_of_assets: false,
-          static_routing: { user_worker: wrangler.assets.run_worker_first },
+      enableDevRegistry: false,
+      workers: [
+        {
+          config: {
+            name: "worker",
+            compatibilityDate: wrangler.compatibility_date,
+            compatibilityFlags: wrangler.compatibility_flags,
+            manifest: {
+              mainModule: "worker.js",
+              modulesRoot: dir,
+              modules: {
+                "worker.js": {
+                  type: "esm",
+                  contents: await readFile(join(dir, "worker.js"), "utf8"),
+                },
+              },
+            },
+            env: { ASSETS: { type: "assets" } },
+            assets: {
+              directory: join(dir, "public"),
+              hasUserWorker: true,
+              runWorkerFirst: wrangler.assets.run_worker_first,
+            },
+          },
         },
-      },
+      ],
     });
     try {
       const overview = await worker.dispatchFetch("http://localhost/");

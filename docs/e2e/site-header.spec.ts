@@ -154,6 +154,18 @@ async function firstInlineWidth(page: Page, origin: string): Promise<number> {
 
 const header = (page: Page): Locator => page.getByTestId("site-header");
 
+/** How much of a link lies outside the nav it scrolls in, or outside the window. */
+const pixelsCutOff = (link: Locator): Promise<number> =>
+  link.evaluate((element) => {
+    const { left, right } = element.getBoundingClientRect();
+    const nav = element.closest("nav")!.getBoundingClientRect();
+    return Math.max(
+      Math.max(nav.left, 0) - left,
+      right - Math.min(nav.right, window.innerWidth),
+      0,
+    );
+  });
+
 test.describe("starter site header", () => {
   test.describe.configure({ mode: "serial" });
 
@@ -432,9 +444,13 @@ test.describe("starter site header", () => {
           await page.keyboard.press("Tab");
           const link = nav.getByRole("link", { name });
           await expect(link).toBeFocused();
-          await expect(link, `${name} at ${width}px`).toBeInViewport({
-            ratio: 1,
-          });
+          // In pixels, not as a share of the link: the browser rounds a scroll box to whole pixels, so a link that
+          // fits can count as 99% visible.
+          await expect
+            .poll(() => pixelsCutOff(link), {
+              message: `${name} at ${width}px: pixels outside the nav`,
+            })
+            .toBeLessThan(1);
         }
       }
     } finally {
