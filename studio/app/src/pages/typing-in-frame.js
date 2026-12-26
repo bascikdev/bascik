@@ -215,8 +215,10 @@
     /^(preserve|break)/.test(getComputedStyle(element).whiteSpaceCollapse);
 
   /**
-   * A text to type in: { element, asWritten, kept }, `kept` being the piece of
-   * each node that is kept whole. Null when the page does not draw what the
+   * A text to type in: { element, asWritten, kept, undrawn }, `kept` being the
+   * piece of each node that is kept whole, `undrawn` the texts that had a space
+   * before or after them beside a component that draws nothing: a browser does
+   * not draw it, and it stays in the file. Null when the page does not draw what the
    * file says. What is highlighted stays so.
    */
   function open(element, file, isMarked) {
@@ -233,7 +235,8 @@
     const asWritten = isDrawnAsWritten(element);
     const parts = file ? partsOf(file) : [];
     const isPart = (node) => parts.some((at) => isMarked(node, at));
-    const sentence = { element, asWritten, kept, isPart };
+    const undrawn = { before: new Set(), after: new Set() };
+    const sentence = { element, asWritten, kept, isPart, undrawn };
     if (!asWritten) {
       const selection = getSelection();
       const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
@@ -254,7 +257,7 @@
    * the one that stays: it is in the file. `places` in the text stay where they
    * are drawn. `typed`: a line break is one a person typed, and stays.
    */
-  function tidy({ element, isPart, kept }, places, typed = false) {
+  function tidy({ element, isPart, kept, undrawn }, places, typed = false) {
     const set = (node, text, moved) => {
       if (text === node.data) return;
       node.data = text;
@@ -264,6 +267,8 @@
     /** The text that ends in a space nothing has followed yet. */
     let spaced = null;
     let atStart = true;
+    /** A piece that draws nothing came after what was drawn last. */
+    let isPastEmpty = false;
     const dropSpace = () => {
       if (!spaced) return;
       const end = spaced.data.length - 1;
@@ -271,6 +276,7 @@
       spaced = null;
     };
     const endLine = () => {
+      if (spaced && isPastEmpty) undrawn.after.add(spaced);
       dropSpace();
       atStart = true;
     };
@@ -291,6 +297,7 @@
               text += letter;
               atStart = false;
               spaced = null;
+              isPastEmpty = false;
             } else if (
               !atStart &&
               (!spaced || (kept.has(spaced) && !kept.has(node)))
@@ -298,14 +305,18 @@
               dropSpace();
               text += " ";
               spaced = node;
-            }
+              isPastEmpty = false;
+            } else if (isPastEmpty && text === "") undrawn.before.add(node);
           }
           moved.push(text.length);
           set(node, text, (at) => moved[at]);
+          if (kept.has(node) && text === "") isPastEmpty = true;
         } else if (node.localName === "br") endLine();
         else if (isElement(node) && isPart(node)) read(node);
-        else if (isElement(node) && node.getBoundingClientRect().width > 0) {
-          // (One that takes no room does not part two spaces.)
+        else if (isElement(node)) {
+          // One that takes no room does not part two spaces.
+          isPastEmpty = node.getBoundingClientRect().width === 0;
+          if (isPastEmpty) continue;
           atStart = false;
           spaced = null;
         }
@@ -320,7 +331,13 @@
   const FILLER = document.createElement("br");
 
   /** The words now, as the server takes them (src/words.ts, Piece). */
-  function piecesOf({ element, kept }) {
+  function piecesOf({ element, kept, undrawn }) {
+    const textOf = (node) => {
+      const { data } = node;
+      const before = undrawn.before.has(node) && !/^\s/.test(data) ? " " : "";
+      const after = undrawn.after.has(node) && !/\s$/.test(data) ? " " : "";
+      return data === "" ? before || after : before + data + after;
+    };
     const read = (parent) => {
       const pieces = [];
       for (const node of parent.childNodes) {
@@ -333,10 +350,10 @@
             at: node.getAttribute("data-bascik-at"),
             pieces: read(node),
           });
-        } else if (isText(node) && node.data !== "") {
+        } else if (isText(node) && textOf(node) !== "") {
           if (typeof pieces.at(-1) === "string")
-            pieces.push(pieces.pop() + node.data);
-          else pieces.push(node.data);
+            pieces.push(pieces.pop() + textOf(node));
+          else pieces.push(textOf(node));
         }
       }
       return pieces;

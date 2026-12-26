@@ -49,6 +49,9 @@ const { files, original, nothingChanged, onlyChanged, show } = bookshop(
       <p>Ring <svg width="24" height="24"><circle cx="12" cy="12" r="5" /></svg> ahead</p>
       <p>&copy; <script data-bascik-build type="text/typescript">export default () => "2044";</script> Fern Quill, made with <b>care</b>.</p>
       <p>Ask at <front-desk></front-desk>, please.</p>
+      <p>Walk <quiet-mark></quiet-mark> along the quay</p>
+      <p><quiet-mark></quiet-mark> Begin early</p>
+      <p>Stay for supper <quiet-mark></quiet-mark></p>
       <ul><li><a href="/m">Maps</a></li></ul>
     </main>
   </body>
@@ -56,6 +59,7 @@ const { files, original, nothingChanged, onlyChanged, show } = bookshop(
 `,
     "src/components/close-time/close-time.html": "six o'clock\n",
     "src/components/front-desk/front-desk.html": "the desk <b></b>\n",
+    "src/components/quiet-mark/quiet-mark.html": "<strong></strong>\n",
     "src/components/new-tab/new-tab.html":
       '<a href="/n">our notes<span class="hidden"> (new tab)</span></a>\n',
     "src/components/brand-name/brand-name.html":
@@ -236,3 +240,18 @@ test("a component that draws an empty element: no word moves as the sentence ope
   expect(await highlighted(page)).toBe("please");
   expect((await boxOf(page, "please")).x).toBeCloseTo(before.x, 1);
 });
+
+for (const [where, word] of [
+  ["after", "along"],
+  ["at the start, after", "Begin"],
+  ["at the end, before", "supper"],
+] as const)
+  test(`a space ${where} a component that draws nothing is not drawn either: it stays in the file when the word beside it is typed over`, async ({
+    page,
+  }) => {
+    await doubleClick(page, word);
+    await expect(typing(page)).toHaveCount(1);
+    await page.keyboard.type("new");
+    await press(page, "Enter");
+    await onlyChanged(page, PAGE, word, "new");
+  });
