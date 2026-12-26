@@ -51,6 +51,7 @@ import {
 } from "../../skills/bascik/scripts/check-links.mjs";
 import {
   analyzeTokens,
+  cssOf,
   propertiesSetInMarkup,
 } from "../../skills/bascik-components/scripts/check-tokens.mjs";
 import {
@@ -1520,6 +1521,20 @@ A card. style="--card-gap: 1rem" sets
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("check-tokens end tags", () => {
+  it("ends a style or a script where a browser does, with a space or a line break in the end tag too", () => {
+    expect(
+      cssOf("a.html", "<style>.a { gap: var(--gap); }</style\n>"),
+    ).toContain("var(--gap)");
+    expect(
+      propertiesSetInMarkup(
+        "a.html",
+        '<style>.a { gap: 0; }</style ><p style="--width: 4px"></p><script>// setProperty("--accent", brand)\n</script >',
+      ),
+    ).toEqual(["--width"]);
   });
 });
 
