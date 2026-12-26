@@ -12,6 +12,7 @@ import {
   ALIAS_NAMES,
   cleanUp,
   PREVIEW_WORKERS,
+  run,
 } from "../../../.github/scripts/preview-cleanup.mts";
 import { NETLIFY_SITE_ID } from "../../../.github/scripts/netlify-preview-url.mjs";
 import { ACCOUNT } from "../../../shop/scripts/preview-resources.ts";
@@ -81,6 +82,9 @@ function world(): { all: World; kept: World } {
         preview("open", "pr-46"),
         preview("prefix", "pr-4680"),
         preview("other-branch", "book-club-2"),
+        // Branches whose own names hold the alias of #468.
+        preview("alias-first", "pr-468-authors"),
+        preview("alias-last", "my-pr-468"),
         {
           id: "text",
           annotations: { "workers/message": `Preview pr-468 at ${SHA} again` },
@@ -102,6 +106,8 @@ function world(): { all: World; kept: World } {
       deploy("other-project", "pr-468", { site_id: "another" }),
       deploy("open", "pr-46"),
       deploy("prefix", "pr-4680"),
+      deploy("alias-first", "pr-468-authors"),
+      deploy("alias-last", "my-pr-468"),
       deploy("draft", null),
     ],
     records: [
@@ -436,6 +442,54 @@ describe("closing a pull request", () => {
     });
     await expect(clean(fake)).rejects.toThrow(/pulls\/468 answered 500/);
     expect(changes(fake)).toEqual([]);
+  });
+});
+
+describe("the step's exit code, output and error line", () => {
+  const step = async (broken?: (request: string) => boolean) => {
+    const lines: string[] = [];
+    const output: string[] = [];
+    const code = await run(env, {
+      fetchImpl: fakeWorld(world().all, { broken }).fetchImpl,
+      log: (line) => lines.push(line),
+      writeOutput: (line) => output.push(line),
+    });
+    expect(output).toHaveLength(1);
+    const [, json] = /^result=(.*)\n$/.exec(output[0])!;
+    return {
+      code,
+      errors: lines.filter((line) => line.startsWith("::error")),
+      result: JSON.parse(json),
+    };
+  };
+
+  it("ends green after a clean run, with the result for the comment", async () => {
+    expect(await step()).toEqual({
+      code: 0,
+      errors: [],
+      result: { prs: ["468"], at: expect.any(String), failed: [] },
+    });
+  });
+
+  it("ends red after a failed delete and names what is left, with the result all the same", async () => {
+    expect(
+      await step((request) =>
+        /^DELETE .*(?:\/deploys\/d1|pr-468-db)$/.test(request),
+      ),
+    ).toEqual({
+      code: 1,
+      errors: [
+        "::error title=Previews not removed::bascik-shop-pr-468-db, Netlify deploy d1",
+      ],
+      result: {
+        prs: ["468"],
+        at: expect.any(String),
+        failed: [
+          { pr: "468", site: "shop" },
+          { pr: "468", site: "Netlify: bascik-netlify-adapter" },
+        ],
+      },
+    });
   });
 });
 

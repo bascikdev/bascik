@@ -104,6 +104,19 @@ test("one failure stops nothing else and is named", async () => {
   });
 });
 
+test("a delete Cloudflare answers with HTTP 200 and success: false counts as a failure", async () => {
+  const { fetchImpl } = fakeProviders(shopOf(468));
+  const outcomes = await removeShops({
+    ...keys,
+    wanted: () => true,
+    fetchImpl: (async (input: string, init?: RequestInit) =>
+      init?.method === "DELETE" && input.includes("/d1/database/")
+        ? new Response(JSON.stringify({ success: false, result: null }))
+        : fetchImpl(input, init)) as typeof fetch,
+  });
+  expect(errors(outcomes)).toEqual(["bascik-shop-pr-468-db"]);
+});
+
 test("names every list it could not read when all providers answer errors", async () => {
   const { fetchImpl, requests } = fakeProviders(shopOf(468), {
     broken: () => true,

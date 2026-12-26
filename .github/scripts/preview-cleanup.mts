@@ -314,23 +314,36 @@ export async function cleanUp(
   };
 }
 
-if (import.meta.main) {
+/**
+ * The whole step: cleans up, writes `result=` for the comment job, names what
+ * is left in an error annotation, and answers with the exit code.
+ */
+export async function run(
+  env: Record<string, string | undefined>,
+  {
+    fetchImpl,
+    log = console.log,
+    writeOutput = (line) => {
+      if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, line);
+    },
+  }: {
+    fetchImpl?: typeof fetch;
+    log?: (line: string) => void;
+    writeOutput?: (line: string) => void;
+  } = {},
+): Promise<number> {
   try {
-    const { result, outcomes } = await cleanUp(process.env);
-    if (result?.prs.length && process.env.GITHUB_OUTPUT)
-      appendFileSync(
-        process.env.GITHUB_OUTPUT,
-        `result=${JSON.stringify(result)}\n`,
-      );
+    const { result, outcomes } = await cleanUp(env, { fetchImpl, log });
+    if (result?.prs.length) writeOutput(`result=${JSON.stringify(result)}\n`);
     const failed = outcomes.filter(({ error }) => error);
-    if (failed.length) {
-      console.error(
-        `::error title=Previews not removed::${failed.map(({ name }) => name).join(", ")}`,
-      );
-      process.exitCode = 1;
-    }
+    if (failed.length === 0) return 0;
+    log(
+      `::error title=Previews not removed::${failed.map(({ name }) => name).join(", ")}`,
+    );
   } catch (error) {
-    console.error(message(error));
-    process.exitCode = 1;
+    log(message(error));
   }
+  return 1;
 }
+
+if (import.meta.main) process.exitCode = await run(process.env);

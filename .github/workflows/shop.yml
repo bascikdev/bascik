@@ -96,7 +96,8 @@ jobs:
         if: >-
           github.event_name == 'workflow_dispatch' ||
           needs.changes.outputs.run-shop-unit == 'true'
-        run: yarn shop:unit
+        # The second file tests shop/scripts/preview-resources.ts too, and a change under shop/ does not start ci.yml's pkg tests.
+        run: yarn shop:unit && yarn pkg:unit e2e/scripts/preview-cleanup.test.ts
       - name: Run shop integration tests
         if: >-
           github.event_name == 'workflow_dispatch' ||
