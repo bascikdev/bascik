@@ -1938,10 +1938,11 @@ for (const {
       await opened(page);
       const refuse = (route: Route) =>
         route.fulfill({ status: 409, json: { error: "Refused." } });
-      for (const [last, said] of [
-        ["continue", ""],
+      for (const [last, words, said] of [
+        ["continue", "Second words", ""],
         [
           "abort",
+          "Third words",
           /^You left “[^”]+” while it was being saved\. .* may not be saved\. Open it again to see what it has\.$/,
         ],
       ] as const) {
@@ -1953,7 +1954,7 @@ for (const {
         );
         await saveIt(page, "First words");
         await expect.poll(() => held.length).toBe(1);
-        await saveIt(page, "Second words");
+        await saveIt(page, words);
         await leaveIt(page, STILL);
         await refuse(held[0]!);
         // The second is sent once the first is answered, and heard of.
