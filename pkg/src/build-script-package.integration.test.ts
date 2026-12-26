@@ -305,6 +305,58 @@ export const title = () => '<cite>' + value + '</cite>';`;
     }, 90000);
   }
 
+  for (const workers of [false, true]) {
+    it(`runs a script that reads the clock in every build, and once for the pages that share it (workers=${workers})`, async () => {
+      const root = packageFixtureRoot(`clock-${workers}`);
+      try {
+        await createPackageFixtureDirs(root);
+        await writePackageBuildConfig(root, workers);
+        await writeFixtureFile(
+          root,
+          "src/lib/printed.mjs",
+          "export const printed = () => '<time>' + Date.now() + '</time>';",
+        );
+        await writeFixtureFile(
+          root,
+          "src/components/site-footer.html",
+          `<footer>
+<script data-bascik-build>
+import { printed } from '../lib/printed.mjs';
+export default () => printed();
+</script>
+<script data-bascik-build-once>export default () => '<b>' + new Date().getTime() + '</b>';</script>
+<script data-bascik-build>export default () => '<cite>Emma</cite>';</script>
+</footer>`,
+        );
+        for (const page of ["index", "about", "books"])
+          await writeFixtureFile(
+            root,
+            `src/pages/${page}.html`,
+            `<!DOCTYPE html><html lang="en"><head><title>${page}</title></head><body><site-footer></site-footer></body></html>`,
+          );
+        const times = async () => {
+          const html = await readDistHtml(root);
+          expect(html).toContain("<cite>Emma</cite>");
+          const found = /<time>(\d+)<\/time>\s*<b>(\d+)<\/b>/.exec(html);
+          return [Number(found?.[1]), Number(found?.[2])];
+        };
+        await runRealPackageBuild(root);
+        const [build, once] = await times();
+
+        const { stdout } = await runRealPackageBuild(root);
+        const [nextBuild, nextOnce] = await times();
+        expect(nextBuild).toBeGreaterThan(build);
+        expect(nextOnce).toBeGreaterThan(once);
+        // Six uses on three pages: the three without a clock are all cached.
+        const ran = Number(/(\d+) build scripts? ran/.exec(stdout)?.[1]);
+        expect(ran).toBeGreaterThanOrEqual(1);
+        expect(ran).toBeLessThanOrEqual(3);
+      } finally {
+        await cleanupFixture(root);
+      }
+    }, 90000);
+  }
+
   it("notices a copy of a package added to, then removed from, a shared folder outside the project", async () => {
     const root = packageFixtureRoot("shared-copy");
     const site = join(root, "site");

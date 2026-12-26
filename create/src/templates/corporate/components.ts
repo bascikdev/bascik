@@ -1133,7 +1133,6 @@ ${SKIP_LINK_CLIP_CSS}
 nav {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   min-height: 68px;
   gap: 8px 24px;
 }
@@ -1146,6 +1145,11 @@ nav {
   font-weight: 600;
   letter-spacing: -0.01em;
   text-decoration: none;
+  /* A long company name is cut short: the header stays on one line and the page never gets wider. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .logo:hover { color: var(--brand); }
 
@@ -1156,7 +1160,6 @@ nav {
   margin: 0;
   padding: 0;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
@@ -1300,6 +1303,9 @@ nav {
   /* One column, full width. Without JavaScript it is always shown, services included, so the bar scrolls away
      with the page: kept at the top it would cover most of the screen. */
   .bar:not(.enhanced) { position: static; }
+  /* The company name keeps the place it has beside the menu button. */
+  .bar:not(.enhanced) nav { flex-wrap: wrap; padding-top: 12px; }
+  .bar:not(.enhanced) .logo { line-height: 44px; }
   .panel { order: 1; flex-basis: 100%; flex-direction: column; align-items: stretch; }
   .menu { flex-direction: column; align-items: stretch; gap: 0; padding-bottom: 12px; }
   .menu a { padding: 12px 4px; }
@@ -1321,7 +1327,7 @@ nav {
     background: var(--bg);
   }
   .toggle[aria-expanded="true"] + .panel { display: flex; }
-  .toggle:not([hidden]) + .panel .menu { flex-wrap: nowrap; padding-bottom: 0; }
+  .toggle:not([hidden]) + .panel .menu { padding-bottom: 0; }
   .toggle:not([hidden]) + .panel .menu a {
     display: flex;
     align-items: center;

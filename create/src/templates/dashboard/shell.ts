@@ -306,6 +306,11 @@ The top bar of every page: the skip link, the site's name, and the theme toggle.
     color: inherit;
     font-weight: 700;
     text-decoration: none;
+    /* A long name is cut short: the bar stays on one line and the page never gets wider. */
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .area {

@@ -60,9 +60,9 @@ A syntax error, missing `<body>`, or other page-level transpilation failure does
 - The failed route returns an error response instead of remaining on the boot screen.
 - Bascik logs the source path, stage, and error message.
 
-In development, a **build-error overlay** in the browser shows the file, line number, and stack trace at once (SSE `event: build-error`). Only tabs of the failed page show it, until every page its file makes has built or you delete the file. A component that cannot load is named in the terminal even if no page uses it.
+The browser shows a [**build-error overlay**](/development-server#browser-error-overlay) with the file, line number and stack trace at once, sent via SSE (`event: build-error`). Only tabs of the failed page show it, until every page its file makes has built or you delete the file. A component that cannot load is named in the terminal even if no page uses it.
 
-Fix and save the page normally; your page refreshes, once, without the overlay. Here a typo in a build script throws a `ReferenceError`:
+Fix and save the page, and it refreshes once, without the overlay. Here a typo in a build script throws a `ReferenceError`:
 
 ![An editor above a browser. A typo in a build script, String changed to Strin, is saved and the browser shows a Bascik Build Error overlay naming the file and the ReferenceError. Restoring the letter and saving dismisses the overlay](/assets/demos/error-overlay@2x.webp)
 
@@ -285,9 +285,9 @@ Because Bascik outputs standard JavaScript, browser breakpoints pause directly o
 
 ### Stack Remapping and Click-to-Line Diagnostics
 
-When a build-time script or server script throws an exception, Bascik filters out internal Node.js runtime noise and remaps stack trace lines back to your original source HTML template and line offsets.
+When a build, routes, server or stream script throws, the terminal shows the error once, with only your own frames, at the file, line and column you wrote. See [what each kind of error shows](/testing/source-maps#build-and-server-script-stack-trace-remapping).
 
-Because the terminal prints clean `filename:line:column` references, you can hold `Cmd` (macOS) or `Ctrl` (Windows/Linux) and click directly on the error line in your terminal output to jump straight to the exact line in your source template:
+Hold `Cmd` (macOS) or `Ctrl` (Windows/Linux) and click the `filename:line:column` in the terminal to open that line of your source:
 
 ```terminal
 [bascik] build script error in "src/pages/cli.html" at (line 6, column 3):
@@ -316,47 +316,11 @@ To debug `bascik.config.ts` or custom build scripts, press `F5` in VS Code. Node
 
 ## Source Maps and Location Attribution
 
-Bascik eliminates the overhead and synchronization issues of traditional multi-megabyte `.map` files by combining zero-overhead `//# sourceURL` directives, 1:1 line offset preservation, and build-time stack trace remapping.
+Errors, logs and breakpoints name the file and line you wrote, with no `.map` files to generate or keep in sync. [Source Maps](/testing/source-maps) has the details.
 
 ### Zero-Overhead Browser Source Mapping (`//# sourceURL`)
 
-During component compilation, Bascik automatically:
-
-- Appends a `//# sourceURL` comment to every client `<script>` block.
-- Pads the script with blank lines, one for each line above it in the component file.
-
-For a component whose `<script>` tag is on line 3:
-
-```html
-<!-- Compiled output injected into page HTML -->
-<script>
-  (function () {
-    document
-      .getElementById("bascik__counter__a1b2__btn")
-      .addEventListener("click", () => {
-        console.log("Button clicked");
-      });
-  })();
-  //# sourceURL=src/components/counter/counter.html
-</script>
-```
-
-When inspecting your application in Chrome DevTools, Firefox Developer Tools, Safari Web Inspector, or Microsoft Edge DevTools:
-
-- **Virtual File Tree:** Component scripts appear under their actual project paths (such as `src/components/counter/counter.html`) in the **Sources** or **Debugger** tab. Each instance on a page is its own file: the second is `counter.html?instance=2`.
-- **Accurate Breakpoints:** Clicking a line number in DevTools pauses that instance directly on the original source line. A `debugger;` statement pauses every instance.
-- **Console Log and Error Mapping:** Messages from `console.log()` and uncaught runtime errors reference the component file and line number rather than a compiled monolithic page.
-
-> **Minified builds.** Line numbers match while JavaScript is not minified, which is the default for the dev server. `bascik --build` minifies JavaScript by default.
-
-### Build and Server Script Stack Trace Remapping
-
-Node.js runs each `<script data-bascik-build>`, `data-bascik-build-once`, `data-bascik-routes`, `data-bascik-server`, and `data-bascik-stream` block as a module of its own. When one throws:
-
-1. **Source Lines and Columns:** The stack names the file the script was written in and the failing line and column in that file (for example, `src/pages/dashboard.html:34:11`), including in a component, whose markup and `<style>` blocks above the script are moved out before it runs.
-2. **Syntax Errors:** In a build or routes script, a syntax error shows the file, the failing line, and a caret under the token. In a server or stream script, Node reports no line for a syntax error, so Bascik names the file and the line the script starts on.
-3. **Printed Once:** Each error is printed once, with only your own frames: Node.js internals, Bascik's script runner, and Bascik's request handling are removed. A build or routes error's header names the file and the script tag's line and column; a server or stream error's header names the request path.
-4. **Clickable Terminal Links:** The `file:line:column` locations can be `Cmd + Click`ed (macOS) or `Ctrl + Click`ed (Windows/Linux) in VS Code to jump straight to the failing line.
+In the DevTools of Chrome, Firefox, Safari and Edge, each component script appears under its own project path with its own line numbers, one file for each instance on the page. Breakpoints, `console.log()` messages and uncaught errors point there. See [how it works, and what minifying changes](/testing/source-maps#zero-overhead-browser-source-mapping-sourceurl).
 
 ### TypeScript and Custom Minifier Source Maps
 

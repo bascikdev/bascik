@@ -490,8 +490,11 @@ export const DOCS_SEARCH_CSS = `.root { position: relative; }
   color: var(--text-muted);
   background: var(--surface);
   font: inherit;
+  white-space: nowrap;
   cursor: pointer;
 }
+/* Without JavaScript nothing opens the dialog, so the button stays hidden. */
+.open[hidden] { display: none; }
 .open:hover { color: var(--text); border-color: var(--border-hover); }
 .shortcut {
   padding: 1px 6px;

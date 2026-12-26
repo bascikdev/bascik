@@ -27,6 +27,7 @@ The questions section: a heading and one <details> per entry in faqs.ts, printed
   color: var(--text);
   cursor: pointer;
   list-style: none;
+  overflow-wrap: anywhere;
 }
 .question::-webkit-details-marker { display: none; }
 .question::after {
@@ -310,7 +311,7 @@ The home page's one h1, a focused product promise, and a CSS-built preview of a 
 h1 { max-width: 11ch; font-size: clamp(3rem, 6.7vw, 5.5rem); margin-bottom: 24px; }
 h1 span { color: var(--accent); }
 .lede { max-width: 48ch; font-size: clamp(1.05rem, 1.6vw, 1.2rem); margin-bottom: 30px; }
-.hero-actions { gap: 12px; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
 .reassurance { margin: 18px 0 0; font-size: 0.84rem; }
 .preview {
   min-width: 0;
@@ -1086,6 +1087,12 @@ ${SITE_HEADER_CSS}
 /* The last link is the page's call to action. */
 .menu .cta { color: var(--accent); font-weight: 600; }
 
+@media (min-width: 641px) and (max-width: 820px) {
+  nav { gap: 12px; }
+  .menu { gap: 0; }
+  .menu a { padding-inline: 8px; }
+}
+
 .theme-toggle {
   display: inline-flex;
   align-items: center;
@@ -1113,7 +1120,7 @@ ${SITE_HEADER_CSS}
 .toggle[hidden] { display: none; }
 
 @media (max-width: 640px) {
-  nav { height: auto; min-height: 60px; flex-wrap: wrap; row-gap: 0; }
+  nav { row-gap: 0; }
 
   .panel.static {
     display: flex;
@@ -1342,7 +1349,7 @@ The sign-up section: a heading and the waitlist form. Its script checks the emai
 .field input {
   width: 100%;
   padding: 10px 14px;
-  background: var(--elevated);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
   color: var(--text);
