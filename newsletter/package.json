@@ -17,7 +17,7 @@
     "@resvg/resvg-js": "^2.6.2",
     "@types/node": "^24.19.1",
     "esbuild": "^0.28.2",
-    "marked": "^18.3.0",
+    "marked": "^18.4.2",
     "miniflare": "4.20260730.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
