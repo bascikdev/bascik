@@ -738,8 +738,15 @@
         if (!piece.isFixed) show(rangeOver([{ piece }]));
         return null;
       }
-      // Chrome does not say what the key would take: the caret's own moves do.
+      // Chrome does not say what the key would take: the caret's own moves do,
+      // from the far side of a place to break a word, which nobody sees.
       selection.collapse(...from);
+      if (piece?.nodes[0].localName === "wbr") {
+        const past = document.createRange();
+        past.selectNode(piece.nodes[0]);
+        past.collapse(isBack);
+        selection.collapse(past.startContainer, past.startOffset);
+      }
       selection.modify("extend", way.toLowerCase(), GRAINS[grain]);
       const range = highlight();
       const found =

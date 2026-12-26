@@ -56,6 +56,7 @@ const { files, original, nothingChanged, onlyChanged, saveTakes, show } =
       <p>We hold <span class="total">forty</span> old maps</p>
       <p>Micro<wbr />scope lens</p>
       <p class="hours">Written in the file</p>
+      <p>Read <a href="/x">along maps <map-name></map-name></a> <a href="/x">of old</a></p>
       <p role="status"></p>
       <p id="filled"></p>
       <p id="plain"></p>
@@ -92,6 +93,7 @@ link.setAttribute("aria-label", "Cart, 0 books");
 `,
     "src/components/closing-note/closing-note.html":
       '<p data-testid="closing-note">Quiet after six</p>\n',
+    "src/components/map-name/map-name.html": "Willow\n",
     "src/components/site-name/site-name.html": "Lantern\n",
   });
 
@@ -239,6 +241,22 @@ test("what was chosen before a drag that ends with nothing highlighted stays cho
   await press(page, "Delete");
   await expect(heading(page)).toHaveText(chosen!);
   await nothingChanged(page, 0);
+});
+
+test("a drag from a component at the end of a link back over the link's words is never silent: they are highlighted, and only they go", async ({
+  page,
+}) => {
+  const from = await boxOf(page, "Willow");
+  const to = await boxOf(page, "along maps");
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 0.5, to.y + to.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect(typing(page)).toHaveCount(1);
+  expect(await highlighted(page)).toBe("along maps");
+  await page.keyboard.type("new");
+  await press(page, "Enter");
+  await onlyChanged(page, PAGE, "along maps", "new");
 });
 
 test("a drag that does cover words that cannot be typed says so, let go outside the page too", async ({
@@ -462,18 +480,28 @@ for (const [key, word, keys] of [
     await onlyChanged(page, PAGE, "one<br />second", "onesecond");
   });
 
-test("a place where a word may break is not in Backspace's way", async ({
-  page,
-}) => {
-  await doubleClick(page, "lens");
-  await expect(typing(page)).toHaveCount(1);
-  // Right behind it.
-  await typing(page)
-    .locator("wbr")
-    .evaluate((wbr) => getSelection()!.collapse(wbr.nextSibling, 0));
-  await press(page, "Backspace");
-  await expect(typing(page)).toHaveText("Micrscope lens");
-});
+for (const [key, words] of [
+  ["Backspace", "Micrscope lens"],
+  ["Delete", "Microcope lens"],
+] as const)
+  test(`a place where a word may break is not in the way of ${key}`, async ({
+    page,
+  }) => {
+    await doubleClick(page, "lens");
+    await expect(typing(page)).toHaveCount(1);
+    // Right beside it.
+    await typing(page)
+      .locator("wbr")
+      .evaluate(
+        (wbr, isAfter) =>
+          isAfter
+            ? getSelection()!.collapse(wbr.nextSibling, 0)
+            : getSelection()!.collapse(wbr.previousSibling, 5),
+        key === "Backspace",
+      );
+    await press(page, key);
+    await expect(typing(page)).toHaveText(words);
+  });
 
 /* ---- Rules of typing-in-frame.js that nothing else tried ---- */
 
