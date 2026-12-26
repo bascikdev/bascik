@@ -2533,7 +2533,7 @@ test("an Undo from the menu that is refused keeps the words typed on the page th
   page,
 }) => {
   await refuseOnPage(page);
-  await typeInto(page, { color: "red" });
+  await loadedAgainAfter(page, () => typeInto(page, { color: "red" }));
   await drawingDone(page);
   await typeOnPage(page, "Refused");
   const lost = "Not saved. What you typed: Refused";
