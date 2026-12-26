@@ -167,17 +167,6 @@ vi.mock("./server-scripts.js", () => {
   };
 });
 
-vi.mock("./paths.js", () => ({
-  // Faithful port of the real getHttpPath so is404Page logic is genuinely
-  // exercised: pages/404.html → /404, pages/blog/index.html → /blog/.
-  getHttpPath: vi.fn((p: string) =>
-    p
-      .replace(/^(?:.*\/)?pages/, "")
-      .replace(/\.html$/, "")
-      .replace(/\/index$/, "/"),
-  ),
-}));
-
 vi.mock("./mime.js", () => ({
   MIME_MAP: new Map([
     [".css", "text/css; charset=utf-8"],
