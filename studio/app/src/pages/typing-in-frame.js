@@ -301,11 +301,16 @@
     endLine();
   }
 
+  /** Last in a text with no words, or one that ends a line: the browser has a
+   * place for the caret there. It is no part of the text. */
+  const FILLER = document.createElement("br");
+
   /** The words now, as the server takes them (src/words.ts, Piece). */
   function piecesOf({ element, kept }) {
     const read = (parent) => {
       const pieces = [];
       for (const node of parent.childNodes) {
+        if (node === FILLER) continue;
         const piece = kept.get(node);
         if (piece) {
           if (piece.nodes[0] === node) pieces.push({ at: piece.at });
@@ -449,8 +454,6 @@
   };
   /** Letters typed within this many milliseconds are one step for Undo. */
   const ONE_STEP_MS = 1000;
-  /** On a text that ends a line: the caret has a place on the next one. */
-  const ENDS_LINE = "data-bascik-studio-ends-line";
 
   /** Type in a text, from now until `end`. `changed` is called after each
    * change. */
@@ -503,6 +506,8 @@
 
     /** A place among the words, for any place in the text. */
     function textPlace([node, offset]) {
+      if (node === FILLER)
+        return textPlace([element, element.childNodes.length - 1]);
       const newText = (put) => {
         const text = new Text("");
         put(text);
@@ -536,6 +541,7 @@
           ? [next, 0]
           : newText((text) => link.after(text));
       }
+      if (node.childNodes[offset - 1] === FILLER) offset--;
       const [before, after] = [offset - 1, offset].map(
         (at) => node.childNodes[at],
       );
@@ -560,13 +566,8 @@
       let child = nodeOf(first);
       while (child.parentNode !== holder) child = child.parentNode;
       // Words of a link that stay in it come before the new ones.
-      const ahead = document.createRange();
-      ahead.setStartBefore(child);
-      if (first.node) ahead.setEnd(first.node, first.from);
-      else ahead.setEndBefore(nodeOf(first));
       const text = new Text("");
-      if (covered(sentence, ahead).length > 0) child.after(text);
-      else child.before(text);
+      child.after(text);
       return [text, 0];
     }
 
@@ -618,8 +619,12 @@
       last = { kind, when: now };
     }
 
+    function fill() {
+      FILLER.remove();
+      if (/(^|\n)$/.test(element.textContent)) element.append(FILLER);
+    }
     function finished() {
-      element.toggleAttribute(ENDS_LINE, /(^|\n)$/.test(element.textContent));
+      fill();
       changed();
     }
     function change(kind, going, typed) {
@@ -724,6 +729,7 @@
       const going = highlight() ? (shown() ?? []) : [];
       remember("composition", false);
       write(going, "");
+      fill();
       composing = { state: stateNow(), data: "", took: going.length > 0 };
     }
     function composeUpdate({ data }) {
@@ -794,12 +800,12 @@
           target.removeEventListener(type, listener, true);
         for (const node of [element, ...stepped])
           node.removeAttribute("contenteditable");
-        element.removeAttribute(ENDS_LINE);
+        FILLER.remove();
         // Two spaces are one again.
         if (!asWritten) tidy(element, isPart, [], true);
       },
     };
   }
 
-  window.bascikStudioTyping = { ENDS_LINE, fits, open, piecesOf, cut, edit };
+  window.bascikStudioTyping = { fits, open, piecesOf, cut, edit };
 })();

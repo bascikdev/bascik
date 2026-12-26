@@ -47,6 +47,7 @@ const { files, original, nothingChanged, show } = bookshop(PORT + 90, {
       <p>Written <by-line></by-line> by hand.</p>
       <p><star-mark></star-mark><star-mark></star-mark> Rated highly</p>
       <p>Between <site-name></site-name><this-year></this-year> unsure</p>
+      <p><svg width="10" height="10"></svg>chime</p>
       <p>Silent <no-words></no-words>partner here</p>
       <button type="button"><svg width="10" height="10"></svg> Ring ahead</button>
       <p>Na\u00efve caf\u00e9 \u{1F4DA} shelves &copy; always</p>
@@ -58,7 +59,7 @@ Tue   <site-name></site-name>  zero</pre>
 `,
   [CARD]: `<article data-testid="shelf-card">
   <h3 data-bascik-prop-title>Untitled</h3>
-  <p>By <b data-bascik-prop-author>someone</b></p>
+  <p>By <b data-bascik-prop-author>someone</b> of this shop</p>
   <p><span data-bascik-slot></span></p>
 </article>
 `,
@@ -247,6 +248,16 @@ test("a drag that begins on an icon, or a few pixels left of a text, highlights 
   await page.mouse.up();
   await expect(typing(page)).toHaveCount(1);
   expect(await highlighted(page)).toBe("Ring");
+});
+
+test("words from a card's author on: only those beside it are highlighted, without the space between", async ({
+  page,
+}) => {
+  await drag(page, ["qvist", "this shop"]);
+  await expect(typing(page)).toHaveCount(1);
+  expect(await highlightedExactly(page)).toBe("of this shop");
+  await press(page, "Delete", "Enter");
+  await onlyChanged(page, CARD, "</b> of this shop", "</b>");
 });
 
 /* ---- Where new words come ---- */
@@ -493,6 +504,15 @@ test("Undo while typing takes back all the letters typed in one go, and the word
   await nothingChanged(page, 0);
 });
 
+test("a sentence left with only an icon takes new words", async ({ page }) => {
+  await doubleClick(page, "chime");
+  await expect(typing(page)).toHaveCount(1);
+  await press(page, "Delete");
+  await page.keyboard.type("bell");
+  await press(page, "Enter");
+  await onlyChanged(page, PAGE, "</svg>chime", "</svg>bell");
+});
+
 test("a line typed stays on the page while it is saved, and in the next change", async ({
   page,
 }) => {
@@ -501,7 +521,6 @@ test("a line typed stays on the page while it is saved, and in the next change",
   await doubleClick(page, "shop");
   await expect(typing(page)).toHaveCount(1);
   await press(page, "ArrowRight", "Shift+Enter");
-  // The caret has a line of its own at once, also as the last thing typed.
   await press(page, "Enter");
   expect((await heading.boundingBox())!.height).toBeGreaterThan(height * 1.5);
   await doubleClick(page, "quiet");
@@ -514,6 +533,20 @@ test("a line typed stays on the page while it is saved, and in the next change",
     "A quiet shop by the river",
     "A calm shop<br />by the river",
   );
+});
+
+test("a line break at the end of a text gives the caret a line at once", async ({
+  page,
+}) => {
+  const heading = view(page).locator("h1");
+  const { height } = (await heading.boundingBox())!;
+  await doubleClick(page, "river");
+  await expect(typing(page)).toHaveCount(1);
+  await press(page, "ArrowRight", "Shift+Enter");
+  expect((await heading.boundingBox())!.height).toBeGreaterThan(height * 1.5);
+  await page.keyboard.type("b");
+  await press(page, "Enter");
+  await onlyChanged(page, PAGE, "the river", "the river<br />b");
 });
 
 /* ---- Input methods, by the browser's own commands for them ---- */

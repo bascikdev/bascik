@@ -558,7 +558,6 @@
     }
     [${OPEN}="typing"] { white-space-collapse: preserve !important; }
     [${OPEN}] [contenteditable="false"] { white-space-collapse: collapse; }
-    [${typing.ENDS_LINE}]::after { content: "\\200b"; }
     [${LINES}] { white-space-collapse: preserve-breaks; }
     [${LINES}] [${USE_MARK}] { white-space-collapse: collapse; }
     [${EMPTY}]:not([contenteditable])::before {
