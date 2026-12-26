@@ -8,7 +8,7 @@ import { test, expect } from "@playwright/test";
 test("an end tag in a stylesheet or script stays inside its element", async ({
   page,
 }) => {
-  await page.goto("/raw-text-end-test");
+  await page.goto("/sub/raw-text-end");
 
   // Nothing is printed, and nothing is swallowed.
   await expect(page.locator("body")).toHaveText(
