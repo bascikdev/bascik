@@ -73,12 +73,20 @@ Sitemap: https://example.com/sitemap.xml
 
 ## Authored file precedence and source-tree checks
 
-If you write your own `src/pages/robots.txt` or `src/pages/sitemap.xml`, Bascik publishes it unchanged and does not generate that file. There is no setting to change, and the dev server serves your file too. If you leave your file out of the build with `assets.exclude` or `pages.excludeFromBuild`, the site has no such file: Bascik does not generate one in its place.
+If you write your own `src/pages/robots.txt` or `src/pages/sitemap.xml`, Bascik publishes it unchanged and does not generate that file. The dev server serves your file too. If you leave your file out of the build with `assets.exclude`, the site has no such file: Bascik does not generate one in its place.
+
+While the config still says to generate the file, which it does by default, the build warns that yours is used instead:
+
+```text
+warning: src/pages/robots.txt exists, so generate.robots did not write dist/robots.txt.
+  - To keep your authored file and silence this warning, set generate.robots: false
+  - To use Bascik's generated file, delete src/pages/robots.txt
+  - Your authored robots.txt should include its own "Sitemap:" line
+```
 
 - The two files are separate: writing one does not stop Bascik from generating the other.
 - Only a file directly in `src/pages/` counts, not a nested one such as `src/pages/about/robots.txt`.
 - Bascik looks in `directory.pages`, never in `directory.out`, so a file left there by an earlier build does not stop it from generating a new one.
-- To go back to the generated file, delete yours.
 
 ### Composing generated sitemaps with custom additions
 
@@ -105,40 +113,13 @@ To exclude a specific page (such as a legacy URL redirect) from `sitemap.xml`, p
 
 The `404` and `500` error pages are automatically excluded from `sitemap.xml`, since neither is real content.
 
-## Optional lastmod timestamps
+## Dates are optional
 
-By default, `generate.sitemapLastmod` is `false`. When enabled, `<lastmod>` tags in `sitemap.xml` are populated using the source file's last modified timestamp:
+A sitemap needs no dates, and the one Bascik writes has none. The [sitemap protocol](https://www.sitemaps.org/protocol.html) requires only the address of each page; `<lastmod>`, `<changefreq>` and `<priority>` are optional.
 
-```ts
-// bascik.config.ts
-export default defineConfig({
-  generate: {
-    sitemapLastmod: true,
-  },
-});
-```
+A wrong date is of no use. Google [uses `<lastmod>`](https://developers.google.com/search/docs/crawling-indexing/sitemaps/build-sitemap) only when it is "consistently and verifiably" accurate, and ignores `<changefreq>` and `<priority>`.
 
-`sitemapLastmod` is opt-in because filesystem mtimes can vary across CI checkouts, which would create unnecessary diff churn.
-
-Bascik intentionally omits `changefreq` and `priority` elements, as search engines publicly ignore them.
-
-### Dates from git history
-
-A git checkout sets every file's modification time to the checkout time, so mtime-based dates claim that every page changed on each deploy. Search engines stop trusting `<lastmod>` once it proves unreliable.
-
-If your pages live in a git repository, a `post` exec script can use the date of the last commit that touched each page's source files instead:
-
-```sh
-git log -1 --format=%cI -- src/pages/about.html content/about.md
-```
-
-The script reads `dist/sitemap.xml`, adds a `<lastmod>` to each `<url>`, and writes the file back. Two details matter:
-
-- **Shallow clones:** CI systems often fetch only recent history. A shallow clone treats its oldest visible commit as if it created every file, so dates taken from it are only upper bounds.
-
-  Skip that boundary commit and leave a page undated when no real commit is visible, or fetch the full history (`git fetch --unshallow`, or `fetch-depth: 0` in GitHub Actions).
-
-- **Pages built from content files:** a page whose text comes from a Markdown file changed when either the HTML shell or the Markdown changed, so use the newest date across both.
+If your pages are written in Markdown files in a git repository, a short script can add the day each file was last changed. See [Sitemap Dates from Git](/how-to/sitemap-dates).
 
 ## URL path rules
 
@@ -194,8 +175,6 @@ export default {
 > **Missing site URL with generation enabled.** If Bascik has to generate either file and no site URL is available from any source, the build **fails** with an error showing how to set `BASCIK_SITE_URL`.
 
 The build cannot produce absolute URLs without a base URL, and a warning on every zero-config build would train you to ignore Bascik warnings.
-
-Pages named in [`pages.excludeFromBuild`](/configuration#pagesexcludefrombuild) are not built, so they are never listed.
 
 ## Build-only
 

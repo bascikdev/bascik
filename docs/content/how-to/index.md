@@ -22,6 +22,7 @@ Each how-to guide solves one task on a real Bascik site, from rendering Markdown
 
 - [Asset Fingerprinting](/how-to/asset-fingerprinting): content-hash asset filenames for long-lived CDN caching.
 - [Content Security Policy](/how-to/content-security-policy): serve a strict CSP with no `'unsafe-inline'`.
+- [Sitemap Dates from Git](/how-to/sitemap-dates): give each page in `sitemap.xml` the day its Markdown file last changed.
 
 ## Teams and Migration
 

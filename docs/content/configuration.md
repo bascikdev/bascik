@@ -103,7 +103,7 @@ Start without `bascik.config.ts`. Create one only after identifying a concrete r
 import { defineConfig } from "@bascik/bascik/config";
 
 export default defineConfig({
-  generate: { sitemapLastmod: true },
+  base: "/docs/",
 });
 ```
 
@@ -206,9 +206,6 @@ export default defineConfig({
     out: "dist",
     api: "src/api",
   },
-  pages: {
-    excludeFromBuild: [], // pages only the dev server serves, such as "drafts/**"
-  },
   components: {
     external: [],
     runtime: [],
@@ -242,7 +239,6 @@ export default defineConfig({
   generate: {
     sitemap: true,
     robots: true,
-    sitemapLastmod: false,
     cspHashes: false,
     manifest: false,
   },
@@ -552,47 +548,6 @@ The following built-in exclusions always apply:
 
 Files in `directory.components` are source-only and are never copied directly.
 
-### `pages.excludeFromBuild`
-
-An array of pages that `bascik --build` leaves out and the dev server still serves, for drafts and other pages that are not ready to publish. Default `[]`.
-
-```ts
-export default defineConfig({
-  pages: { excludeFromBuild: ["drafts/**"] },
-});
-```
-
-With this setting, `src/pages/drafts/spring-reads.html` opens at `/drafts/spring-reads` in the dev server and is absent from a build. To publish it, move it out of `src/pages/drafts/`.
-
-Each entry is relative to `directory.pages`:
-
-| Entry                               | Leaves out                                                                                                      |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `drafts/**`, `drafts/`, or `drafts` | Everything in `src/pages/drafts/`, images and other assets included                                             |
-| `about.html`                        | One page                                                                                                        |
-| `**/*.draft.html`                   | Every page the glob matches, as Node's `path.matchesGlob` reads it                                              |
-| `authors/[slug].html`               | A [dynamic route](/scripts/dynamic-routes) template and every page it generates. Its routes script does not run |
-| `authors/ada-reyes.html`            | One page a template generates, named by its output file                                                         |
-
-A wildcard entry matches files: for every `drafts` folder, write `**/drafts/**`, not `**/drafts`. Case matters on every system.
-
-`[` and `]` are always literal, because in a page path they name a route parameter. An entry cannot start with `!`.
-
-A page that is left out is not compiled:
-
-- **Output:** it has no file in `directory.out`, and no entry in `sitemap.xml`, `manifest.json` or the server script and CSP hash files.
-- **`post` scripts:** a script that reads the finished output, such as one that writes a feed or `llms.txt`, does not see it. A script that reads `src/pages/` itself still does.
-- **Stylesheets:** with `assets.inlineStyles: true`, a stylesheet in a folder that is left out is not inlined into the other pages.
-- **Servers and hosts:** `bascik --server` answers `404` for it, and a `--target` bundle does not hold it. Adapter development (`bascik --target cloudflare`) serves a production build, so it leaves them out too.
-
-The build prints how many pages it left out, and warns, with `--quiet` too, about each entry that matches nothing: a misspelled one would publish the page. An empty folder also matches nothing, so keep a `README.md` in it.
-
-`bascik --check` and [`bascik --graph`](/cli#route-graph-with-bascik-graph) still cover these pages. Links to them are not checked: a published page that links to one links to a `404`.
-
-> **Run a full build after changing it.** A targeted build (`--only`) keeps the output of earlier builds. It warns when a page that is now left out is still there, and only a full `bascik --build` removes it.
-
-To keep a page published but out of `sitemap.xml`, use [the page's own tag](/sitemap#per-page-sitemap-exclusion) instead.
-
 ### `components`
 
 ```ts
@@ -816,7 +771,7 @@ Asset pipeline configuration.
 ```ts
 assets: {
   inlineStyles: ['src/css/styles.css'], // global stylesheets to inline into <head>
-  exclude: ['**/*.psd'],                // default: []; page-relative exclusion globs
+  exclude: ['drafts/**'],               // default: []; page-relative exclusion globs
   symlink: false,                       // link unchanged page assets in development
 }
 ```
@@ -837,25 +792,25 @@ Set `assets.symlink` to `true` to use relative links for unchanged development a
 
 ### `generate`
 
-Control which build artifacts are generated during `bascik --build`.
+The files `bascik --build` writes besides your pages and assets.
 
 ```ts
 generate: {
-  sitemap: true,         // generate sitemap.xml, unless you wrote one in src/pages/
-  robots: true,          // generate robots.txt, unless you wrote one in src/pages/
-  sitemapLastmod: false, // include lastmod timestamps
-  cspHashes: false,      // generate CSP hash manifest (contentSecurityPolicy turns it on)
-  manifest: false,       // write .bascik/dist/manifest.json build manifest
+  sitemap: true,    // sitemap.xml, unless you wrote one in src/pages/
+  robots: true,     // robots.txt, unless you wrote one in src/pages/
+  cspHashes: false, // hashes for a Content-Security-Policy (contentSecurityPolicy turns it on)
+  manifest: false,  // a list of every file in the output
 }
 ```
 
 `generate` covers only what Bascik can work out by itself from your site or the build. What is your own decision, such as which crawlers may visit, is a file you write: put a `robots.txt` or `sitemap.xml` in `src/pages/` and it is published as it is. See [Choosing which crawlers may visit](/sitemap#choosing-which-crawlers-may-visit).
 
-When `generate.manifest` is enabled (default `false`), Bascik records every emitted file in `directory.out` and writes `.bascik/dist/manifest.json`.
+- **`generate.sitemap`** writes `sitemap.xml` into `directory.out`: the address of every page, except the 404 and 500 pages and the [pages you exclude](/sitemap#per-page-sitemap-exclusion). It needs [the site URL](#the-site-url). Turn it off when the site should have no sitemap, or when you write your own. See [Sitemap & robots.txt](/sitemap).
+- **`generate.robots`** writes `robots.txt` into `directory.out`: every crawler may visit every page, and the sitemap is at your site URL. It needs [the site URL](#the-site-url) too. Turn it off when the site should have no `robots.txt`, or when you write your own.
+- **`generate.cspHashes`** writes `.bascik/dist/csp-hashes.json`: the SHA-256 hashes of each page's inline scripts and styles, which a strict Content-Security-Policy lists. Setting [`contentSecurityPolicy`](#contentsecuritypolicy) turns it on. Turn it on yourself when something else sends the policy, such as your host or CDN, and leave it off when nothing does. See [Content Security Policy](/how-to/content-security-policy).
+- **`generate.manifest`** writes `.bascik/dist/manifest.json`: the Bascik version, and the path, SHA-256 content hash and size in bytes of every file in `directory.out`, sorted by path. Turn it on when a tool of yours compares two builds or checks a deploy, and leave it off when nothing reads it.
 
-The manifest contains the Bascik version and an inventory of all emitted files with forward-slash output-relative paths, SHA-256 content hashes, and byte sizes, sorted byte-wise by path.
-
-The manifest lists the files in `dist/`, what a deploy publishes; it lives in the private build folder beside `dist/`, so it is never deployed or served (see [What is the `.bascik/` folder?](/faq#what-is-the-bascik-folder)).
+The last two files are in the private build folder beside `dist/`, so they are never deployed or served (see [What is the `.bascik/` folder?](/faq#what-is-the-bascik-folder)).
 
 ### `pipeline`
 
@@ -1512,7 +1467,7 @@ Exporting `dev`, `build`, or `server` mode configuration objects lets you specif
 import { defineConfig } from "@bascik/bascik/config";
 
 export default defineConfig({
-  generate: { sitemapLastmod: true },
+  base: "/docs/",
 });
 
 export const dev = defineConfig({

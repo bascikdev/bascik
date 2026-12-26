@@ -1,7 +1,8 @@
 /**
  * A robots.txt and a sitemap.xml written by hand in the pages folder, through
  * the real CLI: `bascik --build`, `bascik --server` and the dev server, at the
- * root and under a `base`. They are used as they are, with nothing to set.
+ * root and under a `base`. They are used as they are, and the build warns while
+ * the config still says to generate them.
  */
 import { spawn } from "node:child_process";
 import {
@@ -112,18 +113,36 @@ describe(
   },
   () => {
     it.each([
-      ["the default settings", "{}"],
-      ["true", "{ generate: { robots: true, sitemap: true } }"],
-      ["false", "{ generate: { robots: false, sitemap: false } }"],
+      ["warns about both", "the default settings", "{}", true],
+      [
+        "warns about both",
+        "true",
+        "{ generate: { robots: true, sitemap: true } }",
+        true,
+      ],
+      [
+        "says nothing",
+        "false",
+        "{ generate: { robots: false, sitemap: false } }",
+        false,
+      ],
     ])(
-      "publishes them as written, without a word, with %s",
-      async (_, config) => {
+      "publishes them as written and %s with %s",
+      async (_, _setting, config, warns) => {
         await writeFile(
           join(root, "bascik.config.mjs"),
           `export default ${config};`,
         );
         const output = await build();
-        expect(output).not.toMatch(/warning|generated:|generate\./i);
+        expect(output).not.toContain("generated:");
+        for (const name of ["robots.txt", "sitemap.xml"]) {
+          const setting = `generate.${name.split(".")[0]}`;
+          expect(output.includes(`exists, so ${setting} did not write`)).toBe(
+            warns,
+          );
+          expect(output.includes(`set ${setting}: false`)).toBe(warns);
+        }
+        expect(output.includes("warning")).toBe(warns);
         expect(await readFile(join(root, "dist/robots.txt"), "utf8")).toBe(
           ROBOTS,
         );
@@ -133,26 +152,17 @@ describe(
       },
     );
 
-    it.each([
-      ["assets.exclude", '{ assets: { exclude: ["*.txt"] } }'],
-      [
-        "pages.excludeFromBuild",
-        '{ pages: { excludeFromBuild: ["robots.txt"] } }',
-      ],
-    ])(
-      "generates nothing in place of a file left out with %s",
-      async (_, config) => {
-        await writeFile(
-          join(root, "bascik.config.mjs"),
-          `export default ${config};`,
-        );
-        await build();
-        expect(await readdir(join(root, "dist"))).not.toContain("robots.txt");
-        expect(await readFile(join(root, "dist/sitemap.xml"), "utf8")).toBe(
-          SITEMAP,
-        );
-      },
-    );
+    it("generates nothing in place of a file left out with assets.exclude", async () => {
+      await writeFile(
+        join(root, "bascik.config.mjs"),
+        'export default { assets: { exclude: ["*.txt"] } };',
+      );
+      await build();
+      expect(await readdir(join(root, "dist"))).not.toContain("robots.txt");
+      expect(await readFile(join(root, "dist/sitemap.xml"), "utf8")).toBe(
+        SITEMAP,
+      );
+    });
 
     it.each([
       ["at the root", "/"],

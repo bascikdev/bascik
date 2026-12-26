@@ -233,16 +233,6 @@ export interface ScopingOptions {
   deduplicateCss: boolean;
 }
 
-export interface PagesOptions {
-  /**
-   * Pages that `bascik --build` leaves out and the dev server still serves,
-   * such as `drafts/**`. Entries are files, folders or `node:path` globs
-   * relative to `directory.pages`; `[` and `]` are literal. Other files an
-   * entry names (an image in `drafts/`) are left out too. Default `[]`.
-   */
-  excludeFromBuild: string[];
-}
-
 export interface ComponentsOptions {
   /**
    * Tags owned by a browser custom element or third-party library, or right as
@@ -348,7 +338,8 @@ export interface AssetsOptions {
 export interface GenerateOptions {
   sitemap: boolean;
   robots: boolean;
-  sitemapLastmod: boolean;
+  /** @deprecated Does nothing. For true dates, see https://bascik.dev/how-to/sitemap-dates */
+  sitemapLastmod?: boolean;
   cspHashes: boolean;
   manifest: boolean;
 }
@@ -560,7 +551,6 @@ export interface ServerHooks {
 
 export interface BascikConfigOptions {
   directory: DirectoryOptions;
-  pages: PagesOptions;
   components: ComponentsOptions;
   scoping: ScopingOptions;
   minify: MinifyOptions;
@@ -612,7 +602,6 @@ export interface BascikConfigOptions {
 
 export type UserConfig = {
   directory?: DirectoryInput;
-  pages?: Partial<PagesOptions>;
   components?: {
     external?: string[];
     runtime?: string[];

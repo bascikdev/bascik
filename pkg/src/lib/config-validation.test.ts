@@ -73,6 +73,39 @@ describe("unknown keys", () => {
     expect(errors[0].message).toContain("BASCIK_PIN_SERVER_URL=0");
   });
 
+  it.each([
+    ["the default export", { generate: { sitemapLastmod: true } }, {}, true],
+    [
+      "the build export",
+      {},
+      { build: { generate: { sitemapLastmod: false } } },
+      false,
+    ],
+    ["a flat override", {}, { generate: { sitemapLastmod: true } }, true],
+    [
+      "several exports",
+      { generate: { sitemapLastmod: false } },
+      {
+        dev: { generate: { sitemapLastmod: true } },
+        build: { generate: { sitemapLastmod: true } },
+      },
+      false,
+    ],
+  ])(
+    "accepts the retired generate.sitemapLastmod in %s and says once that it does nothing",
+    (_, config, overrides, value) => {
+      expect(validateUserConfig(config, overrides)).toEqual([]);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      initBascikConfig(config, overrides, { isBuild: true });
+      const lines = warn.mock.calls.map(([line]) => String(line));
+      warn.mockRestore();
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(`generate.sitemapLastmod ${value}: no longer`);
+      expect(lines[0]).toContain("https://bascik.dev/how-to/sitemap-dates");
+      expect(lines[0]).not.toContain("\n");
+    },
+  );
+
   it("does not suggest anything for an unrelated key", () => {
     const errors = validateConfigShape({ zzzzzz: true });
     expect(errors).toHaveLength(1);
@@ -410,7 +443,6 @@ describe("value types of boolean, cache and exec settings", () => {
 
   it.each([
     ["generate", "sitemap"],
-    ["generate", "sitemapLastmod"],
     ["generate", "cspHashes"],
     ["generate", "manifest"],
     ["scoping", "scriptBlocks"],
@@ -1916,40 +1948,6 @@ describe("components.external", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0].key).toBe("components.extrnal");
     expect(errors[0].message).toContain('did you mean "components.external"');
-  });
-});
-
-describe("pages.excludeFromBuild", () => {
-  it("accepts paths and globs, a route parameter included", () => {
-    expect(
-      validateConfigShape({
-        pages: {
-          excludeFromBuild: ["drafts/**", "about.html", "blog/[slug].html"],
-        },
-      }),
-    ).toEqual([]);
-  });
-
-  it.each([
-    ["drafts/**", "pages.excludeFromBuild", "expected an array"],
-    [[""], "pages.excludeFromBuild[0]", "relative to directory.pages"],
-    [["about.html", 4], "pages.excludeFromBuild[1]", "expected a page"],
-    [["blog/[slug.html"], "pages.excludeFromBuild[0]", "expected a page"],
-    [["!blog/**"], "pages.excludeFromBuild[0]", 'cannot start with "!"'],
-  ])("rejects %j", (excludeFromBuild, key, message) => {
-    const errors = validateConfigShape({ pages: { excludeFromBuild } });
-    expect(errors).toHaveLength(1);
-    expect(errors[0].key).toBe(key);
-    expect(errors[0].message).toContain(message);
-  });
-
-  it("rejects a section that is not an object, and an unknown key", () => {
-    expect(validateConfigShape({ pages: ["drafts/**"] })[0]).toMatchObject({
-      key: "pages",
-    });
-    expect(
-      validateConfigShape({ pages: { exclude: ["drafts/**"] } })[0],
-    ).toMatchObject({ key: "pages.exclude", unknownKey: true });
   });
 });
 

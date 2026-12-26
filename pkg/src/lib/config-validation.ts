@@ -139,7 +139,6 @@ export const DEFAULT_IMPORT_ROOT = "src";
 /** Nested map of every known config key. Leaf value is null. */
 const KNOWN_KEYS: Record<string, unknown> = {
   directory: { pages: null, components: null, out: null, api: null },
-  pages: { excludeFromBuild: null },
   components: {
     external: null,
     runtime: null,
@@ -157,7 +156,6 @@ const KNOWN_KEYS: Record<string, unknown> = {
   generate: {
     sitemap: null,
     robots: null,
-    sitemapLastmod: null,
     cspHashes: null,
     manifest: null,
   },
@@ -274,7 +272,6 @@ const BUILD_TIME_ONLY_KEYS: readonly (readonly [string, string])[] = [
   ["security", "blockCodeBindings"],
   ["security", "stripDirectiveScripts"],
   ["components", "expansionLimits"],
-  ["pages", "excludeFromBuild"],
 ];
 
 const KNOWN_EXEC_ENTRY_KEYS = [
@@ -368,6 +365,18 @@ const MOVED_KEY_MESSAGES: Record<string, string> = {
     "Run `bascik --no-pin` or set BASCIK_PIN_SERVER_URL=0 instead",
 };
 
+/**
+ * Settings that no longer do anything, each with the line a site that still
+ * has one is shown. Such a site keeps building, for good: the name stays
+ * accepted and its value is not read. To retire a setting, take it out of the
+ * lists above and add it here.
+ */
+const RETIRED_SETTINGS: Record<string, string> = {
+  "generate.sitemapLastmod":
+    "no longer does anything, so you can remove it. It dated each page by its file's modification time, which a git checkout resets, " +
+    "so on a build server every page claimed to have changed. To date pages from git instead: https://bascik.dev/how-to/sitemap-dates",
+};
+
 export const PLAUSIBLE_TAG_NAME = /^[a-zA-Z][a-zA-Z0-9-]{0,49}$/;
 /** An exact `components.external` name. A component's name may hold an underscore, so a tag near one may too. */
 export const EXTERNAL_TAG_NAME = /^[a-zA-Z][a-zA-Z0-9_-]{0,49}$/;
@@ -399,6 +408,7 @@ const collectUnknownKeys = (
 ): void => {
   for (const key of Object.keys(value)) {
     const fullKey = `${pathPrefix}${key}`;
+    if (fullKey in RETIRED_SETTINGS) continue;
     if (!(key in schema)) {
       errors.push({
         key: fullKey,
@@ -1153,33 +1163,6 @@ export const validateConfigShape = (
     }
   }
 
-  /* pages */
-  if (isPlainObject(raw.pages) && raw.pages.excludeFromBuild !== undefined) {
-    const excluded = raw.pages.excludeFromBuild;
-    if (!Array.isArray(excluded)) {
-      push(
-        "pages.excludeFromBuild",
-        excluded,
-        'expected an array of paths or globs like ["drafts/**"]',
-      );
-    } else {
-      excluded.forEach((entry, index) => {
-        if (!isPlausibleGlob(entry) || entry.trim() === "")
-          push(
-            `pages.excludeFromBuild[${index}]`,
-            entry,
-            'expected a page, folder or glob relative to directory.pages, like "drafts/**"',
-          );
-        else if (entry.startsWith("!"))
-          push(
-            `pages.excludeFromBuild[${index}]`,
-            entry,
-            'an entry cannot start with "!": list only what a build leaves out',
-          );
-      });
-    }
-  }
-
   /* components */
   if (isPlainObject(raw.components) && raw.components.external !== undefined) {
     const external = raw.components.external;
@@ -1305,7 +1288,6 @@ type Push = (key: string, value: unknown, message: string) => void;
 /** Top-level sections that only take an object (minify, security and contentSecurityPolicy check their own forms). */
 const OBJECT_SECTIONS = [
   "directory",
-  "pages",
   "components",
   "scoping",
   "assets",
@@ -1318,10 +1300,7 @@ const OBJECT_SECTIONS = [
 
 /** Settings that take only true or false, by section. */
 const BOOLEAN_LEAVES: readonly (readonly [string, readonly string[]])[] = [
-  [
-    "generate",
-    ["sitemap", "robots", "sitemapLastmod", "cspHashes", "manifest"],
-  ],
+  ["generate", ["sitemap", "robots", "cspHashes", "manifest"]],
   ["scoping", ["scriptBlocks", "inheritAttributes", "deduplicateCss"]],
   [
     "logging",
@@ -1976,6 +1955,25 @@ export const collectConfigWarnings = (
 
   return warnings;
 };
+
+/** One finding for each retired setting that any of the config's exports still has. */
+export const collectRetiredSettingWarnings = (
+  layers: unknown[],
+): ConfigValidationError[] =>
+  Object.entries(RETIRED_SETTINGS).flatMap(([key, message]) => {
+    const value = layers
+      .map((layer) =>
+        key
+          .split(".")
+          .reduce<unknown>(
+            (section, name) =>
+              isPlainObject(section) ? section[name] : undefined,
+            layer,
+          ),
+      )
+      .find((found) => found !== undefined);
+    return value === undefined ? [] : [{ key, value, message }];
+  });
 
 /**
  * Settings in the `server` export that only take effect when pages and

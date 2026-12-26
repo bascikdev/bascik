@@ -56,7 +56,7 @@ The config subpath is the recommended import for `bascik.config.ts`. It exports 
 import { defineConfig } from "@bascik/bascik/config";
 
 export default defineConfig({
-  generate: { sitemapLastmod: true },
+  base: "/docs/",
 });
 ```
 

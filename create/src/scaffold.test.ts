@@ -1690,8 +1690,6 @@ describe("scaffold", () => {
     await scaffold("my-app", "/tmp");
     expect(writtenTo("package.json")).toBeDefined();
     expect(writtenTo("bascik.config.ts")).toContain("inlineStyles");
-    // Which pages stay out of a build is the author's own decision.
-    expect(writtenTo("bascik.config.ts")).not.toContain("excludeFromBuild");
     expect(allWrittenPaths().filter((p) => p.includes("drafts"))).toEqual([]);
     expect(writtenTo("vite.config.ts")).toBeDefined();
     expect(writtenTo("vite.config.js")).toBeUndefined();

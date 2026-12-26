@@ -11,7 +11,8 @@
  *   dist/robots.txt   — robots directives pointing crawlers at the sitemap
  *
  * A robots.txt or sitemap.xml the author wrote in the pages folder is used
- * instead: it is copied like any other file there, and nothing is generated.
+ * instead: it is copied like any other file there, and the build warns that
+ * the config still says to generate one.
  *
  * Both features need the site URL, which is a per-deployment value and so is
  * not a config key. It comes from `--site-url`, `BASCIK_SITE_URL`, or `.env`
@@ -27,7 +28,7 @@
  * ```
  */
 
-import { existsSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { BascikConfig } from "./config.ts";
@@ -103,28 +104,19 @@ export const isPageExcludedFromSitemap = async (
   }
 };
 
-export interface SitemapUrlEntry {
-  path: string;
-  lastmod?: string;
-}
-
 /**
- * Build the XML sitemap string from an array of URL paths or entries.
+ * Build the XML sitemap string from an array of URL paths.
  */
 export const buildSitemapXml = (
   siteUrl: string,
-  entries: (string | SitemapUrlEntry)[],
+  paths: string[],
   base = "/",
 ): string => {
-  const urls = entries
-    .map((entry) => {
-      const path = typeof entry === "string" ? entry : entry.path;
-      const lastmodTag =
-        typeof entry === "object" && entry.lastmod
-          ? `\n    <lastmod>${entry.lastmod}</lastmod>`
-          : "";
-      return `  <url>\n    <loc>${escapeXml(composeSiteUrl(siteUrl, base, path))}</loc>${lastmodTag}\n  </url>`;
-    })
+  const urls = paths
+    .map(
+      (path) =>
+        `  <url>\n    <loc>${escapeXml(composeSiteUrl(siteUrl, base, path))}</loc>\n  </url>`,
+    )
     .join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
 };
@@ -136,16 +128,21 @@ export const buildRobotsTxt = (siteUrl: string, base = "/"): string =>
   `User-agent: *\nAllow: /\n\nSitemap: ${composeSiteUrl(siteUrl, base, "/sitemap.xml")}\n`;
 
 /**
+ * Whether the author wrote `name` in `directory.pages`. Only the source folder
+ * is looked at, since the output folder may hold what an earlier build
+ * generated.
+ */
+const isAuthored = (name: string): boolean =>
+  existsSync(resolve(process.cwd(), BascikConfig.directory.pages, name));
+
+/**
  * Which of the two files Bascik writes: those that are on and that the author
- * did not write in `directory.pages`. Only the source folder is looked at,
- * since the output folder may hold what an earlier build generated.
+ * did not write.
  */
 export const siteFilesToGenerate = (): {
   sitemap: boolean;
   robots: boolean;
 } => {
-  const isAuthored = (name: string): boolean =>
-    existsSync(resolve(process.cwd(), BascikConfig.directory.pages, name));
   return {
     sitemap:
       (BascikConfig.generate?.sitemap ?? true) && !isAuthored("sitemap.xml"),
@@ -172,6 +169,28 @@ export const buildMissingSiteUrlError = (features: string[]): string => {
   );
 };
 
+/** Says so when the config asks for a file that the author wrote by hand. */
+const warnAboutAuthoredFiles = (): void => {
+  const { pages, out } = BascikConfig.directory;
+  if ((BascikConfig.generate?.robots ?? true) && isAuthored("robots.txt")) {
+    const authored = relative(process.cwd(), resolve(pages, "robots.txt"));
+    console.warn(
+      `warning: ${authored} exists, so generate.robots did not write ${join(out, "robots.txt")}.\n` +
+        `  - To keep your authored file and silence this warning, set generate.robots: false\n` +
+        `  - To use Bascik's generated file, delete ${authored}\n` +
+        `  - Your authored robots.txt should include its own "Sitemap:" line`,
+    );
+  }
+  if ((BascikConfig.generate?.sitemap ?? true) && isAuthored("sitemap.xml")) {
+    const authored = relative(process.cwd(), resolve(pages, "sitemap.xml"));
+    console.warn(
+      `warning: ${authored} exists, so generate.sitemap did not write ${join(out, "sitemap.xml")}.\n` +
+        `  - To keep your authored file and silence this warning, set generate.sitemap: false\n` +
+        `  - To use Bascik's generated file, delete ${authored}`,
+    );
+  }
+};
+
 /**
  * Generate `dist/sitemap.xml` and `dist/robots.txt`.
  *
@@ -183,7 +202,6 @@ export const generateSitemapFiles = async (
   transpiledPaths?: string[],
 ): Promise<void> => {
   const { sitemap: doSitemap, robots: doRobots } = siteFilesToGenerate();
-  if (!doSitemap && !doRobots) return;
 
   const isTargetedBuild = Boolean(
     BascikConfig.isBuild && BascikConfig.only && BascikConfig.only.length > 0,
@@ -197,6 +215,9 @@ export const generateSitemapFiles = async (
     }
     return;
   }
+
+  warnAboutAuthoredFiles();
+  if (!doSitemap && !doRobots) return;
 
   const siteUrl = getSiteUrl();
   if (!siteUrl) {
@@ -224,15 +245,14 @@ export const generateSitemapFiles = async (
 
     // Remove duplicates and filter excluded meta
     const uniqueRawPaths = Array.from(new Set(validPaths));
-    const entries: SitemapUrlEntry[] = [];
+    const paths: string[] = [];
     const outDir = resolve(process.cwd(), BascikConfig.directory.out);
 
     for (const relPath of uniqueRawPaths) {
       const pageSubpath = relPath.replace(/^pages[\\/]/, "");
       const pageFile = resolve(pagesDir, pageSubpath);
       const distFile = resolve(outDir, pageSubpath);
-      const hasSourceFile = existsSync(pageFile);
-      const excludeCheckPath = hasSourceFile
+      const excludeCheckPath = existsSync(pageFile)
         ? pageFile
         : existsSync(distFile)
           ? distFile
@@ -242,35 +262,21 @@ export const generateSitemapFiles = async (
         if (isExcluded) continue;
       }
 
-      const encodedPath = encodeUrlPath(getHttpPath(relPath));
-      let lastmod: string | undefined;
-      if (BascikConfig.generate.sitemapLastmod && hasSourceFile) {
-        try {
-          const stat = statSync(pageFile);
-          lastmod = stat.mtime.toISOString().split("T")[0];
-        } catch {
-          // ignore
-        }
-      }
-      entries.push({ path: encodedPath, lastmod });
+      paths.push(encodeUrlPath(getHttpPath(relPath)));
     }
 
     // about.html (/about) and about/index.html (/about/) are one route to a
     // reader; list it once, without the slash (audit 159 finding 51). The
     // build warns about the pair.
-    const listed = new Set(entries.map((entry) => entry.path));
-    const canonical = entries.filter(
-      (entry) =>
-        entry.path === "/" ||
-        !entry.path.endsWith("/") ||
-        !listed.has(entry.path.slice(0, -1)),
-    );
-    entries.length = 0;
-    entries.push(...canonical);
+    const listed = new Set(paths);
+    const canonical = paths
+      .filter(
+        (path) =>
+          path === "/" || !path.endsWith("/") || !listed.has(path.slice(0, -1)),
+      )
+      .sort();
 
-    entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-
-    const sitemapXml = buildSitemapXml(siteUrl, entries, BascikConfig.base);
+    const sitemapXml = buildSitemapXml(siteUrl, canonical, BascikConfig.base);
     const sitemapPath = join(BascikConfig.directory.out, "sitemap.xml");
     const sitemapRel = relative(process.cwd(), sitemapPath);
     manifestCollector.recordFile(sitemapPath, sitemapXml);

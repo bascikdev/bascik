@@ -19,13 +19,12 @@ Create `bascik.config.ts` only after naming a concrete requirement that differs 
 - `pipeline.exec` for an existing lifecycle script (Tailwind, esbuild bundle, feed, search index)
 - `pipeline.watchPaths` for helpers or content outside pages and components
 - `base` for a subdirectory deployment
-- `pages.excludeFromBuild` for drafts and other pages only the dev server should serve
 - `sourcePositions` when a tool edits source from the rendered dev page (dev server only)
 - `sourceHashes` when a tool writes source files and must know the dev page it sees was compiled from its write (dev server only); see `/configuration#sourcehashes`
 - `originMarkers` when a tool shows what made each element of a dev page: a component, a slot, or a build, server or stream script, with file and line (dev server only); see `/configuration#originmarkers`
 - `devScripts` to load a tool's script on compiled dev pages without editing page files; see `/configuration#devscripts`
 - `scoping.attributes.class: false` for Tailwind
-- `generate.sitemapLastmod`, `generate.cspHashes`, or a custom `minify.js`
+- `generate.cspHashes` or a custom `minify.js`
 - `contentSecurityPolicy` to send a Content-Security-Policy header (see below)
 
 If every value would equal a default, do not create the file. If one exists, keep only the non-default values. Run the audit after every edit:
@@ -43,7 +42,7 @@ It reports values that restate defaults, `siteUrl` in config, exec scripts that 
 import { defineConfig } from "@bascik/bascik/config";
 
 export default defineConfig({
-  generate: { sitemapLastmod: true },
+  base: "/docs/",
 });
 
 // Optional per-mode overrides, deep-merged over the default export:
@@ -66,7 +65,7 @@ Merge order is: built-in defaults, then the mode's defaults, then your `default`
 
 ## Rules (must follow)
 
-1. **Never put `siteUrl` in config.** It is an error. Provide it per deployment: `--site-url` flag, then `BASCIK_SITE_URL`, then `.env` (loaded automatically; `--env-file <path>` is repeatable). The build fails without it when it has to generate `sitemap.xml` or `robots.txt` (both by default, unless written by hand in `src/pages/`).
+1. **Never put `siteUrl` in config.** It is an error. Provide it per deployment: `--site-url` flag, then `BASCIK_SITE_URL`, then `.env` (loaded automatically; `--env-file <path>` is repeatable). The build fails without it when it has to generate `sitemap.xml` or `robots.txt` (both by default, unless written by hand in `src/pages/`; Bascik before 1.4.0 needs the URL for those too).
 2. **Do not restate defaults** such as `directory.pages: 'src/pages'`, `scoping.deduplicateCss: true`, `scoping.scriptBlocks: true`, empty `pipeline.exec` or `pipeline.watchPaths`, or `base: '/'`.
 3. **Do not invent `pipeline.exec` scripts.** Reference only script files that exist in the project. A relative `script` is a project-root path even when the entry sets `cwd` (the directory it starts in). `timeout` (60 s) applies to `parallel` entries too: a watcher such as `tailwindcss --watch` needs `timeout: 0` and belongs only in a dev-mode export, since a build waits for every `parallel` script. Details: `read-doc.mjs /exec-scripts`.
 4. **Exec scripts write to `BASCIK_OUT_DIR` only.** Never into `src/` or any watched path, and never list generated output in `pipeline.watchPaths` or an exec entry's `watch`. There is no `outputs` option.
@@ -163,11 +162,10 @@ export default defineConfig({
 
 - Everything public lives under `directory.pages` (images, fonts, downloads, standalone CSS and JS) and is copied to `dist/` with the same structure. CSS and JS there are minified by `--build` automatically.
 - Never copied: dotfiles and dot-directories (unless `security.hideDotfiles: false`), `node_modules`, `.html` (compiled instead), `.ts`, `.mjs`, `.cjs`, `.mts`, `.cts`, `.map`, `.md`, test and spec files, and inlined stylesheets. `assets.exclude` adds globs relative to `directory.pages`.
-- To keep a page out of production, use `pages: { excludeFromBuild: ['drafts/**'] }` (Bascik 1.4.0 or newer): `bascik --build` leaves out every page and asset the entries name, the sitemap and `post` scripts that read `dist/` never see them, and the dev server still serves them. Entries are relative to `directory.pages`, case matters, `[slug]` is literal, and `!` is rejected. A wildcard entry matches files, so write `**/drafts/**`, not `**/drafts`; a full build warns about every entry that matches nothing, so keep a `README.md` in a drafts folder that may be empty. Details: `read-doc.mjs /configuration`.
 - Exception: `src/pages/.well-known/` (top level only) is published to `/.well-known/` for RFC 8615 files such as `security.txt` or `assetlinks.json`. Dotfiles inside it stay private, the deny-list still applies to its files, and files need an extension to be served as assets.
 - `src/pages/404.html` becomes `dist/404.html`, which static hosts and both Bascik servers serve for unknown paths.
 - `src/pages/500.html` is used only by `bascik --server`. Do not port a 500 page into a static site.
-- To exclude a redirect-only page from `sitemap.xml`: `<meta name="bascik-sitemap" content="exclude">`. To choose which crawlers may visit, write `src/pages/robots.txt` with its own `Sitemap:` line, and change that line when the domain changes. A hand-written `robots.txt` or `sitemap.xml` there is published as it is, with no `generate` flag to change (Bascik before 1.4.0 also prints a warning that you can ignore).
+- To exclude a redirect-only page from `sitemap.xml`: `<meta name="bascik-sitemap" content="exclude">`. To choose which crawlers may visit, write `src/pages/robots.txt` with its own `Sitemap:` line, and change that line when the domain changes. A hand-written `robots.txt` or `sitemap.xml` there is published as it is, and the build warns about it until you set the matching `generate` flag to `false`.
 
 ## Content-Security-Policy (opt in)
 
@@ -248,6 +246,7 @@ Every option here is off or automatic by default, and a small site needs none of
 | Deploy to Netlify Functions                                                            | `/deployment/netlify`                             |
 | Write exec scripts and pick a phase                                                    | `/exec-scripts`                                   |
 | Control the sitemap and robots.txt                                                     | `/sitemap`                                        |
+| Add `<lastmod>` dates to the sitemap                                                   | `/how-to/sitemap-dates`                           |
 | Set per-environment values                                                             | `/environment-variables`                          |
 | Share components across sites or repositories                                          | `/how-to/monorepos`, `/how-to/sharing-components` |
 
