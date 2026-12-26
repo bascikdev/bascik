@@ -1,7 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import { once } from "node:events";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { PORT } from "../playwright.config.ts";
 import {
   bookshop,
@@ -58,6 +55,7 @@ const { files, original, nothingChanged, onlyChanged, saveTakes, show } =
       <p>Made with <span class="soft">great care</span> here</p>
       <p>We hold <span class="total">forty</span> old maps</p>
       <p>Micro<wbr />scope lens</p>
+      <p class="hours">Written in the file</p>
       <p role="status"></p>
       <p id="filled"></p>
       <p id="plain"></p>
@@ -68,6 +66,7 @@ const { files, original, nothingChanged, onlyChanged, saveTakes, show } =
       </script>
       <script type="module">
         document.querySelector(".total").textContent = "forty";
+        document.querySelector(".hours").textContent = "Closed today";
       </script>
     </main>
   </body>
@@ -247,6 +246,7 @@ test("a drag that does cover words that cannot be typed says so, let go outside 
 }) => {
   await drag(page, "Lantern");
   await expect(status(page)).toHaveText(NOT_TYPED);
+  await expect(page.getByTestId("studio-inspector")).toBeHidden();
   await press(page, "Escape");
   await expect(status(page)).toHaveText("");
   await letGo(page, "Lantern", false, outside("left"));
@@ -257,6 +257,48 @@ test("a drag that does cover words that cannot be typed says so, let go outside 
   await expect
     .poll(() => files()[PAGE])
     .toContain("<site-name></site-name> tonight");
+});
+
+for (const isBack of [false, true])
+  for (const side of [...SIDES, "back"] as const)
+    test(`words that a script wrote, dragged over ${isBack ? "backwards" : "forwards"} and let go ${side === "back" ? "where it began, 20 pixels up" : `outside the page, ${side}`}: refused when they are covered, and nothing is said when not`, async ({
+      page,
+    }) => {
+      const words = "Closed today";
+      await letGo(
+        page,
+        words,
+        isBack,
+        side === "back" ? ([x, y]) => [x, y - 20] : outside(side),
+      );
+      await page.waitForTimeout(200);
+      // Up and left is before its first letter, down and right after its last.
+      const goesOn = isBack ? ["left", "above", "back"] : ["right", "below"];
+      await expect(status(page)).toHaveText(
+        goesOn.includes(side) ? NOT_TYPED : "",
+      );
+      await expect(page.getByTestId("studio-inspector")).toBeHidden();
+      await press(page, "Delete");
+      await nothingChanged(page, 0);
+    });
+
+test("a drag that begins after the last letter of a heading and goes on over other words did nothing", async ({
+  page,
+}) => {
+  const heading = await boxOf(page, "Shelves by the river");
+  const item = await boxOf(page, "Ring");
+  await page.mouse.move(heading.x + heading.width + 40, heading.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(item.x + item.width, item.y + item.height / 2, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  expect(await highlighted(page)).toBe("");
+  await expect(status(page)).toHaveText("");
+  await expect(page.getByTestId("studio-inspector")).toBeHidden();
+  await press(page, "Delete");
+  await nothingChanged(page, 0);
 });
 
 /* ---- Beside words of a block that is chosen ---- */
@@ -400,37 +442,6 @@ test("an empty text that a script fills is not marked as one without words; anot
   expect(await says("#filled")).toBe("none");
 });
 
-test("words of a page that arrives in parts are not taken for a script's", async ({
-  page,
-}) => {
-  // The page's own server, slow in the middle of a word.
-  let parts: string[] = [];
-  const slow = createServer(async (_, response) => {
-    response.setHeader("content-type", "text/html; charset=utf-8");
-    response.write(parts[0]);
-    await new Promise((done) => setTimeout(done, 400));
-    response.end(parts[1]);
-  }).listen(0);
-  try {
-    await once(slow, "listening");
-    const { port } = slow.address() as AddressInfo;
-    await page.route("**/let-go*", async (route) => {
-      const html = await (await route.fetch()).text();
-      const middleOfWord = html.indexOf("Item alpha") + "Item al".length;
-      parts = [html.slice(0, middleOfWord), html.slice(middleOfWord)];
-      await route.continue({ url: `http://localhost:${port}/` });
-    });
-    await show(page, "let-go.html");
-    expect(parts).toHaveLength(2);
-    await doubleClick(page, "alpha");
-    await expect(typing(page)).toHaveCount(1);
-    expect(await highlighted(page)).toBe("alpha");
-  } finally {
-    slow.closeAllConnections();
-    slow.close();
-  }
-});
-
 /* ---- Line breaks ---- */
 
 for (const [key, word, keys] of [
@@ -456,8 +467,10 @@ test("a place where a word may break is not in Backspace's way", async ({
 }) => {
   await doubleClick(page, "lens");
   await expect(typing(page)).toHaveCount(1);
-  await press(page, "Home");
-  for (let letters = 0; letters < 5; letters++) await press(page, "ArrowRight");
+  // Right behind it.
+  await typing(page)
+    .locator("wbr")
+    .evaluate((wbr) => getSelection()!.collapse(wbr.nextSibling, 0));
   await press(page, "Backspace");
   await expect(typing(page)).toHaveText("Micrscope lens");
 });

@@ -733,9 +733,7 @@
       side.selectNodeContents(element);
       if (isBack) side.setEnd(...from);
       else side.setStart(...from);
-      const beside = next(covered(sentence, side));
-      const { piece } = beside ?? {};
-      if (piece?.nodes[0].localName === "br") return [beside];
+      const { piece } = next(covered(sentence, side)) ?? {};
       if (piece && !isBreak(piece)) {
         if (!piece.isFixed) show(rangeOver([{ piece }]));
         return null;

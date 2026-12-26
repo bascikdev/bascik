@@ -638,10 +638,7 @@
             .filter((node) => node.nodeType === Node.TEXT_NODE)
             .map((node) => node.data)
             .join("");
-      // (A page that arrives in parts adds to the end of a text it had begun.)
-      const isMore =
-        isText && target.data !== gone && target.data.startsWith(gone);
-      if (gone.trim() === "" || isMore) continue;
+      if (gone.trim() === "") continue;
       // What is typed here is not a script's.
       let each = element;
       while (each && !sentences.has(each)) each = each.parentElement;
@@ -1254,8 +1251,6 @@
     drag.where = before ? "before" : "after";
   }
 
-  /** Whether anything was highlighted since the last press. */
-  let hasHighlighted = false;
   /** Which click of a double click this press is. */
   let clicks = 1;
   window.addEventListener(
@@ -1267,7 +1262,6 @@
     "pointerdown",
     (event) => {
       clicks = 1;
-      hasHighlighted = false;
       if (!design || event.button !== 0) return;
       // In the words being typed, the pointer moves the caret.
       if (editing) return;
@@ -1278,7 +1272,6 @@
       const isMovable =
         others.length === 0 && only?.contains(event.target) && !isPiece(only);
       const move = (now) => {
-        hasHighlighted ||= isHighlighted();
         // The second press of a double click highlights by the word.
         if (!isMovable || longPressed || clicks > 1) return;
         if (!drag && !isDrag(event, now)) return;
@@ -1339,28 +1332,29 @@
     true,
   );
 
-  /** A drag from a press to its release: type over what is highlighted. Where
-   * the browser highlighted nothing all the way (a drag begun beside a text, or
-   * on words that cannot be typed) it is what lies between the two. Nothing
-   * there, or no longer anything highlighted: nothing happened. */
+  /** A drag from a press to its release: type over what is highlighted, or say
+   * why not. Where the browser highlights nothing (begun beside a text, or on
+   * words that cannot be typed) it is what lies between the two in the text
+   * where it began. Nothing there: nothing happened. */
   function draggedOver({ target, clientX, clientY }, up) {
     const from = { x: clientX, y: clientY };
     const at = { x: up.clientX, y: up.clientY };
-    const isOver = () => {
-      if (isHighlighted()) return true;
-      if (hasHighlighted) return false;
-      const around = hasText(target) ? target : document.body;
-      const [first, last] = [from, at].map((point) => placeAt(around, point));
-      if (!first || !last) return false;
-      const between = document.createRange();
-      between.setStart(...first);
-      between.setEnd(...last);
-      // (An end set before the start takes the start with it.)
-      if (between.collapsed) between.setEnd(...first);
-      return between.toString().trim() !== "";
-    };
-    if (isOver()) typeAt(target, { from, at });
+    const near = besideText(target, from);
+    const around = textAround(near)?.element ?? near;
+    if (isHighlighted() || wordsBetween(around, from, at))
+      typeAt(target, { from, at });
     else highlightIn(null);
+  }
+  /** Whether there are words of this element between two points of the page. */
+  function wordsBetween(element, ...points) {
+    const [first, last] = points.map((point) => placeAt(element, point));
+    if (!first || !last) return false;
+    const range = document.createRange();
+    range.setStart(...first);
+    range.setEnd(...last);
+    // (An end set before the start takes the start with it.)
+    if (range.collapsed) range.setEnd(...first);
+    return range.toString().trim() !== "";
   }
 
   /** What a click here would choose is chosen, or what is right here is. */
