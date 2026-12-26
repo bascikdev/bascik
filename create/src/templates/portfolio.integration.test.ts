@@ -13,7 +13,7 @@
  * absolute SEO URLs, the sitemap, and the generated project's own unit tests.
  */
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   mkdir,
   mkdtemp,
@@ -137,6 +137,10 @@ const build = (projectDir: string): Promise<RunResult> =>
 
 const dist = (projectDir: string, path: string): Promise<string> =>
   readFile(join(projectDir, "dist", path), "utf8");
+
+// Each test runs a real build or test run, which has 90 seconds of its own; the
+// 5 second default would end the test first on a busy machine.
+vi.setConfig({ testTimeout: 120_000 });
 
 describe("creator portfolio through the compiler", () => {
   it("builds every Markdown project route and includes it in the sitemap", async () => {
