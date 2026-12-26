@@ -521,13 +521,16 @@
    * - A text is typed in as a whole, with its links, bold and components: what
    *   goes and where new words come is typing-in-frame.js's to say.
    * - The browser does the highlighting. It may highlight only in the text
-   *   under the press or up to 8 pixels beside it on the screen, or the one being typed in
-   *   (`user-select`), so words highlighted are always words to type over,
-   *   never a block. A right click on them is the browser's: its menu cuts,
-   *   copies and pastes words.
+   *   under the press or up to 8 pixels beside it on the screen, or the one
+   *   being typed in (`user-select`), so words highlighted are always words to
+   *   type over, never a block. A right click on them is the browser's: its
+   *   menu cuts, copies and pastes words.
+   * - A drag that ends with nothing highlighted did nothing: what was chosen
+   *   stays so, no block gets the keys, and nothing is said.
    * - Highlighted words of a component or of a card's prop alone are typed in
    *   their own place, not in the text round them. Words that cannot be typed
-   *   over say so, however they were highlighted.
+   *   over say so, however they were highlighted. So do words that a script of
+   *   the page writes: it would write over what is typed.
    * - Enter types again in the text that was, not only in one chosen itself:
    *   in a card's title, with the card chosen.
    * - Enter, Escape and a click elsewhere all keep the words: a change made by
@@ -620,17 +623,49 @@
       : null;
   }
 
-  /** What the file says a text holds, for typing-in-frame.js. */
+  /** The marks of elements whose words a script of the page wrote over since
+   * this one ran (a count in a menu, say), be it with the same words. */
+  const scripted = new Set();
+  new MutationObserver((changes) => {
+    for (const { target, removedNodes, oldValue } of changes) {
+      const isText = target.nodeType === Node.TEXT_NODE;
+      const element = isText ? target.parentElement : target;
+      const at = element?.getAttribute?.(MARK);
+      if (!at) continue;
+      const gone = isText
+        ? oldValue
+        : [...removedNodes]
+            .filter((node) => node.nodeType === Node.TEXT_NODE)
+            .map((node) => node.data)
+            .join("");
+      // (The browser reads a long text in parts: it only adds to one.)
+      if (gone.trim() === "" || (isText && target.data.startsWith(gone)))
+        continue;
+      // What is typed here is not a script's.
+      let each = element;
+      while (each && !sentences.has(each)) each = each.parentElement;
+      if (!each) scripted.add(at);
+    }
+  }).observe(document, {
+    childList: true,
+    characterData: true,
+    characterDataOldValue: true,
+    subtree: true,
+  });
+
+  /** What the file says a text holds, for typing-in-frame.js. An element that
+   * a script may look for stays where it is, as a card's prop does. */
   const KINDS = {
     words: "part",
     tag: "component",
     script: "component",
     prop: "fixed",
   };
+  const isKept = (at) => words[at]?.whole === true || scripted.has(at);
   const inFile = ({ runs, children }) => ({
     runs,
     pieces: children.map((at) => {
-      const kind = KINDS[words[at]?.kind] ?? "object";
+      const kind = isKept(at) ? "fixed" : (KINDS[words[at]?.kind] ?? "object");
       return { at, kind, ...(kind === "part" && { text: inFile(words[at]) }) };
     }),
   });
@@ -653,15 +688,16 @@
 
   /** The words an element draws, when they can be typed over. */
   function wordsIn(element) {
+    if (scripted.has(element.getAttribute(MARK))) return null;
     const text = saidOf(element);
     return text && (sentences.has(element) || typing.fits(...forTyping(text)))
       ? text
       : null;
   }
 
-  /** A link, bold or the like that is typed in as a part of the text round it.
-   * A component's root is not: its words are in the component's own file. */
-  function isPart(element) {
+  /** A link, bold or the like in a sentence. A component's root is not: its
+   * words are in the component's own file. */
+  function isInSentence(element) {
     const at = element.getAttribute(MARK);
     return (
       !element.hasAttribute(USE_MARK) &&
@@ -670,6 +706,10 @@
       saidOf(element.parentElement)?.children.includes(at) === true
     );
   }
+
+  /** One that is typed in as a part of the text round it. */
+  const isPart = (element) =>
+    isInSentence(element) && !isKept(element.getAttribute(MARK));
 
   /** The words at a place on the page: of the whole sentence, when what is
    * there is a link or bold in one. */
@@ -689,7 +729,8 @@
 
   /** What is under a press, or the nearest text beside it, typed in or not, up
    * to 8 pixels of the screen away: a hand is as steady at any zoom. */
-  const BESIDE = [2, -2, 4, -4, 6, -6, 8, -8];
+  const BESIDE_PX = 8;
+  const BESIDE = [2, -2, 4, -4, 6, -6, BESIDE_PX, -BESIDE_PX];
   function besideText(target, { x, y }) {
     const isText = (each) =>
       each !== null && (hasText(each) || textAround(each) !== null);
@@ -745,7 +786,8 @@
     const around = element.parentElement;
     if (!around) return false;
     return (
-      hasText(around) || (isPart(element) && around.childElementCount === 1)
+      hasText(around) ||
+      (isInSentence(element) && around.childElementCount === 1)
     );
   };
 
@@ -755,12 +797,25 @@
       (node) => node.nodeType === Node.TEXT_NODE && node.data.trim() !== "",
     );
 
+  /** A text that is empty until a script of the page fills it: what it says is
+   * read out as it changes, or a script (Bascik writes them into the page)
+   * looks for its id. */
+  const isForScript = (element) =>
+    element.matches("[role=status], [role=alert], [role=log], [aria-live]") ||
+    (element.id !== "" &&
+      [...document.scripts].some(({ text }) =>
+        ['"', "'", "`", "#"].some((before) =>
+          new RegExp(`${before}${CSS.escape(element.id)}(?![\\w-])`).test(text),
+        ),
+      ));
+
   /** A text left with no words keeps a place on the page, and says so. */
   function markEmpty() {
     for (const element of document.querySelectorAll(`[${MARK}]`)) {
       const text =
         element.textContent.trim() === "" &&
         !element.querySelector(":not(br)") &&
+        !isForScript(element) &&
         wordsIn(element);
       element.toggleAttribute(
         EMPTY,
@@ -783,8 +838,12 @@
     ];
   }
 
-  /** The place in the text at a point of the page, or null. */
-  function placeAt(element, { x, y }) {
+  /** The place in the text at a point of the page, or null. A drag can end
+   * outside the page: at its edge there. */
+  function placeAt(element, point) {
+    const { clientWidth, clientHeight } = document.documentElement;
+    const x = Math.min(Math.max(point.x, 0), clientWidth - 1);
+    const y = Math.min(Math.max(point.y, 0), clientHeight - 1);
     const at = document.caretPositionFromPoint?.(x, y);
     if (at) return cutTo(element, [at.offsetNode, at.offset]);
     const range = document.caretRangeFromPoint?.(x, y);
@@ -798,6 +857,21 @@
       cutTo(element, [anchorNode, anchorOffset]),
       cutTo(element, [focusNode, focusOffset]),
     ];
+  }
+
+  /** Whether letters are highlighted, or a picture. */
+  function isHighlighted() {
+    const selection = getSelection();
+    if (selection.isCollapsed) return false;
+    const range = selection.getRangeAt(0);
+    if (range.toString() !== "") return true;
+    const { commonAncestorContainer: around } = range;
+    return (
+      around.nodeType === Node.ELEMENT_NODE &&
+      [...around.querySelectorAll("img, picture, svg")].some((each) =>
+        range.intersectsNode(each),
+      )
+    );
   }
 
   const textOf = (pieces) =>
@@ -837,8 +911,9 @@
   /**
    * Type over words of the page. What is highlighted stays so; else `how`
    * says where: `at` a point (a click), `word` for the word there, `from` and
-   * `at` for all between two points, `all` of the text, or its end. False when
-   * the words there cannot be typed over.
+   * `at` for all between two points, `all` of the text, or its end. `choose`:
+   * the element to choose once they open. False when the words there cannot be
+   * typed over.
    */
   function startEditing(text, how = {}) {
     if (editing) return true;
@@ -851,21 +926,23 @@
     const isBack = typing.isBackward();
     openText(around);
     const at = how.at && placeAt(text.element, how.at);
-    if (selection.isCollapsed && at && how.word) {
+    if (how.from) {
+      if (selection.isCollapsed) {
+        const [from, to] = [how.from, how.at].map((point) =>
+          placeAt(around.element, point),
+        );
+        if (from && to) selection.setBaseAndExtent(...from, ...to);
+      }
+      // A drag beside the text, not over it.
+      if (!isHighlighted()) {
+        highlightIn(null);
+        return true;
+      }
+    } else if (selection.isCollapsed && at && how.word) {
       selection.collapse(...at);
       selection.modify("move", "forward", "character");
       selection.modify("move", "backward", "word");
       selection.modify("extend", "forward", "word");
-    } else if (selection.isCollapsed && how.from) {
-      const [from, to] = [how.from, how.at].map((point) =>
-        placeAt(around.element, point),
-      );
-      if (from && to) selection.setBaseAndExtent(...from, ...to);
-      // A drag beside the text, not over it.
-      if (selection.isCollapsed) {
-        highlightIn(null);
-        return true;
-      }
     }
     let over = null;
     if (!selection.isCollapsed && !how.all) {
@@ -878,6 +955,7 @@
     highlightIn(element);
     if (!sentence.asWritten) element.setAttribute(OPEN, "typing");
     element.removeAttribute(LINES);
+    if (how.choose) pick(how.choose, false);
     const now = typing.piecesOf(sentence);
     if (!firstWords.has(element)) firstWords.set(element, textOf(now));
     refused = null;
@@ -998,8 +1076,9 @@
     // A drag can begin on an icon among the words, or in a component's.
     const text = wordsAt(target) ?? (how?.from ? textAround(target) : null);
     // Words dragged over: their block may not be chosen yet.
-    if (text && how?.from && !isChosen(target)) pick(target, false);
-    if (text ? !startEditing(text, how) : hasText(target)) refuse(target);
+    const choose = how?.from && !isChosen(target) ? target : null;
+    if (text ? !startEditing(text, { ...how, choose }) : hasText(target))
+      refuse(target);
   }
   function refuse(target) {
     highlightIn(null);
@@ -1174,6 +1253,8 @@
     drag.where = before ? "before" : "after";
   }
 
+  /** Whether anything was highlighted since the last press. */
+  let hasHighlighted = false;
   /** Which click of a double click this press is. */
   let clicks = 1;
   window.addEventListener(
@@ -1185,6 +1266,7 @@
     "pointerdown",
     (event) => {
       clicks = 1;
+      hasHighlighted = false;
       if (!design || event.button !== 0) return;
       // In the words being typed, the pointer moves the caret.
       if (editing) return;
@@ -1195,13 +1277,21 @@
       const isMovable =
         others.length === 0 && only?.contains(event.target) && !isPiece(only);
       const move = (now) => {
+        hasHighlighted ||= isHighlighted();
         // The second press of a double click highlights by the word.
         if (!isMovable || longPressed || clicks > 1) return;
         if (!drag && !isDrag(event, now)) return;
         // Inside its outline nothing moves: words there may be highlighted.
+        // Nor just beside it, where a drag over them may begin or end too.
         const { left, right, top, bottom } = only.getBoundingClientRect();
         const { clientX: x, clientY: y } = now;
-        if (x >= left && x <= right && y >= top && y <= bottom) {
+        const by = BESIDE_PX / scale;
+        if (
+          x >= left - by &&
+          x <= right + by &&
+          y >= top - by &&
+          y <= bottom + by
+        ) {
           if (drag) drag.target = null;
           return;
         }
@@ -1248,18 +1338,28 @@
     true,
   );
 
-  /** Words were dragged over, from a press to its release: type over them. A
-   * browser that takes a press on a link for a drag of it highlights nothing:
-   * then they are what lies between the two. Within one letter it is none. */
+  /** A drag from a press to its release: type over what is highlighted. Where
+   * the browser highlighted nothing all the way (a drag begun beside a text, or
+   * on words that cannot be typed) it is what lies between the two. Nothing
+   * there, or no longer anything highlighted: nothing happened. */
   function draggedOver({ target, clientX, clientY }, up) {
     const from = { x: clientX, y: clientY };
     const at = { x: up.clientX, y: up.clientY };
-    const [first, last] = [from, at].map((point) =>
-      placeAt(document.body, point),
-    );
-    const isNone = first?.every((each, index) => each === last?.[index]);
-    if (isNone && getSelection().isCollapsed) highlightIn(null);
-    else typeAt(target, { from, at });
+    const isOver = () => {
+      if (isHighlighted()) return true;
+      if (hasHighlighted) return false;
+      const around = hasText(target) ? target : document.body;
+      const [first, last] = [from, at].map((point) => placeAt(around, point));
+      if (!first || !last) return false;
+      const between = document.createRange();
+      between.setStart(...first);
+      between.setEnd(...last);
+      // (An end set before the start takes the start with it.)
+      if (between.collapsed) between.setEnd(...first);
+      return between.toString().trim() !== "";
+    };
+    if (isOver()) typeAt(target, { from, at });
+    else highlightIn(null);
   }
 
   /** What a click here would choose is chosen, or what is right here is. */
@@ -1430,10 +1530,12 @@
       send({ type: "words-refused", at: refused, again: true });
       return true;
     }
-    if (!selected) return false;
+    if (!selected && !(refused !== null && key === "Escape")) return false;
     if (key === "Tab" && !shiftKey) send({ type: "to-panel" });
-    else if (key === "Escape") send({ type: "choose-none" });
-    else if (isTyped) {
+    else if (key === "Escape") {
+      refused = null;
+      send({ type: "choose-none" });
+    } else if (isTyped) {
       const text = textToType();
       const texts = words && text && wordsAt(text) ? "one" : textsOfChosen();
       if (texts === "none") return false;

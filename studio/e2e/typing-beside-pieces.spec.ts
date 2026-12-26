@@ -22,7 +22,7 @@ import {
 
 const PAGE = "src/pages/pieces.html";
 const { files, original, nothingChanged, onlyChanged, show } = bookshop(
-  PORT + 110,
+  PORT + 96,
   {
     [PAGE]: `<!doctype html>
 <html lang="en">

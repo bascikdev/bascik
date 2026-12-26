@@ -532,6 +532,17 @@ test("a highlight made backwards and cut grows and shrinks at the end it was mad
   expect(await highlighted(page)).toBe("f this shop");
 });
 
+test("one made backwards while the text was open keeps its direction too", async ({
+  page,
+}) => {
+  await doubleClick(page, "this shop");
+  await expect(typing(page)).toHaveCount(1);
+  await drag(page, ["qvist", "this shop"], { back: true });
+  await expect.poll(() => highlighted(page)).toBe("of this shop");
+  await press(page, "Shift+ArrowRight");
+  expect(await highlighted(page)).toBe("f this shop");
+});
+
 test("a spelling correction takes the place of its word", async ({ page }) => {
   await doubleClick(page, "quiet");
   await expect(typing(page)).toHaveCount(1);
@@ -740,6 +751,6 @@ test("two links side by side with no words round them are put in another order b
   await page.mouse.up();
   await expect
     .poll(() => files()[PAGE])
-    .toMatch(/Second button<\/a>\s*<a href="\/a">First button<\/a>/);
+    .toContain('<a href="/b">Second button</a> <a href="/a">First button</a>');
   await expect(typing(page)).toHaveCount(0);
 });

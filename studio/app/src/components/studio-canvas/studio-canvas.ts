@@ -2099,6 +2099,10 @@ const OPENING = "Opening these words…";
 const NOT_OPENED =
   "The studio is not answering, so these words can't be opened yet.";
 const PRESS_ENTER = "Press Enter to type in these words.";
+/** As the server says it (src/undo.ts). */
+const NOTHING_TO = ["undo", "redo"].map(
+  (action) => `There is nothing to ${action}.`,
+);
 const PAGE_KEPT =
   "The Delete key leaves the main content alone, because it holds the page. To remove it, choose Delete in the Edit menu.";
 /** Undo's or Redo's key did nothing (undoIsHeld). */
@@ -2120,6 +2124,7 @@ const HINTS = [
   PAGE_KEPT,
   undoHeld("undo"),
   undoHeld("redo"),
+  ...NOTHING_TO,
 ];
 const isHint = (message: string): boolean =>
   HINTS.includes(message) || (message !== "" && message === sharedNote);

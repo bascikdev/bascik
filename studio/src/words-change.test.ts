@@ -21,14 +21,14 @@ import { wordsIn, type Piece } from "./words.ts";
 const PAGE = "src/pages/index.html";
 const CARD = "src/components/book-card/book-card.html";
 const ME = "mara@example.com";
-const HTML = `<main id="a">
-  <h1 id="b">Books</h1>
-  <p id="c">
-    Read <a id="d" href="/x">the <b id="e">rules</b></a> &copy;<br id="f" />
-    now <img id="g" src="x.png" alt="" />
+const HTML = `<main data-testid="a">
+  <h1 data-testid="b">Books</h1>
+  <p data-testid="c">
+    Read <a data-testid="d" href="/x">the <b data-testid="e">rules</b></a> &copy;<br data-testid="f" />
+    now <img data-testid="g" src="x.png" alt="" />
   </p>
-  <p id="h">Four <i id="i">five</i></p>
-  <book-card id="j" data-bascik-prop-title="One">Good</book-card>
+  <p data-testid="h">Four <i data-testid="i">five</i></p>
+  <book-card data-testid="j" data-bascik-prop-title="One">Good</book-card>
 </main>
 `;
 const COMPONENT =
@@ -38,11 +38,13 @@ const project = () => testProject({ [PAGE]: HTML, [CARD]: COMPONENT });
 const fileOf = (root: string, file = PAGE) =>
   readFileSync(join(root, file), "utf8");
 
-/** The mark of each element with an id, by the id. */
+/** The mark of each element with a test id, by it. */
 const marksOf = (html: string) =>
   Object.fromEntries(
     placed(html).flatMap(({ element, place }) => {
-      const id = element.attributes.find((each) => each.name === "id")?.value;
+      const id = element.attributes.find(
+        (each) => each.name === "data-testid",
+      )?.value;
       return id === undefined ? [] : [[id, `${PAGE}:${place}`]];
     }),
   ) as Record<string, string>;
@@ -119,14 +121,14 @@ test("three texts of one drawn page saved one after another are all in the file"
   ]);
   // The second again, with the elements among the words named as first drawn.
   await type(made, "c", ["See ", kept("d"), " ©", kept("f"), "then"]);
-  expect(fileOf(made.root)).toBe(`<main id="a">
-  <h1 id="b">Our<br />books</h1>
-  <p id="c">
-    See <a id="d" href="/x">the <b id="e">law</b></a> &copy;<br id="f" />
+  expect(fileOf(made.root)).toBe(`<main data-testid="a">
+  <h1 data-testid="b">Our<br />books</h1>
+  <p data-testid="c">
+    See <a data-testid="d" href="/x">the <b data-testid="e">law</b></a> &copy;<br data-testid="f" />
     then
   </p>
-  <p id="h">Six<br />and <i id="i">seven</i></p>
-  <book-card id="j" data-bascik-prop-title="One">Good</book-card>
+  <p data-testid="h">Six<br />and <i data-testid="i">seven</i></p>
+  <book-card data-testid="j" data-bascik-prop-title="One">Good</book-card>
 </main>
 `);
 });
@@ -143,7 +145,7 @@ test("a sentence that still names a link its person emptied is saved without it"
   ];
   await type(made, "c", sentence(["", { at: AT.e!, pieces: ["\n"] }]));
   expect(fileOf(made.root)).toContain(
-    '<p id="c">\n    See &copy;<br id="f" />\n    then\n  </p>',
+    '<p data-testid="c">\n    See &copy;<br data-testid="f" />\n    then\n  </p>',
   );
   // With words, there is no link to put them in: refused, never guessed.
   await expect(type(made, "c", sentence(["the law"]))).rejects.toThrow(
@@ -156,7 +158,7 @@ test("a sentence that still names a link its person emptied is saved without it"
   const other = project();
   await type(other, "i", [""]);
   await type(other, "h", ["Five ", { at: AT.i!, pieces: [] }, " six"]);
-  expect(fileOf(other.root)).toContain('<p id="h">Five six</p>');
+  expect(fileOf(other.root)).toContain('<p data-testid="h">Five six</p>');
 });
 
 test("a sentence of the page drawn before keeps the space that an emptied bold left", async () => {
@@ -533,7 +535,7 @@ test("words typed on a page drawn before the person's own last change to the sam
     pieces: ["No One"],
   });
   const after = fileOf(other.root);
-  expect(after).toContain('Read &copy;<br id="f" />\n    then <img');
+  expect(after).toContain('Read &copy;<br data-testid="f" />\n    then <img');
   expect(after).toContain('title="No One two"');
 });
 

@@ -581,7 +581,9 @@ export function duplicateElement(html: string, element: SourceElement): string {
 const contains = (outer: SourceElement, inner: SourceElement): boolean =>
   inner.start >= outer.start && inner.end <= outer.end;
 
-/** Move an element to just before or after another in the same file. */
+/** Move an element to just before or after another in the same file. On a line
+ * with others, the space on one side of it goes along, so the elements stay as
+ * far apart as they were. */
 export function moveElement(
   html: string,
   element: SourceElement,
@@ -593,8 +595,17 @@ export function moveElement(
   if (contains(element, target)) {
     throw new Error("An element cannot be moved into itself.");
   }
-  const text = html.slice(element.start, element.end);
-  const [from, to] = cutRange(html, element);
+  let text = html.slice(element.start, element.end);
+  let [from, to] = cutRange(html, element);
+  const isAlone = from !== element.start || to !== element.end;
+  if (!isAlone && indentOf(html, target) === null) {
+    const [after] = /^[ \t]*/.exec(html.slice(to))!;
+    const [before] = /[ \t]*$/.exec(html.slice(0, from))!;
+    if (after !== "") to += after.length;
+    else from -= before.length;
+    const space = after || before;
+    text = where === "before" ? text + space : space + text;
+  }
   // Change the later place first, so the earlier offsets still hold. The
   // place to insert is after the element also when the target is around it
   // (out of a section, to after the section).

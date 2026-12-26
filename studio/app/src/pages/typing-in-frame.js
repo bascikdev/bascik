@@ -18,8 +18,11 @@
 //   in part, or one that shows a card's own prop, divides the highlight: the
 //   side with the most letters stays, without the space beside the cut.
 // - With nothing highlighted, only what the key names goes: a letter, a word, a
-//   line. Right beside a piece the key highlights the piece, and the next one
-//   takes it out; beside a card's prop it takes nothing.
+//   line, a line break too. Right beside a component or a picture the key
+//   highlights it, and the next one takes it out; beside a card's prop it takes
+//   nothing.
+// - A piece that is "fixed" stays where it is: what shows a card's own prop, and
+//   an element that a script of the page may look for.
 // - New words go where the old ones were: in a link or bold that held all of
 //   them, else in the text round it. A caret at the end of a link types after
 //   it, one at the end of bold in it, and one in a piece beside it.
@@ -493,6 +496,9 @@
     SoftLine: "lineboundary",
     HardLine: "paragraphboundary",
   };
+  /** A place to break a line, which is not seen when it is highlighted. */
+  const isBreak = ({ nodes: [node] }) =>
+    isElement(node) && node.matches("br, wbr");
   /** Letters typed within this many milliseconds are one step for Undo. */
   const ONE_STEP_MS = 1000;
 
@@ -727,8 +733,10 @@
       side.selectNodeContents(element);
       if (isBack) side.setEnd(...from);
       else side.setStart(...from);
-      const { piece } = next(covered(sentence, side)) ?? {};
-      if (piece) {
+      const beside = next(covered(sentence, side));
+      const { piece } = beside ?? {};
+      if (piece?.nodes[0].localName === "br") return [beside];
+      if (piece && !isBreak(piece)) {
         if (!piece.isFixed) show(rangeOver([{ piece }]));
         return null;
       }
@@ -738,7 +746,7 @@
       const range = highlight();
       const found =
         range && cut(sentence, range, { typing: true, prefer: next });
-      if (found?.leaves.some((leaf) => leaf.piece)) {
+      if (found?.leaves.some(({ piece }) => piece && !isBreak(piece))) {
         show(found.range);
         return null;
       }

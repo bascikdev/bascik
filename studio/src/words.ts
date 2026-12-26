@@ -34,7 +34,8 @@
  *   written. Spaces stay.
  * - A text with no words left is empty. A link or bold with none left in a
  *   sentence goes, with its tag, and leaves the space it held; one a line is
- *   left in leaves a space too. A component's tag stays, with its props.
+ *   left in leaves a space too. A component's tag stays, with its props, and so
+ *   does an element that a script may look for (`isWhole`).
  * - A link that holds all the words of its text (a menu item, a heading)
  *   stays when they are taken out, so its address is not lost unseen. What is
  *   typed in that text next goes into the link.
@@ -58,8 +59,9 @@ export type Words =
   /** Its own words. `children`: the marks of the elements among them, in
    * order; one that is not itself "words" is kept whole. `runs`: the text
    * before, between and after them, one more than there are children, with the
-   * file's white space. The page is typed on only where it draws them. */
-  | { kind: "words"; children: string[]; runs: string[] }
+   * file's white space. The page is typed on only where it draws them.
+   * `whole`: a sentence round it keeps it whole (isWhole). */
+  | { kind: "words"; children: string[]; runs: string[]; whole?: true }
   /** The words of this prop on the tag that uses the component. */
   | { kind: "prop"; name: string }
   /** What is written between the tags that use the component, or in the
@@ -100,10 +102,12 @@ export function readPieces(value: unknown, depth = 0): Piece[] {
 }
 
 const names = (list: string) => new Set(list.split(" "));
-/** Elements that are part of a sentence, with words of their own. */
-const PHRASE = names(
-  "a abbr b bdi bdo cite code data del dfn em i ins kbd label mark q s samp small span strong sub sup time u var",
+/** Links and plain formatting: one left without words goes, with its tag. */
+const FORMATTING = names(
+  "a abbr b bdi bdo cite code del dfn em i ins kbd mark q s samp small span strong sub sup u var",
 );
+/** Elements that are part of a sentence, with words of their own. */
+const PHRASE = new Set([...FORMATTING, "data", "label", "time"]);
 /** Elements kept whole among the words. */
 const WHOLE = names("br img picture svg wbr");
 /** Texts that are still texts with no words in them. */
@@ -114,6 +118,17 @@ const CLOSED = names(
 );
 const PROP = "data-bascik-prop-";
 const SLOT = "data-bascik-slot";
+
+/** An element of a sentence that is more than formatting, or that a script may
+ * look for: it has an id or a data- attribute. (Bascik takes its own out, and
+ * data-testid is for tests.) A sentence round it keeps it where it is, whatever
+ * is typed there; its own words are typed over by themselves. */
+const isWhole = ({ tag, attributes }: SourceElement): boolean =>
+  PHRASE.has(tag) &&
+  (!FORMATTING.has(tag) ||
+    attributes.some(({ name }) =>
+      /^(id$|data-(?!bascik-|testid$))/.test(name),
+    ));
 
 const isComponent = (element: SourceElement): boolean =>
   element.tag.includes("-");
@@ -316,7 +331,8 @@ export function wordsIn(
     } else if (isBuildScript(element)) {
       words[at] = { kind: "script" };
     } else if (children) {
-      words[at] = { kind: "words", children, runs };
+      const whole = isWhole(element) && { whole: true as const };
+      words[at] = { kind: "words", children, runs, ...whole };
     } else if (kind === "component" && element.closed === "tag") {
       const [name] = filledProps(element);
       if (name !== undefined) words[at] = { kind: "prop", name };
@@ -486,8 +502,10 @@ function tagsOf(html: string, { element, content }: Child): Unit[] {
     markup: true as const,
     starts,
   });
-  // An empty link has its place among the words, as a picture has.
-  const drawn = content && element.tag === "a" && !hasWords(content);
+  // An empty link has its place among the words, as a picture has, and so has
+  // what a script may fill.
+  const staysEmpty = element.tag === "a" || isWhole(element);
+  const drawn = content && staysEmpty && !hasWords(content);
   return content
     ? [
         tag(start, startTagEnd, [start], drawn ? OBJECT : ""),
@@ -566,6 +584,16 @@ const allText = (pieces: Piece[]): string =>
       typeof each === "string" ? each : allText(each.pieces ?? []),
     )
     .join("");
+
+/** The marks of what is kept whole in some pieces. */
+const marksKept = (pieces: Piece[]): string[] =>
+  pieces.flatMap((each) =>
+    typeof each === "string"
+      ? []
+      : each.pieces
+        ? marksKept(each.pieces)
+        : [each.at],
+  );
 
 const textOf = (units: Unit[]): string =>
   units.map((unit) => unit.text).join("");
@@ -662,7 +690,7 @@ function endOf({ runs, children }: Content, side: "first" | "last"): string {
 
 /** `now` without the links, bolds and the like that have no words left. What
  * is around each is one text, with the space it held. One that had none
- * before stays, and so does what is in `kept`. */
+ * before stays, and so does what is whole or in `kept`. */
 function pruned(
   now: Content,
   old: Content,
@@ -677,7 +705,13 @@ function pruned(
     const was = before.get(element);
     const inner = words && was ? pruned(words, was, kept, how) : words;
     const run = now.runs[at + 1]!;
-    if (!inner || hasWords(inner) || !hasWords(was!) || kept.has(element)) {
+    if (
+      !inner ||
+      hasWords(inner) ||
+      !hasWords(was!) ||
+      kept.has(element) ||
+      isWhole(element)
+    ) {
       content.children.push({ element, content: inner });
       content.runs.push([...run]);
       continue;
@@ -819,11 +853,11 @@ function withPart(
   };
 }
 
-/** Whether anything is left to read or see. */
+/** Whether anything is left to read or see, or that a script may look for. */
 const hasWords = ({ runs, children }: Content): boolean =>
   runs.some((run) => run.some(isWord)) ||
   children.some(({ element, content }) =>
-    content ? hasWords(content) : !(element.tag in DRAWN),
+    content ? hasWords(content) || isWhole(element) : !(element.tag in DRAWN),
   );
 
 /** Typed text as it is written in the file. */
@@ -982,7 +1016,9 @@ function piecesFor(
 ): { pieces: Piece[]; startOf: StartOf } {
   const letters = (text: string) =>
     text.replaceAll(OBJECT, "").replace(/\s+/g, "");
-  const now = letters(allText(piecesOf(old)));
+  // The page says what it keeps whole: a script of its own may write there.
+  const kept = new Set(marksKept(from ?? pieces).map(startOf));
+  const now = letters(allText(piecesOf(old, kept)));
   if (!was || was.some((each) => letters(each) === now))
     return { pieces, startOf };
   const both =
@@ -990,7 +1026,7 @@ function piecesFor(
     bothChanges([
       [...tokensOf(from, startOf)],
       [...tokensOf(pieces, startOf)],
-      [...tokensOf(piecesOf(old), Number)],
+      [...tokensOf(piecesOf(old, kept), Number)],
     ]);
   if (!both)
     throw new Error(
@@ -999,14 +1035,23 @@ function piecesFor(
   return { pieces: both, startOf: Number };
 }
 
-/** A content as pieces, each element named by where it starts. */
-const piecesOf = ({ runs, children }: Content): Piece[] =>
+/** A content as pieces, each element named by where it starts. Those that
+ * start in `kept` are whole, without their words. */
+const piecesOf = (
+  { runs, children }: Content,
+  kept: Set<number | null>,
+): Piece[] =>
   runs.flatMap((run, index): Piece[] => {
     const child = children[index];
     if (!child) return [textOf(run)];
     const at = String(child.element.start);
-    const { content } = child;
-    return [textOf(run), content ? { at, pieces: piecesOf(content) } : { at }];
+    const { content, element } = child;
+    return [
+      textOf(run),
+      content && !kept.has(element.start)
+        ? { at, pieces: piecesOf(content, kept) }
+        : { at },
+    ];
   });
 
 /** Pieces as one list: each letter, and `<12>`, `</12>` and `<12/>` for an
@@ -1185,18 +1230,18 @@ export function setWords(
   // Around it as it is written: a space not drawn before can be drawn now.
   let now = way.length > 0 ? withPart(readContent(), way, typed) : typed;
   const link = onlyLink(source, old);
-  const isKept = link !== null && !hasText(now, link);
+  const staysLink = link !== null && !hasText(now, link);
   now = pruned(
     now,
     old,
-    new Set(isKept ? link.map((each) => each.element) : []),
+    new Set(staysLink ? link.map((each) => each.element) : []),
     how,
   );
-  if (isKept) putInLink(now, old, link);
+  if (staysLink) putInLink(now, old, link);
   dropSpare([...flat(html, now)]);
   if (!how.asWritten) collapse(flat(html, now));
   const units =
-    isKept || hasWords(now)
+    staysLink || hasWords(now)
       ? [...merged(html, old, now, how)]
       : old.runs.flat().filter((unit) => unit.markup);
   const written = sourceOf(units, how);

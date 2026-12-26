@@ -80,7 +80,7 @@ function sentence() {
 }
 const PAGE = "src/pages/random.html";
 const SENTENCES = Array.from({ length: 12 }, sentence);
-const { files, original, drawnNow, show } = bookshop(PORT + 100, {
+const { files, original, drawnNow, show } = bookshop(PORT + 94, {
   [PAGE]: `<!doctype html>
 <html lang="en">
   <head><meta charset="utf-8" /><title>Random</title></head>
@@ -178,6 +178,9 @@ test("any highlight in any sentence: only that goes, a letter comes in its place
       )
       .toBe(true);
     if ((await opens.count()) === 0) continue;
+    // The press is finished first: what its release does comes in a timer of
+    // no delay, and those run in the order they were set.
+    await frame.evaluate(() => new Promise((done) => setTimeout(done)));
     for (let turn = 0; turn < 20; turn++) {
       // From one letter to another, forwards or back.
       const asked = await frame.evaluate(

@@ -286,6 +286,27 @@ test("an element moves before or after another, in either direction", () => {
   ).toThrow(/into itself/);
 });
 
+test.each([
+  ["a", "after", "b", "<p><b>2</b> <a>1</a> <i>3</i></p>"],
+  ["b", "before", "a", "<p><b>2</b> <a>1</a> <i>3</i></p>"],
+  ["a", "after", "i", "<p><b>2</b> <i>3</i> <a>1</a></p>"],
+  ["i", "before", "a", "<p><i>3</i> <a>1</a> <b>2</b></p>"],
+  ["b", "before", "i", "<p><a>1</a> <b>2</b> <i>3</i></p>"],
+] as const)(
+  "elements on one line stay apart when <%s> moves to %s <%s>",
+  (tag, where, target, wanted) => {
+    const html = "<p><a>1</a> <b>2</b> <i>3</i></p>";
+    const [from, to] = [tag, target].map((each) => find(html, each));
+    expect(moveElement(html, from!, to!, where)).toBe(wanted);
+    // And touch when they did.
+    const joined = html.replaceAll("> <", "><");
+    const [one, other] = [tag, target].map((each) => find(joined, each));
+    expect(moveElement(joined, one!, other!, where)).toBe(
+      wanted.replaceAll("> <", "><"),
+    );
+  },
+);
+
 test("text with a named character or a comment is not offered for editing", () => {
   const html = `<p>&copy; 2026 Tom&nbsp;Sawyer <!-- keep --></p><p>a &amp; b &lt;c&gt;</p><p>AT & T</p>`;
   expect(editableText(html, find(html, "p", 0))).toBeNull();

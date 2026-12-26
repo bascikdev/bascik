@@ -399,6 +399,55 @@ test("a link among the words keeps its tag, with new words or as it is", () => {
   ).toBe("Read <a class=\"x\"  href='/a?b&amp;c'>the &mdash; law</a> now");
 });
 
+test.each([
+  ["an id", '<span id="count">0</span>', true],
+  ["a data- attribute", "<b data-count>0</b>", true],
+  ["a link with an id", '<a id="cart" href="/cart">0</a>', true],
+  ["a time", "<time>0</time>", true],
+  ["a value", '<data value="0">0</data>', true],
+  ["a class", '<span class="soft">0</span>', false],
+  ["a test's hook", '<span data-testid="count">0</span>', false],
+  [
+    "one that Bascik takes out",
+    '<a href="/" data-bascik-attr-href="to">0</a>',
+    false,
+  ],
+])(
+  "%s: whether the element stays in a sentence that is typed over",
+  (_, element, isWhole) => {
+    const html = `<p>Cart ${element}</p>`;
+    const [tag] = /\w+/.exec(element)!;
+    const at = mark(html, tag!);
+    const words = wordsIn(html, FILE, "page")[at]!;
+    expect("whole" in words && words.whole === true).toBe(isWhole);
+    // Emptied by itself: only plain formatting goes.
+    const emptied = element.replace(">0<", "><");
+    expect(write(html, tag!, []).html).toBe(
+      isWhole ? `<p>Cart ${emptied}</p>` : "<p>Cart</p>",
+    );
+    // Whatever goes round it, also when it is all that is left.
+    if (!isWhole) return;
+    expect(write(html, "p", [{ at }]).html).toBe(`<p>${element}</p>`);
+    const alone = `<p>${element}</p>`;
+    expect(write(alone, tag!, []).html).toBe(`<p>${emptied}</p>`);
+  },
+);
+
+test("words typed beside one the page keeps whole are saved over the ones it was drawn with, and beside a quick change", () => {
+  const drawn = '<p>Cart <span class="count">0</span> of books</p>';
+  const at = mark(drawn, "span");
+  const typed = (words: string): Piece[] => [`${words} `, { at }, " of books"];
+  const how = { from: typed("Cart"), was: ["Cart  of books"] };
+  expect(write(drawn, "p", typed("Basket"), how).html).toBe(
+    drawn.replace("Cart", "Basket"),
+  );
+  // A change before it, at the other end, is in the file already.
+  const now = drawn.replace("of books", "of maps");
+  expect(write(now, "p", typed("Basket"), how).html).toBe(
+    now.replace("Cart", "Basket"),
+  );
+});
+
 test("a link with no words left goes with its tag, whichever way it was emptied", () => {
   const html = '<p>Read <a href="/x"><b>this</b></a> now</p>';
   const gone = "<p>Read now</p>";
@@ -1261,7 +1310,8 @@ function drawnIn(html: string, tag: string, asWritten: boolean): Drawn {
       if ("value" in child) {
         drawn.push((drawn.pop() as string) + child.value);
       } else if ("tagName" in child) {
-        const id = child.attrs.find((each) => each.name === "id")?.value ?? "";
+        const id =
+          child.attrs.find((each) => each.name === "data-testid")?.value ?? "";
         // A line break is new or not: it reads the same.
         drawn.push(
           { id: child.tagName === "br" ? "br" : id, inside: read(child) },
@@ -1429,8 +1479,8 @@ function sentence(random: () => number, tag: string) {
         kind === "br"
           ? "<br>"
           : kind === "img"
-            ? `<img id="img${id}" src=x.png>`
-            : `<${kind} id="${id}" title='a > b'>${content(depth + 1)}w${some(SOURCE, 3)}</${kind}>`;
+            ? `<img data-testid="img${id}" src=x.png>`
+            : `<${kind} data-testid="${id}" title='a > b'>${content(depth + 1)}w${some(SOURCE, 3)}</${kind}>`;
       out += some(SOURCE, 6);
     }
     return out;
@@ -1455,7 +1505,7 @@ for (const tag of ["p", "pre"]) {
         : positionOf(
             html,
             FILE,
-            html.lastIndexOf("<", html.indexOf(` id="${id}"`)),
+            html.lastIndexOf("<", html.indexOf(` data-testid="${id}"`)),
           );
     const read = (
       of: Drawn,
