@@ -4,7 +4,14 @@
  * root and under a `base`. They are used as they are, with nothing to set.
  */
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -120,6 +127,27 @@ describe(
         expect(await readFile(join(root, "dist/robots.txt"), "utf8")).toBe(
           ROBOTS,
         );
+        expect(await readFile(join(root, "dist/sitemap.xml"), "utf8")).toBe(
+          SITEMAP,
+        );
+      },
+    );
+
+    it.each([
+      ["assets.exclude", '{ assets: { exclude: ["*.txt"] } }'],
+      [
+        "pages.excludeFromBuild",
+        '{ pages: { excludeFromBuild: ["robots.txt"] } }',
+      ],
+    ])(
+      "generates nothing in place of a file left out with %s",
+      async (_, config) => {
+        await writeFile(
+          join(root, "bascik.config.mjs"),
+          `export default ${config};`,
+        );
+        await build();
+        expect(await readdir(join(root, "dist"))).not.toContain("robots.txt");
         expect(await readFile(join(root, "dist/sitemap.xml"), "utf8")).toBe(
           SITEMAP,
         );

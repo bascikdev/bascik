@@ -2,7 +2,7 @@
 
 Bascik needs **no config file** to start building. You do not need one of any kind: running `bascik` starts the dev server right away, resolving components, scoping CSS and JS, and managing routing using sensible defaults.
 
-The one setting a production build cannot guess is your site's URL: `bascik --build` writes `sitemap.xml` and `robots.txt`, so it exits with an error until `BASCIK_SITE_URL` is set (see [The site URL](#the-site-url) below) or you turn off `generate.sitemap` and `generate.robots`.
+The one setting a production build cannot guess is your site's URL: `bascik --build` generates `sitemap.xml` and `robots.txt`, so it exits with an error until `BASCIK_SITE_URL` is set (see [The site URL](#the-site-url) below). It needs no URL when you wrote both files yourself or turned off `generate.sitemap` and `generate.robots`.
 
 However, Bascik is also **highly configurable** for both development and production. Rather than forcing a single architectural opinion on your project, Bascik is designed to put control directly in your hands. Whenever a technical choice involves trade-offs, Bascik exposes fine-grained preferences so you can tailor the build pipeline to your exact workflow.
 
@@ -841,8 +841,8 @@ Control which build artifacts are generated during `bascik --build`.
 
 ```ts
 generate: {
-  sitemap: true,         // write sitemap.xml
-  robots: true,          // write robots.txt
+  sitemap: true,         // generate sitemap.xml, unless you wrote one in src/pages/
+  robots: true,          // generate robots.txt, unless you wrote one in src/pages/
   sitemapLastmod: false, // include lastmod timestamps
   cspHashes: false,      // generate CSP hash manifest (contentSecurityPolicy turns it on)
   manifest: false,       // write .bascik/dist/manifest.json build manifest

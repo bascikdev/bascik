@@ -66,7 +66,7 @@ Merge order is: built-in defaults, then the mode's defaults, then your `default`
 
 ## Rules (must follow)
 
-1. **Never put `siteUrl` in config.** It is an error. Provide it per deployment: `--site-url` flag, then `BASCIK_SITE_URL`, then `.env` (loaded automatically; `--env-file <path>` is repeatable). Sitemap and robots generation (on by default) fail the build without it.
+1. **Never put `siteUrl` in config.** It is an error. Provide it per deployment: `--site-url` flag, then `BASCIK_SITE_URL`, then `.env` (loaded automatically; `--env-file <path>` is repeatable). The build fails without it when it has to generate `sitemap.xml` or `robots.txt` (both by default, unless written by hand in `src/pages/`).
 2. **Do not restate defaults** such as `directory.pages: 'src/pages'`, `scoping.deduplicateCss: true`, `scoping.scriptBlocks: true`, empty `pipeline.exec` or `pipeline.watchPaths`, or `base: '/'`.
 3. **Do not invent `pipeline.exec` scripts.** Reference only script files that exist in the project. A relative `script` is a project-root path even when the entry sets `cwd` (the directory it starts in). `timeout` (60 s) applies to `parallel` entries too: a watcher such as `tailwindcss --watch` needs `timeout: 0` and belongs only in a dev-mode export, since a build waits for every `parallel` script. Details: `read-doc.mjs /exec-scripts`.
 4. **Exec scripts write to `BASCIK_OUT_DIR` only.** Never into `src/` or any watched path, and never list generated output in `pipeline.watchPaths` or an exec entry's `watch`. There is no `outputs` option.

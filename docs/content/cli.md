@@ -577,7 +577,7 @@ Project-level findings (missing site URL, config validation, pages directory) ci
 | Check                                                                                                  | Category                       | Severity |
 | ------------------------------------------------------------------------------------------------------ | ------------------------------ | -------- |
 | Configuration key and value validation                                                                 | `config-validation`            | Error    |
-| Missing `BASCIK_SITE_URL` when `generate.sitemap` or `generate.robots` is enabled (the build fails)    | `missing-site-url`             | Warning  |
+| No site URL when Bascik has to generate `sitemap.xml` or `robots.txt` (the build fails)                | `missing-site-url`             | Warning  |
 | Pages directory unreadable or empty                                                                    | `pages-directory`              | Error    |
 | Duplicate component tag names                                                                          | `duplicate-component-name`     | Error    |
 | Circular component references                                                                          | `circular-component-reference` | Error    |

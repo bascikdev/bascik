@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { USAGE, parseCliOptions } from "./cli.js";
 import {
+  BASCIK_RANGE,
+  LANGUAGE_SERVER_RANGE,
   CLOUDFLARE_E2E_APP_SPEC,
   CLOUDFLARE_GITIGNORE,
   E2E_APP_SPEC,
@@ -621,6 +623,17 @@ describe("PACKAGE_JSON", () => {
       "^1.0.0",
     );
     expect(caretAdmits("^1.2.0", pkgJson.version)).toBe(true);
+    // The starter site example names the same oldest releases as a new project.
+    const example = JSON.parse(
+      readFileSync(
+        resolve(repoRoot, "examples/starter-site/package.json"),
+        "utf8",
+      ),
+    );
+    expect(example.dependencies["@bascik/bascik"]).toBe(BASCIK_RANGE);
+    expect(example.devDependencies["@bascik/language-server"]).toBe(
+      LANGUAGE_SERVER_RANGE,
+    );
     expect(caretAdmits("^1.0.0", lspJson.version)).toBe(true);
     // The adapter's peer range names the oldest @bascik/bascik it needs, not the
     // newest one: a new pkg minor must not force an adapter release.
@@ -1677,6 +1690,9 @@ describe("scaffold", () => {
     await scaffold("my-app", "/tmp");
     expect(writtenTo("package.json")).toBeDefined();
     expect(writtenTo("bascik.config.ts")).toContain("inlineStyles");
+    // Which pages stay out of a build is the author's own decision.
+    expect(writtenTo("bascik.config.ts")).not.toContain("excludeFromBuild");
+    expect(allWrittenPaths().filter((p) => p.includes("drafts"))).toEqual([]);
     expect(writtenTo("vite.config.ts")).toBeDefined();
     expect(writtenTo("vite.config.js")).toBeUndefined();
     expect(writtenTo(".gitignore")).toBeDefined();

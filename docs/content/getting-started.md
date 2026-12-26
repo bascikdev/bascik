@@ -60,7 +60,7 @@ A fresh project passes `npm run lint`. Until you set the site's production URL:
 - `bascik --check` warns that `BASCIK_SITE_URL` is not set.
 - `npm run build` fails, because the sitemap and `robots.txt` need the URL.
 
-Set it where the site is built (see [Environment files and the site URL](/cli#environment-files-and-the-site-url)), or turn off `generate.sitemap` and `generate.robots`.
+Set it where the site is built (see [Environment files and the site URL](/cli#environment-files-and-the-site-url)), turn off `generate.sitemap` and `generate.robots`, or [write both files yourself](/sitemap#authored-file-precedence-and-source-tree-checks).
 
 > **`npm run e2e` works before that.** While neither `BASCIK_SITE_URL` nor `.env` sets a URL, its Playwright config gives the test build `http://localhost:8080`, the server it runs.
 >
@@ -118,13 +118,13 @@ Then run `bascik init` to create the starter directory structure. Or add the two
 
 ### Set the Site URL
 
-`bascik --build` also writes `sitemap.xml` and `robots.txt`, so it needs your site's URL. It exits with an error until you set one in any of these ways:
+`bascik --build` also generates `sitemap.xml` and `robots.txt`, so it needs your site's URL. It exits with an error until you set one in any of these ways:
 
 - Put `BASCIK_SITE_URL=https://example.com` in a `.env` file.
 - Set it in the environment.
 - Pass `--site-url`.
 
-If the site needs no sitemap or `robots.txt`, set `generate.sitemap: false` and `generate.robots: false` instead. The dev server does not need a URL. See [Environment files and the site URL](/cli#environment-files-and-the-site-url).
+If the site needs no sitemap or `robots.txt`, set `generate.sitemap: false` and `generate.robots: false` instead. A file you write yourself in `src/pages/` needs no URL either. The dev server does not need a URL. See [Environment files and the site URL](/cli#environment-files-and-the-site-url).
 
 ### Project Brief and Skills
 

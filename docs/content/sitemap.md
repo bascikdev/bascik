@@ -73,7 +73,7 @@ Sitemap: https://example.com/sitemap.xml
 
 ## Authored file precedence and source-tree checks
 
-If you write your own `src/pages/robots.txt` or `src/pages/sitemap.xml`, Bascik publishes it unchanged and does not generate that file. There is no setting to change, and the dev server serves your file too.
+If you write your own `src/pages/robots.txt` or `src/pages/sitemap.xml`, Bascik publishes it unchanged and does not generate that file. There is no setting to change, and the dev server serves your file too. If you leave your file out of the build with `assets.exclude` or `pages.excludeFromBuild`, the site has no such file: Bascik does not generate one in its place.
 
 - The two files are separate: writing one does not stop Bascik from generating the other.
 - Only a file directly in `src/pages/` counts, not a nested one such as `src/pages/about/robots.txt`.
