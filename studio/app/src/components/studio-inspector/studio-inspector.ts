@@ -10,11 +10,11 @@ import { elementName, humanize, pageName, styleName } from "../../lib/names.ts";
 import { mode, say } from "../../lib/words.ts";
 import { withTyped, type Drawn } from "../../lib/menu.ts";
 import { AskedOnce } from "../../lib/asked-once.ts";
+import { failedAfterLeaving, STILL_SAVING } from "../../lib/leaving.ts";
 import { tidyValue } from "../../lib/css-value.ts";
 import {
   inTurn,
   NO_ANSWER,
-  sendChange,
   sendInPlace,
   takePlace,
   type LinePlace,
@@ -1822,15 +1822,39 @@ editorKeys.textContent = /Mac|iPhone|iPad/.test(navigator.platform)
   : "Ctrl+S saves";
 
 /**
- * The open file: its name as marks name files, the text it had on disk
- * when opened or last saved, and that text's version. The rules: a save
- * is explicit (the Save button, or Ctrl or Cmd with S), never automatic;
- * it is written only over the version opened, so an agent's change made
- * meanwhile is never overwritten (the server refuses, and the note says
- * what to do); closing with changes not saved asks once, in the note.
+ * The open file. The rules:
+ * - A save is explicit (the Save button, or Ctrl or Cmd with S), never
+ *   automatic, and written only over the version opened, so an agent's change
+ *   made meanwhile is never overwritten (the server refuses, and the note says
+ *   what to do). Changes the person took back with Undo are not in its way
+ *   (src/source-file.ts).
+ * - Each Save has its own place in line (lib/saved.ts): it saves the text it
+ *   was pressed on, over the version the save before it made.
+ * - After Edit, Undo or Redo the file is read again. With nothing unsaved the
+ *   editor shows what it holds now; unsaved text is kept, and the note says
+ *   what happened.
+ * - Typed text goes only when the person drops it: closing with changes not
+ *   saved asks once (lib/leaving.ts), and the same file chosen again keeps
+ *   them.
  */
-let open: { file: string; saved: string; version: string } | null = null;
+interface OpenFile {
+  /** Its name, as marks name files. */
+  file: string;
+  /** The text it had on disk when opened or last saved, as the text box shows
+      it, and whether its lines end in CRLF there. */
+  saved: string;
+  crlf: boolean;
+  version: string;
+  /** How many saves of it are in line. */
+  saving: number;
+  /** What the last of them saves. */
+  sent: string;
+}
+let open: OpenFile | null = null;
 const closeAsked = new AskedOnce(editorClose);
+/** Counts what is asked to be shown here, and each closing: a file read for
+    an earlier one is not opened. */
+let openings = 0;
 
 const dirty = () => open !== null && editorText.value !== open.saved;
 
@@ -1841,44 +1865,68 @@ function drawDirty(): void {
   editorClose.textContent = "Close";
 }
 
+/** What `/api/file` answers to a reading. */
+interface FileRead {
+  text?: string;
+  version?: string;
+  error?: string;
+}
+
+function fillEditor(file: string, text: string, version: string): void {
+  // The text box shows every line's end as \n.
+  const saved = text.replace(/\r\n?/g, "\n");
+  const crlf = text.includes("\r\n");
+  open = { file, saved, crlf, version, saving: 0, sent: "" };
+  editorText.value = saved;
+  editorNote.textContent = "";
+  drawDirty();
+  drawLines();
+}
+
+/** Text not saved stays: no file is opened over it, nor its own again. */
+function keepsTyped(file: string): boolean {
+  if (!dirty()) return false;
+  showEditor();
+  if (open!.file !== file)
+    editorNote.textContent = `${open!.file} has changes that are not saved. Save or close it before opening another file.`;
+  return true;
+}
+
 async function openEditor(where: {
   file: string;
   line: number;
 }): Promise<void> {
-  if (dirty() && open?.file !== where.file) {
-    showEditor();
-    editorNote.textContent = `${open!.file} has changes that are not saved. Save or close it before opening another file.`;
+  const mine = ++openings;
+  if (keepsTyped(where.file)) {
+    if (open!.file === where.file) goToLine(where.line);
     return;
   }
+  const was = open?.version;
+  let data: FileRead;
+  let status = 0;
   try {
     const response = await fetch(
       `/api/file?${new URLSearchParams({ file: where.file })}`,
     );
-    const data = (await response.json()) as {
-      text?: string;
-      version?: string;
-      error?: string;
-    };
-    if (!response.ok || data.text === undefined || !data.version) {
-      notOpened(
-        where.file,
-        data.error ?? `The studio answered ${response.status}.`,
-      );
-      return;
-    }
-    open = { file: where.file, saved: data.text, version: data.version };
-    editorText.value = data.text;
+    status = response.status;
+    data = (await response.json()) as FileRead;
   } catch {
-    notOpened(
-      where.file,
-      "The studio's server is not answering. The file was not opened.",
-    );
+    data = {
+      error: "The studio's server is not answering. The file was not opened.",
+    };
+  }
+  // Something was typed meanwhile, or something else was asked for.
+  if (mine !== openings || keepsTyped(where.file)) return;
+  if (data.text === undefined || !data.version) {
+    notOpened(where.file, data.error ?? `The studio answered ${status}.`);
     return;
   }
+  // Typed and saved meanwhile: what was read is older than what is shown.
+  const older =
+    open?.file === where.file && (open.saving > 0 || open.version !== was);
+  if (!older) fillEditor(where.file, data.text, data.version);
   editorFile.textContent = where.file;
   editorLabel.textContent = `Source of ${where.file}`;
-  editorNote.textContent = "";
-  drawDirty();
   drawEditable();
   showEditor();
   drawLines();
@@ -1891,17 +1939,22 @@ async function openEditor(where: {
     editorLines.scrollTop = 0;
     return;
   }
-  // The element's line selected, so it is found at a glance, and scrolled
-  // into view.
+  goToLine(where.line);
+}
+
+/** The element's line selected, so it is found at a glance, and scrolled into
+    view. Line 0 is none: what is in view stays. */
+function goToLine(line: number): void {
+  if (line <= 0) return;
   const lines = editorText.value.split("\n");
   const start = lines
-    .slice(0, Math.max(0, where.line - 1))
-    .reduce((sum, line) => sum + line.length + 1, 0);
-  const end = start + (lines[where.line - 1]?.length ?? 0);
+    .slice(0, line - 1)
+    .reduce((sum, each) => sum + each.length + 1, 0);
+  const end = start + (lines[line - 1]?.length ?? 0);
   editorText.focus();
   editorText.setSelectionRange(start, end);
   const lineHeight = parseFloat(getComputedStyle(editorText).lineHeight) || 18;
-  editorText.scrollTop = Math.max(0, (where.line - 4) * lineHeight);
+  editorText.scrollTop = Math.max(0, (line - 4) * lineHeight);
   editorLines.scrollTop = editorText.scrollTop;
 }
 
@@ -1922,6 +1975,7 @@ function showEditor(): void {
 }
 
 function closeEditor(): void {
+  openings++;
   open = null;
   editor.hidden = true;
   delete panelElement.dataset.editing;
@@ -1929,39 +1983,99 @@ function closeEditor(): void {
 }
 
 async function saveEditor(): Promise<void> {
-  if (!open || !dirty() || editorText.readOnly) return;
   // The file this save is of: its answer is for that one only.
   const file = open;
+  if (!file || editorText.readOnly || (!dirty() && file.saving === 0)) return;
   const text = editorText.value;
+  file.saving++;
+  file.sent = text;
   editorNote.textContent = "Saving…";
-  try {
-    const response = await sendChange("/api/file", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ file: file.file, text, version: file.version }),
-    });
-    const data = (await response.json()) as {
-      version?: string;
-      error?: string;
-      warnings?: string[];
-    };
+  await inTurn(async (place) => {
+    let problem = "";
+    let warnings = "";
+    try {
+      const response = await sendInPlace(place, "/api/file", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          file: file.file,
+          text: file.crlf ? text.replace(/\n/g, "\r\n") : text,
+          version: file.version,
+        }),
+      });
+      const data = (await response.json()) as {
+        version?: string;
+        error?: string;
+        warnings?: string[];
+      };
+      if (response.ok && data.version) {
+        Object.assign(file, { saved: text, version: data.version });
+        warnings = data.warnings?.join(" ") ?? "";
+      } else
+        problem =
+          data.error ?? `The studio answered ${response.status}. Not saved.`;
+    } catch {
+      problem =
+        "The studio's server did not answer, so the file may not be saved.";
+    }
+    file.saving--;
     // Closed, or another file opened, meanwhile: nothing here is its.
-    if (open !== file) return;
-    if (!response.ok || !data.version) {
-      editorNote.textContent =
-        data.error ?? `The studio answered ${response.status}. Not saved.`;
+    if (open !== file) {
+      if (problem !== "" && file.saving === 0)
+        failedAfterLeaving(file.file, problem);
       return;
     }
-    Object.assign(file, { saved: text, version: data.version });
-    editorNote.textContent = data.warnings?.join(" ") || `Saved ${file.file}.`;
-    drawDirty();
-  } catch {
-    if (open !== file) return;
     editorNote.textContent =
-      "The studio's server did not answer, so the file may not be saved.";
-  }
+      problem ||
+      (file.saving > 0 ? "Saving…" : warnings || `Saved ${file.file}.`);
+    drawDirty();
+  });
 }
 
+let rereads = 0;
+/** Undo or redo may have changed the open file, or taken it away: read it
+    again. */
+async function readEditorAgain(file: OpenFile): Promise<void> {
+  if (file.saving) return;
+  const { version } = file;
+  const mine = ++rereads;
+  let now: FileRead;
+  try {
+    const response = await fetch(
+      `/api/file?${new URLSearchParams({ file: file.file })}`,
+    );
+    if (response.status !== 404 && !response.ok) return;
+    now = (await response.json()) as FileRead;
+  } catch {
+    // No answer: the canvas says so, and what is on screen stays.
+    return;
+  }
+  // A later read, a save or another file came first.
+  if (mine !== rereads || open !== file) return;
+  if (file.saving || file.version !== version) return;
+  if (now.version === version) {
+    // As it was opened: what an earlier undo or redo said no longer holds.
+    editorNote.textContent = "";
+    drawDirty();
+  } else if (dirty()) {
+    editorNote.textContent = now.version
+      ? "This file changed. What you typed is still here, and is not saved."
+      : `${now.error ?? "This file cannot be read."} Copy anything you want to keep, then close it.`;
+  } else if (now.text !== undefined && now.version) {
+    const { scrollTop, selectionStart, selectionEnd } = editorText;
+    fillEditor(file.file, now.text, now.version);
+    editorText.setSelectionRange(selectionStart, selectionEnd);
+    editorText.scrollTop = scrollTop;
+  } else notOpened(file.file, now.error ?? "This file cannot be read.");
+}
+document.addEventListener("studio:undone", () => {
+  if (open) void readEditorAgain(open);
+});
+
+// Reloading or closing the studio with text not saved asks first.
+addEventListener("beforeunload", (event) => {
+  if (dirty()) event.preventDefault();
+});
 editorText.addEventListener("input", () => {
   drawDirty();
   drawLines();
@@ -1969,9 +2083,11 @@ editorText.addEventListener("input", () => {
 editorSave.addEventListener("click", () => void saveEditor());
 editorClose.addEventListener("click", (press) => {
   if (dirty() && !closeAsked.confirms(press)) {
-    editorClose.textContent = "Close without saving";
-    editorNote.textContent =
-      "Your changes are not saved. Save them, or close again to drop them.";
+    const onItsWay = open!.saving > 0 && open!.sent === editorText.value;
+    editorClose.textContent = onItsWay ? "Close now" : "Close without saving";
+    editorNote.textContent = onItsWay
+      ? STILL_SAVING
+      : "Your changes are not saved. Save them, or close again to drop them.";
     return;
   }
   closeEditor();
@@ -1994,6 +2110,8 @@ document.addEventListener(
 // closed at once when nothing is unsaved, else kept with the usual note.
 document.addEventListener("studio:close-source", (event) => {
   const asked = (event as CustomEvent<{ closed: boolean }>).detail;
+  // A file still being read is not opened over that view.
+  openings++;
   if (open === null) return;
   if (dirty()) {
     asked.closed = false;

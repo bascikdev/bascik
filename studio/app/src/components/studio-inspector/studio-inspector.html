@@ -43,6 +43,8 @@ Events, on `document`: it listens for `studio:pick` and `studio:review` from `st
     display: none !important;
   }
   .inspector[data-editing] {
+    /* A field the keyboard goes to stops above the note at its lower edge. */
+    scroll-padding-block-end: 6rem;
     inline-size: min(44rem, 50vw);
   }
   @media (max-width: 1023.98px) {

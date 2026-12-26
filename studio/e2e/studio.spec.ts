@@ -467,8 +467,14 @@ test("Ctrl or Cmd+S pressed in a frame's page saves the open file, never the bro
   const original = readFileSync(file, "utf8");
   const about = frameOf(page, "about.html").frameLocator("iframe");
   try {
-    await about.getByRole("heading", { level: 1 }).click();
-    await page.getByTestId("studio-inspector-view-source").click();
+    // The test before this one put the file back: a click on the page it had
+    // before is refused, and made again.
+    const viewSource = page.getByTestId("studio-inspector-view-source");
+    await expect(async () => {
+      await about.getByRole("heading", { level: 1 }).click();
+      await expect(viewSource).toBeVisible({ timeout: 2000 });
+    }).toPass();
+    await viewSource.click();
     const code = page.getByTestId("studio-source-text");
     await expect(code).toHaveValue(original);
     await code.fill(original.replace("<h1>About</h1>", "<h1>About us</h1>"));

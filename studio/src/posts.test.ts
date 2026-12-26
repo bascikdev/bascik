@@ -257,6 +257,31 @@ test("a person's save is made after they took back their own, and never over any
   expect(await readFile(file("ink"), "utf8")).toBe(book);
 });
 
+test("a person deletes an article after they took back their own save of it, and never one anyone else changed", async () => {
+  const me = "mara@example.com";
+  await writeFile(file("ink"), book);
+  const post = await readPost(project, "ink");
+  const change = { ...post, title: "First" };
+  const { version } = await savePost(project, "ink", change, post.version, me);
+  const first = await readFile(file("ink"), "utf8");
+  await writeFile(file("ink"), book);
+  rememberUndo(me, file("ink"), first, book);
+  for (const other of [undefined, "sam@example.com"])
+    await expect(deletePost(project, "ink", version, other)).rejects.toThrow(
+      "changed since",
+    );
+  await writeFile(file("ink"), draft);
+  await expect(deletePost(project, "ink", version, me)).rejects.toThrow(
+    "changed since",
+  );
+  await writeFile(file("ink"), book);
+  const again = await savePost(project, "ink", change, post.version, me);
+  await writeFile(file("ink"), book);
+  rememberUndo(me, file("ink"), first, book);
+  await deletePost(project, "ink", again.version, me);
+  await expect(readFile(file("ink"))).rejects.toThrow("ENOENT");
+});
+
 test("creates unique drafts without replacing the first book", async () => {
   await expect(newPost(project, " ", today)).rejects.toThrow("The title");
   const first = await newPost(project, "Ink & Paper!", today);

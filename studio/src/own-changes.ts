@@ -8,13 +8,14 @@
  * The rules:
  * - Only the same person's changes on the canvas are followed, one after
  *   another, from the version a page was drawn from to the file's own. Any
- *   other change in between (an agent's, an editor's, another person's, the
- *   source editor's) breaks the line, and the element is refused. A file
+ *   other change in between (an agent's, an editor's, another person's)
+ *   breaks the line, and the element is refused. A whole file saved in the
+ *   source editor says nothing of its elements: they are refused too. A file
  *   found with a text the last change neither began from nor made was changed
  *   by someone else: what was kept for it is forgotten.
  * - What a person's panel shows may be older than their own changes too (an
  *   Undo). A value a style had before them is not someone else's (`oursSince`),
- *   nor is an article or an entry whose save they took back
+ *   nor is an article, an entry or a source file whose save they took back
  *   (`onlyUndoneSince`).
  * - An element that a change took out, or that cannot be told for certain in
  *   the new text, is not followed: refused, never guessed.

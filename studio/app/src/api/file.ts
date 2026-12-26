@@ -2,7 +2,7 @@
 // names it> reads a file with its version; POST { file, text, version }
 // saves it only over that version (src/source-file.ts states the rules).
 import { openSource, saveSource } from "../../../src/source-file.ts";
-import { answer } from "../lib/guard.ts";
+import { answer, userOf } from "../lib/guard.ts";
 import { project } from "../lib/studio.ts";
 
 export const GET = async (request: Request): Promise<Response> => {
@@ -24,5 +24,6 @@ export const POST = (request: Request): Promise<Response> =>
       String(body.file ?? ""),
       body.text,
       String(body.version ?? ""),
+      userOf(request) ?? "",
     );
   });
