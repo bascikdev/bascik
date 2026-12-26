@@ -96,6 +96,11 @@ test.each<[string, string, string?]>([
   ["a stray end tag", "<p>One</b> two</p>"],
   ["a bold never closed", "<p>One <b>two</p>"],
   ["a script among the words", "<p>One <script>1</script></p>"],
+  [
+    "what a build script alone fills",
+    "<p><b><script data-bascik-build>1</script></b></p>",
+    "no words in this <p>",
+  ],
   ["a build script's place", "<p>One <template>x</template></p>"],
   ["a list in the words", "<li>One <ul><li></li></ul></li>"],
   ["an empty box", "<div></div>", "no words in this <div>"],
@@ -113,6 +118,21 @@ test.each<[string, string, string?]>([
   expect(wordsIn(html, FILE, "page")[mark(html, tag)]).toBeUndefined();
   expect(() => write(html, tag, ["New"])).toThrow(why);
 });
+
+test.each(["data-bascik-build", "data-bascik-build-once"])(
+  "a build script (%s) among the words is kept whole, and followed",
+  (name) => {
+    const script = `<script ${name}>\n  export default () => "<b>2</b>";\n</script>`;
+    const html = `<p>\u00a9 ${script} Fern <b>Quill</b></p>`;
+    const words = wordsIn(html, FILE, "page");
+    const [at, b] = ["script", "b"].map((tag) => mark(html, tag));
+    expect(words[mark(html, "p")]).toMatchObject({
+      children: [at, `${FILE}:3:${"</script> Fern ".length + 1}`],
+    });
+    expect(words[at!]).toEqual({ kind: "script" });
+    expect(b).toBeDefined();
+  },
+);
 
 test("an icon with no text among the words is kept whole; a link that holds only a picture can be given words", () => {
   const html =

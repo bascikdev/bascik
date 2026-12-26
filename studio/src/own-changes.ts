@@ -23,9 +23,9 @@
  *   end with it.
  */
 import {
+  hasPlace,
   parseSource,
   textHash,
-  UNMARKED,
   walk,
   type SourceElement,
 } from "./source.ts";
@@ -82,8 +82,8 @@ function keep(person: string, path: string, change: OwnChange): void {
  */
 export type Arrange = (old: SourceElement[]) => (SourceElement | null)[];
 
-/** The marked elements in the order of the text, each with its place. One
- * pass: O(length). */
+/** The marked elements in the order of the text, each with its place, and the
+ * build scripts, which draw something where they are. One pass: O(length). */
 export function placed(
   html: string,
 ): { element: SourceElement; place: Place }[] {
@@ -91,16 +91,14 @@ export function placed(
   let lineStart = html.startsWith("\uFEFF") ? 1 : 0;
   // Looked for once a line, however many elements are on it.
   let lineEnd = html.indexOf("\n");
-  return [...walk(parseSource(html))]
-    .filter((element) => !UNMARKED.has(element.tag))
-    .map((element) => {
-      while (lineEnd !== -1 && lineEnd < element.start) {
-        lineStart = lineEnd + 1;
-        lineEnd = html.indexOf("\n", lineStart);
-        line++;
-      }
-      return { element, place: `${line}:${element.start - lineStart + 1}` };
-    });
+  return [...walk(parseSource(html))].filter(hasPlace).map((element) => {
+    while (lineEnd !== -1 && lineEnd < element.start) {
+      lineStart = lineEnd + 1;
+      lineEnd = html.indexOf("\n", lineStart);
+      line++;
+    }
+    return { element, place: `${line}:${element.start - lineStart + 1}` };
+  });
 }
 
 /**

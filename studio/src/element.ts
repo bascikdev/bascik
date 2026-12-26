@@ -611,6 +611,7 @@ export function readChange(body: Record<string, unknown>): ElementChange {
       asWritten: body.asWritten === true,
       ...(body.prop === undefined ? {} : { prop: body.prop }),
       ...(Array.isArray(body.was) ? { was: body.was.filter(isText) } : {}),
+      ...(body.from === undefined ? {} : { from: readPieces(body.from) }),
     };
   }
   if (

@@ -4,20 +4,23 @@
  *
  * Which elements have words a person can type over (`wordsIn`):
  * - An element with text of its own, holding besides it only what a sentence
- *   holds: links, bold and the like, line breaks, pictures, icons and
- *   component tags. A picture, an icon or a component's tag is kept whole.
+ *   holds: links, bold and the like, line breaks, pictures, icons, component
+ *   tags and build scripts, which print text there. A picture, an icon, a
+ *   component's tag or a script is kept whole.
  *   (Not a `<button>`: it is a control, with words of its own. A text with
  *   one in it is changed in the source.)
  * - A heading, paragraph, list item, quote, caption or component's tag
  *   without words of its own, empty or holding only those parts of a
  *   sentence, so one whose words were taken out can be given new ones. So is
- *   an empty element that fills a named slot.
+ *   an empty element that fills a named slot. (Not one that a build script
+ *   fills: an article's title is not typed over in the layout of all.)
  * - In a component's file, an element that shows a prop, or what is written
  *   between the component's tags: its words are in the tag that uses it.
  *
  * What is written (`setWords`):
  * - Only what changed. The rest keeps its exact source: a `&copy;`, a line
- *   break and indent a formatter put there, a comment.
+ *   break and indent a formatter put there, a comment. So two quick changes in
+ *   one text are both kept, the second typed on a page drawn before the first.
  * - Typed text is text: `<`, `&` and a prop's quotes are written so they are
  *   never read as markup. A typed line break is a `<br />`; in a prop, which
  *   holds text only, a space.
@@ -41,6 +44,8 @@ import { placed } from "./own-changes.ts";
 import {
   elementAt,
   filledProps,
+  hasPlace,
+  isBuildScript,
   needsExtent,
   parseSource,
   setAttribute,
@@ -60,6 +65,8 @@ export type Words =
   /** What is written between the tags that use the component, or in the
    * element there that fills the slot of this name. */
   | { kind: "slot"; name?: string }
+  /** A build script: what it prints stands in its place. */
+  | { kind: "script" }
   /** A component's tag: its name, the props written on it, those it passes on
    * from the component it is in, the elements among the words between its
    * tags (null when what is there is not a text) with the text round them,
@@ -177,15 +184,16 @@ function readSource(html: string, kind: "page" | "component"): Source {
   const worded = new Set<number>();
   /** `fit`: it holds only what a sentence holds. `own`: it has text of its
    * own. `part`: it is typed over as a part of the sentence it is in, unless
-   * it is empty: that is an icon, kept whole. */
+   * it is empty: that is an icon, kept whole. `printed`: a build script prints
+   * in it. */
   const seen = new Map<
     SourceElement,
-    { fit: boolean; own: boolean; part: boolean }
+    { fit: boolean; own: boolean; part: boolean; printed: boolean }
   >();
   const fits = (child: SourceElement) =>
     !isInSlot(child) &&
     ((child.closed !== "open" &&
-      (WHOLE.has(child.tag) || isComponent(child))) ||
+      (WHOLE.has(child.tag) || isComponent(child) || isBuildScript(child))) ||
       (PHRASE.has(child.tag) &&
         child.closed === "tag" &&
         (isFilled(child) || seen.get(child)!.fit)));
@@ -215,6 +223,9 @@ function readSource(html: string, kind: "page" | "component"): Source {
         PHRASE.has(element.tag) &&
         !isFilled(element) &&
         (own || element.children.length > 0),
+      printed: element.children.some(
+        (each) => isBuildScript(each) || seen.get(each)?.printed,
+      ),
     });
   };
   roots.forEach(look);
@@ -232,14 +243,16 @@ function readSource(html: string, kind: "page" | "component"): Source {
   };
   const isEmptyLink = (element: SourceElement) =>
     element.tag === "a" && !isFilled(element);
-  for (const [element, { fit, own }] of seen) {
+  for (const [element, { fit, own, printed }] of seen) {
     if (!fit || UNMARKED.has(element.tag) || isFilled(element)) continue;
     const isEmptyFill =
       element.children.length === 0 &&
       slotName(element) !== "" &&
       element.parent !== null &&
       isComponent(element.parent);
-    if (own || TEXTS.has(element.tag) || isComponent(element) || isEmptyFill) {
+    const canBeEmpty =
+      TEXTS.has(element.tag) || isComponent(element) || isEmptyFill;
+    if (own || (canBeEmpty && !printed)) {
       add(element, !worded.has(element.start));
     }
   }
@@ -300,6 +313,8 @@ export function wordsIn(
         ...(children && { runs }),
         ...(slots.length > 0 && { slots: Object.fromEntries(slots) }),
       };
+    } else if (isBuildScript(element)) {
+      words[at] = { kind: "script" };
     } else if (children) {
       words[at] = { kind: "words", children, runs };
     } else if (kind === "component" && element.closed === "tag") {
@@ -457,9 +472,7 @@ function contentOf(
 }
 
 const startsOf = (roots: SourceElement[]): number[] =>
-  [...walk(roots)]
-    .filter((each) => !UNMARKED.has(each.tag))
-    .map((each) => each.start);
+  [...walk(roots)].filter(hasPlace).map((each) => each.start);
 
 const DRAWN: Record<string, string> = { br: "\n", wbr: "" };
 
@@ -952,18 +965,137 @@ export interface NewWords {
   /** The words the file may have: the ones typed over, and the ones the page
    * was drawn with, when those were undone since. A page drawn before the
    * person's own last change can show older ones, and new ones made from
-   * those would take that change back: they are refused. */
+   * those would take that change back: see `from`. */
   was?: string[];
+  /** The words typed over. When the text has others now, what was typed is put
+   * into those, if the other change was in another place of the text; else it
+   * is refused. */
+  from?: Piece[];
 }
 
-/** Refuse words typed over others than the text has now. */
-function sameWords(was: string[] | undefined, now: string): void {
+/** What to write over the words a text has now (`old`), and how to find the
+ * elements it names. */
+function piecesFor(
+  { pieces, was, from }: NewWords,
+  old: Content,
+  startOf: StartOf,
+): { pieces: Piece[]; startOf: StartOf } {
   const letters = (text: string) =>
     text.replaceAll(OBJECT, "").replace(/\s+/g, "");
-  if (was && !was.some((each) => letters(each) === letters(now)))
+  const now = letters(allText(piecesOf(old)));
+  if (!was || was.some((each) => letters(each) === now))
+    return { pieces, startOf };
+  const both =
+    from &&
+    bothChanges([
+      [...tokensOf(from, startOf)],
+      [...tokensOf(pieces, startOf)],
+      [...tokensOf(piecesOf(old), Number)],
+    ]);
+  if (!both)
     throw new Error(
       "These words had changed since the page was drawn, so yours were not saved over them.",
     );
+  return { pieces: both, startOf: Number };
+}
+
+/** A content as pieces, each element named by where it starts. */
+const piecesOf = ({ runs, children }: Content): Piece[] =>
+  runs.flatMap((run, index): Piece[] => {
+    const child = children[index];
+    if (!child) return [textOf(run)];
+    const at = String(child.element.start);
+    const { content } = child;
+    return [textOf(run), content ? { at, pieces: piecesOf(content) } : { at }];
+  });
+
+/** Pieces as one list: each letter, and `<12>`, `</12>` and `<12/>` for an
+ * element that starts at 12 now (or its mark, when it is gone). */
+function* tokensOf(pieces: Piece[], startOf: StartOf): Generator<string> {
+  for (const piece of pieces) {
+    if (typeof piece === "string") {
+      yield* piece;
+      continue;
+    }
+    const name = startOf(piece.at) ?? piece.at;
+    if (!piece.pieces) yield `<${name}/>`;
+    else {
+      yield `<${name}>`;
+      yield* tokensOf(piece.pieces, startOf);
+      yield `</${name}>`;
+    }
+  }
+}
+
+/** One list changed in two ways, with both changes: null when they touch.
+ * O(length). */
+function joined(
+  from: string[],
+  one: string[],
+  other: string[],
+): string[] | null {
+  /** The stretch of `from` that is another one in `to`. */
+  const changed = (to: string[]) => {
+    const most = Math.min(from.length, to.length);
+    let start = 0;
+    while (start < most && from[start] === to[start]) start++;
+    let same = 0;
+    while (same < most - start && from.at(-1 - same) === to.at(-1 - same))
+      same++;
+    const now = to.slice(start, to.length - same);
+    return { start, end: from.length - same, now };
+  };
+  if (from.join("") === one.join("")) return other;
+  if (from.join("") === other.join("")) return one;
+  const [first, last] = [changed(one), changed(other)].sort(
+    (a, b) => a.start - b.start,
+  ) as [ReturnType<typeof changed>, ReturnType<typeof changed>];
+  return first.end >= last.start
+    ? null
+    : [
+        ...from.slice(0, first.start),
+        ...first.now,
+        ...from.slice(first.end, last.start),
+        ...last.now,
+        ...from.slice(last.end),
+      ];
+}
+
+/** The pieces that two changes of a text make together: null when they touch.
+ * Each stretch of text is looked at by itself, unless an element went. */
+function bothChanges(lists: [string[], string[], string[]]): Piece[] | null {
+  const isTag = (token: string) => token.length > 2;
+  const tags = lists.map((list) => list.filter(isTag));
+  const isSame = tags.every((each) => each.join() === tags[0]!.join());
+  const stretches = lists.map((list) => {
+    if (!isSame) return [list];
+    const runs: string[][] = [[]];
+    for (const token of list)
+      if (isTag(token)) runs.push([]);
+      else runs.at(-1)!.push(token);
+    return runs;
+  }) as [string[][], string[][], string[][]];
+  const all: Piece[] = [];
+  /** The elements it is in now, the innermost last. */
+  const open = [{ name: "", pieces: all }];
+  for (const [index, from] of stretches[0].entries()) {
+    const run = joined(from, stretches[1][index]!, stretches[2][index]!);
+    if (!run) return null;
+    const tag = isSame ? tags[0]![index] : undefined;
+    for (const token of tag === undefined ? run : [...run, tag]) {
+      const { name, pieces } = open.at(-1)!;
+      const [, end, at, whole] = /^<(\/?)(.+?)(\/?)>$/.exec(token) ?? [];
+      if (at === undefined) pieces.push(token);
+      else if (whole) pieces.push({ at });
+      else if (!end) {
+        const inside: Piece[] = [];
+        pieces.push({ at, pieces: inside });
+        open.push({ name: at, pieces: inside });
+      } else if (at === name) open.pop();
+      else return null;
+    }
+  }
+  return open.length === 1 ? all : null;
 }
 
 export interface WrittenWords {
@@ -1048,8 +1180,8 @@ export function setWords(
       children.find((child) => child.element === next)!.content!,
     old,
   );
-  sameWords(words.was, textOf([...flat(html, part)]));
-  const typed = withPieces(part, words.pieces, startOf, how);
+  const { pieces, ...found } = piecesFor(words, part, startOf);
+  const typed = withPieces(part, pieces, found.startOf, how);
   // Around it as it is written: a space not drawn before can be drawn now.
   let now = way.length > 0 ? withPart(readContent(), way, typed) : typed;
   const link = onlyLink(source, old);
@@ -1101,12 +1233,13 @@ const isInPre = (element: SourceElement | null): boolean =>
 function setProp(
   { html }: Source,
   start: number,
-  { prop, pieces, asWritten = false, was }: NewWords,
+  words: NewWords,
 ): WrittenWords {
+  const { prop, asWritten = false } = words;
   const element = elementAt(html, start);
   if (
     !isComponent(element) ||
-    !pieces.every((each) => typeof each === "string")
+    !words.pieces.every((each) => typeof each === "string")
   ) {
     throw new Error("A prop holds text only, on a component's tag.");
   }
@@ -1119,14 +1252,14 @@ function setProp(
   const old = opening
     ? unitsOf(raw.slice(opening[0].length, opening[1] ? -1 : undefined), how)
     : [];
-  let now = typedUnits(pieces.join(""), how);
-  if (!now.some(isWord)) now = withoutLeftLine(now, old);
-  if (!asWritten) {
-    collapse(old);
-    collapse(now);
-  }
+  if (!asWritten) collapse(old);
   // Without the prop, what is drawn is the component's own.
-  if (attribute) sameWords(was, textOf(old));
+  const { pieces } = attribute
+    ? piecesFor(words, { runs: [old], children: [] }, Number)
+    : words;
+  let now = typedUnits(allText(pieces), how);
+  if (!now.some(isWord)) now = withoutLeftLine(now, old);
+  if (!asWritten) collapse(now);
   const text = textOf(now);
   const starts = startsOf(element.children);
   if (opening && textOf(old) === text) {

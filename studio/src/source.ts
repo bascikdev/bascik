@@ -241,6 +241,16 @@ export const UNMARKED = new Set([
   "noscript",
 ]);
 
+/** A script that Bascik runs as it builds the page, and puts what it prints in
+ * its place. */
+export const isBuildScript = ({ tag, attributes }: SourceElement): boolean =>
+  tag === "script" &&
+  attributes.some(({ name }) => /^data-bascik-build(-once)?$/.test(name));
+
+/** Whether something is drawn where an element is written. */
+export const hasPlace = (element: SourceElement): boolean =>
+  !UNMARKED.has(element.tag) || isBuildScript(element);
+
 /* ---- Edits: each returns the file's new text ---- */
 
 /** The element that starts at `start`, or an error that says to look again. */

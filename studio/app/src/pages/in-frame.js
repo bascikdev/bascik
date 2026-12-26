@@ -30,6 +30,8 @@
     DRAG_START;
 
   let design = true;
+  /** How large the canvas draws the page. */
+  let scale = 1;
   /** The selected element's mark and which attribute carries it; `element` is
    * the one chosen, when several draw it. */
   let selected = null;
@@ -39,8 +41,7 @@
   let hovered = null;
   /** Set while a drag is past its start: { element, target, where }. */
   let drag = null;
-  /** What an agent just changed here: the marks, shown until `until`,
-   * and the canvas's zoom then, so the tag is drawn at a readable size. */
+  /** What an agent just changed here: the marks, shown until `until`. */
   let flagged = null;
   /** The blocks a comparison lists as changed in this page: outlined
    * while the list is on show. */
@@ -64,6 +65,8 @@
   let editing = null;
   /** The one text in which words can be highlighted now. */
   let opened = null;
+  /** (On a Mac, Ctrl+A goes to the start of the line.) */
+  const IS_MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform);
   /** Words typed in one go, at most: a paragraph, never a page. */
   const MAX_TEXT = 10000;
 
@@ -239,7 +242,7 @@
               // Above the element's corner; inside it when it is at the top.
               // Drawn in the page, so it shrinks with the canvas's zoom: made
               // larger by as much, up to 3 times, so "AI" still reads.
-              const k = flagged.grow;
+              const k = Math.min(3, Math.max(1, 1 / scale));
               const tall = 22 * k;
               const top =
                 rect.top - 3 >= tall + 2 ? rect.top - 5 - tall : rect.top + 3;
@@ -518,7 +521,7 @@
    * - A text is typed in as a whole, with its links, bold and components: what
    *   goes and where new words come is typing-in-frame.js's to say.
    * - The browser does the highlighting. It may highlight only in the text
-   *   under the press or up to 8 pixels beside it, or the one being typed in
+   *   under the press or up to 8 pixels beside it on the screen, or the one being typed in
    *   (`user-select`), so words highlighted are always words to type over,
    *   never a block. A right click on them is the browser's: its menu cuts,
    *   copies and pastes words.
@@ -555,6 +558,10 @@
     }
     [${OPEN}][contenteditable], [${OPEN}] [contenteditable] {
       outline: none !important;
+    }
+    [${OPEN}] [${typing.OVER}][contenteditable] {
+      background: Highlight !important;
+      outline: 3px solid Highlight !important;
     }
     [${OPEN}="typing"] { white-space-collapse: preserve !important; }
     [${OPEN}] [contenteditable="false"] { white-space-collapse: collapse; }
@@ -614,7 +621,12 @@
   }
 
   /** What the file says a text holds, for typing-in-frame.js. */
-  const KINDS = { words: "part", tag: "component", prop: "fixed" };
+  const KINDS = {
+    words: "part",
+    tag: "component",
+    script: "component",
+    prop: "fixed",
+  };
   const inFile = ({ runs, children }) => ({
     runs,
     pieces: children.map((at) => {
@@ -675,14 +687,17 @@
     return found;
   }
 
-  /** What is under a press, or the text a few pixels beside it. */
-  const BESIDE = 8;
+  /** What is under a press, or the nearest text beside it, typed in or not, up
+   * to 8 pixels of the screen away: a hand is as steady at any zoom. */
+  const BESIDE = [2, -2, 4, -4, 6, -6, 8, -8];
   function besideText(target, { x, y }) {
-    if (hasText(target) || textAround(target)) return target;
+    const isText = (each) =>
+      each !== null && (hasText(each) || textAround(each) !== null);
+    if (isText(target)) return target;
     return (
-      [BESIDE, -BESIDE]
-        .map((by) => document.elementFromPoint(x + by, y))
-        .find((each) => each && textAround(each)) ?? target
+      BESIDE.map((by) => document.elementFromPoint(x + by / scale, y)).find(
+        isText,
+      ) ?? target
     );
   }
 
@@ -833,6 +848,7 @@
     const ends = selection.isCollapsed ? null : highlightCut(around.element);
     if (opened !== around.element) highlightIn(around.element);
     if (ends) selection.setBaseAndExtent(...ends[0], ...ends[1]);
+    const isBack = typing.isBackward();
     openText(around);
     const at = how.at && placeAt(text.element, how.at);
     if (selection.isCollapsed && at && how.word) {
@@ -866,9 +882,12 @@
     if (!firstWords.has(element)) firstWords.set(element, textOf(now));
     refused = null;
     stay();
-    const editor = typing.edit(sentence, draw);
+    const editor = typing.edit(sentence, {
+      changed: draw,
+      openPiece: typeInPiece,
+    });
     editing = { element, text, sentence, editor, before: JSON.stringify(now) };
-    if (over) editor.show(over.range);
+    if (over) editor.show(over.range, isBack);
     else if (how.all) editor.all(at);
     else editor.caret(at ?? undefined);
     element.addEventListener("keydown", editKey);
@@ -889,6 +908,21 @@
     });
     draw();
     return true;
+  }
+
+  /** A press highlighted only words of a component in the text being typed in:
+   * as from anywhere else, they are typed in their own place or refused. */
+  function typeInPiece() {
+    const { element } = editing;
+    const ends = highlightCut(element);
+    stopEditing();
+    // (A space at their end that was not drawn is gone.)
+    const [from, to] = ends.map(([node, offset]) => [
+      node,
+      Math.min(offset, node.length ?? node.childNodes.length),
+    ]);
+    getSelection().setBaseAndExtent(...from, ...to);
+    typeAt(element, {});
   }
 
   /** Typing is done, and the words are kept. */
@@ -939,6 +973,7 @@
           at,
           text: typed,
           pieces,
+          from: JSON.parse(before),
           prop,
           asWritten,
           was,
@@ -1006,8 +1041,13 @@
       event.preventDefault();
       editor.type(" ");
     }
-    // The browser changed nothing, so it has nothing to undo.
     const key = event.key.toLowerCase();
+    // The browser leaves out a picture that the text begins or ends with.
+    if (key === "a" && (IS_MAC ? event.metaKey : event.ctrlKey)) {
+      event.preventDefault();
+      editor.all();
+    }
+    // The browser changed nothing, so it has nothing to undo.
     if (
       (event.ctrlKey || event.metaKey) &&
       !event.altKey &&
@@ -1643,16 +1683,16 @@
         ? message.marks.filter((each) => typeof each === "string").slice(0, 24)
         : [];
       const ms = Number(message.ms);
-      const scale = Number(message.scale);
       flagged =
         marks.length > 0 && ms > 0
           ? {
               marks,
               until: Date.now() + Math.min(ms, 10_000),
-              grow: scale > 0 ? Math.min(3, Math.max(1, 1 / scale)) : 1,
             }
           : null;
       draw();
+    } else if (message.type === "scale") {
+      if (message.scale > 0) scale = message.scale;
     } else if (message.type === "marked") {
       marked = Array.isArray(message.marks)
         ? message.marks.filter((each) => typeof each === "string").slice(0, 200)

@@ -463,6 +463,80 @@ test("words made from ones a page still showed after its person changed them are
     expect(fileOf(made.root)).toContain(words);
 });
 
+test("words typed on a page drawn before the person's own last change to the same text are put beside that change, and refused where the two touch", async () => {
+  const made = project();
+  const d = (text: string): Piece => ({
+    at: AT.d!,
+    pieces: [text, { at: AT.e!, pieces: ["rules"] }],
+  });
+  const drawn = ["Read ", d("the "), " \u00a9", kept("f"), "now ", kept("g")];
+  const typed = (pieces: Piece[], from = drawn, person = ME) =>
+    changeElement(
+      made,
+      AT.c!,
+      textHash(HTML),
+      readChange({
+        op: "words",
+        pieces,
+        was: ["Read the rules \u00a9now "],
+        from,
+      }),
+      person,
+    );
+  await typed(["See ", ...drawn.slice(1)]);
+  // The same page still: it says "Read".
+  await typed([...drawn.slice(0, 4), "later ", kept("g")]);
+  await typed(["Read ", d("all "), ...drawn.slice(2)]);
+  expect(fileOf(made.root)).toBe(
+    HTML.replace("Read ", "See ")
+      .replace(">the ", ">all ")
+      .replace("now ", "later "),
+  );
+  const now = fileOf(made.root);
+  const refused = "These words had changed since the page was drawn";
+  await expect(typed(["Reads ", ...drawn.slice(1)])).rejects.toThrow(refused);
+  await expect(typed(["", ...drawn.slice(1)])).rejects.toThrow(refused);
+  // Another person's page is not this one's own earlier one.
+  await expect(
+    typed([...drawn.slice(0, 5)], drawn, "other@example.com"),
+  ).rejects.toThrow("changed since this was drawn");
+  expect(fileOf(made.root)).toBe(now);
+
+  // A link taken out first, then a word after it; and a prop.
+  const other = project();
+  const send = (at: string, body: object) =>
+    changeElement(
+      other,
+      at,
+      textHash(HTML),
+      readChange({ op: "words", ...body }),
+      ME,
+    );
+  const was = ["Read the rules \u00a9now "];
+  const without = ["Read \u00a9", kept("f"), "now ", kept("g")];
+  await send(AT.c!, { was, from: drawn, pieces: without });
+  await send(AT.c!, {
+    was,
+    from: drawn,
+    pieces: [...drawn.slice(0, 4), "then ", kept("g")],
+  });
+  await send(AT.j!, {
+    prop: "title",
+    was: ["One"],
+    from: ["One"],
+    pieces: ["One two"],
+  });
+  await send(AT.j!, {
+    prop: "title",
+    was: ["One"],
+    from: ["One"],
+    pieces: ["No One"],
+  });
+  const after = fileOf(other.root);
+  expect(after).toContain('Read &copy;<br id="f" />\n    then <img');
+  expect(after).toContain('title="No One two"');
+});
+
 test("a prop typed over changes that tag only, in the page", async () => {
   const made = project();
   const change = readChange({

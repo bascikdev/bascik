@@ -13,7 +13,8 @@
 //   and only when the page draws what its file says. Anything may stand where a
 //   component does; when two of them cannot be told apart, it is not typed in.
 // - What is highlighted when the mouse or a key is let go is what the next key
-//   takes, and nothing else goes. A piece goes whole or not at all. One covered
+//   takes, and nothing else goes: a picture or an icon is painted as the words
+//   are. A piece goes whole or not at all. One covered
 //   in part, or one that shows a card's own prop, divides the highlight: the
 //   side with the most letters stays, without the space beside the cut.
 // - With nothing highlighted, only what the key names goes: a letter, a word, a
@@ -216,21 +217,9 @@
    * file says. What is highlighted stays so.
    */
   function open(element, file, isMarked) {
-    if (!fits(element, file, isMarked)) return null;
-    const asWritten = isDrawnAsWritten(element);
-    const parts = file ? partsOf(file) : [];
-    const isPart = (node) => parts.some((at) => isMarked(node, at));
-    if (!asWritten) {
-      const selection = getSelection();
-      const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
-      const places = [
-        [anchorNode, anchorOffset],
-        [focusNode, focusOffset],
-      ];
-      tidy(element, isPart, places);
-      if (anchorNode) selection.setBaseAndExtent(...places[0], ...places[1]);
-    }
-    const { cells, found } = match(element, file, isMarked);
+    const read = match(element, file, isMarked);
+    if (!read) return null;
+    const { cells, found } = read;
     const kept = new Map();
     // From the end, so the places before stay as they were read.
     for (const { piece, ...where } of found.reverse()) {
@@ -238,16 +227,31 @@
       const one = { at: piece.at, isFixed: piece.kind === "fixed", nodes };
       for (const node of nodes) kept.set(node, one);
     }
-    return { element, asWritten, kept, isPart };
+    const asWritten = isDrawnAsWritten(element);
+    const parts = file ? partsOf(file) : [];
+    const isPart = (node) => parts.some((at) => isMarked(node, at));
+    const sentence = { element, asWritten, kept, isPart };
+    if (!asWritten) {
+      const selection = getSelection();
+      const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+      const places = [
+        [anchorNode, anchorOffset],
+        [focusNode, focusOffset],
+      ];
+      tidy(sentence, places);
+      if (anchorNode) selection.setBaseAndExtent(...places[0], ...places[1]);
+    }
+    return sentence;
   }
 
   /**
    * The file's own line breaks and indents are not drawn, but would be once
    * the text is typed in: each becomes the one space a browser draws for it,
-   * or none. `places` in the text stay where they are drawn. `typed`: a line
-   * break is one a person typed, and stays.
+   * or none. Where a component draws one beside the text's own, the text's is
+   * the one that stays: it is in the file. `places` in the text stay where they
+   * are drawn. `typed`: a line break is one a person typed, and stays.
    */
-  function tidy(element, isPart, places, typed = false) {
+  function tidy({ element, isPart, kept }, places, typed = false) {
     const set = (node, text, moved) => {
       if (text === node.data) return;
       node.data = text;
@@ -257,12 +261,14 @@
     /** The text that ends in a space nothing has followed yet. */
     let spaced = null;
     let atStart = true;
-    const endLine = () => {
-      if (spaced) {
-        const end = spaced.data.length - 1;
-        set(spaced, spaced.data.slice(0, end), (at) => Math.min(at, end));
-      }
+    const dropSpace = () => {
+      if (!spaced) return;
+      const end = spaced.data.length - 1;
+      set(spaced, spaced.data.slice(0, end), (at) => Math.min(at, end));
       spaced = null;
+    };
+    const endLine = () => {
+      dropSpace();
       atStart = true;
     };
     const read = (parent) => {
@@ -282,7 +288,11 @@
               text += letter;
               atStart = false;
               spaced = null;
-            } else if (!atStart && !spaced) {
+            } else if (
+              !atStart &&
+              (!spaced || (kept.has(spaced) && !kept.has(node)))
+            ) {
+              dropSpace();
               text += " ";
               spaced = node;
             }
@@ -348,10 +358,29 @@
     else for (const child of node.childNodes) yield* textsIn(child);
   }
 
+  /** Whether a text of a piece can be seen. Words for screen readers alone are
+   * drawn in a box of a pixel, out of anyone's reach. */
+  function isDrawn(text, { nodes }) {
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    if (range.getClientRects().length === 0) return false;
+    for (let each = text; !nodes.includes(each);) {
+      each = each.parentElement;
+      const { width, height } = each.getBoundingClientRect();
+      const { overflow, visibility } = getComputedStyle(each);
+      if (visibility !== "visible") return false;
+      if (overflow !== "visible" && (width <= 1 || height <= 1)) return false;
+    }
+    return true;
+  }
+
   /** What a range covers of a piece, or null: { piece, letters, isWhole,
-   * texts }. One without words is covered when it can be seen. */
+   * texts }, by the words that can be seen. One without any is covered when it
+   * can be seen itself. */
   function overPiece(range, piece) {
-    const texts = piece.nodes.flatMap((node) => [...textsIn(node)]);
+    const texts = piece.nodes
+      .flatMap((node) => [...textsIn(node)])
+      .filter((text) => isDrawn(text, piece));
     const all = lettersOf(texts.map(({ data }) => data).join("")).length;
     if (all > 0) {
       const over = texts
@@ -433,6 +462,17 @@
     return { leaves, range: rangeOver(leaves), inside: inside === true };
   }
 
+  /** Whether the highlight was made from its end to its start. */
+  function isBackward() {
+    const selection = getSelection();
+    if (selection.isCollapsed) return false;
+    const { startContainer, startOffset } = selection.getRangeAt(0);
+    return (
+      startContainer === selection.focusNode &&
+      startOffset === selection.focusOffset
+    );
+  }
+
   function rangeOver(leaves) {
     const range = document.createRange();
     const [first, last] = [leaves[0], leaves.at(-1)];
@@ -455,10 +495,14 @@
   /** Letters typed within this many milliseconds are one step for Undo. */
   const ONE_STEP_MS = 1000;
 
+  /** On a piece without letters that is highlighted. */
+  const OVER = "data-bascik-studio-over";
+
   /** Type in a text, from now until `end`. `changed` is called after each
-   * change. */
-  function edit(sentence, changed) {
-    const { element, kept, isPart, asWritten } = sentence;
+   * change, `openPiece` when words of a component in it are all that a press
+   * highlighted: they are not this text's. */
+  function edit(sentence, { changed, openPiece }) {
+    const { element, kept, asWritten } = sentence;
     const selection = getSelection();
     /** The elements kept whole, which the caret steps over. */
     const stepped = [...kept.keys()].filter(
@@ -483,24 +527,22 @@
       caret = { at: [node, offset], said: place() };
     }
     /** Highlight this, with the end that moves where it was. */
-    function show(range) {
+    function show(range, isBack = isBackward()) {
       const { startContainer, startOffset, endContainer, endOffset } = range;
       const ends = [
         [startContainer, startOffset],
         [endContainer, endOffset],
       ];
-      const was = highlight();
-      const isBackward =
-        was !== null &&
-        was.startContainer === selection.focusNode &&
-        was.startOffset === selection.focusOffset;
-      if (isBackward) ends.reverse();
+      if (isBack) ends.reverse();
       selection.setBaseAndExtent(...ends[0], ...ends[1]);
     }
 
     /** Where the caret was put, when it is still there. */
     const putAt = () =>
-      caret?.said.every((each, at) => each === place()[at]) ? caret.at : null;
+      selection.isCollapsed &&
+      caret?.said.every((each, at) => each === place()[at])
+        ? caret.at
+        : null;
     /** Where a letter goes now. */
     const caretPlace = () => putAt() ?? textPlace(place());
 
@@ -583,7 +625,7 @@
       putCaret(text, offset + typed.length);
     }
 
-    /* Undo: the text's nodes as they were. */
+    /* Undo: the text's nodes as they were, and what was highlighted. */
     function stateNow() {
       const nodes = [];
       const read = (node) => {
@@ -591,17 +633,20 @@
         if (!kept.has(node)) node.childNodes.forEach(read);
       };
       read(element);
-      return { nodes, at: putAt() ?? place() };
+      const { anchorNode, anchorOffset, isCollapsed } = selection;
+      const at = putAt() ?? place();
+      return { nodes, from: isCollapsed ? at : [anchorNode, anchorOffset], at };
     }
-    function restore({ nodes, at }) {
+    function restore({ nodes, from, at }) {
       for (const [node, was] of nodes)
         if (isText(node)) node.data = was;
         else node.replaceChildren(...was);
-      putCaret(...at);
+      if (from.every((each, index) => each === at[index])) putCaret(...at);
+      else selection.setBaseAndExtent(...from, ...at);
     }
     function step(from, to) {
       const state = from.pop();
-      if (!state || composing) return;
+      if (!state) return;
       to.push(stateNow());
       restore(state);
       last = null;
@@ -655,6 +700,18 @@
       if (highlight() && !composing) shown();
     }
 
+    /** The browser paints highlighted letters alone: a picture or an icon that
+     * is highlighted, so that it goes too, is marked for the page's style. */
+    let painted = [];
+    function paint() {
+      for (const node of painted) node.removeAttribute(OVER);
+      const range = composing ? null : highlight();
+      painted = (range ? covered(sentence, range) : [])
+        .filter(({ piece, letters }) => piece && letters === 0)
+        .flatMap(({ piece }) => piece.nodes.filter(isElement));
+      for (const node of painted) node.setAttribute(OVER, "");
+    }
+
     /** What a delete key takes when nothing is highlighted, or null. */
     function reach(type) {
       const [, grain, way] =
@@ -700,8 +757,7 @@
     function typedBy({ inputType, data, dataTransfer }) {
       if (/^insert(LineBreak|Paragraph)$/.test(inputType)) return "\n";
       if (!inputType.startsWith("insert")) return "";
-      const text = data ?? dataTransfer?.getData("text/plain") ?? "";
-      return text.replace(/\r\n?/g, "\n");
+      return data ?? dataTransfer?.getData("text/plain") ?? "";
     }
 
     /** Every change of the words comes here before the browser makes it. */
@@ -749,8 +805,18 @@
       composed();
     }
 
+    /** Whether only words of a component are highlighted, or a card's prop. */
+    const isPieceAlone = () =>
+      covered(sentence, highlight()).every(
+        ({ piece, letters }) => piece || letters === 0,
+      ) && cut(sentence, highlight())?.inside === true;
     // After the press or the key: the browser highlights a moment later.
-    const letGo = () => setTimeout(() => ended || settleHighlight());
+    const letGo = ({ button }) =>
+      setTimeout(() => {
+        if (ended || composing || !highlight()) return;
+        if (button === 0 && isPieceAlone()) openPiece();
+        else shown();
+      });
     let ended = false;
     const heard = [
       [element, "beforeinput", beforeInput],
@@ -759,6 +825,7 @@
       [element, "compositionend", composeEnd],
       [element, "keyup", settleHighlight],
       [window, "pointerup", letGo],
+      [document, "selectionchange", paint],
     ];
     for (const [target, type, listener] of heard)
       target.addEventListener(type, listener, true);
@@ -773,12 +840,14 @@
       /** The caret there, or at the end. */
       caret: (at = [element, element.childNodes.length]) =>
         putCaret(...textPlace(at)),
-      /** All of the text; beside a card's prop, the side that `at` is on. */
+      /** All of the text; beside a card's prop, the side that `at` is on, or
+       * the caret. */
       all(at) {
+        at ??= place();
         const range = document.createRange();
         range.selectNodeContents(element);
         const isAt = ({ node, piece }) =>
-          at && (node ? node === at[0] : piece.nodes.some((n) => n === at[0]));
+          node ? node === at[0] : piece.nodes.includes(at[0]);
         const found = cut(sentence, range, {
           typing: true,
           prefer: (sides) => sides.find(({ leaves }) => leaves.some(isAt)),
@@ -800,12 +869,21 @@
           target.removeEventListener(type, listener, true);
         for (const node of [element, ...stepped])
           node.removeAttribute("contenteditable");
+        for (const node of painted) node.removeAttribute(OVER);
         FILLER.remove();
         // Two spaces are one again.
-        if (!asWritten) tidy(element, isPart, [], true);
+        if (!asWritten) tidy(sentence, [], true);
       },
     };
   }
 
-  window.bascikStudioTyping = { fits, open, piecesOf, cut, edit };
+  window.bascikStudioTyping = {
+    OVER,
+    fits,
+    open,
+    piecesOf,
+    cut,
+    isBackward,
+    edit,
+  };
 })();

@@ -302,9 +302,7 @@ const part = <T extends HTMLElement>(element: HTMLElement, name: string): T =>
 
 function drawView(): void {
   world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
-  // The "AI" tag is sized for the zoom: told again when the zoom changes
-  // (a change fits its frame just after it is shown).
-  if (flaggedAt !== view.scale) tellFlagged();
+  if (toldScale !== view.scale) tellScale();
   // A frame's title is drawn in the world, so it would shrink with it.
   world.style.fontSize = `${0.8125 / view.scale}rem`;
   // The titles' height in the world follows the zoom, so the rows move.
@@ -399,17 +397,18 @@ let lastChangeId: string | null | undefined;
 
 /** The elements an agent just changed, and until when they are shown. */
 let flagged: { marks: string[]; until: number } | null = null;
-/** The zoom the frames were last told the flagged elements at. */
-let flaggedAt = 0;
 function tellFlagged(only?: Window): void {
   const ms = flagged ? flagged.until - Date.now() : 0;
-  if (flagged && ms > 0) {
-    flaggedAt = view.scale;
-    tell(
-      { type: "changed", marks: flagged.marks, ms, scale: view.scale },
-      only,
-    );
-  }
+  if (flagged && ms > 0)
+    tell({ type: "changed", marks: flagged.marks, ms }, only);
+}
+
+/** The zoom the pages were last told. They size the "AI" tag for it, and
+ * measure on the screen how far beside a text a press is. */
+let toldScale = 0;
+function tellScale(only?: Window): void {
+  toldScale = view.scale;
+  tell({ type: "scale", scale: view.scale }, only);
 }
 
 /** Mark a frame's title "changed" for CHANGED_MS; a newer change restarts it. */
@@ -1785,6 +1784,7 @@ window.addEventListener("message", (event) => {
       typeof message.pathname === "string" ? message.pathname : undefined;
     tell({ type: "design", on: design }, event.source as Window);
     tell({ type: "colors", ...pickColors() }, event.source as Window);
+    tellScale(event.source as Window);
     tellFlagged(event.source as Window);
     tellMarked();
     const { pending } = entry;
@@ -1911,6 +1911,7 @@ window.addEventListener("message", (event) => {
         prop: message.prop,
         asWritten: message.asWritten,
         was: message.was,
+        from: message.from,
       }).then((problem) => {
         if (problem !== "") notSaved(problem);
         else tell({ type: "saved" }, event.source as Window);
