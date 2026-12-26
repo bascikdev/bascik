@@ -142,12 +142,19 @@ test("the real sources stay unmarked and dev output alone loads Studio", async (
   expect(response.headers()["x-frame-options"]).toBeUndefined();
   expect(response.headers()["x-content-type-options"]).toBe("nosniff");
   const frame = frameOf(page, "index.html").frameLocator("iframe");
-  const script = frame.locator("script[data-bascik-dev-script]");
-  await expect(script).toHaveAttribute(
-    "src",
-    `http://localhost:${PORT}/in-frame.js`,
-  );
-  expect(await script.getAttribute("data-page")).toBeNull();
+  const scripts = frame.locator("script[data-bascik-dev-script]");
+  const attributesOf = (name: string) =>
+    scripts.evaluateAll(
+      (all, name) => all.map((each) => each.getAttribute(name)),
+      name,
+    );
+  await expect
+    .poll(() => attributesOf("src"))
+    .toEqual([
+      `http://localhost:${PORT}/typing-in-frame.js`,
+      `http://localhost:${PORT}/in-frame.js`,
+    ]);
+  expect(await attributesOf("data-page")).toEqual([null, null]);
   expect(existsSync(join(PROJECT, ".bascik/studio/src"))).toBe(false);
   expect(existsSync(join(PROJECT, ".bascik/studio.config.mjs"))).toBe(false);
   // changed.json is there once an agent has changed a page (changes.spec.ts),
