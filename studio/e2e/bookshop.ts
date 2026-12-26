@@ -205,6 +205,22 @@ export default () => setTimeout(Number(readFileSync(${JSON.stringify(join(base, 
     expect(files()).toEqual(original);
   }
 
+  /** Only this is new in the site's files, now and a little later. */
+  async function onlyChanged(
+    page: Page,
+    file: string,
+    from: string,
+    to: string,
+  ) {
+    const before = original;
+    expect(before[file], `in ${file}`).toContain(from);
+    const after = { ...before, [file]: before[file]!.replace(from, () => to) };
+    await expect.poll(files).toEqual(after);
+    await page.waitForTimeout(300);
+    expect(files()).toEqual(after);
+    await expect(status(page)).toHaveText("");
+  }
+
   /** The page is drawn from the files as they are now, and takes a click: an
    * earlier change, or one just taken back, may be on its way. */
   async function drawnNow(page: Page) {
@@ -247,6 +263,7 @@ export default () => setTimeout(Number(readFileSync(${JSON.stringify(join(base, 
     original: () => original,
     saveTakes,
     nothingChanged,
+    onlyChanged,
     drawnNow,
     show,
     showArticle,
@@ -348,4 +365,46 @@ export async function listTakes(page: Page, ms: number) {
     await new Promise((done) => setTimeout(done, ms));
     await route.continue();
   });
+}
+
+/* ---- Typing on the page ---- */
+
+export const NOT_TYPED =
+  "These words can't be typed here. Ask your assistant to change them.";
+export const typing = (page: Page) =>
+  view(page).locator('[contenteditable="plaintext-only"]');
+export const press = async (page: Page, ...keys: string[]) => {
+  for (const key of keys) await page.keyboard.press(key);
+};
+
+/** Drag from the first of these words to the last, beginning this many of the
+ * page's pixels before them, or backwards, beginning as many after them. */
+export async function drag(
+  page: Page,
+  words: string | [from: string, to: string],
+  { before = 0, back = false } = {},
+) {
+  const [first, last] = typeof words === "string" ? [words, words] : words;
+  const from = await boxOf(page, first);
+  const by = before * from.scale;
+  const to = await boxOf(page, last);
+  const left = [from.x, from.y + from.height / 2] as const;
+  const right = [to.x + to.width, to.y + to.height / 2] as const;
+  await page.mouse.move(
+    ...(back
+      ? ([right[0] + by, right[1]] as const)
+      : ([left[0] - by, left[1]] as const)),
+  );
+  await page.mouse.down();
+  await page.mouse.move(...(back ? left : right), { steps: 12 });
+  await page.mouse.up();
+}
+
+export async function threeClicks(page: Page, word: string, pace: number) {
+  await page.mouse.move(...middle(await boxOf(page, word)));
+  for (const clickCount of [1, 2, 3]) {
+    await page.mouse.down({ clickCount });
+    await page.mouse.up({ clickCount });
+    await page.waitForTimeout(pace);
+  }
 }

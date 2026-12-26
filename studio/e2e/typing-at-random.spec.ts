@@ -4,7 +4,8 @@ import { bookshop, ready, status, view } from "./bookshop.ts";
 
 // Sentences drawn at random (links, bold, components, icons, spaces) and
 // highlights drawn at random in them: what goes is exactly what was
-// highlighted, or nothing changes and a line says why. A run that fails names
+// painted as highlighted, icons too, or nothing changes and a line says why. The
+// sentence may have been chosen first. A run that fails names
 // its seed: TYPING_SEED=<seed> draws the same page and the same highlights.
 
 const SEED = Number(process.env.TYPING_SEED ?? Date.now() % 1_000_000);
@@ -105,23 +106,49 @@ const frameOf = async (page: Page) =>
     .locator("iframe")
     .elementHandle())!.contentFrame()) as Frame;
 
-/** The text typed in, and what of it is highlighted; null when none is. */
+/** Stands for an icon among the letters. */
+const DRAWING = "\u25c6";
+/** The text typed in, and what of it is painted as highlighted, icons too; null
+ * when none is typed in. */
 const typedIn = (frame: Frame) =>
-  frame.evaluate(() => {
+  frame.evaluate(async (drawing) => {
     const element = document.querySelector(
       '[contenteditable="plaintext-only"]',
     );
     if (!element) return null;
+    // Icons are painted a moment after the highlight changes.
+    await new Promise(requestAnimationFrame);
     const range = getSelection()!.getRangeAt(0);
-    const before = document.createRange();
-    before.selectNodeContents(element);
-    before.setEnd(range.startContainer, range.startOffset);
+    const letters: { letter: string; isOn: boolean }[] = [];
+    const walk = document.createTreeWalker(
+      element,
+      NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+    );
+    for (let node = walk.nextNode(); node; node = walk.nextNode())
+      if (node instanceof SVGSVGElement)
+        letters.push({
+          letter: drawing,
+          isOn: getComputedStyle(node).outlineStyle === "solid",
+        });
+      else if (node instanceof Text)
+        for (let at = 0; at < node.length; at++)
+          letters.push({
+            letter: node.data[at]!,
+            isOn:
+              range.comparePoint(node, at) === 0 &&
+              range.comparePoint(node, at + 1) === 0,
+          });
+    const textOf = (some: typeof letters) =>
+      some.map(({ letter }) => letter).join("");
+    const from = letters.findIndex(({ isOn }) => isOn);
     return {
-      text: element.textContent!,
-      from: before.toString().length,
-      shown: range.toString(),
+      text: textOf(letters),
+      shown: textOf(letters.filter(({ isOn }) => isOn)),
+      before: textOf(letters.slice(0, Math.max(0, from))),
+      after: textOf(letters.slice(from).filter(({ isOn }) => !isOn)),
     };
-  });
+  }, DRAWING);
+const lettersOf = (text: string) => text.replace(/\s/g, "");
 
 test("any highlight in any sentence: only that goes, a letter comes in its place, and Undo brings it back", async ({
   page,
@@ -132,6 +159,10 @@ test("any highlight in any sentence: only that goes, a letter comes in its place
   for (const [index, source] of SENTENCES.entries()) {
     // Its first word, which is its own.
     const text = view(page).locator("main > p").nth(index);
+    if (random() < 0.5) {
+      await text.click({ position: { x: 4, y: 8 } });
+      await page.waitForTimeout(600);
+    }
     await text.dblclick({ position: { x: 4, y: 8 } });
     const opens = view(page).locator('[contenteditable="plaintext-only"]');
     await expect
@@ -168,20 +199,16 @@ test("any highlight in any sentence: only that goes, a letter comes in its place
       await page.keyboard.press("Shift");
       const was = (await typedIn(frame))!;
       const said = JSON.stringify({ seed: SEED, source, asked, was, key });
-      expect(asked.replace(/\s/g, ""), said).toContain(
-        was.shown.replace(/\s/g, ""),
+      expect(lettersOf(asked), said).toContain(
+        lettersOf(was.shown).replaceAll(DRAWING, ""),
       );
       // With nothing left to highlight, the key takes a letter: not asked here.
       if (was.shown === "") continue;
       await page.keyboard.press(key);
       const now = (await typedIn(frame))!;
       // (A component's own space at its edge goes with it, or not at all.)
-      expect(now.text.replace(/\s/g, ""), said).toBe(
-        (
-          was.text.slice(0, was.from) +
-          (key === "q" ? "q" : "") +
-          was.text.slice(was.from + was.shown.length)
-        ).replace(/\s/g, ""),
+      expect(lettersOf(now.text), said).toBe(
+        lettersOf(was.before + (key === "q" ? "q" : "") + was.after),
       );
       await page.keyboard.press("ControlOrMeta+z");
       expect((await typedIn(frame))!.text, said).toBe(was.text);
@@ -195,102 +222,174 @@ test("any highlight in any sentence: only that goes, a letter comes in its place
   expect(files()).toEqual(original());
 });
 
-/** The words the site's files draw on the page, without spaces. */
+/** What the site's files draw on the page, with the files' own spaces. */
 function drawn() {
   const all = files();
   return all[PAGE]!.replace(/[^]*<main>|<\/main>[^]*/g, "")
-    .replace(
-      /<(piece-\w)><\/\1>/g,
-      (_, name) => all[`src/components/${name}/${name}.html`]!,
+    .replace(/<(piece-\w)><\/\1>/g, (_, name) =>
+      all[`src/components/${name}/${name}.html`]!.trimEnd(),
     )
-    .replace(/<[^>]*>|\s/g, "")
+    .replaceAll(ICON, DRAWING)
+    .replace(/<[^>]*>/g, "")
     .replaceAll("&amp;", "&");
 }
+
+/** Whether `now` is `before` without these letters, somewhere, with `typed` in
+ * their place: every space that is not beside them is as it was. */
+function isWithout(
+  now: string,
+  before: string,
+  letters: string,
+  typed: string,
+): boolean {
+  const places = [...before.matchAll(/\S/g)].map(({ index }) => index);
+  const all = lettersOf(before);
+  for (let at = all.indexOf(letters); at >= 0;) {
+    const start = before.slice(0, places[at]).trimEnd();
+    const end = before.slice(places[at + letters.length - 1]! + 1).trimStart();
+    if (
+      now.length >= start.length + end.length &&
+      now.startsWith(start) &&
+      now.endsWith(end) &&
+      now.slice(start.length, now.length - end.length).trim() === typed
+    )
+      return true;
+    at = all.indexOf(letters, at + 1);
+  }
+  return false;
+}
+
+/** After a gesture: a key, then Enter. What was painted as highlighted goes from
+ * the files and nothing else, or nothing was opened, and a line says why. */
+async function onlyThatGoes(
+  page: Page,
+  frame: Frame,
+  before: string,
+  gesture: string,
+) {
+  const key = oneOf(["Delete", "q"]);
+  await expect
+    .poll(
+      async () =>
+        (await typedIn(frame)) !== null ||
+        (await status(page).textContent()) === NOT_TYPED,
+      gesture,
+    )
+    .toBe(true);
+  // A moment later the highlight is what the next key takes.
+  await page.waitForTimeout(50);
+  const was = await typedIn(frame);
+  await page.keyboard.press(key);
+  await page.keyboard.press("Enter");
+  const letters = lettersOf(was?.shown ?? "");
+  const said = JSON.stringify({ gesture, letters, key, before });
+  const isRight = () =>
+    was
+      ? isWithout(drawn(), before, letters, key === "q" ? "q" : "")
+      : drawn() === before;
+  if (was) expect(letters, said).not.toBe("");
+  await expect.poll(isRight, said).toBe(true);
+  await page.waitForTimeout(100);
+  expect(isRight(), `${said}\nnow: ${drawn()}`).toBe(true);
+  await drawnNow(page);
+  await ready(page);
+  // A chosen block is moved by a drag that leaves it: none is chosen.
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("studio-inspector")).toBeHidden();
+}
+
+/** Where a place in the page is on the screen. */
+async function onScreen(page: Page, frame: Frame) {
+  const outer = (await page
+    .getByTestId("studio-frame")
+    .locator("iframe")
+    .boundingBox())!;
+  const scale = outer.width / (await frame.evaluate(() => innerWidth));
+  return ([x, y]: number[]) =>
+    [outer.x + x! * scale, outer.y + y! * scale] as const;
+}
+
+/** The middle of a letter of a sentence, by its share of them all, or null. */
+const letterAt = (frame: Frame, sentence: number, share: number) =>
+  frame.evaluate(
+    ([sentence, share]) => {
+      const element = document.querySelectorAll("main > p")[sentence!];
+      if (!element) return null;
+      const walk = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      const boxes: DOMRect[] = [];
+      for (let node = walk.nextNode(); node; node = walk.nextNode())
+        for (let at = 0; at < node.textContent!.length; at++) {
+          if (/\s/.test(node.textContent![at]!)) continue;
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + 1);
+          const box = range.getBoundingClientRect();
+          if (box.width > 0) boxes.push(box);
+        }
+      const box = boxes[Math.floor(share! * boxes.length)];
+      return box ? [box.x + box.width / 2, box.y + box.height / 2] : null;
+    },
+    [sentence, share],
+  );
 
 test("any drag over the page: only what it highlights goes from the files, or nothing does and a line says why", async ({
   page,
 }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   for (let turn = 0; turn < 24; turn++) {
-    const drags = `TYPING_SEED=${SEED}, drag ${turn}`;
     const frame = await frameOf(page);
     // From a letter of a sentence to another one of it, or into the next one.
-    const ends = await frame.evaluate(
-      (where) => {
-        const texts = [...document.querySelectorAll("main > p")];
-        const at = Math.floor(where[0]! * texts.length);
-        const placeIn = (element: Element, share: number) => {
-          const walk = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-          const boxes: DOMRect[] = [];
-          for (let node = walk.nextNode(); node; node = walk.nextNode())
-            for (let at = 0; at < node.textContent!.length; at++) {
-              const range = document.createRange();
-              range.setStart(node, at);
-              range.setEnd(node, at + 1);
-              const box = range.getBoundingClientRect();
-              if (box.width > 0) boxes.push(box);
-            }
-          const box = boxes[Math.floor(share * boxes.length)];
-          return box && [box.x + box.width / 2, box.y + box.height / 2];
-        };
-        const next = where[3]! < 0.2 ? at + 1 : at;
-        const from = placeIn(texts[at]!, where[1]!);
-        const to = placeIn(texts[next] ?? texts[at]!, where[2]!);
-        return from && to && { from, to, width: innerWidth };
-      },
-      [random(), random(), random(), random()],
-    );
-    const key = oneOf(["Delete", "q"]);
-    if (!ends) continue;
-    const { from, to, width } = ends;
+    const at = upTo(SENTENCES.length);
+    const from = await letterAt(frame, at, random());
+    const to = await letterAt(frame, random() < 0.2 ? at + 1 : at, random());
+    if (!from || !to) continue;
     if (Math.hypot(from[0]! - to[0]!, from[1]! - to[1]!) < 24) continue;
-    const outer = (await page
-      .getByTestId("studio-frame")
-      .locator("iframe")
-      .boundingBox())!;
-    const scale = outer.width / width;
-    const onScreen = ([x, y]: number[]) =>
-      [outer.x + x! * scale, outer.y + y! * scale] as const;
+    const place = await onScreen(page, frame);
     const before = drawn();
-    await page.mouse.move(...onScreen(from));
+    await page.mouse.move(...place(from));
     await page.mouse.down();
-    await page.mouse.move(...onScreen(to), { steps: 6 });
+    await page.mouse.move(...place(to), { steps: 6 });
     await page.mouse.up();
-    let was: Awaited<ReturnType<typeof typedIn>> = null;
-    await expect
-      .poll(
-        async () => {
-          was = await typedIn(frame);
-          return (
-            was !== null || (await status(page).textContent()) === NOT_TYPED
-          );
-        },
-        `${drags}: ${JSON.stringify(ends)}`,
-      )
-      .toBe(true);
-    // A moment later the highlight is what the next key takes.
-    await page.waitForTimeout(50);
-    was = await typedIn(frame);
-    await page.keyboard.press(key);
-    await page.keyboard.press("Enter");
-    const { shown = "" } = (was as { shown: string } | null) ?? {};
-    const letters = shown.replace(/\s/g, "");
-    const said = JSON.stringify({ seed: SEED, turn, shown, key, before });
-    if (was) expect(letters, said).not.toBe("");
-    // Every word is its own, so few letters stand in more than one place.
-    const wanted: string[] = [];
-    for (let at = before.indexOf(letters); at >= 0 && was;) {
-      const rest = before.slice(at + letters.length);
-      wanted.push(before.slice(0, at) + (key === "q" ? "q" : "") + rest);
-      at = before.indexOf(letters, at + 1);
+    await onlyThatGoes(
+      page,
+      frame,
+      before,
+      `TYPING_SEED=${SEED}, drag ${turn} in ${at}, ${from} to ${to}`,
+    );
+  }
+});
+
+test("any word double clicked, its sentence chosen first or not: only what is painted goes from the files, or nothing does and a line says why", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  for (let turn = 0; turn < 24; turn++) {
+    const frame = await frameOf(page);
+    const at = upTo(SENTENCES.length);
+    const letter = await letterAt(frame, at, random());
+    const first = await letterAt(frame, at, 0);
+    if (!letter || !first) continue;
+    const place = await onScreen(page, frame);
+    const before = drawn();
+    const isChosen = random() < 0.7;
+    if (isChosen) {
+      await page.mouse.click(...place(first));
+      await expect(page.getByTestId("studio-inspector")).toBeVisible();
+      await page.waitForTimeout(600);
     }
-    if (was) await expect.poll(() => wanted.includes(drawn()), said).toBe(true);
-    await page.waitForTimeout(100);
-    expect(was ? wanted : [before], said).toContain(drawn());
-    await drawnNow(page);
-    await ready(page);
-    // A chosen block is moved by a drag that leaves it: none is chosen.
-    await page.keyboard.press("Escape");
-    await expect(page.getByTestId("studio-inspector")).toBeHidden();
+    const pace = oneOf([30, 90, 220]);
+    const clicks = random() < 0.8 ? 2 : 3;
+    await page.mouse.move(...place(letter));
+    for (let clickCount = 1; clickCount <= clicks; clickCount++) {
+      await page.mouse.down({ clickCount });
+      await page.mouse.up({ clickCount });
+      if (clickCount < clicks) await page.waitForTimeout(pace);
+    }
+    await onlyThatGoes(
+      page,
+      frame,
+      before,
+      `TYPING_SEED=${SEED}, ${clicks} clicks ${pace} ms apart, turn ${turn} in ${at}, at ${letter}, ${isChosen ? "chosen" : "not chosen"}`,
+    );
   }
 });

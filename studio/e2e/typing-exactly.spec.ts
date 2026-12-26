@@ -5,10 +5,16 @@ import {
   boxOf,
   click,
   doubleClick,
+  heading,
   highlighted,
   highlightedExactly,
   middle,
+  drag,
+  NOT_TYPED,
+  press,
   status,
+  threeClicks,
+  typing,
   view,
 } from "./bookshop.ts";
 
@@ -20,8 +26,10 @@ import {
 const PAGE = "src/pages/exactly.html";
 const CARD = "src/components/shelf-card/shelf-card.html";
 const BRAND = "src/components/brand-name/brand-name.html";
-const { files, original, nothingChanged, show } = bookshop(PORT + 90, {
-  [PAGE]: `<!doctype html>
+const { files, original, nothingChanged, onlyChanged, show } = bookshop(
+  PORT + 90,
+  {
+    [PAGE]: `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -57,74 +65,24 @@ Tue   <site-name></site-name>  zero</pre>
   </body>
 </html>
 `,
-  [CARD]: `<article data-testid="shelf-card">
+    [CARD]: `<article data-testid="shelf-card">
   <h3 data-bascik-prop-title>Untitled</h3>
   <p>By <b data-bascik-prop-author>someone</b> of this shop</p>
   <p><span data-bascik-slot></span></p>
 </article>
 `,
-  [BRAND]: "<strong>Ferry Books</strong>\n",
-  "src/components/crest-mark/crest-mark.html": "<strong>Crest</strong>\n",
-  "src/components/star-mark/star-mark.html": "<b>*</b>\n",
-  "src/components/no-words/no-words.html": "<!-- Nothing yet. -->\n",
-  "src/components/site-name/site-name.html": "Lantern\n",
-  "src/components/this-year/this-year.html": `<script data-bascik-build type="text/typescript">
+    [BRAND]: "<strong>Ferry Books</strong>\n",
+    "src/components/crest-mark/crest-mark.html": "<strong>Crest</strong>\n",
+    "src/components/star-mark/star-mark.html": "<b>*</b>\n",
+    "src/components/no-words/no-words.html": "<!-- Nothing yet. -->\n",
+    "src/components/site-name/site-name.html": "Lantern\n",
+    "src/components/this-year/this-year.html": `<script data-bascik-build type="text/typescript">
   export default () => "2031";
 </script>
 `,
-  "src/components/by-line/by-line.html": "by <b>Ann</b>\n",
-});
-
-const NOT_TYPED =
-  "These words can't be typed here. Ask your assistant to change them.";
-const typing = (page: Page) =>
-  view(page).locator('[contenteditable="plaintext-only"]');
-const press = async (page: Page, ...keys: string[]) => {
-  for (const key of keys) await page.keyboard.press(key);
-};
-
-/** Only this is new in the site's files, now and a little later. */
-async function onlyChanged(page: Page, file: string, from: string, to: string) {
-  const before = original();
-  expect(before[file], `in ${file}`).toContain(from);
-  const after = { ...before, [file]: before[file]!.replace(from, () => to) };
-  await expect.poll(files).toEqual(after);
-  await page.waitForTimeout(300);
-  expect(files()).toEqual(after);
-  await expect(status(page)).toHaveText("");
-}
-
-/** Drag from the first of these words to the last, beginning this many of the
- * page's pixels before them, or backwards, beginning as many after them. */
-async function drag(
-  page: Page,
-  words: string | [from: string, to: string],
-  { before = 0, back = false } = {},
-) {
-  const [first, last] = typeof words === "string" ? [words, words] : words;
-  const from = await boxOf(page, first);
-  const by = before * from.scale;
-  const to = await boxOf(page, last);
-  const left = [from.x, from.y + from.height / 2] as const;
-  const right = [to.x + to.width, to.y + to.height / 2] as const;
-  await page.mouse.move(
-    ...(back
-      ? ([right[0] + by, right[1]] as const)
-      : ([left[0] - by, left[1]] as const)),
-  );
-  await page.mouse.down();
-  await page.mouse.move(...(back ? left : right), { steps: 12 });
-  await page.mouse.up();
-}
-
-async function threeClicks(page: Page, word: string, pace: number) {
-  await page.mouse.move(...middle(await boxOf(page, word)));
-  for (const clickCount of [1, 2, 3]) {
-    await page.mouse.down({ clickCount });
-    await page.mouse.up({ clickCount });
-    await page.waitForTimeout(pace);
-  }
-}
+    "src/components/by-line/by-line.html": "by <b>Ann</b>\n",
+  },
+);
 
 test.beforeEach(({ page }) => show(page, "exactly.html"));
 
@@ -225,11 +183,12 @@ for (const back of [false, true])
     await expect.poll(files).toEqual(original());
   });
 
-test("a drag that begins on an icon, or a few pixels left of a text, highlights its words", async ({
+test("a drag that begins on an icon, or up to 8 pixels of the screen left of a text, highlights its words", async ({
   page,
 }) => {
   const box = await boxOf(page, "A quiet");
-  await page.mouse.move(box.x - 6 * box.scale, box.y + box.height / 2);
+  expect(box.scale).toBeLessThan(0.7);
+  await page.mouse.move(box.x - 7.5, box.y + box.height / 2);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width, box.y + box.height / 2, {
     steps: 8,
@@ -389,6 +348,46 @@ for (const [what, word] of [
     await nothingChanged(page, 0);
   });
 
+for (const before of [1, 4, 7.5])
+  test(`a drag that begins ${before} px left of words that are not typed there says so`, async ({
+    page,
+  }) => {
+    const { x, y, width, height } = await boxOf(page, "Between");
+    await page.mouse.move(x - before, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width, y + height / 2, { steps: 8 });
+    await page.mouse.up();
+    await expect(status(page)).toHaveText(NOT_TYPED);
+    await expect(typing(page)).toHaveCount(0);
+  });
+
+test("four words of one sentence changed at once one after another are all saved", async ({
+  page,
+}) => {
+  for (const [word, typed] of [
+    ["noon", "nine"],
+    ["call", "ring"],
+    ["Read", "See"],
+    ["journal", "paper"],
+  ] as const) {
+    // Made again when the page was gone between the two clicks: the line says so.
+    await expect(async () => {
+      await doubleClick(page, word);
+      await expect(typing(page)).toHaveCount(1, { timeout: 500 });
+      expect(await highlighted(page)).toBe(word);
+    }).toPass();
+    await page.keyboard.type(typed, { delay: 40 });
+    await press(page, "Enter");
+    await page.waitForTimeout(50);
+  }
+  await onlyChanged(
+    page,
+    PAGE,
+    'Read <a href="/journal">our journal</a>, or <strong>call us</strong> <em>any day</em> before noon.',
+    'See <a href="/journal">our paper</a>, or <strong>ring us</strong> <em>any day</em> before nine.',
+  );
+});
+
 /* ---- Keys ---- */
 
 for (const [what, open, keys, from, to] of [
@@ -502,6 +501,113 @@ test("Undo while typing takes back all the letters typed in one go, and the word
   await expect(typing(page)).toHaveText("A quiet shop by the river");
   await press(page, "Enter");
   await nothingChanged(page, 0);
+});
+
+test("Undo while typing highlights again what was, a new change ends Redo, and a pause ends a step", async ({
+  page,
+}) => {
+  await doubleClick(page, "quiet");
+  await expect(typing(page)).toHaveCount(1);
+  await page.keyboard.type("calm");
+  await press(page, "ControlOrMeta+z");
+  expect(await highlighted(page)).toBe("quiet");
+  await page.keyboard.type("big");
+  await press(page, "ControlOrMeta+Shift+z");
+  await expect(typing(page)).toHaveText("A big shop by the river");
+  await page.waitForTimeout(1100);
+  await page.keyboard.type("ger");
+  await press(page, "ControlOrMeta+z");
+  await expect(typing(page)).toHaveText("A big shop by the river");
+  await press(page, "Enter");
+  await onlyChanged(page, PAGE, "quiet", "big");
+});
+
+test("a highlight made backwards and cut grows and shrinks at the end it was made to", async ({
+  page,
+}) => {
+  await drag(page, ["qvist", "this shop"], { back: true });
+  await expect(typing(page)).toHaveCount(1);
+  expect(await highlighted(page)).toBe("of this shop");
+  await press(page, "Shift+ArrowRight");
+  expect(await highlighted(page)).toBe("f this shop");
+});
+
+test("a spelling correction takes the place of its word", async ({ page }) => {
+  await doubleClick(page, "quiet");
+  await expect(typing(page)).toHaveCount(1);
+  await press(page, "ArrowRight");
+  // What the browser says when a correction is chosen in its own menu.
+  await typing(page).evaluate((element) => {
+    const text = [...element.childNodes].find((node) =>
+      node.textContent!.includes("quiet"),
+    )!;
+    const startOffset = text.textContent!.indexOf("quiet");
+    const word = new StaticRange({
+      startContainer: text,
+      startOffset,
+      endContainer: text,
+      endOffset: startOffset + "quiet".length,
+    });
+    element.dispatchEvent(
+      new InputEvent("beforeinput", {
+        inputType: "insertReplacementText",
+        data: "quite",
+        targetRanges: [word],
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await press(page, "Enter");
+  await onlyChanged(page, PAGE, "quiet", "quite");
+});
+
+test("a press on a component in the text being typed in keeps the words and leaves it", async ({
+  page,
+}) => {
+  await doubleClick(page, "friend");
+  await expect(typing(page)).toHaveCount(1);
+  await page.keyboard.type("lover");
+  await click(page, "Ferry");
+  await expect(typing(page)).toHaveCount(0);
+  await onlyChanged(page, PAGE, "friend of", "lover of");
+});
+
+test("a chosen icon stays chosen when the words beside it were typed in", async ({
+  page,
+}) => {
+  const icon = (await view(page).locator("p svg").first().boundingBox())!;
+  await page.mouse.click(icon.x + 2, icon.y + 2);
+  await expect(heading(page)).toBeVisible();
+  const chosen = await heading(page).textContent();
+  const end = await boxOf(page, "chime");
+  await page.mouse.move(icon.x + 2, icon.y + icon.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + end.width, end.y + end.height / 2, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  await expect(typing(page)).toHaveCount(1);
+  await press(page, "Enter");
+  await expect(typing(page)).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await expect(heading(page)).toHaveText(chosen!);
+});
+
+test("Enter that is an input method's own does not end typing", async ({
+  page,
+}) => {
+  await doubleClick(page, "quiet");
+  await expect(typing(page)).toHaveCount(1);
+  // Safari says so by this code alone.
+  const session = await page.context().newCDPSession(page);
+  await session.send("Input.dispatchKeyEvent", {
+    type: "rawKeyDown",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 229,
+  });
+  await expect(typing(page)).toHaveCount(1);
 });
 
 test("a sentence left with only an icon takes new words", async ({ page }) => {
