@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { PORT } from "../playwright.config.ts";
 import {
   bookshop,
+  boxOf,
   click,
   doubleClick,
   drag,
@@ -47,12 +48,14 @@ const { files, original, nothingChanged, onlyChanged, show } = bookshop(
       <button type="button"><svg width="24" height="24"><circle cx="12" cy="12" r="5" /></svg> Reserve today</button>
       <p>Ring <svg width="24" height="24"><circle cx="12" cy="12" r="5" /></svg> ahead</p>
       <p>&copy; <script data-bascik-build type="text/typescript">export default () => "2044";</script> Fern Quill, made with <b>care</b>.</p>
+      <p>Ask at <front-desk></front-desk>, please.</p>
       <ul><li><a href="/m">Maps</a></li></ul>
     </main>
   </body>
 </html>
 `,
     "src/components/close-time/close-time.html": "six o'clock\n",
+    "src/components/front-desk/front-desk.html": "the desk <b></b>\n",
     "src/components/new-tab/new-tab.html":
       '<a href="/n">our notes<span class="hidden"> (new tab)</span></a>\n',
     "src/components/brand-name/brand-name.html":
@@ -222,4 +225,14 @@ test("words typed at the end of a link that is all of its text are drawn in it",
   await expect(view(page).locator('a[href="/m"]')).toHaveText("Maps here");
   await press(page, "Enter");
   await onlyChanged(page, PAGE, "Maps</a>", "Maps here</a>");
+});
+
+test("a component that draws an empty element: no word moves as the sentence opens", async ({
+  page,
+}) => {
+  const before = await boxOf(page, "please");
+  await doubleClick(page, "please");
+  await expect(typing(page)).toHaveText("Ask at the desk , please.");
+  expect(await highlighted(page)).toBe("please");
+  expect((await boxOf(page, "please")).x).toBeCloseTo(before.x, 1);
 });

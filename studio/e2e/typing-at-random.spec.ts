@@ -297,9 +297,14 @@ async function onlyThatGoes(
   expect(isRight(), `${said}\nnow: ${drawn()}`).toBe(true);
   await drawnNow(page);
   await ready(page);
-  // A chosen block is moved by a drag that leaves it: none is chosen.
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("studio-inspector")).toBeHidden();
+  // A chosen block is moved by a drag that leaves it: none is chosen. (A page
+  // that is being drawn again does not hear the key.)
+  await expect(async () => {
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("studio-inspector")).toBeHidden({
+      timeout: 500,
+    });
+  }).toPass();
 }
 
 /** Where a place in the page is on the screen. */

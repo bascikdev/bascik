@@ -301,7 +301,8 @@
           set(node, text, (at) => moved[at]);
         } else if (node.localName === "br") endLine();
         else if (isElement(node) && isPart(node)) read(node);
-        else if (isElement(node)) {
+        else if (isElement(node) && node.getBoundingClientRect().width > 0) {
+          // (One that takes no room does not part two spaces.)
           atStart = false;
           spaced = null;
         }
