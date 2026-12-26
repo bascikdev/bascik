@@ -23,6 +23,7 @@ import { findScriptEnd } from "./html-scanner.ts";
 /** `</style` as the browser reads it, or at the end, where text may follow. */
 const STYLE_END = /<\/(s)(?=tyle(?:[\t\n\f\r />]|$))/gi;
 
+/** The same for a script: `</script` at the end of a comment can meet its `</script>` with nothing between. */
 const SCRIPT_END = /<\/script(?:[\t\n\f\r />]|$)/i;
 const SCRIPT_TAG = /<(\/?)(s)(?=cript(?:[\t\n\f\r />]|$))/gi;
 

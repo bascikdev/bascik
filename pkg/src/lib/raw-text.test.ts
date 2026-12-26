@@ -146,10 +146,18 @@ describe("scriptText", () => {
     ).toEqual(value);
   });
 
+  // In `</script</script>` the first is no end tag, so unescaped the second
+  // would close the inner script and leave the element open.
+  it("ends at its own end tag when that follows a last </script at once", () => {
+    const text = scriptText("// <!--<script></script");
+    expect(onlyText(`<script>${text}</script>`)).toBe(text);
+  });
+
   it("is one <script> with the same code, whatever the text", () => {
     fc.assert(
       fc.property(pieces("script"), (js) => {
         const text = scriptText(js);
+        expect(onlyText(`<script>${text}</script>`)).toBe(text);
         expect(onlyText(`<script>${text}\n</script>`)).toBe(`${text}\n`);
         expect(text.replaceAll("\\u0073", "s").replaceAll("\\u0053", "S")).toBe(
           js,

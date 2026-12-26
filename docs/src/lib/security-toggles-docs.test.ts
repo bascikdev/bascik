@@ -477,8 +477,14 @@ describe("plain words for a reader who is not a security expert", () => {
     const row = config
       .split("\n")
       .find((l) => l.startsWith("| `blockCodeBindings`"))!;
-    expect(plain(row)).toMatch(/<\/script/);
     const off = plain(sectionOf(security, /^Turning protections off$/));
-    expect(off).toMatch(/<\/script[^.]*written as an escape/);
+    // `<script` counts too: after a `<!--` it keeps the element from ending.
+    expect(plain(row)).toMatch(
+      /escaped in every <\/script, <script or <\/style/,
+    );
+    for (const text of [off, plain(read("content/props.md"))])
+      expect(text).toMatch(
+        /each <\/script and <script \(or <\/style\) is then written as an escape/,
+      );
   });
 });

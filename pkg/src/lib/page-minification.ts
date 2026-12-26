@@ -13,6 +13,7 @@ import {
   type ScriptElementParts,
 } from "./output-directives.ts";
 import { scriptText, styleText } from "./raw-text.ts";
+import { decodeSource } from "./source-text.ts";
 
 type AsyncMinifier = (code: string) => Promise<string>;
 
@@ -79,7 +80,7 @@ export const resolveInlineStylesHtml = async (): Promise<string> => {
     inlineStyles.map(async (filePath) => {
       let css: string;
       try {
-        css = (await readFile(filePath)).toString();
+        css = decodeSource(await readFile(filePath));
       } catch (error) {
         console.warn(
           "[bascik] inlineStyles: could not read %s:",
