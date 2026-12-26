@@ -763,7 +763,7 @@ export const MUTATIONS: readonly Mutation[] = [
     ],
     kind: "survives",
     caughtBy: [],
-    why: 'every path into processing.ts here is relative ("src/pages/..."): chokidar watches the relative directory.pages (watch.ts:422-428) and listPages joins it (file-system.ts:563), so both forms never meet; processing-build.test.ts covers aliases',
+    why: 'every path into processing.ts here is relative ("src/pages/..."): chokidar watches the relative directory.pages (watch.ts:437-443) and listPages joins it (file-system.ts:563), so both forms never meet; processing-build.test.ts covers aliases',
   },
   {
     id: "component-edit-no-invalidate",
@@ -805,7 +805,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-ignores-template-routes",
     guard:
-      "removePage deletes a template's recorded routes from dist/ (processing.ts:1906-1931)",
+      "removePage deletes a template's recorded routes from dist/ (processing.ts:1906-1932)",
     file: "processing.ts",
     edits: [
       [
@@ -954,7 +954,7 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: "delete-no-rm",
-    guard: "removePage deletes a static page's dist/ file (processing.ts:1933)",
+    guard: "removePage deletes a static page's dist/ file (processing.ts:1934)",
     file: "processing.ts",
     edits: [
       [
@@ -1021,7 +1021,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-off-queue",
     guard:
-      "removePage removes the page's dist/ file only after the writes already queued for it (processing.ts:1909-1910)",
+      "removePage removes the page's dist/ file only after the writes already queued for it (processing.ts:1910-1911)",
     file: "processing.ts",
     edits: [
       [
@@ -1038,12 +1038,12 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-no-register",
     guard:
-      "removePage registers its dist/ removal on the page's queue, so a write queued after it waits for it (processing.ts:1941)",
+      "removePage registers its dist/ removal on the page's queue, so a write queued after it waits for it (processing.ts:1942)",
     file: "processing.ts",
     edits: [["  pageProcessingQueues.set(absolutePagePath, removal);\n", ""]],
     kind: "survives",
     caughtBy: [],
-    why: "a write queued after a delete comes from a job that claimed after it, so it read the page again: here only a re-create's full rebuild. If the removal lands after that write, the delete's own trailing full rebuild (watch.ts:456-463) writes the page again, so dist/ settles the same; DistDeletedStaysDeleted does not apply once the page exists again, and memory and dist/ disagree only for a moment",
+    why: "a write queued after a delete comes from a job that claimed after it, so it read the page again: here only a re-create's full rebuild. If the removal lands after that write, the delete's own trailing full rebuild (watch.ts:423-430) writes the page again, so dist/ settles the same; DistDeletedStaysDeleted does not apply once the page exists again, and memory and dist/ disagree only for a moment",
   },
   {
     id: "delete-memory-late",
@@ -1084,7 +1084,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-keeps-template-routes",
     guard:
-      "removePage forgets a deleted template's routes (processing.ts:1929-1931)",
+      "removePage forgets a deleted template's routes (processing.ts:1930-1932)",
     file: "processing.ts",
     edits: [
       [
@@ -1094,12 +1094,12 @@ export const MUTATIONS: readonly Mutation[] = [
     ],
     kind: "survives",
     caughtBy: [],
-    why: "templateToGeneratedRelativePaths is read only by removePage (processing.ts:1907-1908, 1917-1918), the zero-routes cleanup in expandPageToJobs (479-485) and route pruning (525-532). Keeping a deleted template's entry only lets a later removePage of it (the end of boot's, watch.ts:410) remove dist/post.html again, behind the writes already queued for the page; removePage waits for those writes, so none of them is left behind either way and no rule or count changes. With one route that never changes, pruning finds nothing to remove",
+    why: "templateToGeneratedRelativePaths is read only by removePage (processing.ts:1908-1909, 1918-1919), the zero-routes cleanup in expandPageToJobs (479-485) and route pruning (525-532). Keeping a deleted template's entry only lets a later removePage of it (the end of boot's, watch.ts:411) remove dist/post.html again, behind the writes already queued for the page; removePage waits for those writes, so none of them is left behind either way and no rule or count changes. With one route that never changes, pruning finds nothing to remove",
   },
   {
     id: "delete-reads-routes-after-wait",
     guard:
-      "removePage reads a template's routes when it is deleted, before it waits for the page's queued writes, and forgets them only while they are still the deleted template's (processing.ts:1907-1908, 1929-1931)",
+      "removePage reads a template's routes when it is deleted, before it waits for the page's queued writes, and forgets them only while they are still the deleted template's (processing.ts:1908-1909, 1930-1932)",
     file: "processing.ts",
     edits: [
       [
@@ -1118,7 +1118,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "delete-owns-no-later-routes",
     guard:
-      "removePage also removes the routes an older job recorded while the removal waited, when nothing has claimed the page since the delete (processing.ts:1919-1923)",
+      "removePage also removes the routes an older job recorded while the removal waited, when nothing has claimed the page since the delete (processing.ts:1920-1924)",
     file: "processing.ts",
     edits: [
       [
@@ -1133,7 +1133,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "page-queue-alias",
     guard:
-      "the page queues and the template route record treat relative and absolute aliases of a page as one key (processing.ts:1951-1966)",
+      "the page queues and the template route record treat relative and absolute aliases of a page as one key (processing.ts:1973-1988)",
     file: "processing.ts",
     edits: [
       [
@@ -1301,7 +1301,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "watch-end-of-boot-removal",
     guard:
-      "the end of boot removes the pages deleted during boot (watch.ts:410), seen by the check's mirror excerpts",
+      "the end of boot removes the pages deleted during boot (watch.ts:411), seen by the check's mirror excerpts",
     file: "watch.ts",
     edits: [
       [
@@ -1316,7 +1316,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "mirror-end-of-boot-removal",
     guard:
-      "the end of boot removes pages deleted during boot (watch.ts:408-412), applied to the check's mirror",
+      "the end of boot removes pages deleted during boot (watch.ts:409-413), applied to the check's mirror",
     file: "mirror",
     edits: [],
     kind: "survives",

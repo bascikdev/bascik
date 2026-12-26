@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   batch: vi.fn(),
   all: vi.fn(),
   remove: vi.fn(),
+  gone: vi.fn(),
   deps: vi.fn(),
   components: vi.fn(),
   planPages: vi.fn(),
@@ -70,6 +71,7 @@ vi.mock("./processing.ts", () => ({
   processPageBatch: mocks.batch,
   checkComponentsLoad: mocks.checkComponents,
   removePage: mocks.remove,
+  pagesGoneFrom: mocks.gone,
 }));
 // Every member watch-source.ts and pages-root-removal.ts read. A missing one
 // throws inside the watcher, where the error becomes a "watch error" log line
@@ -140,6 +142,7 @@ beforeEach(() => {
     mocks.copy,
   ])
     mock.mockReset().mockResolvedValue(undefined);
+  mocks.gone.mockReset().mockReturnValue([]);
   mocks.clear.mockReset();
   mocks.invalidateComponents.mockReset();
   mocks.deps.mockReset().mockReturnValue([alias("consumer.html")]);
@@ -285,6 +288,34 @@ describe("source observer and phase queue integration", () => {
           [inPages("books/emma.html")],
         ]),
       );
+      expect(said.mock.calls).toEqual([[inPages("books/emma.html")]]);
+    } finally {
+      eventEmitter.off("file-removed", said);
+    }
+  });
+
+  // Chokidar drops a new page it has not reported yet when its folder goes, but
+  // the rescan of the new folder may have built it already.
+  it("a page of a deleted folder that gets no event of its own is removed with it", async () => {
+    const said = vi.fn();
+    eventEmitter.on("file-removed", said);
+    try {
+      await watchSourceCycles(vi.fn());
+      eventEmitter.emit("boot-done");
+      watcher.emit("all", "addDir", inPages("books"));
+      await vi.advanceTimersByTimeAsync(50);
+      mocks.all.mockClear();
+      mocks.remove.mockClear();
+      mocks.gone.mockImplementation((folder: string) =>
+        folder === inPages("books") ? [inPages("books/emma.html")] : [],
+      );
+      watcher.emit("all", "unlinkDir", inPages("books"));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(mocks.remove.mock.calls).toEqual([
+        [inPages("books")],
+        [inPages("books/emma.html")],
+      ]);
+      expect(mocks.all).toHaveBeenCalledOnce();
       expect(said.mock.calls).toEqual([[inPages("books/emma.html")]]);
     } finally {
       eventEmitter.off("file-removed", said);

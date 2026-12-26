@@ -4,10 +4,11 @@ import { relative, resolve } from "node:path";
 import { isSameOrInside } from "./path-containment.ts";
 import { fileURLToPath } from "node:url";
 import type { FSWatcher } from "chokidar";
-import { loadChokidar } from "./dev-watcher.ts";
+import { loadChokidar, UNLINK_HOLD_MS } from "./dev-watcher.ts";
 import { isComponentSourceFile } from "./components.ts";
 import {
   pageProcessing,
+  pagesGoneFrom,
   processAllPages,
   processPagesDependentOnFile,
   processPagesImportingStylesheet,
@@ -219,7 +220,7 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
   });
 
   const watchOptions: NonNullable<Parameters<typeof chokidar.watch>[1]> = {
-    atomic: true,
+    atomic: UNLINK_HOLD_MS,
     awaitWriteFinish: {
       stabilityThreshold: 100,
       pollInterval: 20,
@@ -414,6 +415,20 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
       await rebuildAllPages();
       removed.forEach(publishFileRemoved);
     };
+    const onPageUnlink = (path: string): void => {
+      clearBuildScriptCaches(path);
+      const bootRunning = !initialScanDone;
+      if (bootRunning) pagesRemovedDuringBoot.add(path);
+      const startedAt = performance.now();
+      void removePage(path)
+        .then(async () => {
+          if (bootRunning) return;
+          await rebuildAllPages();
+          publishFileRemoved(path);
+        })
+        .catch(onWatchError)
+        .finally(() => rebuilt(path, startedAt));
+    };
     await new Promise<void>((resolve, reject) => {
       // A failure before `ready` rejects boot; later ones are logged.
       let ready = false;
@@ -448,23 +463,17 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
               .catch(onWatchError)
               .finally(() => rebuilt(path, startedAt));
           })
-          .on("unlink", (path: string, _stats?: Stats) => {
-            clearBuildScriptCaches(path);
-            const bootRunning = !initialScanDone;
-            if (bootRunning) pagesRemovedDuringBoot.add(path);
-            const startedAt = performance.now();
-            void removePage(path)
-              .then(async () => {
-                if (bootRunning) return;
-                await rebuildAllPages();
-                publishFileRemoved(path);
-              })
-              .catch(onWatchError)
-              .finally(() => rebuilt(path, startedAt));
+          .on("unlink", onPageUnlink)
+          .on("unlinkDir", (path: string, _stats?: Stats) => {
+            handleUnlinkDir(path);
+            // The folder is reported at once and its pages after the hold,
+            // except one whose own `add` was still held back: chokidar drops
+            // that one without a word, and a rebuild may have built it.
+            setTimeout(
+              () => pagesGoneFrom(path).forEach(onPageUnlink),
+              UNLINK_HOLD_MS,
+            );
           })
-          .on("unlinkDir", (path: string, _stats?: Stats) =>
-            handleUnlinkDir(path),
-          )
           .on("ready", () => {
             ready = true;
             pagesWatcherReady = true;

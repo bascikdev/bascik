@@ -16,6 +16,7 @@ import {
   processPagesDependentOnFile,
   processPagesImportingStylesheet,
   removePage,
+  pagesGoneFrom,
   pageWriteIdle,
 } from "./processing.ts";
 import { collectAllScriptDeps } from "./build-scripts.ts";
@@ -2909,6 +2910,37 @@ describe("monotonic dev publication & concurrency overlap", () => {
 
     // Must NOT store or resurrect the removed page
     expect(mem.storePage).toHaveBeenCalledTimes(storeCountAfterDelete);
+  });
+
+  it("names the pages of a deleted folder that nothing has removed, stored or still building", async () => {
+    const folder = resolve(process.cwd(), "src/pages/gone-folder");
+    const stored = resolve(folder, "stored.html");
+    const building = resolve(folder, "building.html");
+    const outside = resolve(process.cwd(), "src/pages/gone-folder-2/a.html");
+    const html =
+      "<!DOCTYPE html><html><head></head><body><h1>GONE</h1></body></html>";
+    vi.mocked(readFile).mockResolvedValue(html);
+    await processPageBatch([stored, outside], {});
+    const read = Promise.withResolvers<string>();
+    vi.mocked(readFile).mockImplementation(() => read.promise);
+    const batch = processPageBatch([building], {});
+
+    // None of these files is on disk. A page of another folder is not named.
+    expect(pagesGoneFrom(folder)).toEqual([stored, building]);
+
+    await removePage(stored);
+    await removePage(building);
+    expect(pagesGoneFrom(folder)).toEqual([]);
+    vi.mocked(mem.storePage).mockClear();
+    read.resolve(html);
+    await batch;
+    expect(mem.storePage).not.toHaveBeenCalled();
+
+    // Written again, it is a page like any other.
+    vi.mocked(readFile).mockResolvedValue(html);
+    await processPageBatch([stored], {});
+    expect(pagesGoneFrom(folder)).toEqual([stored]);
+    await removePage(stored);
   });
 
   it("drops stale worker completion if newer direct transpile finished first", async () => {

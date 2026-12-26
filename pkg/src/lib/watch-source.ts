@@ -1,6 +1,6 @@
 import { basename, resolve } from "node:path";
 import { isSameOrInside } from "./path-containment.ts";
-import { loadChokidar } from "./dev-watcher.ts";
+import { loadChokidar, UNLINK_HOLD_MS } from "./dev-watcher.ts";
 import { BascikConfig } from "./config.ts";
 import { eventEmitter, registerShutdownHandler } from "./events.ts";
 import { createSourceCycle } from "./source-cycle.ts";
@@ -20,6 +20,7 @@ import { mem } from "./mem.ts";
 import { getHttpPath } from "./paths.ts";
 import {
   checkComponentsLoad,
+  pagesGoneFrom,
   processAllPages,
   processPageBatch,
   removePage,
@@ -35,9 +36,6 @@ import { createSourceWatchIgnore, sourceWatchRoot } from "./watch-root.ts";
 import { privateDirFor } from "./private-dir.ts";
 import { createPagesRootRemoval } from "./pages-root-removal.ts";
 import { createUnreadableWatchFolders } from "./watch-permission.ts";
-
-/** How long the watcher holds a file's `unlink`, in case an editor is replacing the file. */
-const UNLINK_HOLD_MS = 100;
 
 /** One filesystem observer owns source/exec overlap, including page edits.
  * Outputs are ignored unconditionally. No timestamp or self-write heuristic
@@ -227,6 +225,16 @@ export const watchSourceCycles = async (
               if (kind === "unlink") await deleteDistFile(path);
               else await copyReplicatePath(path, BascikConfig.directory.out);
               publish("asset-changed");
+            }
+          }
+          // The cycle waited for the events of a deleted folder's files (see
+          // `enqueue` below), but a page whose own `add` was still held back
+          // gets none, and the rescan of a new folder may have built it.
+          for (const folder of paths) {
+            if (batchChanges.get(folder) !== "unlinkDir") continue;
+            for (const page of pagesGoneFrom(folder)) {
+              await removePage(page);
+              removedPages.add(page);
             }
           }
           // Nothing to compile from a removed pages folder, and a compile

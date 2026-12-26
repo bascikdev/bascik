@@ -15,6 +15,7 @@ const {
   mockPageProcessing,
   mockProcessAllPages,
   mockRemovePage,
+  mockPagesGoneFrom,
   mockSelectivelyProcessPages,
   mockSelectivelyProcessPagesForWatchPath,
   mockProcessPagesImportingStylesheet,
@@ -44,6 +45,7 @@ const {
   const mockPageProcessing = vi.fn().mockResolvedValue(undefined);
   const mockProcessAllPages = vi.fn().mockResolvedValue(undefined);
   const mockRemovePage = vi.fn().mockResolvedValue(undefined);
+  const mockPagesGoneFrom = vi.fn((_folder: string): string[] => []);
   const mockSelectivelyProcessPages = vi.fn().mockResolvedValue(undefined);
   const mockSelectivelyProcessPagesForWatchPath = vi
     .fn()
@@ -97,6 +99,7 @@ const {
     mockPageProcessing.mockReset().mockResolvedValue(undefined);
     mockProcessAllPages.mockReset().mockResolvedValue(undefined);
     mockRemovePage.mockReset().mockResolvedValue(undefined);
+    mockPagesGoneFrom.mockReset().mockReturnValue([]);
     mockSelectivelyProcessPages.mockReset().mockResolvedValue(undefined);
     mockSelectivelyProcessPagesForWatchPath
       .mockReset()
@@ -136,6 +139,7 @@ const {
     mockPageProcessing,
     mockProcessAllPages,
     mockRemovePage,
+    mockPagesGoneFrom,
     mockSelectivelyProcessPages,
     mockSelectivelyProcessPagesForWatchPath,
     mockProcessPagesImportingStylesheet,
@@ -176,6 +180,7 @@ vi.mock("./processing.js", () => ({
   processPagesImportingStylesheet: mockProcessPagesImportingStylesheet,
   processPagesDependentOnFile: mockProcessPagesDependentOnFile,
   removePage: mockRemovePage,
+  pagesGoneFrom: mockPagesGoneFrom,
   selectivelyProcessPages: mockSelectivelyProcessPages,
   selectivelyProcessPagesForWatchPath: mockSelectivelyProcessPagesForWatchPath,
   stopPagePools: mockStopPagePools,
@@ -964,6 +969,32 @@ describe("watchFiles – html page watcher (watcher 1) unlinkDir", () => {
     const handler = getHandler(1, "unlinkDir");
     handler?.("/path/to/dir");
     expect(deleteDistDir).toHaveBeenCalledWith("/path/to/dir");
+  });
+
+  // Chokidar drops a new page it has not reported yet when its folder goes:
+  // the folder's own event is the only one.
+  it("removes a page of the deleted folder that gets no 'unlink', after the hold of those that do", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(processAllPages).mockClear();
+      mockPagesGoneFrom.mockImplementation((folder) =>
+        folder === "/path/to/dir" ? ["/path/to/dir/new.html"] : [],
+      );
+      getHandler(1, "unlinkDir")?.("/path/to/dir");
+      await vi.advanceTimersByTimeAsync(99);
+      expect(removePage).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(vi.mocked(removePage).mock.calls).toEqual([
+        ["/path/to/dir/new.html"],
+      ]);
+      expect(processAllPages).toHaveBeenCalledOnce();
+      expect(mockEventEmit.mock.calls).toContainEqual([
+        "file-removed",
+        "/path/to/dir/new.html",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

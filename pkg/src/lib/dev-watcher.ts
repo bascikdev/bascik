@@ -2,6 +2,9 @@ import type ChokidarNS from "chokidar";
 
 export type ChokidarModule = typeof ChokidarNS;
 
+/** How long the watcher holds a file's `unlink`, in case an editor is replacing the file. */
+export const UNLINK_HOLD_MS = 100;
+
 export async function loadChokidar(
   importModule: () => Promise<unknown> = () => import("chokidar"),
 ): Promise<ChokidarModule> {
