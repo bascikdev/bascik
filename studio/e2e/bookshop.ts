@@ -189,10 +189,18 @@ export default () => setTimeout(Number(readFileSync(${JSON.stringify(join(base, 
     const changed = Object.entries(files()).filter(
       ([name, text]) => text !== original[name],
     );
-    for (const [name] of changed)
-      writeFileSync(join(site(), name), original[name]!);
-    // Its pages are drawn again before the next test, not during it.
-    if (changed.length > 0) await new Promise((done) => setTimeout(done, 1000));
+    // Pages last: the dev server can keep the older words of a component that
+    // is saved together with a page that starts to use it.
+    const isPage = ([name]: [string, string]) => name.startsWith("src/pages/");
+    for (const some of [
+      changed.filter((each) => !isPage(each)),
+      changed.filter(isPage),
+    ]) {
+      for (const [name] of some)
+        writeFileSync(join(site(), name), original[name]!);
+      // Its pages are drawn again before the next test, not during it.
+      if (some.length > 0) await new Promise((done) => setTimeout(done, 1000));
+    }
   });
 
   /** How long the save hook takes from now on. */
