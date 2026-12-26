@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isInlineStylesheet } from "./asset-filter.ts";
-import { isNamedInExcludeFromBuild } from "./build-exclusions.ts";
 import { BascikConfig } from "./config.ts";
 import { readStartTagAttributes, scanHtml } from "./html-scanner.ts";
 import { isSameOrInside } from "./path-containment.ts";
@@ -18,11 +17,6 @@ export interface InlinedStylesheetLink {
   offset: number;
   /** The stylesheet file the `href` points at. */
   filePath: string;
-  /**
-   * `pages.excludeFromBuild` leaves the stylesheet out, and the page is not
-   * left out with it: a built page has neither the file nor its styles.
-   */
-  leftOutOfBuild: boolean;
 }
 
 const SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
@@ -110,29 +104,13 @@ export const findInlinedStylesheetLinks = (
       ) {
         return;
       }
-      found.push({
-        href,
-        offset: token.start,
-        filePath,
-        // A stylesheet listed by name is inlined even when it is left out.
-        leftOutOfBuild:
-          BascikConfig.assets.inlineStyles === true &&
-          isNamedInExcludeFromBuild(filePath) &&
-          !(fromFile && isNamedInExcludeFromBuild(fromFile)),
-      });
+      found.push({ href, offset: token.start, filePath });
     },
   });
   return found;
 };
 
 /** The message for a leftover link, shared by the build warning and `bascik --check`. */
-export const inlinedStylesheetLinkMessage = ({
-  href,
-  leftOutOfBuild,
-}: Pick<InlinedStylesheetLink, "href" | "leftOutOfBuild">): string =>
-  `<link rel="stylesheet" href="${href}"> points at a stylesheet that ` +
-  (leftOutOfBuild
-    ? `pages.excludeFromBuild leaves out of the build. A built page gets none of its styles, and this link answers 404. ` +
-      `If the page needs those styles, move the stylesheet to a path that pages.excludeFromBuild does not name.`
-    : `assets.inlineStyles inlines into the page. ` +
-      `Inlined stylesheets are not copied to the output, so this link answers 404. Remove the <link>.`);
+export const inlinedStylesheetLinkMessage = (href: string): string =>
+  `<link rel="stylesheet" href="${href}"> points at a stylesheet that assets.inlineStyles inlines into the page. ` +
+  `Inlined stylesheets are not copied to the output, so this link answers 404. Remove the <link>.`;

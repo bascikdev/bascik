@@ -184,7 +184,7 @@ describe("newestBascikVersion", () => {
   });
 
   it("misuse: a version BASCIK_RANGE does not admit gives undefined, so the skills come from the default branch", async () => {
-    for (const version of ["2.0.0", "1.4.0-rc.1", "1.3.0", "0.9.0"]) {
+    for (const version of ["2.0.0", "1.2.0-rc.1", "1.1.0", "0.9.0"]) {
       expect(
         await newestBascikVersion({ env: {}, fetch: answering({ version }) }),
         version,

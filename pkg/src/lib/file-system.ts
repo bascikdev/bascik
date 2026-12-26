@@ -32,7 +32,6 @@ import {
 import { minifyCss } from "./css-minifier.ts";
 import { minifyJs } from "./js-minifier.ts";
 import { isStaticAssetPath } from "./asset-filter.ts";
-import { isSourceLeftOutOfBuild } from "./build-exclusions.ts";
 import { isNoSuchFileError } from "./fs-errors.ts";
 import { isStrictSourceRead } from "./unreadable-source.ts";
 import {
@@ -423,19 +422,10 @@ export const pagesDirectoryError = (error: unknown): Error => {
   );
 };
 
-/**
- * Every file under directory.pages matching `filter`, with a readable error.
- * A build does not see the files `pages.excludeFromBuild` names. Every file is
- * asked about before `filter`, so listing the pages alone tells whether an
- * entry that names an image matched.
- */
+/** Every file under directory.pages matching `filter`, with a readable error. */
 export const readPagesDirectory = async (filter?: RegExp) => {
   try {
-    const files = await deepReadDirFlat(BascikConfig.directory.pages);
-    return files.filter(
-      (filePath) =>
-        !isSourceLeftOutOfBuild(filePath) && (!filter || filter.test(filePath)),
-    );
+    return await deepReadDirFlat(BascikConfig.directory.pages, filter);
   } catch (error) {
     throw pagesDirectoryError(error);
   }

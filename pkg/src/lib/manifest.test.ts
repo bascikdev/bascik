@@ -7,7 +7,6 @@ vi.mock("./config.js", () => ({
       manifest: true,
       sitemap: true,
       robots: true,
-      sitemapLastmod: false,
       cspHashes: false,
     },
     logging: {
@@ -37,7 +36,6 @@ describe("manifestCollector", () => {
       manifest: true,
       sitemap: true,
       robots: true,
-      sitemapLastmod: false,
       cspHashes: false,
     };
   });

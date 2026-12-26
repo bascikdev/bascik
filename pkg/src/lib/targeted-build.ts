@@ -1,5 +1,4 @@
 import { matchesGlob, relative, resolve } from "node:path";
-import { BascikConfig } from "./config.ts";
 
 export const matchesPageGlob = (
   pagePath: string,
@@ -20,7 +19,7 @@ export const matchesPageGlob = (
  * pages folder itself (`src/pages/blog/**`, `./src/pages/...`, or the
  * absolute path), the common mistake; otherwise undefined.
  */
-export const pagesRelativeGlob = (
+const pagesRelativeGlob = (
   glob: string,
   pagesDir: string,
 ): string | undefined => {
@@ -61,9 +60,6 @@ export const filterPagesByOnlyGlobs = (
         `[bascik] error: --only "${glob}" matched no pages in "${pagesDir}".` +
           (suggestion
             ? ` Globs are matched relative to directory.pages: use --only "${suggestion}".`
-            : "") +
-          ((BascikConfig.pages?.excludeFromBuild ?? []).length > 0
-            ? ` A build leaves out the pages pages.excludeFromBuild names.`
             : ""),
       );
     }

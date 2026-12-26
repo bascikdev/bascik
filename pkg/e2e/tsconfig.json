@@ -8,7 +8,7 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "target": "ES2022",
-    "rootDir": "..",
+    "rootDir": "../..",
     "types": ["node"],
     "lib": ["ES2025", "DOM"],
     "skipLibCheck": true,

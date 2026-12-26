@@ -452,12 +452,4 @@ describe("docs build configuration", () => {
       config.pipeline?.exec?.some((entry) => entry.script === script),
     ).toBe(false);
   });
-
-  it("leaves Bascik mtime-based lastmod off", () => {
-    expect(
-      build.generate?.sitemapLastmod ??
-        config.generate?.sitemapLastmod ??
-        false,
-    ).toBe(false);
-  });
 });

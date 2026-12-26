@@ -1,6 +1,7 @@
 import { basename, resolve, relative } from "node:path";
 import { isSameOrInside } from "./path-containment.ts";
 import { existsSync, realpathSync } from "node:fs";
+import { isMainThread } from "node:worker_threads";
 import { config, modeOverrides } from "./userConfig.ts";
 import { findConfigFile } from "./config-file-names.ts";
 import { ensureEnvironmentReady } from "./environment.ts";
@@ -18,6 +19,7 @@ import {
   collectConfigWarnings,
   collectExecCwdWarnings,
   collectModeOverrideWarnings,
+  collectRetiredSettingWarnings,
   DEFAULT_DIRECTORY,
   DEFAULT_HTTP_TIMEOUTS,
   DEFAULT_IMPORT_ROOT,
@@ -150,9 +152,6 @@ export const defaultConfig: Omit<
     out: DEFAULT_DIRECTORY.out,
     api: DEFAULT_DIRECTORY.api,
   },
-  pages: {
-    excludeFromBuild: [],
-  },
   components: {
     external: [],
     runtime: [],
@@ -190,7 +189,6 @@ export const defaultConfig: Omit<
   generate: {
     sitemap: true,
     robots: true,
-    sitemapLastmod: false,
     cspHashes: false,
     manifest: false,
   },
@@ -511,18 +509,25 @@ export const initBascikConfig = (
   }
 
   // Non-fatal findings (e.g. a missing scripts.importRoot directory) are
-  // reported once and never abort startup.
-  for (const warning of [
+  // reported once and never abort startup. A page worker loads the same
+  // config, so only the main thread reports.
+  const warnings = [
     ...collectConfigWarnings(safeUserConfig, {
       fs: deps.fs,
       cwd: deps.cwd,
     }),
     ...collectModeOverrideWarnings(modeOverrides, safeUserConfig),
+    ...collectRetiredSettingWarnings([
+      safeUserConfig,
+      modeOverrides,
+      ...Object.values(modeOverrides ?? {}),
+    ]),
     ...collectExecCwdWarnings(effectiveUserConfig, effectiveModeOverrides, {
       fs: deps.fs,
       cwd: deps.cwd,
     }),
-  ]) {
+  ];
+  for (const warning of isMainThread ? warnings : []) {
     console.warn(
       `${colorErr.tag("warn", "[bascik] warning:")} ${warning.key} ${JSON.stringify(warning.value)}: ${warning.message}`,
     );

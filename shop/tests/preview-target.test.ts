@@ -43,12 +43,14 @@ test("the pull request's head commit deploys its preview", async () => {
   expect(compared).toEqual([]);
 });
 
-test("a commit a newer push replaced skips, naming the commit that deploys instead", async () => {
+test("a commit a newer push replaced skips, naming the newer commit", async () => {
   const { options, compared } = lookup([[pull(NEWER)]], "ahead");
   const target = await previewTarget(options);
   expect(target).toEqual({
     skip: expect.stringContaining(`${NEWER.slice(0, 12)} is newer`),
   });
+  // The newer push may start no Shop run, so its push is not said to deploy.
+  expect(target).not.toEqual({ skip: expect.stringContaining("its push") });
   expect(compared).toEqual([[SHA, NEWER]]);
 });
 

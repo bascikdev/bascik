@@ -37,7 +37,7 @@ data-testid. The advisory never changes the exit code.
 Uses the project's installed packages. Exits nonzero when any step fails.
 
 Options:
-  --build    Also run a production build (needs a site URL unless sitemap and robots are disabled)
+  --build    Also run a production build (needs a site URL when Bascik generates sitemap.xml or robots.txt)
   --strict   Pass --strict to bascik --check so warnings fail
   --npx      Run the language server through npx when it is not installed locally
   --help     Show this message`;
