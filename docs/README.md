@@ -51,7 +51,7 @@ Capture public homepage screenshots with the existing recording script:
 
 ```sh
 # from docs/, using Node 26
-node scripts/capture-demos.ts showcase-rinsesoft showcase-wdz showcase-sunridge showcase-outside-the-session showcase-dgco showcase-lateral showcase-fraktul showcase-bascik showcase-bascik-shop
+node scripts/capture-demos.ts showcase-rinsesoft showcase-wdz showcase-sunridge showcase-outside-the-session showcase-dgco showcase-lateral showcase-fraktul showcase-bascik-shop
 ```
 
 Screenshots are committed WebP images, not fetched during builds. Keep them free

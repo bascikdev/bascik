@@ -217,7 +217,7 @@ for (const base of ["", "/shop"])
         await expect(form.getByRole("status")).toHaveText(SENT);
         expect(read()).toContain(`name: ${typed.name}\n`);
         expect(read()).toContain(
-          `message: ${typed.message.replace("\n", "\n    ")}\n`,
+          `message: ${typed.message.replaceAll("\n", "\n    ")}\n`,
         );
       });
 
@@ -334,7 +334,7 @@ for (const base of ["", "/shop"])
         await expect(page.getByText(SENT)).toBeVisible();
         expect(count()).toBe(1);
         expect(read()).toContain(
-          `message: ${typed.message.replace("\n", "\n    ")}\n`,
+          `message: ${typed.message.replaceAll("\n", "\n    ")}\n`,
         );
       });
     });

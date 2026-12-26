@@ -353,7 +353,10 @@ describe("add-example.mjs starter-site into a new create-bascik project", () => 
     expect(pages.length).toBeGreaterThan(8);
     for (const [file, html] of pages) {
       // Markup only: a page's own scripts may say `undefined`.
-      const markup = html.replace(/<script\b[\s\S]*?<\/script>/g, "");
+      const markup = html
+        .split(/<script\b/i)
+        .map((part, i) => (i ? part.slice(part.search(/<\/script\b/i)) : part))
+        .join("");
       expect(markup, file).not.toContain("undefined");
       expect(markup, file).not.toMatch(/mailto:["'>\s]/);
     }

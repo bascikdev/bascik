@@ -29,7 +29,7 @@ Options:
 
 const DECLARATION = /(--[A-Za-z0-9_-]+)\s*:/g;
 const USE = /var\(\s*(--[A-Za-z0-9_-]+)\s*(,)?/g;
-const STYLE_BLOCK = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
+const STYLE_BLOCK = /<style\b[^>]*>([\s\S]*?)<\/style\b[^>]*>/gi;
 
 /** A `style` attribute or a prop, with its quoted value. A `${...}` in a template may hold quotes of its own. */
 const STYLE_OR_PROP =
@@ -39,7 +39,7 @@ const INLINE_DECLARATION = /(?:^|;)\s*(--[A-Za-z0-9_-]+)\s*:/g;
 const SET_IN_SCRIPT =
   /\bsetProperty\(\s*["'`](--[A-Za-z0-9_-]+)["'`]|[{,]\s*["'](--[A-Za-z0-9_-]+)["']\s*:/g;
 const HTML_COMMENT = /<!--[\s\S]*?-->/g;
-const SCRIPT_BLOCK = /(<script\b[^>]*>)([\s\S]*?)(<\/script>)/gi;
+const SCRIPT_BLOCK = /(<script\b[^>]*>)([\s\S]*?)(<\/script\b[^>]*>)/gi;
 /** A string, which is kept (a URL in it holds "//"), or a comment. */
 const STRING_OR_COMMENT =
   /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
