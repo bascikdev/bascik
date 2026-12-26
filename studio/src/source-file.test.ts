@@ -129,6 +129,20 @@ describe("the source editor's files", () => {
     },
   );
 
+  it("takes a save that changes nothing for no change", async () => {
+    const { base, project: site } = project();
+    const file = "src/pages/index.html";
+    const path = join(realpathSync(base), "site", file);
+    const { text: first, version } = await openSource(site, file);
+    const two = await saveSource(site, file, "two\n", version, ME);
+    rememberUndo(ME, path, "two\n", first);
+    writeFileSync(path, first);
+    await saveSource(site, file, first, version, ME);
+    // An editor that still shows "two" saves over the Undo, as before it.
+    await saveSource(site, file, "three\n", two.version, ME);
+    expect(readFileSync(path, "utf8")).toBe("three\n");
+  });
+
   it("reaches nothing outside the project's folders", async () => {
     const { project: site } = project();
     await expect(openSource(site, "../../etc/passwd")).rejects.toThrow();
