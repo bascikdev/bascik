@@ -655,8 +655,9 @@ One product's detail page and add-to-cart button. Its illustration goes in the s
   .price { font-size: 1.5rem; font-weight: 700; color: var(--accent); }
   .actions { display: flex; flex-wrap: wrap; gap: 12px; }
   .information { min-width: 0; }
-  .specs { margin: 24px 0; font-size: 0.9rem; }
-  .specs > div { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 16px; padding-block: 12px; border-top: 1px solid var(--border); }
+  /* The first column is as wide as its longest word, in whatever font the visitor has. */
+  .specs { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 16px; margin: 24px 0; font-size: 0.9rem; }
+  .specs > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding-block: 12px; border-top: 1px solid var(--border); }
   dt { font-weight: 650; }
   dd { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
   .demo { font-size: 0.8rem; }
