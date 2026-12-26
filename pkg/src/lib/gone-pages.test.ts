@@ -8,12 +8,12 @@ import {
   vi,
 } from "vitest";
 
-const { lstat, pages, failedPages } = vi.hoisted(() => ({
-  lstat: vi.fn(),
+const { stat, pages, failedPages } = vi.hoisted(() => ({
+  stat: vi.fn(),
   pages: vi.fn(),
   failedPages: vi.fn(),
 }));
-vi.mock("node:fs/promises", () => ({ lstat, default: { lstat } }));
+vi.mock("node:fs/promises", () => ({ stat, default: { stat } }));
 vi.mock("./mem.ts", () => ({
   mem: { pages, pagesWhoseLastBuildFailed: failedPages },
 }));
@@ -42,7 +42,7 @@ beforeEach(() => {
   failures.clear();
   store();
   failedPages.mockReturnValue([]);
-  lstat.mockReset().mockImplementation(async (path: string) => {
+  stat.mockReset().mockImplementation(async (path: string) => {
     if (disk.has(path)) return {};
     const code = failures.get(path) ?? "ENOENT";
     throw Object.assign(new Error(code), { code });
@@ -64,7 +64,7 @@ describe("pagesWithoutFile", () => {
   it("checks a route template once, however many pages it makes", async () => {
     store(BOOK, BOOK, BOOK);
     expect(await pagesWithoutFile()).toEqual([BOOK]);
-    expect(lstat).toHaveBeenCalledOnce();
+    expect(stat).toHaveBeenCalledOnce();
   });
 
   it("counts a file whose folder became a file as gone, and one that cannot be read as there", async () => {
@@ -76,14 +76,14 @@ describe("pagesWithoutFile", () => {
   it("makes one check for each page, no more than 16 at a time", async () => {
     let running = 0;
     let most = 0;
-    lstat.mockImplementation(async () => {
+    stat.mockImplementation(async () => {
       most = Math.max(most, ++running);
       await new Promise(setImmediate);
       running--;
     });
     store(...Array.from({ length: 1_000 }, (_, i) => `/pages/book-${i}.html`));
     expect(await pagesWithoutFile()).toEqual([]);
-    expect(lstat).toHaveBeenCalledTimes(1_000);
+    expect(stat).toHaveBeenCalledTimes(1_000);
     expect(most).toBe(16);
   });
 });
@@ -104,14 +104,14 @@ describe("watchForGonePages", () => {
     store(EMMA, DUNE);
     disk.add(DUNE);
     eventEmitter.emit("pages-built");
-    expect(lstat).not.toHaveBeenCalled();
+    expect(stat).not.toHaveBeenCalled();
     await moment();
     expect(onUnlink).not.toHaveBeenCalled();
     await moment();
     expect(onUnlink.mock.calls).toEqual([[EMMA]]);
     expect(onError).not.toHaveBeenCalled();
     // Only the missing page was looked for again.
-    expect(lstat).toHaveBeenCalledTimes(3);
+    expect(stat).toHaveBeenCalledTimes(3);
   });
 
   it("a page that an editor deleted and wrote again keeps its place", async () => {
@@ -121,7 +121,7 @@ describe("watchForGonePages", () => {
     await moment();
     disk.add(EMMA);
     await moment();
-    expect(lstat).toHaveBeenCalledTimes(2);
+    expect(stat).toHaveBeenCalledTimes(2);
     expect(onUnlink).not.toHaveBeenCalled();
   });
 
@@ -141,11 +141,11 @@ describe("watchForGonePages", () => {
     disk.add(EMMA);
     for (let i = 0; i < 50; i++) eventEmitter.emit("pages-built");
     await moment();
-    expect(lstat).toHaveBeenCalledTimes(1);
+    expect(stat).toHaveBeenCalledTimes(1);
     await moment();
-    expect(lstat).toHaveBeenCalledTimes(2);
+    expect(stat).toHaveBeenCalledTimes(2);
     await moment();
-    expect(lstat).toHaveBeenCalledTimes(2);
+    expect(stat).toHaveBeenCalledTimes(2);
   });
 
   it("waits longer when the watcher polls at an interval of its own", () => {
@@ -178,7 +178,7 @@ describe("watchForGonePages", () => {
       eventEmitter.emit("pages-built");
       if (check === 2) await moment();
       const file = Promise.withResolvers<void>();
-      lstat.mockImplementationOnce(() => file.promise);
+      stat.mockImplementationOnce(() => file.promise);
       await moment();
       stop();
       file.reject(Object.assign(new Error("gone"), { code: "ENOENT" }));

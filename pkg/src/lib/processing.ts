@@ -1824,7 +1824,7 @@ export const pageProcessing = (
               isCurrentGeneration(pagePath, generation),
             );
             setPagesLeft(claims, pagePath, 0);
-            await rebuildPagesMissedByEdits(claims);
+            await endPageBuildsWithErrors(claims, []);
             resolveAvailable(relativePagePath);
             return relativePagePath;
           }

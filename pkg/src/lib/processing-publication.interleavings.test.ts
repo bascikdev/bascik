@@ -51,7 +51,7 @@
  *   component the page never uses, with a build script; the real
  *   `buildComponentManifest` runs it (component-manifest.ts:574-591), which
  *   waits on the build-script cache and child process I/O
- *   (build-scripts.ts:888-897), so the manifest ends in a later macrotask.
+ *   (build-scripts.ts:912-921), so the manifest ends in a later macrotask.
  *   One gate stands for all of that I/O: nothing the manifest build does
  *   touches what the rules observe until it resolves. Without a component
  *   build script the real manifest build runs at once and finishes within
@@ -64,7 +64,7 @@
  * - dist write: `writeFile` (page-transpile.ts:160) lands its bytes when
  *   released. The `mkdir` before it resolves at once: nothing between the
  *   two touches shared state, so the one gate covers both.
- * - look's wait and file check: the waits of gone-pages.ts and its `lstat`,
+ * - look's wait and file check: the waits of gone-pages.ts and its `stat`,
  *   only in the scenarios with a delete that brings no event. The check finds
  *   the file as it was at some moment while it was pending.
  * - dist delete: `rm` (file-system.ts:775), ENOENT when nothing is there.
@@ -80,7 +80,7 @@
  * delays the next coalesced run, whose first reads (listing, list load)
  * are gates that see anything that landed while they were pending. And
  * the page's own `executeBuildScripts` returns its HTML unchanged
- * (build-scripts.ts:877-880; the pages have no build script).
+ * (build-scripts.ts:901-904; the pages have no build script).
  *
  * A job's generation check is observed where it runs: on the main thread
  * when `transpilePage` resolves (a reaction on the promise its caller
@@ -351,7 +351,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       world().writeFile(String(path), data as string | Uint8Array),
     mkdir: async () => undefined,
     rm: (path: unknown) => world().rm(String(path)),
-    lstat: (path: unknown) => world().lstat(String(path)),
+    stat: (path: unknown) => world().stat(String(path)),
   };
   return { ...actual, ...fakes, default: { ...actual, ...fakes } };
 });
@@ -668,7 +668,7 @@ interface PublicationOptions {
    * The component list also holds build-stamp, a component the page does
    * not use, with a build script. Building the component manifest then runs
    * that script (component-manifest.ts:574-591, which waits on the
-   * build-script cache and child process I/O, build-scripts.ts:888-897), so
+   * build-script cache and child process I/O, build-scripts.ts:912-921), so
    * it ends in a later macrotask than the one that started it. Without it the
    * real manifest build finishes within the same step (no gate).
    */
@@ -1000,7 +1000,7 @@ class PublicationWorld {
   }
 
   /** One file check of the look for gone pages: like a read, it sees the file at some moment while it is pending. */
-  lstat(path: string): Promise<unknown> {
+  stat(path: string): Promise<unknown> {
     const window = this.#openSourceWindow();
     return this.ctx.gate({
       kind: "file check",
@@ -1147,7 +1147,7 @@ class PublicationWorld {
 
   /**
    * `executeBuildScripts`. A page has no build script, so its HTML comes
-   * back unchanged (build-scripts.ts:877-880); its first call is the start
+   * back unchanged (build-scripts.ts:901-904); its first call is the start
    * of the page's compile after its read (page-transpile.ts:294), which
    * must resolve within the same step (`harnessProblem` checks that).
    * build-stamp's script (run only by the manifest build, inside its gate)

@@ -8,11 +8,11 @@ import { expect, it, vi } from "vitest";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  const lstat = async (path: string) => {
+  const stat = async (path: string) => {
     if (Number(/shelf-(\d+)/.exec(path)![1]) % 2 === 0) return {};
     throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
   };
-  return { ...actual, lstat };
+  return { ...actual, stat };
 });
 
 import { pagesWithoutFile } from "./gone-pages.ts";

@@ -827,7 +827,7 @@ export const MUTATIONS: readonly Mutation[] = [
     file: "processing.ts",
     edits: [
       [
-        "            publishTranspiled({ relativePagePath }, () =>\n              isCurrentGeneration(pagePath, generation),\n            );\n            setPagesLeft(claims, pagePath, 0);\n            await rebuildPagesMissedByEdits(claims);\n            resolveAvailable(relativePagePath);\n            return relativePagePath;\n          }\n          // Superseded by a newer generation: do not publish stale state.\n",
+        "            publishTranspiled({ relativePagePath }, () =>\n              isCurrentGeneration(pagePath, generation),\n            );\n            setPagesLeft(claims, pagePath, 0);\n            await endPageBuildsWithErrors(claims, []);\n            resolveAvailable(relativePagePath);\n            return relativePagePath;\n          }\n          // Superseded by a newer generation: do not publish stale state.\n",
         "            resolveAvailable(relativePagePath);\n            return relativePagePath;\n          }\n          publishTranspiled({ relativePagePath: result.relativePagePath });\n          // Superseded by a newer generation: do not publish stale state.\n",
       ],
     ],
@@ -923,8 +923,8 @@ export const MUTATIONS: readonly Mutation[] = [
     file: "processing.ts",
     edits: [
       [
-        "            publishTranspiled({ relativePagePath }, () =>\n              isCurrentGeneration(pagePath, generation),\n            );\n            setPagesLeft(claims, pagePath, 0);\n            await rebuildPagesMissedByEdits(claims);\n            resolveAvailable(relativePagePath);",
-        "            setPagesLeft(claims, pagePath, 0);\n            await rebuildPagesMissedByEdits(claims);\n            resolveAvailable(relativePagePath);",
+        "            publishTranspiled({ relativePagePath }, () =>\n              isCurrentGeneration(pagePath, generation),\n            );\n            setPagesLeft(claims, pagePath, 0);\n            await endPageBuildsWithErrors(claims, []);\n            resolveAvailable(relativePagePath);",
+        "            setPagesLeft(claims, pagePath, 0);\n            await endPageBuildsWithErrors(claims, []);\n            resolveAvailable(relativePagePath);",
       ],
     ],
     kind: "guard",

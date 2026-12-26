@@ -7,13 +7,16 @@
  * have built the page by then: it was served until the dev server was
  * restarted.
  *
+ * A page that is a link brings no event either when only the file it leads to
+ * is deleted, however old both are.
+ *
  * Rule (gone-pages.ts): a moment after each build of pages, the dev server
  * looks for the file of every page it knows, and handles a missing one as if
  * its `unlink` had come.
  *
  * A REAL `bascik` dev server child (real config, chokidar and HTTP), once with
  * each watcher: watch.ts, and watch-source.ts for sites with watched exec
- * entries. Each test keeps writing to the new page, so that its `add` stays
+ * entries. Each test of a new page keeps writing to it, so that its `add` stays
  * held, until the page is served, and deletes it at once. Polling, so that the
  * operating system's file events have no part in it.
  */
@@ -27,6 +30,7 @@ import {
   mkdtemp,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { createServer, type AddressInfo } from "node:net";
@@ -56,6 +60,8 @@ interface Running {
   root: string;
   child: ChildProcess;
   port: number;
+  /** What the dev server has printed. */
+  output: string;
 }
 let running: Running | undefined;
 
@@ -95,7 +101,9 @@ const waitFor = async (
   const until = Date.now() + SEEN_WITHIN_MS;
   while (!(await isTrue())) {
     if (Date.now() > until)
-      throw new Error(`${what}: not within ${SEEN_WITHIN_MS} ms`);
+      throw new Error(
+        `${what}: not within ${SEEN_WITHIN_MS} ms\n${running?.output}`,
+      );
     await each();
   }
 };
@@ -141,13 +149,19 @@ const boot = async (watchedExec: boolean): Promise<void> => {
     timeout: SERVER_LIMIT_MS,
     killSignal: "SIGKILL",
   });
-  running = { root, child, port };
-  let output = "";
-  child.stdout?.on("data", (data: Buffer) => (output += data.toString()));
-  child.stderr?.on("data", (data: Buffer) => (output += data.toString()));
+  const server: Running = { root, child, port, output: "" };
+  running = server;
+  const print = (data: Buffer) => (server.output += data.toString());
+  child.stdout?.on("data", print);
+  child.stderr?.on("data", print);
   await waitFor("the dev server starts", () => {
-    if (child.exitCode !== null) throw new Error(output);
-    return output.includes("Server running at");
+    if (child.exitCode !== null) throw new Error(server.output);
+    // It takes the next port when another program was quicker.
+    const url = /Server running at http:\/\/localhost:(\d+)/.exec(
+      server.output,
+    );
+    server.port = Number(url?.[1]);
+    return url !== null;
   });
 };
 
@@ -190,93 +204,119 @@ const expectGone = async (url: string, text: string): Promise<void> => {
 describe.each([
   ["watch.ts", false],
   ["watch-source.ts", true],
-])(
-  "a new page deleted before the watcher reports it (%s)",
-  (_, watchedExec) => {
-    it.each([
-      ["the page alone", "src/pages/kept/emma.html", rebuildAll],
-      ["the page with its folder", "src/pages/kept", rebuildAll],
-      ["a page that a batch built", "src/pages/kept/emma.html", rebuildBatch],
-    ])(
-      "%s is gone",
-      async (_name, deleted, rebuild) => {
-        await boot(watchedExec);
-        await writeUntil(
-          "src/pages/kept/emma.html",
-          page("Emma"),
-          () => served("/kept/emma", "Emma"),
-          rebuild,
-        );
-        await remove(deleted);
-        await expectGone("/kept/emma", "Emma");
-        expect(await served("/", "Books")).toBe(true);
-        expect(await served("/kept/persuasion", "Persuasion")).toBe(
-          deleted !== "src/pages/kept",
-        );
-      },
-      TEST_TIMEOUT_MS,
-    );
+])("a page deleted without a word from the watcher (%s)", (_, watchedExec) => {
+  it.each([
+    ["the page alone", "src/pages/kept/emma.html", rebuildAll],
+    ["the page with its folder", "src/pages/kept", rebuildAll],
+    ["a page that a batch built", "src/pages/kept/emma.html", rebuildBatch],
+  ])(
+    "%s is gone",
+    async (_name, deleted, rebuild) => {
+      await boot(watchedExec);
+      await writeUntil(
+        "src/pages/kept/emma.html",
+        page("Emma"),
+        () => served("/kept/emma", "Emma"),
+        rebuild,
+      );
+      await remove(deleted);
+      await expectGone("/kept/emma", "Emma");
+      expect(await served("/", "Books")).toBe(true);
+      // Its neighbor goes with the folder, in its own time, and only then.
+      if (deleted === "src/pages/kept")
+        await expectGone("/kept/persuasion", "Persuasion");
+      else expect(await served("/kept/persuasion", "Persuasion")).toBe(true);
+    },
+    TEST_TIMEOUT_MS,
+  );
 
-    it(
-      "a page of a folder deleted and made again at once is served as it is now",
-      async () => {
-        await boot(watchedExec);
-        await writeUntil("src/pages/new/emma.html", page("Emma"), () =>
-          served("/new/emma", "Emma"),
-        );
-        await remove("src/pages/new");
-        await write("src/pages/new/emma.html", page("Dune"));
-        await waitFor("the new page is served", () =>
-          served("/new/emma", "Dune"),
-        );
-        // Still there once every look is over.
-        await sleep(2_500);
-        expect(await served("/new/emma", "Dune")).toBe(true);
-      },
-      TEST_TIMEOUT_MS,
-    );
+  it(
+    "a page of a folder deleted and made again at once is served as it is now",
+    async () => {
+      await boot(watchedExec);
+      await writeUntil("src/pages/new/emma.html", page("Emma"), () =>
+        served("/new/emma", "Emma"),
+      );
+      await remove("src/pages/new");
+      await write("src/pages/new/emma.html", page("Dune"));
+      await waitFor("the new page is served", () =>
+        served("/new/emma", "Dune"),
+      );
+      // Still there once every look is over.
+      await sleep(2_500);
+      expect(await served("/new/emma", "Dune")).toBe(true);
+    },
+    TEST_TIMEOUT_MS,
+  );
 
-    it(
-      "every page of a route template is gone",
-      async () => {
-        await boot(watchedExec);
-        await writeUntil(
-          "src/pages/books/[slug].html",
-          ROUTES + page("A book"),
-          async () =>
-            (await served("/books/emma", "A book")) &&
-            (await served("/books/dune", "A book")),
-        );
-        await remove("src/pages/books/[slug].html");
-        await expectGone("/books/emma", "A book");
-        await expectGone("/books/dune", "A book");
-      },
-      TEST_TIMEOUT_MS,
-    );
+  // Windows lets only some accounts make links.
+  it.skipIf(process.platform === "win32").each([
+    ["every page is built again", rebuildAll],
+    [
+      "another page is saved",
+      () => write("src/pages/index.html", page("Books and authors")),
+    ],
+  ])(
+    "a page that links to a deleted file is gone once %s",
+    async (_name, rebuild) => {
+      await boot(watchedExec);
+      await write("shared/emma.html", page("Emma"));
+      await symlink(
+        join(running!.root, "shared/emma.html"),
+        join(running!.root, "src/pages/linked.html"),
+      );
+      await waitFor("the linked page is served", () =>
+        served("/linked", "Emma"),
+      );
+      // Only the build that comes now may start the look that finds it.
+      await sleep(2_500);
+      await remove("shared/emma.html");
+      await rebuild();
+      await expectGone("/linked", "Emma");
+    },
+    TEST_TIMEOUT_MS,
+  );
 
-    it(
-      "a page deleted while it is being built is gone once it was built",
-      async () => {
-        await boot(watchedExec);
-        const started = join(running!.root, "started");
-        await writeUntil(
-          "src/pages/slow.html",
-          page(
-            "Slow",
-            `<script data-bascik-build>
+  it(
+    "every page of a route template is gone",
+    async () => {
+      await boot(watchedExec);
+      await writeUntil(
+        "src/pages/books/[slug].html",
+        ROUTES + page("A book"),
+        async () =>
+          (await served("/books/emma", "A book")) &&
+          (await served("/books/dune", "A book")),
+      );
+      await remove("src/pages/books/[slug].html");
+      await expectGone("/books/emma", "A book");
+      await expectGone("/books/dune", "A book");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "a page deleted while it is being built is gone once it was built",
+    async () => {
+      await boot(watchedExec);
+      const started = join(running!.root, "started");
+      await writeUntil(
+        "src/pages/slow.html",
+        page(
+          "Slow",
+          `<script data-bascik-build>
 import { writeFileSync } from "node:fs";
 writeFileSync(${JSON.stringify(started)}, "");
 await new Promise((done) => setTimeout(done, 1500));
 export default () => "<p>Built</p>";
 </script>`,
-          ),
-          () => existsSync(started),
-        );
-        await remove("src/pages/slow.html");
-        await waitFor("the build ends", () => served("/slow", "Built"));
-        await expectGone("/slow", "Built");
-      },
-      TEST_TIMEOUT_MS,
-    );
-  },
-);
+        ),
+        () => existsSync(started),
+      );
+      await remove("src/pages/slow.html");
+      await waitFor("the build ends", () => served("/slow", "Built"));
+      await expectGone("/slow", "Built");
+    },
+    TEST_TIMEOUT_MS,
+  );
+});

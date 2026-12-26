@@ -4,17 +4,18 @@
  * Chokidar holds a new file's `add` for 100 ms. When the file, or its folder,
  * is deleted in that time, it drops the `add` and never reports the file's
  * `unlink`. A rebuild that something else started may have built the page by
- * then, and the dev server would serve it until it was restarted.
+ * then, and the dev server would serve it until it was restarted. A page that
+ * is a link brings no `unlink` either when only the file it leads to goes.
  *
  * Rule, the same for both watchers (watch.ts and watch-source.ts): a moment
- * after a build of pages ends, look once for each page the dev server knows.
+ * after a build of pages ends, of one page or of many, look once for each page the dev server knows.
  * A page whose file is missing, and is still missing a moment later, is
  * handled as if its `unlink` had come: it is removed and the pages are built
  * again from the folder. So a page that is written again meanwhile is not
  * lost, whichever comes first.
  */
 
-import { lstat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import {
   nativeClock,
   type FrameworkClock,
@@ -55,8 +56,9 @@ export const pagesWithoutFile = async (
   const gone: string[] = [];
   const check = async (page: string): Promise<void> => {
     try {
-      // Not `stat`: a link to a missing file is still listed as a page.
-      await lstat(page);
+      // Follows links, as the page listing does: a link to a missing file is
+      // no page.
+      await stat(page);
     } catch (error) {
       // Any other failure, such as a folder that cannot be read, is no proof.
       const { code } = error as NodeJS.ErrnoException;

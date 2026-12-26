@@ -2913,6 +2913,7 @@ describe("monotonic dev publication & concurrency overlap", () => {
 
   // gone-pages.ts looks then for pages whose deletion the watcher never saw.
   it.each([
+    ["one page saved", false, () => pageProcessing(PAGE_ABS, {})],
     ["some pages", false, () => processPageBatch([PAGE_ABS], {})],
     ["every page", false, () => processAllPages()],
     ["every page, one failing", true, () => processAllPages()],

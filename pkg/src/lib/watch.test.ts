@@ -1,4 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+  onTestFinished,
+} from "vitest";
 import { resolve } from "node:path";
 
 // ─── Hoisted mock factories ───────────────────────────────────────────────────
@@ -2230,6 +2238,11 @@ describe("watchFiles – chokidar 6 contract", () => {
   });
 
   it("passes chokidar 6 option validation and uses no deprecated alias", async () => {
+    // Chokidar reads it over its options, and a busy Mac may need it set.
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    vi.stubEnv("CHOKIDAR_USEPOLLING", undefined);
     const { FSWatcher } =
       await vi.importActual<typeof import("chokidar")>("chokidar");
     await withEveryWatcher(async () => {
