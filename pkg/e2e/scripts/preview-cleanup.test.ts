@@ -428,7 +428,8 @@ describe("closing a pull request", () => {
     const { all } = world();
     const before = structuredClone(all);
     const dead = fakeWorld(all, {
-      broken: (request) => !request.includes("api.github.com"),
+      // A request reads "GET host/path".
+      broken: (request) => request.split(/[ /]/)[1] !== "api.github.com",
     });
     const { result } = await clean(dead);
     expect(new Set(result?.failed.map(({ site }) => site))).toEqual(
