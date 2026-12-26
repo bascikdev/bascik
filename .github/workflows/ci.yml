@@ -31,7 +31,7 @@ on:
       - ".github/workflows/shop.yml"
 
 # A newer push to a branch cancels that branch's older run, Preview upload included. Runs on main never share a
-# group, so none is canceled or left pending. No job has its own concurrency group (a shared group holds only one
+# group, so none is canceled or left pending. No deploy job has its own concurrency group (a shared group holds only one
 # pending job, so a later-queued older deploy could cancel a newer one); the newest-commit check before Wrangler keeps
 # main's production deploys in order.
 concurrency:
@@ -1466,6 +1466,7 @@ jobs:
     # whose tests finished late from replacing a newer one.
     outputs:
       preview-url: ${{ steps.upload.outputs.url }}
+      deployed-at: ${{ steps.upload.outputs.deployed-at }}
     steps:
       # Full history: docs/scripts/generate-git-dates.ts reads it for sitemap lastmod and article dates.
       - uses: actions/checkout@v7
@@ -1555,6 +1556,7 @@ jobs:
           yarn wrangler versions upload --preview-alias "$ALIAS" --message "$MESSAGE"
           url="$(node ../.github/scripts/wrangler-preview-url.mjs "$WRANGLER_OUTPUT_FILE_PATH")"
           echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "deployed-at=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
           echo "Docs Preview: $url" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Smoke-test the Preview
@@ -1606,6 +1608,7 @@ jobs:
     # No job-level concurrency group: see deploy-docs.
     outputs:
       preview-url: ${{ steps.upload.outputs.url }}
+      deployed-at: ${{ steps.upload.outputs.deployed-at }}
     steps:
       - uses: actions/checkout@v7
 
@@ -1693,6 +1696,7 @@ jobs:
           yarn wrangler versions upload --config e2e/fixture/dist/.bascik/cloudflare/wrangler.jsonc --preview-alias "$ALIAS" --message "$MESSAGE"
           url="$(node ../../.github/scripts/wrangler-preview-url.mjs "$WRANGLER_OUTPUT_FILE_PATH")"
           echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "deployed-at=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
           echo "Adapter demo Preview: $url" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Smoke-test the Preview
@@ -1748,6 +1752,7 @@ jobs:
       ]
     outputs:
       preview-url: ${{ steps.upload.outputs.url }}
+      deployed-at: ${{ steps.upload.outputs.deployed-at }}
     steps:
       - uses: actions/checkout@v7
 
@@ -1829,6 +1834,7 @@ jobs:
           yarn workspace @bascik/adapter-netlify demo:deploy:preview --alias "$ALIAS" --message "$MESSAGE" --json > "$DEPLOY_OUTPUT"
           url="$(node .github/scripts/netlify-preview-url.mjs "$DEPLOY_OUTPUT" "$ALIAS")"
           echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "deployed-at=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
           echo "Netlify adapter Preview: $url" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Smoke-test the Preview
@@ -1976,14 +1982,8 @@ jobs:
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Template $SLUG Preview: $url" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Smoke-test the Preview
-        if: steps.newest.outputs.newest == 'true'
-        env:
-          SLUG: ${{ matrix.slug }}
-          URL: ${{ steps.upload.outputs.url }}
-        run: node .github/scripts/template-workers.mts smoke "$SLUG" "$URL"
-
-      # The comment job reads this row; a matrix job cannot pass one output per template.
+      # The comment job reads this row; a matrix job cannot pass one output per template. Written before the smoke test:
+      # the alias already shows this commit, whether or not the test passes.
       - name: Record the Preview for the comment
         if: steps.newest.outputs.newest == 'true'
         env:
@@ -2004,21 +2004,35 @@ jobs:
           # that rerun downloads these rows again.
           retention-days: 7
 
-  # Runs after all three uploads, so the summary and the comment always list three URLs from the same commit, followed
-  # by one row per template Preview that uploaded (none when the branch changed no template). A run whose commit was no
-  # longer the newest uploaded nothing and leaves them to the newer run. A branch without an open pull request in this
-  # repo gets the summary only.
+      - name: Smoke-test the Preview
+        if: steps.newest.outputs.newest == 'true'
+        env:
+          SLUG: ${{ matrix.slug }}
+          URL: ${{ steps.upload.outputs.url }}
+        run: node .github/scripts/template-workers.mts smoke "$SLUG" "$URL"
+
+  # Runs after the uploads and writes one row for each site this run put up: to the job summary, and to the branch's
+  # open pull request, whose one comment the Shop workflow writes too (.github/scripts/preview-comment.mjs). A site that
+  # failed or was not deployed keeps its older row. A branch without an open pull request in this repo gets the summary
+  # only. When the pull request closed while this run deployed, it starts preview-cleanup.yml once more.
   preview-comment:
     name: Publish Preview URLs
     runs-on: ubuntu-latest
-    # !cancelled(): the comment still posts when deploy-templates skipped (no template changed) or one template failed.
+    timeout-minutes: 10
+    # !cancelled(): the rows that did deploy still post when another site failed or skipped.
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref != 'refs/heads/main' &&
-      needs.deploy-docs.outputs.preview-url != '' && needs.deploy-demo.outputs.preview-url != '' &&
-      needs.deploy-netlify.outputs.preview-url != ''
+      (needs.deploy-docs.outputs.preview-url != '' || needs.deploy-demo.outputs.preview-url != '' ||
+      needs.deploy-netlify.outputs.preview-url != '')
+    # The same group in ci.yml, shop.yml and preview-cleanup.yml: the comment is read, changed and written back, so only
+    # one job may do it at a time. queue: max keeps every waiting job; the default would cancel all but the newest.
+    concurrency:
+      group: preview-comment
+      queue: max
     permissions:
       contents: read
       pull-requests: write
+      actions: write
     needs: [deploy-docs, deploy-demo, deploy-netlify, deploy-templates]
     steps:
       - uses: actions/checkout@v7
@@ -2041,7 +2055,7 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
-      # A push run builds the branch commit itself, github.sha, so that is the commit the comment names.
+      # A push run builds the branch commit itself, github.sha, so that is the commit the rows name.
       - name: Write the summary and the pull request comment
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -2049,7 +2063,10 @@ jobs:
           SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DOCS_PREVIEW_URL: ${{ needs.deploy-docs.outputs.preview-url }}
+          DOCS_DEPLOYED_AT: ${{ needs.deploy-docs.outputs.deployed-at }}
           DEMO_PREVIEW_URL: ${{ needs.deploy-demo.outputs.preview-url }}
+          DEMO_DEPLOYED_AT: ${{ needs.deploy-demo.outputs.deployed-at }}
           NETLIFY_PREVIEW_URL: ${{ needs.deploy-netlify.outputs.preview-url }}
+          NETLIFY_DEPLOYED_AT: ${{ needs.deploy-netlify.outputs.deployed-at }}
           TEMPLATE_PREVIEWS_DIR: ${{ runner.temp }}/template-previews
         run: node .github/scripts/preview-comment.mjs

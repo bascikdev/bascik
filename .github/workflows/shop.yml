@@ -14,6 +14,7 @@ on:
       - ".github/workflows/shop.yml"
       - ".github/scripts/changed-workspaces.mjs"
       - ".github/scripts/changed-workspaces.d.mts"
+      - ".github/scripts/preview-comment.mjs"
   pull_request:
     paths:
       - "shop/**"
@@ -24,6 +25,7 @@ on:
       - ".github/workflows/shop.yml"
       - ".github/scripts/changed-workspaces.mjs"
       - ".github/scripts/changed-workspaces.d.mts"
+      - ".github/scripts/preview-comment.mjs"
   workflow_dispatch:
     inputs:
       deploy_sandbox:
@@ -123,10 +125,17 @@ jobs:
     needs: validate
     if: github.event_name == 'push' && github.ref != 'refs/heads/main' && github.repository == 'bascikdev/bascik'
     runs-on: ubuntu-latest
-    environment: shop-preview
+    # deployment: false gives the job the environment's secrets without a GitHub deployment record on every push.
+    environment:
+      name: shop-preview
+      deployment: false
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.deploy.outputs.pr }}
+      preview-url: ${{ steps.deploy.outputs.url }}
+      deployed-at: ${{ steps.deploy.outputs.deployed-at }}
     steps:
       - uses: actions/checkout@v7
       - run: corepack enable
@@ -141,6 +150,7 @@ jobs:
           name: shop-cloudflare-build
           path: shop/.output
       - name: Deploy draft-only PR shop
+        id: deploy
         working-directory: shop
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.SHOP_CLOUDFLARE_API_TOKEN }}
@@ -148,8 +158,40 @@ jobs:
           PRINTFUL_TOKEN: ${{ secrets.PRINTFUL_TOKEN }}
           ORDER_TOKEN_SEED: ${{ secrets.ORDER_TOKEN_SEED }}
           GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN: ${{ github.token }}
         run: node scripts/deploy-preview.ts
+  # Writes the shop's row in the pull request's one preview comment, which ci.yml's preview-comment job writes too; the
+  # shared concurrency group lets one job at a time do it. It runs after a failed deploy as well: when the pull request
+  # closed meanwhile, it starts preview-cleanup.yml once more, so nothing half made stays behind.
+  preview-comment:
+    needs: deploy-preview
+    if: "!cancelled() && needs.deploy-preview.outputs.pr != ''"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: preview-comment
+      queue: max
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Write the summary and the pull request comment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PREVIEW_PR: ${{ needs.deploy-preview.outputs.pr }}
+          SHOP_PREVIEW_URL: ${{ needs.deploy-preview.outputs.preview-url }}
+          SHOP_DEPLOYED_AT: ${{ needs.deploy-preview.outputs.deployed-at }}
+        run: node .github/scripts/preview-comment.mjs
   deploy-sandbox:
     needs: validate
     if: github.event_name == 'workflow_dispatch' && inputs.deploy_sandbox && github.ref == 'refs/heads/main'

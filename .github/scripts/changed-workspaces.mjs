@@ -201,7 +201,7 @@ function markShopSuites(path, shop) {
   else if (path.startsWith("shop/scripts/")) {
     shop.integration = true;
     if (
-      /(?:build-assets|checkout-notice|production-config|product-description|image-cache|template-fingerprint|deploy-preview)\.ts$/.test(
+      /(?:build-assets|checkout-notice|production-config|product-description|image-cache|template-fingerprint|deploy-preview|preview-resources)\.ts$/.test(
         path,
       )
     )

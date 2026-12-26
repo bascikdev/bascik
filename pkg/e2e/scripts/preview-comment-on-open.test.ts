@@ -1,7 +1,7 @@
 /**
  * .github/scripts/preview-comment-on-open.mjs reruns CI's "Publish Preview
- * URLs" job when a pull request opens after the branch's push run already
- * posted (to no pull request). These tests drive it against a fake GitHub API
+ * URLs" job and the Shop workflow's deploy job when a pull request opens after
+ * the branch's push runs already did them (for no pull request). These tests drive it against a fake GitHub API
  * and check the workflow that runs it.
  */
 import { describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   COMMENT_JOB,
+  SHOP_JOB,
   choosePreviewRun,
   run,
   type WorkflowJob,
@@ -83,6 +84,7 @@ describe("choosePreviewRun", () => {
 function fakeGitHub(
   runs: { run: WorkflowRun; job?: WorkflowJob }[],
   later: Record<number, WorkflowRun[]> = {},
+  shopRuns: { run: WorkflowRun; job?: WorkflowJob }[] = [],
 ) {
   const calls: string[] = [];
   const polls = new Map<number, number>();
@@ -93,9 +95,13 @@ function fakeGitHub(
       new Response(body === undefined ? "" : JSON.stringify(body), { status });
     if (pathname.endsWith("/actions/workflows/ci.yml/runs"))
       return json({ workflow_runs: runs.map(({ run: r }) => r) });
+    if (pathname.endsWith("/actions/workflows/shop.yml/runs"))
+      return json({ workflow_runs: shopRuns.map(({ run: r }) => r) });
     const jobs = /\/actions\/runs\/(\d+)\/jobs$/.exec(pathname);
     if (jobs) {
-      const entry = runs.find(({ run: r }) => r.id === Number(jobs[1]));
+      const entry = [...runs, ...shopRuns].find(
+        ({ run: r }) => r.id === Number(jobs[1]),
+      );
       return json({ jobs: entry?.job ? [entry.job] : [] });
     }
     const one = /\/actions\/runs\/(\d+)$/.exec(pathname);
@@ -130,7 +136,7 @@ describe("run", () => {
     const lines: string[] = [];
     await expect(
       run(ENV, { fetchImpl, log: (line) => lines.push(line) }),
-    ).resolves.toEqual({ rerun: 20 });
+    ).resolves.toEqual([20]);
     expect(calls[0]).toBe(
       "GET /repos/bascikdev/bascik/actions/workflows/ci.yml/runs?branch=release-1.1.0&event=push&per_page=10",
     );
@@ -138,6 +144,34 @@ describe("run", () => {
       "POST /repos/bascikdev/bascik/actions/jobs/20/rerun",
     );
     expect(lines.join("\n")).toContain("push run 2");
+  });
+
+  it("also reruns the shop's deploy, which deployed nothing without a pull request", async () => {
+    const shopJob = { ...commentJob(40, "completed"), name: SHOP_JOB };
+    const runs = [
+      { run: pushRun(2, "completed"), job: commentJob(20, "completed") },
+    ];
+    const shopRuns = [{ run: pushRun(4, "completed"), job: shopJob }];
+    const { calls, fetchImpl } = fakeGitHub(runs, {}, shopRuns);
+    await expect(run(ENV, { fetchImpl, log: () => {} })).resolves.toEqual([
+      20, 40,
+    ]);
+    expect(calls).toContain(
+      "POST /repos/bascikdev/bascik/actions/jobs/40/rerun",
+    );
+
+    // One workflow failing does not stop the other, and fails the run.
+    const broken = fakeGitHub(runs, {}, shopRuns);
+    await expect(
+      run(ENV, {
+        fetchImpl: (async (url: string, init?: RequestInit) =>
+          url.includes("ci.yml")
+            ? new Response("{}", { status: 500 })
+            : broken.fetchImpl(url, init)) as typeof fetch,
+        log: () => {},
+      }),
+    ).rejects.toThrow(/ci\.yml\/runs answered 500/);
+    expect(broken.calls.at(-1)).toContain("/actions/jobs/40/rerun");
   });
 
   it("encodes the branch name in the run query", async () => {
@@ -152,7 +186,7 @@ describe("run", () => {
       { run: pushRun(2, "completed"), job: commentJob(20, "completed") },
     ]);
     const result = await run(ENV, { fetchImpl, log: () => {} });
-    expect(result.rerun).toBeUndefined();
+    expect(result).toEqual([]);
     expect(calls.some((call) => call.startsWith("POST"))).toBe(false);
   });
 
@@ -169,7 +203,7 @@ describe("run", () => {
         sleep: async (ms) => void slept.push(ms),
         pollMs: 5,
       }),
-    ).resolves.toEqual({ rerun: 30 });
+    ).resolves.toEqual([30]);
     expect(slept).toEqual([5, 5]);
     expect(calls.at(-1)).toBe(
       "POST /repos/bascikdev/bascik/actions/jobs/30/rerun",
@@ -215,30 +249,41 @@ describe("run", () => {
 });
 
 describe("preview-comment.yml", () => {
-  const workflow = readFileSync(
-    `${repoDir}.github/workflows/preview-comment.yml`,
-    "utf8",
-  );
-  const ci = readFileSync(`${repoDir}.github/workflows/ci.yml`, "utf8");
+  const read = (file: string) =>
+    readFileSync(`${repoDir}.github/workflows/${file}.yml`, "utf8");
+  const workflow = read("preview-comment");
+  const ci = read("ci");
+  const [, opened, closed] = workflow.split(/^ {2}(?=[\w-]+:\n {4}name:)/m);
 
-  it("runs on an opened or reopened same-repository pull request with actions: write only", () => {
-    expect(workflow).toMatch(/pull_request:\n {4}types: \[opened, reopened\]/);
+  it("runs on an opened or closed same-repository pull request, without any hosting secret", () => {
+    expect(workflow).toMatch(/pull_request:\n {4}types: \[opened, closed\]/);
     expect(workflow).toMatch(/^permissions: \{\}$/m);
-    expect(workflow).toContain(
-      "if: github.event.pull_request.head.repo.full_name == github.repository",
-    );
-    expect(workflow).toMatch(
-      /permissions:\n {6}actions: write\n {6}contents: read\n/,
-    );
-    expect(workflow).not.toMatch(/secrets\.(?!GITHUB_TOKEN)/);
+    for (const [job, action] of [
+      [opened, "opened"],
+      [closed, "closed"],
+    ]) {
+      expect(job).toContain(`github.event.action == '${action}' &&`);
+      expect(job).toContain(
+        "github.event.pull_request.head.repo.full_name == github.repository",
+      );
+      expect(job).toMatch(
+        /permissions:\n {6}actions: write\n {6}contents: read\n {4}\S/,
+      );
+    }
+    expect(workflow).not.toMatch(/secrets\.(?!GITHUB_TOKEN)|environment:/);
+    expect(closed).toContain("preview-comment.mjs closed");
   });
 
-  it("reruns the job ci.yml names Publish Preview URLs, whose template rows outlive a day", () => {
+  it("reruns the job ci.yml names Publish Preview URLs, whose template rows outlive a day, and the shop's deploy job", () => {
     expect(ci).toContain(`name: ${COMMENT_JOB}\n`);
     expect(ci).toMatch(
       /name: template-preview-\$\{\{ matrix\.slug \}\}[\s\S]*?retention-days: 7/,
     );
-    expect(workflow).toContain(
+    // GitHub names a job without a name after its id.
+    expect(read("shop")).toMatch(
+      new RegExp(`^ {2}${SHOP_JOB}:\\n {4}needs:`, "m"),
+    );
+    expect(opened).toContain(
       "node .github/scripts/preview-comment-on-open.mjs",
     );
   });

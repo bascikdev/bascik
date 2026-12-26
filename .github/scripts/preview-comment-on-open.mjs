@@ -1,16 +1,18 @@
 #!/usr/bin/env node
-// Posts the branch Previews on a pull request opened after they deployed.
+// Gives a pull request opened after its branch was pushed what the push run
+// could not: the comment with the Previews, and the test shop.
 //
 // CI's push run uploads the Previews and, in its last job (Publish Preview
-// URLs), comments them on the branch's open pull request. A pull request
-// opened after that job finished got no comment: the job had found none and
-// wrote the summary only. When a pull request is opened or reopened, this
-// finds the branch's newest push run whose comment job succeeded and reruns
-// that job, which now finds the pull request. The comment job edits its one
-// marked comment, so a rerun never adds a second.
+// URLs), comments them on the branch's open pull request. The Shop workflow's
+// deploy job deploys a test shop only for an open pull request. When the pull
+// request opened later, both jobs had found none and ended well without it. This
+// finds, in each workflow, the branch's newest push run whose job succeeded and
+// reruns that job (and the jobs after it), which now finds the pull request.
+// Only the newest: when it was a docs-only push, the table starts with the docs
+// row, and the other sites join it at their next deploy.
 //
-// A run still on its way to the comment job is left alone: it will find the
-// pull request itself. A run whose comment job finished while other jobs still
+// A run still on its way to that job is left alone: it will find the pull
+// request itself. A run whose job finished while other jobs still
 // run cannot be rerun yet (GitHub refuses a rerun inside a running run), so
 // this waits for that run to finish first.
 //
@@ -18,8 +20,14 @@
 // Environment: GITHUB_TOKEN (actions: write), GITHUB_REPOSITORY (owner/name),
 // BRANCH (the pull request's head branch), and optionally GITHUB_API_URL.
 
-export const WORKFLOW_FILE = "ci.yml";
 export const COMMENT_JOB = "Publish Preview URLs";
+export const SHOP_JOB = "deploy-preview";
+
+/** The job each workflow reruns; for an unnamed job GitHub shows its id. */
+const RERUNS = [
+  { file: "ci.yml", name: COMMENT_JOB },
+  { file: "shop.yml", name: SHOP_JOB },
+];
 
 /** How many of the branch's newest push runs are searched. */
 export const RUNS_SEARCHED = 10;
@@ -60,8 +68,8 @@ function githubClient({ token, fetchImpl = fetch }) {
 }
 
 /**
- * What to do with the branch's push runs, newest first, each with its comment
- * job (undefined when the run has not created it yet).
+ * What to do with the branch's push runs, newest first, each with the job to
+ * rerun (undefined when the run has not created it yet).
  *
  * @param {readonly { run: WorkflowRun; job: WorkflowJob | undefined }[]} runs
  * @returns {{ action: "rerun"; run: WorkflowRun; job: WorkflowJob } | { action: "wait"; run: WorkflowRun; job: WorkflowJob } | { action: "none"; reason: string }}
@@ -70,11 +78,11 @@ export function choosePreviewRun(runs) {
   for (const { run, job } of runs) {
     const jobDone = job?.status === "completed";
     if (run.status !== "completed") {
-      // Still on its way to the comment job, or in it: it sees the pull request.
+      // Still on its way to the job, or in it: it sees the pull request.
       if (!jobDone)
         return {
           action: "none",
-          reason: `push run ${run.id} (${run.head_sha.slice(0, 12)}) has not posted yet; its comment job will find the pull request`,
+          reason: `push run ${run.id} (${run.head_sha.slice(0, 12)}) has not got to its job yet; that will find the pull request`,
         };
       if (job.conclusion === "success") return { action: "wait", run, job };
       continue;
@@ -84,7 +92,7 @@ export function choosePreviewRun(runs) {
   }
   return {
     action: "none",
-    reason: `none of the branch's newest ${RUNS_SEARCHED} push runs published Previews`,
+    reason: `none of the branch's newest ${RUNS_SEARCHED} push runs deployed a preview`,
   };
 }
 
@@ -92,20 +100,21 @@ export function choosePreviewRun(runs) {
  * @param {Call} call
  * @param {string} base
  * @param {WorkflowRun} run
+ * @param {string} name
  * @returns {Promise<WorkflowJob | undefined>}
  */
-async function commentJobOf(call, base, run) {
+async function jobOf(call, base, run, name) {
   /** @type {{ jobs: WorkflowJob[] }} */
   const { jobs } = await call(
     `${base}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
   );
-  return jobs.find((job) => job.name === COMMENT_JOB);
+  return jobs.find((job) => job.name === name);
 }
 
 /**
  * @param {Record<string, string | undefined>} env
  * @param {{ fetchImpl?: typeof fetch; log?: (line: string) => void; sleep?: (ms: number) => Promise<void>; pollMs?: number; maxWaitMs?: number }} [options]
- * @returns {Promise<{ rerun: number | undefined; reason?: string }>} The rerun job's id, or why nothing was rerun.
+ * @returns {Promise<number[]>} The ids of the jobs it reran.
  */
 export async function run(
   env,
@@ -128,48 +137,61 @@ export async function run(
   const call = githubClient({ token: env.GITHUB_TOKEN ?? "", fetchImpl });
   const base = `${env.GITHUB_API_URL ?? "https://api.github.com"}/repos/${repository}`;
 
-  /** @type {{ workflow_runs: WorkflowRun[] }} */
-  const { workflow_runs } = await call(
-    `${base}/actions/workflows/${WORKFLOW_FILE}/runs?branch=${encodeURIComponent(branch)}&event=push&per_page=${RUNS_SEARCHED}`,
-  );
-  const runs = [];
-  for (const pushRun of workflow_runs)
-    runs.push({ run: pushRun, job: await commentJobOf(call, base, pushRun) });
-  let choice = choosePreviewRun(runs);
-  if (choice.action === "none") {
-    log(choice.reason);
-    return { rerun: undefined, reason: choice.reason };
-  }
-
-  if (choice.action === "wait") {
-    const { run: waiting, job } = choice;
-    log(
-      `push run ${waiting.id} posted before the pull request opened; waiting for it to finish to rerun its comment job`,
+  /** @param {{ file: string; name: string }} job @returns {Promise<number | undefined>} */
+  async function rerun({ file, name }) {
+    /** @type {{ workflow_runs: WorkflowRun[] }} */
+    const { workflow_runs } = await call(
+      `${base}/actions/workflows/${file}/runs?branch=${encodeURIComponent(branch)}&event=push&per_page=${RUNS_SEARCHED}`,
     );
-    let waited = 0;
-    for (;;) {
-      if (waited >= maxWaitMs) {
-        const reason = `push run ${waiting.id} did not finish within ${Math.round(maxWaitMs / 60_000)} minutes; rerun its "${COMMENT_JOB}" job by hand`;
-        throw new Error(`preview-comment-on-open: ${reason}`);
-      }
-      await sleep(pollMs);
-      waited += pollMs;
-      /** @type {WorkflowRun} */
-      const latest = await call(`${base}/actions/runs/${waiting.id}`);
-      if (latest.status === "completed") {
-        choice = { action: "rerun", run: latest, job };
-        break;
+    const runs = [];
+    for (const pushRun of workflow_runs)
+      runs.push({ run: pushRun, job: await jobOf(call, base, pushRun, name) });
+    let choice = choosePreviewRun(runs);
+    if (choice.action === "none") {
+      log(`${file}: ${choice.reason}`);
+      return undefined;
+    }
+
+    if (choice.action === "wait") {
+      const { run: waiting, job } = choice;
+      log(
+        `push run ${waiting.id} ended its "${name}" job before the pull request opened; waiting for the run to finish to rerun it`,
+      );
+      let waited = 0;
+      for (;;) {
+        if (waited >= maxWaitMs) {
+          const reason = `push run ${waiting.id} did not finish within ${Math.round(maxWaitMs / 60_000)} minutes; rerun its "${name}" job by hand`;
+          throw new Error(`preview-comment-on-open: ${reason}`);
+        }
+        await sleep(pollMs);
+        waited += pollMs;
+        /** @type {WorkflowRun} */
+        const latest = await call(`${base}/actions/runs/${waiting.id}`);
+        if (latest.status === "completed") {
+          choice = { action: "rerun", run: latest, job };
+          break;
+        }
       }
     }
+
+    await call(`${base}/actions/jobs/${choice.job.id}/rerun`, {
+      method: "POST",
+    });
+    log(
+      `Reran "${name}" (job ${choice.job.id}) of push run ${choice.run.id} (${choice.run.head_sha.slice(0, 12)}) so it finds the pull request`,
+    );
+    return choice.job.id;
   }
 
-  await call(`${base}/actions/jobs/${choice.job.id}/rerun`, {
-    method: "POST",
-  });
-  log(
-    `Reran "${COMMENT_JOB}" (job ${choice.job.id}) of push run ${choice.run.id} (${choice.run.head_sha.slice(0, 12)}) so it comments on the pull request`,
+  // The two workflows are independent: one failing does not stop the other.
+  const results = await Promise.allSettled(RERUNS.map(rerun));
+  const errors = results.flatMap((result) =>
+    result.status === "rejected" ? [result.reason.message] : [],
   );
-  return { rerun: choice.job.id };
+  if (errors.length) throw new Error(errors.join("\n"));
+  return results.flatMap((result) =>
+    result.status === "fulfilled" && result.value ? [result.value] : [],
+  );
 }
 
 if (import.meta.main) {
