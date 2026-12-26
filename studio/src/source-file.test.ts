@@ -1,9 +1,18 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { rememberUndo } from "./own-changes.ts";
 import { openProject } from "./project.ts";
 import { fromMark, openSource, saveSource } from "./source-file.ts";
+
+const ME = "ada";
 
 function project() {
   const base = mkdtempSync(join(tmpdir(), "studio-source-file-"));
@@ -39,6 +48,7 @@ describe("the source editor's files", () => {
       "src/pages/index.html",
       "<p>Books</p>\n",
       page.version,
+      ME,
     );
     expect(readFileSync(join(root, "src/pages/index.html"), "utf8")).toBe(
       "<p>Books</p>\n",
@@ -53,6 +63,7 @@ describe("the source editor's files", () => {
       header.file,
       "<header>Authors</header>\n",
       header.version,
+      ME,
     );
     expect(
       readFileSync(
@@ -67,11 +78,69 @@ describe("the source editor's files", () => {
     const page = await openSource(site, "src/pages/index.html");
     writeFileSync(join(root, "src/pages/index.html"), "<p>Agent's</p>\n");
     await expect(
-      saveSource(site, "src/pages/index.html", "<p>Mine</p>\n", page.version),
+      saveSource(
+        site,
+        "src/pages/index.html",
+        "<p>Mine</p>\n",
+        page.version,
+        ME,
+      ),
     ).rejects.toThrow("changed since you opened it");
     expect(readFileSync(join(root, "src/pages/index.html"), "utf8")).toBe(
       "<p>Agent's</p>\n",
     );
+  });
+
+  it.each([
+    ["src/pages/index.html", "site/src/pages/index.html"],
+    [
+      "../components/site-header/site-header.html",
+      "components/site-header/site-header.html",
+    ],
+  ])(
+    "saves %s after an Undo of the person's own save, and not after anyone's change",
+    async (file, on) => {
+      const { base, project: site } = project();
+      const path = join(realpathSync(base), on);
+      const { text: first, version } = await openSource(site, file);
+      const save = (text: string, over: string, person = ME) =>
+        saveSource(site, file, text, over, person);
+      const undo = (from: string, to: string) => {
+        rememberUndo(ME, path, from, to);
+        writeFileSync(path, to);
+      };
+      const two = await save("two\n", version);
+      undo("two\n", first);
+      await expect(save("theirs\n", two.version, "sam")).rejects.toThrow(
+        "changed since you opened it",
+      );
+      const three = await save("three\n", two.version);
+      expect(readFileSync(path, "utf8")).toBe("three\n");
+      // Made again (Redo) is a text the editor does not show.
+      undo("three\n", first);
+      undo(first, "three\n");
+      await expect(save("four\n", version)).rejects.toThrow("changed since");
+      undo("three\n", first);
+      writeFileSync(path, "theirs\n");
+      await expect(save("four\n", three.version)).rejects.toThrow(
+        "changed since",
+      );
+      expect(readFileSync(path, "utf8")).toBe("theirs\n");
+    },
+  );
+
+  it("takes a save that changes nothing for no change", async () => {
+    const { base, project: site } = project();
+    const file = "src/pages/index.html";
+    const path = join(realpathSync(base), "site", file);
+    const { text: first, version } = await openSource(site, file);
+    const two = await saveSource(site, file, "two\n", version, ME);
+    rememberUndo(ME, path, "two\n", first);
+    writeFileSync(path, first);
+    await saveSource(site, file, first, version, ME);
+    // An editor that still shows "two" saves over the Undo, as before it.
+    await saveSource(site, file, "three\n", two.version, ME);
+    expect(readFileSync(path, "utf8")).toBe("three\n");
   });
 
   it("reaches nothing outside the project's folders", async () => {
@@ -92,7 +161,13 @@ describe("the editor reaches the whole project", () => {
       "export default {};\n",
     );
     const script = await openSource(site, "scripts/feed.ts");
-    await saveSource(site, "scripts/feed.ts", "// feed 2\n", script.version);
+    await saveSource(
+      site,
+      "scripts/feed.ts",
+      "// feed 2\n",
+      script.version,
+      ME,
+    );
     expect(readFileSync(join(root, "scripts/feed.ts"), "utf8")).toBe(
       "// feed 2\n",
     );

@@ -91,6 +91,21 @@ describe("the tags the pages place", () => {
     );
     expect(unsubscribe).toContain('data-bascik-prop-label="Unsubscribe"');
   });
+
+  it("puts the placing page's class on the form, and none when the page gives none", () => {
+    const api = "https://newsletter.example";
+    expect(String(signupMarkup(api, TEST_KEY, "home-signup"))).toContain(
+      'class="home-signup"',
+    );
+    expect(String(signupMarkup(api, TEST_KEY))).not.toContain("class=");
+  });
+
+  it("refuses a placement that is not a plain class name", () => {
+    for (const placement of ["", "Home", "a b", 'x" onclick="y', "-x"])
+      expect(() =>
+        signupMarkup("https://newsletter.example", TEST_KEY, placement),
+      ).toThrow("must be a plain class name");
+  });
 });
 
 describe("the form's Turnstile site key", () => {

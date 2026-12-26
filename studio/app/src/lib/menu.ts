@@ -142,6 +142,33 @@ export interface MenuItem {
   hint?: string;
 }
 
+/**
+ * An element as a page shows it: its mark, and the version of its file the
+ * page was drawn from ("" when the page does not say, which no file has).
+ *
+ * The rule for every way of editing (the menus, a key, the panel, typing on
+ * the page, dragging): a mark is a line and a column, so once the file
+ * changed it may name another element. Each change therefore carries the
+ * version the page was drawn from, never one read from the file later, and
+ * is refused, in words, when someone else has changed the file since. The
+ * person's own changes are followed instead (src/own-changes.ts): the server
+ * finds the element where they put it.
+ */
+export interface Drawn {
+  at: string;
+  version: string;
+}
+
+/** Said when something asked of an element is not done because its file is
+ * not the one the page was drawn from. */
+export const PAGE_STALE =
+  "That was not done: the page has changed since it was drawn. Select the element again.";
+
+/** Why typed words were not saved, with the words, so they can be copied:
+ * the page or the panel that held them shows the file's again. */
+export const withTyped = (why: string, typed: string): string =>
+  typed.trim() === "" ? why : `${why} What you typed: ${typed}`;
+
 export type Entry = MenuItem | "separator";
 
 export interface Menu {
@@ -213,7 +240,7 @@ export function menus(state: MenuState): Menu[] {
         ? "Select some text on a page first."
         : block.typeable
           ? ""
-          : "Only plain words the page writes itself can be typed over.",
+          : "Only plain words the page writes itself, in one place, can be typed over.",
     ),
     ...(simple
       ? []
@@ -449,6 +476,8 @@ export interface KeyPress {
  * they work over a frame too). Undo and Redo are always sent: the studio's
  * server knows best whether there is something to take back, and answers
  * when there is not. Delete and the copy run only with a block selected.
+ * Whether the key is for the selected element just then, the canvas says
+ * (studio-canvas.ts, "What the keys are for").
  * Backspace deletes too, and Ctrl+Y redoes outside a Mac, as those
  * platforms do.
  */
@@ -461,9 +490,9 @@ export function commandForKey(
   const other = state.mac ? press.ctrlKey : press.metaKey;
   if (other) return null;
   const key = press.key.length === 1 ? press.key.toLowerCase() : press.key;
+  if (mod && key === "\\" && !press.shiftKey) return "navigator";
   if (mod && key === "z") return press.shiftKey ? "redo" : "undo";
   if (mod && !state.mac && key === "y" && !press.shiftKey) return "redo";
-  if (mod && key === "\\" && !press.shiftKey) return "navigator";
   if (!state.block) return null;
   if (mod && key === "d" && !press.shiftKey) return "duplicate";
   if (!mod && !press.shiftKey && (key === "Delete" || key === "Backspace")) {

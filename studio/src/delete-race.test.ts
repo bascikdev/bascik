@@ -12,8 +12,8 @@ const other = vi.hoisted(() => ({
   /** Run once, just before the nth rename or rm from now (0 is the next). */
   at: 0,
   save: null as (() => Promise<void>) | null,
-  /** Run once, just before the next copy. */
-  copy: null as (() => Promise<void>) | null,
+  /** Run just before a file is put in a place where none is. */
+  place: null as (() => Promise<void>) | null,
 }));
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
@@ -29,10 +29,12 @@ vi.mock("node:fs/promises", async (original) => {
       await after();
       return real.rename(...args);
     },
+    link: async (...args: Parameters<typeof real.link>) => {
+      await other.place?.();
+      return real.link(...args);
+    },
     copyFile: async (...args: Parameters<typeof real.copyFile>) => {
-      const { copy } = other;
-      other.copy = null;
-      await copy?.();
+      await other.place?.();
       return real.copyFile(...args);
     },
     rm: async (...args: Parameters<typeof real.rm>) => {
@@ -56,7 +58,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   other.save = null;
-  other.copy = null;
+  other.place = null;
   await rm(folder, { recursive: true, force: true });
 });
 
@@ -92,7 +94,7 @@ test("a file another process deleted first is said to be gone", async () => {
 
 test("put back, a file never takes the place of a newer one", async () => {
   other.save = () => writeFile(path, "Saved by another");
-  other.copy = () => writeFile(path, "Newer still");
+  other.place = () => writeFile(path, "Newer still");
   await expect(deleteIfUnchanged(path, "Opened", words)).rejects.toThrow(
     "It changed.",
   );
@@ -102,7 +104,7 @@ test("put back, a file never takes the place of a newer one", async () => {
 
 test("a file that cannot be put back is kept beside its place, and the error says where", async () => {
   other.save = () => writeFile(path, "Saved by another");
-  other.copy = () => Promise.reject(new Error("no space left"));
+  other.place = () => Promise.reject(new Error("no space left"));
   const said = await deleteIfUnchanged(path, "Opened", words).then(
     () => "",
     (error: Error) => error.message,
@@ -153,7 +155,7 @@ test("another process's save just before a redo of a delete stays, and it says s
 
 test("undoing a delete never takes the place of a file made there since", async () => {
   const history = await deleted("undo");
-  other.copy = () => writeFile(path, "Made by another");
+  other.place = () => writeFile(path, "Made by another");
   await expect(history.undo(folder)).rejects.toThrow("Nothing was undone: ");
   expect(await readFile(path, "utf8")).toBe("Made by another");
   expect(await readdir(folder)).toEqual(["ink.md"]);
@@ -232,7 +234,7 @@ test("a file that is out of its place after a failed undo is named, with where i
     // Then b.md's temporary file is removed, and a.md is moved aside again.
     other.at = 1;
     other.save = () => writeFile(a, "Saved by another");
-    other.copy = () => Promise.reject(new Error("no space left"));
+    other.place = () => Promise.reject(new Error("no space left"));
     throw inUse();
   };
   const said = await history.undo(folder).then(

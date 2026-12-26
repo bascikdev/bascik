@@ -1,5 +1,11 @@
 import { AskedOnce, SETTLE_MS } from "../../lib/asked-once.ts";
+import {
+  failedAfterLeaving,
+  NOT_SAVED,
+  STILL_SAVING,
+} from "../../lib/leaving.ts";
 import { format, type Format } from "../../lib/markdown-format.ts";
+import { inTurn, sendChange, sendInPlace } from "../../lib/saved.ts";
 import { say } from "../../lib/words.ts";
 
 // The articles view of the side panel (studio-articles.html says what it
@@ -9,7 +15,10 @@ import { say } from "../../lib/words.ts";
 //   source editor is closed or closes cleanly (`studio:close-source`).
 // - Nothing is written until Save or Ctrl/Cmd+S, and only over the version
 //   the article was opened at; a refusal says why and keeps the person's
-//   words in the panel. Leaving an article with unsaved changes asks once.
+//   words in the panel. Leaving an article with unsaved changes asks once,
+//   and says so when they are on their way (lib/leaving.ts).
+// - Each Save has its own place in line (lib/saved.ts): it saves the words it
+//   was pressed on, over the version the save before it made.
 // - Delete works as deleting a block does: at once, and Edit, Undo brings the
 //   article back. Undo cannot bring back words that were never saved, so
 //   with unsaved changes it asks once (lib/asked-once.ts: a double click is
@@ -41,6 +50,10 @@ interface Article {
   body: string;
   version: string;
   preview: string | null;
+  /** How many saves of it are in line. */
+  saving: number;
+  /** What the last of them saves. */
+  sent: string;
 }
 
 // Each id is written out in getElementById: Bascik scopes a component's ids
@@ -94,10 +107,6 @@ let open: Article | null = null;
     its line ending (a text box reads every one as \n) and the blank lines
     before its words. A save puts both back, so only edited words change. */
 let shape = { crlf: false, lead: "" };
-/** A save on its way: a second one waits for it, rather than offering the
-    version the first one replaces, and runs once it is done. */
-let saving = false;
-let saveAgain = false;
 /** What a failed request says: the server's own words when it refused,
     else (no answer, or one that is not the studio's) that it is not
     answering. */
@@ -162,7 +171,7 @@ function fill(article: Article): void {
   const unix = article.body.replace(/\r\n/g, "\n");
   const lead = /^\n*/.exec(unix)![0];
   shape = { crlf, lead };
-  open = { ...article, body: unix.slice(lead.length) };
+  open = { ...article, body: unix.slice(lead.length), saving: 0, sent: "" };
   article = open;
   title.value = article.title;
   description.value = article.description;
@@ -172,6 +181,7 @@ function fill(article: Article): void {
   draft.checked = article.draft;
   body.value = article.body;
   file.textContent = `content/posts/${article.slug}.md`;
+  remove.disabled = false;
   previewButton.hidden = article.preview === null;
   previewButton.setAttribute("aria-pressed", "false");
   preview.hidden = true;
@@ -213,10 +223,10 @@ function closePanel(press: MouseEvent): void {
 /** Leave the open article: true when there is nothing unsaved, or the
     person was told once and asks again. */
 function leave(press: MouseEvent): boolean {
-  if (!dirty() || leaveAsked.confirms(press)) return true;
-  note.textContent =
-    "Your changes are not saved. Save them, or go again to drop them.";
-  back.textContent = "Leave without saving";
+  if (!open || !dirty() || leaveAsked.confirms(press)) return true;
+  const onItsWay = open.saving > 0 && open.sent === JSON.stringify(fields());
+  note.textContent = onItsWay ? STILL_SAVING : NOT_SAVED;
+  back.textContent = onItsWay ? "Leave now" : "Leave without saving";
   return false;
 }
 
@@ -332,7 +342,7 @@ newForm.addEventListener("submit", (event) => {
   void (async () => {
     listNote.textContent = "";
     try {
-      const response = await fetch("/api/posts", {
+      const response = await sendChange("/api/posts", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ title: newTitle.value, today: localDay() }),
@@ -351,63 +361,64 @@ newForm.addEventListener("submit", (event) => {
 /* ---- Saving ---- */
 
 async function saveArticle(): Promise<void> {
-  if (removing) return;
-  if (saving) {
-    saveAgain = true;
-    return;
-  }
-  if (!open || !dirty()) return;
-  saving = true;
+  if (removing || !open) return;
+  // The article this save is of: its answer is for that one only.
+  const article = open;
+  if (!dirty() && article.saving === 0) return;
+  article.saving++;
   // Its version is about to be replaced: Delete waits for the new one.
   remove.disabled = true;
   const post = fields();
+  article.sent = JSON.stringify(post);
   // Written back in the file's own shape (see `shape`).
   const written = shape.lead + post.body;
   const body = shape.crlf ? written.replace(/\n/g, "\r\n") : written;
   note.textContent = "Saving…";
-  try {
-    const response = await fetch("/api/posts", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        slug: open.slug,
-        post: { ...post, body },
-        version: open.version,
-      }),
-    });
-    const data = (await response.json()) as {
-      version?: string;
-      error?: string;
-    };
-    if (!response.ok || !data.version) {
-      note.textContent = refusalOf(
-        data.error ?? `The studio answered ${response.status}.`,
-      );
+  await inTurn(async (place) => {
+    let problem = "";
+    try {
+      const response = await sendInPlace(place, "/api/posts", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          slug: article.slug,
+          post: { ...post, body },
+          version: article.version,
+        }),
+      });
+      const data = (await response.json()) as {
+        version?: string;
+        error?: string;
+      };
+      if (response.ok && data.version)
+        Object.assign(article, post, { version: data.version });
+      else
+        problem = refusalOf(
+          data.error ?? `The studio answered ${response.status}.`,
+        );
+    } catch {
+      problem =
+        "The studio's server did not answer, so the article may not be saved.";
+    }
+    article.saving--;
+    // Left for the list or another article meanwhile: nothing here is its.
+    if (open !== article) {
+      if (problem !== "" && article.saving === 0)
+        failedAfterLeaving(article.title, problem);
       return;
     }
-    open = { ...open, ...post, version: data.version };
-    note.textContent = "Saved.";
+    remove.disabled = article.saving > 0;
+    note.textContent = problem || (article.saving > 0 ? "Saving…" : "Saved.");
     drawDirty();
-    if (!preview.hidden && open.preview) preview.src = open.preview;
-  } catch {
-    note.textContent =
-      "The studio's server is not answering. The article was not saved.";
-  } finally {
-    saving = false;
-    remove.disabled = false;
-  }
-  // Asked again while this one was on its way: save what is there now,
-  // over the version this one wrote (a refusal stops it: nothing to wait for).
-  if (saveAgain) {
-    saveAgain = false;
-    if (note.textContent === "Saved.") await saveArticle();
-  }
+    if (problem !== "") return;
+    if (!preview.hidden && article.preview) preview.src = article.preview;
+  });
 }
 
 /* ---- Deleting ---- */
 
 async function removeArticle(press: MouseEvent): Promise<void> {
-  if (!open || saving || removing) return;
+  if (!open || open.saving || removing) return;
   if (dirty() && !removeAsked.confirms(press)) {
     note.textContent =
       "Your changes are not saved, and Undo cannot bring them back. Save them, or delete again to drop them too.";
@@ -423,7 +434,7 @@ async function removeArticle(press: MouseEvent): Promise<void> {
   let warnings: string[] = [];
   let problem = "";
   try {
-    const response = await fetch("/api/posts", {
+    const response = await sendChange("/api/posts", {
       method: "DELETE",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ slug, version }),
@@ -476,7 +487,7 @@ let rereads = 0;
 /** Undo or redo may have changed the open article, taken it away or
     brought it back: read it again. */
 async function readAgain(): Promise<void> {
-  if (!open || saving || removing) return;
+  if (!open || open.saving || removing) return;
   const { slug, version, title: name } = open;
   const turn = ++rereads;
   let status = 0;
@@ -490,7 +501,7 @@ async function readAgain(): Promise<void> {
     return;
   }
   // A later read, a save, a delete or another article came first.
-  if (turn !== rereads || saving || removing) return;
+  if (turn !== rereads || open?.saving || removing) return;
   if (open?.slug !== slug || open.version !== version) return;
   if (status === 404) {
     if (dirty()) {
@@ -509,7 +520,7 @@ async function readAgain(): Promise<void> {
     fill(now);
   } else {
     note.textContent =
-      "This article changed since you opened it. Copy your changes, close it and open it again.";
+      "This article's file changed. What you typed is still here, and is not saved.";
   }
 }
 document.addEventListener("studio:undone", () => {

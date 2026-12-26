@@ -687,6 +687,37 @@
         text-underline-offset: 0.15em;
       }
 
+      /* ── Newsletter ── */
+      /* Words on the left, the form on the right; one column once the two no longer fit side by side. */
+      .newsletter-band {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 32rem);
+        gap: 24px 48px;
+        align-items: center;
+      }
+
+      .newsletter-band-sub {
+        margin-bottom: 0;
+      }
+
+      /* A link inside a sentence: color alone does not tell it from the text around it (WCAG 1.4.1). */
+      .newsletter-band-sub a {
+        color: var(--accent-fg);
+        text-decoration: underline;
+        text-underline-offset: 0.15em;
+      }
+
+      .home-signup {
+        width: 100%;
+      }
+
+      /* Side by side only where the words keep a column of their own (about 350px at 961px). */
+      @media (max-width: 960px) {
+        .newsletter-band {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+
       /* ── Install CTA ── */
       .cta-section {
         padding: 72px 0 88px;
@@ -1442,6 +1473,28 @@
               </p>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- ── Newsletter ── -->
+      <!-- Before the showcase and the docs grid, far from the install call to action at the end, so the
+           page's two primary buttons (Sign up, Getting Started) are more than a tall screen apart. -->
+      <section class="home-section" data-testid="home-newsletter">
+        <div class="container newsletter-band">
+          <div>
+            <p class="section-label">Newsletter</p>
+            <h2 class="section-heading">Hear when a new version ships.</h2>
+            <p class="section-sub newsletter-band-sub">
+              One email per release: what changed, what to do about it, and a
+              link to the full notes.
+              <a href="/newsletter">More about the newsletter</a>
+            </p>
+          </div>
+          <script data-bascik-build>
+            import { signupMarkup } from "@/lib/newsletter.ts";
+            export default () =>
+              signupMarkup(undefined, undefined, "home-signup");
+          </script>
         </div>
       </section>
 

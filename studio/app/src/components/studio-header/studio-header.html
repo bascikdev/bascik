@@ -3,7 +3,7 @@ The studio's top bar: the brand (logo, and its label while there is room), the m
 
 The bar is one row at every width (UI rule 1): on a phone (under 640px), or whenever it does not fit, it shows only the brand and a menu button, whose sheet holds the host's action, the status, the menus as sections (each opens in place), the host's links and the account menu's rows (UI rule 2). Measured, not set by breakpoints.
 
-Events, on `document`: it sends `studio:command` (`{ command }`, a `Command` of `lib/menu.ts`) when an item is chosen or its shortcut pressed, and listens for `studio:menu-state` (part of a `MenuState`: what the canvas knows, such as the selection, the zoom and what Undo would take back) and `studio:menu-key` (a key pressed in a frame's page, to run its shortcut). It sends `studio:menu-ask` once at start, for the canvas to send its state.
+Events, on `document`: it sends `studio:command` (`{ command, byKey }`, a `Command` of `lib/menu.ts`) when an item is chosen or its shortcut pressed (`byKey`: the canvas says whether the key is for the selected element), and listens for `studio:menu-state` (part of a `MenuState`: what the canvas knows, such as the selection, the zoom and what Undo would take back) and `studio:menu-key` (a key pressed in a frame's page, to run its shortcut). It sends `studio:menu-ask` once at start, for the canvas to send its state.
 
 Props and slots: none. Around it: the page's first row, above `<main>`. It reads `/api/theme/theme.json` once and sets the document's title to the brand's name.
 -->
@@ -540,7 +540,12 @@ Props and slots: none. Around it: the page's first row, above `<main>`. It reads
     display: none;
   }
 </style>
-<header class="header" id="header" data-testid="studio-header">
+<header
+  class="header"
+  id="header"
+  data-about-element
+  data-testid="studio-header"
+>
   <div class="bar" id="bar">
     <!-- The navigator's button, at the bar's start (studio-navigator). -->
     <button

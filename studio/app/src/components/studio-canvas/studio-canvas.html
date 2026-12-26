@@ -1,5 +1,5 @@
 <!-- @bascik
-The canvas: every frame is one page of the project, shown live from the project's own dev server. Drag a frame's title to move it and its corner to resize it; drag the background or scroll to pan, and pinch or Ctrl+scroll to zoom. It reads `/api/canvas` every second and a half, so what an agent changes appears without a reload. With Select on, a click in a frame selects the element under it (a double click selects inside a component), and a selected element can be dragged among its siblings; the page's own script `/in-frame.js` reports those. It has no toolbar of its own: its commands are the header's menu bar (studio-header, `lib/menu.ts`), which sends each as `studio:command` and is told what is on through `studio:menu-state`. View as desktop, tablet or phone shows each page's frames at that size and adds the ones missing (`sizes.ts`); New page opens the `new-page` dialog here.
+The canvas: every frame is one page of the project, shown live from the project's own dev server. Drag a frame's title to move it and its corner to resize it; drag the background or scroll to pan, and pinch or Ctrl+scroll to zoom. It reads `/api/canvas` every second and a half, so what an agent changes appears without a reload. With Select on, a click in a frame selects the element under it (a double click selects inside a component), and a selected element can be dragged among its siblings; the page's own script `/in-frame.js` reports those, and from just before a page loads again until it is ready the frame takes no pointer (`data-waiting`): a click on it goes to the page that is about to go, which stays for it, and once that is gone it selects nothing and says so. A page does not load again while words are typed on it or the mouse is held down on it (in-frame.js, "The page stays while it is in use"). A right click, or a finger that rests on it, opens a menu on the element; it stays open while the page is loaded again, and an item never changes another element than the one it was opened on (`openContext`): every selection carries the version of its file the page was drawn from, and a change is refused when the file has another (`lib/menu.ts`, `Drawn`). It has no toolbar of its own: its commands are the header's menu bar (studio-header, `lib/menu.ts`), which sends each as `studio:command` and is told what is on through `studio:menu-state`. View as desktop, tablet or phone shows each page's frames at that size and adds the ones missing (`sizes.ts`); New page opens the `new-page` dialog here.
 
 The canvas gets the room (`narrow.ts` states the numbers): the panel button in the header and View, Show panel (`aria-expanded`) show and hide the inspector by setting `data-panel` on the root element; under 1024px wide it is closed while nothing is selected, a selection or a review opens it, and clearing the selection closes what the selection opened; from 1024px up it is open until the person closes it, remembered in `localStorage`. View, Fit to screen shows every frame from 1024px up, and under it one frame's width at 50% or more (`view.ts`, `fitWidth`): the selected frame, else the one an agent changed last, else the home page's. View, Zoom to the selected page fits the selected frame. Under 1024px a page with no frame under 768 wide gets a "View as phone" offer at the bottom of the canvas.
 
@@ -7,7 +7,7 @@ When an agent changes a page or a component through a tool, `/api/canvas` names 
 
 Its "Check all widths" action checks the selected frame's page at every width (`POST /api/review`) and sends the result as `studio:review`.
 
-Events, on `document`: it sends `studio:pick` with the selected element (`{ frame, at, version?, path }`) or null, and `studio:review` (`{ page, state: "running" }`, then `{ page, frame, state: "done", review }` or `{ page, state: "failed", error }`), and listens for `studio:described` (`{ frame, at, version }`, the inspector's file version), `studio:changed` (`{ from, at, version }`, after the inspector changed the element `from`), `studio:repick` (`{ at }`, to select another element of the path) `studio:select` (`{ frame, at }`, to select an element by its source position, as a review finding does) and `studio:preview` (`{ at, variant, property, value }` or null: a color being picked in the inspector, passed to every frame to show before it is saved, or cleared).
+Events, on `document`: it sends `studio:pick` with the selected element (`{ frame, at, version, path, follows? }`: the version its page was drawn from, and `follows` when it is the same element after a change or a redraw) or null, and `studio:review` (`{ page, state: "running" }`, then `{ page, frame, state: "done", review }` or `{ page, state: "failed", error }`), and listens for `studio:described` (`{ frame, at, version }`, the inspector has read it), `studio:editable` (`{ at, version }` when its text can be typed over, or null), `studio:changed` (`{ from, was, at, version }`, after the inspector changed the element `from`), `studio:repick` (`{ at }`, to select another element of the path) `studio:select` (`{ frame, at }`, to select an element by its source position, as a review finding does) and `studio:preview` (`{ at, variant, property, value }` or null: a color being picked in the inspector, passed to every frame to show before it is saved, or cleared).
 
 Props and slots: none. Around it: a parent that gives it a height. It needs the studio's routes `/api/canvas` (frames, `frameOrigin`, `maxFrames`, the last change), `/api/frame`, `/api/page`, `/api/element`, `/api/selection` and `/api/review`, and the studio's tokens from `style.css` (`--bg`, `--surface`, `--elevated`, `--border`, `--border-strong`, `--text`, `--text-muted`, `--accent`, `--on-accent`, the type, space and radius scales, and `--mono`).
 -->
@@ -160,6 +160,16 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
     cursor: default;
     pointer-events: auto;
   }
+  /* What went wrong may hold the words that were typed and not saved: they
+     can be selected and copied, and many of them scroll. */
+  .status {
+    max-block-size: 8rem;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    user-select: text;
+    cursor: text;
+  }
   .status:empty {
     display: none;
   }
@@ -258,6 +268,7 @@ Props and slots: none. Around it: a parent that gives it a height. It needs the 
   class="canvas"
   id="canvas"
   aria-label="Canvas"
+  data-about-element
   data-testid="studio-canvas"
 >
   <div class="world" id="world"></div>

@@ -4,11 +4,13 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   max-width: 34rem;
-  margin: 28px 0 36px;
+  /* No margin rule here (a form has none by default): the page that places the form sets its spacing with a
+     class (signupMarkup's placement), and a rule here would win over it. */
   padding: 24px;
   border: 1px solid var(--border);
   border-radius: var(--r);
-  background: var(--surface);
+  /* The raised surface the site's cards use (white on the light canvas), a clear step up from the page. */
+  background: var(--elevated);
 }
 
 .label {
@@ -32,7 +34,8 @@
   /* Strong enough to show where the field is (3:1 against the panel) in both themes. */
   border: 1px solid light-dark(#6f747b, #868b93);
   border-radius: var(--r-sm);
-  background: var(--bg);
+  /* White on the white panel in light (the border shows the field), the darker canvas in dark. */
+  background: light-dark(var(--elevated), var(--bg));
   color: var(--text);
   font: inherit;
   font-size: 1rem;

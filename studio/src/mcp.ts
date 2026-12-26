@@ -3,7 +3,8 @@
  * line, as the protocol's stdio transport sends them. It offers tools and
  * nothing else, so it answers `initialize` (with the server's
  * `instructions`, when it has them), `ping`, `tools/list` and `tools/call`.
- * A tool answers with text, or with text and images (MCP image content).
+ * A tool answers with text, or with text, a file's version (a text of its
+ * own) and images (MCP image content).
  * The same `answer` serves MCP over HTTP (mcp-http.ts).
  */
 import { createInterface } from "node:readline";
@@ -107,6 +108,9 @@ async function callTool(
     return {
       content: [
         { type: "text", text: answer.text + said },
+        ...(answer.version === undefined
+          ? []
+          : [{ type: "text" as const, text: `version: ${answer.version}` }]),
         ...answer.images.map((image) => ({
           type: "image" as const,
           data: image.data,

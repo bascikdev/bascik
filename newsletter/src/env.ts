@@ -10,8 +10,6 @@ export interface Env {
   API_ORIGIN: string;
   /** The From address. The Gmail account must own it or have it as a "Send mail as" alias. */
   MAIL_FROM: string;
-  /** Postal address line for the footer of every issue. Empty leaves the line out. */
-  POSTAL_ADDRESS?: string;
   /** Emails per rolling 24 hours: confirmations, and issues. Their sum stays under Gmail's daily limit. */
   CONFIRM_DAILY_LIMIT: string;
   ISSUE_DAILY_LIMIT: string;

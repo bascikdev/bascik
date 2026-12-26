@@ -46,3 +46,9 @@ test("every module the app imports from outside its folder is under a watched pa
   ];
   expect(unwatched).toEqual([]);
 });
+
+test("the app's server never answers for a change still being made", () => {
+  // A save hook may take SAVE_HOOK_MS for each file a change writes. A limit of the server's own would answer that a
+  // change failed when its file was written.
+  expect(config.http?.apiTimeout).toBe(0);
+});

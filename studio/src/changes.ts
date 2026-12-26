@@ -18,7 +18,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { pagesUsing } from "./review/scope.ts";
 import { pagesLinking } from "./tokens.ts";
-import { temporaryName, type Project } from "./project.ts";
+import { temporaryName, whyNot, type Project } from "./project.ts";
 import { loadCanvas, openPage } from "./canvas.ts";
 import { isTemplate, sortPages } from "./page-order.ts";
 import { loadSelection } from "./selection.ts";
@@ -171,7 +171,7 @@ export async function told(
     await noteChange(project, files);
     return answer;
   } catch (error) {
-    return `${answer}\n(The canvas was not told, so it will not bring the frame into view: ${(error as Error).message})`;
+    return `${answer}\n(The canvas was not told, so it will not bring the frame into view: ${whyNot(error)})`;
   }
 }
 

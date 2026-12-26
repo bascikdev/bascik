@@ -19,6 +19,12 @@
       content="Get an email when a new Bascik version ships: what changed and what to do about it. No tracking, and every email has an unsubscribe link."
     />
     <title>Newsletter - Bascik Docs</title>
+    <style>
+      /* The sign-up form between the intro and the first section. */
+      .page-signup {
+        margin: 28px 0 36px;
+      }
+    </style>
   </head>
 
   <body>
@@ -46,7 +52,8 @@
 
           <script data-bascik-build>
             import { signupMarkup } from "@/lib/newsletter.ts";
-            export default () => signupMarkup();
+            export default () =>
+              signupMarkup(undefined, undefined, "page-signup");
           </script>
 
           <script data-bascik-build>

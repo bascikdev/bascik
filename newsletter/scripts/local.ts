@@ -56,7 +56,6 @@ export async function startLocal(
       SITE_ORIGIN: siteOrigin,
       API_ORIGIN: "http://newsletter.test",
       MAIL_FROM: "no-reply@example.com",
-      POSTAL_ADDRESS: "",
       ISSUE_DAILY_LIMIT: "1200",
       CONFIRM_DAILY_LIMIT: "300",
       GMAIL_CLIENT_ID: "local-client",

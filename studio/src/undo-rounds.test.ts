@@ -8,9 +8,9 @@
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { deletePage, type Project, textOf, writePage } from "./project.ts";
+import { deletePage, type Project, textOf } from "./project.ts";
 import { withSaves } from "./saves.ts";
-import { testProject } from "./test-project.ts";
+import { overwritePage, testProject } from "./test-project.ts";
 import { type FileChange, History } from "./undo.ts";
 
 const PAGES = ["x.html", "y.html", "z.html"];
@@ -82,7 +82,7 @@ async function round(project: Project, seed: number): Promise<string> {
     const run = () =>
       text === null
         ? deletePage(project, page)
-        : writePage(project, page, text);
+        : overwritePage(project, page, text);
     // Refused when the page is not there, or goes at that very moment.
     change.writes = change.writes
       .then(() => withSaves("test", undefined, run, change.onWritten))

@@ -13,7 +13,7 @@ import {
   type Post,
 } from "../../../src/posts.ts";
 import { PREVIEW_FRAME } from "../../../src/canvas.ts";
-import { answer } from "../lib/guard.ts";
+import { answer, userOf } from "../lib/guard.ts";
 import { frameOrigin, project } from "../lib/studio.ts";
 
 export const GET = async (request: Request): Promise<Response> => {
@@ -65,10 +65,16 @@ export const POST = (request: Request): Promise<Response> =>
       String(body.slug ?? ""),
       body.post as Post,
       String(body.version ?? ""),
+      userOf(request) ?? "",
     );
   });
 
 export const DELETE = (request: Request): Promise<Response> =>
   answer(request, (body) =>
-    deletePost(project, String(body.slug ?? ""), String(body.version ?? "")),
+    deletePost(
+      project,
+      String(body.slug ?? ""),
+      String(body.version ?? ""),
+      userOf(request) ?? "",
+    ),
   );

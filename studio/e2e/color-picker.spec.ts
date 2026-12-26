@@ -390,6 +390,36 @@ test("a token's swatches edit the token: each side of light-dark(), previewed in
   await expect(page.getByTestId("studio-inspector-note")).toHaveText("");
 });
 
+test("both sides of light-dark() picked before the first is answered are both saved", async ({
+  page,
+}) => {
+  await palette(page).getByText("Refactoring the Monolith").dblclick();
+  const light = page.getByTestId("studio-inspector-color-pick-light");
+  const dark = page.getByTestId("studio-inspector-color-pick-dark");
+  await expect(light).toHaveValue("#1a1a1a");
+  let release = () => {};
+  const released = new Promise<void>((done) => (release = done));
+  await page.route("**/api/tokens", async (route) => {
+    const response = await route.fetch();
+    if (route.request().method() === "POST") await released;
+    await route.fulfill({ response });
+  });
+  await drag(light, "#0000ff");
+  await commit(light);
+  await expect
+    .poll(() => read(STYLES))
+    .toBe(STYLES_CSS.replace(INK, "light-dark(#0000ff, #f0f0f0)"));
+  await drag(dark, "#00ff00");
+  await commit(dark);
+  release();
+  await expect
+    .poll(() => read(STYLES))
+    .toBe(STYLES_CSS.replace(INK, "light-dark(#0000ff, #00ff00)"));
+  await expect(light).toHaveValue("#0000ff");
+  await expect(dark).toHaveValue("#00ff00");
+  await expect(page.getByTestId("studio-inspector-note")).toHaveText("");
+});
+
 test("a pick that is dismissed, or left for another element, is taken off the frames", async ({
   page,
 }) => {
