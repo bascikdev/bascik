@@ -2205,7 +2205,7 @@ test("a file whose lines end in CRLF is not said to be changed when it is opened
   }
 });
 
-test("a file that Undo took away is said to be gone in the source editor, and typed text stays", async ({
+test("a file that Undo took away is said to be gone in the source editor, Redo shows it again, and typed text stays", async ({
   page,
 }) => {
   await choose(page, "site", "content");
@@ -2224,8 +2224,8 @@ test("a file that Undo took away is said to be gone in the source editor, and ty
     await expect(source("note")).toHaveText(gone);
     await expect(source("text")).toHaveValue("");
     await choose(page, "edit", "redo");
-    await openFile(page, "content/authors/iris-vale.md");
     await expect(source("text")).toHaveValue(/Iris Vale/);
+    await expect(source("note")).toHaveText("");
     await source("text").fill("Mine");
     await pressUndo.menu(page);
     await expect(source("note")).toHaveText(

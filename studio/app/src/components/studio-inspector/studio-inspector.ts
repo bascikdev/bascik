@@ -1866,6 +1866,8 @@ const closeAsked = new AskedOnce(editorClose);
 /** Counts what is asked to be shown here, and each closing: a file read for
     an earlier one is not opened. */
 let openings = 0;
+/** The file the editor names and could not open, as Redo may bring it back. */
+let missing = "";
 
 const dirty = () => open !== null && editorText.value !== open.saved;
 
@@ -1888,6 +1890,7 @@ function fillEditor(file: string, text: string, version: string): void {
   const saved = text.replace(/\r\n?/g, "\n");
   const crlf = text.includes("\r\n");
   open = { file, saved, crlf, version, saving: 0, sent: "" };
+  missing = "";
   editorText.value = saved;
   editorNote.textContent = "";
   drawDirty();
@@ -1972,6 +1975,7 @@ function goToLine(line: number): void {
 /** A file that could not be opened: the editor says why, and holds nothing. */
 function notOpened(file: string, why: string): void {
   open = null;
+  missing = file;
   editorText.value = "";
   editorFile.textContent = file;
   editorNote.textContent = why;
@@ -1988,6 +1992,7 @@ function showEditor(): void {
 function closeEditor(): void {
   openings++;
   open = null;
+  missing = "";
   editor.hidden = true;
   delete panelElement.dataset.editing;
   editorText.value = "";
@@ -2081,6 +2086,8 @@ async function readEditorAgain(file: OpenFile): Promise<void> {
 }
 document.addEventListener("studio:undone", () => {
   if (open) void readEditorAgain(open);
+  else if (missing && panelElement.dataset.editing === "source")
+    void openEditor({ file: missing, line: 0 });
 });
 
 // Reloading or closing the studio with text not saved asks first.
