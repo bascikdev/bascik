@@ -244,19 +244,18 @@ test("what was chosen before a drag that ends with nothing highlighted stays cho
   await nothingChanged(page, 0);
 });
 
-test("a drag over a picture alone highlights it, and Delete takes it out", async ({
+test("a drag over a picture and the spaces beside it takes the picture", async ({
   page,
 }) => {
   const lamp = (await view(page).getByTestId("lamp").boundingBox())!;
   const y = lamp.y + lamp.height / 2;
-  await page.mouse.move(lamp.x - 1, y);
+  await page.mouse.move(lamp.x - 3, y);
   await page.mouse.down();
-  await page.mouse.move(lamp.x + lamp.width + 1, y, { steps: 6 });
+  await page.mouse.move(lamp.x + lamp.width + 3, y, { steps: 6 });
   await page.mouse.up();
   await expect(typing(page)).toHaveCount(1);
-  expect(await highlighted(page)).toBe("");
   await press(page, "Delete", "Enter");
-  await expect.poll(() => files()[PAGE]).toMatch(/<p>A lamp\s+burns<\/p>/);
+  await expect.poll(() => files()[PAGE]).toMatch(/<p>A lamp\s*burns<\/p>/);
 });
 
 test("a drag over the end of a line alone, no letter of it, did nothing", async ({

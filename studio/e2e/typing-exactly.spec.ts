@@ -535,7 +535,9 @@ test("a highlight made backwards and cut grows and shrinks at the end it was mad
 test("one made backwards while the text was open keeps its direction too", async ({
   page,
 }) => {
-  await doubleClick(page, "this shop");
+  // (Not the word that the drag begins on: a press on highlighted words picks
+  // them up.)
+  await doubleClick(page, "this");
   await expect(typing(page)).toHaveCount(1);
   await drag(page, ["qvist", "this shop"], { back: true });
   await expect.poll(() => highlighted(page)).toBe("of this shop");

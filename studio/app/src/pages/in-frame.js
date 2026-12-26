@@ -857,19 +857,10 @@
     ];
   }
 
-  /** Whether letters are highlighted, or a picture. */
+  /** Whether letters or spaces are highlighted: beside a picture there are. */
   function isHighlighted() {
     const selection = getSelection();
-    if (selection.isCollapsed) return false;
-    const range = selection.getRangeAt(0);
-    if (range.toString() !== "") return true;
-    const { commonAncestorContainer: around } = range;
-    return (
-      around.nodeType === Node.ELEMENT_NODE &&
-      [...around.querySelectorAll("img, picture, svg")].some((each) =>
-        range.intersectsNode(each),
-      )
-    );
+    return !selection.isCollapsed && selection.getRangeAt(0).toString() !== "";
   }
 
   const textOf = (pieces) =>
