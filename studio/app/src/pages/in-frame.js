@@ -638,7 +638,10 @@
             .filter((node) => node.nodeType === Node.TEXT_NODE)
             .map((node) => node.data)
             .join("");
-      if (gone.trim() === "") continue;
+      // (A page that arrives in parts adds to the end of a text it had begun.)
+      const isMore =
+        isText && target.data !== gone && target.data.startsWith(gone);
+      if (gone.trim() === "" || isMore) continue;
       // What is typed here is not a script's.
       let each = element;
       while (each && !sentences.has(each)) each = each.parentElement;

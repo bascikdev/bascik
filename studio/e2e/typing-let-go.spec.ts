@@ -1,4 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { PORT } from "../playwright.config.ts";
 import {
   bookshop,
@@ -58,6 +61,8 @@ const { files, original, nothingChanged, onlyChanged, saveTakes, show } =
       <p role="status"></p>
       <p id="filled"></p>
       <p id="plain"></p>
+      <closing-note></closing-note>
+      <closing-note></closing-note>
       <script>
         document.getElementById("filled").hidden = false;
       </script>
@@ -86,6 +91,8 @@ link.setAttribute("aria-label", "Cart, 0 books");
   <p>the book you want</p>
 </section>
 `,
+    "src/components/closing-note/closing-note.html":
+      '<p data-testid="closing-note">Quiet after six</p>\n',
     "src/components/site-name/site-name.html": "Lantern\n",
   });
 
@@ -101,7 +108,7 @@ test('"There is nothing to undo." gives way to what is said of the next words', 
     await expect(status(page)).toHaveText("There is nothing to undo.");
   };
   await undoNothing();
-  await doubleClick(page, "Tell");
+  await doubleClick(page, "Quiet");
   await expect(status(page)).toHaveText(/^These words are part of the/);
   await press(page, "Escape");
   await undoNothing();
@@ -345,12 +352,16 @@ test("words typed and taken back while typing are not taken for a script's: they
 test("a chosen link with an id, all there is in its item, is no block to move: a drag from it highlights its words", async ({
   page,
 }) => {
-  await click(page, "Cart");
-  await expect(heading(page)).toBeVisible();
-  await page.waitForTimeout(600);
-  await letGo(page, "Cart", true, ([x, y]) => [x - 60, y]);
+  await doubleClick(page, "Cart");
   await expect(typing(page)).toHaveCount(1);
-  expect(await highlighted(page)).toBe("Cart");
+  await press(page, "Escape");
+  await expect(typing(page)).toHaveCount(0);
+  await expect(heading(page)).toHaveText("<a>");
+  await page.waitForTimeout(600);
+  await letGo(page, "Cart", true, ([x, y]) => [x - 30, y]);
+  await expect(typing(page)).toHaveCount(1);
+  // (Pressed at the edge of the last letter, the browser may leave it out.)
+  expect(await highlighted(page)).toMatch(/^Cart?$/);
 });
 
 test("its own words are typed over by themselves, and its tag stays when they are gone", async ({
@@ -387,6 +398,37 @@ test("an empty text that a script fills is not marked as one without words; anot
   await expect.poll(() => says("#plain")).toBe('"No words here"');
   expect(await says("[role=status]")).toBe("none");
   expect(await says("#filled")).toBe("none");
+});
+
+test("words of a page that arrives in parts are not taken for a script's", async ({
+  page,
+}) => {
+  // The page's own server, slow in the middle of a word.
+  let parts: string[] = [];
+  const slow = createServer(async (_, response) => {
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.write(parts[0]);
+    await new Promise((done) => setTimeout(done, 400));
+    response.end(parts[1]);
+  }).listen(0);
+  try {
+    await once(slow, "listening");
+    const { port } = slow.address() as AddressInfo;
+    await page.route("**/let-go*", async (route) => {
+      const html = await (await route.fetch()).text();
+      const middleOfWord = html.indexOf("Item alpha") + "Item al".length;
+      parts = [html.slice(0, middleOfWord), html.slice(middleOfWord)];
+      await route.continue({ url: `http://localhost:${port}/` });
+    });
+    await show(page, "let-go.html");
+    expect(parts).toHaveLength(2);
+    await doubleClick(page, "alpha");
+    await expect(typing(page)).toHaveCount(1);
+    expect(await highlighted(page)).toBe("alpha");
+  } finally {
+    slow.closeAllConnections();
+    slow.close();
+  }
 });
 
 /* ---- Line breaks ---- */

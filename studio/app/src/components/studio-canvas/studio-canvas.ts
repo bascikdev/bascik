@@ -1711,6 +1711,7 @@ window.addEventListener("message", (event) => {
     return;
   }
   if (message.type === "choose-none") {
+    clearHint();
     pick(null);
     return;
   }
