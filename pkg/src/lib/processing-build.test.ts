@@ -16,7 +16,6 @@ import {
   processPagesDependentOnFile,
   processPagesImportingStylesheet,
   removePage,
-  pagesGoneFrom,
   pageWriteIdle,
 } from "./processing.ts";
 import { collectAllScriptDeps } from "./build-scripts.ts";
@@ -2318,7 +2317,7 @@ describe("monotonic dev publication & concurrency overlap", () => {
       const { eventEmitter } = await import("./events.ts");
       return (eventEmitter.emit as ReturnType<typeof vi.fn>).mock.calls
         .map(([event]) => event)
-        .filter((event) => event !== "file-built");
+        .filter((event) => event !== "file-built" && event !== "pages-built");
     };
     /** The first compile waits, then ends as told; later ones pass. */
     const firstCompile = async () => {
@@ -2912,36 +2911,43 @@ describe("monotonic dev publication & concurrency overlap", () => {
     expect(mem.storePage).toHaveBeenCalledTimes(storeCountAfterDelete);
   });
 
-  it("names the pages of a deleted folder that nothing has removed, stored or still building", async () => {
-    const folder = resolve(process.cwd(), "src/pages/gone-folder");
-    const stored = resolve(folder, "stored.html");
-    const building = resolve(folder, "building.html");
-    const outside = resolve(process.cwd(), "src/pages/gone-folder-2/a.html");
-    const html =
-      "<!DOCTYPE html><html><head></head><body><h1>GONE</h1></body></html>";
-    vi.mocked(readFile).mockResolvedValue(html);
-    await processPageBatch([stored, outside], {});
-    const read = Promise.withResolvers<string>();
-    vi.mocked(readFile).mockImplementation(() => read.promise);
-    const batch = processPageBatch([building], {});
-
-    // None of these files is on disk. A page of another folder is not named.
-    expect(pagesGoneFrom(folder)).toEqual([stored, building]);
-
-    await removePage(stored);
-    await removePage(building);
-    expect(pagesGoneFrom(folder)).toEqual([]);
-    vi.mocked(mem.storePage).mockClear();
-    read.resolve(html);
-    await batch;
-    expect(mem.storePage).not.toHaveBeenCalled();
-
-    // Written again, it is a page like any other.
-    vi.mocked(readFile).mockResolvedValue(html);
-    await processPageBatch([stored], {});
-    expect(pagesGoneFrom(folder)).toEqual([stored]);
-    await removePage(stored);
-  });
+  // gone-pages.ts looks then for pages whose deletion the watcher never saw.
+  it.each([
+    ["some pages", false, () => processPageBatch([PAGE_ABS], {})],
+    ["every page", false, () => processAllPages()],
+    ["every page, one failing", true, () => processAllPages()],
+  ])(
+    "says once that a build of %s has ended, after its pages are stored",
+    async (_name, fails, build) => {
+      const { eventEmitter } = await import("./events.ts");
+      const { executeBuildScripts } = await import("./build-scripts.ts");
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.mocked(listPages).mockResolvedValue([PAGE_ABS]);
+      vi.mocked(readFile).mockResolvedValue(
+        "<!DOCTYPE html><html><body><h1>Books</h1></body></html>",
+      );
+      if (fails)
+        vi.mocked(executeBuildScripts).mockRejectedValueOnce(
+          new Error("Broken"),
+        );
+      const order: string[] = [];
+      vi.mocked(mem.storePage).mockImplementation(async () => {
+        order.push("stored");
+      });
+      vi.mocked(eventEmitter.emit).mockImplementation((event) => {
+        if (event === "pages-built") order.push("said");
+        return true;
+      });
+      try {
+        await build();
+        expect(order).toEqual(fails ? ["said"] : ["stored", "said"]);
+      } finally {
+        vi.mocked(eventEmitter.emit).mockReset();
+        vi.mocked(mem.storePage).mockReset();
+        vi.mocked(console.error).mockRestore();
+      }
+    },
+  );
 
   it("drops stale worker completion if newer direct transpile finished first", async () => {
     const { WorkerPool } = await import("./worker-pool.ts");

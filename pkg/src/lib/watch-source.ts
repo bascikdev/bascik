@@ -1,6 +1,6 @@
 import { basename, resolve } from "node:path";
 import { isSameOrInside } from "./path-containment.ts";
-import { loadChokidar, UNLINK_HOLD_MS } from "./dev-watcher.ts";
+import { loadChokidar } from "./dev-watcher.ts";
 import { BascikConfig } from "./config.ts";
 import { eventEmitter, registerShutdownHandler } from "./events.ts";
 import { createSourceCycle } from "./source-cycle.ts";
@@ -20,7 +20,6 @@ import { mem } from "./mem.ts";
 import { getHttpPath } from "./paths.ts";
 import {
   checkComponentsLoad,
-  pagesGoneFrom,
   processAllPages,
   processPageBatch,
   removePage,
@@ -34,8 +33,12 @@ import {
 import { isInlineStylesheet, isStaticAssetPath } from "./asset-filter.ts";
 import { createSourceWatchIgnore, sourceWatchRoot } from "./watch-root.ts";
 import { privateDirFor } from "./private-dir.ts";
+import { watchForGonePages } from "./gone-pages.ts";
 import { createPagesRootRemoval } from "./pages-root-removal.ts";
 import { createUnreadableWatchFolders } from "./watch-permission.ts";
+
+/** How long the watcher holds a file's `unlink`, in case an editor is replacing the file. */
+const UNLINK_HOLD_MS = 100;
 
 /** One filesystem observer owns source/exec overlap, including page edits.
  * Outputs are ignored unconditionally. No timestamp or self-write heuristic
@@ -227,16 +230,6 @@ export const watchSourceCycles = async (
               publish("asset-changed");
             }
           }
-          // The cycle waited for the events of a deleted folder's files (see
-          // `enqueue` below), but a page whose own `add` was still held back
-          // gets none, and the rescan of a new folder may have built it.
-          for (const folder of paths) {
-            if (batchChanges.get(folder) !== "unlinkDir") continue;
-            for (const page of pagesGoneFrom(folder)) {
-              await removePage(page);
-              removedPages.add(page);
-            }
-          }
           // Nothing to compile from a removed pages folder, and a compile
           // that started before it went fails on it: the warning says so.
           if (pagesRootRemoval.isMissing()) return;
@@ -275,7 +268,7 @@ export const watchSourceCycles = async (
     awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 20 },
     ignored: createSourceWatchIgnore(watchRoots, [outRoot, privateRoot]),
   });
-  watcher.on("all", (kind, changed) => {
+  const onWatchEvent = (kind: string, changed: string): void => {
     if (!["add", "change", "unlink", "unlinkDir", "addDir"].includes(kind))
       return;
     const path = resolve(changed);
@@ -294,7 +287,14 @@ export const watchSourceCycles = async (
     // for them, so that deleting a folder is one cycle and one reload.
     if (kind === "unlinkDir") setTimeout(enqueue, UNLINK_HOLD_MS);
     else enqueue();
-  });
+  };
+  watcher.on("all", onWatchEvent);
+  registerShutdownHandler(
+    watchForGonePages(
+      (page) => onWatchEvent("unlink", page),
+      (error) => console.error("[bascik] watch error:", error),
+    ),
+  );
   // `rm -rf src` (a folder above the pages folder), and putting it back,
   // can reach the watcher as no event at all: the folder coming back is
   // handled as if it had been re-created in place.

@@ -18,7 +18,6 @@ const mocks = vi.hoisted(() => ({
   batch: vi.fn(),
   all: vi.fn(),
   remove: vi.fn(),
-  gone: vi.fn(),
   deps: vi.fn(),
   components: vi.fn(),
   planPages: vi.fn(),
@@ -71,7 +70,6 @@ vi.mock("./processing.ts", () => ({
   processPageBatch: mocks.batch,
   checkComponentsLoad: mocks.checkComponents,
   removePage: mocks.remove,
-  pagesGoneFrom: mocks.gone,
 }));
 // Every member watch-source.ts and pages-root-removal.ts read. A missing one
 // throws inside the watcher, where the error becomes a "watch error" log line
@@ -142,7 +140,6 @@ beforeEach(() => {
     mocks.copy,
   ])
     mock.mockReset().mockResolvedValue(undefined);
-  mocks.gone.mockReset().mockReturnValue([]);
   mocks.clear.mockReset();
   mocks.invalidateComponents.mockReset();
   mocks.deps.mockReset().mockReturnValue([alias("consumer.html")]);
@@ -294,32 +291,36 @@ describe("source observer and phase queue integration", () => {
     }
   });
 
-  // Chokidar drops a new page it has not reported yet when its folder goes, but
-  // the rescan of the new folder may have built it already.
-  it("a page of a deleted folder that gets no event of its own is removed with it", async () => {
+  // Chokidar never reports a new page deleted within its first 100 ms.
+  it("a page found gone after a build is handled as if its unlink had come", async () => {
     const said = vi.fn();
     eventEmitter.on("file-removed", said);
+    const page = inPages("books/emma.html");
+    mocks.storedPages.mockReturnValue([{ absolutePagePath: page }]);
+    mocks.remove.mockImplementation(async (path) => {
+      if (path === page) mocks.storedPages.mockReturnValue([]);
+    });
     try {
       await watchSourceCycles(vi.fn());
       eventEmitter.emit("boot-done");
-      watcher.emit("all", "addDir", inPages("books"));
-      await vi.advanceTimersByTimeAsync(50);
       mocks.all.mockClear();
-      mocks.remove.mockClear();
-      mocks.gone.mockImplementation((folder: string) =>
-        folder === inPages("books") ? [inPages("books/emma.html")] : [],
-      );
-      watcher.emit("all", "unlinkDir", inPages("books"));
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(mocks.remove.mock.calls).toEqual([
-        [inPages("books")],
-        [inPages("books/emma.html")],
-      ]);
+      eventEmitter.emit("pages-built");
+      await vi.waitFor(() => expect(said).toHaveBeenCalled(), {
+        timeout: 5_000,
+      });
+      expect(said.mock.calls).toEqual([[page]]);
+      expect(mocks.remove.mock.calls).toEqual([[page]]);
       expect(mocks.all).toHaveBeenCalledOnce();
-      expect(said.mock.calls).toEqual([[inPages("books/emma.html")]]);
     } finally {
       eventEmitter.off("file-removed", said);
     }
+  });
+
+  it("the look for gone pages ends with the server", async () => {
+    await watchSourceCycles(vi.fn());
+    expect(eventEmitter.listenerCount("pages-built")).toBe(1);
+    for (const close of mocks.shutdown.splice(0)) await close();
+    expect(eventEmitter.listenerCount("pages-built")).toBe(0);
   });
 
   it("a folder deleted during boot is handled once boot is done", async () => {

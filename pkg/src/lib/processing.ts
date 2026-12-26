@@ -61,7 +61,6 @@ import {
  */
 
 import { withOpenFileSlot } from "./open-file-limit.ts";
-import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { basename, relative, resolve } from "node:path";
@@ -73,6 +72,7 @@ import {
   listPages,
 } from "./file-system.ts";
 import { findSlashVariantRoutes, getHttpPath } from "./paths.ts";
+
 import {
   componentsHaveBuildScripts,
   componentsImportingStylesheet,
@@ -90,6 +90,7 @@ import { stampDirectiveSources } from "./directive-source.ts";
 import { resetModuleCheckerForBuild } from "./typescript.ts";
 import { executeBuildScripts } from "./build-scripts.ts";
 import { scriptDirectiveFinder } from "./html-patterns.ts";
+
 import { stdout as colorOut, workerEnvironment } from "./colors.ts";
 import { BascikConfig } from "./config.ts";
 import { explicitConfigArgv } from "./config-file-names.ts";
@@ -100,11 +101,11 @@ import {
   formatBuildScriptSummary,
   type BuildScriptStats,
 } from "./build-script-stats.ts";
+import { eventEmitter } from "./events.ts";
 import { formatDuration } from "./format.ts";
 import { logInfo } from "./log.ts";
 import { mem } from "./mem.ts";
 import { ownershipTracker } from "./ownership.ts";
-import { isSameOrInside } from "./path-containment.ts";
 import type { PageWorkerResult } from "./page-worker.ts";
 import {
   failedDependenciesOf,
@@ -849,6 +850,8 @@ const endPageBuilds = async (
   const isNewest = (pagePath: string) => isNewestJob(claims, pagePath);
   for (const { pagePath, buildError } of failures)
     mem.recordFailedPage(pagePath, isNewest(pagePath) ? buildError : undefined);
+  // A page whose file went unseen by the watcher is looked for (gone-pages.ts).
+  eventEmitter.emit("pages-built");
   // Claims the pages at once, so their errors are then superseded.
   const rebuilt = rebuildPagesMissedByEdits(claims);
   report(isNewest);
@@ -1904,7 +1907,6 @@ export const removePage = async (absolutePagePath: string): Promise<void> => {
   // A template's routes are read now, before that wait: a template re-created
   // meanwhile records its own routes, which are not this deletion's to remove.
   const deletedGeneration = pageGenerations.get(pageGenKey(absolutePagePath));
-  removedAtGeneration.set(pageGenKey(absolutePagePath), deletedGeneration!);
   const recordedAtDelete =
     templateToGeneratedRelativePaths.get(absolutePagePath);
   const current =
@@ -1942,27 +1944,6 @@ export const removePage = async (absolutePagePath: string): Promise<void> => {
   pageProcessingQueues.set(absolutePagePath, removal);
   await removal;
 };
-
-/** The generation at which each deleted page was last deleted, by {@link pageGenKey}. */
-const removedAtGeneration = new Map<string, number>();
-
-/**
- * The pages of a deleted folder that nothing has removed yet: a job has
- * claimed them since their last {@link removePage} (they are stored, failed,
- * or still building), and their files are gone. Chokidar reports a deleted
- * folder's files one by one, except a file whose own `add` it still held
- * back: of that one it says nothing. A rebuild that something else started
- * may have built such a page already.
- */
-export const pagesGoneFrom = (folder: string): string[] =>
-  [...pageGenerations]
-    .filter(
-      ([page, generation]) =>
-        removedAtGeneration.get(page) !== generation &&
-        isSameOrInside(page, folder) &&
-        !existsSync(page),
-    )
-    .map(([page]) => page);
 
 /**
  * A map keyed by page path that treats relative and absolute aliases of a page

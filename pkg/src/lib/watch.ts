@@ -4,11 +4,10 @@ import { relative, resolve } from "node:path";
 import { isSameOrInside } from "./path-containment.ts";
 import { fileURLToPath } from "node:url";
 import type { FSWatcher } from "chokidar";
-import { loadChokidar, UNLINK_HOLD_MS } from "./dev-watcher.ts";
+import { loadChokidar } from "./dev-watcher.ts";
 import { isComponentSourceFile } from "./components.ts";
 import {
   pageProcessing,
-  pagesGoneFrom,
   processAllPages,
   processPagesDependentOnFile,
   processPagesImportingStylesheet,
@@ -23,6 +22,7 @@ import {
   deleteDistDir,
   deleteDistFile,
 } from "./file-system.ts";
+import { watchForGonePages } from "./gone-pages.ts";
 import { createPagesRootRemoval } from "./pages-root-removal.ts";
 import { createUnreadableWatchFolders } from "./watch-permission.ts";
 import { isInlineStylesheet, isStaticAssetPath } from "./asset-filter.ts";
@@ -220,7 +220,7 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
   });
 
   const watchOptions: NonNullable<Parameters<typeof chokidar.watch>[1]> = {
-    atomic: UNLINK_HOLD_MS,
+    atomic: true,
     awaitWriteFinish: {
       stabilityThreshold: 100,
       pollInterval: 20,
@@ -429,6 +429,7 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
         .catch(onWatchError)
         .finally(() => rebuilt(path, startedAt));
     };
+    registerShutdownHandler(watchForGonePages(onPageUnlink, onWatchError));
     await new Promise<void>((resolve, reject) => {
       // A failure before `ready` rejects boot; later ones are logged.
       let ready = false;
@@ -464,16 +465,9 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
               .finally(() => rebuilt(path, startedAt));
           })
           .on("unlink", onPageUnlink)
-          .on("unlinkDir", (path: string, _stats?: Stats) => {
-            handleUnlinkDir(path);
-            // The folder is reported at once and its pages after the hold,
-            // except one whose own `add` was still held back: chokidar drops
-            // that one without a word, and a rebuild may have built it.
-            setTimeout(
-              () => pagesGoneFrom(path).forEach(onPageUnlink),
-              UNLINK_HOLD_MS,
-            );
-          })
+          .on("unlinkDir", (path: string, _stats?: Stats) =>
+            handleUnlinkDir(path),
+          )
           .on("ready", () => {
             ready = true;
             pagesWatcherReady = true;

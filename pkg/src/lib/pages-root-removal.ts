@@ -20,7 +20,7 @@ import {
   deleteDistFile,
   forgetCopiedPageAsset,
 } from "./file-system.ts";
-import { mem } from "./mem.ts";
+import { pagesWithoutFile } from "./gone-pages.ts";
 import { removePage } from "./processing.ts";
 
 export interface PagesRootRemoval {
@@ -66,13 +66,7 @@ const createTracker = (root: string): PagesRootRemoval => {
   // Chokidar may report only some of the removed files, or only the root:
   // drop every stored page and copied asset whose source is gone.
   const clearOutput = async (): Promise<void> => {
-    const pagePaths = new Set(
-      [
-        ...mem.pages().map((page) => page.absolutePagePath),
-        ...mem.pagesWhoseLastBuildFailed(),
-      ].filter((pagePath) => !existsSync(pagePath)),
-    );
-    for (const pagePath of pagePaths) {
+    for (const pagePath of await pagesWithoutFile()) {
       clearBuildScriptCaches(pagePath);
       await removePage(pagePath);
     }

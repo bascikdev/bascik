@@ -38,7 +38,7 @@ it is not `@bascik/bascik`.
 
 ### Fixed
 
-- The dev server no longer keeps serving a page whose folder you deleted right after creating it. A page that was less than about 0.1 seconds old when its folder went, as when a script or a branch switch makes and removes files quickly, could stay in the dev server until a restart. Fixed in `@bascik/bascik` 1.4.0.
+- The dev server no longer keeps serving a page that you deleted right after creating it, alone or with its folder. A page that was less than about 0.1 seconds old when it went, as when a script or a branch switch makes and removes files quickly, could stay in the dev server until a restart. It now goes about a second after the build that made it. Fixed in `@bascik/bascik` 1.4.0.
 - A stylesheet in `assets.inlineStyles` saved with a byte order mark, as some Windows editors do, no longer loses its first rule when `minify.css` is off or a custom function. Fixed in `@bascik/bascik` 1.4.0.
 - `</style` in a stylesheet and `</script` in a script no longer end the element Bascik writes them into. Before, a string, a comment or an inline SVG that held one, in a stylesheet of `assets.inlineStyles`, a component's styles, or a component's `.js` or `.ts` file, cut the rest off and printed it on the page; a script with `<!--` and then `<script` in it swallowed the page after it. Fixed in `@bascik/bascik` 1.4.0; there is nothing to change in your files. See [Compatibility](https://bascik.dev/compatibility).
 - A change of `directory.pages` runs the build scripts in components again. Before, a component script that prints `BASCIK_PAGES_DIR` could keep the old folder from the cache. Released in `@bascik/bascik` 1.4.0.
