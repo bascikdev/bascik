@@ -71,5 +71,10 @@ export const POST = (request: Request): Promise<Response> =>
 
 export const DELETE = (request: Request): Promise<Response> =>
   answer(request, (body) =>
-    deletePost(project, String(body.slug ?? ""), String(body.version ?? "")),
+    deletePost(
+      project,
+      String(body.slug ?? ""),
+      String(body.version ?? ""),
+      userOf(request) ?? "",
+    ),
   );

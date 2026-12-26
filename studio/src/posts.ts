@@ -288,16 +288,23 @@ export async function savePost(
 
 /**
  * Delete an article's file, only over the version that was read, as a save
- * is: an article someone changed since is not deleted. Nothing else changes:
+ * is, with the same of a save the person took back since: an article someone
+ * changed since is not deleted. Nothing else changes:
  * links to it on other pages stay as they are (delete_page does the same).
  */
 export async function deletePost(
   project: Project,
   slug: string,
   version: string,
+  person?: string,
 ) {
   const { path, text } = await source(requireFolder(project), slug);
-  if (textHash(text) !== version) throw new Error(staleDelete);
+  const now = textHash(text);
+  if (
+    now !== version &&
+    !(person !== undefined && onlyUndoneSince(person, path, version, now))
+  )
+    throw new Error(staleDelete);
   await deleteIfUnchanged(path, text, {
     name: `The article ${slug}`,
     stale: staleDelete,
