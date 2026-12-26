@@ -379,8 +379,6 @@ Bascik runs the script once, when it registers the component, and every page tha
 
 The generated markup then goes through the component's usual scoping and expansion, so its classes match the component's styles and its IDs are unique per use.
 
-With `data-bascik-build`, the footer's script would run again for every page that uses it, with that page's context, to print the same year each time.
-
 It works in pages too. In a dynamic route template, a `data-bascik-build-once` script runs once for the template and every generated page shares its output, while `data-bascik-build` runs in the context of each route.
 
 | Where it is written  | Runs                                   | Output shared by                  |
@@ -392,8 +390,7 @@ It works in pages too. In a dynamic route template, a `data-bascik-build-once` s
 The directive takes no value.
 
 - `BASCIK_SOURCE_FILE` names the file the script is written in; `BASCIK_PAGE_FILE` and `BASCIK_PAGE_PATH` are empty and `BASCIK_ROUTE` is unset. Use `data-bascik-build` when output depends on the page or the route.
-- Its output is cached like any build script's (see [Performance: Output Caching](#performance-output-caching)), so a warm start reuses it until the script, a file it imports, or another cache input changes.
-- A script whose output changes with no input changing, such as one that prints the current year, keeps its cached value until then; list it in `scripts.cache.exclude` to run it on every build.
+- Its output is cached like any build script's (see [Performance: Output Caching](#performance-output-caching)), so a warm start reuses it until the script, a file it imports, or another cache input changes. One that prints the current year [runs again in every build](#scripts-that-read-the-clock).
 
 ### Why There Is No Page Path
 
@@ -513,9 +510,9 @@ export async function renderMd(filePath: string): Promise<SafeHtml> {
 
 ### Isolated per-script execution
 
-Every uncached build script on a page is written to its own temporary module and executed in its OWN fresh Node.js child process, independent of how many sibling scripts are cache misses.
+Every uncached build script on a page is written to its own temporary module and runs in its own fresh Node.js child process, however many of its siblings are cached.
 
-Each script gets its own ESM module registry, its own stdout/stderr streams, and its own environment, so execution isolation is deterministic regardless of cache temperature or neighboring misses:
+Each script gets its own ESM module registry, stdout/stderr streams, and environment:
 
 - Shared helper modules are loaded fresh per script, so a helper's process-local state (counters, singletons) is never shared between siblings.
 - Detached async output (`setImmediate`, `Promise.resolve().then`, timers) is attributed to the script that scheduled it and never captured by a sibling's transport.
@@ -546,7 +543,7 @@ Subsequent builds skip subprocess execution entirely for unchanged scripts. The 
 - The normalized paths and contents of detected local dependencies
 - The component file path (if in a component), page path, pages folder (`BASCIK_PAGES_DIR`), site URL (`BASCIK_SITE_URL`), deployment base (`BASCIK_BASE`), and dynamic route parameters
 - The contents of the source and page files, when the script or a local helper it imports names `BASCIK_SOURCE_FILE` or `BASCIK_PAGE_FILE`, so a helper that reads its own page re-runs when the page changes
-- **Resolved package identity** for every bare, scoped, and subpath package the script or a local helper it imports uses: the resolved entry file contents plus the package manifest, resolved with Node ESM semantics and walked as a bounded graph with cycle detection, so a package upgrade or an in-place edit to a workspace/`file:`-linked package invalidates cached output even when the script text is unchanged
+- **Resolved package identity** for every bare, scoped, and subpath package the script or a local helper it imports uses: the resolved entry file contents plus the package manifest, resolved with Node ESM semantics and walked as a bounded graph with cycle detection, so a package upgrade or an edit to the entry file of a workspace/`file:`-linked package invalidates cached output even when the script text is unchanged
 
 **Output shared across pages.** A component's `data-bascik-build` script, and a dynamic route page's script, run in a different page context on every page.
 
@@ -557,6 +554,20 @@ A script that reads any of them runs for every page as before. Uses of a compone
 Package identity is computed once per importing file, not per page, and in the dev server again after each edit, so unrelated installed packages are never hashed on every page.
 
 Node core modules (`node:fs`, `fs`) contribute only their runtime name, never a filesystem hash.
+
+### Scripts that read the clock
+
+A build script that reads the current time runs again in every build, so the year in a footer is right on the first build of January. In the dev server it runs again each time its page is compiled; a component's `data-bascik-build-once` script runs again when any component is saved, or at the next start. Bascik looks for these in the script and in every local module it reaches:
+
+- `new Date()` or `Date()` with no argument (`new Date(post.date)` is not a clock read)
+- `Date.now`
+- `Temporal.Now`
+
+Words in a comment or a string do not count. A helper module counts as a whole, whichever of its functions the script calls.
+
+Pages that share a script's output still share it within one build: on a Mac, a year in the footer of 1,000 pages adds a few tenths of a second. A script that reads both the clock and its page runs for every page in every build, which adds several seconds. Read the clock in a script of its own to avoid that.
+
+Bascik does not see a clock read inside a package, or by another route such as `Intl.DateTimeFormat().format()` with no argument. List such a script in [`scripts.cache.exclude`](#invalidation-limits-cache-exclusions).
 
 ### When every script runs again
 
@@ -588,6 +599,7 @@ Bascik statically scans genuine relative ESM specifiers, quoted local data paths
 - Network API calls and database queries
 - Directory reads (`readdir`)
 - Computed or dynamic file paths (e.g. `join(dir, name)` or template strings)
+- An edit to a file of a linked package other than the entry file your script or helper imports, when the package's `package.json` stays the same: change its version, or delete the cache folder
 - Native modules, environment variables not tracked in the key, or other external side effects
 
 A script whose dependency graph cannot be statically known (a dynamic `import()` of a non-literal specifier, such as `import(name)` or a template string) is automatically classified **non-cacheable**: it re-runs on every build and never writes a cache entry.
@@ -636,7 +648,7 @@ export default defineConfig({
 - An unset variable and an empty one give different keys.
 - Declaration order does not matter.
 
-For cached scripts, Bascik warns once about each variable you did not declare. The warning never fails the build. It covers these forms in the script and the local files it imports:
+For cached scripts, Bascik warns once about each variable you did not declare. A script that [reads the clock](#scripts-that-read-the-clock) runs in every build, so it gets no warning. The warning never fails the build. It covers these forms in the script and the local files it imports:
 
 - `process.env.NAME`
 - `process.env["NAME"]`

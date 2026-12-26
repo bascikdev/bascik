@@ -1290,6 +1290,8 @@ const SITE_FOOTER_SITE_FOOTER_HTML = `<style>
 
   p {
     margin: 0;
+    /* A flex item is otherwise as wide as its longest word, here the site name. */
+    overflow-wrap: anywhere;
   }
 
   nav {
@@ -1377,7 +1379,6 @@ ${SKIP_LINK_CSS}
 
   nav {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     gap: 8px 24px;
     max-width: var(--page);
@@ -1385,22 +1386,23 @@ ${SKIP_LINK_CSS}
     padding: 16px 32px;
   }
 
+  /* A long name is cut short: the header stays on one line and the page never gets wider. */
   .brand {
     min-width: 0;
-    max-width: 100%;
+    overflow: hidden;
     font-family: var(--serif);
     font-size: 1.15rem;
     font-weight: 600;
     letter-spacing: -0.02em;
     color: var(--text);
-    overflow-wrap: anywhere;
     text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .panel { display: flex; align-items: center; margin-left: auto; }
 
   ul {
     display: flex;
-    flex-wrap: wrap;
     gap: 8px 24px;
     list-style: none;
     margin: 0;
@@ -1494,6 +1496,8 @@ ${SKIP_LINK_CSS}
       min-height: 73px;
       height: auto;
     }
+    /* Without JavaScript there is no menu button: the links are a row under the name. */
+    nav:has(.toggle[hidden]) { flex-wrap: wrap; }
     ul { flex-wrap: wrap; }
 
     .toggle:not([hidden]) { display: flex; }

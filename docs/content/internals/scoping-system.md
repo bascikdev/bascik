@@ -243,13 +243,15 @@ Furthermore, cross-boundary selectors such as `html[data-theme="light"] .foo {}`
 }
 ```
 
+The same names are renamed in the template's attributes that hold CSS: `style`, and the SVG presentation attributes on SVG elements (`scopeCustomPropertiesInTag`, `pkg/src/lib/style-attributes.ts`). A prop bound to a presentation attribute is the page's value. The build fills it in before this pass, so `holdBoundReferences` hides its `var()` names from the pass and `releaseBoundReferences` gives them back; a request render fills it in afterwards.
+
 > **Note.** CSS custom properties defined in `:root` or at global scope are scoped by prefixing the variable name.
 >
 > Properties that should be intentionally global (design tokens consumed across components) should not be defined inside a component's CSS file.
 
 ### Component build script output
 
-A component build script runs when the component is expanded into a page, after this pass has scoped the template. To keep its output consistent, the class pass records the component's mapping (defined classes and styled elements to their scoped names) on each build script tag as `data-bascik-output-scope`. When the script runs, `executeBuildScripts` applies that mapping to its returned HTML with `applyOutputScope` (`pkg/src/lib/output-scope.ts`), skipping comments, raw-text elements, and attribute values. The annotation is consumed with the script tag and never reaches the emitted HTML. The script cache stores the unscoped returned HTML, so scoping is reapplied on every use.
+A component build script runs when the component is expanded into a page, after this pass has scoped the template. To keep its output consistent, the class pass records the component's mapping (defined classes, styled elements and declared custom properties to their scoped names) on each build script tag as `data-bascik-output-scope`. When the script runs, `executeBuildScripts` applies that mapping to its returned HTML with `applyOutputScope` (`pkg/src/lib/output-scope.ts`), skipping comments, raw-text elements, and text in attribute values. The annotation is consumed with the script tag and never reaches the emitted HTML. The script cache stores the unscoped returned HTML, so scoping is reapplied on every use.
 
 ### What is NOT scoped
 

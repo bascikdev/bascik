@@ -255,7 +255,7 @@ code {
   padding: var(--space-2) 0.75rem;
   border: 1px solid var(--color-border);
   border-radius: var(--control-radius);
-  background: var(--color-bg);
+  background: var(--color-surface);
   color: inherit;
   font: inherit;
 }

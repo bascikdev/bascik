@@ -56,18 +56,22 @@ const quotedStringEnd = (js: string, start: number): number => {
   return js.length;
 };
 
-/** End of the regex literal at `start` (flags included); an unterminated one stops at its line break. */
-const regexLiteralEnd = (js: string, start: number): number => {
+/**
+ * End of the regex literal at `start` (flags included); an unterminated one stops at its line break.
+ * Shared with `module-specifiers.ts`.
+ */
+export const regexLiteralEnd = (js: string, start: number): number => {
   let i = start + 1;
   let inClass = false;
   while (i < js.length) {
     const c = js[i];
-    if (c === "\\") {
-      i += 2;
-      continue;
-    }
     if (isLineBreak(c)) return i;
     i++;
+    if (c === "\\") {
+      // An escape is one character; a line break cannot be escaped in a regex.
+      if (i < js.length && !isLineBreak(js[i])) i++;
+      continue;
+    }
     if (c === "[") inClass = true;
     else if (c === "]") inClass = false;
     else if (c === "/" && !inClass) break;

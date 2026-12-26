@@ -137,6 +137,11 @@ The orders of the reporting period in a table that sorts, filters and pages. The
   max-width: 100%;
 }
 
+.query::placeholder {
+  color: var(--color-muted);
+  opacity: 1;
+}
+
 .sort {
   padding: 0;
   border: 0;

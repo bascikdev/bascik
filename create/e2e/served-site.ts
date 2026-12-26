@@ -1,6 +1,13 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import {
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -8,6 +15,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { scaffold } from "../src/scaffold.ts";
 import { templateNamed } from "../src/templates.ts";
+import { SHOP_BRAND } from "../src/templates/shop/data.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const BASCIK_CLI = join(REPO_ROOT, "pkg/bin/bascik.js");
@@ -49,6 +57,12 @@ export async function withServedSite(
   try {
     await scaffold(name, root, { template: templateNamed(template) });
     const site = join(root, name);
+    if (template === "shop") {
+      // A new shop is called "shop", whatever its folder. Name it as its owner would, in site.ts.
+      const file = join(site, "src/lib/site.ts");
+      const text = await readFile(file, "utf8");
+      await writeFile(file, text.replace(`"${SHOP_BRAND}"`, `"${name}"`));
+    }
     await symlink(
       await realpath(join(REPO_ROOT, "node_modules")),
       join(site, "node_modules"),

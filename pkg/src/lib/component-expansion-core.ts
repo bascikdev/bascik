@@ -74,6 +74,10 @@ import {
 } from "./source-file-markers.ts";
 import { numberInstanceSourceUrls } from "./script-source-lines.ts";
 import { stripPreserveDirectives } from "./shielding.ts";
+import {
+  holdBoundReferences,
+  releaseBoundReferences,
+} from "./style-attributes.ts";
 import type {
   BascikComponent,
   ComponentList,
@@ -902,7 +906,7 @@ export const expandComponents = (
         component.fileContent = injectPropAttributes(
           component.fileContent,
           props,
-          undefined,
+          holdBoundReferences,
           propWarn,
           opts.bindings,
         );
@@ -939,6 +943,8 @@ export const expandComponents = (
         continue;
       }
       component = scoped;
+      if (opts.injectAttrProps === "before-scope" && component.fileContent)
+        component.fileContent = releaseBoundReferences(component.fileContent);
       if (
         Object.keys(props).length > 0 ||
         (usage.innerContent ?? "").trim() !== ""

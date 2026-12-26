@@ -42,6 +42,8 @@ A site footer: secondary links and a copyright line. The links live in links.ts 
 
   .footer .copyright {
     margin: 0;
+    /* A long name breaks instead of widening the page: a flex item is otherwise as wide as its longest word. */
+    overflow-wrap: anywhere;
   }
 </style>
 <footer class="footer" data-testid="site-footer">

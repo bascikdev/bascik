@@ -18,6 +18,19 @@ describe("encodeOutputScope / decodeOutputScope", () => {
     expect(decodeOutputScope(encodeOutputScope(scope))).toEqual(scope);
   });
 
+  it("round-trips custom properties, dropping anything malformed", () => {
+    const properties = { paint: "bascik__c__paint" };
+    expect(
+      decodeOutputScope(encodeOutputScope({ ...scope, properties })),
+    ).toEqual({ ...scope, properties });
+    const raw = JSON.stringify({ properties: { ...properties, b: 1 } });
+    expect(decodeOutputScope(encodeURIComponent(raw))).toEqual({
+      classes: {},
+      elements: {},
+      properties,
+    });
+  });
+
   it("returns null for a missing or malformed value", () => {
     expect(decodeOutputScope(undefined)).toBeNull();
     expect(decodeOutputScope("")).toBeNull();
@@ -79,6 +92,17 @@ describe("stripOutputScopeAttribute", () => {
 });
 
 describe("applyOutputScope", () => {
+  it("renames the component's custom properties beside its classes", () => {
+    expect(
+      applyOutputScope(
+        '<a class="item" fill="var(--paint)" title="var(--paint)">x</a><textarea><g fill="var(--paint)"></textarea>',
+        { ...scope, properties: { paint: "bascik__c__paint" } },
+      ),
+    ).toBe(
+      '<a class="bascik__c__item b_el_c_a" fill="var(--bascik__c__paint)" title="var(--paint)">x</a><textarea><g fill="var(--paint)"></textarea>',
+    );
+  });
+
   it("is a no-op for an empty scope or empty html", () => {
     expect(
       applyOutputScope("<p class='item'>x</p>", { classes: {}, elements: {} }),
