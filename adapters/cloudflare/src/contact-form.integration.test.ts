@@ -9,6 +9,7 @@ import {
   cp,
   mkdir,
   mkdtemp,
+  readFile,
   realpath,
   rm,
   symlink,
@@ -101,29 +102,51 @@ describe("the contact form example on Cloudflare (local workerd)", () => {
     );
 
     const targetDir = join(root, "dist/.bascik/cloudflare");
-    const site: WorkerOptions = {
+    const site: WorkerOptions["config"] = {
       name: "site",
-      modules: true,
-      modulesRoot: targetDir,
-      scriptPath: join(targetDir, "worker.js"),
       compatibilityDate: CLOUDFLARE_COMPATIBILITY_DATE,
       compatibilityFlags: [...CLOUDFLARE_COMPATIBILITY_FLAGS],
+      manifest: {
+        mainModule: "worker.js",
+        modulesRoot: targetDir,
+        modules: {
+          "worker.js": {
+            type: "esm",
+            contents: await readFile(join(targetDir, "worker.js"), "utf8"),
+          },
+        },
+      },
     };
-    withoutStore = new Miniflare({ workers: [site] });
+    // Two Workers named "site" run at once; neither may find the other.
+    withoutStore = new Miniflare({
+      enableDevRegistry: false,
+      workers: [{ config: site }],
+    });
     withStore = new Miniflare({
+      enableDevRegistry: false,
       workers: [
         {
-          ...site,
-          serviceBindings: {
-            MESSAGES: { name: "host", entrypoint: "Messages" },
-            KEPT: "host",
+          config: {
+            ...site,
+            env: {
+              MESSAGES: {
+                type: "worker",
+                worker: "host",
+                exportName: "Messages",
+              },
+              KEPT: { type: "worker", worker: "host" },
+            },
           },
         },
         {
-          name: "host",
-          modules: true,
-          script: HOST_STORE,
-          compatibilityDate: CLOUDFLARE_COMPATIBILITY_DATE,
+          config: {
+            name: "host",
+            compatibilityDate: CLOUDFLARE_COMPATIBILITY_DATE,
+            manifest: {
+              mainModule: "host.js",
+              modules: { "host.js": { type: "esm", contents: HOST_STORE } },
+            },
+          },
         },
       ],
     });

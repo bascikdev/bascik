@@ -64,7 +64,8 @@ if (!existsSync(sitemap)) {
   const xml = readFileSync(sitemap, "utf8").replace(
     /<loc>([^<]*)<\/loc>(?!\s*<lastmod>)/g,
     (loc, url: string) => {
-      const path = decodeURIComponent(new URL(url).pathname);
+      const address = new URL(url.replaceAll("&apos;", "'"));
+      const path = decodeURIComponent(address.pathname);
       const file = markdownFor(path.slice(base.length - 1));
       const time = existsSync(file) ? times.get(file) : undefined;
       if (time === undefined) return loc;
@@ -117,6 +118,8 @@ Then build, and look in `dist/sitemap.xml`:
   <lastmod>2026-03-14</lastmod>
 </url>
 ```
+
+If another `post` script adds addresses of other sites to the sitemap, list it after this one. This script looks only at the path, so it could date such an address like your own page.
 
 The dev server runs the script too, and it only says that there is no sitemap.
 

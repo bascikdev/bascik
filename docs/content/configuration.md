@@ -799,7 +799,7 @@ generate: {
   sitemap: true,    // sitemap.xml, unless you wrote one in src/pages/
   robots: true,     // robots.txt, unless you wrote one in src/pages/
   cspHashes: false, // hashes for a Content-Security-Policy
-  manifest: false,  // a list of every file in the output
+  manifest: false,  // a list of every file Bascik wrote
 }
 ```
 
@@ -808,7 +808,7 @@ generate: {
 - **`generate.sitemap`** writes `sitemap.xml` into `directory.out`: the address of every page, except the 404 and 500 pages and the [pages you exclude](/sitemap#per-page-sitemap-exclusion). It needs [the site URL](#the-site-url). Turn it off when the site should have no sitemap, or when you write your own. See [Sitemap & robots.txt](/sitemap).
 - **`generate.robots`** writes `robots.txt` into `directory.out`: every crawler may visit every page, and the sitemap is at your site URL. It needs [the site URL](#the-site-url) too. Turn it off when the site should have no `robots.txt`, or when you write your own.
 - **`generate.cspHashes`** writes `.bascik/dist/csp-hashes.json`: the SHA-256 hashes of each page's inline scripts and styles, which a strict Content-Security-Policy lists. Setting [`contentSecurityPolicy`](#contentsecuritypolicy) turns it on. Turn it on yourself when something else sends the policy, such as your host or CDN, and leave it off when nothing does. See [Content Security Policy](/how-to/content-security-policy).
-- **`generate.manifest`** writes `.bascik/dist/manifest.json`: the Bascik version, and the path, SHA-256 content hash and size in bytes of every file in `directory.out`, sorted by path. Turn it on when a tool of yours compares two builds or checks a deploy, and leave it off when nothing reads it.
+- **`generate.manifest`** writes `.bascik/dist/manifest.json`: the Bascik version, and the path, SHA-256 content hash and size in bytes of every file Bascik wrote to `directory.out`, sorted by path. It is written before `post` [exec scripts](/exec-scripts) run, so a file such a script adds is missing from it, and one it changes keeps its old hash. Turn it on when a tool of yours compares two builds, and leave it off when nothing reads it.
 
 The last two files are in the private build folder beside `dist/`, so they are never deployed or served (see [What is the `.bascik/` folder?](/faq#what-is-the-bascik-folder)).
 

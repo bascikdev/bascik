@@ -2076,20 +2076,17 @@ const customPropertyNamesInShielded = (shielded: string): Set<string> => {
   return names;
 };
 
-const customPropertyScoper = (
+/** Each declared name mapped to its scoped name, both without `--`. */
+export const scopedCustomPropertyNames = (
   names: ReadonlySet<string>,
   componentName: string,
-) => {
-  const scoped = new Map<string, string>();
-  for (const name of names)
-    scoped.set(name, minifyAttributeName(`bascik__${componentName}__${name}`));
-  // Whole names only, so a later declared property name never matches inside
-  // an earlier generated name or a longer name.
-  return (match: string, prefix: string, name: string): string => {
-    const scopedName = scoped.get(name);
-    return scopedName === undefined ? match : `${prefix}--${scopedName}`;
-  };
-};
+): Record<string, string> =>
+  Object.fromEntries(
+    [...names].map((name) => [
+      name,
+      minifyAttributeName(`bascik__${componentName}__${name}`),
+    ]),
+  );
 
 export const scopeCssCustomProperties = (
   css: string,
@@ -2099,33 +2096,16 @@ export const scopeCssCustomProperties = (
   const { css: shielded, restore } = shieldCssStrings(css);
   const names = customPropertyNamesInShielded(shielded);
   if (names.size === 0) return css;
-  const scopeName = customPropertyScoper(names, componentName);
+  const scoped = scopedCustomPropertyNames(names, componentName);
+  // Whole names only, so a later declared property name never matches inside
+  // an earlier generated name or a longer name.
+  const scopeName = (match: string, prefix: string, name: string): string =>
+    Object.hasOwn(scoped, name) ? `${prefix}--${scoped[name]}` : match;
   const replaced = shielded
     .replace(/(@property\s+)--(\w[\w-]*)(?=\s*\{)/gm, scopeName)
     .replace(CUSTOM_PROPERTY_DECLARATION, scopeName)
     .replace(/(var\(\s*)--(\w[\w-]*)(?=\s*[,)])/gm, scopeName);
   return restore(replaced);
-};
-
-/**
- * Rename the custom properties a component's stylesheets declare inside one
- * `style` attribute value, the way `scopeCssCustomProperties` renames them in
- * the stylesheet: `--name:` declarations and `var(--name)` references. Names
- * the stylesheets do not declare stay global.
- */
-export const scopeCustomPropertiesInStyleValue = (
-  value: string,
-  names: ReadonlySet<string>,
-  componentName: string,
-): string => {
-  if (names.size === 0 || !value.includes("--")) return value;
-  const { css: shielded, restore } = shieldCssStrings(value);
-  const scopeName = customPropertyScoper(names, componentName);
-  return restore(
-    shielded
-      .replace(/((?<![\w-]))--(\w[\w-]*)(?=\s*:)/gm, scopeName)
-      .replace(/(var\(\s*)--(\w[\w-]*)(?=\s*[,)])/gm, scopeName),
-  );
 };
 
 // ─── @layer Name Scoping ─────────────────────────────────────────────────────

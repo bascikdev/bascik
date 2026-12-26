@@ -266,6 +266,28 @@ test.describe("built examples", () => {
       }
     });
 
+    test("a button or list that is on never has the gray fill of one that is off", async ({
+      page,
+    }) => {
+      const gray = await page.evaluate(() => {
+        const surface = document.createElement("div");
+        surface.style.background = "var(--color-surface)";
+        document.body.append(surface);
+        const fill = getComputedStyle(surface).backgroundColor;
+        // A selected tab shares its panel's fill.
+        return [
+          ...document.querySelectorAll<HTMLElement>(
+            ":is(button, select):enabled:not([role=tab])",
+          ),
+        ]
+          .filter(
+            (control) => getComputedStyle(control).backgroundColor === fill,
+          )
+          .map((control) => control.dataset.testid ?? control.textContent);
+      });
+      expect(gray).toEqual([]);
+    });
+
     test("has no axe violations, closed and with each widget in use", async ({
       page,
     }) => {

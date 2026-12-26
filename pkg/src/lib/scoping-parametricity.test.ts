@@ -113,6 +113,7 @@ const htmlFragment = fc.oneof(
         `<span aria-labelledby="${a} ${b}" aria-describedby="${a}">s</span>`,
     ),
   value.map((a) => `<a href="#${a}">link</a>`),
+  value.map((a) => `<rect fill="var(--${a})" style="--${a}: 1" />`),
   value.map((a) => `<img usemap="#${a}" alt=""><map name="${a}"></map>`),
   fc.constant(`<meta name="viewport" content="width=device-width">`),
   value.map((a) => `<code class="${a}">c</code>`),

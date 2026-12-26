@@ -1,0 +1,100 @@
+name: Preview Cleanup
+
+# Removes everything made for a pull request once it is closed: its test shop (Worker, database, queues, Stripe sandbox
+# webhook), its Netlify alias deploys, its Cloudflare Preview versions, and the shop-preview deployment records of its
+# branch. Then its preview comment says so. .github/scripts/preview-cleanup.mts does the removing and holds the rules.
+#
+# preview-comment.yml starts it when a pull request closes, and the comment jobs of ci.yml and shop.yml start it again
+# when a deploy ended after its pull request had closed. Once a day it looks for leftovers of closed pull requests. By
+# hand: gh workflow run preview-cleanup.yml --ref main -f pr=<number>
+#
+# It always runs main's code, never a pull request's, because it holds the hosting secrets; the jobs refuse any other
+# ref. GitHub can start it only once this file is on main.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "The closed pull request's number; empty looks for leftovers of all closed ones"
+        type: string
+        default: ""
+  schedule:
+    - cron: "23 7 * * *"
+
+permissions: {}
+
+jobs:
+  remove:
+    name: Remove the previews
+    if: github.ref == 'refs/heads/main' && github.repository == 'bascikdev/bascik'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # One at a time, and none dropped.
+    concurrency:
+      group: preview-cleanup
+      queue: max
+    # The secrets only; no deployment record of its own.
+    environment:
+      name: shop-preview
+      deployment: false
+    permissions:
+      contents: read
+      pull-requests: read
+      deployments: write
+    outputs:
+      result: ${{ steps.remove.outputs.result }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            .github/scripts
+            shop/scripts
+
+      # Dependency-free scripts: no install, and no package manager cache (see ci.yml's preview-comment job).
+      - name: Use the .nvmrc Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Remove the previews of closed pull requests
+        id: remove
+        env:
+          PR: ${{ inputs.pr }}
+          GITHUB_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          SHOP_CLOUDFLARE_API_TOKEN: ${{ secrets.SHOP_CLOUDFLARE_API_TOKEN }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+        run: node .github/scripts/preview-cleanup.mts
+
+  # Runs after a failed removal too: the comment names the sites that are left.
+  comment:
+    name: Update the preview comments
+    needs: remove
+    if: "!cancelled() && needs.remove.outputs.result != ''"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # See ci.yml's preview-comment job.
+    concurrency:
+      group: preview-comment
+      queue: max
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Use the .nvmrc Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Say what was removed
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CLEANUP_RESULT: ${{ needs.remove.outputs.result }}
+        run: node .github/scripts/preview-comment.mjs removed

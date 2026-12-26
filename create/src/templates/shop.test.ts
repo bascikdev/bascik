@@ -486,14 +486,16 @@ describe("shop template markup", () => {
     for (const declaration of [
       "appearance: none",
       "min-width: 0",
-      "padding-right: 3rem",
+      "padding: 8px 3rem 8px 12px",
+      // A gray fill is for a control that is off.
+      "background-color: var(--surface)",
       "background-image: var(--select-chevron)",
       "background-position: right 1rem center",
       "text-overflow: ellipsis",
     ])
       expect(rule).toContain(declaration);
-    expect(styles.indexOf(".filters select {")).toBeGreaterThan(
-      styles.indexOf(".filters select, .filters button {"),
+    expect(catalog).toContain(
+      '<button type="submit" class="btn btn-ghost" data-testid="book-catalog-apply">',
     );
     expect(
       styles.match(/--select-chevron: url\("data:image\/svg\+xml,/g),
@@ -506,6 +508,12 @@ describe("shop template markup", () => {
     // The quantity field sits inside its label, which names the book.
     expect(file("src/components/cart-list/lines.ts")).toMatch(
       /<label class="quantity">\s*Quantity<span class="visually-hidden"> of \$\{book\.title\}<\/span>\s*<input/,
+    );
+  });
+
+  it("keeps the word on the cart's Remove button centered beside its hidden product name", () => {
+    expect(file("src/components/cart-list/cart-list.html")).toMatch(
+      /\.line > button \{ gap: 0; \}/,
     );
   });
 

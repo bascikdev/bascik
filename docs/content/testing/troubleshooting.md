@@ -79,7 +79,7 @@ Two other things to rule out: only the project root is searched (a config in a s
 
 If the file is found but an edit is not taking effect, the dev server is still running with the old configuration.
 
-It prints `[bascik] Config file changed: ... Restart the server to apply configuration changes.` and does not hot-reload configuration on purpose: Bascik deep-freezes the resolved configuration at boot so worker threads, routers, and watchers all see the same values, and reloading it in place could leave them out of sync.
+It prints `[bascik] Config file changed: ... Restart the server to apply configuration changes.` and does not hot-reload configuration on purpose.
 
 The hint watches all three root filenames, `bascik.config.js`, `bascik.config.mjs`, and `bascik.config.ts`, plus the file passed with `--config`, so editing an unused root config file prints it too. See [Config Changes Need a Restart](/configuration#config-changes-need-a-restart).
 
@@ -318,6 +318,8 @@ The build script cache keys on the script body and its statically scanned local 
 It cannot detect runtime dependencies such as network API calls, `readdir` directory reads, or computed file paths, so a script whose output depends on a remote API is served from cache with stale data across builds.
 
 Configure `scripts.cache.exclude` in `bascik.config.ts` to exclude that script from caching.
+
+A script that reads the clock, such as one that prints the year, runs again in every build, unless a package or `Intl` reads it for the script; see [Scripts that read the clock](/scripts/build#scripts-that-read-the-clock).
 
 If the stale data comes from an environment variable, declare the variable in `scripts.cache.environment` so its value becomes part of the cache key; the warning `"X" is not declared in scripts.cache.environment` names any you missed. See [Invalidation Limits & Cache Exclusions](/scripts/build#invalidation-limits-cache-exclusions) for the full cache key and invalidation limits.
 

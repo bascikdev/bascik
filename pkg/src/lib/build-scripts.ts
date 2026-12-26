@@ -41,7 +41,8 @@
  *   default) fails the page with a located error, `'warn'` logs it and
  *   leaves an empty slot, `'ignore'` leaves the empty slot silently.
  * - Scripts run during both `bascik` (dev) and `bascik --build` (production),
- *   and their output is cached by content (`computeScriptCacheKey`).
+ *   and their output is cached by content (`computeScriptCacheKey`), except
+ *   that of a script that reads the clock, which is kept for one run only.
  */
 
 import { createHash } from "node:crypto";
@@ -185,8 +186,8 @@ const getBascikVersion = (): Promise<string> =>
 // scripts fold that file's content into their cache key.
 const CONTEXT_FILE_ENV_RE = /\bBASCIK_(?:SOURCE|PAGE)_FILE\b/;
 
-// Only a module's imports are packages: a Markdown file the script reads can
-// show an `import` line in a code sample.
+// Only a module's imports are packages, and only a module reads the clock: a
+// Markdown file the script reads can show either in a code sample.
 const MODULE_FILE_RE = /\.[cm]?[jt]sx?$/;
 
 export interface ImportRootOptions {
@@ -208,6 +209,23 @@ const depContentCache = new Map<string, string>();
 export const MAX_IN_MEMORY_SCRIPT_OUTPUTS = 512;
 
 const inMemoryScriptOutputCache = new Map<string, string>();
+
+/**
+ * Starts the key of a script that reads the clock, itself or through a local
+ * helper. Its output is right for the run that printed it and for no later one,
+ * so it is kept in memory only: one build runs it once for all the pages that
+ * share it, the next build runs it again, and so does the dev server after an
+ * edit.
+ */
+const CLOCK_KEY_PREFIX = "clock-";
+
+/** Forget one memoized output, and its key under every dependency. */
+const forgetOutput = (key: string): void => {
+  inMemoryScriptOutputCache.delete(key);
+  memoizedPageContextReads.delete(key);
+  unindexOutputKey(key);
+};
+
 // Whether the run that produced a memoized output read its page context
 // (BASCIK_PAGE_PATH, BASCIK_PAGE_FILE, BASCIK_ROUTE), kept beside the output so
 // a cache hit can still answer `onReadsPageContext` (prompt 157). Absent for
@@ -233,6 +251,8 @@ interface DependencyScan {
   readonly runtimeImports: readonly string[];
   /** Environment variables it reads, by name. */
   readonly environmentReads: readonly string[];
+  /** Whether its code reads the current time. */
+  readonly readsClock: boolean;
 }
 // source text -> resolution context -> what it refers to. A scan is a pure
 // function of exactly these inputs (`resolveSpecifierPath` does no I/O), so a
@@ -318,10 +338,7 @@ const memoizeOutput = (
     return;
   }
   while (inMemoryScriptOutputCache.size >= MAX_IN_MEMORY_SCRIPT_OUTPUTS) {
-    const oldest = inMemoryScriptOutputCache.keys().next().value as string;
-    inMemoryScriptOutputCache.delete(oldest);
-    memoizedPageContextReads.delete(oldest);
-    unindexOutputKey(oldest);
+    forgetOutput(inMemoryScriptOutputCache.keys().next().value as string);
   }
   inMemoryScriptOutputCache.set(key, output);
   indexOutputKey(key);
@@ -336,7 +353,8 @@ const memoizeOutput = (
  * dependency it reads, so an entry memoized under the old content could never
  * be hit again anyway; dropping it here reclaims the memory and leaves every
  * unrelated script's memo intact so it does not re-read its disk cache entry.
- * Package identities are always dropped, because no watcher covers packages.
+ * Package identities are always dropped, because no watcher covers packages,
+ * and so is the output of every script that reads the clock.
  *
  * Without a `filePath`, all memos are cleared.
  */
@@ -348,15 +366,11 @@ export const clearBuildScriptCaches = (filePath?: string): void => {
     depContentCache.delete(relKey);
     const keys = outputKeysByDependency.get(relKey);
     if (keys) {
-      for (const key of [...keys]) {
-        inMemoryScriptOutputCache.delete(key);
-        memoizedPageContextReads.delete(key);
-        // Drop this key from every other dependency's set too, so no
-        // dependency indexes a key that is no longer memoized.
-        unindexOutputKey(key);
-      }
+      for (const key of [...keys]) forgetOutput(key);
       outputKeysByDependency.delete(relKey);
     }
+    for (const key of [...inMemoryScriptOutputCache.keys()])
+      if (key.startsWith(CLOCK_KEY_PREFIX)) forgetOutput(key);
     return;
   }
   depContentCache.clear();
@@ -547,6 +561,7 @@ const scanScriptDeps = (
     runtimeImports,
     callArgumentLiterals,
     environmentReads,
+    readsClock,
   } = scanScript(script);
   const moduleRanges = new Set(
     moduleSpecifiers.map(({ start, end }) => `${start}:${end}`),
@@ -579,6 +594,7 @@ const scanScriptDeps = (
     packages: packagesAmong(moduleSpecifiers),
     runtimeImports: localFiles(runtimeImports),
     environmentReads,
+    readsClock,
   };
 };
 
@@ -595,7 +611,8 @@ export const resolveBuildScriptImports = (
  * Warn, once per variable and run, about each environment variable that
  * `file` reads and the cache key leaves out: a build with another value can
  * reuse output made with the old one. Advisory only; it never fails a build.
- * Called only for scripts whose output is cached. It is a warning, so
+ * Called only for scripts whose output a later build can reuse, so not for one
+ * that reads the clock. It is a warning, so
  * `logging.level` `error` or `silent` hides it.
  */
 const warnUndeclaredEnvironment = (
@@ -672,6 +689,7 @@ const computeScriptCacheKey = async (
   // Local modules that import packages, in the order they are reached.
   const helpers: { file: string; packages: readonly string[] }[] = [];
   let readsContextFile = CONTEXT_FILE_ENV_RE.test(script);
+  let readsClock = scan.readsClock;
 
   while (queue.length > 0) {
     const rawDep = queue.shift()!;
@@ -691,8 +709,11 @@ const computeScriptCacheKey = async (
       // Scan file content for nested dependencies relative to the file's directory
       const nested = scanDependencies(content, dirname(absPath), importRoot);
       scans.set(relKey, nested);
-      if (nested.packages.length > 0 && MODULE_FILE_RE.test(absPath))
-        helpers.push({ file: absPath, packages: nested.packages });
+      if (MODULE_FILE_RE.test(absPath)) {
+        if (nested.packages.length > 0)
+          helpers.push({ file: absPath, packages: nested.packages });
+        if (nested.readsClock) readsClock = true;
+      }
       for (const n of nested.files) {
         if (!visited.has(n)) queue.push(n);
       }
@@ -704,7 +725,8 @@ const computeScriptCacheKey = async (
 
   // Only a file that runs reads a variable. One the script opens as text, such
   // as a code sample, only mentions it, and so does what that file imports.
-  const running = new Set(scan.runtimeImports);
+  // No later build reuses the output of a script that reads the clock.
+  const running = new Set(readsClock ? [] : scan.runtimeImports);
   for (const file of running) {
     const imported = scans.get(file);
     if (!imported) continue;
@@ -747,7 +769,7 @@ const computeScriptCacheKey = async (
     hash.update(await getPackageIdentity(packages, file));
   }
 
-  const key = hash.digest("hex");
+  const key = `${readsClock ? CLOCK_KEY_PREFIX : ""}${hash.digest("hex")}`;
   // Every dependency folded into this key (present or MISSING) is recorded so
   // that, once the output is memoized, a later per-path clear of that
   // dependency drops this output. Indexing happens in `memoizeOutput`.
@@ -771,6 +793,7 @@ const readScriptCache = async (
       output: memCached,
       readsPageContext: memoizedPageContextReads.get(key),
     };
+  if (key.startsWith(CLOCK_KEY_PREFIX)) return null;
   try {
     const raw = await readFile(join(cacheDir, `${key}.json`), "utf8");
     const entry = JSON.parse(raw) as {
@@ -804,6 +827,7 @@ const writeScriptCache = async (
   readsPageContext?: boolean,
 ): Promise<void> => {
   memoizeOutput(key, output, readsPageContext);
+  if (key.startsWith(CLOCK_KEY_PREFIX)) return;
   // Best-effort: don't let a cache write failure abort the build.
   await writeFile(
     join(cacheDir, `${key}.json`),
@@ -1148,12 +1172,6 @@ export const executeBuildScripts = async (
     // so an author whose script reads them must disable caching for the page
     // (scripts.cache.exclude) or treat it as non-repeatable.
     const scriptIsNonCacheable = hasDynamicImport(trimmedScript) && useCache;
-    if (useCache && !scriptIsNonCacheable)
-      warnUndeclaredEnvironment(
-        scanDependencies(trimmedScript, scriptBaseDir, importRoot)
-          .environmentReads,
-        moduleSourcePath,
-      );
     const computeKey =
       useCache && !scriptIsNonCacheable
         ? await computeScriptCacheKey(
@@ -1172,6 +1190,12 @@ export const executeBuildScripts = async (
           )
         : null;
     const cacheKey = scriptIsNonCacheable ? null : computeKey;
+    if (cacheKey !== null && !cacheKey.startsWith(CLOCK_KEY_PREFIX))
+      warnUndeclaredEnvironment(
+        scanDependencies(trimmedScript, scriptBaseDir, importRoot)
+          .environmentReads,
+        moduleSourcePath,
+      );
     const pageContextVaries =
       routeStr !== "" ||
       (sourceFile !== "" &&

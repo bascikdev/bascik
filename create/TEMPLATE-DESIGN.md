@@ -13,7 +13,11 @@ Use the repository-only [UI guidance](../.github/skills/bascik-ui/SKILL.md) to s
 - Prefer quiet, layered contrast and intentional whitespace over repeated bordered cards, gratuitous gradients, glass, gloss, bevels, pills, or Bootstrap-like grids.
 - No colored stripe down one side of a box: no thick border, inset shadow, or thin pseudo-element on one edge of a notice, quote, or card. Use the template's own form instead. The blog sets a quote in its Georgia italic between two hairlines, corporate sets quotes in its serif and a notice between two copper rules, the docs template puts a quote on the tint of its current link, and the dashboard labels a note with its own status badge above a divider. A timeline's line and the marker of the current link in a side navigation are structure and stay. `src/templates/side-stripes.test.ts` enforces this for the templates, the examples, and the docs.
 - Preserve routes, form behavior, data, keyboard access, test hooks, and useful no-JavaScript fallbacks.
-- Words on a filled button or link have at least 4.5:1 contrast in light and in dark, at rest and hovered. A template whose accent changes with the theme changes `--on-accent` with it. `src/templates/every-template.browser.test.ts` measures this and the phone header without JavaScript in every template.
+- Words have at least 4.5:1 contrast in light and in dark, a field's placeholder and the message of a form sent empty included, and those on a filled button or link also when hovered. A template whose accent changes with the theme changes `--on-accent` with it.
+- Buttons, and links drawn as buttons, are at least 8px apart at every width. The fields and buttons of a form that stand side by side share one center line, and no words lie over a control they are not part of. No page scrolls sideways from 320px up, whatever the site is called.
+- A field to type in or choose from is never darker than what is behind it in light mode: gray is the look of a control that is off. Its fill is `--surface` (`--color-surface` in the dashboard).
+- A control that needs a script is hidden or `disabled` in the markup, and its script turns it on. A component whose CSS sets `display` on such a control restates `[hidden] { display: none; }`, or the attribute hides nothing.
+- `src/templates/every-template.browser.test.ts` measures the rules above in every template, named with 42 letters that have nowhere to break, with 99 of every product in the shop's cart and each contact form sent empty, and the phone header without JavaScript.
 - Use data that is clearly illustrative. Do not attribute fictional work, products, quotes, or books to real people or companies.
 - Use plain template slug names, including `shop`, `reports`, and `dashboard`.
 - Use an accessible SVG-only light/dark control with an `aria-label`, no visible button text, and saved preference initialization before paint. At phone width the control is the labeled last row of the menu instead (see "Phone-width navigation"). Preserve the canonical Bascik favicon, not a recolored version.
@@ -23,6 +27,7 @@ Use the repository-only [UI guidance](../.github/skills/bascik-ui/SKILL.md) to s
 ## Header row
 
 - A site header is one row at every width from 320 to 1920 px: the brand, the links or the menu button, and the controls share one line, with no wrapping, overlap or horizontal scroll at any width, between breakpoints included. A second row of links or a theme button that drops below the brand is a defect, never a phone layout.
+- A long site name is cut short in the bar with an ellipsis; the links and controls keep their width. The blog's sidebar and the portfolio's masthead break it over lines instead. Outside the header it breaks: `body` has `overflow-wrap: break-word`, and a flex or grid item that prints it has `anywhere`.
 - When the links do not fit beside the brand, they collapse behind the menu button described below. A template may decide that with a breakpoint measured from its own default links, as the templates do at 640px; the starter site's shared header, which people extend, decides it by measuring (see "Starter site header").
 - Controls in the bar are at least 44px square, including the menu button and the theme button, which share one height. The current link takes the template's accent token, so changing the token changes the header.
 - Browser tests check the header at 320 to 1920 px in 20 px steps, by measured boxes rather than by eye.
@@ -37,7 +42,7 @@ Every template uses the Bascik docs site's phone navigation, unchanged from one 
 - The open menu covers the screen below the header bar and scrolls on its own; the page behind it does not scroll. It lists the links one per row, then a rule, then the theme switch as the last row.
 - The theme switch in the menu is a full-width row with a sun or moon icon and the name of the theme it switches to (`Light` or `Dark`). The icon-only theme button in the bar is not displayed at phone width. Both call the same code and stay in sync.
 - Escape closes the menu and returns focus to the menu button. Leaving phone width closes it.
-- Without JavaScript there is no menu button or theme switch, and the links stay visible as ordinary links. The header then scrolls away with the page: kept at the top with its links open, it covers what the visitor came to read or fill in.
+- Without JavaScript there is no menu button or theme switch, and the links stay visible as ordinary links. The header then scrolls away with the page: kept at the top with its links open, it covers what the visitor came to read or fill in. The site name stays where it is beside the menu button, not against the top edge.
 - A template whose links live in a sidebar component (docs, dashboard) prints the same links into the header's menu at build time and does not display the sidebar at phone width once its script has run.
 
 ## Starter site header

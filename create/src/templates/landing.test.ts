@@ -87,7 +87,7 @@ describe("landing template", () => {
       /bookseller|book box|reading group|bookplate|shelf/i,
     );
     expect(files.get("src/pages/css/styles.css")).toContain(
-      "--landing-accent: #4263d8",
+      "--landing-accent: #3f5fd2",
     );
   });
 

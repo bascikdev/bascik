@@ -103,6 +103,8 @@ nav a { text-decoration: none; }
 }
 .prose blockquote p { margin: 0; }
 .prose blockquote p + p { margin-top: 12px; }
+/* A long path in the text breaks where it must instead of widening the page. */
+.prose code { overflow-wrap: anywhere; }
 .prose pre {
   overflow-x: auto;
   padding: 16px;

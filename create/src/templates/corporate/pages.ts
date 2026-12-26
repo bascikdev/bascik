@@ -430,6 +430,8 @@ body {
   flex-direction: column;
   background: var(--bg);
   color: var(--text);
+  /* A word longer than its line, such as a long company name, breaks instead of widening the page. */
+  overflow-wrap: break-word;
   font-family: var(--sans);
   font-size: 1rem;
   line-height: 1.7;

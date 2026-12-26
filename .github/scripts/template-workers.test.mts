@@ -166,19 +166,17 @@ test("deployment metadata must identify the expected dedicated preview target", 
 
 test("branch Preview rows name the preview Worker's alias URL and a template page", () => {
   assert.deepEqual(PREVIEW_TEMPLATES, [...TEMPLATE_SLUGS]);
-  assert.deepEqual(
-    branchPreview(
-      "docs",
-      "https://pr-295-bascik-template-docs-preview.example.workers.dev",
-    ),
-    {
-      order: 2,
-      label: "Template: docs (branch preview)",
-      worker: "bascik-template-docs-preview",
-      url: "https://pr-295-bascik-template-docs-preview.example.workers.dev",
-      paths: ["/", "/docs/navigation-and-search"],
-    },
+  const { deployedAt, ...row } = branchPreview(
+    "docs",
+    "https://pr-295-bascik-template-docs-preview.example.workers.dev",
   );
+  assert.match(deployedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+  assert.deepEqual(row, {
+    label: "Template: docs (branch preview)",
+    worker: "bascik-template-docs-preview",
+    url: "https://pr-295-bascik-template-docs-preview.example.workers.dev",
+    paths: ["/", "/docs/navigation-and-search"],
+  });
   for (const url of [
     "https://bascik-template-docs-preview.example.workers.dev",
     "https://pr-295-bascik-template-docs.example.workers.dev",

@@ -1,6 +1,6 @@
 // The starter site's header (examples/components/site-header) at every width: one row from 320 to 1920 px, the
 // links behind a menu button exactly when they do not fit, the menu by keyboard, without JavaScript, with two more
-// links in links.ts, and with the accent token changed. Each suite serves its own built copy of the examples.
+// links in links.ts, and with the accent token changed. Each suite serves its own built copy of the examples. A last test gives the site a long name.
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import type axe from "axe-core";
 import { readFileSync } from "node:fs";
@@ -153,6 +153,18 @@ async function firstInlineWidth(page: Page, origin: string): Promise<number> {
 }
 
 const header = (page: Page): Locator => page.getByTestId("site-header");
+
+/** How much of a link lies outside the nav it scrolls in, or outside the window. */
+const pixelsCutOff = (link: Locator): Promise<number> =>
+  link.evaluate((element) => {
+    const { left, right } = element.getBoundingClientRect();
+    const nav = element.closest("nav")!.getBoundingClientRect();
+    return Math.max(
+      Math.max(nav.left, 0) - left,
+      right - Math.min(nav.right, window.innerWidth),
+      0,
+    );
+  });
 
 test.describe("starter site header", () => {
   test.describe.configure({ mode: "serial" });
@@ -432,9 +444,13 @@ test.describe("starter site header", () => {
           await page.keyboard.press("Tab");
           const link = nav.getByRole("link", { name });
           await expect(link).toBeFocused();
-          await expect(link, `${name} at ${width}px`).toBeInViewport({
-            ratio: 1,
-          });
+          // In pixels, not as a share of the link: the browser rounds a scroll box to whole pixels, so a link that
+          // fits can count as 99% visible.
+          await expect
+            .poll(() => pixelsCutOff(link), {
+              message: `${name} at ${width}px: pixels outside the nav`,
+            })
+            .toBeLessThan(1);
         }
       }
     } finally {
@@ -491,4 +507,42 @@ test.describe("starter site header with two more links", () => {
       page.getByRole("navigation", { name: "Site" }).getByRole("link"),
     ).toHaveText(EXTRA_LINKS);
   });
+});
+
+test("a site name of 42 letters with nowhere to break never makes a page scroll sideways", async ({
+  browser,
+}) => {
+  test.setTimeout(240_000);
+  // In capitals, so that it is wider than the footer on the narrowest screen too.
+  const name = "THEBOOKSHOPWITHALLTHEAUTHORSANDTHEIRREADER";
+  const starter = await serveStarterSite((ws) => {
+    const site = join(ws.dir, "starter-site/src/lib/site.ts");
+    const source = readFileSync(site, "utf8");
+    const edited = source.replace('name: "Example Site"', `name: "${name}"`);
+    if (edited === source) throw new Error("site.ts changed shape");
+    ws.write("starter-site/src/lib/site.ts", edited);
+  });
+  try {
+    for (const javaScriptEnabled of [true, false]) {
+      const page = await browser.newPage({ javaScriptEnabled });
+      for (const path of ["/", "/about", "/blog", "/contact"]) {
+        await page.goto(starter.origin + path);
+        await expect(page.getByTestId("site-footer")).toContainText(name);
+        for (const width of [320, 340, 360, 414, 480, 560, 641]) {
+          await page.setViewportSize({ width, height: 800 });
+          expect(
+            await page.evaluate(
+              () =>
+                document.documentElement.scrollWidth -
+                document.documentElement.clientWidth,
+            ),
+            `${path} at ${width}px, JavaScript ${javaScriptEnabled}`,
+          ).toBe(0);
+        }
+      }
+      await page.close();
+    }
+  } finally {
+    await starter.stop();
+  }
 });

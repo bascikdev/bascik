@@ -146,7 +146,7 @@ const buildSite = (site: string) => {
 };
 
 const expectNoDates = ({ output, dates }: ReturnType<typeof buildSite>) => {
-  expect(Object.keys(dates())).toHaveLength(7);
+  expect(Object.keys(dates())).toHaveLength(8);
   expect(Object.values(dates()).filter(Boolean)).toEqual([]);
   expect(output).toContain(
     "sitemap dates: no full git history here, so no page is dated.",
@@ -174,11 +174,13 @@ beforeAll(() => {
     "content/guides/index.md": "# Reading guides\n",
     "content/books/salt-road.md": "# Salt Road\n",
     "content/books/café.md": "# Café\n",
+    "content/reader's-guide.md": "# A Reader's Guide\n",
     "src/pages/index.html": page("Books"),
     "src/pages/about.html": page("About"),
     "src/pages/contact.html": page("Contact"),
     "src/pages/guides.html": page("Reading guides"),
     "src/pages/new.html": page("New"),
+    "src/pages/reader's-guide.html": page("A Reader's Guide"),
     "src/pages/books/[slug].html": page("Book", BOOK_ROUTES),
   });
   // Half past eleven at night in Los Angeles is already the next day in UTC.
@@ -207,6 +209,8 @@ describe("the script in the how-to Sitemap Dates from Git", () => {
       "/shop/": "2026-01-05",
       "/shop/about": "2026-04-01",
       "/shop/books/caf%C3%A9": "2026-01-05",
+      // An apostrophe is written as &apos; in a sitemap.
+      "/shop/reader&apos;s-guide": "2026-01-05",
       "/shop/books/salt-road": "2026-03-15",
       // Its Markdown file was deleted, so the day of that commit says nothing about the page.
       "/shop/contact": undefined,
@@ -215,7 +219,7 @@ describe("the script in the how-to Sitemap Dates from Git", () => {
       "/shop/new": undefined,
     };
     expect(dates()).toEqual(expected);
-    expect(output).toContain("sitemap dates: 4 added.");
+    expect(output).toContain("sitemap dates: 5 added.");
 
     // A targeted build keeps the sitemap and runs the script on it again.
     const runAgain = () =>

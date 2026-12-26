@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { REGEX_PRECEDING_KEYWORDS } from "./js-minifier.ts";
+import { regexLiteralEnd } from "./js-literal-spans.ts";
 
 export interface ModuleSpecifier {
   start: number;
@@ -38,8 +40,12 @@ const isSpaceCode = (code: number): boolean => {
 const isAlphaCode = (code: number): boolean =>
   (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 const isDigitCode = (code: number): boolean => code >= 48 && code <= 57;
+// Outside ASCII, whatever is not a space can only be part of a name (`prixé`).
 const isIdStartCode = (code: number): boolean =>
-  isAlphaCode(code) || code === 95 || code === 36;
+  isAlphaCode(code) ||
+  code === 95 ||
+  code === 36 ||
+  (code > 127 && !isSpaceCode(code));
 const isIdPartCode = (code: number): boolean =>
   isIdStartCode(code) || isDigitCode(code);
 const isNumberPartCode = (code: number): boolean =>
@@ -63,15 +69,6 @@ export const __tokenizeStatsForTests = {
   },
 };
 
-const REGEX_PRECEDING_IDENTIFIERS = new Set([
-  "case",
-  "delete",
-  "return",
-  "throw",
-  "typeof",
-  "void",
-  "yield",
-]);
 const CONTROL_HEAD_KEYWORDS = new Set([
   "catch",
   "for",
@@ -86,6 +83,23 @@ interface DelimiterContext {
   character: "(" | "{" | "[";
   allowsRegexAfterClose: boolean;
 }
+
+/**
+ * Whether the operator at `index`, which follows a value, leaves it a value: `++`, `--`, or
+ * TypeScript's `!`. A `/` after one divides.
+ */
+const isPostfixOperator = (source: string, index: number): boolean => {
+  const character = source[index];
+  if (character === "!") return !isSpaceCode(source.charCodeAt(index - 1));
+  return (
+    (character === "+" || character === "-") &&
+    (source[index + 1] === character || source[index - 1] === character)
+  );
+};
+
+/** Whether the name at `start` is a property or private name (`a.if`, `this.#in`), so never a keyword. */
+const isMemberName = (source: string, start: number): boolean =>
+  source[start - 1] === "." || source[start - 1] === "#";
 
 const tokenizeJavaScript = (source: string): Token[] => {
   __tokenizeStatsForTests.tokenizeCalls++;
@@ -169,29 +183,7 @@ const tokenizeJavaScript = (source: string): Token[] => {
       }
 
       if (character === "/" && canStartRegex) {
-        index++;
-        let inCharacterClass = false;
-        while (index < source.length) {
-          if (source[index] === "\\") {
-            index += 2;
-          } else if (source[index] === "[") {
-            inCharacterClass = true;
-            index++;
-          } else if (source[index] === "]") {
-            inCharacterClass = false;
-            index++;
-          } else if (source[index] === "/" && !inCharacterClass) {
-            index++;
-            while (
-              index < source.length &&
-              isAlphaCode(source.charCodeAt(index))
-            )
-              index++;
-            break;
-          } else {
-            index++;
-          }
-        }
+        index = regexLiteralEnd(source, index);
         canStartRegex = false;
         statementExpected = false;
         continue;
@@ -208,7 +200,12 @@ const tokenizeJavaScript = (source: string): Token[] => {
           start: tokenStart,
           end: index,
         });
-        canStartRegex = REGEX_PRECEDING_IDENTIFIERS.has(value);
+        // Where an expression may start, `of` is a variable: the keyword of a
+        // `for` follows a name.
+        canStartRegex =
+          REGEX_PRECEDING_KEYWORDS.has(value) &&
+          !isMemberName(source, tokenStart) &&
+          !(value === "of" && canStartRegex);
         statementExpected = STATEMENT_PREFIX_KEYWORDS.has(value);
         continue;
       }
@@ -244,7 +241,8 @@ const tokenizeJavaScript = (source: string): Token[] => {
           character,
           allowsRegexAfterClose:
             previousToken?.type === "identifier" &&
-            CONTROL_HEAD_KEYWORDS.has(previousToken.value),
+            CONTROL_HEAD_KEYWORDS.has(previousToken.value) &&
+            !isMemberName(source, previousToken.start),
         });
         canStartRegex = true;
         statementExpected = false;
@@ -270,7 +268,7 @@ const tokenizeJavaScript = (source: string): Token[] => {
             : undefined;
         canStartRegex = delimiter?.allowsRegexAfterClose ?? false;
         statementExpected = canStartRegex;
-      } else {
+      } else if (canStartRegex || !isPostfixOperator(source, index)) {
         canStartRegex = true;
         statementExpected = character === ";";
       }
@@ -359,6 +357,33 @@ export const findCallArgumentStringLiterals = (
   callArgumentLiteralsFromTokens(tokenizeJavaScript(source));
 
 /**
+ * True when the code reads the current time: `new Date()` or `Date()` with no
+ * argument, `new Date` without parentheses, `Date.now`, or `Temporal.Now`.
+ * `new Date(value)` does not count, nor do words in a comment, a string or the
+ * text of a template literal: none of them is an identifier token.
+ */
+const readsClockInTokens = (source: string, tokens: Token[]): boolean =>
+  tokens.some((token, index) => {
+    if (token.type !== "identifier") return false;
+    const next = tokens[index + 1];
+    const afterNext = tokens[index + 2];
+    if (token.value === "Temporal")
+      return next?.value === "." && afterNext?.value === "Now";
+    if (token.value !== "Date") return false;
+    if (next?.value === ".") return afterNext?.value === "now";
+    if (next?.value !== "(") return tokens[index - 1]?.value === "new";
+    // Numbers and template literals are not tokens, so read what is written
+    // between the parentheses.
+    return (
+      afterNext?.value === ")" &&
+      source
+        .slice(next.end, afterNext.start)
+        .replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "")
+        .trim() === ""
+    );
+  });
+
+/**
  * The names of the environment variables the source reads where the name is
  * written out: `process.env.NAME`, `process.env["NAME"]`, and
  * `const { NAME } = process.env`. An assignment (`process.env.NAME = x`) or
@@ -426,14 +451,15 @@ export interface ScriptScan {
   runtimeImports: ModuleSpecifier[];
   callArgumentLiterals: ModuleSpecifier[];
   environmentReads: string[];
+  /** Whether the code reads the current time. */
+  readsClock: boolean;
 }
 
 /**
  * Tokenize `source` once and derive the module specifiers, those whose file
- * runs, the call-argument string literals, and the environment variable reads
- * from the same token array. Equivalent to calling `findModuleSpecifiers` and
- * `findCallArgumentStringLiterals` separately, at half the lexing cost.
- * Dependency extraction needs all four.
+ * runs, the call-argument string literals, the environment variable reads and
+ * whether it reads the clock from the same token array. Dependency extraction
+ * needs all five.
  */
 export const scanScript = (source: string): ScriptScan => {
   const tokens = tokenizeJavaScript(source);
@@ -442,6 +468,7 @@ export const scanScript = (source: string): ScriptScan => {
     runtimeImports: moduleSpecifiersFromTokens(tokens, true),
     callArgumentLiterals: callArgumentLiteralsFromTokens(tokens),
     environmentReads: environmentReadsFromTokens(tokens),
+    readsClock: readsClockInTokens(source, tokens),
   };
 };
 
