@@ -638,9 +638,7 @@
             .filter((node) => node.nodeType === Node.TEXT_NODE)
             .map((node) => node.data)
             .join("");
-      // (The browser reads a long text in parts: it only adds to one.)
-      if (gone.trim() === "" || (isText && target.data.startsWith(gone)))
-        continue;
+      if (gone.trim() === "") continue;
       // What is typed here is not a script's.
       let each = element;
       while (each && !sentences.has(each)) each = each.parentElement;

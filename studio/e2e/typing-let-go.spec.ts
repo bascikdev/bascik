@@ -53,11 +53,16 @@ const { files, original, nothingChanged, onlyChanged, saveTakes, show } =
       <p>You have <b id="stock">3</b> books left</p>
       <p>Open <time datetime="09:00">at nine</time> daily</p>
       <p>Made with <span class="soft">great care</span> here</p>
+      <p>We hold <span class="total">forty</span> old maps</p>
+      <p>Micro<wbr />scope lens</p>
       <p role="status"></p>
       <p id="filled"></p>
       <p id="plain"></p>
       <script>
         document.getElementById("filled").hidden = false;
+      </script>
+      <script type="module">
+        document.querySelector(".total").textContent = "forty";
       </script>
     </main>
   </body>
@@ -210,6 +215,7 @@ for (const [words, isBack, by] of [
     await nothingChanged(page, 0);
     await drag(page, words);
     await expect(typing(page)).toHaveCount(1);
+    await expect(page.getByTestId("studio-inspector")).toBeVisible();
     expect(await highlighted(page)).toBe(words);
   });
 
@@ -310,6 +316,7 @@ test("a word that the page's own script writes is refused, with the line", async
 for (const [what, word, shown, from, to] of [
   ["with an id", "books", "books left", "books left", "New"],
   ["that is more than formatting", "Open", "Open", "Open <time", "New <time"],
+  ["that a script writes", "hold", "We hold", "We hold <", "New <"],
 ] as const)
   test(`an element ${what} in a sentence: three clicks take the words on one side, and it stays`, async ({
     page,
@@ -321,6 +328,30 @@ for (const [what, word, shown, from, to] of [
     await press(page, "Enter");
     await onlyChanged(page, PAGE, from, to);
   });
+
+test("words typed and taken back while typing are not taken for a script's: they open again", async ({
+  page,
+}) => {
+  await doubleClick(page, "alpha");
+  await expect(typing(page)).toHaveCount(1);
+  await page.keyboard.type("gamma");
+  await press(page, "ControlOrMeta+z", "Enter");
+  await expect(typing(page)).toHaveCount(0);
+  await doubleClick(page, "alpha");
+  await expect(typing(page)).toHaveCount(1);
+  await expect(status(page)).toHaveText("");
+});
+
+test("a chosen link with an id, all there is in its item, is no block to move: a drag from it highlights its words", async ({
+  page,
+}) => {
+  await click(page, "Cart");
+  await expect(heading(page)).toBeVisible();
+  await page.waitForTimeout(600);
+  await letGo(page, "Cart", true, ([x, y]) => [x - 60, y]);
+  await expect(typing(page)).toHaveCount(1);
+  expect(await highlighted(page)).toBe("Cart");
+});
 
 test("its own words are typed over by themselves, and its tag stays when they are gone", async ({
   page,
@@ -377,6 +408,17 @@ for (const [key, word, keys] of [
     await press(page, key.split(" ")[0]!, "Enter");
     await onlyChanged(page, PAGE, "one<br />second", "onesecond");
   });
+
+test("a place where a word may break is not in Backspace's way", async ({
+  page,
+}) => {
+  await doubleClick(page, "lens");
+  await expect(typing(page)).toHaveCount(1);
+  await press(page, "Home");
+  for (let letters = 0; letters < 5; letters++) await press(page, "ArrowRight");
+  await press(page, "Backspace");
+  await expect(typing(page)).toHaveText("Micrscope lens");
+});
 
 /* ---- Rules of typing-in-frame.js that nothing else tried ---- */
 
