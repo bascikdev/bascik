@@ -51,7 +51,7 @@ To add Bascik to an existing project instead, see [Manual Setup](#manual-setup).
 
 Its component scripts are TypeScript (`<script type="text/typescript">`). Every component root and interactive part carries a `data-testid` for tests.
 
-Its `bascik.config.ts` inlines the global CSS, leaves `src/pages/drafts/` out of the build, and watches `src/lib/`.
+Its `bascik.config.ts` inlines the global CSS and watches `src/lib/`.
 
 ### Set the Site URL Before Building
 

@@ -593,7 +593,7 @@ describe("PACKAGE_JSON", () => {
     expect(pkg.dependencies["@bascik/bascik"]).toBeDefined();
   });
 
-  it("depends on @bascik/bascik with ^1.4.0 and @bascik/language-server with ^1.0.0, which admit the current workspace versions", () => {
+  it("depends on @bascik/bascik with ^1.2.0 and @bascik/language-server with ^1.0.0, which admit the current workspace versions", () => {
     const repoRoot = resolve(import.meta.dirname, "../..");
     const pkgJson = JSON.parse(
       readFileSync(resolve(repoRoot, "pkg/package.json"), "utf8"),
@@ -614,13 +614,13 @@ describe("PACKAGE_JSON", () => {
     const cloudflare = JSON.parse(PACKAGE_JSON("my-app", "cloudflare"));
 
     // npm installs the newest release the range admits, so the floor stays at
-    // the oldest release a new project should run (1.4.0, for the starter's
-    // pages.excludeFromBuild) instead of following each release.
-    expect(scaffolded.dependencies["@bascik/bascik"]).toBe("^1.4.0");
+    // the oldest release a new project should run (1.2.0, for its security
+    // fixes) instead of following each release.
+    expect(scaffolded.dependencies["@bascik/bascik"]).toBe("^1.2.0");
     expect(scaffolded.devDependencies["@bascik/language-server"]).toBe(
       "^1.0.0",
     );
-    expect(caretAdmits("^1.4.0", pkgJson.version)).toBe(true);
+    expect(caretAdmits("^1.2.0", pkgJson.version)).toBe(true);
     expect(caretAdmits("^1.0.0", lspJson.version)).toBe(true);
     // The adapter's peer range names the oldest @bascik/bascik it needs, not the
     // newest one: a new pkg minor must not force an adapter release.
@@ -1619,9 +1619,9 @@ describe("scaffold", () => {
     expect(dirs.some((d) => d.includes("site-meta"))).toBe(true);
   });
 
-  it("writes all 36 expected files", async () => {
+  it("writes all 35 expected files", async () => {
     await scaffold("my-app", "/tmp");
-    expect(mockWriteFile.mock.calls.length).toBe(36);
+    expect(mockWriteFile.mock.calls.length).toBe(35);
   });
 
   it("writes E2E config and spec files", async () => {
@@ -1677,11 +1677,6 @@ describe("scaffold", () => {
     await scaffold("my-app", "/tmp");
     expect(writtenTo("package.json")).toBeDefined();
     expect(writtenTo("bascik.config.ts")).toContain("inlineStyles");
-    expect(writtenTo("bascik.config.ts")).toContain(
-      "pages: { excludeFromBuild: ['drafts/**'] }",
-    );
-    // The build warns about an entry that matches nothing, so the folder is never empty.
-    expect(writtenTo("src/pages/drafts/README.md")).toMatch(/^# Drafts\n/);
     expect(writtenTo("vite.config.ts")).toBeDefined();
     expect(writtenTo("vite.config.js")).toBeUndefined();
     expect(writtenTo(".gitignore")).toBeDefined();
@@ -1915,7 +1910,7 @@ describe("scaffold", () => {
       ]);
       await scaffold("my-app", "/tmp");
       expect(writtenTo("/tmp/my-app/package.json")).toBeDefined();
-      expect(mockWriteFile.mock.calls.length).toBe(36);
+      expect(mockWriteFile.mock.calls.length).toBe(35);
     });
   });
 
@@ -1981,8 +1976,8 @@ describe("scaffold", () => {
   describe("cloudflare template", () => {
     beforeEach(() => scaffold("my-app", "/tmp", { adapter: "cloudflare" }));
 
-    it("writes the 36 default files plus the edge page and API route", () => {
-      expect(mockWriteFile.mock.calls.length).toBe(38);
+    it("writes the 35 default files plus the edge page and API route", () => {
+      expect(mockWriteFile.mock.calls.length).toBe(37);
       const paths = allWrittenPaths();
       expect(paths).toContain("/tmp/my-app/src/pages/edge.html");
       expect(paths).toContain("/tmp/my-app/src/api/hello.ts");

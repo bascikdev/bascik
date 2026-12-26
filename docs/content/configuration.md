@@ -842,14 +842,14 @@ Control which build artifacts are generated during `bascik --build`.
 ```ts
 generate: {
   sitemap: true,         // write sitemap.xml
-  robots: true,          // write robots.txt; or { rules: [...] }
+  robots: true,          // write robots.txt
   sitemapLastmod: false, // include lastmod timestamps
   cspHashes: false,      // generate CSP hash manifest (contentSecurityPolicy turns it on)
   manifest: false,       // write .bascik/dist/manifest.json build manifest
 }
 ```
 
-`generate.robots` also takes rules for each crawler: see [Choosing which crawlers may visit](/sitemap#choosing-which-crawlers-may-visit).
+`generate` covers only what Bascik can work out by itself from your site or the build. What is your own decision, such as which crawlers may visit, is a file you write: put a `robots.txt` or `sitemap.xml` in `src/pages/` and it is published as it is. See [Choosing which crawlers may visit](/sitemap#choosing-which-crawlers-may-visit).
 
 When `generate.manifest` is enabled (default `false`), Bascik records every emitted file in `directory.out` and writes `.bascik/dist/manifest.json`.
 

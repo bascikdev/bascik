@@ -1025,7 +1025,7 @@ A targeted `bascik --build --only "<glob>"` leaves other pages in place but skip
 
 ### My hand-written `robots.txt` or `sitemap.xml` was replaced
 
-Bascik checks the source tree (`src/pages/robots.txt` or `src/pages/sitemap.xml`) before generating these files. If an authored file exists, Bascik preserves it and emits a warning with steps to configure `generate.robots: false` or delete the authored file. See [Sitemap & robots.txt](/sitemap).
+Keep the file directly in `src/pages/`, not in `dist/`, which each build rewrites. Bascik publishes `src/pages/robots.txt` and `src/pages/sitemap.xml` as they are and does not generate its own. See [Sitemap & robots.txt](/sitemap).
 
 ### Requests under `base` return 404 or `fetch('/api/x')` fails
 

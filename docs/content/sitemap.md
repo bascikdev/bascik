@@ -53,26 +53,7 @@ Sitemap: https://example.com/sitemap.xml
 
 ## Choosing which crawlers may visit
 
-Set `generate.robots` to an object with `rules`. Bascik writes them in place of the default, and still adds the `Sitemap:` line.
-
-This config asks two AI crawlers to stay away, and every other crawler to skip one folder:
-
-```ts
-import { defineConfig } from "@bascik/bascik";
-
-export default defineConfig({
-  generate: {
-    robots: {
-      rules: [
-        { userAgent: ["GPTBot", "ClaudeBot"], disallow: "/" },
-        { userAgent: "*", disallow: "/internal/" },
-      ],
-    },
-  },
-});
-```
-
-It writes this `dist/robots.txt`:
+Bascik cannot work out which crawlers you want, so that is a file you write: `src/pages/robots.txt`. This one asks two AI crawlers to stay away, and every other crawler to skip one folder. Copy it and change it:
 
 ```text
 User-agent: GPTBot
@@ -85,31 +66,19 @@ Disallow: /internal/
 Sitemap: https://example.com/sitemap.xml
 ```
 
-- **`userAgent`** (required): a crawler's name, without spaces or a version (`GPTBot`, not `GPTBot/1.0`), an array of them, or `"*"` for every crawler no other rule names.
-- **`allow`** and **`disallow`**: a URL path that starts with `/`, or an array of them. A rule needs at least one of the two. When both match a page, the longer path wins.
-- **A crawler follows only the rule that names it**, not the `"*"` rule as well. To close the site to everyone but one crawler, disallow `/` for `"*"` and give that crawler `allow: "/"`.
-- **Paths are written as given**, without [`base`](/configuration#base) added.
-- An empty list writes the default file.
+- **Write the `Sitemap:` line yourself**, with your own site's address, and change it when the domain changes. Bascik publishes your file as it is and does not add or update the line.
+- **A crawler follows only the group that names it**, not the `*` group as well. To close the site to everyone but one crawler, write `Disallow: /` under `User-agent: *` and give that crawler a group with `Allow: /`.
 
 > **`robots.txt` is a request, not a lock.** Some crawlers ignore it, and a disallowed page can still appear in search results. To keep a page out of results, leave it crawlable and add `<meta name="robots" content="noindex">`.
 
 ## Authored file precedence and source-tree checks
 
-If you author your own `src/pages/robots.txt` or `src/pages/sitemap.xml`, Bascik preserves your authored file and skips writing the generated version.
+If you write your own `src/pages/robots.txt` or `src/pages/sitemap.xml`, Bascik publishes it unchanged and does not generate that file. There is no setting to change, and the dev server serves your file too.
 
-Bascik checks for the existence of authored files in `directory.pages` (the source tree), never in `directory.out` (the output tree). Checking the output tree would cause stale artifacts from past builds to block regeneration indefinitely.
-
-When an authored file is found in `src/pages/` while generation is enabled, Bascik emits an actionable warning:
-
-```text
-warning: src/pages/robots.txt exists, so generate.robots did not write dist/robots.txt.
-  - To keep your authored file and silence this warning, set generate.robots: false
-  - To use Bascik's generated file, delete src/pages/robots.txt
-  - Your authored robots.txt should include its own "Sitemap:" line
-```
-
-- Robots.txt and sitemap precedence are evaluated independently. Authoring one does not suppress generation of the other.
-- Nested files (such as `src/pages/about/robots.txt`) are ignored for site-root precedence.
+- The two files are separate: writing one does not stop Bascik from generating the other.
+- Only a file directly in `src/pages/` counts, not a nested one such as `src/pages/about/robots.txt`.
+- Bascik looks in `directory.pages`, never in `directory.out`, so a file left there by an earlier build does not stop it from generating a new one.
+- To go back to the generated file, delete yours.
 
 ### Composing generated sitemaps with custom additions
 
@@ -191,6 +160,8 @@ When `base` is not `/`, every generated absolute URL composes `BASCIK_SITE_URL`,
 
 For example, `BASCIK_SITE_URL=https://example.com`, `base: '/docs/'`, and `src/pages/about.html` produce `https://example.com/docs/about`. The `Sitemap:` line in `robots.txt` uses the same composition and never adds a doubled slash.
 
+> **Crawlers read `robots.txt` only at the root of a host.** With `base: '/docs/'`, the file is published at `https://example.com/docs/robots.txt`, whether Bascik or you wrote it, and crawlers do not look there. Put your rules, and the `Sitemap:` line, in the `robots.txt` of the site at `https://example.com/`.
+
 ### Dynamic route expansion and percent-encoding
 
 When using [Dynamic Routes](/scripts/dynamic-routes), Bascik discovers all concrete HTML pages generated from your templates and adds their final URLs to `sitemap.xml`. The unexpanded template path with literal brackets (such as `/blog/[slug]`) is omitted from the sitemap.
@@ -220,7 +191,7 @@ export default {
 };
 ```
 
-> **Missing site URL with generation enabled.** If `generate.sitemap` or `generate.robots` is on but no site URL is available from any source, the build **fails** with an error showing how to set `BASCIK_SITE_URL`.
+> **Missing site URL with generation enabled.** If Bascik has to generate either file and no site URL is available from any source, the build **fails** with an error showing how to set `BASCIK_SITE_URL`.
 
 The build cannot produce absolute URLs without a base URL, and a warning on every zero-config build would train you to ignore Bascik warnings.
 
@@ -228,4 +199,4 @@ Pages named in [`pages.excludeFromBuild`](/configuration#pagesexcludefrombuild) 
 
 ## Build-only
 
-Sitemap and robots.txt are only generated during a full `bascik --build`. The dev server does not write these files, and a targeted `--only` build skips them with a warning that the existing files may be stale.
+Sitemap and robots.txt are only generated during a full `bascik --build`. The dev server does not write these files (it serves the ones you wrote yourself), and a targeted `--only` build skips them with a warning that the existing files may be stale.
