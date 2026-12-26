@@ -5,8 +5,8 @@
  * deploy it. Two things used to fail the deploy job on an ordinary branch:
  * a second push landing before the first push's job ran (the first commit is
  * no longer the head), and a push made before its pull request was opened.
- * Neither is a fault, and the newer push, or the next one, deploys the
- * preview, so both skip with a notice instead.
+ * Neither is a fault, so both skip with a notice instead: the next Shop run
+ * for the pull request's head deploys the preview.
  */
 
 export interface OpenPull {
@@ -50,7 +50,7 @@ export async function previewTarget({
     const pulls = await openPulls();
     if (pulls.length === 0)
       return {
-        skip: "No open pull request has this branch as its head, so there is no preview to deploy. The first push after one opens deploys it.",
+        skip: "No open pull request has this branch as its head, so there is no preview to deploy.",
       };
     if (pulls.length !== 1 || pulls[0].head.repo.full_name !== repository)
       throw new Error(
@@ -61,11 +61,11 @@ export async function previewTarget({
     const status = await compare(sha, pull.head.sha);
     if (status === "ahead")
       return {
-        skip: `This commit is no longer the head of pull request #${pull.number}: ${pull.head.sha.slice(0, 12)} is newer, and its push deploys the preview.`,
+        skip: `This commit is no longer the head of pull request #${pull.number}: ${pull.head.sha.slice(0, 12)} is newer. The next Shop run for the newest commit deploys the preview.`,
       };
     if (status === "diverged")
       return {
-        skip: `The branch of pull request #${pull.number} was rewritten and no longer holds this commit; the push of ${pull.head.sha.slice(0, 12)} deploys the preview.`,
+        skip: `The branch of pull request #${pull.number} was rewritten and no longer holds this commit; its head is ${pull.head.sha.slice(0, 12)}. The next Shop run for the newest commit deploys the preview.`,
       };
     // "behind": GitHub has not moved the pull request to this push yet.
     if (attempt >= attempts)
