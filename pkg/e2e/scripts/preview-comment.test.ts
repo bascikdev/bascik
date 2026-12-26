@@ -688,7 +688,7 @@ describe("the comment of a closed pull request", () => {
     await runRemoved(removed(), { ...quiet, fetchImpl: github.fetchImpl });
     const { body } = github.comments[0];
     expect(body).toContain(
-      "This pull request is closed and its previews were removed. If it is reopened, the next push makes them again. What stays: the Stripe test payments and unconfirmed Printful drafts that test orders made.",
+      "This pull request is closed and its previews were removed. If it is reopened, each site comes back with its next deploy. What stays: the Stripe test payments and unconfirmed Printful drafts that test orders made.",
     );
     expect(body).not.toMatch(/workers\.dev|netlify\.app/);
     for (const row of Object.values(table(body)))

@@ -233,7 +233,7 @@ A pull request has one preview comment: a table with a row for each site, the sh
 - **What stays:** the test orders' Stripe sandbox payments and unconfirmed Printful drafts.
 - **A step that fails stops no other.** The run ends red and names what is left. The comment names the sites whose removal did not finish, and the command to run it again, which is safe: `gh workflow run preview-cleanup.yml --ref main -f pr=<number>`.
 - **Once a day** the same workflow removes leftovers of any closed pull request, such as one closed with a merge conflict, for which GitHub runs no `pull_request` workflow. It finds a pull request by the number in the names of its shop, versions and deploys, then removes what carries its branch's name too. One that left only Previews under the branch's name (made before it opened), or only deployment records, is not found; the command above removes those.
-- **A reopened pull request** gets its previews back on the next push.
+- **A reopened pull request** gets each preview back with that site's next deploy. Not every push deploys every site: a docs-only push deploys only the docs.
 - **Until `preview-cleanup.yml` is on `main`**, GitHub cannot start it. Closing a pull request then removes nothing, and the run says so in a warning.
 
 ## Credentials

@@ -232,7 +232,7 @@ export function removedBody(rows, { pr, at, failed, runUrl }) {
     left.length
       ? `This pull request is closed. The removal of its previews did not finish for: ${left.join(", ")}. The ${run} says why. To try again: \`gh workflow run ${CLEANUP_WORKFLOW} --ref main -f pr=${pr}\`.`
       : "This pull request is closed and its previews were removed.",
-    "If it is reopened, the next push makes them again.",
+    "If it is reopened, each site comes back with its next deploy.",
   ];
   if (rows.some((row) => siteOf(row) === "shop"))
     notes.push(
@@ -570,7 +570,7 @@ export async function run(
 /**
  * What preview-cleanup.yml runs last: the comment of each cleaned pull request
  * says that its previews are gone. A pull request without the comment gets
- * none, and one reopened meanwhile is left to its next push.
+ * none, and one reopened meanwhile is left to its next deploys.
  *
  * @param {Record<string, string | undefined>} env
  * @param {{ fetchImpl?: typeof fetch; log?: (line: string) => void }} [options]
