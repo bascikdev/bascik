@@ -171,7 +171,7 @@ describe("the script in the how-to Sitemap Dates from Git", () => {
       "/shop/new": undefined,
     };
     expect(dates()).toEqual(expected);
-    expect(output).toContain("sitemap dates: 4 pages dated.");
+    expect(output).toContain("sitemap dates: 4 added.");
 
     // A targeted build keeps the sitemap and runs the script on it again.
     const before = readFileSync(sitemap, "utf8");

@@ -69,7 +69,7 @@ if (!existsSync(sitemap)) {
     },
   );
   writeFileSync(sitemap, xml);
-  console.log(`sitemap dates: ${dated} pages dated.`);
+  console.log(`sitemap dates: ${dated} added.`);
 }
 ```
 

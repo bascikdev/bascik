@@ -798,7 +798,7 @@ The files `bascik --build` writes besides your pages and assets.
 generate: {
   sitemap: true,    // sitemap.xml, unless you wrote one in src/pages/
   robots: true,     // robots.txt, unless you wrote one in src/pages/
-  cspHashes: false, // hashes for a Content-Security-Policy (contentSecurityPolicy turns it on)
+  cspHashes: false, // hashes for a Content-Security-Policy
   manifest: false,  // a list of every file in the output
 }
 ```
