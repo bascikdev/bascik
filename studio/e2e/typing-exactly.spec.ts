@@ -540,9 +540,11 @@ test("one made backwards while the text was open keeps its direction too", async
   await doubleClick(page, "this");
   await expect(typing(page)).toHaveCount(1);
   await drag(page, ["qvist", "this shop"], { back: true });
-  await expect.poll(() => highlighted(page)).toBe("of this shop");
+  // With the space beside the name, which is highlighted here too.
+  await expect.poll(() => highlightedExactly(page)).toBe(" of this shop");
+  await page.waitForTimeout(200);
   await press(page, "Shift+ArrowRight");
-  expect(await highlighted(page)).toBe("f this shop");
+  expect(await highlightedExactly(page)).toBe("of this shop");
 });
 
 test("a spelling correction takes the place of its word", async ({ page }) => {
