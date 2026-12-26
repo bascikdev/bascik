@@ -429,8 +429,10 @@ describe("the daily run", () => {
   it("leaves a number alone that is no pull request, or that GitHub does not answer for", async () => {
     const { all } = world();
     all.shops = shopOf(999);
-    await clean(fakeWorld(all), { PR: "" });
+    const { outcomes } = await clean(fakeWorld(all), { PR: "" });
     expect(all.shops).toEqual(shopOf(999));
+    // Nor is it reported as removed.
+    expect(outcomes.filter(({ pr }) => pr === "999")).toEqual([]);
 
     const { all: silent } = world();
     const before = structuredClone(silent);

@@ -823,6 +823,10 @@ describe("CI stages and the deploy stage", () => {
     [...jobs].filter(([, job]) => job.stage === n).map(([id]) => id);
 
   it("validates shop asset-builder changes across all shop suites", () => {
+    // Its rules are unit tests: what a closing pull request's shop loses.
+    expect(
+      changedWorkspaces(["shop/scripts/preview-resources.ts"]),
+    ).toMatchObject({ "run-shop-unit": "true" });
     expect(changedWorkspaces(["shop/scripts/build-assets.ts"])).toMatchObject({
       "run-shop-unit": "true",
       "run-shop-integration": "true",
