@@ -20,17 +20,17 @@
     "@bascik/bascik": "workspace:*"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261125.1",
-    "@playwright/test": "^1.65.1",
-    "@types/node": "^24.19.1",
+    "@cloudflare/workers-types": "^5.20261214.1",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^24.19.5",
     "esbuild": "^0.28.2",
-    "miniflare": "4.20260730.0",
+    "miniflare": "5.20261210.0",
     "parse5": "^8.1.1",
-    "prettier": "3.10.1",
-    "sharp": "^0.35.5",
+    "prettier": "3.10.3",
+    "sharp": "^0.35.6",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8",
+    "vite": "^8.4.4",
     "vitest": "^5.1.1",
-    "wrangler": "^4.168.0"
+    "wrangler": "^4.173.1"
   }
 }
