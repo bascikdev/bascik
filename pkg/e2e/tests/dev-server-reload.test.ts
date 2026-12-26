@@ -2307,6 +2307,7 @@ test.describe("Dev Server reloads the page a tab holds, once per edit", () => {
       const plain = (text: string): string => html(h1(text), referrer);
       const script = (mode: string) => (text: string) =>
         html(
+          // codeql[js/bad-code-sanitization] A test page made of this file's own headings; nothing from outside reaches it.
           `<script data-bascik-${mode}>export default () => ${JSON.stringify(h1(text))}</script>`,
           referrer,
         );
