@@ -528,7 +528,7 @@ p {
 
 Component CSS can live in a `<style>` block inside the component or in a `.css` file with the same name beside it. [Components](/components#add-styles-in-the-same-file) shows both.
 
-They work the same: Bascik scopes the CSS, writes it once per page however many instances there are, and moves it into the page `<head>`, so no `<style>` tags are left in the body.
+They work the same: Bascik scopes the CSS, writes it once per page however many instances there are, and moves it into the page `<head>`. A component that a server or stream script returns brings its `<style>` with it, in the body.
 
 If a component contains multiple `<style>` tags or both a paired `.css` file and inline `<style>` tags, Bascik combines all stylesheets before scoping.
 

@@ -1,5 +1,13 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { resolve } from "node:path";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+  type MockInstance,
+} from "vitest";
+import { relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   executeBuildScripts,
@@ -14,6 +22,7 @@ import {
 } from "./build-scripts.ts";
 import { cleanStackTrace } from "./stack-trace.ts";
 import { BuildScriptError } from "./build-error.ts";
+import { __resetWarnOnceForTests } from "./warn-once.ts";
 
 // A TypeScript build script is checked in a real `node --check` child process, and the first type strip loads
 // Node's WebAssembly parser. On a busy Windows runner either can pass Vitest's 5 s default.
@@ -3011,55 +3020,165 @@ describe("scripts.cache.environment", () => {
     expect(keyNoDecl).not.toEqual(keyDecl);
   });
 
-  it("warns once per undeclared process.env read when environment is configured", async () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    setEnv("MY_FEATURE_FLAG", "on");
-    resolveWith("<p>result</p>");
-    await executeBuildScripts(
-      "<script data-bascik-build>console.log(process.env.UNDECLARED_A, process.env.UNDECLARED_A)</script>",
-    );
-    const warnings = warnSpy.mock.calls.map((c) => String(c[0]));
-    expect(warnings.some((w) => w.includes("process.env.UNDECLARED_A"))).toBe(
-      true,
-    );
-    expect(
-      warnings.some((w) => w.includes("process.env.MY_FEATURE_FLAG")),
-    ).toBe(false);
-    warnSpy.mockRestore();
-  });
+  describe("the warning about an undeclared variable", () => {
+    let warn: MockInstance<typeof console.warn>;
+    const cache = (value: object) => {
+      (BascikConfig as any).scripts.cache = { enabled: true, ...value };
+    };
+    const warningsFor = async (body: string, page = "src/pages/index.html") => {
+      resolveWith("<p>result</p>");
+      await executeBuildScripts(
+        `<script data-bascik-build>${body}</script>`,
+        page,
+      );
+      return warn.mock.calls.map(([message]) => String(message));
+    };
 
-  it.each([
-    "BASCIK_BASE",
-    "BASCIK_BUILD",
-    "BASCIK_PAGE_FILE",
-    "BASCIK_PAGE_PATH",
-    "BASCIK_PAGES_DIR",
-    "BASCIK_ROUTE",
-    "BASCIK_SITE_URL",
-    "BASCIK_SOURCE_FILE",
-  ])("does not warn about %s, which Bascik provides", async (name) => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    resolveWith("<p>result</p>");
-    await executeBuildScripts(
-      `<script data-bascik-build>console.log(process.env.${name}, process.env.UNDECLARED_A)</script>`,
-    );
-    const warnings = warnSpy.mock.calls.map((c) => String(c[0]));
-    expect(warnings.filter((w) => w.includes(name))).toEqual([]);
-    expect(warnings.some((w) => w.includes("process.env.UNDECLARED_A"))).toBe(
-      true,
-    );
-    warnSpy.mockRestore();
-  });
+    beforeEach(() => {
+      __resetWarnOnceForTests();
+      clearBuildScriptCaches();
+      mockReadFile.mockRejectedValue(new Error("ENOENT"));
+      warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      cache({});
+    });
+    afterEach(() => warn.mockRestore());
 
-  it("does not warn when environment is not configured", async () => {
-    (BascikConfig as any).scripts.cache.environment = undefined;
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    resolveWith("<p>result</p>");
-    await executeBuildScripts(
-      "<script data-bascik-build>console.log(process.env.ANYTHING)</script>",
-    );
-    expect(warnSpy).not.toHaveBeenCalled();
-    warnSpy.mockRestore();
+    it("names the variable, the file, and what to add, with nothing configured", async () => {
+      expect(await warningsFor("f(process.env.BRAND)")).toEqual([
+        expect.stringMatching(
+          /process\.env\.BRAND \(in "src\/pages\/index\.html"\).*Add "BRAND" to scripts\.cache\.environment in bascik\.config\.ts/,
+        ),
+      ]);
+    });
+
+    it("comes once for each variable, however many scripts and pages read it", async () => {
+      await warningsFor("f(process.env.BRAND, process.env.BRAND)");
+      await warningsFor("g(process.env.BRAND)", "src/pages/about.html");
+      const warnings = await warningsFor(
+        "h(process.env.BRAND, process.env.SITE_NAME)",
+        "src/pages/contact.html",
+      );
+      expect(warnings).toHaveLength(2);
+      expect(warnings[1]).toContain("process.env.SITE_NAME");
+    });
+
+    it("leaves out the variables that are declared", async () => {
+      cache({ environment: ["BRAND"] });
+      const warnings = await warningsFor(
+        "f(process.env.BRAND, process.env.SITE_NAME)",
+      );
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("process.env.SITE_NAME");
+    });
+
+    it("names an imported helper that reads the variable", async () => {
+      mockReadFile.mockImplementation(async (path: string) => {
+        if (String(path).replace(/\\/g, "/").endsWith("src/lib/brand.ts"))
+          return "export const brand = process.env.BRAND;";
+        throw new Error("ENOENT");
+      });
+      const warnings = await warningsFor(
+        'import { brand } from "../lib/brand.ts"; f(brand)',
+      );
+      expect(warnings).toEqual([
+        expect.stringContaining('process.env.BRAND (in "src/lib/brand.ts")'),
+      ]);
+    });
+
+    const files = (contents: Record<string, string>) =>
+      mockReadFile.mockImplementation(async (path: string) => {
+        const file = relative(process.cwd(), String(path)).replace(/\\/g, "/");
+        if (file in contents) return contents[file];
+        throw new Error("ENOENT");
+      });
+
+    it("ignores a content or code file the script only reads, and what that file imports", async () => {
+      files({
+        "content/guide.md": "Read process.env.BRAND in a script.",
+        "samples/demo.ts":
+          'import "./theme.ts"; console.log(process.env.BRAND);',
+        "samples/theme.ts": "f(process.env.THEME)",
+      });
+      expect(
+        await warningsFor(
+          'readFile("content/guide.md"); readFile("samples/demo.ts", "utf8")',
+        ),
+      ).toEqual([]);
+    });
+
+    it("ignores a file the script only takes a type from", async () => {
+      files({ "src/lib/brand.ts": "f(process.env.BRAND)" });
+      expect(
+        await warningsFor('import type { Brand } from "../lib/brand.ts"; f()'),
+      ).toEqual([]);
+    });
+
+    it("finds a file that is read as text and also imported further down", async () => {
+      files({
+        "samples/demo.ts": "f(process.env.BRAND)",
+        "src/lib/a.ts": 'export * from "./b.ts";',
+        "src/lib/b.ts": 'export * from "../../samples/demo.ts";',
+      });
+      expect(
+        await warningsFor(
+          'import "../lib/a.ts"; readFile("samples/demo.ts", "utf8")',
+        ),
+      ).toEqual([expect.stringContaining('(in "samples/demo.ts")')]);
+    });
+
+    it("follows logging.level: shown at warn, hidden at error and silent", async () => {
+      const logging = BascikConfig.logging;
+      try {
+        for (const level of ["silent", "error"] as const) {
+          (BascikConfig as any).logging = { level };
+          expect(await warningsFor("f(process.env.BRAND)")).toEqual([]);
+        }
+        (BascikConfig as any).logging = { level: "warn" };
+        expect(await warningsFor("f(process.env.BRAND)")).toHaveLength(1);
+      } finally {
+        (BascikConfig as any).logging = logging;
+      }
+    });
+
+    it("is silent for Bascik's own settings", async () => {
+      expect(
+        await warningsFor(
+          "f(process.env.BASCIK_EVENTS, process.env.BASCIK_MAX_CHILD_PROCESSES)",
+        ),
+      ).toEqual([]);
+    });
+
+    it("names PORT, a server setting that is not Bascik's own", async () => {
+      expect(await warningsFor("f(process.env.PORT)")).toEqual([
+        expect.stringContaining('Add "PORT" to scripts.cache.environment'),
+      ]);
+    });
+
+    it("is silent for output that is never reused", async () => {
+      cache({ enabled: false });
+      await warningsFor("f(process.env.BRAND)");
+      cache({ exclude: ["src/pages/index.html"] });
+      await warningsFor("g(process.env.BRAND)");
+      cache({});
+      expect(
+        await warningsFor("await import(name); f(process.env.BRAND)"),
+      ).toEqual([]);
+    });
+
+    it.each([
+      "BASCIK_BASE",
+      "BASCIK_BUILD",
+      "BASCIK_PAGE_FILE",
+      "BASCIK_PAGE_PATH",
+      "BASCIK_PAGES_DIR",
+      "BASCIK_ROUTE",
+      "BASCIK_SITE_URL",
+      "BASCIK_SOURCE_FILE",
+    ])("is silent for %s, which Bascik provides", async (name) => {
+      expect(
+        await warningsFor(`f(process.env.${name}, process.env.BRAND)`),
+      ).toEqual([expect.stringContaining("process.env.BRAND ")]);
+    });
   });
 
   it("never persists raw env values in the cache entry", async () => {

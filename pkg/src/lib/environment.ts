@@ -29,6 +29,57 @@ import { resolveCliAction } from "./cli.ts";
 
 export const SITE_URL_ENV_VAR = "BASCIK_SITE_URL";
 
+/**
+ * Bascik's own variables: a build script that reads one gets no warning about
+ * `scripts.cache.environment`. Those that say what a script runs for (the page,
+ * pages folder, route, site URL, base, and build) are in the cache key. The
+ * others are not, so a script that prints one, such as the server port, must
+ * declare it.
+ * There are two kinds:
+ *
+ * - Those Bascik sets: for each script it runs, for every process it starts,
+ *   or from a command-line flag. `build-script-env-cache.integration.test.ts`
+ *   compares them with what real scripts are given by `--build`, the dev
+ *   server, and an adapter's dev build, with every flag that sets one. A new
+ *   flag that sets a variable goes into that test too.
+ * - Settings only the user sets, which tune how Bascik runs and not what a
+ *   site says. Declaring one would run every script again whenever it changes.
+ *
+ * A name of the site's own is not here, whatever its prefix, and neither is
+ * `NODE_ENV`: nothing in Bascik or Node sets it.
+ */
+export const BASCIK_OWN_VARIABLES: ReadonlySet<string> = new Set([
+  "BASCIK_PAGE_PATH",
+  "BASCIK_PAGE_FILE",
+  "BASCIK_SOURCE_FILE",
+  "BASCIK_PAGES_DIR",
+  "BASCIK_OUT_DIR",
+  "BASCIK_ROUTE",
+  "BASCIK_BASE",
+  SITE_URL_ENV_VAR,
+  "BASCIK_BUILD",
+  "BASCIK_SERVER",
+  // The build that adapter dev mode (`bascik --target <adapter>`) starts.
+  "BASCIK_ADAPTER_DEV",
+  "BASCIK_BUILD_LOG",
+  "BASCIK_SERVER_PORT",
+  "BASCIK_SERVER_HOST",
+  "BASCIK_ALLOWED_HOSTS",
+  "BASCIK_LOG_LEVEL",
+  "BASCIK_PIN_SERVER_URL",
+  // What `runDirectiveHandler` gives each script's process.
+  "BASCIK_DIRECTIVE_KIND",
+  "BASCIK_DIRECTIVE_MAX_BYTES",
+  "BASCIK_DIRECTIVE_RESULT_FILE",
+  "BASCIK_DIRECTIVE_TARGET",
+  "FORCE_COLOR",
+  "NO_COLOR",
+  "NODE_COMPILE_CACHE",
+  // Settings only the user sets.
+  "BASCIK_EVENTS",
+  "BASCIK_MAX_CHILD_PROCESSES",
+]);
+
 export interface EnvFlags {
   siteUrl?: string;
   envFiles: string[];

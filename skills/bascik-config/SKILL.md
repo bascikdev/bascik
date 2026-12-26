@@ -133,6 +133,32 @@ node <skill-dir>/scripts/check-workspace.mjs
 
 It lists every site with its component roots, import root, base, and Bascik version, and reports duplicate tags, nested roots, `@/` imports in shared components that do not resolve for some site, unwatched external helpers, and version drift. Exit code 1 on errors. Details: `read-doc.mjs /how-to/monorepos`.
 
+## One site, several brands
+
+Choose the brand while building, never with a browser script that swaps the logo after the page shows. Each build then holds one brand only:
+
+```ts
+// bascik.config.ts (illustrative brand names)
+import { defineConfig } from "@bascik/bascik/config";
+
+const brands = ["north", "south"];
+const brand = process.env.BRAND ?? "north";
+
+export default defineConfig({
+  assets: {
+    exclude: brands
+      .filter((name) => name !== brand)
+      .map((name) => `brands/${name}/**`),
+  },
+  scripts: { cache: { environment: ["BRAND"] } },
+});
+```
+
+1. **Read `process.env.BRAND` in a `data-bascik-build-once` script** (or a helper it imports) and print that brand's name, logo and links.
+2. **Declare the variable** in `scripts.cache.environment`. Without it, a build for one brand can reuse the other's output; the build warns and names the variable.
+3. **Keep the other brands' files out** with `assets.exclude`: every file under `src/pages` is published, used or not.
+4. **Check the output:** after `BRAND=south bascik --build`, search `dist/` for the other brand's name and file names. There must be no match.
+
 ## Assets and error pages
 
 - Everything public lives under `directory.pages` (images, fonts, downloads, standalone CSS and JS) and is copied to `dist/` with the same structure. CSS and JS there are minified by `--build` automatically.

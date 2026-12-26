@@ -4,8 +4,8 @@
  * Promise: after you save or delete a page in dev, the page the dev server
  * holds in memory, the reload it sends and the file in dist/ never go back
  * to content older than your newest save, and a deleted page is never stored
- * again, whatever order the rebuild jobs finish in (processing.ts:613-619,
- * 641-642, 654-656, 1580-1584, 1698-1700).
+ * again, whatever order the rebuild jobs finish in (processing.ts:642-648,
+ * 670-671, 774-776, 1750-1755, 1889-1891).
  *
  * Run (about 8 s):
  *   (cd pkg && corepack yarn vitest run --project unit src/lib/processing-publication.interleavings.test.ts)
@@ -29,13 +29,13 @@
  * schedule runs to the end, and nothing is pruned. The gates, with their
  * fidelity:
  *
- * - page read: `readFile` of the page or template (page-transpile.ts:253,
- *   processing.ts:423). It returns any content the file had while the read
+ * - page read: `readFile` of the page or template (page-transpile.ts:257,
+ *   processing.ts:450). It returns any content the file had while the read
  *   was pending, or ENOENT if it was gone at some point, as a real read can.
- * - server-script scan: `readFile(…, "utf8")` (processing.ts:234), the same
+ * - server-script scan: `readFile(…, "utf8")` (processing.ts:259), the same
  *   way. When no version of the page has a server script it resolves at
  *   once: every outcome is then `false` and its continuation does nothing.
- * - pages listing: `listPages` (processing.ts:1247) lists the page if it
+ * - pages listing: `listPages` (processing.ts:1415) lists the page if it
  *   existed at some moment while the listing was pending.
  * - component list load: `listComponents` on a cache miss
  *   (components.ts:1130-1474) makes a new list object from the component
@@ -43,7 +43,7 @@
  *   components.ts, the cache is set when a load ends unless an
  *   `invalidateComponentListCache` came while it ran (:1135, 1470-1472),
  *   cleared by that call (:304-307), and a load in flight is not shared.
- * - routes script: `executeRoutesScript` (processing.ts:445) always finds
+ * - routes script: `executeRoutesScript` (processing.ts:472) always finds
  *   one route (`post`); `cleanedHtml` is the template minus its routes tag,
  *   as routes.ts:406 cuts it.
  * - manifest build script: only in scenarios named "(a component has a
@@ -51,7 +51,7 @@
  *   component the page never uses, with a build script; the real
  *   `buildComponentManifest` runs it (component-manifest.ts:574-591), which
  *   waits on the build-script cache and child process I/O
- *   (build-scripts.ts:817-826), so the manifest ends in a later macrotask.
+ *   (build-scripts.ts:888-897), so the manifest ends in a later macrotask.
  *   One gate stands for all of that I/O: nothing the manifest build does
  *   touches what the rules observe until it resolves. Without a component
  *   build script the real manifest build runs at once and finishes within
@@ -59,29 +59,29 @@
  *   error), so the "(no component build script)" scenarios are the control.
  * - worker result: the real `createPageWorkerListener` compiles the page on
  *   this thread (its read is a page-read gate), and the message it posts
- *   reaches `pool.run` (processing.ts:1389) when this gate is released, as
+ *   reaches `pool.run` (processing.ts:1557) when this gate is released, as
  *   worker-pool.ts:376-377 delivers it.
- * - dist write: `writeFile` (page-transpile.ts:156) lands its bytes when
+ * - dist write: `writeFile` (page-transpile.ts:160) lands its bytes when
  *   released. The `mkdir` before it resolves at once: nothing between the
  *   two touches shared state, so the one gate covers both.
- * - dist delete: `rm` (file-system.ts:765), ENOENT when nothing is there.
- * - static assets copy: watch.ts:400-402 ends boot when both
+ * - dist delete: `rm` (file-system.ts:775), ENOENT when nothing is there.
+ * - static assets copy: watch.ts:404-406 ends boot when both
  *   `copyStaticAssets()` and `processAllPages()` are done. The copy touches
  *   no page, so the gate opens when processAllPages returns; releasing it at
  *   once is the schedule in which the copy had already finished.
  *
  * Two waits are not gates. releasePagePool waits for the worker threads to
- * stop before processAllPages returns (processing.ts:1156-1170, 1513-1517):
+ * stop before processAllPages returns (processing.ts:1305-1319, 1682-1686):
  * at boot the static assets gate already lets anything happen between the
  * compile's end and the end of boot, and after boot a later return only
  * delays the next coalesced run, whose first reads (listing, list load)
  * are gates that see anything that landed while they were pending. And
  * the page's own `executeBuildScripts` returns its HTML unchanged
- * (build-scripts.ts:806-809; the pages have no build script).
+ * (build-scripts.ts:877-880; the pages have no build script).
  *
  * A job's generation check is observed where it runs: on the main thread
  * when `transpilePage` resolves (a reaction on the promise its caller
- * awaits, so it runs right before processing.ts:828 and 1612 and delays
+ * awaits, so it runs right before processing.ts:982 and 1783 and delays
  * nothing), and for a worker when its result lands. A compile still running
  * between its read and that moment when a step settles is a harness error,
  * so the compile and its check always share a step.
@@ -110,18 +110,22 @@
  * Timing: a file landing and its watcher event are one step. A real
  * watcher reports a change or an add only once the file has been unchanged
  * for 100 ms, and an unlink 100 ms after it (awaitWriteFinish, watch.ts:
- * 217-225; chokidar's policy.js). So a job that read or listed something
+ * 221-229; chokidar's policy.js). So a job that read or listed something
  * before your event and acts after it must, in a real session, have kept
  * working for about 100 ms or more after its read. Gates carry no time,
  * so the explorer treats these orders as no harder to hit than any other;
  * each counterexample prints the waits it needs ("Timing:"), and each
  * finding below states its own.
  *
- * A failing job is a harness error, not a silent drop: a `build-error`
- * event, a watcher job that rejects, any console.warn or console.error that
- * EXPECTED_CONSOLE does not allow, and a store, reload or write whose
- * content the harness cannot read all fail the run, so a job cannot satisfy
- * a rule or a "drops a stale compile" witness by crashing.
+ * A failing job is a harness error, not a silent drop: a page the code
+ * records as failed (mem.recordFailedPage), a `build-error` event, a watcher
+ * job that rejects, any console.warn or console.error that EXPECTED_CONSOLE
+ * does not allow, and a store, reload or write whose content the harness
+ * cannot read all fail the run, so a job cannot satisfy a rule or a "drops a
+ * stale compile" witness by crashing. The record is what shows the failure of
+ * a job a newer one has superseded: the code reports no error for it
+ * (processing.ts:840-871, 1850-1874). "a superseded job that fails" below
+ * makes one fail on each path.
  *
  * Isolation: modules load once. Each schedule has its own page folder
  * (`src/pages/w<n>/`), so processing.ts state keyed by page path
@@ -210,32 +214,41 @@
  *
  * Coverage record (sync commit c1d0d6b1; move it forward only after
  * confirming this file still describes the code at the new commit)
- * - Exercised: processing.ts pageSourcesHaveServerScripts (228-241),
- *   devComponentManifest and devManifestForPage (271-327), expandPageToJobs
- *   (404-445, 472-498, 506-509), generation ownership (611-646),
- *   queueTranspiledPageWrite (648-677), processPageBatch (734-801, 813-864,
- *   905-934: the rest lane), selectivelyProcessPages (1005-1027),
- *   processAllPages (1229-1367; the worker path 1368-1448 and 1480-1517
- *   without its open-page lane; the serial path 1519-1537), pageProcessing
- *   (1575-1693), removePage (1695-1752), pagePathMap (1760-1775);
+ * - Exercised: processing.ts pageSourcesHaveServerScripts (253-266),
+ *   devComponentManifest and devManifestForPage (296-352), expandPageToJobs
+ *   (429-472, 500-526, 534-538), generation ownership (640-675),
+ *   queueTranspiledPageWrite (768-797), processPageBatch (887-955, 967-1019,
+ *   1060-1089: the rest lane), selectivelyProcessPages (1159-1176),
+ *   processAllPages (1397-1537; the worker path 1538-1617 and 1649-1686
+ *   without its open-page lane; the serial path 1688-1706), pageProcessing
+ *   (1745-1884), removePage (1886-1943), pagePathMap (1951-1966);
  *   page-transpile.ts transpilePage
- *   (188-762) and writeTranspiledPage (134-181); component-manifest.ts
+ *   (192-768) and writeTranspiledPage (138-185); component-manifest.ts
  *   buildComponentManifest (829-866) and its build-script branch (574-591);
- *   mem.ts storePage (116-291) and removePage (311-330); page-worker.ts
+ *   mem.ts storePage (118-293) and removePage (313-332); page-worker.ts
  *   handlePageWorkerMessage and createPageWorkerListener (53-237);
  *   coalesced-run.ts; compilation-events.ts withCompilationPublisher,
  *   trackCompilationWrite, publishTranspiled and isHeldPublicationCurrent
- *   (20-101).
- * - Synced but not exercised: pageWriteIdle (691-706, setup only); the
- *   open-page and home-page lanes (processing.ts:866-903, 1488-1493); every
- *   failure branch, such as runWorkerJob's (1450-1478), which would be
+ *   (20-113).
+ * - Synced but not exercised: pageWriteIdle (811-826, setup only); the
+ *   open-page and home-page lanes (processing.ts:1021-1058, 1657-1662); every
+ *   failure branch, such as runWorkerJob's (1619-1647), which would be
  *   harness errors; fitPagePool growth; build-mode branches (`isBuild`);
- *   expandPageToJobs' zero-route branch (451-470), build-once scripts
- *   (478-481) and route pruning (499-504); startManifestForServerPage
+ *   expandPageToJobs' zero-route branch (478-498), build-once scripts
+ *   (506-509) and route pruning (527-532); startManifestForServerPage
  *   (build only).
- * - Mirrored, not run, and checked against MIRRORED: watch.ts 135-138,
- *   219-222, 257-261, 399-410, 427-433, 439-443, 447-453, 496-497, 509-512,
- *   537-538, 822-823;
+ * - Tested in processing-build.test.ts: a superseded job's error is not
+ *   reported (840-871, 1850-1874); an ending job rebuilds the pages that
+ *   edits missed (rebuildPagesMissedByEdits, 721-766), which never
+ *   happens here, since the page uses its components from its first build; a
+ *   file's error stands until all of its pages are stored (setPagesLeft,
+ *   700-719).
+ * - Tested in watch.test.ts and server-live-reload-suite.test.ts, and left
+ *   out of the mirror: the end of a deleted file's error
+ *   (publishFileRemoved), which reaches only tabs that show that error.
+ * - Mirrored, not run, and checked against MIRRORED: watch.ts 136-139,
+ *   223-226, 261-265, 403-416, 433-439, 445-449, 453-463, 506-507, 519-522,
+ *   547-548, 833-834;
  *   transpile.ts 363-375; components.ts 304-307, 1134-1135, 1470-1472.
  *
  * Not covered: several pages, and templates whose routes change; a template
@@ -281,6 +294,8 @@ import type { ComponentList } from "./types.ts";
 /** The fakes the module mocks call into: the current schedule's world. */
 const hooks = vi.hoisted(() => ({
   current: undefined as undefined | PublicationWorld,
+  /** The job whose compile fails, for the "a superseded job that fails" tests. */
+  failingActor: undefined as undefined | string,
 }));
 
 const world = (): PublicationWorld => {
@@ -372,7 +387,7 @@ vi.mock("./build-scripts.ts", async (importOriginal) => ({
 
 // The real transpilePage, observed when it resolves: runJob and
 // pageProcessing run their generation check right after that await, with no
-// other await between (processing.ts:815-828, 1603-1612). The observer is a
+// other await between (processing.ts:969-982, 1774-1783). The observer is a
 // reaction on the very promise the caller awaits, registered before the
 // caller's, so it runs immediately before the check and delays nothing.
 vi.mock("./page-transpile.ts", async (importOriginal) => {
@@ -380,7 +395,13 @@ vi.mock("./page-transpile.ts", async (importOriginal) => {
   return {
     ...actual,
     transpilePage: (...args: Parameters<typeof actual.transpilePage>) => {
-      const compiled = actual.transpilePage(...args);
+      const compile = actual.transpilePage(...args);
+      const compiled =
+        hooks.failingActor && world().ctx.actor() === hooks.failingActor
+          ? compile.then(() => {
+              throw new Error("this compile was made to fail");
+            })
+          : compile;
       void compiled.then(
         (result) => hooks.current?.onCompiled(!!result),
         () => hooks.current?.onCompiled(false),
@@ -614,13 +635,13 @@ interface PublicationOptions {
   readonly componentAdds: number;
   /** Start with nothing published: the first step is the dev server's boot compile. */
   readonly boot: boolean;
-  /** `pipeline.workers`, which `processAllPages` reads (processing.ts:1233-1237). */
+  /** `pipeline.workers`, which `processAllPages` reads (processing.ts:1401-1405). */
   readonly workers: boolean;
   /**
    * The component list also holds build-stamp, a component the page does
    * not use, with a build script. Building the component manifest then runs
    * that script (component-manifest.ts:574-591, which waits on the
-   * build-script cache and child process I/O, build-scripts.ts:817-826), so
+   * build-script cache and child process I/O, build-scripts.ts:888-897), so
    * it ends in a later macrotask than the one that started it. Without it the
    * real manifest build finishes within the same step (no gate).
    */
@@ -640,7 +661,7 @@ interface PublicationOptions {
   readonly minSchedules: number;
 }
 
-/** Where a job's generation check runs: pageProcessing (:1612), processPageBatch.runJob (:828) or runWorkerJob (:1393). */
+/** Where a job's generation check runs: pageProcessing (:1783), processPageBatch.runJob (:982) or runWorkerJob (:1561). */
 type Site = "direct" | "batch" | "worker";
 
 /** What happened, in order: the rules and the findings ledger read this log. */
@@ -708,7 +729,7 @@ type PublicationEvent =
       source: number;
     }
   | { kind: "dist delete"; route: string; actor: string }
-  /** The watcher mirror called removePage (the delete, or watch.ts:406 at the end of boot). */
+  /** The watcher mirror called removePage (the delete, or watch.ts:410 at the end of boot). */
   | { kind: "remove page" };
 
 type SourceState = { version: number; serverScript: boolean } | null;
@@ -731,7 +752,7 @@ const lastBefore = (
 
 /** Console messages the code under test prints on these paths that are not failures. */
 const EXPECTED_CONSOLE: readonly RegExp[] = [
-  // A read that finds the file deleted (page-transpile.ts:283-285, processing.ts:434-436).
+  // A read that finds the file deleted (page-transpile.ts:287-289, processing.ts:461-463).
   /^\[bascik\] warning: Could not read page file /,
   // The page uses site-footer before the component add creates it.
   /^\[bascik\] Unresolved component tag in "[^"]+": <site-footer> /,
@@ -782,13 +803,13 @@ class PublicationWorld {
   editsDone = 0;
   addsDone = 0;
   booted = false;
-  /** watch.ts:237, 254-255: the boot flags. */
+  /** watch.ts:241, 258-259: the boot flags. */
   initialScanDone = false;
   rebuildAfterBoot = false;
   readonly pagesRemovedDuringBoot = new Set<string>();
   /** Per job, the index of the event that started it (a save, a component edit, a full rebuild's start). */
   readonly startedAt = new Map<string, number>();
-  /** Full rebuild runs (watch.ts:135-138) that started, and that finished. */
+  /** Full rebuild runs (watch.ts:136-139) that started, and that finished. */
   rebuildsStarted = 0;
   rebuildsFinished = 0;
   readonly rebuildAllPages: () => Promise<void>;
@@ -809,7 +830,7 @@ class PublicationWorld {
       version: 0,
       serverScript: options.versions[0].serverScript,
     };
-    // watch.ts:135-138: one full rebuild at a time, the rest folded into one more.
+    // watch.ts:136-139: one full rebuild at a time, the rest folded into one more.
     this.rebuildAllPages = coalesceRuns(async () => {
       const actor = `full rebuild ${++this.rebuildsStarted}`;
       this.startedAt.set(actor, this.events.length);
@@ -1077,8 +1098,8 @@ class PublicationWorld {
 
   /**
    * `executeBuildScripts`. A page has no build script, so its HTML comes
-   * back unchanged (build-scripts.ts:806-809); its first call is the start
-   * of the page's compile after its read (page-transpile.ts:290), which
+   * back unchanged (build-scripts.ts:877-880); its first call is the start
+   * of the page's compile after its read (page-transpile.ts:294), which
    * must resolve within the same step (`harnessProblem` checks that).
    * build-stamp's script (run only by the manifest build, inside its gate)
    * prints "built".
@@ -1094,7 +1115,7 @@ class PublicationWorld {
   /**
    * transpilePage resolved (see the page-transpile.ts mock): on the main
    * thread its caller runs its generation check next, with the sources on
-   * disk now, and only when there is a result (processing.ts:828, 1608-1612).
+   * disk now, and only when there is a result (processing.ts:982, 1779-1783).
    */
   onCompiled(withResult: boolean): void {
     const actor = this.#actor();
@@ -1185,7 +1206,7 @@ class PublicationWorld {
     const actor = this.#actor();
     if (this.#isTemplateDistPath(path))
       // removePage of a template whose routes were never recorded
-      // (processing.ts:1741-1742) removes dist/ of the template file.
+      // (processing.ts:1932-1933) removes dist/ of the template file.
       return this.ctx.gate({
         kind: "dist delete",
         label: `${capitalize(actor)}'s delete of dist/${basename(path)} lands`,
@@ -1268,7 +1289,7 @@ class PublicationWorld {
           );
         }),
       // releasePagePool waits for the threads to stop (processing.ts:
-      // 1156-1170, 1513-1517); see the header for why that wait is no gate.
+      // 1305-1319, 1682-1686); see the header for why that wait is no gate.
       terminate: async () => {},
       shrink: async () => {},
       grow: () => {},
@@ -1332,6 +1353,10 @@ class PublicationWorld {
     });
   }
 
+  onFailedPage(pagePath: string): void {
+    this.harnessErrors.push(`a job for ${pagePath} failed`);
+  }
+
   onBuildError(message: string): void {
     this.harnessErrors.push(`build-error event: ${message}`);
   }
@@ -1368,9 +1393,9 @@ class PublicationWorld {
    * The dev boot (transpile.ts:362-375): watchFiles runs the boot compile
    * inside the real withCompilationPublisher, which holds every reload the
    * boot compile and its end-of-boot rebuild publish and joins their queued
-   * dist writes (compilation-events.ts:20-56, 64-101, processing.ts:675).
+   * dist writes (compilation-events.ts:20-56, 64-123, processing.ts:795).
    * Jobs started by watcher events run outside it (the watchers were created
-   * before it, the components watcher too, watch.ts:480-533), so their
+   * before it, the components watcher too, watch.ts:490-543), so their
    * reloads go out at once. Once it resolves, watchFiles returns,
    * and transpile.ts sends the held reloads that are still current
    * (isHeldPublicationCurrent) after the post exec phase, which has no
@@ -1393,9 +1418,9 @@ class PublicationWorld {
         eventEmitter.emit(event, payload);
   }
 
-  /** watch.ts:399-410: the boot compile, then the pages removed while it ran. */
+  /** watch.ts:403-416: the boot compile, then the pages removed while it ran. */
   async #compileInitialSources(): Promise<void> {
-    // watch.ts:400-402 runs copyStaticAssets() beside processAllPages() and
+    // watch.ts:404-406 runs copyStaticAssets() beside processAllPages() and
     // ends boot when both are done. The copy touches no page, so all that
     // matters is whether it is still running when processAllPages returns:
     // its gate is opened then, and releasing it at once is the schedule in
@@ -1405,7 +1430,7 @@ class PublicationWorld {
     await this.ctx.gate({
       kind: "static assets copy",
       label:
-        "The boot compile's copy of the static assets finishes (watch.ts:401)",
+        "The boot compile's copy of the static assets finishes (watch.ts:405)",
     });
     this.initialScanDone = true;
     if (!this.rebuildAfterBoot && this.pagesRemovedDuringBoot.size === 0)
@@ -1420,7 +1445,7 @@ class PublicationWorld {
     await this.rebuildAllPages();
   }
 
-  /** watch.ts:423-434: a page appears. */
+  /** watch.ts:429-440: a page appears. */
   #onPageAdd(): void {
     if (this.initialScanDone)
       this.#track("the re-create's full rebuild", this.rebuildAllPages());
@@ -1445,7 +1470,7 @@ class PublicationWorld {
       actions.push({
         name: "boot",
         label:
-          "The dev server boots: the boot compile (processAllPages) starts (watch.ts:399-410, 535-542, 822-823)",
+          "The dev server boots: the boot compile (processAllPages) starts (watch.ts:403-416, 545-552, 833-834)",
         fire: () => {
           this.booted = true;
           this.startedAt.set("the boot compile", this.events.length);
@@ -1468,8 +1493,8 @@ class PublicationWorld {
         actions.push({
           name,
           label: existed
-            ? `You save the ${this.#noun} as version ${version}; the watcher's change event calls pageProcessing (watch.ts:435-444)`
-            : `You create the ${this.#noun} again as version ${version}; the watcher's add event starts a full rebuild (watch.ts:423-434)`,
+            ? `You save the ${this.#noun} as version ${version}; the watcher's change event calls pageProcessing (watch.ts:441-450)`
+            : `You create the ${this.#noun} again as version ${version}; the watcher's add event starts a full rebuild (watch.ts:429-440)`,
           fire: () => {
             this.savesDone++;
             if (!existed) this.recreated = true;
@@ -1496,8 +1521,8 @@ class PublicationWorld {
         actions.push({
           name,
           label: bootRunning
-            ? `You delete the ${this.#noun} during boot; the watcher's unlink event calls removePage and marks it for the end of boot (watch.ts:445-454)`
-            : `You delete the ${this.#noun}; the watcher's unlink event calls removePage, then a full rebuild (watch.ts:445-454)`,
+            ? `You delete the ${this.#noun} during boot; the watcher's unlink event calls removePage and marks it for the end of boot (watch.ts:451-464)`
+            : `You delete the ${this.#noun}; the watcher's unlink event calls removePage, then a full rebuild (watch.ts:451-464)`,
           fire: () => {
             this.deletesDone++;
             this.#writeSource(null);
@@ -1528,8 +1553,8 @@ class PublicationWorld {
       actions.push({
         name: editName,
         label: bootRunning
-          ? "You save the site-nav component during boot; the components watcher marks a full rebuild for the end of boot (watch.ts:505-518)"
-          : "You save the site-nav component; the components watcher calls selectivelyProcessPages (watch.ts:505-518)",
+          ? "You save the site-nav component during boot; the components watcher marks a full rebuild for the end of boot (watch.ts:515-528)"
+          : "You save the site-nav component; the components watcher calls selectivelyProcessPages (watch.ts:515-528)",
         fire: () => {
           this.editsDone++;
           this.#writeComponents({
@@ -1560,8 +1585,8 @@ class PublicationWorld {
       actions.push({
         name: addName,
         label: bootRunning
-          ? "You add the site-footer component, which the page uses, during boot; the components watcher marks a full rebuild for the end of boot (watch.ts:492-503 and 257-261)"
-          : "You add the site-footer component, which the page uses; the components watcher starts a full rebuild (watch.ts:492-503)",
+          ? "You add the site-footer component, which the page uses, during boot; the components watcher marks a full rebuild for the end of boot (watch.ts:502-513 and 261-265)"
+          : "You add the site-footer component, which the page uses; the components watcher starts a full rebuild (watch.ts:502-513)",
         fire: () => {
           this.addsDone++;
           this.#writeComponents({ ...this.components, footer: true });
@@ -1644,7 +1669,7 @@ class PublicationWorld {
    * The timing this history needs in a real session. In the model a file
    * landing and its watcher event are one step; a real watcher reports a
    * change or an add only once the file has been unchanged for 100 ms, and
-   * an unlink 100 ms after it (awaitWriteFinish, watch.ts:217-225;
+   * an unlink 100 ms after it (awaitWriteFinish, watch.ts:221-229;
    * chokidar's policy.js). So a job that read something before your event,
    * and stores, reloads or writes that older content after the event, kept
    * working for about 100 ms or more after its read: one note per such
@@ -1681,7 +1706,7 @@ class PublicationWorld {
       const [did, noun] = verbs[event.kind];
       const note = (what: string, crossed: PublicationEvent[]) =>
         notes.add(
-          `${capitalize(actor)} ${what} before ${crossed.map(eventWords).join(" and ")}, and ${did} ${showVersion(version)} after. A real watcher reports a file event only about 100 ms after the file settles (watch.ts:219-222), so ${actor}'s work from that read to that ${noun} took more than about 100 ms.`,
+          `${capitalize(actor)} ${what} before ${crossed.map(eventWords).join(" and ")}, and ${did} ${showVersion(version)} after. A real watcher reports a file event only about 100 ms after the file settles (watch.ts:223-226), so ${actor}'s work from that read to that ${noun} took more than about 100 ms.`,
         );
       const readAt = lastBefore(
         this.events,
@@ -1850,7 +1875,7 @@ const NoStepBack: Rule<World> = {
 const NothingStaleAfterEvent: Rule<World> = {
   name: "NothingStaleAfterEvent",
   sentence:
-    "Once the watcher has reported a page save or a component edit, the memory store and the reload stream never take content built from an older page save or site-nav save: both handlers claim the page's generation at the event (processing.ts:1580-1584 and 1021-1025), so any job that started earlier can no longer publish (processing.ts:611-619; processing-build.test.ts \"gives a queued direct page edit ownership over an older broad rebuild\"). A route template's save publishes under the generation it claimed at the event (processing.ts:1665-1674). A component add and a re-created page start a full rebuild, which claims nothing at the event, so they are not such events; nor is a component edit made while the boot compile runs, which is only recorded and left to the full rebuild after the boot compile (watch.ts), because the dependency graph does not yet know which pages use the component. Its content must still settle (SettlesFresh), and a boot reload built before it is not sent once that rebuild has claimed the page (LastReloadIsCurrent).",
+    "Once the watcher has reported a page save or a component edit, the memory store and the reload stream never take content built from an older page save or site-nav save: both handlers claim the page's generation at the event (processing.ts:1750-1755 and 1170-1174), so any job that started earlier can no longer publish (processing.ts:640-648; processing-build.test.ts \"gives a queued direct page edit ownership over an older broad rebuild\"). A route template's save publishes under the generation it claimed at the event (processing.ts:1838-1847). A component add and a re-created page start a full rebuild, which claims nothing at the event, so they are not such events; nor is a component edit made while the boot compile runs, which is only recorded and left to the full rebuild after the boot compile (watch.ts), because the dependency graph does not yet know which pages use the component. Its content must still settle (SettlesFresh), and a boot reload built before it is not sent once that rebuild has claimed the page (LastReloadIsCurrent).",
   when: "every step",
   check: (w) => {
     const found: RuleBreak[] = [];
@@ -1877,7 +1902,7 @@ const NothingStaleAfterEvent: Rule<World> = {
 const DistNoStepBack: Rule<World> = {
   name: "DistNoStepBack",
   sentence:
-    "The file in dist/ never moves to content older than it already holds (processing.ts:654-656: a newer edit's content must win regardless of completion order).",
+    "The file in dist/ never moves to content older than it already holds (processing.ts:774-776: a newer edit's content must win regardless of completion order).",
   when: "every step",
   check: (w) => stepBacks(w.events, ["dist write"]),
 };
@@ -1910,7 +1935,7 @@ const deleteFloors = (
 const DeletedStaysDeleted: Rule<World> = {
   name: "DeletedStaysDeleted",
   sentence:
-    "After a delete, nothing stores the page in memory or sends a reload for it with content from before the delete, and with no later save nothing stores or reloads it at all (processing.ts:1698-1700).",
+    "After a delete, nothing stores the page in memory or sends a reload for it with content from before the delete, and with no later save nothing stores or reloads it at all (processing.ts:1889-1891).",
   when: "every step",
   check: (w) => {
     const found: RuleBreak[] = [];
@@ -1938,7 +1963,7 @@ const DeletedStaysDeleted: Rule<World> = {
 const DistDeletedStaysDeleted: Rule<World> = {
   name: "DistDeletedStaysDeleted",
   sentence:
-    "Once a delete has removed the page's file from dist/, no write puts back content from before the delete, and with no later save no write puts the file back at all (processing.ts:1698-1700: no resurrection on disk).",
+    "Once a delete has removed the page's file from dist/, no write puts back content from before the delete, and with no later save no write puts the file back at all (processing.ts:1889-1891: no resurrection on disk).",
   when: "every step",
   check: (w) => {
     const found: RuleBreak[] = [];
@@ -2030,7 +2055,7 @@ const MemoryMatchesDist: Rule<World> = {
 const LastReloadIsCurrent: Rule<World> = {
   name: "LastReloadIsCurrent",
   sentence:
-    "When nothing is pending and memory holds content a job stored for the page, a reload was sent after that store and announced it: every store is followed by its reload (processing.ts:861, 1445, 1649), and the boot compile's reloads are sent once boot ends, except one whose page a newer job has claimed since, which sends its own when it stores (transpile.ts:371-375).",
+    "When nothing is pending and memory holds content a job stored for the page, a reload was sent after that store and announced it: every store is followed by its reload (processing.ts:1015, 1613, 1820), and the boot compile's reloads are sent once boot ends, except one whose page a newer job has claimed since, which sends its own when it stores (transpile.ts:371-375).",
   when: "settled",
   check: (w) => {
     const found: RuleBreak[] = [];
@@ -2133,22 +2158,22 @@ const WITNESSES = {
         );
       }),
   },
-  /** pageProcessing's check (processing.ts:1612) drops a superseded compile. */
+  /** pageProcessing's check (processing.ts:1783) drops a superseded compile. */
   "direct check drops a stale compile": {
     when: "settled",
     reached: droppedAt("direct"),
   },
-  /** processPageBatch.runJob's check (processing.ts:828) drops a superseded compile. */
+  /** processPageBatch.runJob's check (processing.ts:982) drops a superseded compile. */
   "batch check drops a stale compile": {
     when: "settled",
     reached: droppedAt("batch"),
   },
-  /** runWorkerJob's check (processing.ts:1393) drops a superseded worker result. */
+  /** runWorkerJob's check (processing.ts:1561) drops a superseded worker result. */
   "worker check drops a stale result": {
     when: "settled",
     reached: droppedAt("worker"),
   },
-  /** The write re-check (processing.ts:657-662) drops a write: some job stored more often than it wrote. */
+  /** The write re-check (processing.ts:777-782) drops a write: some job stored more often than it wrote. */
   "stale write dropped": {
     when: "settled",
     reached: (w) =>
@@ -2286,7 +2311,7 @@ const SCENARIOS = {
     ],
     // No "stale write dropped" here: the only store whose write the
     // re-check could drop was one made after a newer save, while the job
-    // awaited the manifest; the re-check after that await (processing.ts:843)
+    // awaited the manifest; the re-check after that await (processing.ts:997)
     // now stops it before the store.
     minSchedules: 28,
   }),
@@ -2451,7 +2476,7 @@ const SCENARIOS = {
     deletes: 1,
     componentEdits: 1,
     when: {
-      // Aimed at the write re-check (processing.ts:657-662): the delete
+      // Aimed at the write re-check (processing.ts:777-782): the delete
       // comes while the component rebuild's write may still be queued.
       delete: (w) => (w.stores.get("the component rebuild") ?? 0) > 0,
       "re-create": () => false,
@@ -2744,7 +2769,7 @@ const SCENARIOS = {
     componentAdds: 1,
     workers: true,
     when: {
-      // Aimed at the enqueue-time claim (processing.ts:1580-1584): the
+      // Aimed at the enqueue-time claim (processing.ts:1750-1755): the
       // second save is queued behind the first while the worker pass holds
       // the first save's generation.
       "component add": (w) => w.savesDone >= 1,
@@ -3029,7 +3054,7 @@ const SCENARIOS = {
     // No witness that the end of boot's removePage clears a store the boot
     // compile made after the delete: the boot compile claims each page once
     // it is listed, before it reads it, so the delete supersedes it and it
-    // stores nothing after the delete (processing.ts:1264-1273).
+    // stores nothing after the delete (processing.ts:1432-1439).
     witnesses: ["deleted page gone", "boot publishes"],
     minSchedules: 31,
   }),
@@ -3054,7 +3079,7 @@ const SCENARIOS = {
     // No witness that the end of boot's removePage clears a store the boot
     // compile made after the delete: the boot compile claims each page once
     // it is listed, before it reads it, so the delete supersedes it and it
-    // stores nothing after the delete (processing.ts:1264-1273).
+    // stores nothing after the delete (processing.ts:1432-1439).
     witnesses: ["deleted page gone", "boot publishes"],
     minSchedules: 36,
   }),
@@ -3153,7 +3178,15 @@ afterAll(() => {
   eventEmitter.off("build-error", onBuildError);
 });
 
+const recordFailedPage = mem.recordFailedPage.bind(mem);
+
 beforeEach(() => {
+  vi.spyOn(mem, "recordFailedPage").mockImplementation(
+    (pagePath, buildError) => {
+      hooks.current?.onFailedPage(pagePath);
+      recordFailedPage(pagePath, buildError);
+    },
+  );
   // The code under test logs every compile and rebuild; a warning or an
   // error it prints is a harness error unless EXPECTED_CONSOLE allows it.
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -3181,7 +3214,7 @@ const MIRRORED: readonly {
 }[] = [
   {
     file: "lib/watch.ts",
-    lines: "135-138",
+    lines: "136-139",
     copiedBy: "PublicationWorld.rebuildAllPages",
     text: `const rebuildAllPages = coalesceRuns(
     async () => (pagesRootIsMissing() ? undefined : processAllPages()),
@@ -3190,14 +3223,14 @@ const MIRRORED: readonly {
   },
   {
     file: "lib/watch.ts",
-    lines: "219-222",
+    lines: "223-226",
     copiedBy: "timingNotes",
     text: `awaitWriteFinish: {
       stabilityThreshold: 100,`,
   },
   {
     file: "lib/watch.ts",
-    lines: "399-410",
+    lines: "403-416",
     copiedBy: "PublicationWorld.#compileInitialSources",
     text: `compileInitialSources = async (): Promise<void> => {
       await pagesRootRemoval.compileAtBoot(async () => {
@@ -3207,14 +3240,16 @@ const MIRRORED: readonly {
       if (!rebuildAfterBoot && pagesRemovedDuringBoot.size === 0) return;
       // The boot compile may have stored a removed page after its removal.
       for (const path of pagesRemovedDuringBoot) await removePage(path);
+      const removed = [...pagesRemovedDuringBoot];
       pagesRemovedDuringBoot.clear();
       rebuildAfterBoot = false;
       await rebuildAllPages();
+      removed.forEach(publishFileRemoved);
     };`,
   },
   {
     file: "lib/watch.ts",
-    lines: "427-433",
+    lines: "433-439",
     copiedBy: "PublicationWorld.#onPageAdd",
     text: `if (initialScanDone) {
               const startedAt = performance.now();
@@ -3226,7 +3261,7 @@ const MIRRORED: readonly {
   },
   {
     file: "lib/watch.ts",
-    lines: "439-443",
+    lines: "445-449",
     copiedBy: 'the "save" action',
     text: `clearBuildScriptCaches(path);
             const startedAt = performance.now();
@@ -3236,33 +3271,37 @@ const MIRRORED: readonly {
   },
   {
     file: "lib/watch.ts",
-    lines: "447-453",
+    lines: "453-463",
     copiedBy: 'the "delete" and "delete during boot" actions',
     text: `const bootRunning = !initialScanDone;
             if (bootRunning) pagesRemovedDuringBoot.add(path);
             const startedAt = performance.now();
             void removePage(path)
-              .then(() => (bootRunning ? undefined : rebuildAllPages()))
+              .then(async () => {
+                if (bootRunning) return;
+                await rebuildAllPages();
+                publishFileRemoved(path);
+              })
               .catch(onWatchError)
               .finally(() => rebuilt(path, startedAt));`,
   },
   {
     file: "lib/watch.ts",
-    lines: "537-538",
+    lines: "547-548",
     copiedBy: "PublicationWorld.#boot",
     text: `if (compileInitialSources && options.bootCompile) {
         await options.bootCompile(compileInitialSources);`,
   },
   {
     file: "lib/watch.ts",
-    lines: "496-497",
+    lines: "506-507",
     copiedBy: 'the "component add" and "component add during boot" actions',
     text: `clearBuildScriptCaches(path);
             await rebuildAllPagesOnceBooted();`,
   },
   {
     file: "lib/watch.ts",
-    lines: "257-261",
+    lines: "261-265",
     copiedBy: 'the "component add" and "component add during boot" actions',
     text: `const rebuildAllPagesOnceBooted = (): Promise<void> => {
       if (initialScanDone) return rebuildAllPages();
@@ -3272,7 +3311,7 @@ const MIRRORED: readonly {
   },
   {
     file: "lib/watch.ts",
-    lines: "822-823",
+    lines: "833-834",
     copiedBy:
       'the "component edit during boot" and "component add during boot" actions (every watcher is armed before the boot compile)',
     text: `await Promise.all(scansDone);
@@ -3280,7 +3319,7 @@ const MIRRORED: readonly {
   },
   {
     file: "lib/watch.ts",
-    lines: "509-512",
+    lines: "519-522",
     copiedBy: 'the "component edit" and "component edit during boot" actions',
     text: `clearBuildScriptCaches(path);
             if (!initialScanDone) rebuildAfterBoot = true;
@@ -3420,6 +3459,70 @@ describe("dev page publication ordering (every schedule of the real processing.t
       expectExplored(scenario, result, findings);
     }, 60_000);
   }
+});
+
+// A superseded job's error is not reported, so its failure must reach the
+// harness another way (onFailedPage, or the save's rejection). Without that, a
+// change that makes superseded jobs crash would pass every scenario above.
+describe("a superseded job that fails", () => {
+  const EDIT =
+    "You save the site-nav component; the components watcher calls selectivelyProcessPages (watch.ts:515-528)";
+  const save = (version: number): string =>
+    `You save the page as version ${version}; the watcher's change event calls pageProcessing (watch.ts:441-450)`;
+  // The newer job claims the page before the older one's compile ends.
+  const cases: readonly {
+    readonly actor: string;
+    readonly scenario: keyof typeof SCENARIOS;
+    readonly steps: readonly string[];
+    /** All the harness sees: no build-error event, the code reports none. */
+    readonly seen: RegExp;
+  }[] = [
+    {
+      actor: "the save-1 job",
+      scenario: "staticTwoSaves",
+      steps: [
+        save(1),
+        save(2),
+        "The save-1 job finishes reading the page (it gets version 1)",
+      ],
+      seen: /": a job for \S+ failed; a watcher job failed: this compile was made to fail\n/,
+    },
+    {
+      actor: "component rebuild 1",
+      scenario: "staticTwoComponentEdits",
+      steps: [
+        EDIT,
+        EDIT,
+        "Component rebuild 1 finishes loading component list L2 (it holds site-nav v1)",
+        "Component rebuild 1 finishes reading the page (it gets version 0)",
+      ],
+      seen: /": a job for \S+ failed\n/,
+    },
+    {
+      actor: "full rebuild 1's page worker",
+      scenario: "staticVsFullRebuildWorkers",
+      steps: [
+        "You add the site-footer component, which the page uses; the components watcher starts a full rebuild (watch.ts:502-513)",
+        "Full rebuild 1 finishes listing the pages folder (the page is there)",
+        "Full rebuild 1 finishes loading component list L2 (it holds site-nav v0 and site-footer)",
+        save(1),
+        "Full rebuild 1's page worker finishes reading the page (it gets version 0)",
+        "Full rebuild 1's page worker posts its result to the main thread",
+      ],
+      seen: /": a job for \S+ failed\n/,
+    },
+  ];
+  for (const { actor, scenario, steps, seen } of cases)
+    it(`fails the run: ${actor}`, async () => {
+      // The same steps are a clean run when nothing fails.
+      await replay(SCENARIOS[scenario], steps);
+      hooks.failingActor = actor;
+      try {
+        await expect(replay(SCENARIOS[scenario], steps)).rejects.toThrow(seen);
+      } finally {
+        hooks.failingActor = undefined;
+      }
+    });
 });
 
 // ─── Replays: each finding, one schedule at a time ───────────────────────────

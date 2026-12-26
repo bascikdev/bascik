@@ -38,6 +38,7 @@ import { createSourceWatchIgnore, sourceWatchRoot } from "./watch-root.ts";
 import { privateDirFor } from "./private-dir.ts";
 import { execWatchCoversPath } from "./exec.ts";
 import { coalesceRuns } from "./coalesced-run.ts";
+import { publishFileRemoved } from "./compilation-events.ts";
 import {
   isComponentLoadFailure,
   PageProcessingAggregateError,
@@ -407,9 +408,11 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
       if (!rebuildAfterBoot && pagesRemovedDuringBoot.size === 0) return;
       // The boot compile may have stored a removed page after its removal.
       for (const path of pagesRemovedDuringBoot) await removePage(path);
+      const removed = [...pagesRemovedDuringBoot];
       pagesRemovedDuringBoot.clear();
       rebuildAfterBoot = false;
       await rebuildAllPages();
+      removed.forEach(publishFileRemoved);
     };
     await new Promise<void>((resolve, reject) => {
       // A failure before `ready` rejects boot; later ones are logged.
@@ -451,7 +454,11 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
             if (bootRunning) pagesRemovedDuringBoot.add(path);
             const startedAt = performance.now();
             void removePage(path)
-              .then(() => (bootRunning ? undefined : rebuildAllPages()))
+              .then(async () => {
+                if (bootRunning) return;
+                await rebuildAllPages();
+                publishFileRemoved(path);
+              })
               .catch(onWatchError)
               .finally(() => rebuilt(path, startedAt));
           })
