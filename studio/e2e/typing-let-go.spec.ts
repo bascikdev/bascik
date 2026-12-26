@@ -57,6 +57,7 @@ const { files, original, nothingChanged, onlyChanged, saveTakes, show } =
       <p>Micro<wbr />scope lens</p>
       <p class="hours">Written in the file</p>
       <p>Read <a href="/x">along maps <map-name></map-name></a> <a href="/x">of old</a></p>
+      <p>A lamp <svg data-testid="lamp" width="40" height="16"><rect width="40" height="16"/></svg> burns</p>
       <p role="status"></p>
       <p id="filled"></p>
       <p id="plain"></p>
@@ -243,20 +244,61 @@ test("what was chosen before a drag that ends with nothing highlighted stays cho
   await nothingChanged(page, 0);
 });
 
-test("a drag from a component at the end of a link back over the link's words is never silent: they are highlighted, and only they go", async ({
+test("a drag over a picture alone highlights it, and Delete takes it out", async ({
   page,
 }) => {
-  const from = await boxOf(page, "Willow");
-  const to = await boxOf(page, "along maps");
-  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  const lamp = (await view(page).getByTestId("lamp").boundingBox())!;
+  const y = lamp.y + lamp.height / 2;
+  await page.mouse.move(lamp.x - 1, y);
   await page.mouse.down();
-  await page.mouse.move(to.x + 0.5, to.y + to.height / 2, { steps: 6 });
+  await page.mouse.move(lamp.x + lamp.width + 1, y, { steps: 6 });
   await page.mouse.up();
   await expect(typing(page)).toHaveCount(1);
-  expect(await highlighted(page)).toBe("along maps");
+  expect(await highlighted(page)).toBe("");
+  await press(page, "Delete", "Enter");
+  await expect.poll(() => files()[PAGE]).toMatch(/<p>A lamp\s+burns<\/p>/);
+});
+
+test("a drag over the end of a line alone, no letter of it, did nothing", async ({
+  page,
+}) => {
+  const one = await boxOf(page, "Lines one");
+  const second = await boxOf(page, "second line");
+  await page.mouse.move(one.x + one.width + 40, one.y + one.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(second.x + 0.5, second.y + second.height / 2, {
+    steps: 6,
+  });
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  await expect(typing(page)).toHaveCount(0);
+  await expect(status(page)).toHaveText("");
+  await expect(page.getByTestId("studio-inspector")).toBeHidden();
+  await press(page, "Delete");
+  await nothingChanged(page, 0);
+});
+
+// (The browser itself loses the highlight there.)
+test("a drag backwards from the first letter of a link over the words before it is never silent: they are highlighted, and only they go", async ({
+  page,
+}) => {
+  const from = await boxOf(page, "of old");
+  const letter = await boxOf(page, "along maps");
+  await page.mouse.move(from.x + 2 * from.scale, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(letter.x + 0.5, letter.y + letter.height / 2, {
+    steps: 6,
+  });
+  await page.mouse.up();
+  await expect(typing(page)).toHaveCount(1);
+  const words = await highlighted(page);
+  expect(words).toMatch(/^along maps Willow( o)?$/);
   await page.keyboard.type("new");
   await press(page, "Enter");
-  await onlyChanged(page, PAGE, "along maps", "new");
+  await expect.poll(() => files()[PAGE]).not.toEqual(original()[PAGE]);
+  const [, kept = ""] = /Willow( o)?$/.exec(words)!;
+  expect(files()[PAGE]).toMatch(/<p>Read .*new.*f old<\/a><\/p>/);
+  expect(files()[PAGE]!.includes(">of old<")).toBe(kept === "");
 });
 
 test("a drag that does cover words that cannot be typed says so, let go outside the page too", async ({

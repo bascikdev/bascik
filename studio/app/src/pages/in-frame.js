@@ -924,23 +924,21 @@
     const isBack = typing.isBackward();
     openText(around);
     const at = how.at && placeAt(text.element, how.at);
-    if (how.from) {
-      if (selection.isCollapsed) {
-        const [from, to] = [how.from, how.at].map((point) =>
-          placeAt(around.element, point),
-        );
-        if (from && to) selection.setBaseAndExtent(...from, ...to);
-      }
-      // A drag beside the text, not over it.
-      if (!isHighlighted()) {
-        highlightIn(null);
-        return true;
-      }
-    } else if (selection.isCollapsed && at && how.word) {
+    if (selection.isCollapsed && at && how.word) {
       selection.collapse(...at);
       selection.modify("move", "forward", "character");
       selection.modify("move", "backward", "word");
       selection.modify("extend", "forward", "word");
+    } else if (selection.isCollapsed && how.from) {
+      const [from, to] = [how.from, how.at].map((point) =>
+        placeAt(around.element, point),
+      );
+      if (from && to) selection.setBaseAndExtent(...from, ...to);
+      // A drag beside the text, not over it.
+      if (selection.isCollapsed) {
+        highlightIn(null);
+        return true;
+      }
     }
     let over = null;
     if (!selection.isCollapsed && !how.all) {
