@@ -177,7 +177,7 @@ describe("minification never makes or changes a directive script", () => {
   it("keeps the inline scripts unminified when minifying would join one into a server script", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      const html = `<p>a</p><script>0 < script data-bascik-server > ${PAYLOAD} < /script></script>`;
+      const html = `<p>a</p><script>0 < script data-bascik-server > ${PAYLOAD}</script>`;
       // The built-in minifier drops the spaces around `<`.
       expect(minifyJs(`0 < script data-bascik-server > x`)).toBe(
         "0<script data-bascik-server>x",
@@ -190,6 +190,21 @@ describe("minification never makes or changes a directive script", () => {
           /minifying the inline scripts of "pages\/a\.html" would have turned text into a directive script/,
         ),
       );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("minifies code that would join into a whole server script element, with its tags escaped", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const html = `<script>0 < script data-bascik-server > ${PAYLOAD} < /script></script>`;
+      const minified = await minifyScriptTagsInHtml(html, minifyJs);
+      expect(minified).toBe(
+        `<script>0<\\u0073cript data-bascik-server>export default()=>"PWNED"</\\u0073cript></script>`,
+      );
+      expect(scanRequestScripts(minified, false)).toEqual([]);
+      expect(warn).not.toHaveBeenCalled();
     } finally {
       warn.mockRestore();
     }

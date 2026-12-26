@@ -402,7 +402,7 @@ Turn one off only for a reason you can name, and only that one. The keys are ind
 - **`blockCodeBindings`** refuses props bound to `on*` event handlers, `srcdoc`, `<meta http-equiv>` values, the attribute an SVG animation sets, and a `style` that runs script or imports CSS, and leaves `<script>` and `<style>` prop receivers unfilled.
   - Off, those props are bound and filled as written. This lets a prop become code.
   - An attribute value is still escaped, so it stays one attribute, but in an `onclick` that text runs.
-  - A `<script>` or `<style>` receiver gets the text unchanged, so the code works, except that `</script` (or `</style`) is written `<\/script` and, in a script, `<!--` is written `<\!--`, so the value cannot end the element early.
+  - A `<script>` or `<style>` receiver gets the text unchanged, so the code works, except for a tag that could move the end of the element: the `s` of each `</script` and `<script` (or `</style`) is then written as an escape. Code reads the escape as the same letter, apart from [code that reads its own source text](/compatibility#component-template-structure-html-standards).
   - A reason: a design-system component whose `onclick` prop is always a literal written by your own team. Never pass it a value a visitor wrote.
 - **`headers`** sends five response headers.
   - Off, none is sent; an object changes or removes one.

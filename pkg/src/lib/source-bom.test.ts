@@ -44,6 +44,7 @@ vi.mock("./config.js", () => ({
 import { transpilePage } from "./processing.ts";
 import { invalidateComponentListCache, listComponents } from "./components.ts";
 import { BascikConfig } from "./config.ts";
+import { resolveInlineStylesHtml } from "./page-minification.ts";
 
 const BOM = "\ufeff";
 type Element = DefaultTreeAdapterTypes.Element;
@@ -119,5 +120,19 @@ describe("UTF-8 byte order mark in source files", () => {
     // A BOM left in front of `.hi` makes the selector `\ufeff.hi`, a type
     // selector that matches nothing.
     expect(distHtml).toMatch(/\.bascik__hello-card__hi\s*\{\s*color:\s*red/);
+  });
+
+  it("keeps the first rule of each BOM stylesheet in assets.inlineStyles", async () => {
+    const sheets = [join(root, "book.css"), join(root, "author.css")];
+    await writeFile(sheets[0], `${BOM}.book { color: red; }`);
+    await writeFile(sheets[1], `${BOM}.author { color: blue; }`);
+    (BascikConfig as any).assets.inlineStyles = sheets;
+    try {
+      expect(await resolveInlineStylesHtml()).toBe(
+        "<style>.book { color: red; } .author { color: blue; }</style>",
+      );
+    } finally {
+      (BascikConfig as any).assets.inlineStyles = false;
+    }
   });
 });

@@ -787,7 +787,7 @@ const SCRIPT_DATA_DOUBLE_ESCAPED = 2;
  * starts an escaped run that `-->` ends; inside it, `<script` starts a double
  * escaped run in which `</script` only returns to the escaped run.
  */
-const findScriptEnd = (html: string, from: number): number => {
+export const findScriptEnd = (html: string, from: number): number => {
   const n = html.length;
   let state = SCRIPT_DATA;
   let dashes = 0;

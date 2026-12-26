@@ -38,6 +38,8 @@ it is not `@bascik/bascik`.
 
 ### Fixed
 
+- A stylesheet in `assets.inlineStyles` saved with a byte order mark, as some Windows editors do, no longer loses its first rule when `minify.css` is off or a custom function. Fixed in `@bascik/bascik` 1.4.0.
+- `</style` in a stylesheet and `</script` in a script no longer end the element Bascik writes them into. Before, a string, a comment or an inline SVG that held one, in a stylesheet of `assets.inlineStyles`, a component's styles, or a component's `.js` or `.ts` file, cut the rest off and printed it on the page; a script with `<!--` and then `<script` in it swallowed the page after it. Fixed in `@bascik/bascik` 1.4.0; there is nothing to change in your files. See [Compatibility](https://bascik.dev/compatibility).
 - A change of `directory.pages` runs the build scripts in components again. Before, a component script that prints `BASCIK_PAGES_DIR` could keep the old folder from the cache. Released in `@bascik/bascik` 1.4.0.
 - `data-bascik-build` and `data-bascik-routes` scripts no longer inherit `BASCIK_EVENTS`, as the docs already said, so a script that runs Bascik again does not write into the same [event stream](https://bascik.dev/cli#machine-readable-events-events). Released in `@bascik/bascik` 1.4.0.
 - Agent skills: `audit-seo.mjs` no longer counts an `<h1>` inside a `<template>`, and `check-tokens.mjs` no longer reports a custom property that a `style` attribute, a prop, or a script sets as undeclared. `audit-seo.mjs` also no longer takes a tag named in an attribute value or a comment, such as a description that mentions `<template>`, for a tag.

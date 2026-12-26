@@ -339,13 +339,13 @@ describe("blockCodeBindings: false fills <script> and <style> prop receivers as 
   });
 
   it.each([
-    ["script", `s = "</script>";`, `s = "<\\/script>";`],
-    ["script", `s = "</SCRIPT >";`, `s = "<\\/SCRIPT >";`],
-    ["script", `s = "<!--<script>";`, `s = "<\\!--<script>";`],
+    ["script", `s = "</script>";`, `s = "</\\u0073cript>";`],
+    ["script", `s = "</SCRIPT >";`, `s = "</\\u0053CRIPT >";`],
+    ["script", `s = "<!--<script>";`, `s = "<!--<\\u0073cript>";`],
     [
       "style",
       `a::after { content: "</style>" }`,
-      `a::after { content: "<\\/style>" }`,
+      `a::after { content: "</\\73tyle>" }`,
     ],
   ])(
     "<%s>: %s only has its closing sequence escaped",

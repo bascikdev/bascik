@@ -233,7 +233,7 @@ The E2E suite supports four Bascik server modes plus three exec lanes and two ad
 
    `yarn adapter:nf:demo:test` runs the same suite against the dedicated HTTPS project; its exact foreign-origin 403 check is hosted-only because Netlify Dev 27.14.2 retries function 403s as static paths and returns 404. Identity, OAuth, databases and payments are not covered. The adapter's Vitest parity test separately compares a real CLI build, called in-process, with `bascik --server`.
 
-Each of the four main lanes also serves `e2e/base-fixture/`, a second project with its own config: it deploys under `base: "/sub/"` and opts in to `scoping.attributes.name`, which `pkg/e2e` itself leaves at the default (off). Its specs are `BASE_FIXTURE_SPECS` in each config (`base-serving.test.ts`, `base-name-scoping.test.ts`).
+Each of the four main lanes also serves `e2e/base-fixture/`, a second project with its own config: it deploys under `base: "/sub/"` and opts in to `scoping.attributes.name`, which `pkg/e2e` itself leaves at the default (off), and has no custom minifier. Its specs are `BASE_FIXTURE_SPECS` in each config (`base-serving.test.ts`, `base-name-scoping.test.ts`, `base-raw-text-end.test.ts`).
 
 Every port across the four main lanes, the exec lanes, the docs e2e (8080) and the adapter e2e lanes (Cloudflare 9876, Netlify 9877/9878) is distinct.
 

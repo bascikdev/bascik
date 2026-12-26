@@ -107,6 +107,7 @@ import {
   type UnsupportedEntry,
   type UnsupportedReason,
 } from "./component-manifest-file.ts";
+import { styleText } from "./raw-text.ts";
 
 // The manifest as a file lives in component-manifest-file.ts, which serving
 // a release imports without this builder; re-exported for the build side.
@@ -642,7 +643,9 @@ const buildEntry = async (
       deduplicateCss([component], ctx.dedupeCss),
       ctx.base,
     );
-    return ctx.cssMinifier ? await ctx.cssMinifier(combined) : combined;
+    return styleText(
+      ctx.cssMinifier ? await ctx.cssMinifier(combined) : combined,
+    );
   };
   const resultA: ScopingResult = {
     ...snapshotScopingResult(recorded.component),

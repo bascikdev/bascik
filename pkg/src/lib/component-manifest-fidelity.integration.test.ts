@@ -72,6 +72,7 @@ import {
   serverSidecarRegistry,
   type ServerScriptEntry,
 } from "./server-sidecar.ts";
+import { styleText } from "./raw-text.ts";
 import { deduplicateCss } from "./styles.ts";
 import type { BascikComponent, ComponentList } from "./types.ts";
 
@@ -343,7 +344,7 @@ const pipelineCss = async (component: BascikComponent): Promise<string> => {
     (BascikConfig.base as string | undefined) ?? "/",
   );
   const minifier = resolveCssMinifier();
-  return minifier ? await minifier(combined) : combined;
+  return styleText(minifier ? await minifier(combined) : combined);
 };
 
 describe.each(ROOTS)("component root $dir", (root) => {

@@ -15,10 +15,11 @@ const outName = process.env.BASCIK_E2E_OUT;
 const e2eDir = fileURLToPath(new URL(".", import.meta.url));
 const pkgDir = join(e2eDir, "..");
 const baseFixtureDir = join(e2eDir, "base-fixture");
-/** Specs that run against base-fixture (base path, opt-in name scoping). */
+/** Specs that run against base-fixture (base path, opt-in name scoping, no custom minifier). */
 const BASE_FIXTURE_SPECS = [
   "**/base-serving.test.ts",
   "**/base-name-scoping.test.ts",
+  "**/base-raw-text-end.test.ts",
 ];
 const staticTestIgnore = [
   // Dedicated to the symlink-enabled live-dev fixture.
