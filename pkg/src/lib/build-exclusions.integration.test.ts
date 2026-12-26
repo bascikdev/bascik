@@ -30,6 +30,7 @@ const page = (title: string, body = "") =>
 const template = (slugs: string[]) =>
   page(
     "Book",
+    // codeql[js/bad-code-sanitization] A test page made of this file's own slugs; nothing from outside reaches it.
     `<script data-bascik-routes>export default () => ${JSON.stringify(slugs.map((slug) => ({ params: { slug } })))};</script>`,
   );
 const serverPage = (title: string) =>
