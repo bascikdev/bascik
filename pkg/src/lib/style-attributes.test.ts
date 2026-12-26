@@ -148,6 +148,12 @@ describe("holdBoundReferences", () => {
     expect(releaseBoundReferences(held)).toBe("var( --paint, var(--x))");
   });
 
+  it("holds a reference in upper case too, which browsers read the same", () => {
+    const held = holdBoundReferences("fill", "VAR(--paint)");
+    expect(inTag(`<rect fill="${held}">`)).toBe(`<rect fill="${held}">`);
+    expect(releaseBoundReferences(held)).toBe("VAR(--paint)");
+  });
+
   it("does nothing to any other attribute", () => {
     expect(holdBoundReferences("title", "var(--paint)")).toBe("var(--paint)");
     expect(holdBoundReferences("style", "--paint: 1")).toBe("--paint: 1");
