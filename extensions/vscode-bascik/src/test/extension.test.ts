@@ -3044,6 +3044,9 @@ suite("Extension Integration Suite", () => {
           "_workbench.captureSyntaxTokens",
           document.uri,
         );
+        // The command goes to the editor VS Code takes for the focused one. In a window that is not in front, the chat
+        // side bar's input box stays "focused" after this editor takes over, and gets the command instead. The
+        // fixture workspace's settings keep that side bar closed.
         // The editor tokenizes the model in the background and loads an embedded language's configuration when
         // it first meets the language, so a toggle right after opening can find nothing to apply. Retry until the
         // line changes; a wrong comment style still fails.
