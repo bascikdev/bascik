@@ -72,6 +72,7 @@ import {
 } from "./check-language-server.ts";
 import { findSlashVariantRoutes, getHttpPath } from "./paths.ts";
 import { getSiteUrl, SITE_URL_ENV_VAR } from "./environment.ts";
+import { siteFilesToGenerate } from "./sitemap.ts";
 import { config as userConfig, modeOverrides } from "./userConfig.ts";
 import { findConfigFile } from "./config-file-names.ts";
 import {
@@ -912,17 +913,13 @@ const checkProjectFiles = async (options: {
     });
   }
 
-  const needsSiteUrl =
-    (BascikConfig.generate?.sitemap ?? true) ||
-    (BascikConfig.generate?.robots ?? true);
-  if (needsSiteUrl) {
+  const generated = siteFilesToGenerate();
+  if (generated.sitemap || generated.robots) {
     const siteUrl = getSiteUrl();
     if (!siteUrl) {
       const features: string[] = [];
-      if (BascikConfig.generate?.sitemap ?? true)
-        features.push("generate.sitemap");
-      if (BascikConfig.generate?.robots ?? true)
-        features.push("generate.robots");
+      if (generated.sitemap) features.push("generate.sitemap");
+      if (generated.robots) features.push("generate.robots");
       // A warning, not an error: the site URL is a fact about where the site
       // is deployed, usually set by the host or CI, not something wrong in
       // the code being checked. `bascik --build` still fails without it, and

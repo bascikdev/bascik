@@ -4,12 +4,14 @@
  * Sitemap and robots.txt Generation
  * ─────────────────────────────────────────────────────────────────────────────
  *
- * When `generate.sitemap` and/or `generate.robots` are on (the defaults),
+ * When `generate.sitemap` and/or `generate.robots` are `true` (the defaults),
  * Bascik writes to `dist/` at the end of a build:
  *
  *   dist/sitemap.xml  — XML sitemap listing every HTML page
- *   dist/robots.txt   — robots directives pointing crawlers at the sitemap,
- *                       with the author's `generate.robots.rules` when set
+ *   dist/robots.txt   — robots directives pointing crawlers at the sitemap
+ *
+ * A robots.txt or sitemap.xml the author wrote in the pages folder is used
+ * instead: it is copied like any other file there, and nothing is generated.
  *
  * Both features need the site URL, which is a per-deployment value and so is
  * not a config key. It comes from `--site-url`, `BASCIK_SITE_URL`, or `.env`
@@ -37,7 +39,6 @@ import { readStartTagAttributes, scanHtml } from "./html-scanner.ts";
 import { composeSiteUrl, encodeUrlPath } from "./base-path.ts";
 import { manifestCollector } from "./manifest.ts";
 import { logInfo } from "./log.ts";
-import type { RobotsRule } from "./types.ts";
 
 /**
  * Escape the five XML metacharacters for safe interpolation into `<loc>` etc.
@@ -128,30 +129,29 @@ export const buildSitemapXml = (
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
 };
 
-const toList = (value: string | string[] | undefined): string[] =>
-  value === undefined ? [] : Array.isArray(value) ? value : [value];
-
-/** What `generate.robots: true` writes: every crawler may visit everything. */
-const DEFAULT_ROBOTS_RULES: RobotsRule[] = [{ userAgent: "*", allow: "/" }];
+/**
+ * Build the robots.txt string pointing at the sitemap.
+ */
+export const buildRobotsTxt = (siteUrl: string, base = "/"): string =>
+  `User-agent: *\nAllow: /\n\nSitemap: ${composeSiteUrl(siteUrl, base, "/sitemap.xml")}\n`;
 
 /**
- * Build the robots.txt string: one group per rule (RFC 9309), then the line
- * pointing at the sitemap. The config validator has already checked the rules.
+ * Which of the two files Bascik writes: those that are on and that the author
+ * did not write in `directory.pages`. Only the source folder is looked at,
+ * since the output folder may hold what an earlier build generated.
  */
-export const buildRobotsTxt = (
-  siteUrl: string,
-  base = "/",
-  rules: RobotsRule[] = [],
-): string => {
-  const groups = (rules.length > 0 ? rules : DEFAULT_ROBOTS_RULES).map((rule) =>
-    [
-      ...toList(rule.userAgent).map((name) => `User-agent: ${name}`),
-      ...toList(rule.allow).map((path) => `Allow: ${path}`),
-      ...toList(rule.disallow).map((path) => `Disallow: ${path}`),
-    ].join("\n"),
-  );
-  const sitemap = `Sitemap: ${composeSiteUrl(siteUrl, base, "/sitemap.xml")}`;
-  return `${[...groups, sitemap].join("\n\n")}\n`;
+export const siteFilesToGenerate = (): {
+  sitemap: boolean;
+  robots: boolean;
+} => {
+  const isAuthored = (name: string): boolean =>
+    existsSync(resolve(process.cwd(), BascikConfig.directory.pages, name));
+  return {
+    sitemap:
+      (BascikConfig.generate?.sitemap ?? true) && !isAuthored("sitemap.xml"),
+    robots:
+      (BascikConfig.generate?.robots ?? true) && !isAuthored("robots.txt"),
+  };
 };
 
 /**
@@ -175,18 +175,14 @@ export const buildMissingSiteUrlError = (features: string[]): string => {
 /**
  * Generate `dist/sitemap.xml` and `dist/robots.txt`.
  *
- * Called by `processAllPages` at the end of a build. Skipped when both
- * `generate.sitemap` and `generate.robots` are `false`. Throws when either is
- * enabled and no site URL is available.
+ * Called by `processAllPages` at the end of a build. Skipped when
+ * `siteFilesToGenerate` names neither. Throws when it names one and no site URL
+ * is available.
  */
 export const generateSitemapFiles = async (
   transpiledPaths?: string[],
 ): Promise<void> => {
-  const {
-    sitemap: doSitemap,
-    robots: doRobots,
-    sitemapLastmod,
-  } = BascikConfig.generate;
+  const { sitemap: doSitemap, robots: doRobots } = siteFilesToGenerate();
   if (!doSitemap && !doRobots) return;
 
   const isTargetedBuild = Boolean(
@@ -211,33 +207,11 @@ export const generateSitemapFiles = async (
   }
 
   const pagesDir = resolve(process.cwd(), BascikConfig.directory.pages);
-  const authoredRobotsPath = join(pagesDir, "robots.txt");
-  const authoredSitemapPath = join(pagesDir, "sitemap.xml");
-
-  const hasAuthoredRobots = existsSync(authoredRobotsPath);
-  const hasAuthoredSitemap = existsSync(authoredSitemapPath);
-
-  if (doRobots && hasAuthoredRobots) {
-    console.warn(
-      `warning: ${relative(process.cwd(), authoredRobotsPath)} exists, so generate.robots did not write ${join(BascikConfig.directory.out, "robots.txt")}.\n` +
-        `  - To keep your authored file and silence this warning, set generate.robots: false\n` +
-        `  - To use Bascik's generated file, delete ${relative(process.cwd(), authoredRobotsPath)}\n` +
-        `  - Your authored robots.txt should include its own "Sitemap:" line`,
-    );
-  }
-
-  if (doSitemap && hasAuthoredSitemap) {
-    console.warn(
-      `warning: ${relative(process.cwd(), authoredSitemapPath)} exists, so generate.sitemap did not write ${join(BascikConfig.directory.out, "sitemap.xml")}.\n` +
-        `  - To keep your authored file and silence this warning, set generate.sitemap: false\n` +
-        `  - To use Bascik's generated file, delete ${relative(process.cwd(), authoredSitemapPath)}`,
-    );
-  }
 
   await mkdir(BascikConfig.directory.out, { recursive: true });
   const writes: Promise<void>[] = [];
 
-  if (doSitemap && !hasAuthoredSitemap) {
+  if (doSitemap) {
     const allPagePaths = await listPages();
     const rawPaths =
       transpiledPaths ?? allPagePaths.map((p) => getRelativePath(p, "pages"));
@@ -270,7 +244,7 @@ export const generateSitemapFiles = async (
 
       const encodedPath = encodeUrlPath(getHttpPath(relPath));
       let lastmod: string | undefined;
-      if (sitemapLastmod && hasSourceFile) {
+      if (BascikConfig.generate.sitemapLastmod && hasSourceFile) {
         try {
           const stat = statSync(pageFile);
           lastmod = stat.mtime.toISOString().split("T")[0];
@@ -307,12 +281,8 @@ export const generateSitemapFiles = async (
     );
   }
 
-  if (doRobots && !hasAuthoredRobots) {
-    const robotsTxt = buildRobotsTxt(
-      siteUrl,
-      BascikConfig.base,
-      typeof doRobots === "object" ? doRobots.rules : undefined,
-    );
+  if (doRobots) {
+    const robotsTxt = buildRobotsTxt(siteUrl, BascikConfig.base);
     const robotsPath = join(BascikConfig.directory.out, "robots.txt");
     const robotsRel = relative(process.cwd(), robotsPath);
     manifestCollector.recordFile(robotsPath, robotsTxt);

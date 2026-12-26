@@ -1,3 +1,4 @@
+import { basename, join } from "node:path";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -250,82 +251,6 @@ describe("buildRobotsTxt", () => {
     expect(buildRobotsTxt("https://example.com/", "/sub/")).toContain(
       "Sitemap: https://example.com/sub/sitemap.xml",
     );
-  });
-});
-
-describe("buildRobotsTxt with generate.robots.rules", () => {
-  const SITEMAP = "Sitemap: https://example.com/sitemap.xml";
-
-  /** Whether `crawler` may visit `path`, read as RFC 9309 says: its own group or else `*`, longest match, allow on a tie. */
-  const mayVisit = (robotsTxt: string, crawler: string, path: string) => {
-    const groups = new Map<string, { allow: boolean; path: string }[]>();
-    let names: string[] = [];
-    let inRules = false;
-    for (const line of robotsTxt.split("\n")) {
-      const at = line.indexOf(":");
-      if (at === -1) continue;
-      const field = line.slice(0, at).toLowerCase();
-      const value = line.slice(at + 1).trim();
-      if (field === "user-agent") {
-        if (inRules) names = [];
-        inRules = false;
-        names.push(value.toLowerCase());
-        if (!groups.has(names.at(-1)!)) groups.set(names.at(-1)!, []);
-      } else if (field === "allow" || field === "disallow") {
-        inRules = true;
-        for (const name of names)
-          groups.get(name)!.push({ allow: field === "allow", path: value });
-      }
-    }
-    const group = groups.get(crawler.toLowerCase()) ?? groups.get("*") ?? [];
-    const best = group
-      .filter((rule) => path.startsWith(rule.path))
-      .sort(
-        (a, b) =>
-          b.path.length - a.path.length || Number(b.allow) - Number(a.allow),
-      )[0];
-    return best?.allow ?? true;
-  };
-
-  it("writes the same file as before with no rules", () => {
-    const expected = `User-agent: *\nAllow: /\n\n${SITEMAP}\n`;
-    expect(buildRobotsTxt("https://example.com")).toBe(expected);
-    expect(buildRobotsTxt("https://example.com", "/", [])).toBe(expected);
-  });
-
-  it("writes one group per rule, in order, then the sitemap", () => {
-    expect(
-      buildRobotsTxt("https://example.com", "/", [
-        { userAgent: ["GPTBot", "CCBot"], disallow: "/" },
-        { userAgent: "*", allow: "/drafts/open", disallow: ["/drafts/", "/x"] },
-      ]),
-    ).toBe(
-      "User-agent: GPTBot\nUser-agent: CCBot\nDisallow: /\n\n" +
-        "User-agent: *\nAllow: /drafts/open\nDisallow: /drafts/\nDisallow: /x\n\n" +
-        `${SITEMAP}\n`,
-    );
-  });
-
-  const AI = ["GPTBot", "ClaudeBot"];
-  it.each([
-    ["everyone", [], true, true],
-    ["search engines only", [{ userAgent: AI, disallow: "/" }], true, false],
-    ["no one", [{ userAgent: "*", disallow: "/" }], false, false],
-    [
-      "AI crawlers only",
-      [
-        { userAgent: "*", disallow: "/" },
-        { userAgent: AI, allow: "/" },
-      ],
-      false,
-      true,
-    ],
-  ])("a parser reads back: %s", (_name, rules, search, ai) => {
-    const robotsTxt = buildRobotsTxt("https://example.com", "/", rules);
-    expect(mayVisit(robotsTxt, "Googlebot", "/about")).toBe(search);
-    expect(mayVisit(robotsTxt, "GPTBot", "/about")).toBe(ai);
-    expect(mayVisit(robotsTxt, "ClaudeBot", "/about")).toBe(ai);
-    expect(robotsTxt).toContain(SITEMAP);
   });
 });
 
@@ -589,70 +514,41 @@ describe("generateSitemapFiles – early-return branches", () => {
     );
   });
 
-  it("writes generate.robots.rules with the sitemap address of this build", async () => {
-    process.env.BASCIK_SITE_URL = "https://example.com";
-    (BascikConfig as Record<string, unknown>).generate = {
-      sitemap: false,
-      robots: { rules: [{ userAgent: "GPTBot", disallow: "/" }] },
-    };
+  it.each([
+    ["robots.txt", "sitemap.xml"],
+    ["sitemap.xml", "robots.txt"],
+  ])(
+    "uses a hand-written %s without a warning, and still writes %s",
+    async (authored, generated) => {
+      mocks.existsSync.mockImplementation(
+        (path) => basename(String(path)) === authored,
+      );
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      await generateSitemapFiles();
+
+      expect(warn).not.toHaveBeenCalled();
+      expect(
+        vi.mocked(writeFile).mock.calls.map(([path]) => String(path)),
+      ).toEqual([join("dist", generated)]);
+    },
+  );
+
+  it("needs no site URL when both files are hand-written", async () => {
+    mocks.existsSync.mockReturnValue(true);
+    delete process.env.BASCIK_SITE_URL;
     await generateSitemapFiles();
-    const robotsCall = vi
-      .mocked(writeFile)
-      .mock.calls.find(([f]) => String(f).includes("robots.txt"));
-    expect(robotsCall?.[1]).toBe(
-      "User-agent: GPTBot\nDisallow: /\n\nSitemap: https://example.com/sitemap.xml\n",
-    );
+    expect(writeFile).not.toHaveBeenCalled();
   });
 
-  it("warns and skips generated robots.txt when authored src/pages/robots.txt exists", async () => {
-    mocks.existsSync.mockImplementation((p: any) => {
-      return (
-        String(p).endsWith("pages/robots.txt") ||
-        String(p).endsWith("pages\\robots.txt")
-      );
-    });
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-
-    await generateSitemapFiles();
-
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining(
-        "robots.txt exists, so generate.robots did not write",
-      ),
+  it("asks for a site URL only for the file it has to write", async () => {
+    mocks.existsSync.mockImplementation(
+      (path) => basename(String(path)) === "robots.txt",
     );
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining(
-        'Your authored robots.txt should include its own "Sitemap:" line',
-      ),
+    delete process.env.BASCIK_SITE_URL;
+    await expect(generateSitemapFiles()).rejects.toThrow(
+      /but generate\.sitemap is enabled/,
     );
-
-    const writtenPaths = vi
-      .mocked(writeFile)
-      .mock.calls.map(([f]) => String(f));
-    expect(writtenPaths.some((p) => p.includes("robots.txt"))).toBe(false);
-  });
-
-  it("warns and skips generated sitemap.xml when authored src/pages/sitemap.xml exists", async () => {
-    mocks.existsSync.mockImplementation((p: any) => {
-      return (
-        String(p).endsWith("pages/sitemap.xml") ||
-        String(p).endsWith("pages\\sitemap.xml")
-      );
-    });
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-
-    await generateSitemapFiles();
-
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining(
-        "sitemap.xml exists, so generate.sitemap did not write",
-      ),
-    );
-
-    const writtenPaths = vi
-      .mocked(writeFile)
-      .mock.calls.map(([f]) => String(f));
-    expect(writtenPaths.some((p) => p.includes("sitemap.xml"))).toBe(false);
   });
 
   it("ignores nested src/pages/about/robots.txt and generates dist/robots.txt", async () => {

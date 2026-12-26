@@ -1231,6 +1231,26 @@ describe("checkProject", () => {
       expect(findings.errors).toBe(0);
     });
 
+    it("asks for a site URL only for the files the author did not write", async () => {
+      delete process.env.BASCIK_SITE_URL;
+      listPagesMock.mockResolvedValue([]);
+      listComponentsMock.mockResolvedValue({});
+      const siteUrlFinding = async () =>
+        (await checkProject()).items.find(
+          (item) => item.category === "missing-site-url",
+        );
+
+      await setupProject({
+        "src/pages/robots.txt": "User-agent: *\nAllow: /\n",
+      });
+      const finding = await siteUrlFinding();
+      expect(finding?.message).toContain("generate.sitemap");
+      expect(finding?.message).not.toContain("generate.robots");
+
+      await setupProject({ "src/pages/sitemap.xml": "<urlset></urlset>" });
+      expect(await siteUrlFinding()).toBeUndefined();
+    });
+
     it("still finds a component named only in a build script after a quoted > on the tag", async () => {
       await setupProject({
         "pages/index.html":
