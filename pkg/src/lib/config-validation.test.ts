@@ -73,6 +73,39 @@ describe("unknown keys", () => {
     expect(errors[0].message).toContain("BASCIK_PIN_SERVER_URL=0");
   });
 
+  it.each([
+    ["the default export", { generate: { sitemapLastmod: true } }, {}, true],
+    [
+      "the build export",
+      {},
+      { build: { generate: { sitemapLastmod: false } } },
+      false,
+    ],
+    ["a flat override", {}, { generate: { sitemapLastmod: true } }, true],
+    [
+      "several exports",
+      { generate: { sitemapLastmod: false } },
+      {
+        dev: { generate: { sitemapLastmod: true } },
+        build: { generate: { sitemapLastmod: true } },
+      },
+      false,
+    ],
+  ])(
+    "accepts the retired generate.sitemapLastmod in %s and says once that it does nothing",
+    (_, config, overrides, value) => {
+      expect(validateUserConfig(config, overrides)).toEqual([]);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      initBascikConfig(config, overrides, { isBuild: true });
+      const lines = warn.mock.calls.map(([line]) => String(line));
+      warn.mockRestore();
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(`generate.sitemapLastmod ${value}: no longer`);
+      expect(lines[0]).toContain("https://bascik.dev/how-to/sitemap-dates");
+      expect(lines[0]).not.toContain("\n");
+    },
+  );
+
   it("does not suggest anything for an unrelated key", () => {
     const errors = validateConfigShape({ zzzzzz: true });
     expect(errors).toHaveLength(1);
@@ -410,7 +443,6 @@ describe("value types of boolean, cache and exec settings", () => {
 
   it.each([
     ["generate", "sitemap"],
-    ["generate", "sitemapLastmod"],
     ["generate", "cspHashes"],
     ["generate", "manifest"],
     ["scoping", "scriptBlocks"],
@@ -433,126 +465,28 @@ describe("value types of boolean, cache and exec settings", () => {
     expect(shape({ [section]: { [key]: true } })).toEqual([]);
   });
 
-  it("accepts generate.robots as true, false, or an object of rules", () => {
-    for (const robots of [
-      true,
-      false,
-      {},
-      { rules: [] },
-      { rules: [{ userAgent: "*", disallow: "/" }] },
-      {
-        rules: [
-          {
-            userAgent: ["GPTBot", "MJ12bot", "archive.org_bot"],
-            allow: "/a",
-            disallow: ["/", "/*.pdf$"],
-          },
-        ],
-      },
-    ])
-      expect(shape({ generate: { robots } }), JSON.stringify(robots)).toEqual(
-        [],
-      );
-  });
-
-  it.each([
-    ["generate.robots", "false"],
-    ["generate.robots", null],
-    ["generate.robots", [{ userAgent: "*", disallow: "/" }]],
-    ["generate.robots.rule", { rule: [] }],
-    ["generate.robots.rules", { rules: { userAgent: "*", disallow: "/" } }],
-    ["generate.robots.rules[0]", { rules: ["GPTBot"] }],
-    ["generate.robots.rules[0]", { rules: [{ userAgent: "GPTBot" }] }],
-    [
-      "generate.robots.rules[0]",
-      { rules: [{ userAgent: "GPTBot", allow: [], disallow: [] }] },
-    ],
-    ["generate.robots.rules[0].userAgent", { rules: [{ disallow: "/" }] }],
-    [
-      "generate.robots.rules[0].userAgent",
-      { rules: [{ userAgent: [], disallow: "/" }] },
-    ],
-    [
-      "generate.robots.rules[0].userAgent",
-      { rules: [{ userAgent: "a\nDisallow: /", disallow: "/x" }] },
-    ],
-    [
-      "generate.robots.rules[1].disallows",
-      {
-        rules: [
-          { userAgent: "*", allow: "/" },
-          { userAgent: "GPTBot", allow: "/", disallows: "/x" },
-        ],
-      },
-    ],
-    [
-      "generate.robots.rules[0].disallow",
-      { rules: [{ userAgent: "*", disallow: "drafts" }] },
-    ],
-    [
-      "generate.robots.rules[0].disallow",
-      { rules: [{ userAgent: "*", disallow: "" }] },
-    ],
-    [
-      "generate.robots.rules[0].disallow",
-      { rules: [{ userAgent: "*", disallow: ["/ok", "/a #b"] }] },
-    ],
-    [
-      "generate.robots.rules[0].allow",
-      { rules: [{ userAgent: "*", allow: "/\nDisallow: /" }] },
-    ],
-  ])("reports %s for %j", (key, robots) => {
-    expect(shape({ generate: { robots } }).map((error) => error.key)).toEqual([
-      key,
-    ]);
-  });
-
-  it("calls a misspelled key in a robots rule an unknown key", () => {
-    const robots = {
-      rules: [{ userAgent: "GPTBot", allow: "/", disallows: "/x" }],
-    };
-    const report = formatConfigErrors(shape({ generate: { robots } }));
-    expect(report).toMatch(
-      /generate\.robots\.rules\[0\]\.disallows\s+unknown key\n/,
-    );
-    expect(report).toContain(
-      'did you mean "generate.robots.rules[0].disallow"',
-    );
-  });
-
-  it.each([
-    [{ disallow: "" }, true],
-    [{ disallow: ["/ok", ""] }, true],
-    [{ disallow: "drafts" }, false],
-    [{ allow: "" }, false],
-  ])(
-    "says what to write for an empty robots disallow: %j",
-    (paths, explained) => {
-      const robots = { rules: [{ userAgent: "*", ...paths }] };
-      const errors = shape({ generate: { robots } });
-      expect(errors).toHaveLength(1);
-      expect(
-        errors[0].message.includes('for the whole site, use allow: "/"'),
-      ).toBe(explained);
+  it.each([{}, { rules: [{ userAgent: "GPTBot", disallow: "/" }] }])(
+    "tells who gives generate.robots an object to write robots.txt: %j",
+    (robots) => {
+      expect(shape({ generate: { robots } })).toEqual([
+        {
+          key: "generate.robots",
+          value: robots,
+          message:
+            "expected true or false. To say which crawlers may visit, write src/pages/robots.txt",
+        },
+      ]);
     },
   );
 
-  it.each([
-    "Google Bot",
-    "GPTBot/1.0",
-    "User-agent: GPTBot",
-    "Goo*",
-    "GPTBot#",
-    "",
-  ])(
-    "rejects the robots.txt crawler name %j, which no crawler matches",
-    (userAgent) => {
-      const robots = { rules: [{ userAgent, disallow: "/" }] };
-      expect(shape({ generate: { robots } }).map((error) => error.key)).toEqual(
-        ["generate.robots.rules[0].userAgent"],
-      );
-    },
-  );
+  it("accepts generate.robots as true or false, and nothing else", () => {
+    expect(shape({ generate: { robots: true } })).toEqual([]);
+    expect(shape({ generate: { robots: false } })).toEqual([]);
+    for (const robots of ["false", 0, null])
+      expect(shape({ generate: { robots } })).toMatchObject([
+        { key: "generate.robots", message: "expected true or false" },
+      ]);
+  });
 
   it.each(["class", "id", "name"])(
     "rejects a non-boolean scoping.attributes.%s",
@@ -2014,40 +1948,6 @@ describe("components.external", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0].key).toBe("components.extrnal");
     expect(errors[0].message).toContain('did you mean "components.external"');
-  });
-});
-
-describe("pages.excludeFromBuild", () => {
-  it("accepts paths and globs, a route parameter included", () => {
-    expect(
-      validateConfigShape({
-        pages: {
-          excludeFromBuild: ["drafts/**", "about.html", "blog/[slug].html"],
-        },
-      }),
-    ).toEqual([]);
-  });
-
-  it.each([
-    ["drafts/**", "pages.excludeFromBuild", "expected an array"],
-    [[""], "pages.excludeFromBuild[0]", "relative to directory.pages"],
-    [["about.html", 4], "pages.excludeFromBuild[1]", "expected a page"],
-    [["blog/[slug.html"], "pages.excludeFromBuild[0]", "expected a page"],
-    [["!blog/**"], "pages.excludeFromBuild[0]", 'cannot start with "!"'],
-  ])("rejects %j", (excludeFromBuild, key, message) => {
-    const errors = validateConfigShape({ pages: { excludeFromBuild } });
-    expect(errors).toHaveLength(1);
-    expect(errors[0].key).toBe(key);
-    expect(errors[0].message).toContain(message);
-  });
-
-  it("rejects a section that is not an object, and an unknown key", () => {
-    expect(validateConfigShape({ pages: ["drafts/**"] })[0]).toMatchObject({
-      key: "pages",
-    });
-    expect(
-      validateConfigShape({ pages: { exclude: ["drafts/**"] } })[0],
-    ).toMatchObject({ key: "pages.exclude", unknownKey: true });
   });
 });
 

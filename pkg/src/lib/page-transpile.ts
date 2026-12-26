@@ -466,7 +466,7 @@ const transpileCountedPage = async (
   for (const chunk of [transpiledHeadContent, transpiledHtmlBody]) {
     for (const link of findInlinedStylesheetLinks(chunk, pagePath)) {
       console.warn(
-        `[bascik] ${relativePagePathForDiagnostics(pagePath)}: ${inlinedStylesheetLinkMessage(link)}`,
+        `[bascik] ${relativePagePathForDiagnostics(pagePath)}: ${inlinedStylesheetLinkMessage(link.href)}`,
       );
     }
   }

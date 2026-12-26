@@ -4,7 +4,7 @@
  * - `dateModified` and `datePublished` in each page's TechArticle JSON-LD
  *
  * Runs as a `post` exec script, after Bascik writes the pages and sitemap. See src/lib/sitemap-lastmod.ts for
- * why this does not use Bascik's mtime-based `generate.sitemapLastmod`, and src/lib/article-dates.ts for why
+ * why the dates are not file modification times, and src/lib/article-dates.ts for why
  * the article dates are not written by the build script. It never fails the build: without git or history
  * it leaves the output exactly as generated.
  *

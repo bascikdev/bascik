@@ -295,7 +295,7 @@ npx http-server dist
 
 ### Sitemap and Robots.txt
 
-When `generate.sitemap` or `generate.robots` is on (both are by default), Bascik requires a valid site URL so search engines receive absolute URLs. Pass `BASCIK_SITE_URL` during the build:
+Bascik generates `sitemap.xml` and `robots.txt` unless you wrote them yourself or turned them off. To generate either one it needs a valid site URL, so search engines receive absolute URLs. Pass `BASCIK_SITE_URL` during the build:
 
 ```sh
 BASCIK_SITE_URL=https://example.com npx bascik --build

@@ -3,8 +3,8 @@
  *
  * Git-derived `<lastmod>` dates for dist/sitemap.xml.
  *
- * Bascik's own `generate.sitemapLastmod` uses file modification times, which a git checkout resets to the
- * checkout time, so every page would claim it changed on the deploy date. Search engines ignore `<lastmod>`
+ * The sitemap Bascik writes has no dates. File modification times would not do: a git checkout resets them to
+ * the checkout time, so every page would claim it changed on the deploy date. Search engines ignore `<lastmod>`
  * once it proves unreliable, so this reads the date a page's source files were last committed instead.
  *
  * A page's sources are its HTML shell plus every Markdown file the shell renders. The date is the newest

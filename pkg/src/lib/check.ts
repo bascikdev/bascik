@@ -72,6 +72,7 @@ import {
 } from "./check-language-server.ts";
 import { findSlashVariantRoutes, getHttpPath } from "./paths.ts";
 import { getSiteUrl, SITE_URL_ENV_VAR } from "./environment.ts";
+import { siteFilesToGenerate } from "./sitemap.ts";
 import { config as userConfig, modeOverrides } from "./userConfig.ts";
 import { findConfigFile } from "./config-file-names.ts";
 import {
@@ -912,17 +913,13 @@ const checkProjectFiles = async (options: {
     });
   }
 
-  const needsSiteUrl =
-    (BascikConfig.generate?.sitemap ?? true) ||
-    (BascikConfig.generate?.robots ?? true);
-  if (needsSiteUrl) {
+  const generated = siteFilesToGenerate();
+  if (generated.sitemap || generated.robots) {
     const siteUrl = getSiteUrl();
     if (!siteUrl) {
       const features: string[] = [];
-      if (BascikConfig.generate?.sitemap ?? true)
-        features.push("generate.sitemap");
-      if (BascikConfig.generate?.robots ?? true)
-        features.push("generate.robots");
+      if (generated.sitemap) features.push("generate.sitemap");
+      if (generated.robots) features.push("generate.robots");
       // A warning, not an error: the site URL is a fact about where the site
       // is deployed, usually set by the host or CI, not something wrong in
       // the code being checked. `bascik --build` still fails without it, and
@@ -1190,7 +1187,7 @@ const checkProjectFiles = async (options: {
       items.push({
         category: "inlined-stylesheet-link",
         severity: "warning",
-        message: inlinedStylesheetLinkMessage(link),
+        message: inlinedStylesheetLinkMessage(link.href),
         locations: [
           {
             filePath: toDisplay(filePath),
@@ -1712,11 +1709,11 @@ const CATEGORY_META: Record<string, { title: string; description: string }> = {
       "Configuration keys, values, and path references that need correction.",
   },
   "inlined-stylesheet-link": {
-    title: "Links to a stylesheet that is not in the output",
+    title: "Links to a stylesheet assets.inlineStyles inlines",
     description:
-      "assets.inlineStyles puts a stylesheet into every page's <head> instead of\n" +
-      "copying it to the output, and pages.excludeFromBuild leaves one out. A\n" +
-      '<link rel="stylesheet"> to either answers 404. Each line says what to do.',
+      "assets.inlineStyles puts these stylesheets into every page's <head> and does\n" +
+      'not copy them to the output, so a <link rel="stylesheet"> to one answers\n' +
+      "404. Remove the <link>; the styles are already in the page.",
   },
   "missing-site-url": {
     title: "Missing site URL",

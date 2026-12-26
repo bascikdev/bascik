@@ -308,9 +308,8 @@ describe("scaffold-to-compiler integration", () => {
       `Build failed with stderr: ${buildResult.stderr}`,
     ).toBe(0);
     expect(buildResult.stdout).toContain("Build complete");
-    // A new project's first build has nothing to warn about: "drafts/**" matches the folder's README.
+    // A new project's first build has nothing to warn about.
     expect(buildResult.stderr).toBe("");
-    expect(existsSync(join(projectDir, "dist/drafts"))).toBe(false);
 
     const distDir = join(projectDir, "dist");
 

@@ -233,16 +233,6 @@ export interface ScopingOptions {
   deduplicateCss: boolean;
 }
 
-export interface PagesOptions {
-  /**
-   * Pages that `bascik --build` leaves out and the dev server still serves,
-   * such as `drafts/**`. Entries are files, folders or `node:path` globs
-   * relative to `directory.pages`; `[` and `]` are literal. Other files an
-   * entry names (an image in `drafts/`) are left out too. Default `[]`.
-   */
-  excludeFromBuild: string[];
-}
-
 export interface ComponentsOptions {
   /**
    * Tags owned by a browser custom element or third-party library, or right as
@@ -345,26 +335,11 @@ export interface AssetsOptions {
   symlink: boolean;
 }
 
-/** One group of `robots.txt`: the crawlers it is for, and what they may visit. */
-export interface RobotsRule {
-  /** Crawler names such as `"GPTBot"`, or `"*"` for every crawler no other rule names. */
-  userAgent: string | string[];
-  /** URL paths these crawlers may visit, written as given. Each starts with `/`. */
-  allow?: string | string[];
-  /** URL paths these crawlers are asked not to visit. `"/"` is the whole site. */
-  disallow?: string | string[];
-}
-
-export interface RobotsOptions {
-  /** Written in order, in place of the default "every crawler may visit everything". */
-  rules?: RobotsRule[];
-}
-
 export interface GenerateOptions {
   sitemap: boolean;
-  /** `true` lets every crawler in; an object writes your own rules. */
-  robots: boolean | RobotsOptions;
-  sitemapLastmod: boolean;
+  robots: boolean;
+  /** @deprecated Does nothing. For true dates, see https://bascik.dev/how-to/sitemap-dates */
+  sitemapLastmod?: boolean;
   cspHashes: boolean;
   manifest: boolean;
 }
@@ -576,7 +551,6 @@ export interface ServerHooks {
 
 export interface BascikConfigOptions {
   directory: DirectoryOptions;
-  pages: PagesOptions;
   components: ComponentsOptions;
   scoping: ScopingOptions;
   minify: MinifyOptions;
@@ -628,7 +602,6 @@ export interface BascikConfigOptions {
 
 export type UserConfig = {
   directory?: DirectoryInput;
-  pages?: Partial<PagesOptions>;
   components?: {
     external?: string[];
     runtime?: string[];
