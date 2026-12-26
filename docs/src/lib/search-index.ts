@@ -57,10 +57,10 @@ export const SEARCH_TEXT_FILE_PATTERN = /^search-text\.[0-9a-f]{10}\.json$/;
  * Upper bounds on the two files, measured as a visitor pays for them: compressed. A host serves JSON with
  * gzip or better, so `compressedSize` uses gzip.
  *
- * The outline is what every first search waits for, so its bound is tight: it measures 40,448 bytes. Raise it
+ * The outline is what every first search waits for, so its bound is tight: it measures 40,444 bytes. Raise it
  * only for new pages and headings, never to put text into it.
  *
- * The text loads in the background: it measures 482,668 bytes. Raise its bound
+ * The text loads in the background: it measures 482,617 bytes. Raise its bound
  * only for new content, never to fit a format that wastes space. It was raised from 470,000 to 477,000 on
  * 13 Dec 2026, when the docs copy was split into short paragraphs, lists and subheadings: the text went from
  * 466,658 to 473,854 bytes (+1.5%) and the prose from 274,956 to 277,257 words (+0.8%), after a pass that cut
@@ -74,7 +74,7 @@ export const SEARCH_TEXT_FILE_PATTERN = /^search-text\.[0-9a-f]{10}\.json$/;
  * Left at 484,000 on 24 Dec 2026. Build output that only repeats the example beside it, and the descriptions of
  * recordings, are no longer indexed (see `sectionText` and `isPicture`), which took out about 2,400 bytes. That
  * made room for the sections on robots.txt, on misspelled component names, on the starter's src/lib/site.ts
- * and on encoded addresses. The whole text now measures 482,668. Look for text indexed twice like that before
+ * and on encoded addresses. The whole text now measures 482,617. Look for text indexed twice like that before
  * raising the bound again.
  *
  * Before the index was split, one bound on the raw size of a single file was raised about fifteen times, from

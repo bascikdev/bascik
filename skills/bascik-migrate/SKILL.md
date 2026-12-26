@@ -99,7 +99,7 @@ Report what you measured and every difference you kept, with its reason. Page lo
 
 1. Read both files.
 2. If they contain nothing Bascik would not generate (no hand-curated URLs, live `Disallow` rules, external sitemap index pointer, or bot-specific directives), delete them. Bascik generates fresh ones at build time. Do not copy them into `src/pages/` and do not disable `generate.sitemap` or `generate.robots`.
-3. If `robots.txt` holds the owner's own `Allow` or `Disallow` rules, keep it in `src/pages/` and make its `Sitemap:` line name the new site's `/sitemap.xml`. If `sitemap.xml` holds anything Bascik cannot generate, keep it there too. Bascik publishes both as they are and needs no `generate` flag (before 1.4.0 it also prints a warning that you can ignore).
+3. If `robots.txt` holds the owner's own `Allow` or `Disallow` rules, keep it in `src/pages/` and make its `Sitemap:` line name the new site's `sitemap.xml`. If `sitemap.xml` holds anything Bascik cannot generate, keep it there too. Bascik publishes both as they are and needs no `generate` flag (before 1.4.0 it also prints a warning that you can ignore).
 4. Exclude redirect-only pages from the generated sitemap with `<meta name="bascik-sitemap" content="exclude">`.
 
 A copied `sitemap.xml` looks correct but freezes the sitemap at the old URL list forever.
