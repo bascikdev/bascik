@@ -1,9 +1,14 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import adapter from "./index.ts";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdir, rm, readFile, writeFile } from "node:fs/promises";
 import type { SiteGraph } from "@bascik/bascik/adapter";
+
+// Each test bundles a Worker one to three times, which can pass the 5 second
+// default on a busy machine. A test over its limit keeps running and leaves its
+// CLOUDFLARE_WORKER_NAME in the environment for the next one.
+vi.setConfig({ testTimeout: 60_000 });
 
 describe("cloudflare adapter definition and execution", () => {
   it.each(["workers", "pages"])(
