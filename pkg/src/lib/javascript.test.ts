@@ -3155,6 +3155,43 @@ describe("prefixElementAttribute – custom properties in style attributes", () 
     );
   });
 
+  it("keeps markup shown as text in a <textarea> or a stylesheet as written", () => {
+    const sample = '<path fill="var(--size)">';
+    const result = prefixElementAttribute(
+      makeComponent(
+        `<textarea>${sample}</textarea><style>.b { --size: 1; content: '${sample}' }</style>`,
+      ),
+      "class",
+      "test1234",
+    );
+    expect(result.fileContent).toBe(`<textarea>${sample}</textarea>`);
+    expect(result.cssFileContent).toContain(`content: '${sample}'`);
+  });
+
+  it("renames them in markup whose quotes the script's string escapes", () => {
+    const source = (name: string) =>
+      String.raw`<b></b><script>el.innerHTML = "<path title=\"a > b\" fill=\"var(${name}, red)\" style=\"${name}: 1; color: var(${name})\" />";</script>`;
+    const result = prefixElementAttribute(
+      makeComponent(source("--size"), ".a { --size: red }"),
+      "class",
+      "test1234",
+    );
+    expect(result.fileContent).toBe(source(css("size")));
+  });
+
+  it.each(["class", "id", "name"] as const)(
+    "leaves a %s in escaped quotes as written, as Compatibility says",
+    (attribute) => {
+      const script = String.raw`<script>el.innerHTML = "<i class=\"a\" id=\"a\" name=\"a\"></i>";</script>`;
+      const result = prefixElementAttribute(
+        makeComponent(`<b class="a"></b>${script}`, ".a { color: red }"),
+        attribute,
+        "test1234",
+      );
+      expect(result.fileContent).toContain(script);
+    },
+  );
+
   it("renames them in markup a script's string holds, not in its code", () => {
     const source = (name: string) =>
       `<b></b><script>if (i<a && ok) { const style = "--size: 1"; } el.innerHTML = '<path fill="var(${name})" />'; el.setAttribute("fill", "var(--size)");</script>`;

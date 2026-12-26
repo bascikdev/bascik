@@ -37,8 +37,8 @@ describe("scopeCustomPropertiesInTag", () => {
     expect(inTag("<path\n  fill='var( --paint )'\n/>")).toBe(
       "<path\n  fill='var( --S-paint )'\n/>",
     );
-    expect(inTag('<PATH FILL = "var(--paint)">')).toBe(
-      '<PATH FILL = "var(--S-paint)">',
+    expect(inTag('<PATH FILL = "VAR(--paint)">')).toBe(
+      '<PATH FILL = "VAR(--S-paint)">',
     );
     expect(
       inTag(
@@ -62,8 +62,12 @@ describe("scopeCustomPropertiesInTag", () => {
     '<rect fill="var(--Paint)">',
     '<rect fill="url(#--paint)" stroke="url(var(--paint))">',
     "<rect fill>",
-    // A quote escaped in a script's string.
-    '<rect fill=\\"var(--paint)\\">',
+    // A string in the value is text, in either kind of quote.
+    `<p style='content: "var(--paint)"'>`,
+    `<p style="content: 'var(--paint)'">`,
+    // A value a script's code picks.
+    `<rect fill="\${on ? 'var(--paint)' : 'red'}">`,
+    '<rect fill="${on ? "var(--paint)" : "red"}">',
   ])("leaves %s as written", (tag) => {
     expect(inTag(tag)).toBe(tag);
   });
@@ -125,6 +129,15 @@ describe("scopeCustomPropertiesInStyleValue", () => {
   it("keeps strings, urls, escapes and longer names as written", () => {
     const value = String.raw`content: 'var(--paint)'; --paint-3: 1; --é--paint: 2; \--paint: 3; background: url( var(--paint) )`;
     expect(scopeCustomPropertiesInStyleValue(value, scoped)).toBe(value);
+  });
+
+  it("reads an escaped quote as a character, not as the start of a string", () => {
+    expect(
+      scopeCustomPropertiesInStyleValue(
+        String.raw`--mark: \"; color: var(--paint); content: "a"`,
+        scoped,
+      ),
+    ).toBe(String.raw`--mark: \"; color: var(--S-paint); content: "a"`);
   });
 });
 

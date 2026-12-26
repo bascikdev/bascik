@@ -100,10 +100,11 @@ export const scopeCustomPropertiesInTag = (
   const isSvg = SVG_ELEMENTS.has(tagName);
   let result = "";
   let cursor = 0;
-  for (const { name, valueStart, valueEnd } of scanWholeAttributes(tag)) {
-    // A value that starts with `\` is an escaped quote in a script's string
-    // (`"<g fill=\"...\">"`), whose end this scan cannot see.
-    if (valueStart === -1 || tag[valueStart] === "\\") continue;
+  // In a script's string the quotes can be escaped (`"<g fill=\"...\">"`). The
+  // scan reads them as quotes; the offsets stay those of `tag`.
+  const quotes = tag.replace(/\\(?=["'])/g, " ");
+  for (const { name, valueStart, valueEnd } of scanWholeAttributes(quotes)) {
+    if (valueStart === -1) continue;
     if (
       name.toLowerCase() !== "style" &&
       !(isSvg && isPresentationAttribute(name))
