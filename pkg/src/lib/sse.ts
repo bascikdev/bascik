@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import type { BascikResponse } from "./server.ts";
 import {
   nativeClock,
@@ -23,6 +24,15 @@ export interface SseClient {
   id: number;
   res: BascikResponse;
   openPagePath?: string | null;
+  /** Whether the tab shows the errors of this page, named by its source file. */
+  showsErrorsOf: (sourcePath: string) => boolean;
+  /** The source files (resolved paths) whose errors were sent to the tab since it loaded. */
+  shownErrorsOf: Set<string>;
+  /**
+   * The tab's page was stored while the tab shows an error of its file. The
+   * tab reloads when that build ends: see `broadcastError` for one that fails.
+   */
+  hasNewerPage: boolean;
   isDraining: boolean;
   lastActive: number;
   /** Bound to keep `isDraining` in sync with a single drain subscription. */
@@ -87,7 +97,10 @@ export class SseManager {
    * again, so the page reloads.
    */
   public readonly boot = crypto.randomUUID().replaceAll("-", "");
-  private buildErrorListener: (errPayload: SseBuildError) => void;
+  private buildErrorListener: (
+    errPayload: SseBuildError,
+    pages?: string[],
+  ) => void;
 
   constructor(options: SseManagerOptions = {}) {
     this.heartbeatIntervalMs =
@@ -96,9 +109,9 @@ export class SseManager {
     this.clock = options.clock ?? nativeClock;
     // One owner for error publication. The server no longer registers a
     // broadcast handler per connection; the manager subscribes once and routes
-    // a build-error to every live client.
-    this.buildErrorListener = (errPayload: SseBuildError) => {
-      this.broadcastError(errPayload);
+    // a build-error to the clients it concerns.
+    this.buildErrorListener = (errPayload, pages) => {
+      this.broadcastError(errPayload, pages);
     };
     eventEmitter.on("build-error", this.buildErrorListener);
     this.startHeartbeat();
@@ -115,11 +128,13 @@ export class SseManager {
   /**
    * `version` is the stored version of the client's page, sent with the
    * connected message so a page that loaded before its rebuild reloads.
+   * `showsErrorsOf` limits page errors to the client's own page.
    */
   public addClient(
     res: BascikResponse,
     openPagePath?: string | null,
     version?: string | null,
+    showsErrorsOf: SseClient["showsErrorsOf"] = () => true,
   ): SseClient | null {
     if (this.destroyed) {
       return null;
@@ -150,6 +165,9 @@ export class SseManager {
       id: this.nextClientId++,
       res,
       openPagePath: openPagePath ?? null,
+      showsErrorsOf,
+      shownErrorsOf: new Set(),
+      hasNewerPage: false,
       isDraining: false,
       lastActive: this.clock.now(),
       drainListener: () => {},
@@ -244,12 +262,38 @@ export class SseManager {
     }
   }
 
-  public broadcastError(error: SseBuildError): void {
+  public sendReload(client: SseClient): void {
+    client.shownErrorsOf.clear();
+    client.hasNewerPage = false;
+    this.send(client, `data: reload ${this.getNextGeneration()}\n\n`);
+  }
+
+  /** `pages` are the source files of the pages it is about, if any. */
+  public sendError(
+    client: SseClient,
+    error: SseBuildError,
+    pages: string[] = [],
+  ): void {
+    for (const page of pages) client.shownErrorsOf.add(resolve(page));
+    this.send(client, `event: build-error\ndata: ${JSON.stringify(error)}\n\n`);
+  }
+
+  /**
+   * Sends an error to the tabs that show one of `pages`, the source files of
+   * the pages it stopped: those tabs reload when the page is mended, which
+   * takes the overlay away. An error that is not about pages (an exec
+   * script) goes to every tab.
+   *
+   * A tab whose own page was stored by the build that failed reloads instead,
+   * and is told the error, which still stands, when it connects again.
+   */
+  public broadcastError(error: SseBuildError, pages?: string[]): void {
     if (this.destroyed) return;
-    const payload = JSON.stringify(error);
-    const message = `event: build-error\ndata: ${payload}\n\n`;
     for (const client of this.clients.values()) {
-      this.send(client, message);
+      const shown = pages?.filter(client.showsErrorsOf);
+      if (shown?.length === 0) continue;
+      if (shown && client.hasNewerPage) this.sendReload(client);
+      else this.sendError(client, error, shown);
     }
   }
 

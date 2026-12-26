@@ -84,6 +84,8 @@ vi.mock("./mem.js", () => ({
     getPageExact: vi.fn(),
     trackOpenPage: vi.fn(),
     untrackOpenPage: vi.fn(),
+    buildErrors: vi.fn(() => []),
+    hasBuildError: vi.fn(() => false),
     isBooting: false,
     setBootingDone: vi.fn(),
   },
@@ -165,17 +167,6 @@ vi.mock("./server-scripts.js", () => {
   };
 });
 
-vi.mock("./paths.js", () => ({
-  // Faithful port of the real getHttpPath so is404Page logic is genuinely
-  // exercised: pages/404.html → /404, pages/blog/index.html → /blog/.
-  getHttpPath: vi.fn((p: string) =>
-    p
-      .replace(/^pages/, "")
-      .replace(/\.html$/, "")
-      .replace(/\/index$/, "/"),
-  ),
-}));
-
 vi.mock("./mime.js", () => ({
   MIME_MAP: new Map([
     [".css", "text/css; charset=utf-8"],
@@ -186,6 +177,7 @@ vi.mock("./mime.js", () => ({
 
 // ─── Imports (after mocks) ────────────────────────────────────────────────────
 
+import { resolve } from "node:path";
 import { startHttp2Server } from "./http2.ts";
 import {
   getSseManager,
@@ -202,7 +194,7 @@ import {
 } from "./live-reload.ts";
 import { getHttpPath } from "./paths.ts";
 import { BascikConfig } from "./config.ts";
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { stat, readFile, access, open } from "node:fs/promises";
 import { Readable, Writable } from "node:stream";
 import {
@@ -218,6 +210,8 @@ const mockMem = mem as unknown as {
   getPageExact: ReturnType<typeof vi.fn>;
   trackOpenPage: ReturnType<typeof vi.fn>;
   untrackOpenPage: ReturnType<typeof vi.fn>;
+  buildErrors: ReturnType<typeof vi.fn>;
+  hasBuildError: ReturnType<typeof vi.fn>;
   isBooting: boolean;
   setBootingDone: ReturnType<typeof vi.fn>;
 };
@@ -540,7 +534,7 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
       stream.write.mock.calls
         .map((call: any[]) => String(call[0]))
         .filter((message: string) => message.startsWith(start));
-    return { sent };
+    return { sent, stream };
   };
 
   // A page's referrer policy can leave only the origin in the Referer, and the
@@ -588,6 +582,250 @@ describe("startHttp2Server – SSE live-reload (/bascik-live-reload)", () => {
       log.mockRestore();
       error.mockRestore();
     }
+  });
+
+  // Another page's error would cover a page that works.
+  describe("the error of a page whose build failed", () => {
+    const BOOKS = "src/pages/books.html";
+    const TEMPLATE = "src/pages/books/[slug].html";
+    const ERROR = "event: build-error";
+    const failNow = (source: string) => {
+      const [, handler] = mockEventEmitter.on.mock.calls.find(
+        (c: any[]) => c[0] === "build-error",
+      ) as [string, (error: { message: string }, pages: string[]) => void];
+      handler({ message: "Broken" }, [resolve(source)]);
+    };
+    const stored = (pages: Record<string, string>) =>
+      mockMem.getPageExact.mockImplementation((path: string) =>
+        Object.hasOwn(pages, path)
+          ? makePage({
+              relativePagePath: `pages${path}.html`,
+              absolutePagePath: pages[path],
+            })
+          : undefined,
+      );
+    beforeEach(() =>
+      stored({
+        "/books": BOOKS,
+        "/books/emma": TEMPLATE,
+        "/books/new": "src/pages/books/new.html",
+        "/authors": "src/pages/authors.html",
+        "/404": "src/pages/404.html",
+        "/500": "src/pages/500.html",
+      }),
+    );
+    afterEach(() => {
+      mockMem.buildErrors.mockReset().mockReturnValue([]);
+      mockMem.hasBuildError.mockReset().mockReturnValue(false);
+    });
+
+    const tabs: [tab: string, query: string, source: string, errors: number][] =
+      [
+        ["on the page", "page=/books&at=/books", BOOKS, 1],
+        ["on another page", "page=/authors&at=/authors", BOOKS, 0],
+        [
+          "on a page its template made",
+          "page=/books/emma&at=/books/emma",
+          TEMPLATE,
+          1,
+        ],
+        ["on a 500 page in its place", "page=/500&at=/books", BOOKS, 1],
+        ["on a 500 page in another's place", "page=/500&at=/authors", BOOKS, 0],
+        [
+          "on the 404 page where it was never built",
+          "page=/404&at=/new",
+          "src/pages/new.html",
+          1,
+        ],
+        [
+          "on the 404 page where its template was never built",
+          "page=/404&at=/books/persuasion",
+          TEMPLATE,
+          1,
+        ],
+        ["on the 404 page elsewhere", "page=/404&at=/new", BOOKS, 0],
+        ["that names no page", "", BOOKS, 1],
+        ["that names its page and no address", "page=/books", BOOKS, 1],
+        [
+          "on a page of its own where a template has the same address",
+          "page=/books/new&at=/books/new",
+          TEMPLATE,
+          0,
+        ],
+      ];
+    it.each(tabs)(
+      "reaches a tab %s: %s",
+      async (_tab, query, source, errors) => {
+        const { sent } = await connect(query);
+        failNow(source);
+        expect(sent(ERROR)).toHaveLength(errors);
+      },
+    );
+
+    it.each(tabs)(
+      "is shown to a tab that opens later %s: %s",
+      async (_tab, query, source, errors) => {
+        mockMem.buildErrors.mockReturnValue([
+          [resolve(source), { message: "Broken" }],
+        ]);
+        const { sent } = await connect(query);
+        expect(sent(ERROR)).toHaveLength(errors);
+      },
+    );
+
+    describe("stands until a build of its file has ended well", () => {
+      const RELOAD = "data: reload";
+      beforeEach(() => {
+        vi.mocked(existsSync).mockReturnValue(true);
+      });
+      afterEach(() => {
+        vi.mocked(existsSync).mockReturnValue(false);
+      });
+      const fire = (event: string, payload?: unknown) => {
+        for (const [name, handler] of mockEventEmitter.on.mock.calls)
+          if (name === event) handler(payload);
+      };
+      /** `source` fails while the tab is open, or did before it opened. */
+      const tabShowing = async (query: string, source: string) => {
+        mockMem.hasBuildError.mockImplementation(
+          (file: string) => resolve(file) === resolve(source),
+        );
+        mockMem.buildErrors.mockReturnValue([
+          [resolve(source), { message: "Broken" }],
+        ]);
+        const tab = await connect(query);
+        expect(tab.sent(ERROR)).toHaveLength(1);
+        return tab;
+      };
+      /** All pages of every file are stored. */
+      const mend = () => {
+        mockMem.hasBuildError.mockReturnValue(false);
+        fire("file-built");
+      };
+
+      it.each([
+        ["on a page of the template", "page=/books/emma&at=/books/emma"],
+        ["on the 404 page", "page=/404&at=/books/persuasion"],
+        // Served where the site has no 404 page of its own (server.test.ts).
+        ["on the page that says it did not build", "boot=1&at=/books/emma"],
+      ])("reloads a tab %s once, then", async (_tab, query) => {
+        const { sent } = await tabShowing(query, TEMPLATE);
+        // The first page of the template, and a build of another file.
+        fire("page-stored", { relativePagePath: "pages/books/emma.html" });
+        fire("transpiled", { relativePagePath: "pages/books/emma.html" });
+        fire("file-built");
+        expect(sent(RELOAD)).toHaveLength(0);
+        mend();
+        fire("file-built");
+        expect(sent(RELOAD)).toHaveLength(1);
+      });
+
+      it("reloads a tab that was told while it was open", async () => {
+        const { sent } = await connect("page=/books&at=/books");
+        failNow(BOOKS);
+        mend();
+        expect(sent(RELOAD)).toHaveLength(1);
+      });
+
+      // A compile's reloads can be held until its end, after the mending.
+      it("reloads once for a held reload and the mending", async () => {
+        const { sent } = await tabShowing("page=/books&at=/books", BOOKS);
+        mockMem.hasBuildError.mockReturnValue(false);
+        fire("transpiled", { relativePagePath: "pages/books.html" });
+        fire("file-built");
+        expect(sent(RELOAD)).toHaveLength(1);
+      });
+
+      it.each([
+        ["on that page", "page=/books/emma&at=/books/emma", 1],
+        ["on the page that says it did not build", "boot=1&at=/books/emma", 1],
+        ["on another page of the template", "page=/404&at=/books/evelina", 0],
+      ])(
+        "reloads a tab %s when a build that stored the page fails, and tells it the error when it connects again",
+        async (_tab, query, reloads) => {
+          const { sent } = await tabShowing(query, TEMPLATE);
+          fire("page-stored", { relativePagePath: "pages/books/emma.html" });
+          fire("transpiled", { relativePagePath: "pages/books/emma.html" });
+          expect(sent(RELOAD)).toHaveLength(0);
+          failNow(TEMPLATE);
+          expect(sent(RELOAD)).toHaveLength(reloads);
+          expect(sent(ERROR)).toHaveLength(2 - reloads);
+          // A failed build with nothing new for the tab.
+          failNow(TEMPLATE);
+          expect(sent(RELOAD)).toHaveLength(reloads);
+        },
+      );
+
+      it("an error that is not about pages does not end the wait", async () => {
+        const { sent } = await tabShowing(
+          "page=/books/emma&at=/books/emma",
+          TEMPLATE,
+        );
+        fire("transpiled", { relativePagePath: "pages/books/emma.html" });
+        fire("build-error", { message: "An exec script failed" });
+        expect(sent(RELOAD)).toHaveLength(0);
+        expect(sent(ERROR)).toHaveLength(2);
+      });
+
+      // The other pages are built again after the delete: a tab that reloaded
+      // at the first of them would reload again for its new 404 page.
+      it("or until its file is deleted and the other pages are built again", async () => {
+        const { sent } = await tabShowing("page=/books&at=/books", BOOKS);
+        vi.mocked(existsSync).mockReturnValue(false);
+        mend();
+        expect(sent(RELOAD)).toHaveLength(0);
+        fire("file-removed", "src/pages/authors.html");
+        expect(sent(RELOAD)).toHaveLength(0);
+        fire("file-removed", BOOKS);
+        fire("file-removed", BOOKS);
+        expect(sent(RELOAD)).toHaveLength(1);
+      });
+
+      it("a file that is back and fails again keeps its error", async () => {
+        const { sent } = await tabShowing("page=/books&at=/books", BOOKS);
+        fire("file-removed", BOOKS);
+        expect(sent(RELOAD)).toHaveLength(0);
+      });
+
+      it("reloads no tab that shows no error", async () => {
+        const { sent } = await connect("page=/404&at=/books/persuasion");
+        fire("transpiled", { relativePagePath: "pages/books/emma.html" });
+        fire("file-built");
+        expect(sent(RELOAD)).toHaveLength(0);
+      });
+
+      it("does not keep a tab from a page of another file", async () => {
+        const { sent } = await tabShowing(
+          "page=/404&at=/books",
+          "src/pages/404.html",
+        );
+        fire("transpiled", { relativePagePath: "pages/books.html" });
+        expect(sent(RELOAD)).toHaveLength(1);
+      });
+
+      it("is told to a page that names no page, and leaves it too", async () => {
+        const { sent } = await tabShowing("", BOOKS);
+        mend();
+        expect(sent(RELOAD)).toHaveLength(1);
+      });
+
+      it("the page that says it did not build loads again at once when it was mended before it connected", async () => {
+        const { sent } = await connect("boot=1&at=/books");
+        expect(sent(ERROR)).toHaveLength(0);
+        expect(sent(RELOAD)).toHaveLength(1);
+      });
+
+      it("a tab that closes listens no more", async () => {
+        const { stream } = await connect("page=/books&at=/books");
+        for (const [event, handler] of stream.on.mock.calls)
+          if (event === "close") handler();
+        for (const event of ["file-built", "file-removed"])
+          expect(mockEventEmitter.removeListener).toHaveBeenCalledWith(
+            event,
+            expect.any(Function),
+          );
+      });
+    });
   });
 
   // A 404 or 500 page is shown at another page's address.

@@ -415,7 +415,7 @@ Build scripts run as isolated Node.js ESM modules during transpilation.
 
 When a build script throws an exception (such as `ENOENT`, a `ReferenceError` from a typo, a syntax error, or a failed network fetch), Bascik intercepts the error and reports it cleanly without crashing the dev server or CLI runner.
 
-In the dev server, the error also appears as an overlay in every open browser, and saving the fix dismisses it:
+In the dev server, the error also appears as an overlay in every open tab of the page that failed, and saving the fix dismisses it:
 
 ![An editor above a browser. A typo in a build script, String changed to Strin, is saved and the browser shows a Bascik Build Error overlay naming the file and the ReferenceError. Restoring the letter and saving dismisses the overlay](/assets/demos/error-overlay@2x.webp)
 

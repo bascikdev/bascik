@@ -12,6 +12,7 @@ import {
 } from "./event-stream.ts";
 import { isExitInProgress } from "./exit-stoppers.ts";
 import { isHeldPublicationCurrent } from "./compilation-events.ts";
+import { pagesOfFailure } from "./page-diagnostics.ts";
 import {
   nativeClock,
   type FrameworkClock,
@@ -48,6 +49,8 @@ export const createSourceCycle = (options: {
    * is what the hold exists to wait for. A tab showing a page can then reload as soon as that page is ready.
    */
   publishEarly?: (event: string, payload: unknown) => boolean;
+  /** Called after a cycle, failed or not, unless an edit already waits for the next one. */
+  onSettled?: () => void;
 }) => {
   const clock = options.clock ?? nativeClock;
   const pending = new Set<string>();
@@ -63,12 +66,16 @@ export const createSourceCycle = (options: {
     // A failing exec script is named by its entry. A compile failure may carry the file and line of the
     // build script that threw, found through the wrappers the compile scope puts around it.
     const location = entry ? undefined : locateBuildError(error);
-    options.emitter.emit("build-error", {
-      code: entry ? "exec" : errorCodeOf(error),
-      message: error instanceof Error ? error.message : String(error),
-      file: entry?.script,
-      ...(location ?? {}),
-    });
+    options.emitter.emit(
+      "build-error",
+      {
+        code: entry ? "exec" : errorCodeOf(error),
+        message: error instanceof Error ? error.message : String(error),
+        file: entry?.script,
+        ...(location ?? {}),
+      },
+      pagesOfFailure(error),
+    );
   };
   const runEntry = async (entry: ExecEntry) => {
     try {
@@ -150,11 +157,13 @@ export const createSourceCycle = (options: {
         for (const entry of matching.filter((entry) => entry.phase === "post"))
           await runEntry(entry);
         if (!hadError && !closed) {
+          // One said again goes to the end: `file-built` is said after each
+          // file, and a tab it reloads must not be reloaded by a later page's
+          // `transpiled` too.
           for (const [event, payload] of publications) {
-            heldPublications.set(`${event}:${JSON.stringify(payload)}`, [
-              event,
-              payload,
-            ]);
+            const key = `${event}:${JSON.stringify(payload)}`;
+            heldPublications.delete(key);
+            heldPublications.set(key, [event, payload]);
           }
           if (pending.size === 0) {
             // A held reload whose page a newer job has claimed since is
@@ -171,6 +180,7 @@ export const createSourceCycle = (options: {
       if (!hadError && !isExitInProgress()) report(error);
     } finally {
       options.emitter.removeListener("build-error", onError);
+      if (pending.size === 0 && !closed) options.onSettled?.();
       // A `rebuild` event for every cycle, failed or not (event-stream.ts).
       if (eventsRecorded())
         emitEvent({

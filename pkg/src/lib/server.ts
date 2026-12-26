@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { listenError } from "./listen-errors.ts";
 import { epochNow, liveReloadVersionOf, stampServedAt } from "./live-reload.ts";
@@ -92,7 +93,11 @@ import {
 } from "./host-guard.ts";
 import { setUnhandledRejectionPolicy } from "./crash-policy.ts";
 import { isApiPathname } from "./api-routes.ts";
-import { InvalidApiPathError, isPrivatePathname } from "./route-matching.ts";
+import {
+  InvalidApiPathError,
+  isPrivatePathname,
+  routeCouldServe,
+} from "./route-matching.ts";
 import {
   resolveResponseSecurity,
   type ResponseSecurity,
@@ -1280,10 +1285,35 @@ export const createRequestHandler = () => {
           (shownPath === "/500" ? mem.getPageExact("/404") : undefined);
         const addressPage = findAddressPage();
 
+        const openPaths = new Set(
+          [shownPath, addressPath].filter((path) => path !== null),
+        );
+        // An address with no page has a page file that could make it: one
+        // whose first build failed, or a template.
+        const couldBeAtAddress = (sourcePath: string): boolean =>
+          addressPath !== null &&
+          !findAddressPage() &&
+          routeCouldServe(getHttpPath(sourcePath), addressPath);
+        // A tab shows the errors of its own page, and no others: another
+        // page's error would cover a page that works. An error page shows
+        // those of the page it stands in for, and a tab that names no page
+        // shows every error.
+        const showsErrorsOf = (sourcePath: string): boolean =>
+          openPaths.size === 0 ||
+          [
+            shownPath ? mem.getPageExact(shownPath) : undefined,
+            findAddressPage(),
+          ].some(
+            (page) =>
+              page && resolve(page.absolutePagePath) === resolve(sourcePath),
+          ) ||
+          couldBeAtAddress(sourcePath);
+
         const client = sseManager.addClient(
           res,
           shownPath ?? addressPath,
           shownPage ? liveReloadVersionOf(shownPage.content.toString()) : null,
+          showsErrorsOf,
         );
         if (!client) {
           // The manager was destroyed (shutdown) or filled between the check
@@ -1293,9 +1323,6 @@ export const createRequestHandler = () => {
         }
         // Tracked only once the client is registered, so every trackOpenPage
         // is paired with the untrackOpenPage in the close handler below.
-        const openPaths = new Set(
-          [shownPath, addressPath].filter((path) => path !== null),
-        );
         for (const path of openPaths) mem.trackOpenPage(path);
 
         // An error page that connects after the page it stands in for was
@@ -1328,21 +1355,54 @@ export const createRequestHandler = () => {
           );
         };
 
+        const sendReload = () => sseManager.sendReload(client);
+
+        // A stored page reloads its tab. While the tab shows an error of the
+        // page's file, the end of the file's build does: a good one through
+        // `fileBuiltHandler` below, a failed one in `broadcastError`.
+        const showStoredPage = (
+          relativePagePath: string,
+          reload: () => void,
+        ): void => {
+          if (!isOpenPage(relativePagePath)) return;
+          const file = mem.getPageExact(
+            getHttpPath(relativePagePath),
+          )?.absolutePagePath;
+          if (file && client.shownErrorsOf.has(resolve(file)))
+            client.hasNewerPage = true;
+          else reload();
+        };
+
         const eventHandler = ({
           relativePagePath,
         }: {
           relativePagePath: string;
         }) => {
-          if (res.destroyed) return;
-          if (!isOpenPage(relativePagePath)) return;
-          const gen = sseManager.getNextGeneration();
-          sseManager.send(client, `data: reload ${gen}\n\n`);
+          if (!res.destroyed) showStoredPage(relativePagePath, sendReload);
+        };
+
+        // An error stands until a build of its file has ended well, all of
+        // its pages stored; every tab that shows it then reloads once. It ends
+        // with a deleted file too, once the other pages are built again: a tab
+        // that reloaded before that would reload again for its new 404 page.
+        const fileBuiltHandler = () => {
+          if (
+            [...client.shownErrorsOf].some(
+              (file) => !mem.hasBuildError(file) && existsSync(file),
+            )
+          )
+            sendReload();
+        };
+        const fileRemovedHandler = (pagePath: string) => {
+          if (
+            client.shownErrorsOf.has(resolve(pagePath)) &&
+            !mem.hasBuildError(pagePath)
+          )
+            sendReload();
         };
 
         const assetChangedHandler = () => {
-          if (res.destroyed) return;
-          const gen = sseManager.getNextGeneration();
-          sseManager.send(client, `data: reload ${gen}\n\n`);
+          if (!res.destroyed) sendReload();
         };
 
         // A boot page reloads once, into the real page. The first signal wins
@@ -1357,8 +1417,7 @@ export const createRequestHandler = () => {
           eventEmitter.removeListener("asset-changed", assetChangedHandler);
           eventEmitter.removeListener("boot-done", bootDoneHandler);
           eventEmitter.removeListener("page-stored", pageStoredHandler);
-          const gen = sseManager.getNextGeneration();
-          sseManager.send(client, `data: reload ${gen}\n\n`);
+          sendReload();
         };
 
         // Reload boot pages when the initial scan finishes. This also covers a
@@ -1376,8 +1435,7 @@ export const createRequestHandler = () => {
         }: {
           relativePagePath: string;
         }) => {
-          if (!isOpenPage(relativePagePath)) return;
-          sendBootReload();
+          showStoredPage(relativePagePath, sendBootReload);
         };
 
         // A page already in memory during boot is served for real, and the
@@ -1391,6 +1449,8 @@ export const createRequestHandler = () => {
         const pageInMemory = (shownPage ?? addressPage) !== undefined;
 
         eventEmitter.on("transpiled", eventHandler);
+        eventEmitter.on("file-built", fileBuiltHandler);
+        eventEmitter.on("file-removed", fileRemovedHandler);
         eventEmitter.on("asset-changed", assetChangedHandler);
         if (isBootReloadConnection || !pageInMemory)
           eventEmitter.on("boot-done", bootDoneHandler);
@@ -1405,12 +1465,20 @@ export const createRequestHandler = () => {
           // balanced. Only the reload listeners are per-connection here.
           sseManager.removeClient(client.id);
           eventEmitter.removeListener("transpiled", eventHandler);
+          eventEmitter.removeListener("file-built", fileBuiltHandler);
+          eventEmitter.removeListener("file-removed", fileRemovedHandler);
           eventEmitter.removeListener("asset-changed", assetChangedHandler);
           eventEmitter.removeListener("boot-done", bootDoneHandler);
           eventEmitter.removeListener("page-stored", pageStoredHandler);
         });
 
-        if (isBootReloadConnection && !res.destroyed) {
+        // A tab that opens a page while its last build stands failed was not
+        // there when the error went out, and shows the content from before,
+        // or, when the page has never built, the page that says so.
+        const standingErrors = mem
+          .buildErrors()
+          .filter(([sourcePath]) => showsErrorsOf(sourcePath));
+        if (isBootReloadConnection && standingErrors.length === 0) {
           // Boot already finished, or this page landed in memory between the
           // boot page being served and its SSE connection arriving: nothing
           // further will announce it, so reload now.
@@ -1419,11 +1487,11 @@ export const createRequestHandler = () => {
           // of reloading into a 404. The next stored page reloads this tab.
           const bootFailure = getBootFailure();
           if (bootFailure && !pageInMemory)
-            sseManager.send(
-              client,
-              `event: build-error\ndata: ${JSON.stringify(bootFailure)}\n\n`,
-            );
+            sseManager.sendError(client, bootFailure);
           else if (!mem.isBooting || pageInMemory) sendBootReload();
+        } else {
+          for (const [sourcePath, buildError] of standingErrors)
+            sseManager.sendError(client, buildError, [sourcePath]);
         }
         return;
       }
@@ -1445,6 +1513,19 @@ export const createRequestHandler = () => {
         return res.end("Not Found");
       }
 
+      const sendBootPage = (failed: boolean) => {
+        res.respond(responseStatus, {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          ...secHeaders,
+        });
+        const bootPage = getBootPageHtml(
+          withBasePath("/bascik-live-reload?boot=1", BascikConfig.base),
+          failed,
+        );
+        return res.end(isHead ? undefined : bootPage);
+      };
+
       // During the initial transpile in dev mode, serve a boot page instead of 404 for any page
       // that has not yet finished transpiling into memory.
       if (
@@ -1453,18 +1534,24 @@ export const createRequestHandler = () => {
         !BascikConfig.isProdServer
       ) {
         responseStatus = 200;
-        res.respond(200, {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "no-store",
-          ...secHeaders,
-        });
-        const bootPage = getBootPageHtml(
-          withBasePath("/bascik-live-reload?boot=1", BascikConfig.base),
-        );
-        return res.end(isHead ? undefined : bootPage);
+        return sendBootPage(false);
       }
 
       const page = exactPage ?? mem.getPage(pathname);
+
+      // A page that has never built, on a site with no 404 page to show its
+      // error on: the boot page shows it, and reloads when it is mended.
+      if (
+        !page &&
+        mem
+          .buildErrors()
+          .some(([sourcePath]) =>
+            routeCouldServe(getHttpPath(sourcePath), toPagePath(pathname)),
+          )
+      ) {
+        responseStatus = 500;
+        return sendBootPage(true);
+      }
 
       if (!page) {
         responseStatus = 404;

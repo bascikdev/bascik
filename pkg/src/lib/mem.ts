@@ -12,6 +12,7 @@ import { epochNow } from "./live-reload.ts";
 import { makeEtag } from "./names.ts";
 import type { ComponentManifest } from "./component-manifest-file.ts";
 import type { StoredPage } from "./stored-page.ts";
+import type { SseBuildError } from "./sse.ts";
 
 export const getBrotliQuality = (
   config: { isBuild?: boolean; isProdServer?: boolean } = BascikConfig,
@@ -50,11 +51,11 @@ class MemoryStore {
    * later add/change of that missing helper rebuilds the page without needing a
    * full rebuild. Keyed by dep path -> set of absolute page paths. */
   #failedDependencies: Map<string, Set<string>>;
-  /** Pages whose last dev build failed (finding 40), keyed by resolved path, valued by the path
-   * the batch used, so a rebuild names the page as the other indexes do. A page that fails
+  /** Pages whose last dev build failed (finding 40), keyed by resolved path. `pagePath` is the path
+   * the job used, so a rebuild names the page as the other indexes do. A page that fails
    * during component expansion is never stored, so no component index names it; a component
-   * edit rebuilds these instead. */
-  #failedPages: Map<string, string>;
+   * edit rebuilds these instead. `buildError` is what a tab that opens the page is shown. */
+  #failedPages: Map<string, { pagePath: string; buildError?: SseBuildError }>;
   /** HTTP paths of pages with an active SSE live-reload connection, with connection counts. */
   #openPages: Map<string, number>;
   #dirtyPages: Set<string>;
@@ -124,7 +125,6 @@ class MemoryStore {
     cspHashes,
   }: StorePageArgs): Promise<void> {
     const httpPath = getHttpPath(relativePagePath);
-    this.#failedPages.delete(resolve(absolutePagePath));
 
     const buffer = Buffer.isBuffer(pageContent)
       ? pageContent
@@ -343,17 +343,41 @@ class MemoryStore {
     });
     this.#files.delete(httpPath);
     this.clearFailedDependencies(page.absolutePagePath);
-    this.#failedPages.delete(resolve(page.absolutePagePath));
   }
 
-  /** Records that the page's last dev build failed, so a component edit rebuilds it. */
-  recordFailedPage(pagePath: string): void {
-    this.#failedPages.set(resolve(pagePath), pagePath);
+  /**
+   * Records that a dev build of the page failed, so a component edit rebuilds it. Without a
+   * `buildError` (a newer job has the page) the error already recorded, if any, stays.
+   */
+  recordFailedPage(pagePath: string, buildError?: SseBuildError): void {
+    const key = resolve(pagePath);
+    this.#failedPages.set(key, {
+      pagePath,
+      buildError: buildError ?? this.#failedPages.get(key)?.buildError,
+    });
+  }
+
+  /** A build of the page's file has ended well, all of its pages stored: nothing is left to mend. */
+  forgetFailedPage(pagePath: string): void {
+    this.#failedPages.delete(resolve(pagePath));
+  }
+
+  /** Whether the page's last error still waits to be mended. */
+  hasBuildError(pagePath: string): boolean {
+    return this.#failedPages.get(resolve(pagePath))?.buildError !== undefined;
   }
 
   /** The pages whose last build failed and that have not been removed since. */
   pagesWhoseLastBuildFailed(): string[] {
-    return [...this.#failedPages.values()];
+    return [...this.#failedPages.values()].map(({ pagePath }) => pagePath);
+  }
+
+  /** The error each failed page is waiting to have mended, by the page's source file. */
+  buildErrors(): [pagePath: string, buildError: SseBuildError][] {
+    return [...this.#failedPages.values()].flatMap(
+      ({ pagePath, buildError }): [string, SseBuildError][] =>
+        buildError ? [[pagePath, buildError]] : [],
+    );
   }
 
   pagesThisComponentIsUsedOn(componentName: string): string[] {
