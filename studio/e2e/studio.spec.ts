@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { PORT, PROJECT_PORT } from "../playwright.config.ts";
+import { textHash } from "../src/source.ts";
 import { choose, removeFrames, zoomOf } from "./menu.ts";
 
 const PROJECT = process.env.STUDIO_E2E_PROJECT!;
@@ -54,7 +55,21 @@ async function mcpCall(name: string, args: object): Promise<string> {
   return reply.result.content[0].text;
 }
 
+// A test puts back what it changed as it ends. The next one begins once the
+// dev server serves both pages as their files are: a click on a page drawn
+// from the older text is refused ("changed since this was drawn").
 test.beforeEach(async ({ page }) => {
+  for (const [route, name] of [
+    ["", "index.html"],
+    ["about", "about.html"],
+  ])
+    await expect
+      .poll(async () =>
+        (await fetch(`http://localhost:${PROJECT_PORT}/${route}`)).text(),
+      )
+      .toContain(
+        textHash(readFileSync(join(PROJECT, "src", "pages", name!), "utf8")),
+      );
   await page.goto("/");
   await expect(page.getByTestId("studio-frame")).not.toHaveCount(0);
 });
