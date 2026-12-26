@@ -112,12 +112,16 @@ const DRAWING = "\u25c6";
  * when none is typed in. */
 const typedIn = (frame: Frame) =>
   frame.evaluate(async (drawing) => {
+    // Icons are painted when the browser says that the highlight changed: a
+    // task of its own, which can come after the next frame.
+    for (let frames = 0; frames < 2; frames++) {
+      await new Promise(requestAnimationFrame);
+      await new Promise((resolve) => setTimeout(resolve));
+    }
     const element = document.querySelector(
       '[contenteditable="plaintext-only"]',
     );
     if (!element) return null;
-    // Icons are painted a moment after the highlight changes.
-    await new Promise(requestAnimationFrame);
     const range = getSelection()!.getRangeAt(0);
     const letters: { letter: string; isOn: boolean }[] = [];
     const walk = document.createTreeWalker(
