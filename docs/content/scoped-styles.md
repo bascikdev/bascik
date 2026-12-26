@@ -258,9 +258,9 @@ The same holds for class names a component's script passes to `classList`, `quer
 
 `--var-name` declarations in a component's CSS are automatically scoped. All `var(--var-name)` references within the same file are updated to match, so custom properties stay isolated to their component.
 
-In `style` attributes:
+In `style` attributes, and in the SVG attributes that hold CSS (`fill`, `stroke`, `stop-color` and the other presentation attributes):
 
-- **In the component's template**, the same names are renamed, so a per-element override such as `<li style="--i: 2">` still reaches the scoped `var(--i)`.
+- **In the component's template**, the same names are renamed, so a per-element override such as `<li style="--i: 2">` still reaches the scoped `var(--i)`, and `<path fill="var(--ink)">` takes the component's `--ink`.
 - **On the component tag where a page uses it**, they are not renamed: the attribute belongs to the page, so a property the component declares cannot be overridden from there.
 - **On a custom element tag inside a template**, such as a child component's tag, the attribute is passed through as written: `<child-btn style="--accent: blue">` sets the global `--accent` even when the parent declares an `--accent` of its own, and a child that reads `var(--accent)` without declaring it receives `blue`.
 

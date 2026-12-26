@@ -1,0 +1,72 @@
+<!-- @bascik
+A drawing whose colors are the component's own custom properties, read from
+SVG presentation attributes.
+@prop tone - rust or teal
+@prop tint - A color of the page's, for the last dot
+-->
+<style>
+  .mark {
+    --paint: rgb(200, 0, 0);
+    --line: 6px;
+  }
+  .mark[data-tone="teal"] {
+    --paint: rgb(0, 128, 128);
+  }
+</style>
+<div class="mark" data-bascik-attr-data-tone="tone" data-testid="drawn-mark">
+  <svg viewBox="0 0 120 60" width="120" height="60">
+    <title data-testid="drawn-mark-title">var(--paint)</title>
+    <defs>
+      <linearGradient>
+        <stop stop-color="var(--paint)" data-testid="drawn-mark-stop" />
+      </linearGradient>
+      <filter>
+        <feFlood flood-color="var(--paint)" data-testid="drawn-mark-flood" />
+        <feDiffuseLighting
+          lighting-color="var(--paint)"
+          data-testid="drawn-mark-light"
+        >
+          <feDistantLight />
+        </feDiffuseLighting>
+      </filter>
+    </defs>
+    <rect
+      width="20"
+      height="20"
+      fill="var(--paint)"
+      data-testid="drawn-mark-fill"
+    />
+    <circle
+      r="9"
+      stroke="var(--paint)"
+      stroke-width="var(--line)"
+      data-testid="drawn-mark-stroke"
+    />
+    <g color="var(--paint)">
+      <rect
+        width="9"
+        height="9"
+        fill="currentColor"
+        data-testid="drawn-mark-color"
+      />
+    </g>
+    <circle
+      r="5"
+      data-bascik-attr-flood-color="tint"
+      data-testid="drawn-mark-tint"
+    />
+    <script data-bascik-build>
+      // Assembled here, so only the printed markup holds the attribute.
+      const paint = ["fill", '"var(--paint)"'].join("=");
+      export default () =>
+        `<rect width="4" height="4" ${paint} data-testid="drawn-mark-printed" />`;
+    </script>
+  </svg>
+  <p data-testid="drawn-mark-live"></p>
+</div>
+<script>
+  document.querySelectorAll(".mark").forEach((mark) => {
+    mark.querySelector("p").innerHTML =
+      '<svg width="9" height="9"><rect width="9" height="9" fill="var(--paint)" data-testid="drawn-mark-script" /></svg>';
+  });
+</script>

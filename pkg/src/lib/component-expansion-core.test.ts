@@ -681,6 +681,28 @@ describe.each([true, false])(
       expect(instanceSummary(actual)).toEqual(instanceSummary(viaW));
     });
 
+    // The page's `--paint` and the component's are two properties. Scoping
+    // renames the component's, so a bound reference must keep the page's.
+    it("a var() bound to a presentation attribute names the page's property, before and after scoping", () => {
+      const list: ComponentList = {
+        "v-dot": {
+          fileName: "src/components/v-dot/v-dot.html",
+          fileContent: `<svg><circle fill="var(--paint)" data-bascik-attr-stop-color="tint" data-bascik-attr-r="size" /></svg>`,
+          cssFileContent: ".dot { --paint: red }",
+        },
+      };
+      const html = `<v-dot data-bascik-prop-tint="var(--paint)" data-bascik-prop-size="calc(2 * var( --paint))"></v-dot>`;
+      const viaW = viaWrapper(html, list, PAGE_PATH);
+      const after = viaCore(html, list, PAGE_PATH, freshState(), {
+        injectAttrProps: "after-scope",
+      });
+      expect(viaW.transpiledHtmlBody).toContain(
+        'stop-color="var(--paint)" r="calc(2 * var( --paint))"',
+      );
+      expect(viaW.transpiledHtmlBody).toMatch(/ fill="var\(--b[^)]+\)"/);
+      expect(after.transpiledHtmlBody).toBe(viaW.transpiledHtmlBody);
+    });
+
     it("a fragment href diverges after scoping and rewriteIdRefs restores it through scopedIdNames", () => {
       const html = `<v-card data-bascik-prop-link="#x" data-bascik-prop-t="T"></v-card>`;
       const viaW = viaWrapper(html, componentList(), PAGE_PATH);
