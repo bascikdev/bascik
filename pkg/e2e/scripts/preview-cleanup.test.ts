@@ -4,10 +4,12 @@
  * the fakes do not know fails the test, so nothing asks the internet. The shop
  * alone is tested in shop/tests/preview-resources.test.ts.
  */
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join as path } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import {
   ALIAS_NAMES,
   cleanUp,
@@ -53,6 +55,13 @@ interface World {
   netlifyName?: string;
 }
 
+/** A folder of its own, removed when the test ends. */
+function temporaryFolder(): string {
+  const folder = mkdtempSync(path(tmpdir(), "bascik-preview-cleanup-"));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  return folder;
+}
+
 const preview = (id: string, alias: string): Version => ({
   id,
   annotations: { "workers/message": `Preview ${alias} at ${SHA}` },
@@ -88,6 +97,10 @@ function world(): { all: World; kept: World } {
         {
           id: "text",
           annotations: { "workers/message": `Preview pr-468 at ${SHA} again` },
+        },
+        {
+          id: "text-before",
+          annotations: { "workers/message": `Not a Preview pr-468 at ${SHA}` },
         },
         { id: "bare" },
       ],
@@ -493,6 +506,44 @@ describe("the step's exit code, output and error line", () => {
   });
 });
 
+describe("the step as GitHub starts it", () => {
+  it("writes the result to the file GitHub names", async () => {
+    const file = path(temporaryFolder(), "output");
+    const code = await run(
+      { ...env, GITHUB_OUTPUT: file },
+      { fetchImpl: fakeWorld(world().all).fetchImpl, log: () => {} },
+    );
+    expect(code).toBe(0);
+    const [, result] = /^result=(.+)\n$/.exec(readFileSync(file, "utf8"))!;
+    expect(JSON.parse(result)).toMatchObject({ prs: ["468"], failed: [] });
+  });
+
+  it("starts from the workflow's own checkout and command, and ends red when it cannot remove anything", () => {
+    const workflow = readFileSync(
+      path(repoDir, ".github/workflows/preview-cleanup.yml"),
+      "utf8",
+    );
+    const [, folders] = /sparse-checkout: \|\n((?: {12}\S+\n)+)/.exec(
+      workflow,
+    )!;
+    const [, script] = /run: node (\S+preview-cleanup\.mts)\n/.exec(workflow)!;
+    const checkout = temporaryFolder();
+    for (const folder of folders.trim().split(/\s+/))
+      cpSync(path(repoDir, folder), path(checkout, folder), {
+        recursive: true,
+      });
+    // Without a token it stops before its first request.
+    const { status, stdout, stderr } = spawnSync(process.execPath, [script], {
+      cwd: checkout,
+      env: { PR: "468", GITHUB_REPOSITORY: REPO },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(stdout + stderr).toContain("GITHUB_TOKEN is not set");
+    expect(status).toBe(1);
+  });
+});
+
 describe("the daily run", () => {
   it("removes the leftovers of every closed pull request and leaves the open ones", async () => {
     const { all } = world();
@@ -554,6 +605,16 @@ describe("the daily run", () => {
     expect(silent).toEqual(before);
     expect(changes(fake)).toEqual([]);
     expect(result?.failed.length).toBeGreaterThan(0);
+  });
+});
+
+describe("shop.yml", () => {
+  it("tests the cleanup whenever the shop's own part of it changes", () => {
+    expect(
+      readFileSync(path(repoDir, ".github/workflows/shop.yml"), "utf8"),
+    ).toContain(
+      "run: yarn shop:unit && yarn pkg:unit e2e/scripts/preview-cleanup.test.ts\n",
+    );
   });
 });
 
