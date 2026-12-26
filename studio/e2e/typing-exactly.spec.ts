@@ -1,0 +1,606 @@
+import { expect, test, type Page } from "@playwright/test";
+import { PORT } from "../playwright.config.ts";
+import {
+  bookshop,
+  boxOf,
+  click,
+  doubleClick,
+  highlighted,
+  highlightedExactly,
+  middle,
+  status,
+  view,
+} from "./bookshop.ts";
+
+// What is highlighted on the page is what goes, and nothing else, wherever a
+// drag begins or ends among links, bold, components and pictures, and new words
+// come where the old ones were. (typing-in-frame.js states the rules; words
+// drawn at random are in typing-at-random.spec.ts.)
+
+const PAGE = "src/pages/exactly.html";
+const CARD = "src/components/shelf-card/shelf-card.html";
+const BRAND = "src/components/brand-name/brand-name.html";
+const { files, original, nothingChanged, show } = bookshop(PORT + 90, {
+  [PAGE]: `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Exactly</title>
+    <link rel="stylesheet" href="/css/styles.css" />
+    <!-- All of it is in view. -->
+    <style>
+      main { padding-block: 0; }
+      main > * { margin-block: 4px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>A quiet shop by the river</h1>
+      <p style="padding: 8px 40px"><a href="/a">First button</a> <a href="/b">Second button</a></p>
+      <p>Read <a href="/journal">our journal</a>, or <strong>call us</strong> <em>any day</em> before noon.</p>
+      <p>Welcome to <brand-name></brand-name>, friend of books.</p>
+      <p><crest-mark></crest-mark> opens the sentence.</p>
+      <p>The sentence closes with <crest-mark></crest-mark></p>
+      <shelf-card data-bascik-prop-title="Tidal Letters" data-bascik-prop-author="Mara Lindqvist">Notes from <b>one island</b> a day.</shelf-card>
+      <h2>Meet at <site-name></site-name> tonight</h2>
+      <p>Copyright <this-year></this-year> Harbor shop.</p>
+      <p>Written <by-line></by-line> by hand.</p>
+      <p><star-mark></star-mark><star-mark></star-mark> Rated highly</p>
+      <p>Between <site-name></site-name><this-year></this-year> unsure</p>
+      <p>Silent <no-words></no-words>partner here</p>
+      <button type="button"><svg width="10" height="10"></svg> Ring ahead</button>
+      <p>Na\u00efve caf\u00e9 \u{1F4DA} shelves &copy; always</p>
+      <pre>Mon   nine
+Tue   <site-name></site-name>  zero</pre>
+    </main>
+  </body>
+</html>
+`,
+  [CARD]: `<article data-testid="shelf-card">
+  <h3 data-bascik-prop-title>Untitled</h3>
+  <p>By <b data-bascik-prop-author>someone</b></p>
+  <p><span data-bascik-slot></span></p>
+</article>
+`,
+  [BRAND]: "<strong>Ferry Books</strong>\n",
+  "src/components/crest-mark/crest-mark.html": "<strong>Crest</strong>\n",
+  "src/components/star-mark/star-mark.html": "<b>*</b>\n",
+  "src/components/no-words/no-words.html": "<!-- Nothing yet. -->\n",
+  "src/components/site-name/site-name.html": "Lantern\n",
+  "src/components/this-year/this-year.html": `<script data-bascik-build type="text/typescript">
+  export default () => "2031";
+</script>
+`,
+  "src/components/by-line/by-line.html": "by <b>Ann</b>\n",
+});
+
+const NOT_TYPED =
+  "These words can't be typed here. Ask your assistant to change them.";
+const typing = (page: Page) =>
+  view(page).locator('[contenteditable="plaintext-only"]');
+const press = async (page: Page, ...keys: string[]) => {
+  for (const key of keys) await page.keyboard.press(key);
+};
+
+/** Only this is new in the site's files, now and a little later. */
+async function onlyChanged(page: Page, file: string, from: string, to: string) {
+  const before = original();
+  expect(before[file], `in ${file}`).toContain(from);
+  const after = { ...before, [file]: before[file]!.replace(from, () => to) };
+  await expect.poll(files).toEqual(after);
+  await page.waitForTimeout(300);
+  expect(files()).toEqual(after);
+  await expect(status(page)).toHaveText("");
+}
+
+/** Drag from the first of these words to the last, beginning this many of the
+ * page's pixels before them, or backwards, beginning as many after them. */
+async function drag(
+  page: Page,
+  words: string | [from: string, to: string],
+  { before = 0, back = false } = {},
+) {
+  const [first, last] = typeof words === "string" ? [words, words] : words;
+  const from = await boxOf(page, first);
+  const by = before * from.scale;
+  const to = await boxOf(page, last);
+  const left = [from.x, from.y + from.height / 2] as const;
+  const right = [to.x + to.width, to.y + to.height / 2] as const;
+  await page.mouse.move(
+    ...(back
+      ? ([right[0] + by, right[1]] as const)
+      : ([left[0] - by, left[1]] as const)),
+  );
+  await page.mouse.down();
+  await page.mouse.move(...(back ? left : right), { steps: 12 });
+  await page.mouse.up();
+}
+
+async function threeClicks(page: Page, word: string, pace: number) {
+  await page.mouse.move(...middle(await boxOf(page, word)));
+  for (const clickCount of [1, 2, 3]) {
+    await page.mouse.down({ clickCount });
+    await page.mouse.up({ clickCount });
+    await page.waitForTimeout(pace);
+  }
+}
+
+test.beforeEach(({ page }) => show(page, "exactly.html"));
+
+/* ---- A drag that begins or ends beside what is kept whole ---- */
+
+const WELCOME = "Welcome to <brand-name></brand-name>, friend of books.";
+for (const back of [false, true])
+  for (const before of [0, 2, 4]) {
+    const how = `${before} px ${back ? "after them, backwards" : "before them"}`;
+    const open = (page: Page, words: string) =>
+      drag(page, words, { before, back });
+
+    for (const [act, typed] of [
+      ["Delete", ""],
+      ["new words", "Ana"],
+    ] as const)
+      test(`a card's author, dragged over from ${how}, then ${act}: only that card's author changes`, async ({
+        page,
+      }) => {
+        await open(page, "Mara Lindqvist");
+        await expect(typing(page)).toHaveCount(1);
+        expect(await highlighted(page)).toBe("Mara Lindqvist");
+        await (typed ? page.keyboard.type(typed) : press(page, "Delete"));
+        await press(page, "Enter");
+        await onlyChanged(page, PAGE, "Mara Lindqvist", typed);
+      });
+
+    test(`a component's first word, dragged over from ${how}: what is highlighted goes, where it is written`, async ({
+      page,
+    }) => {
+      await open(page, "Ferry");
+      await expect(typing(page)).toHaveCount(1);
+      const shown = await highlightedExactly(page);
+      expect(shown).toMatch(/^Ferry( B?)?$/);
+      await page.keyboard.type("Quay");
+      await press(page, "Enter");
+      await onlyChanged(page, BRAND, shown, "Quay");
+    });
+
+    test(`words before a component, dragged over from ${how}: only those go`, async ({
+      page,
+    }) => {
+      await open(page, "come to");
+      await expect(typing(page)).toHaveCount(1);
+      const shown = await highlightedExactly(page);
+      expect(shown).toMatch(/^e?l?come to ?$/);
+      await press(page, "Delete", "Enter");
+      await onlyChanged(page, PAGE, shown, "");
+    });
+
+    test(`the last word of a link, dragged over from ${how}: the new word is in the link, when all the old ones were`, async ({
+      page,
+    }) => {
+      await open(page, "journal");
+      await expect(typing(page)).toHaveCount(1);
+      const shown = await highlightedExactly(page);
+      expect(shown).toMatch(/^r? ?journal,?$/);
+      await page.keyboard.type("paper");
+      await press(page, "Enter");
+      const isLinks = !shown.endsWith(",");
+      const left = "our journal".replace(shown.replace(",", ""), "");
+      if (isLinks)
+        return onlyChanged(page, PAGE, "our journal</a>", `${left}paper</a>`);
+      // A space at the end of a link is put after it.
+      const space = /\s*$/.exec(left)![0];
+      const link = left.trimEnd();
+      await onlyChanged(
+        page,
+        PAGE,
+        "our journal</a>,",
+        `${link}</a>${space}paper`,
+      );
+    });
+  }
+
+for (const back of [false, true])
+  test(`a component by itself, dragged over ${back ? "backwards" : "forwards"}: its own words go, in its file`, async ({
+    page,
+  }) => {
+    await drag(page, "Ferry Books", { back });
+    await expect(typing(page)).toHaveCount(1);
+    expect(await highlighted(page)).toBe("Ferry Books");
+    await page.keyboard.type("Harbor Books");
+    await press(page, "Enter");
+    await onlyChanged(page, BRAND, "Ferry Books", "Harbor Books");
+  });
+
+for (const back of [false, true])
+  test(`words on both sides of a component, dragged over ${back ? "backwards" : "forwards"}: it goes with them, and Undo brings all back`, async ({
+    page,
+  }) => {
+    await drag(page, ["come to", "friend"], { back });
+    await expect(typing(page)).toHaveCount(1);
+    expect(await highlighted(page)).toMatch(/^come to Ferry Books ?, friend$/);
+    await press(page, "Delete", "Enter");
+    await onlyChanged(page, PAGE, WELCOME, "Wel of books.");
+    await press(page, "ControlOrMeta+z");
+    await expect.poll(files).toEqual(original());
+  });
+
+test("a drag that begins on an icon, or a few pixels left of a text, highlights its words", async ({
+  page,
+}) => {
+  const box = await boxOf(page, "A quiet");
+  await page.mouse.move(box.x - 6 * box.scale, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width, box.y + box.height / 2, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  await expect(typing(page)).toHaveCount(1);
+  expect(await highlighted(page)).toBe("A quiet");
+  await press(page, "Escape");
+  const icon = (await view(page).locator("button svg").boundingBox())!;
+  const end = await boxOf(page, "Ring");
+  await page.mouse.move(icon.x + 2, icon.y + icon.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + end.width, end.y + end.height / 2, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  await expect(typing(page)).toHaveCount(1);
+  expect(await highlighted(page)).toBe("Ring");
+});
+
+/* ---- Where new words come ---- */
+
+for (const [what, word, typed, from, to] of [
+  ["a link", "journal", "paper", "our journal</a>", "our paper</a>"],
+  ["bold", "us", "them", "call us</strong>", "call them</strong>"],
+  ["italic", "day", "night", "any day</em>", "any night</em>"],
+] as const)
+  for (const way of ["typed over", "deleted, then typed"])
+    test(`the last word of ${what}, ${way}: the new word stays in it`, async ({
+      page,
+    }) => {
+      await doubleClick(page, word);
+      await expect(typing(page)).toHaveCount(1);
+      if (way !== "typed over") await press(page, "Delete");
+      await page.keyboard.type(typed);
+      await press(page, "Enter");
+      await onlyChanged(page, PAGE, from, to);
+    });
+
+for (const [what, word, from, to] of [
+  ["a link types after it", "journal", "our journal</a>", "our journal</a>s"],
+  ["bold types in it", "us", "call us</strong>", "call uss</strong>"],
+] as const)
+  test(`the caret at the end of ${what}`, async ({ page }) => {
+    await doubleClick(page, word);
+    await expect(typing(page)).toHaveCount(1);
+    await press(page, "ArrowRight");
+    await page.keyboard.type("s");
+    await press(page, "Enter");
+    await onlyChanged(page, PAGE, from, to);
+  });
+
+/* ---- Three clicks: the whole text ---- */
+
+for (const pace of [20, 200])
+  for (const [what, word, from] of [
+    ["words before a component", "Welcome", WELCOME],
+    ["words after a component", "friend", WELCOME],
+    [
+      "a component first",
+      "opens",
+      "<crest-mark></crest-mark> opens the sentence.",
+    ],
+    [
+      "a component last",
+      "closes",
+      "The sentence closes with <crest-mark></crest-mark>",
+    ],
+    [
+      "a component of plain text",
+      "Harbor",
+      "Copyright <this-year></this-year> Harbor shop.",
+    ],
+    [
+      "a button with an icon",
+      "ahead",
+      '<svg width="10" height="10"></svg> Ring ahead',
+    ],
+  ] as const)
+    test(`three clicks ${pace} ms apart take the whole text: ${what}`, async ({
+      page,
+    }) => {
+      await threeClicks(page, word, pace);
+      await expect(typing(page)).toHaveCount(1);
+      await page.keyboard.type("New words");
+      await press(page, "Enter");
+      await onlyChanged(page, PAGE, from, "New words");
+    });
+
+test("three clicks beside a card's author take the words on that side, not the author", async ({
+  page,
+}) => {
+  await threeClicks(page, "By", 90);
+  await expect(typing(page)).toHaveCount(1);
+  expect(await highlighted(page)).toBe("By");
+  await page.keyboard.type("Of");
+  await press(page, "Enter");
+  await onlyChanged(page, CARD, "<p>By ", "<p>Of ");
+});
+
+/* ---- What a component draws ---- */
+
+for (const [what, word, typed, from, to] of [
+  [
+    "plain text",
+    "tonight",
+    "today",
+    "</site-name> tonight",
+    "</site-name> today",
+  ],
+  ["plain text, before it", "Meet", "Join", "Meet at", "Join at"],
+  ["a build script's text", "Harbor", "Quay", "Harbor shop", "Quay shop"],
+  ["text beside an element", "Written", "Told", "Written <by", "Told <by"],
+  ["text beside an element, after it", "hand", "post", "by hand", "by post"],
+  ["elements side by side", "highly", "well", "Rated highly", "Rated well"],
+  ["nothing", "partner", "friend", ">partner", ">friend"],
+  ["plain text, in a pre", "zero", "two", "  zero", "  two"],
+] as const)
+  test(`a sentence with a component that draws ${what} is typed in and saved`, async ({
+    page,
+  }) => {
+    await doubleClick(page, word);
+    await expect(typing(page)).toHaveCount(1);
+    expect(await highlighted(page)).toBe(word);
+    await page.keyboard.type(typed);
+    await press(page, "Enter");
+    await onlyChanged(page, PAGE, from, to);
+  });
+
+for (const [what, word] of [
+  ["a component's plain text", "Lantern"],
+  ["a sentence where two components cannot be told apart", "unsure"],
+] as const)
+  test(`${what} is not typed there, and the line says who can change it`, async ({
+    page,
+  }) => {
+    for (const open of [doubleClick, drag]) {
+      await open(page, word);
+      await expect(status(page)).toHaveText(NOT_TYPED);
+      await expect(typing(page)).toHaveCount(0);
+      expect(await highlighted(page)).toBe("");
+      await press(page, "Delete", "x");
+      await expect(status(page)).toHaveText(NOT_TYPED);
+      await click(page, "quiet");
+      await expect(status(page)).toHaveText("");
+    }
+    await nothingChanged(page, 0);
+  });
+
+/* ---- Keys ---- */
+
+for (const [what, open, keys, from, to] of [
+  [
+    "Backspace right after a component highlights it, and the next takes it out",
+    "friend",
+    ["ArrowLeft", "Backspace", "Backspace", "Backspace", "Backspace"],
+    "<brand-name></brand-name>, friend",
+    "friend",
+  ],
+  [
+    "Backspace takes one letter each, an accent and an emoji too",
+    "shelves",
+    ["ArrowLeft", "Backspace", "Backspace", "Backspace", "Backspace"],
+    "caf\u00e9 \u{1F4DA} shelves",
+    "cafshelves",
+  ],
+  [
+    "a word deleted by its key",
+    "quiet",
+    ["ArrowRight", "Alt+Backspace"],
+    "A quiet shop",
+    "A shop",
+  ],
+  [
+    "a line deleted by its key",
+    "shop",
+    ["ArrowLeft", "Meta+Backspace"],
+    "A quiet shop",
+    "shop",
+  ],
+  [
+    "all of a sentence chosen by its key and deleted",
+    "friend",
+    ["ControlOrMeta+a", "Delete"],
+    WELCOME,
+    "",
+  ],
+  [
+    "Shift with the arrows over a component",
+    "friend",
+    ["ArrowLeft", ...Array(4).fill("Shift+ArrowLeft"), "Delete"],
+    "to <brand-name></brand-name>, friend",
+    "to friend",
+  ],
+  [
+    "cut, and pasted two letters on",
+    "quiet",
+    ["ControlOrMeta+x", "ArrowRight", "ArrowRight", "ControlOrMeta+v"],
+    "A quiet shop by the river",
+    "A squiethop by the river",
+  ],
+  [
+    "a line break, then a letter",
+    "river",
+    ["ArrowRight", "Shift+Enter", "b"],
+    "the river",
+    "the river<br />b",
+  ],
+  [
+    "Undo and Redo while typing",
+    "journal",
+    ["Delete", "ControlOrMeta+z", "ControlOrMeta+Shift+z", "x"],
+    "our journal</a>",
+    "our x</a>",
+  ],
+] as [string, string, string[], string, string][])
+  test(what, async ({ page, context }) => {
+    test.skip(
+      keys.includes("Meta+Backspace") && process.platform !== "darwin",
+      "a Mac's key",
+    );
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await doubleClick(page, open);
+    await expect(typing(page)).toHaveCount(1);
+    await press(page, ...keys, "Enter");
+    await onlyChanged(page, PAGE, from, to);
+  });
+
+test("a key beside a card's author takes nothing of it", async ({ page }) => {
+  await doubleClick(page, "By");
+  await expect(typing(page)).toHaveCount(1);
+  await press(page, "ArrowRight", "ArrowRight", "Delete", "Delete", "Enter");
+  await nothingChanged(page, 0);
+});
+
+test("a copied sentence is pasted as plain words, its component too", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await doubleClick(page, "friend");
+  await expect(typing(page)).toHaveCount(1);
+  await press(page, "ControlOrMeta+a", "ControlOrMeta+c", "ControlOrMeta+v");
+  await press(page, "Enter");
+  await onlyChanged(
+    page,
+    PAGE,
+    WELCOME,
+    "Welcome to Ferry Books , friend of books.",
+  );
+});
+
+test("Undo while typing takes back all the letters typed in one go, and the words are the file's again", async ({
+  page,
+}) => {
+  await doubleClick(page, "quiet");
+  await expect(typing(page)).toHaveCount(1);
+  await page.keyboard.type("calm");
+  await press(page, "ControlOrMeta+z");
+  await expect(typing(page)).toHaveText("A quiet shop by the river");
+  await press(page, "Enter");
+  await nothingChanged(page, 0);
+});
+
+test("a line typed stays on the page while it is saved, and in the next change", async ({
+  page,
+}) => {
+  const heading = view(page).locator("h1");
+  const { height } = (await heading.boundingBox())!;
+  await doubleClick(page, "shop");
+  await expect(typing(page)).toHaveCount(1);
+  await press(page, "ArrowRight", "Shift+Enter");
+  // The caret has a line of its own at once, also as the last thing typed.
+  await press(page, "Enter");
+  expect((await heading.boundingBox())!.height).toBeGreaterThan(height * 1.5);
+  await doubleClick(page, "quiet");
+  await expect(typing(page)).toHaveCount(1);
+  await page.keyboard.type("calm");
+  await press(page, "Enter");
+  await onlyChanged(
+    page,
+    PAGE,
+    "A quiet shop by the river",
+    "A calm shop<br />by the river",
+  );
+});
+
+/* ---- Input methods, by the browser's own commands for them ---- */
+
+/** Letters an input method shows one after another, then what it writes. */
+async function compose(page: Page, steps: string[], text: string) {
+  const session = await page.context().newCDPSession(page);
+  for (const each of steps)
+    await session.send("Input.imeSetComposition", {
+      text: each,
+      selectionStart: each.length,
+      selectionEnd: each.length,
+    });
+  await session.send("Input.insertText", { text });
+}
+for (const [what, word, keys, steps, text, from, to] of [
+  [
+    "an accent",
+    "quiet",
+    ["ArrowRight"],
+    ["\u00b4"],
+    "\u00e9",
+    "quiet",
+    "quiet\u00e9",
+  ],
+  [
+    "over a word",
+    "quiet",
+    [],
+    ["\u306b", "\u306b\u307b"],
+    "\u65e5\u672c",
+    "quiet",
+    "\u65e5\u672c",
+  ],
+  [
+    "over a link's last word",
+    "journal",
+    [],
+    ["\u306b"],
+    "\u65e5",
+    "journal</a>",
+    "\u65e5</a>",
+  ],
+  [
+    "over a sentence with a component",
+    "friend",
+    ["ControlOrMeta+a"],
+    ["\u306b"],
+    "\u65e5",
+    WELCOME,
+    "\u65e5",
+  ],
+] as [string, string, string[], string[], string, string, string][])
+  test(`what an input method writes ${what} is typed there, and Undo takes it back`, async ({
+    page,
+  }) => {
+    await doubleClick(page, word);
+    await expect(typing(page)).toHaveCount(1);
+    await press(page, ...keys);
+    const before = await typing(page).textContent();
+    await compose(page, steps, text);
+    const after = await typing(page).textContent();
+    expect(after).toContain(text);
+    await press(page, "ControlOrMeta+z");
+    await expect(typing(page)).toHaveText(before!);
+    await press(page, "ControlOrMeta+Shift+z", "Enter");
+    await onlyChanged(page, PAGE, from, to);
+  });
+
+/* ---- What can be dragged to another place ---- */
+
+test("two links side by side with no words round them are put in another order by dragging", async ({
+  page,
+}) => {
+  const from = middle(await boxOf(page, "First button"));
+  await click(page, "First button");
+  await expect(page.getByTestId("studio-inspector-text")).toBeVisible();
+  await page.waitForTimeout(600);
+  const to = await boxOf(page, "Second button");
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width - 4, to.y + to.height / 2, {
+    steps: 10,
+  });
+  await page.mouse.up();
+  await expect
+    .poll(() => files()[PAGE])
+    .toMatch(/Second button<\/a>\s*<a href="\/a">First button<\/a>/);
+  await expect(typing(page)).toHaveCount(0);
+});

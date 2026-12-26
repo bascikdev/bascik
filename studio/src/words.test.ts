@@ -53,14 +53,20 @@ test("a text has words, with the marks of what is among them; a box round texts 
 </main>
 `;
   const words = wordsIn(html, FILE, "page");
-  expect(words[mark(html, "h1")]).toEqual({ kind: "words", children: [] });
+  expect(words[mark(html, "h1")]).toEqual({
+    kind: "words",
+    children: [],
+    runs: ["Books"],
+  });
   expect(words[mark(html, "p")]).toEqual({
     kind: "words",
     children: ["a", "br", "img", "site-icon"].map((tag) => mark(html, tag)),
+    runs: ["Read ", ",", "now ", " ", ""],
   });
   expect(words[mark(html, "a")]).toEqual({
     kind: "words",
     children: [mark(html, "b")],
+    runs: ["the ", ""],
   });
   expect(words[mark(html, "main")]).toBeUndefined();
   expect(words[mark(html, "div")]).toBeUndefined();
@@ -72,10 +78,14 @@ test("a text has words, with the marks of what is among them; a box round texts 
 test.each(["h1", "h6", "p", "li", "blockquote", "figcaption"])(
   "an empty <%s> is still a text",
   (tag) => {
-    for (const inside of ["", "\n  ", "<!-- soon -->"]) {
+    for (const [inside, run] of [
+      ["", ""],
+      ["\n  ", "\n  "],
+      ["<!-- soon -->", ""],
+    ] as const) {
       const html = `<${tag}>${inside}</${tag}>`;
       expect(wordsIn(html, FILE, "page")).toEqual({
-        [`${FILE}:1:1`]: { kind: "words", children: [] },
+        [`${FILE}:1:1`]: { kind: "words", children: [], runs: [run] },
       });
     }
   },
@@ -113,7 +123,7 @@ test("an icon with no text among the words is kept whole; a link that holds only
   });
   expect(words[mark(html, "i")]).toBeUndefined();
   const [i, a, img] = ["i", "a", "img"].map((tag) => mark(html, tag));
-  expect(words[a!]).toEqual({ kind: "words", children: [img] });
+  expect(words[a!]).toEqual({ kind: "words", children: [img], runs: ["", ""] });
   expect(() => write(html, "p", ["Go ", { at: i!, pieces: ["x"] }])).toThrow(
     "not the ones that were there",
   );
@@ -134,7 +144,11 @@ test("a picture or drawing among the words is kept whole; one never closed is no
     '<picture><source srcset="x.webp" /><img src="x.png" /></picture>';
   const html = `<p>One ${picture} two</p>`;
   expect(wordsIn(html, FILE, "page")).toEqual({
-    [mark(html, "p")]: { kind: "words", children: [mark(html, "picture")] },
+    [mark(html, "p")]: {
+      kind: "words",
+      children: [mark(html, "picture")],
+      runs: ["One ", " two"],
+    },
   });
   expect(
     write(html, "p", ["1 ", { at: mark(html, "picture") }, " two"]).html,
@@ -150,6 +164,15 @@ test("a link round bold words is a part of its sentence, though none of the word
   expect(wordsIn(html, FILE, "page")[mark(html, "a")]).toEqual({
     kind: "words",
     children: [mark(html, "b")],
+    runs: ["", ""],
+  });
+});
+
+test("the text round the elements in a sentence is said as it is drawn, with the file's white space and without comments", () => {
+  const html =
+    "<p>\n  R&amp;D &copy; <!-- x -->now\r\n  <b>and</b>&nbsp;then</p>";
+  expect(wordsIn(html, FILE, "page")[mark(html, "p")]).toMatchObject({
+    runs: ["\n  R&D © now\n  ", "\u00a0then"],
   });
 });
 
@@ -171,10 +194,15 @@ test("in a component, words that show a prop or the tag's content are the tag's"
   expect(at("p")).toEqual({
     kind: "words",
     children: [mark(html, "span", 0, COMPONENT)],
+    runs: ["By ", ""],
   });
   expect(at("div")).toEqual({ kind: "slot" });
   expect(at("div", 1)).toBeUndefined();
-  expect(at("small")).toEqual({ kind: "words", children: [] });
+  expect(at("small")).toEqual({
+    kind: "words",
+    children: [],
+    runs: ["Signed"],
+  });
   // The root stays, and shows the content itself.
   expect(
     wordsIn("<button data-bascik-slot>Go</button>", "x.html", "component"),
@@ -183,6 +211,7 @@ test("in a component, words that show a prop or the tag's content are the tag's"
   expect(wordsIn(html, FILE, "page")[mark(html, "h2")]).toEqual({
     kind: "words",
     children: [],
+    runs: ["Untitled"],
   });
 });
 
@@ -197,7 +226,7 @@ test("a component's tag says its props, and whether there are words between its 
     props: ["title"],
     passes: [],
     children: [`${FILE}:1:41`],
-    joined: [false, false],
+    runs: ["A ", " one"],
   });
   expect(tag("")).toMatchObject({ props: [], children: [] });
   expect(tag("<p>One</p>")).toMatchObject({ children: null });
@@ -230,23 +259,36 @@ test("a named slot's words are in the element that fills it, on the tag's page",
       children: null,
       slots: { label: fill },
     });
-    expect(used[fill]).toEqual({ kind: "words", children: [] });
-  }
-});
-
-test("a component's tag says where the file has no space beside it", () => {
-  for (const [text, joined] of [
-    ["Read <book-tag />, then <b>rest</b>", [false, true]],
-    ["Read (<book-tag></book-tag> now)", [true, false]],
-  ] as const) {
-    const html = `<p>${text}</p>`;
-    expect(wordsIn(html, FILE, "page")[mark(html, "book-tag")]).toMatchObject({
-      joined,
+    expect(used[fill]).toEqual({
+      kind: "words",
+      children: [],
+      runs: [content],
     });
   }
 });
 
 /* ---- What is written ---- */
+
+test("with no words left and a line left there: where the link stands, the space a bold leaves, and a prop", () => {
+  const how = { asWritten: true };
+  // What stood before the link went too: the link first, then the line.
+  const heading = '<h2><img src="1" />\n<a href="/">One</a></h2>';
+  expect(write(heading, "h2", ["\n"], how).html).toBe(
+    '<h2><a href="/"></a>\n</h2>',
+  );
+  // The line left in a bold that goes is a space where it was.
+  expect(write("<p>One<b>two\nthree</b>four</p>", "b", ["\n"], how).html).toBe(
+    "<p>One four</p>",
+  );
+  // As many lines as the file had, in a link and in a prop.
+  expect(write("<h2><a>One\ntwo</a></h2>", "a", ["\n"], how).html).toBe(
+    "<h2><a>\n</a></h2>",
+  );
+  const card = '<book-card data-bascik-prop-title="One\ntwo" />';
+  expect(write(card, "book-card", ["\n"], { prop: "title", ...how }).html).toBe(
+    card.replace("One\ntwo", "\n"),
+  );
+});
 
 /** A page's paragraph with one content, then with new words. */
 const paragraph = (
@@ -472,7 +514,11 @@ test.each([
       expect(write(html, text, [...icon, ...left]).html).toBe(empty);
     // The page may type there again, in the link or in the text round it.
     const read = wordsIn(empty, FILE, "page");
-    expect(read[mark(empty, "a")]).toEqual({ kind: "words", children: [] });
+    expect(read[mark(empty, "a")]).toEqual({
+      kind: "words",
+      children: [],
+      runs: [""],
+    });
     expect(write(empty, "a", ["New"]).html).toBe(before + "New" + after);
     for (const typed of [
       [inLink(["New"])],
@@ -1053,9 +1099,21 @@ test("an empty prop or slot name is a value, not a place to fill, however it is 
       passes: [],
       children: [],
     });
-    expect(words[at("h2")]).toEqual({ kind: "words", children: [] });
-    expect(words[at("p")]).toEqual({ kind: "words", children: [at("b")] });
-    expect(words[at("b")]).toEqual({ kind: "words", children: [] });
+    expect(words[at("h2")]).toEqual({
+      kind: "words",
+      children: [],
+      runs: ["Books"],
+    });
+    expect(words[at("p")]).toEqual({
+      kind: "words",
+      children: [at("b")],
+      runs: ["By ", ""],
+    });
+    expect(words[at("b")]).toEqual({
+      kind: "words",
+      children: [],
+      runs: ["Ada"],
+    });
     for (const [tag, old] of [
       ["site-button", "Go"],
       ["h2", "Books"],

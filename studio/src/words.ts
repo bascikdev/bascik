@@ -23,13 +23,15 @@
  *   holds text only, a space.
  * - White space is one space, and none at the two ends, as a browser shows
  *   it. `asWritten` keeps every space, for a text drawn that way (a `pre`).
- * - A line typed beside words is one. In a text, link or bold with no words
- *   left to type over, each stretch keeps as many lines as it had in the file,
- *   where they were, beside an only link that was taken out too. Any more are
- *   what a browser leaves there, and are not written. Spaces stay.
+ * - A line typed beside words is one. In a text, link, bold or prop with no
+ *   words left to type over, each stretch keeps as many lines as it had in the
+ *   file, where they were, beside an only link that was taken out too: when
+ *   what stood before that link is gone as well, the link comes first and the
+ *   line after it. Any more are what a browser leaves there, and are not
+ *   written. Spaces stay.
  * - A text with no words left is empty. A link or bold with none left in a
- *   sentence goes, with its tag, and leaves the space it held. A component's
- *   tag stays, with its props.
+ *   sentence goes, with its tag, and leaves the space it held; one a line is
+ *   left in leaves a space too. A component's tag stays, with its props.
  * - A link that holds all the words of its text (a menu item, a heading)
  *   stays when they are taken out, so its address is not lost unseen. What is
  *   typed in that text next goes into the link.
@@ -49,8 +51,10 @@ import {
 
 export type Words =
   /** Its own words. `children`: the marks of the elements among them, in
-   * order; one that is not itself "words" is kept whole. */
-  | { kind: "words"; children: string[] }
+   * order; one that is not itself "words" is kept whole. `runs`: the text
+   * before, between and after them, one more than there are children, with the
+   * file's white space. The page is typed on only where it draws them. */
+  | { kind: "words"; children: string[]; runs: string[] }
   /** The words of this prop on the tag that uses the component. */
   | { kind: "prop"; name: string }
   /** What is written between the tags that use the component, or in the
@@ -58,17 +62,16 @@ export type Words =
   | { kind: "slot"; name?: string }
   /** A component's tag: its name, the props written on it, those it passes on
    * from the component it is in, the elements among the words between its
-   * tags (null when what is there is not a text), the element that fills
-   * each named slot, and whether the file has no space before it and after it:
-   * one drawn there is from the component's own file. */
+   * tags (null when what is there is not a text) with the text round them,
+   * and the element that fills each named slot. */
   | {
       kind: "tag";
       name: string;
       props: string[];
       passes: string[];
       children: string[] | null;
+      runs?: string[];
       slots?: Record<string, string>;
-      joined: [before: boolean, after: boolean];
     };
 
 /** New words, in order: text, and the elements kept among it, by their marks.
@@ -264,7 +267,8 @@ export function wordsIn(
   file: string,
   kind: "page" | "component",
 ): Record<string, Words> {
-  const { typed } = readSource(html, kind);
+  const source = readSource(html, kind);
+  const { typed } = source;
   const all = placed(html);
   const marks = new Map(
     all.map(({ element, place }) => [element.start, `${file}:${place}`]),
@@ -272,9 +276,11 @@ export function wordsIn(
   const words: Record<string, Words> = {};
   for (const { element } of all) {
     const at = marks.get(element.start)!;
-    const children = typed.has(element.start)
+    const isTyped = typed.has(element.start);
+    const children = isTyped
       ? element.children.map((child) => marks.get(child.start)!)
       : null;
+    const runs = isTyped ? runsOf(source, element) : [];
     if (isComponent(element)) {
       const props = element.attributes
         .filter((each) => each.name.startsWith(PROP) && each.hasValue)
@@ -291,13 +297,11 @@ export function wordsIn(
         props,
         passes,
         children,
-        joined: [html[element.start - 1], html[element.end]].map((each) =>
-          /\S/.test(each ?? ""),
-        ) as [boolean, boolean],
+        ...(children && { runs }),
         ...(slots.length > 0 && { slots: Object.fromEntries(slots) }),
       };
     } else if (children) {
-      words[at] = { kind: "words", children };
+      words[at] = { kind: "words", children, runs };
     } else if (kind === "component" && element.closed === "tag") {
       const [name] = filledProps(element);
       if (name !== undefined) words[at] = { kind: "prop", name };
@@ -310,6 +314,18 @@ export function wordsIn(
   }
   return words;
 }
+
+/** The text round an element's children, as it is drawn but for its white
+ * space, which is the file's. */
+const runsOf = (source: Source, element: SourceElement): string[] =>
+  gapsOf(element).map(([from, to]) =>
+    cutAtComments(source, from, to)
+      .filter(({ comment }) => !comment)
+      .map((each) =>
+        textOf(unitsOf(each.source, { asWritten: true, line: "\n" })),
+      )
+      .join(""),
+  );
 
 /** The name of the slot that is all an element of a component shows ("" for
  * what is written between the tags that use it), or null. A component's root

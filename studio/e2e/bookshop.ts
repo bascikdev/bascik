@@ -3,7 +3,13 @@
  * test says, with all of the site's files to compare after each. Real mouse and
  * keys on words of its pages.
  */
-import { expect, test, type Frame, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Frame,
+  type Page,
+  type Request,
+} from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
   cpSync,
@@ -155,9 +161,31 @@ export default () => setTimeout(Number(readFileSync(${JSON.stringify(join(base, 
     if (base) rmSync(base, { recursive: true, force: true });
   });
 
-  // A test that failed leaves its change: the next starts from the same site.
+  /** The changes the studio was asked for and has not answered. */
+  const asked = new Set<Request>();
+  test.beforeEach(({ page }) => {
+    asked.clear();
+    page.on("request", (request) => {
+      if (request.method() === "POST") asked.add(request);
+    });
+    for (const event of ["requestfinished", "requestfailed"] as const)
+      page.on(event as "requestfinished", (request) => asked.delete(request));
+  });
+
+  // A test leaves its change, and maybe one still on its way, which is waited
+  // for: the next starts from the same site.
   test.afterEach(async () => {
     saveTakes(0);
+    const quiet = { since: Date.now() };
+    await expect
+      .poll(
+        () => {
+          if (asked.size > 0) quiet.since = Date.now();
+          return Date.now() - quiet.since;
+        },
+        { intervals: [50], timeout: 10_000 },
+      )
+      .toBeGreaterThan(200);
     const changed = Object.entries(files()).filter(
       ([name, text]) => text !== original[name],
     );
@@ -234,9 +262,11 @@ export const heading = (page: Page) =>
 export const ready = (page: Page) =>
   expect(page.getByTestId("studio-frame")).not.toHaveAttribute("data-waiting");
 export type Box = { x: number; y: number; width: number; height: number };
+/** `scale`: how much of its size the frame draws the page at. */
+export type Drawn = Box & { scale: number };
 
 /** Where these words are drawn, on screen. */
-export async function boxOf(page: Page, words: string): Promise<Box> {
+export async function boxOf(page: Page, words: string): Promise<Drawn> {
   const element = await page
     .getByTestId("studio-frame")
     .locator("iframe")
@@ -263,6 +293,7 @@ export async function boxOf(page: Page, words: string): Promise<Box> {
     y: outer.y + found.y * scale,
     width: found.width * scale,
     height: found.height * scale,
+    scale,
   };
 }
 export const middle = ({ x, y, width, height }: Box) =>
@@ -305,6 +336,11 @@ export const highlighted = (page: Page) =>
   view(page)
     .locator("body")
     .evaluate(() => getSelection()!.toString().replace(/\s+/g, " ").trim());
+/** With the spaces beside it. */
+export const highlightedExactly = (page: Page) =>
+  view(page)
+    .locator("body")
+    .evaluate(() => getSelection()!.toString());
 
 /** The studio says this late what can be typed over on a page. */
 export async function listTakes(page: Page, ms: number) {

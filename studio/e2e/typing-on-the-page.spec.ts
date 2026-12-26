@@ -923,11 +923,10 @@ test("a paragraph on several lines of its file keeps its height when opened, and
   expect((await text.boundingBox())!.height).toBeCloseTo(height, 0);
   await page.keyboard.type("+");
   await expect(text).toHaveText(/ (c\+hair|ch\+air|cha\+ir|chai\+r) by the/);
+  const typed = /c[hai]*\+[hai]*r/.exec((await text.textContent())!)![0];
   await page.keyboard.press("Enter");
   // The formatter's lines stay.
-  await expect
-    .poll(() => files()[PAGE])
-    .toMatch(/and a c\S+r\n {8}by the window for each of them,\n {8}until/);
+  await onlyChanged(page, 0, PAGE, "chair\n        by", `${typed}\n        by`);
 });
 
 test("a chosen heading dragged out of its outline moves; dragged out and back it does not, and no words are opened", async ({

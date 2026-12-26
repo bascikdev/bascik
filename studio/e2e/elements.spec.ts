@@ -171,7 +171,7 @@ test("selected text is typed over on the page: Enter and Escape keep it in the f
   );
   // A second click types where it lands; the page's words, nothing else.
   await heading.click();
-  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(heading).toHaveJSProperty("isContentEditable", true);
   await heading.press("ControlOrMeta+a");
   await heading.pressSequentially("Our <favorite> picks");
   await heading.press("Enter");
@@ -203,7 +203,7 @@ test("selected text is typed over on the page: Enter and Escape keep it in the f
   // The right-click menu offers it too.
   await typed.click({ button: "right" });
   await page.getByTestId("studio-context-edit-text").click();
-  await expect(typed).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(typed).toHaveJSProperty("isContentEditable", true);
   await typed.press("Escape");
 });
 
@@ -223,7 +223,7 @@ test("typed words are saved when Select goes off mid-typing, and the page's own 
     });
   });
   await heading.click();
-  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(heading).toHaveJSProperty("isContentEditable", true);
   await heading.press("End");
   await heading.pressSequentially(" today");
   await expect(shelfFrame(page)).toHaveAttribute("data-typing", "");
@@ -247,7 +247,7 @@ test("closing the studio while words are being typed on the page asks first", as
     "Staff picks",
   );
   await heading.click();
-  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(heading).toHaveJSProperty("isContentEditable", true);
   await heading.pressSequentially(" now");
   // The canvas knows the words are being typed (the frame says so).
   await expect(shelfFrame(page)).toHaveAttribute("data-typing", "");
@@ -297,7 +297,7 @@ test("words over 10,000 characters are not saved, and the note says so", async (
     "Staff picks",
   );
   await heading.click();
-  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(heading).toHaveJSProperty("isContentEditable", true);
   await heading.evaluate((element) => {
     element.textContent = "a".repeat(10_001);
   });
@@ -318,7 +318,7 @@ test("a card's author typed on the page changes that card only", async ({
   await expect(page.getByTestId("studio-inspector-heading")).not.toHaveText(
     "<book-card>",
   );
-  await expect(title).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(title).toHaveJSProperty("isContentEditable", true);
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("Bea Holm");
   await page.keyboard.press("Enter");
@@ -1261,10 +1261,7 @@ for (const how of ["the panel", "the page"])
     if (how === "the panel") await text.fill("Our picks");
     else {
       await heading.click();
-      await expect(heading).toHaveAttribute(
-        "contenteditable",
-        "plaintext-only",
-      );
+      await expect(heading).toHaveJSProperty("isContentEditable", true);
       await heading.press("ControlOrMeta+a");
       await heading.pressSequentially("Our picks");
     }
@@ -1321,7 +1318,7 @@ test("a page not drawn again yet after the person's own changes is edited on as 
   const text = page.getByTestId("studio-inspector-text");
   await expect(text).toHaveValue("Staff picks");
   await heading.click();
-  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(heading).toHaveJSProperty("isContentEditable", true);
   await heading.press("ControlOrMeta+a");
   await heading.pressSequentially("Our picks");
   await heading.press("Enter");
@@ -1453,7 +1450,7 @@ test("an element shown in two frames is typed in and dragged in either", async (
   );
   const heading = other!.getByRole("heading", { level: 1 });
   await heading.click();
-  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(heading).toHaveJSProperty("isContentEditable", true);
   await heading.press("ControlOrMeta+a");
   await heading.pressSequentially("Our picks");
   await heading.press("Enter");
@@ -1529,7 +1526,7 @@ const typeOver = async (page: Page, element: Locator, words: string) => {
   await element.click();
   await expect(page.getByTestId("studio-inspector-text")).toHaveValue(words);
   await element.click();
-  await expect(element).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(element).toHaveJSProperty("isContentEditable", true);
   await expect(shelfFrame(page)).toHaveAttribute("data-typing", "");
   await page.keyboard.press("ControlOrMeta+a");
 };
@@ -2170,12 +2167,9 @@ test("Type on the page asked for while the page loads makes the keys text at onc
     KEY_NOT_USED,
   );
   release();
-  await expect(linkIn(page)).toHaveAttribute(
-    "contenteditable",
-    "plaintext-only",
-  );
+  await expect(linkIn(page)).toHaveJSProperty("isContentEditable", true);
   expect(source()).toBe(SHELF_HTML);
-  await linkIn(page).press("ControlOrMeta+a");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("All about");
   await page.keyboard.press("Enter");
   await expect.poll(source).toBe(withLink("All about"));
@@ -2530,7 +2524,7 @@ for (const how of ["a second click", "the right-click menu"])
       writeFileSync(SHELF, OTHER_HEADING);
       await item.click();
     }
-    await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+    await expect(heading).toHaveJSProperty("isContentEditable", true);
     await heading.press("ControlOrMeta+a");
     await heading.pressSequentially("Our picks");
     await heading.press("Enter");
@@ -2556,7 +2550,7 @@ test("words typed after the panel read the element again are not saved over the 
   await page.keyboard.press("Escape");
   await heading.click({ button: "right" });
   await menu.getByTestId("studio-context-edit-text").click();
-  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(heading).toHaveJSProperty("isContentEditable", true);
   await page.keyboard.type(" for you");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("studio-canvas-status")).toHaveText(
@@ -3095,7 +3089,8 @@ test("the server says which words of a drawn page can be typed over, and writes 
   expect(files[file].version).toBe(textHash(source()));
   expect(files["package.json"]).toEqual({ error: expect.any(String) });
 
-  // Each mark is one the page draws, with the same elements among its words.
+  // Each mark is one the page draws, with the same elements among its words
+  // and the text round each.
   const marksIn = (of: Locator) =>
     of.evaluateAll((all) =>
       all.map((each) => each.getAttribute("data-bascik-at")),
@@ -3104,7 +3099,11 @@ test("the server says which words of a drawn page can be typed over, and writes 
   const [at] = await marksIn(text);
   const among = await marksIn(text.locator("> *"));
   expect(among).toHaveLength(3);
-  expect(files[file].words[at!]).toEqual({ kind: "words", children: among });
+  expect(files[file].words[at!]).toEqual({
+    kind: "words",
+    children: among,
+    runs: ["\n        Read © ", ",", "\n        ", " then buy\n      "],
+  });
   const title = shelf(page).getByText("Practical Type Systems");
   const [prop] = await marksIn(title);
   expect(files[prop!.replace(/:\d+:\d+$/, "")].words[prop!]).toEqual({

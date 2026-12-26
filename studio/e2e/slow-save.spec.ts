@@ -1164,7 +1164,7 @@ async function typeOnPage(
   await expect(part(page, "heading")).toHaveText(`<${tag}>`);
   await drawingDone(page);
   await element.click();
-  await expect(element).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(element).toHaveJSProperty("isContentEditable", true);
   await page.keyboard.press("ControlOrMeta+a");
   if (times > 1) await page.keyboard.insertText(words.repeat(times));
   else await page.keyboard.type(words);

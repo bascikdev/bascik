@@ -35,7 +35,7 @@ import {
   widthMatrix,
   type MatrixWidth,
 } from "./widths.ts";
-import { pageExists, routeOf, type Project } from "../project.ts";
+import { IN_FRAME, pageExists, routeOf, type Project } from "../project.ts";
 
 /** The most findings a review returns; the rest are counted by rule. */
 export const MAX_FINDINGS = 50;
@@ -542,13 +542,13 @@ async function reviewNow(
  * own script went to another address), or null for any other error.
  */
 /**
- * True for the studio's canvas script (`in-frame.js`, which the studio adds to
- * every page its dev server serves) when it comes from another origin than the
- * page: the page's own file of that name is reviewed like any other.
+ * True for one of the studio's own scripts (`IN_FRAME`, which the studio adds
+ * to every page its dev server serves) when it comes from another origin than
+ * the page: the page's own file of that name is reviewed like any other.
  */
 export function isStudioScript(address: URL, pageUrl: string): boolean {
   return (
-    address.pathname === "/in-frame.js" &&
+    IN_FRAME.includes(address.pathname) &&
     address.origin !== new URL(pageUrl).origin
   );
 }

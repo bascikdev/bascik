@@ -225,12 +225,12 @@ test("a page that navigates while it is reviewed gets a stated message, not Play
 
 test("the studio's canvas script from another origin is skipped; the page's own file of that name is not", () => {
   const page = "http://127.0.0.1:4801/about";
-  expect(
-    isStudioScript(new URL("https://studio.example/in-frame.js"), page),
-  ).toBe(true);
-  expect(
-    isStudioScript(new URL("http://127.0.0.1:4801/in-frame.js"), page),
-  ).toBe(false);
+  for (const name of ["in-frame.js", "typing-in-frame.js"]) {
+    const from = (origin: string) =>
+      isStudioScript(new URL(name, origin), page);
+    expect(from("https://studio.example")).toBe(true);
+    expect(from("http://127.0.0.1:4801")).toBe(false);
+  }
   expect(isStudioScript(new URL("https://studio.example/other.js"), page)).toBe(
     false,
   );
