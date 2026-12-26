@@ -431,8 +431,8 @@ describe("the daily run", () => {
     all.shops = shopOf(999);
     const { outcomes } = await clean(fakeWorld(all), { PR: "" });
     expect(all.shops).toEqual(shopOf(999));
-    // Nor is it reported as removed.
-    expect(outcomes.filter(({ pr }) => pr === "999")).toEqual([]);
+    // Nor does it fail the run every day.
+    expect(outcomes.filter(({ error }) => error)).toEqual([]);
 
     const { all: silent } = world();
     const before = structuredClone(silent);
