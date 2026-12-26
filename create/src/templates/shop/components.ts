@@ -732,7 +732,7 @@ export const CART_LIST_HTML = `<style>
   .quantity input {
     width: 4.5em;
     padding: 8px;
-    background: var(--elevated);
+    background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--r-sm);
     color: var(--text);
@@ -751,11 +751,14 @@ export const CART_LIST_HTML = `<style>
   .total { margin: 0; font-size: 1.2rem; color: var(--text); }
   /* Beside three controls, a long product name needs more than a phone's width. */
   @media (max-width: 760px) {
-    .line { grid-template-columns: 56px minmax(0, 1fr) auto; }
+    .line { grid-template-columns: 56px minmax(0, 1fr) auto auto; }
     .about { grid-column: 2 / -1; }
-    /* The quantity and the amount share a row; Remove has its own, under the amount. */
     .quantity { grid-column: 1 / 3; }
-    .line > button { grid-column: 1 / -1; justify-self: end; }
+  }
+  /* On a phone, Remove does not fit beside the quantity and the amount: it goes under the amount. */
+  @media (max-width: 479px) {
+    .line { grid-template-columns: 56px minmax(0, 1fr) auto; }
+    .line > button { grid-column: 3; }
   }
 </style>
 <section class="section" data-testid="cart-list">
@@ -904,7 +907,7 @@ One required text field with its label and its error message.
   input {
     width: 100%;
     padding: 10px 14px;
-    background: var(--elevated);
+    background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--r-sm);
     color: var(--text);

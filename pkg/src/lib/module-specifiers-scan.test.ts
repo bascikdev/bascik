@@ -63,11 +63,15 @@ describe("scanScript single-pass extraction matches the two separate calls", () 
 describe("char-code predicates are exhaustively equivalent to their regexes over the BMP", () => {
   const cases: [string, (code: number) => boolean, RegExp][] = [
     ["isSpace ~ /\\s/", __charClassesForTests.isSpace, /\s/],
-    ["isIdStart ~ /[A-Za-z_$]/", __charClassesForTests.isIdStart, /[A-Za-z_$]/],
     [
-      "isIdPart ~ /[A-Za-z0-9_$]/",
+      "isIdStart ~ /[A-Za-z_$]|[^\\x00-\\x7f\\s]/",
+      __charClassesForTests.isIdStart,
+      /[A-Za-z_$]|[^\x00-\x7f\s]/,
+    ],
+    [
+      "isIdPart ~ /[A-Za-z0-9_$]|[^\\x00-\\x7f\\s]/",
       __charClassesForTests.isIdPart,
-      /[A-Za-z0-9_$]/,
+      /[A-Za-z0-9_$]|[^\x00-\x7f\s]/,
     ],
     ["isDigit ~ /[0-9]/", __charClassesForTests.isDigit, /[0-9]/],
     [
@@ -108,6 +112,12 @@ describe("scanScript: whether the code reads the clock", () => {
     "i++ / 2; const y = new Date(); a / b",
     "i-- / 2; const y = new Date(); a / b",
     "post.default / 2; const y = new Date(); a / b",
+    "prixé / 2 + new Date().getFullYear() + 4 / 2",
+    "`${価格 / 2} ${new Date().getFullYear()} ${4 / 2}`",
+    "const half = of / 2, now = new Date(), b = 4 / 2;",
+    "this.#in / 2 + Date.now() / 2",
+    "rules.if(a) / 2 + Date.now() / 2",
+    "this.#for(a) / 2 + Date.now() / 2",
     // A regular expression ends at its line, closed or not.
     "const x = {} + /a\nconst y = new Date();\nconst z = a / b;",
     "const x = /[/\r\nconst y = new Date();",
@@ -136,6 +146,9 @@ describe("scanScript: whether the code reads the clock", () => {
     "/Date.now()/",
     "ok && !/Date.now()/.test(code)",
     "ok\n!/Date.now()/.test(code)",
+    "for (const c of /Date.now()/.source) use(c);",
+    "for (const [c] of /Date.now()/[Symbol.matchAll](code)) use(c);",
+    "if (a) /Date.now()/.test(code)",
     "if (a) b(); else /Date.now()/.test(code)",
     "a !== /Date.now()/",
     "a!=/Date.now()/",

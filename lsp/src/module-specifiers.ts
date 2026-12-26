@@ -40,12 +40,13 @@ export interface ScannedJavaScript {
   values: ValueSpan[];
 }
 
+// Outside ASCII, whatever is not a space can only be part of a name (`prixé`).
 const isIdentifierStart = (character: string): boolean =>
-  /[A-Za-z_$]/.test(character);
+  /[A-Za-z_$]|[^\x00-\x7f\s]/.test(character);
 const isLineBreak = (character: string | undefined): boolean =>
   character !== undefined && /[\n\r\u2028\u2029]/.test(character);
 const isIdentifierPart = (character: string): boolean =>
-  /[A-Za-z0-9_$]/.test(character);
+  /[A-Za-z0-9_$]|[^\x00-\x7f\s]/.test(character);
 const CONTROL_HEAD_KEYWORDS = new Set([
   "catch",
   "for",

@@ -10,6 +10,7 @@ import { globSync } from "node:fs";
 import { join } from "node:path";
 import {
   deadControls,
+  grayFields,
   headerTopSpace,
   misplacedControls,
   readWords,
@@ -97,6 +98,44 @@ async function crampedShop(
   return faults;
 }
 
+/**
+ * Every width where a line of the shop's cart is out of shape: the quantity, the amount and Remove share a row from
+ * 480px up, and at any width Remove ends the line and the amount stands before it or, on a phone, above it. The
+ * book's name is one long word, which must not widen the page.
+ */
+async function untidyCart(page: Page, origin: string): Promise<string[]> {
+  const faults: string[] = [];
+  await page.goto(`${origin}/cart`);
+  const line = page.locator("[data-testid=cart-list-line]:visible").first();
+  await line
+    .locator("a")
+    .evaluate((name, long) => (name.textContent = long), SITE_NAME);
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 800 });
+    const [end, name, quantity, amount, remove] = await line.evaluate((item) =>
+      [item, ...item.querySelectorAll("a, input, strong, button")].map(
+        (element) => {
+          const { top, bottom, left, right } = element.getBoundingClientRect();
+          return { middle: (top + bottom) / 2, left, right };
+        },
+      ),
+    );
+    const near = (one: number, other: number) => Math.abs(one - other) <= 1;
+    const oneRow =
+      near(quantity.middle, amount.middle) &&
+      near(amount.middle, remove.middle);
+    if (width >= 480 && !oneRow)
+      faults.push(`at ${width}: the controls are on more than one row`);
+    if (!near(remove.right, end.right))
+      faults.push(`at ${width}: Remove does not end the line`);
+    if (!near(amount.right, oneRow ? remove.left - 16 : end.right))
+      faults.push(`at ${width}: the amount is not beside or above Remove`);
+    if (name.left < end.left + 56 || (await sidewaysOverflow(page)) > 0)
+      faults.push(`at ${width}: a long name leaves its place`);
+  }
+  return faults;
+}
+
 /** All the words in the site under 4.5:1, and those of filled links and buttons under the pointer. */
 async function unreadable(
   page: Page,
@@ -147,6 +186,8 @@ async function misplaced(
   const faults: string[] = [];
   for (const path of paths) {
     await page.goto(origin + path);
+    for (const fault of await grayFields(page))
+      faults.push(`${path}: ${fault}`);
     for (const width of WIDTHS) {
       await page.setViewportSize({ width, height: 800 });
       const overflow = await sidewaysOverflow(page);
@@ -207,10 +248,14 @@ describe("every template", () => {
               expect
                 .soft(await misplaced(page, origin, paths), "misplaced")
                 .toEqual([]);
-            if (template === "shop" && colorScheme === "light")
+            if (template === "shop" && colorScheme === "light") {
+              expect
+                .soft(await untidyCart(page, origin), "cart lines")
+                .toEqual([]);
               expect
                 .soft(await crampedShop(page, origin, paths), "cramped")
                 .toEqual([]);
+            }
             await page.close();
           }
 

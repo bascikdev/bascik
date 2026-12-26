@@ -293,6 +293,37 @@ export const misplacedControls = (page: Page): Promise<string[]> =>
     return faults;
   });
 
+/** Fields that can be typed in but are darker than what is behind them, for a page in light mode: gray is the look of one that is off. */
+export const grayFields = (page: Page): Promise<string[]> =>
+  page.evaluate(() => {
+    const canvas = document.createElement("canvas").getContext("2d", {
+      willReadFrequently: true,
+    })!;
+    /** Paints the colors over each other, the first at the back, and adds up what shows. */
+    const lightness = (colors: string[]): number => {
+      for (const color of colors) {
+        canvas.fillStyle = color;
+        canvas.fillRect(0, 0, 1, 1);
+      }
+      const [red, green, blue] = canvas.getImageData(0, 0, 1, 1).data;
+      return red + green + blue;
+    };
+    const fields = document.querySelectorAll<HTMLInputElement>(
+      ":is(input:not([type=checkbox], [type=radio], [type=submit]), select, textarea):enabled",
+    );
+    return [...fields]
+      .filter((field) => {
+        const colors: string[] = [];
+        for (let at: Element | null = field; at; at = at.parentElement)
+          colors.unshift(getComputedStyle(at).backgroundColor);
+        colors.unshift("Canvas");
+        return lightness(colors) < lightness(colors.slice(0, -1));
+      })
+      .map(
+        (field) => `${field.dataset.testid ?? field.name} is gray, as if off`,
+      );
+  });
+
 /** Controls on the page that need a script to do anything, for a page opened without JavaScript. */
 export const deadControls = (page: Page): Promise<string[]> =>
   page.evaluate(() =>

@@ -15,6 +15,7 @@ Use the repository-only [UI guidance](../.github/skills/bascik-ui/SKILL.md) to s
 - Preserve routes, form behavior, data, keyboard access, test hooks, and useful no-JavaScript fallbacks.
 - Words have at least 4.5:1 contrast in light and in dark, a field's placeholder and the message of a form sent empty included, and those on a filled button or link also when hovered. A template whose accent changes with the theme changes `--on-accent` with it.
 - Buttons, and links drawn as buttons, are at least 8px apart at every width. The fields and buttons of a form that stand side by side share one center line, and no words lie over a control they are not part of. No page scrolls sideways from 320px up, whatever the site is called.
+- A field to type in or choose from is never darker than what is behind it in light mode: gray is the look of a control that is off. Its fill is `--surface` (`--color-surface` in the dashboard).
 - A control that needs a script is hidden or `disabled` in the markup, and its script turns it on. A component whose CSS sets `display` on such a control restates `[hidden] { display: none; }`, or the attribute hides nothing.
 - `src/templates/every-template.browser.test.ts` measures the rules above in every template, named with 42 letters that have nowhere to break, with 99 of every product in the shop's cart and each contact form sent empty, and the phone header without JavaScript.
 - Use data that is clearly illustrative. Do not attribute fictional work, products, quotes, or books to real people or companies.

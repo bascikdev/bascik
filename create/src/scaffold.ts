@@ -1167,7 +1167,7 @@ export const CONTACT_FORM_CSS = `.form { max-width: 520px; }
 }
 .field input,
 .field textarea {
-  width: 100%; background: var(--elevated); border: 1px solid var(--border);
+  width: 100%; background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--r-sm); color: var(--text); font-family: inherit;
   font-size: 0.9rem; padding: 10px 14px;
 }

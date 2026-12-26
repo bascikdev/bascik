@@ -505,7 +505,7 @@ the script's submit handler.
     padding: 10px 14px;
     border: 1px solid var(--border);
     border-radius: var(--r-sm);
-    background: var(--elevated);
+    background: var(--surface);
     color: var(--text);
     font-family: inherit;
     font-size: 0.9rem;

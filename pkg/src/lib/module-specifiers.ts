@@ -40,8 +40,12 @@ const isSpaceCode = (code: number): boolean => {
 const isAlphaCode = (code: number): boolean =>
   (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 const isDigitCode = (code: number): boolean => code >= 48 && code <= 57;
+// Outside ASCII, whatever is not a space can only be part of a name (`prixé`).
 const isIdStartCode = (code: number): boolean =>
-  isAlphaCode(code) || code === 95 || code === 36;
+  isAlphaCode(code) ||
+  code === 95 ||
+  code === 36 ||
+  (code > 127 && !isSpaceCode(code));
 const isIdPartCode = (code: number): boolean =>
   isIdStartCode(code) || isDigitCode(code);
 const isNumberPartCode = (code: number): boolean =>
@@ -92,6 +96,10 @@ const isPostfixOperator = (source: string, index: number): boolean => {
     (source[index + 1] === character || source[index - 1] === character)
   );
 };
+
+/** Whether the name at `start` is a property or private name (`a.if`, `this.#in`), so never a keyword. */
+const isMemberName = (source: string, start: number): boolean =>
+  source[start - 1] === "." || source[start - 1] === "#";
 
 const tokenizeJavaScript = (source: string): Token[] => {
   __tokenizeStatsForTests.tokenizeCalls++;
@@ -192,9 +200,12 @@ const tokenizeJavaScript = (source: string): Token[] => {
           start: tokenStart,
           end: index,
         });
-        // `post.default / 2` divides a property: only a bare keyword is one.
+        // Where an expression may start, `of` is a variable: the keyword of a
+        // `for` follows a name.
         canStartRegex =
-          source[tokenStart - 1] !== "." && REGEX_PRECEDING_KEYWORDS.has(value);
+          REGEX_PRECEDING_KEYWORDS.has(value) &&
+          !isMemberName(source, tokenStart) &&
+          !(value === "of" && canStartRegex);
         statementExpected = STATEMENT_PREFIX_KEYWORDS.has(value);
         continue;
       }
@@ -230,7 +241,8 @@ const tokenizeJavaScript = (source: string): Token[] => {
           character,
           allowsRegexAfterClose:
             previousToken?.type === "identifier" &&
-            CONTROL_HEAD_KEYWORDS.has(previousToken.value),
+            CONTROL_HEAD_KEYWORDS.has(previousToken.value) &&
+            !isMemberName(source, previousToken.start),
         });
         canStartRegex = true;
         statementExpected = false;

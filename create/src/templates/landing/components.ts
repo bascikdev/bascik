@@ -1349,7 +1349,7 @@ The sign-up section: a heading and the waitlist form. Its script checks the emai
 .field input {
   width: 100%;
   padding: 10px 14px;
-  background: var(--elevated);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
   color: var(--text);
