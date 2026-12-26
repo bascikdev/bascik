@@ -15,6 +15,7 @@ import {
   getComponentScripts,
 } from "./javascript.ts";
 import { BascikConfig } from "./config.ts";
+import { applyOutputScope, decodeOutputScope } from "./output-scope.ts";
 import type { BascikComponent } from "./types.ts";
 
 // The first TypeScript companion stripped in a worker loads Node's WebAssembly type-stripping parser, which can
@@ -3138,6 +3139,53 @@ describe("prefixElementAttribute – custom properties in style attributes", () 
       "test1234",
     );
     expect(result.fileContent).toBe(source);
+  });
+
+  it("renames references in SVG presentation attributes, not in look-alikes", () => {
+    const result = prefixElementAttribute(
+      makeComponent(
+        '<svg><title>var(--size)</title><path data-x="var(--size)" fill="var(--size)" /><stop stop-color="var(--brand, var(--size))" /></svg><!-- <path fill="var(--size)" /> -->',
+        ".a { --size: red }",
+      ),
+      "class",
+      "test1234",
+    );
+    expect(result.fileContent).toBe(
+      `<svg><title>var(--size)</title><path data-x="var(--size)" fill="var(${css("size")})" /><stop stop-color="var(--brand, var(${css("size")}))" /></svg><!-- <path fill="var(--size)" /> -->`,
+    );
+  });
+
+  it("renames them in markup a script's string holds, not in its code", () => {
+    const source = (name: string) =>
+      `<b></b><script>if (i<a && ok) { const style = "--size: 1"; } el.innerHTML = '<path fill="var(${name})" />'; el.setAttribute("fill", "var(--size)");</script>`;
+    const result = prefixElementAttribute(
+      makeComponent(source("--size"), ".a { --size: red }"),
+      "class",
+      "test1234",
+    );
+    expect(result.fileContent).toBe(source(css("size")));
+  });
+
+  it("records the names for markup the component's scripts print", () => {
+    const result = prefixElementAttribute(
+      makeComponent(
+        "<b></b><script data-bascik-server>export default () => draw()</script>",
+        ":root { --size: red }",
+      ),
+      "class",
+      "test1234",
+    );
+    const encoded = /data-bascik-output-scope="([^"]*)"/.exec(
+      result.fileContent!,
+    )?.[1];
+    expect(
+      applyOutputScope(
+        '<path fill="var(--size)" /><i style="--size: 1"></i>',
+        decodeOutputScope(encoded)!,
+      ),
+    ).toBe(
+      `<path fill="var(${css("size")})" /><i style="${css("size")}: 1"></i>`,
+    );
   });
 
   it("passes a style on a nested component tag through as written", () => {

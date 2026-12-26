@@ -1,5 +1,6 @@
 /** Helpers for applying a component's scoped names to build-script output. */
 import { blankHtmlComments, maskElementContents } from "./shielding.ts";
+import { scopeCustomPropertiesInTag } from "./style-attributes.ts";
 
 /** Same-length copy with comments and raw-text element content blanked out. */
 const maskNonMarkup = (html: string): string =>
@@ -12,6 +13,8 @@ export interface OutputScope {
   classes: Record<string, string>;
   /** Element names styled by the component's stylesheet, mapped to their injected class. */
   elements: Record<string, string>;
+  /** Custom properties the component's stylesheet declares, without `--`, mapped to their scoped names. */
+  properties?: Record<string, string>;
 }
 
 export const encodeOutputScope = (scope: OutputScope): string =>
@@ -28,6 +31,9 @@ export const decodeOutputScope = (
     return {
       classes: keepStringEntries(parsed.classes),
       elements: keepStringEntries(parsed.elements),
+      ...(parsed.properties && {
+        properties: keepStringEntries(parsed.properties),
+      }),
     };
   } catch {
     return null;
@@ -192,7 +198,8 @@ export const applyOutputScope = (html: string, scope: OutputScope): string => {
   if (
     !html ||
     (Object.keys(scope.classes).length === 0 &&
-      Object.keys(scope.elements).length === 0)
+      Object.keys(scope.elements).length === 0 &&
+      !scope.properties)
   ) {
     return html;
   }
@@ -200,9 +207,12 @@ export const applyOutputScope = (html: string, scope: OutputScope): string => {
   let result = "";
   let cursor = 0;
   for (const [start, end] of openTags(masked)) {
-    const original = html.slice(start, end);
-    // Re-match on the original text: masking blanks only raw-text content and
-    // comments, so an open tag found in the mask is identical in the source.
+    // Masking blanks only raw-text content and comments, so an open tag found
+    // in the mask is identical in the source.
+    const source = html.slice(start, end);
+    const original = scope.properties
+      ? scopeCustomPropertiesInTag(source, scope.properties)
+      : source;
     const originalMatch = OPEN_TAG_RE.exec(original);
     if (!originalMatch) continue;
     result +=

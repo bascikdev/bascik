@@ -102,6 +102,10 @@ const components = (): ComponentList => {
     html: `<section class="a b"><p>x</p></section>`,
     css: `@layer base.theme, base.reset; @layer base.theme { .a p { color: red } } @layer base.reset { .b { margin: 0 } }`,
   };
+  const drawn = {
+    html: `<svg><rect fill="var(--paint)" /></svg>`,
+    css: `.a { --paint: red }`,
+  };
   const entry = (
     name: string,
     { html, css }: { html: string; css: string },
@@ -118,6 +122,8 @@ const components = (): ComponentList => {
   return {
     "esc-card": entry("esc-card", escaped, false),
     "esc-glow-card": entry("esc-glow-card", escaped, true),
+    "drawn-card": entry("drawn-card", drawn, false),
+    "drawn-glow-card": entry("drawn-glow-card", drawn, true),
     "layer-card": entry("layer-card", layered, false),
     "layer-glow-card": entry("layer-glow-card", layered, true),
   };
