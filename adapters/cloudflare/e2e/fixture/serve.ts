@@ -44,29 +44,39 @@ const compatibilityFlags = compatFlagsNote
   : ["nodejs_compat"];
 
 const mf = new Miniflare({
-  modules: true,
-  modulesRoot: publicDir,
-  scriptPath: join(publicDir, "_worker.js"),
-  compatibilityDate,
-  compatibilityFlags,
   host: "127.0.0.1",
   port,
-  assets: {
-    directory: publicDir,
-    binding: "ASSETS",
-    // Cloudflare Pages' own asset behavior, which a Pages project cannot
-    // change (the Workers variant reads its settings from the generated
-    // wrangler.jsonc: see readHarnessSettings in the adapter's tests).
-    assetConfig: {
-      not_found_handling: "404-page",
-      html_handling: "auto-trailing-slash",
+  enableDevRegistry: false,
+  workers: [
+    {
+      config: {
+        name: "fixture",
+        compatibilityDate,
+        compatibilityFlags,
+        manifest: {
+          mainModule: "_worker.js",
+          modulesRoot: publicDir,
+          modules: {
+            "_worker.js": {
+              type: "esm",
+              contents: await readFile(join(publicDir, "_worker.js"), "utf8"),
+            },
+          },
+        },
+        env: { ASSETS: { type: "assets" } },
+        assets: {
+          directory: publicDir,
+          hasUserWorker: true,
+          // Cloudflare Pages' own asset behavior, which a Pages project cannot
+          // change (the Workers variant reads its settings from the generated
+          // wrangler.jsonc: see readHarnessSettings in the adapter's tests).
+          notFoundHandling: "404-page",
+          htmlHandling: "auto-trailing-slash",
+          runWorkerFirst: routes.include,
+        },
+      },
     },
-    routerConfig: {
-      has_user_worker: true,
-      invoke_user_worker_ahead_of_assets: false,
-      static_routing: { user_worker: routes.include },
-    },
-  },
+  ],
 });
 
 const url = await mf.ready;

@@ -42,33 +42,59 @@ export async function startLocal(
 ): Promise<LocalService> {
   const siteOrigin = options.siteOrigin ?? "http://localhost:8080";
   const gmail = await startFakeGmail(options.gmailPort, siteOrigin);
+  const vars: Record<string, string> = {
+    SITE_ORIGIN: siteOrigin,
+    API_ORIGIN: "http://newsletter.test",
+    MAIL_FROM: "no-reply@example.com",
+    ISSUE_DAILY_LIMIT: "1200",
+    CONFIRM_DAILY_LIMIT: "300",
+    GMAIL_CLIENT_ID: "local-client",
+    GMAIL_CLIENT_SECRET: "local-secret",
+    GMAIL_REFRESH_TOKEN: "local-refresh-token",
+    TOKEN_SECRET: LOCAL.tokenSecret,
+    ADMIN_TOKEN: LOCAL.adminToken,
+    GMAIL_API_ORIGIN: gmail.origin,
+    GOOGLE_TOKEN_URL: `${gmail.origin}/token`,
+    TURNSTILE_SECRET: LOCAL_TURNSTILE_SECRET,
+    TURNSTILE_VERIFY_URL: `${gmail.origin}/turnstile/v0/siteverify`,
+    ...options.vars,
+  };
   const runtime = new Miniflare({
-    modules: true,
-    scriptPath: `${root}.output/worker.js`,
-    compatibilityDate: "2026-07-30",
     host: "127.0.0.1",
     port: options.port ?? 0,
-    d1Databases: ["DB"],
-    ratelimits: {
-      SIGNUP_RATE: { namespace_id: "2001", simple: { limit: 5, period: 60 } },
-    },
-    bindings: {
-      SITE_ORIGIN: siteOrigin,
-      API_ORIGIN: "http://newsletter.test",
-      MAIL_FROM: "no-reply@example.com",
-      ISSUE_DAILY_LIMIT: "1200",
-      CONFIRM_DAILY_LIMIT: "300",
-      GMAIL_CLIENT_ID: "local-client",
-      GMAIL_CLIENT_SECRET: "local-secret",
-      GMAIL_REFRESH_TOKEN: "local-refresh-token",
-      TOKEN_SECRET: LOCAL.tokenSecret,
-      ADMIN_TOKEN: LOCAL.adminToken,
-      GMAIL_API_ORIGIN: gmail.origin,
-      GOOGLE_TOKEN_URL: `${gmail.origin}/token`,
-      TURNSTILE_SECRET: LOCAL_TURNSTILE_SECRET,
-      TURNSTILE_VERIFY_URL: `${gmail.origin}/turnstile/v0/siteverify`,
-      ...options.vars,
-    },
+    enableDevRegistry: false,
+    workers: [
+      {
+        config: {
+          name: "newsletter",
+          compatibilityDate: "2026-07-30",
+          manifest: {
+            mainModule: "worker.js",
+            modulesRoot: `${root}.output`,
+            modules: {
+              "worker.js": {
+                type: "esm",
+                contents: await readFile(`${root}.output/worker.js`, "utf8"),
+              },
+            },
+          },
+          env: {
+            DB: { type: "d1", id: "newsletter-local" },
+            SIGNUP_RATE: {
+              type: "rate-limit",
+              namespace: "2001",
+              simple: { limit: 5, period: 60 },
+            },
+            ...Object.fromEntries(
+              Object.entries(vars).map(([name, value]) => [
+                name,
+                { type: "text" as const, value },
+              ]),
+            ),
+          },
+        },
+      },
+    ],
   });
   const database = await runtime.getD1Database("DB");
   for (const file of (await readdir(`${root}migrations`)).sort()) {

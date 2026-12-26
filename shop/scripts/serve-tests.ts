@@ -9,53 +9,55 @@ import {
 } from "./order-fixtures.ts";
 
 const config = JSON.parse(await readFile(".output/wrangler.json", "utf8"));
-const staticRules: Record<
-  string,
-  { to: string; status: number; lineNumber: number }
-> = {};
-const redirects = await readFile(".output/public/_redirects", "utf8");
-for (const [index, line] of redirects.split("\n").entries()) {
-  if (!line.trim() || line.trim().startsWith("#")) continue;
-  const match = /^(\/[^\s*:]*)\s+(\/\S*)\s+(301|302|303|307|308)$/.exec(line);
-  if (!match)
-    throw new Error(`Unsupported test asset redirect on line ${index + 1}.`);
-  staticRules[match[1]] = {
-    to: match[2],
-    status: Number(match[3]),
-    lineNumber: index + 1,
-  };
-}
+const vars = {
+  SHOP_ORIGIN: "http://127.0.0.1:8790",
+  SHOP_ENABLED: "false",
+  SHOP_MODE: "test",
+  SHOP_FULFILLMENT_ENABLED: "false",
+  // A fixed test value, so the order fixtures' links are reproducible.
+  ORDER_TOKEN_SECRET: TEST_ORDER_TOKEN_SECRET,
+};
 const runtime = new Miniflare({
-  modules: true,
-  modulesRoot: resolve(".output"),
-  scriptPath: resolve(".output/worker.js"),
-  compatibilityDate: config.compatibility_date,
-  compatibilityFlags: config.compatibility_flags,
   host: "127.0.0.1",
   port: Number(process.env.SHOP_TEST_PORT ?? 8790),
-  bindings: {
-    SHOP_ORIGIN: "http://127.0.0.1:8790",
-    SHOP_ENABLED: "false",
-    SHOP_MODE: "test",
-    SHOP_FULFILLMENT_ENABLED: "false",
-    // A fixed test value, so the order fixtures' links are reproducible.
-    ORDER_TOKEN_SECRET: TEST_ORDER_TOKEN_SECRET,
-  },
-  d1Databases: ["DB"],
-  assets: {
-    directory: resolve(".output", config.assets.directory),
-    binding: "ASSETS",
-    assetConfig: {
-      not_found_handling: "404-page",
-      html_handling: "auto-trailing-slash",
-      redirects: { version: 1, staticRules, rules: {} },
+  enableDevRegistry: false,
+  workers: [
+    {
+      config: {
+        name: "shop",
+        compatibilityDate: config.compatibility_date,
+        compatibilityFlags: config.compatibility_flags,
+        manifest: {
+          mainModule: "worker.js",
+          modulesRoot: resolve(".output"),
+          modules: {
+            "worker.js": {
+              type: "esm",
+              contents: await readFile(".output/worker.js", "utf8"),
+            },
+          },
+        },
+        env: {
+          ASSETS: { type: "assets" },
+          DB: { type: "d1", id: "shop-tests" },
+          ...Object.fromEntries(
+            Object.entries(vars).map(([name, value]) => [
+              name,
+              { type: "text" as const, value },
+            ]),
+          ),
+        },
+        // The asset layer reads the built _redirects itself, as on Cloudflare.
+        assets: {
+          directory: resolve(".output", config.assets.directory),
+          hasUserWorker: true,
+          notFoundHandling: "404-page",
+          htmlHandling: "auto-trailing-slash",
+          runWorkerFirst: config.assets.run_worker_first,
+        },
+      },
     },
-    routerConfig: {
-      has_user_worker: true,
-      invoke_user_worker_ahead_of_assets: false,
-      static_routing: { user_worker: config.assets.run_worker_first },
-    },
-  },
+  ],
 });
 // The order page renders from real rows: apply the migrations and seed the
 // fixture orders the e2e suite opens through their private links.
