@@ -4,13 +4,14 @@ name: Preview Comment
 #
 # Opened: the push run deploys the branch Previews and comments their URLs on the branch's open pull request, and the
 # Shop workflow deploys a test shop for one. A pull request opened after that got neither, so this reruns those two jobs
-# of the branch's newest push runs (.github/scripts/preview-comment-on-open.mjs).
+# of the branch's newest push runs (.github/scripts/preview-comment-on-open.mjs). The shop comes only when the Shop
+# workflow ran for the branch's newest commit; otherwise the next push that starts that workflow deploys it.
 #
 # Closed, merged or not: this starts preview-cleanup.yml on main, which removes the previews and says so in the comment.
 # It does not do it here: this run's code is the pull request's, and the shop-preview environment refuses its secrets to
 # a pull_request run. pull_request_target would get them, but GitHub blocks that event in public repositories unless a
 # repository policy allows it. GitHub runs no pull_request workflow for a pull request with a merge conflict; the
-# cleanup's daily run removes the previews of one that closed that way.
+# cleanup's daily run looks for what such a one left.
 #
 # Reopened: the next push deploys the previews again.
 # Fork pull requests have no previews in this repository and are skipped.

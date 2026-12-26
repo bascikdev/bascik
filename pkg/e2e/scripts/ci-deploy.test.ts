@@ -1995,6 +1995,20 @@ describe("template branch Previews", () => {
       order.indexOf("Smoke-test the Preview"),
     );
 
+    // Only the templates went up: their aliases show the new commit.
+    const publishes = (docs: string, templates: string) =>
+      isTruthy(
+        evaluate(jobs.get("preview-comment")!.if!, {
+          ...runContext("push", "refs/heads/feature/x"),
+          "needs.deploy-docs.result": docs,
+          "needs.deploy-templates.result": templates,
+        }),
+      );
+    expect(publishes("failure", "success")).toBe(true);
+    expect(publishes("failure", "skipped")).toBe(false);
+    // An older commit's run uploads nothing and succeeds.
+    expect(publishes("success", "success")).toBe(false);
+
     const main = simulate(jobs, runContext("push", "refs/heads/main"));
     expect(main.ran.has("deploy-templates")).toBe(false);
     const stale = simulate(

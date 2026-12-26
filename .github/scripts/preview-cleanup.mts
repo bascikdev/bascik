@@ -3,7 +3,8 @@
  * alias deploys, its Cloudflare Preview versions, and GitHub's deployment
  * records of the shop-preview environment. preview-cleanup.yml runs it on main
  * when a pull request closes (PR is set), and once a day for leftovers: then it
- * takes every pull request number found in the names of what is there.
+ * takes every pull request number found in the names of what is there, and then
+ * what carries the branch name of those pull requests.
  *
  * Nothing is removed unless GitHub says that very pull request is closed.
  * Cloudflare has no way to delete an alias itself; it goes with its version, so
@@ -52,6 +53,11 @@ export const PREVIEW_WORKERS = [
   "cloudflare-adapter",
   ...PREVIEW_TEMPLATES.map((slug) => `bascik-template-${slug}-preview`),
 ];
+
+interface Pull {
+  state: string;
+  head: { ref: string; repo: { full_name: string } | null };
+}
 
 /** The pull request an alias belongs to, or undefined to leave it alone. */
 type OwnerOf = (
@@ -169,9 +175,33 @@ export async function cleanUp(
   if (only && !/^[1-9]\d*$/.test(only))
     throw new Error(`"${only}" is not a pull request number`);
 
-  let branch: string | undefined;
+  /** The branch whose name goes with this closed pull request, if any. */
+  const branchOf = async (pull: Pull): Promise<string | undefined> => {
+    const { ref, repo } = pull.head;
+    if (repo?.full_name !== repository || ref === "main") return undefined;
+    // It can be the head of another open pull request, whose previews made
+    // before that one opened, and deployment records, carry its name.
+    const open = await findOpenPullRequests({
+      apiUrl: env.GITHUB_API_URL,
+      repository,
+      branch: ref,
+      token,
+      fetchImpl,
+    });
+    return open.length === 0 ? ref : undefined;
+  };
+  /** Each such branch with its pull request, and the same by alias. */
+  const branches = new Map<string, string>();
+  const aliases = new Map<string, string>();
+  const addBranch = async (pr: string, pull: Pull) => {
+    const branch = await branchOf(pull);
+    if (!branch) return;
+    branches.set(branch, pr);
+    aliases.set(previewAlias(branch, ALIAS_NAMES), pr);
+  };
+
   if (only) {
-    const pull = await github(`${base}/pulls/${only}`);
+    const pull: Pull = await github(`${base}/pulls/${only}`);
     if (pull.state !== "closed") {
       log(`#${only} is open; its previews stay.`);
       return { outcomes: [] };
@@ -180,42 +210,29 @@ export async function cleanUp(
       log(`#${only} came from a fork, which gets no previews.`);
       return { outcomes: [] };
     }
-    // Its branch can be the head of another open pull request, whose previews
-    // made before that one opened, and deployment records, carry its name.
-    const open = await findOpenPullRequests({
-      apiUrl: env.GITHUB_API_URL,
-      repository,
-      branch: pull.head.ref,
-      token,
-      fetchImpl,
-    });
-    if (open.length === 0 && pull.head.ref !== "main") branch = pull.head.ref;
+    await addBranch(only, pull);
   }
 
-  const closed = new Map<string, Promise<boolean>>();
-  const wanted = (pr: string): boolean | Promise<boolean> => {
+  const pulls = new Map<string, Promise<Pull | undefined>>();
+  const wanted = async (pr: string): Promise<boolean> => {
     if (only) return pr === only;
-    if (!closed.has(pr))
-      closed.set(
+    if (!pulls.has(pr))
+      pulls.set(
         pr,
-        github(`${base}/pulls/${pr}`).then(
-          ({ state }) => state === "closed",
-          (error) => {
-            // No such pull request: a branch that only looks like one.
-            if (error?.status === 404) return false;
-            throw error;
-          },
-        ),
+        github(`${base}/pulls/${pr}`).catch((error) => {
+          // No such pull request: a branch that only looks like one.
+          if (error?.status === 404) return undefined;
+          throw error;
+        }),
       );
-    return closed.get(pr)!;
+    return (await pulls.get(pr))?.state === "closed";
   };
   // Previews uploaded before the pull request opened carry the branch's alias.
   // A branch that is itself named pr-<number> has another pull request's.
-  const branchAlias = branch && previewAlias(branch, ALIAS_NAMES);
   const ownerOf: OwnerOf = async (alias) => {
     const pr = /^pr-([1-9]\d*)$/.exec(alias ?? "")?.[1];
     if (pr) return (await wanted(pr)) ? pr : undefined;
-    return branchAlias && alias === branchAlias ? only : undefined;
+    return aliases.get(alias ?? "");
   };
 
   const outcomes = await removeShops({
@@ -224,19 +241,32 @@ export async function cleanUp(
     wanted,
     fetchImpl,
   });
-  await removeNetlifyDeploys(
-    outcomes,
-    env.NETLIFY_AUTH_TOKEN ?? "",
-    ownerOf,
-    fetchImpl,
-  );
-  await removeVersions(
-    outcomes,
-    env.CLOUDFLARE_API_TOKEN ?? "",
-    ownerOf,
-    fetchImpl,
-  );
-  if (branch) {
+  const removePreviews = async (owner: OwnerOf) => {
+    const netlifyToken = env.NETLIFY_AUTH_TOKEN ?? "";
+    await removeNetlifyDeploys(outcomes, netlifyToken, owner, fetchImpl);
+    const cloudflareToken = env.CLOUDFLARE_API_TOKEN ?? "";
+    await removeVersions(outcomes, cloudflareToken, owner, fetchImpl);
+  };
+  await removePreviews(ownerOf);
+  if (!only) {
+    // The numbers found so far tell the branches. Without this second look the
+    // comment would call a Preview removed that carries its branch's name.
+    for (const pr of new Set(outcomes.flatMap(({ pr }) => pr ?? [])))
+      try {
+        await addBranch(pr, (await pulls.get(pr))!);
+      } catch (error) {
+        const site = "Previews under the branch's name";
+        const name = `${site} of #${pr}`;
+        outcomes.push({ site, name, pr, error: message(error) });
+      }
+    if (aliases.size)
+      await removePreviews(async (alias) =>
+        /^pr-[1-9]\d*$/.test(alias ?? "")
+          ? undefined
+          : aliases.get(alias ?? ""),
+      );
+  }
+  for (const [branch, pr] of branches) {
     const site = "GitHub deployment records";
     try {
       const records = await everyPage(
@@ -247,7 +277,7 @@ export async function cleanUp(
         if (environment === "shop-preview" && ref === branch)
           await attempt(
             outcomes,
-            { site, name: `GitHub deployment ${id}`, pr: only },
+            { site, name: `GitHub deployment ${id}`, pr },
             async () => {
               // GitHub deletes only an inactive deployment.
               await github(`${base}/deployments/${id}/statuses`, {
@@ -259,7 +289,7 @@ export async function cleanUp(
             },
           );
     } catch (error) {
-      outcomes.push({ site, name: site, error: message(error) });
+      outcomes.push({ site, name: site, pr, error: message(error) });
     }
   }
 

@@ -89,6 +89,36 @@ test("commerce previews deploy only trusted branch pushes after validation", () 
   expect(deploy).toContain("config.send_email?.length");
   expect(deploy).toContain("bascik-shop-pr-${pr}");
 });
+test("the comment job gets the shop's pull request, address and time from the deploy", () => {
+  const workflow = readFileSync("../.github/workflows/shop.yml", "utf8");
+  const [deploy, comment] = workflow
+    .split("  deploy-preview:\n")[1]
+    .split("  deploy-sandbox:\n")[0]
+    .split("  preview-comment:\n");
+  for (const line of [
+    "pr: ${{ steps.deploy.outputs.pr }}",
+    "preview-url: ${{ steps.deploy.outputs.url }}",
+    "deployed-at: ${{ steps.deploy.outputs.deployed-at }}",
+    "id: deploy",
+  ])
+    expect(deploy).toContain(` ${line}\n`);
+  // After a failed deploy too: with the number, a half-made shop of a pull
+  // request that closed meanwhile is removed.
+  expect(comment).toContain(
+    `if: "!cancelled() && needs.deploy-preview.outputs.pr != ''"\n`,
+  );
+  for (const line of [
+    "needs: deploy-preview",
+    "GITHUB_TOKEN: ${{ github.token }}",
+    "BRANCH: ${{ github.ref_name }}",
+    "SHA: ${{ github.sha }}",
+    "PREVIEW_PR: ${{ needs.deploy-preview.outputs.pr }}",
+    "SHOP_PREVIEW_URL: ${{ needs.deploy-preview.outputs.preview-url }}",
+    "SHOP_DEPLOYED_AT: ${{ needs.deploy-preview.outputs.deployed-at }}",
+    "run: node .github/scripts/preview-comment.mjs",
+  ])
+    expect(comment).toContain(` ${line}\n`);
+});
 test("main deployments cannot be cancelled by a later main push", () => {
   const workflow = readFileSync("../.github/workflows/shop.yml", "utf8");
   expect(workflow).toContain(

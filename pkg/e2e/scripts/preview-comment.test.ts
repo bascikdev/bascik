@@ -710,9 +710,8 @@ describe("the comment of a closed pull request", () => {
     expect(github.writes()).toHaveLength(writes);
   });
 
-  it("keeps the row of a site that could not be removed and names it, then marks it when a later run could", async () => {
+  it("names a site whose removal did not finish and the command for it, then marks it when a later run could", async () => {
     const github = fakeGitHub({ comments: await written(), state: "closed" });
-    const before = table(github.comments[0].body);
     await runRemoved(
       removed([
         { pr: "468", site: "shop" },
@@ -724,13 +723,48 @@ describe("the comment of a closed pull request", () => {
     );
     const { body } = github.comments[0];
     expect(body).toContain(
-      "except: Shop (test shop), bascik-template-blog-preview. The [cleanup run](https://github.com/bascikdev/bascik/actions/runs/3) says why",
+      "The removal of its previews did not finish for: Shop (test shop), bascik-template-blog-preview. The [cleanup run](https://github.com/bascikdev/bascik/actions/runs/3) says why. To try again: `gh workflow run preview-cleanup.yml --ref main -f pr=468`.",
     );
-    expect(table(body)[SHOP]).toEqual(before[SHOP]);
+    // The daily run does not find everything, so nothing is promised of it.
+    expect(body).not.toMatch(/every day|were removed/);
+    // No link: the shop's Worker may be gone although its database is not.
+    expect(table(body)[SHOP].links).toBe("Removal not finished");
+    expect(body).not.toContain("https://bascik-shop-pr-468.");
     expect(table(body)[DOCS].links).toBe("Removed");
     await runRemoved(removed(), { ...quiet, fetchImpl: github.fetchImpl });
     expect(table(github.comments[0].body)[SHOP].links).toBe("Removed");
-    expect(github.comments[0].body).not.toContain("except");
+    expect(github.comments[0].body).not.toContain("not finish");
+  });
+
+  it("names what has no row of its own: deployment records, or a list that could not be read", async () => {
+    for (const failure of [
+      { pr: "468", site: "GitHub deployment records" },
+      { site: "bascik-template-blog-preview" },
+    ]) {
+      const github = fakeGitHub({ comments: await written(), state: "closed" });
+      await runRemoved(removed([failure]), {
+        ...quiet,
+        fetchImpl: github.fetchImpl,
+      });
+      const { body } = github.comments[0];
+      expect(body).toContain(`did not finish for: ${failure.site}. The`);
+      expect(body).toContain("-f pr=468`");
+      for (const row of Object.values(table(body)))
+        expect(row.links).toBe("Removed");
+    }
+  });
+
+  it("keeps the links of a row that was deployed after the cleanup", async () => {
+    const github = fakeGitHub({ comments: await written(), state: "closed" });
+    const before = table(github.comments[0].body);
+    // Between the docs' 16:44 and the shop's 17:11.
+    await runRemoved(removed([], "2026-12-26T17:00:00.000Z"), {
+      ...quiet,
+      fetchImpl: github.fetchImpl,
+    });
+    const after = table(github.comments[0].body);
+    expect(after[DOCS].links).toBe("Removed");
+    expect(after[SHOP]).toEqual(before[SHOP]);
   });
 
   it("writes no comment where there was none, and leaves one of a reopened pull request alone", async () => {

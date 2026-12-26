@@ -9,7 +9,10 @@
 // finds, in each workflow, the branch's newest push run whose job succeeded and
 // reruns that job (and the jobs after it), which now finds the pull request.
 // Only the newest: when it was a docs-only push, the table starts with the docs
-// row, and the other sites join it at their next deploy.
+// row, and the other sites join it at their next deploy. The shop's job deploys
+// only the branch's newest commit: when the Shop workflow did not run for that
+// one (a docs-only push), the rerun ends well without a shop, and the next push
+// that starts that workflow deploys it.
 //
 // A run still on its way to that job is left alone: it will find the pull
 // request itself. A run whose job finished while other jobs still

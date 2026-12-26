@@ -48,6 +48,8 @@ interface World {
   }[];
   records: { id: number; ref: string; environment: string }[];
   pulls: Record<string, Pull>;
+  /** What Netlify calls the project behind the adapter's id. */
+  netlifyName?: string;
 }
 
 const preview = (id: string, alias: string): Version => ({
@@ -181,7 +183,7 @@ function fakeWorld(
       const site = `/api/v1/sites/${NETLIFY_SITE_ID}`;
       if (url.pathname === site && method === "GET")
         return answer({
-          name: "bascik-netlify-adapter",
+          name: state.netlifyName ?? "bascik-netlify-adapter",
           published_deploy: { id: "published" },
         });
       if (url.pathname === `${site}/deploys` && method === "GET")
@@ -315,6 +317,34 @@ describe("closing a pull request", () => {
     expect(named.deploys.map(({ id }) => id)).toContain("open");
   });
 
+  it("deletes nothing of a Netlify project with another name", async () => {
+    const { all } = world();
+    all.netlifyName = "bascik-books";
+    const before = structuredClone(all.deploys);
+    const fake = fakeWorld(all);
+    const { result } = await clean(fake);
+    expect(changes(fake).filter((line) => line.includes("netlify"))).toEqual(
+      [],
+    );
+    expect(all.deploys).toEqual(before);
+    expect(result?.failed).toEqual([
+      { site: "Netlify: bascik-netlify-adapter" },
+    ]);
+  });
+
+  it("keeps what carries main's name when main was the pull request's head", async () => {
+    const { all } = world();
+    all.pulls[468].head.ref = "main";
+    all.versions.bascik.push(preview("on-main", "main"));
+    all.deploys.push(deploy("on-main", "main"));
+    all.records.push({ id: 9, ref: "main", environment: "shop-preview" });
+    await clean(fakeWorld(all));
+    expect(all.versions.bascik.map(({ id }) => id)).toContain("on-main");
+    expect(all.versions.bascik.map(({ id }) => id)).not.toContain("v1");
+    expect(all.deploys.map(({ id }) => id)).toContain("on-main");
+    expect(all.records.map(({ id }) => id)).toContain(9);
+  });
+
   it("deletes no version of a Worker whose deployments it cannot see", async () => {
     for (const hide of ["empty", "error"]) {
       const { all } = world();
@@ -422,7 +452,34 @@ describe("the daily run", () => {
     expect(left).not.toMatch(/bascik-shop-pr-300|d300|"d1"/);
     expect(left).toContain("bascik-shop-pr-46-db");
     expect(all.versions.bascik.map(({ id }) => id)).toContain("open");
-    // Names that carry a branch, not a number, go when their pull request closes.
+  });
+
+  it("removes what carries the branch's name of a pull request it found, too, so the comment is true", async () => {
+    const { all, kept } = world();
+    const { outcomes } = await clean(fakeWorld(all), { PR: "" });
+    expect(all).toEqual(kept);
+    const names = outcomes.map(({ name }) => name);
+    expect(new Set(names).size).toBe(names.length);
+
+    // Not while the branch has another open pull request.
+    const shared = world().all;
+    shared.pulls[500] = pull("open", "book-club");
+    await clean(fakeWorld(shared), { PR: "" });
+    expect(shared.versions.bascik.map(({ id }) => id)).toContain("v2");
+    expect(shared.deploys.map(({ id }) => id)).toContain("d2");
+    expect(shared.records.map(({ id }) => id)).toContain(3);
+  });
+
+  it("names the pull request whose branch GitHub did not tell, and still removes the rest", async () => {
+    const { all } = world();
+    const { result } = await clean(
+      fakeWorld(all, { broken: (request) => /\/pulls$/.test(request) }),
+      { PR: "" },
+    );
+    expect(result?.failed).toEqual([
+      { pr: "468", site: "Previews under the branch's name" },
+    ]);
+    expect(all.versions.bascik.map(({ id }) => id)).not.toContain("v1");
     expect(all.versions.bascik.map(({ id }) => id)).toContain("v2");
   });
 
@@ -476,6 +533,27 @@ describe("preview-cleanup.yml", () => {
     // The input reaches the script as a value, never as part of a command.
     expect(workflow.match(/\$\{\{ inputs\.pr \}\}/g)).toHaveLength(1);
     expect(remove).toContain("PR: ${{ inputs.pr }}");
+  });
+
+  it("gives the removal its keys, and the comment its result and command", () => {
+    for (const line of [
+      "GITHUB_TOKEN: ${{ github.token }}",
+      "CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}",
+      "SHOP_CLOUDFLARE_API_TOKEN: ${{ secrets.SHOP_CLOUDFLARE_API_TOKEN }}",
+      "STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}",
+      "NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}",
+      "run: node .github/scripts/preview-cleanup.mts",
+    ])
+      expect(remove).toContain(` ${line}\n`);
+    expect(remove).toContain("result: ${{ steps.remove.outputs.result }}\n");
+    expect(remove).toContain("id: remove\n");
+    expect(comment).toContain("needs: remove\n");
+    expect(comment).toContain(
+      "CLEANUP_RESULT: ${{ needs.remove.outputs.result }}\n",
+    );
+    expect(comment).toContain(
+      "run: node .github/scripts/preview-comment.mjs removed\n",
+    );
   });
 
   it("queues instead of dropping, leaves no deployment record, and updates the comment after a failure too", () => {

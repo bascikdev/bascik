@@ -336,7 +336,7 @@ Required before enabling checkout:
 
 ### Draft-only PR commerce previews
 
-Same-repository branch pushes with an open PR now deploy a dedicated shop Worker after Shop validation succeeds. PR events and forks never receive deployment secrets. The deployment verifies the PR head matches the pushed commit, creates `bascik-shop-pr-<number>` on Workers.dev with separate D1 and processing/dead-letter queues, imports the exact four template mappings, and registers a Stripe sandbox webhook at that PR's origin. A push without an open PR deploys no shop; opening the PR reruns the job.
+Same-repository branch pushes with an open PR now deploy a dedicated shop Worker after Shop validation succeeds. PR events and forks never receive deployment secrets. The deployment verifies the PR head matches the pushed commit, creates `bascik-shop-pr-<number>` on Workers.dev with separate D1 and processing/dead-letter queues, imports the exact four template mappings, and registers a Stripe sandbox webhook at that PR's origin. A push without an open PR deploys no shop; opening the PR reruns the job, which deploys the shop when this workflow ran for the branch's newest commit. Otherwise the next push that starts this workflow does.
 
 Stripe allows 16 webhook endpoints per sandbox and each preview holds one, tagged with its pull request number. Closing a pull request removes its shop. As a safety net, each preview deployment first removes the shops of pull requests that are no longer open, then creates its own endpoint and deletes the one its previous push made. More than 16 open pull requests with a shop preview still exceed the limit; the failed run then prints Stripe's reason.
 

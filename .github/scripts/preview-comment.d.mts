@@ -51,7 +51,12 @@ export declare function commentBody(
 ): string;
 export declare function removedBody(
   rows: readonly Row[],
-  cleanup: { at: string; failed: readonly Failure[]; runUrl?: string },
+  cleanup: {
+    pr: string;
+    at: string;
+    failed: readonly Failure[];
+    runUrl?: string;
+  },
 ): string;
 export declare function templatePreviews(
   directory: string | undefined,

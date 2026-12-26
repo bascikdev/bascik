@@ -2019,11 +2019,13 @@ jobs:
     name: Publish Preview URLs
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # !cancelled(): the rows that did deploy still post when another site failed or skipped.
+    # !cancelled(): the rows that did deploy still post when another site failed or skipped. The last line is for a run
+    # that uploaded only templates because the other sites failed.
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref != 'refs/heads/main' &&
       (needs.deploy-docs.outputs.preview-url != '' || needs.deploy-demo.outputs.preview-url != '' ||
-      needs.deploy-netlify.outputs.preview-url != '')
+      needs.deploy-netlify.outputs.preview-url != '' ||
+      (needs.deploy-docs.result == 'failure' && needs.deploy-templates.result == 'success'))
     # The same group in ci.yml, shop.yml and preview-cleanup.yml: the comment is read, changed and written back, so only
     # one job may do it at a time. queue: max keeps every waiting job; the default would cancel all but the newest.
     concurrency:

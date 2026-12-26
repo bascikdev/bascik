@@ -51,6 +51,7 @@ const SHA = /^[0-9a-f]{7,40}$/i;
 const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
 const DEMO_PATHS = ["/", "/catalog", "/catalog-stream"];
 const REMOVED = "Removed";
+const NOT_FINISHED = "Removal not finished";
 
 /** The sites with a fixed place at the top of the table; templates follow by name. */
 const SITES = [
@@ -202,33 +203,34 @@ export function commentBody(rows, note = OPEN_NOTE) {
 }
 
 /**
- * The comment of a closed pull request after a cleanup. A row whose site could
- * not be removed keeps its links, because they still work.
+ * The comment of a closed pull request after a cleanup. A site of which
+ * something could not be removed loses its links too: they may be dead (the
+ * shop's Worker went, its database did not). The daily run does not find
+ * everything, so the comment names the command that does.
  *
  * @param {readonly Row[]} rows
- * @param {{ at: string; failed: readonly Failure[]; runUrl?: string }} cleanup
+ * @param {{ pr: string; at: string; failed: readonly Failure[]; runUrl?: string }} cleanup
  * @returns {string}
  */
-export function removedBody(rows, { at, failed, runUrl }) {
+export function removedBody(rows, { pr, at, failed, runUrl }) {
   const updated = minute(at);
   /** @param {Row} row */
   const siteOf = ({ resource }) =>
     /^`bascik-shop-pr-\d+`$/.test(resource) ? "shop" : resource.slice(1, -1);
   const failedSites = new Set(failed.map(({ site }) => site));
-  const after = rows.map((row) =>
-    failedSites.has(siteOf(row)) ||
-    row.links === REMOVED ||
-    row.updated > updated
+  const after = rows.map((row) => {
+    const links = failedSites.has(siteOf(row)) ? NOT_FINISHED : REMOVED;
+    return row.links === links || row.updated > updated
       ? row
-      : { ...row, links: REMOVED, updated },
-  );
+      : { ...row, links, updated };
+  });
   const left = [...failedSites].map(
     (site) => rows.find((row) => siteOf(row) === site)?.label ?? site,
   );
   const run = runUrl ? `[cleanup run](${runUrl})` : "cleanup run";
   const notes = [
     left.length
-      ? `This pull request is closed. Its previews were removed, except: ${left.join(", ")}. The ${run} says why, and it is tried again every day.`
+      ? `This pull request is closed. The removal of its previews did not finish for: ${left.join(", ")}. The ${run} says why. To try again: \`gh workflow run ${CLEANUP_WORKFLOW} --ref main -f pr=${pr}\`.`
       : "This pull request is closed and its previews were removed.",
     "If it is reopened, the next push makes them again.",
   ];
@@ -597,7 +599,7 @@ export async function runRemoved(env, { fetchImpl, log = console.log } = {}) {
       change: (comment) => {
         const rows = parseRows(comment);
         return rows.length
-          ? removedBody(rows, { at, failed: mine, runUrl: env.RUN_URL })
+          ? removedBody(rows, { pr, at, failed: mine, runUrl: env.RUN_URL })
           : undefined;
       },
     });
