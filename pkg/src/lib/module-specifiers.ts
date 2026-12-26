@@ -284,7 +284,16 @@ const tokenizeJavaScript = (source: string): Token[] => {
   return tokens.sort((left, right) => left.start - right.start);
 };
 
-const moduleSpecifiersFromTokens = (tokens: Token[]): ModuleSpecifier[] => {
+/**
+ * With `runOnly`, only the specifiers whose file runs when the source does: a
+ * static `import` or `export ... from`, and `await import("...")`. An
+ * `import type` or `export type` is erased, and `import("...")` without
+ * `await` may be a type (`type Book = import("./book.ts").Book`).
+ */
+const moduleSpecifiersFromTokens = (
+  tokens: Token[],
+  runOnly = false,
+): ModuleSpecifier[] => {
   const specifiers: ModuleSpecifier[] = [];
 
   for (let index = 0; index < tokens.length; index++) {
@@ -297,6 +306,7 @@ const moduleSpecifiersFromTokens = (tokens: Token[]): ModuleSpecifier[] => {
     if (tokens[index - 1]?.value === ".") continue;
 
     const next = tokens[index + 1];
+    if (runOnly && next?.value === "type") continue;
     if (token.value === "import" && next?.type === "string") {
       specifiers.push(next);
       continue;
@@ -306,7 +316,8 @@ const moduleSpecifiersFromTokens = (tokens: Token[]): ModuleSpecifier[] => {
       next?.value === "(" &&
       tokens[index + 2]?.type === "string"
     ) {
-      specifiers.push(tokens[index + 2]);
+      if (!runOnly || tokens[index - 1]?.value === "await")
+        specifiers.push(tokens[index + 2]);
       continue;
     }
 
@@ -347,22 +358,90 @@ export const findCallArgumentStringLiterals = (
 ): ModuleSpecifier[] =>
   callArgumentLiteralsFromTokens(tokenizeJavaScript(source));
 
+/**
+ * The names of the environment variables the source reads where the name is
+ * written out: `process.env.NAME`, `process.env["NAME"]`, and
+ * `const { NAME } = process.env`. An assignment (`process.env.NAME = x`) or
+ * a `delete` is not a read. A read after an assignment still counts: the
+ * assignment may not have run. The tokens hold no comment or string text, so
+ * a mention there is not a read either. One pass over the tokens.
+ */
+const environmentReadsFromTokens = (tokens: Token[]): string[] => {
+  const names = new Set<string>();
+  // The names listed so far in each open bracket: `{ A, B: b = 1 }` lists A and B.
+  const open: string[][] = [];
+  let closed: { index: number; names: string[] } | undefined;
+
+  const punctuationAt = (index: number): string | undefined =>
+    tokens[index]?.type === "punctuation" ? tokens[index].value : undefined;
+
+  for (let index = 0; index < tokens.length; index++) {
+    const { type, value } = tokens[index];
+    if (type === "punctuation") {
+      if (value === "{" || value === "(" || value === "[") open.push([]);
+      else if (value === "}" || value === ")" || value === "]")
+        closed = { index, names: open.pop() ?? [] };
+      continue;
+    }
+    const before = punctuationAt(index - 1);
+    if (before === "{" || before === ",") open.at(-1)?.push(value);
+    if (type !== "identifier" || value !== "process") continue;
+
+    // `process.env`, with `?.` written as two tokens.
+    let next = index + 1;
+    if (punctuationAt(next) === "?") next++;
+    if (punctuationAt(next) !== "." || tokens[next + 1]?.value !== "env")
+      continue;
+    next += 2;
+    if (punctuationAt(next) === "?" && punctuationAt(next + 1) === ".") next++;
+
+    let name: string | undefined;
+    if (punctuationAt(next) === "." && punctuationAt(next + 1) !== "[") {
+      name = tokens[next + 1]?.value;
+      next += 2;
+    } else if (punctuationAt(next) === "." || punctuationAt(next) === "[") {
+      if (punctuationAt(next) === ".") next++;
+      if (
+        tokens[next + 1]?.type === "string" &&
+        punctuationAt(next + 2) === "]"
+      )
+        name = tokens[next + 1].value;
+      next += 3;
+    } else if (before === "=" && closed?.index === index - 2) {
+      for (const listed of closed.names) names.add(listed);
+    }
+    if (name === undefined) continue;
+    const isAssigned =
+      punctuationAt(next) === "=" && punctuationAt(next + 1) !== "=";
+    const isDeleted =
+      tokens[index - 1]?.type === "identifier" &&
+      tokens[index - 1].value === "delete";
+    if (!isAssigned && !isDeleted) names.add(name);
+  }
+  return [...names];
+};
+
 export interface ScriptScan {
   moduleSpecifiers: ModuleSpecifier[];
+  runtimeImports: ModuleSpecifier[];
   callArgumentLiterals: ModuleSpecifier[];
+  environmentReads: string[];
 }
 
 /**
- * Tokenize `source` once and derive both the module specifiers and the
- * call-argument string literals from the same token array. Equivalent to
- * calling `findModuleSpecifiers` and `findCallArgumentStringLiterals`
- * separately, at half the lexing cost. Dependency extraction needs both.
+ * Tokenize `source` once and derive the module specifiers, those whose file
+ * runs, the call-argument string literals, and the environment variable reads
+ * from the same token array. Equivalent to calling `findModuleSpecifiers` and
+ * `findCallArgumentStringLiterals` separately, at half the lexing cost.
+ * Dependency extraction needs all four.
  */
 export const scanScript = (source: string): ScriptScan => {
   const tokens = tokenizeJavaScript(source);
   return {
     moduleSpecifiers: moduleSpecifiersFromTokens(tokens),
+    runtimeImports: moduleSpecifiersFromTokens(tokens, true),
     callArgumentLiterals: callArgumentLiteralsFromTokens(tokens),
+    environmentReads: environmentReadsFromTokens(tokens),
   };
 };
 

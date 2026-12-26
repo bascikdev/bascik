@@ -60,7 +60,8 @@ import {
   padToSourcePosition,
 } from "./directive-source.ts";
 import { BascikConfig } from "./config.ts";
-import { getSiteUrl } from "./environment.ts";
+import { BASCIK_OWN_VARIABLES, getSiteUrl } from "./environment.ts";
+import { shouldLog } from "./log-level.ts";
 import { cleanStackTrace, remapRewrittenColumns } from "./stack-trace.ts";
 import { computePagePath } from "./routes.ts";
 import { echoScriptOutput, runDirectiveHandler } from "./script-runner.ts";
@@ -99,6 +100,7 @@ import { originMarkersOn, scriptOriginFromTag } from "./dev-origin-markers.ts";
 import { scriptOpenerPrefixStart } from "./element-content-scan.ts";
 import { SEAM_SEPARATOR } from "./html-scanner.ts";
 import { readVersion } from "./version.ts";
+import { warnOnce } from "./warn-once.ts";
 import {
   ATTR,
   ANY_BUILD_FLAG,
@@ -163,24 +165,6 @@ const BUILD_STREAM_CONFLICT_RE = new RegExp(
   "i",
 );
 
-const PROCESS_ENV_READ_RE = /\bprocess\.env\.([A-Za-z_$][A-Za-z0-9_$]*)\b/g;
-
-/**
- * The variables Bascik itself gives a build script. The cache key covers them
- * already (computeScriptCacheKey), and declaring one could not help: they are
- * set for the script's process, not in the CLI's environment.
- */
-const PROVIDED_ENV_NAMES: ReadonlySet<string> = new Set([
-  "BASCIK_BASE",
-  "BASCIK_BUILD",
-  "BASCIK_PAGE_FILE",
-  "BASCIK_PAGE_PATH",
-  "BASCIK_PAGES_DIR",
-  "BASCIK_ROUTE",
-  "BASCIK_SITE_URL",
-  "BASCIK_SOURCE_FILE",
-]);
-
 // ─── Build-script output cache ───────────────────────────────────────────────
 // Caches child-process output on disk, keyed by a SHA-256 hash of the script
 // content plus the content of any local files it references. Subsequent builds
@@ -239,20 +223,23 @@ const memoizedPageContextReads = new Map<string, boolean>();
 export const MAX_DEPENDENCY_SCANS = 1024;
 // Per-text cap on distinct resolution contexts (base directory, import root, cwd).
 const MAX_DEPENDENCY_SCAN_CONTEXTS = 64;
-// source text -> resolution context -> extracted dependencies. A scan is a pure
-// function of exactly these inputs (`resolveSpecifierPath` does no I/O), so a
-// hit can never be stale: changed file content is a different key. Clears only
-// reclaim memory. Keying by the text itself lets lookups of a dependency's
-// content (the string `depContentCache` retains) reuse its cached string hash.
-const dependencyScanCache = new Map<string, Map<string, DependencyScan>>();
-
-/** What one script, or one local file it reads, depends on. */
+/** What one script, or one local file it reads, refers to. */
 interface DependencyScan {
   /** Local files, as `extractScriptDeps` returns them. */
   readonly files: readonly string[];
   /** Packages it imports, sorted. */
   readonly packages: readonly string[];
+  /** The `files` that run with it. The others it may only read, or take a type from. */
+  readonly runtimeImports: readonly string[];
+  /** Environment variables it reads, by name. */
+  readonly environmentReads: readonly string[];
 }
+// source text -> resolution context -> what it refers to. A scan is a pure
+// function of exactly these inputs (`resolveSpecifierPath` does no I/O), so a
+// hit can never be stale: changed file content is a different key. Clears only
+// reclaim memory. Keying by the text itself lets lookups of a dependency's
+// content (the string `depContentCache` retains) reuse its cached string hash.
+const dependencyScanCache = new Map<string, Map<string, DependencyScan>>();
 
 // Importing file and the packages it imports -> their identity. A helper shared
 // by every page has its packages resolved and read once, not once per page.
@@ -554,20 +541,27 @@ const scanScriptDeps = (
 ): DependencyScan => {
   const seen = new Set<string>();
 
-  // One tokenization pass serves both extractions (prompt 82).
-  const { moduleSpecifiers, callArgumentLiterals } = scanScript(script);
+  // One tokenization pass serves every extraction (prompt 82).
+  const {
+    moduleSpecifiers,
+    runtimeImports,
+    callArgumentLiterals,
+    environmentReads,
+  } = scanScript(script);
   const moduleRanges = new Set(
     moduleSpecifiers.map(({ start, end }) => `${start}:${end}`),
   );
-  for (const { value: specifier } of moduleSpecifiers) {
-    // Leading-slash specifiers are rejected by the executor with a located
-    // error; dependency extraction just skips them so cache keys and the dev
-    // watcher stay well-defined for the rest of the script.
-    if (classifySpecifier(specifier) === "root-slash") continue;
-    const absPath = resolveSpecifierPath(specifier, esmBaseDir, importRoot);
-    if (absPath === undefined) continue;
-    seen.add(relative(process.cwd(), absPath).replace(/\\/g, "/"));
-  }
+  const localFiles = (specifiers: readonly { value: string }[]): string[] =>
+    specifiers.flatMap(({ value: specifier }) => {
+      // Leading-slash specifiers are rejected by the executor with a located
+      // error; dependency extraction just skips them so cache keys and the dev
+      // watcher stay well-defined for the rest of the script.
+      if (classifySpecifier(specifier) === "root-slash") return [];
+      const absPath = resolveSpecifierPath(specifier, esmBaseDir, importRoot);
+      if (absPath === undefined) return [];
+      return [relative(process.cwd(), absPath).replace(/\\/g, "/")];
+    });
+  for (const file of localFiles(moduleSpecifiers)) seen.add(file);
 
   for (const { start, end, value: specifier } of callArgumentLiterals) {
     if (
@@ -580,7 +574,12 @@ const scanScriptDeps = (
     if (moduleRanges.has(`${start}:${end}`)) continue;
     seen.add(specifier);
   }
-  return { files: [...seen], packages: packagesAmong(moduleSpecifiers) };
+  return {
+    files: [...seen],
+    packages: packagesAmong(moduleSpecifiers),
+    runtimeImports: localFiles(runtimeImports),
+    environmentReads,
+  };
 };
 
 export const resolveBuildScriptImports = (
@@ -593,21 +592,27 @@ export const resolveBuildScriptImports = (
   });
 
 /**
- * Return the names of statically visible `process.env.NAME` reads in `script`
- * that are NOT declared in `scripts.cache.environment`, leaving out the ones
- * Bascik provides (`PROVIDED_ENV_NAMES`). Only called when the
- * environment declaration is configured, so projects that never declare env
- * inputs get no warning. Never fails a build; the caller warns once per name.
+ * Warn, once per variable and run, about each environment variable that
+ * `file` reads and the cache key leaves out: a build with another value can
+ * reuse output made with the old one. Advisory only; it never fails a build.
+ * Called only for scripts whose output is cached. It is a warning, so
+ * `logging.level` `error` or `silent` hides it.
  */
-export const detectUndeclaredEnvReads = (script: string): string[] => {
-  const declared = new Set(BascikConfig.scripts?.cache?.environment ?? []);
-  if (declared.size === 0) return [];
-  const seen = new Set<string>();
-  for (const match of script.matchAll(PROCESS_ENV_READ_RE)) {
-    const name = match[1];
-    if (!declared.has(name) && !PROVIDED_ENV_NAMES.has(name)) seen.add(name);
+const warnUndeclaredEnvironment = (
+  reads: readonly string[],
+  file: string,
+): void => {
+  if (!shouldLog(BascikConfig.logging?.level, "warn")) return;
+  const declared = BascikConfig.scripts?.cache?.environment;
+  for (const name of reads) {
+    if (BASCIK_OWN_VARIABLES.has(name) || declared?.includes(name)) continue;
+    warnOnce(
+      `undeclared-environment:${name}`,
+      `[bascik] warning: a build script reads process.env.${name} (in "${file}") but "${name}" is not declared in scripts.cache.environment, ` +
+        `so a build with another value can reuse old output. Add "${name}" to scripts.cache.environment in bascik.config.ts. ` +
+        `See https://bascik.dev/scripts/build#declaring-environment-inputs`,
+    );
   }
-  return [...seen];
 };
 
 const computeScriptCacheKey = async (
@@ -642,6 +647,7 @@ const computeScriptCacheKey = async (
   hash.update(pagePath); // BASCIK_PAGE_PATH — varies by page
   hash.update(siteUrl); // BASCIK_SITE_URL  — can affect script output
   hash.update(base); // BASCIK_BASE      — can affect script output
+  hash.update(resolve(process.cwd(), BascikConfig.directory.pages)); // BASCIK_PAGES_DIR
   hash.update(routeStr); // BASCIK_ROUTE     — varies per dynamic route
 
   // Declared environment inputs: fold each variable's name and resolved value
@@ -662,6 +668,7 @@ const computeScriptCacheKey = async (
   const visited = new Set<string>();
   const scan = scanDependencies(script, baseDir, importRoot);
   const queue = [...scan.files];
+  const scans = new Map<string, DependencyScan>();
   // Local modules that import packages, in the order they are reached.
   const helpers: { file: string; packages: readonly string[] }[] = [];
   let readsContextFile = CONTEXT_FILE_ENV_RE.test(script);
@@ -683,6 +690,7 @@ const computeScriptCacheKey = async (
 
       // Scan file content for nested dependencies relative to the file's directory
       const nested = scanDependencies(content, dirname(absPath), importRoot);
+      scans.set(relKey, nested);
       if (nested.packages.length > 0 && MODULE_FILE_RE.test(absPath))
         helpers.push({ file: absPath, packages: nested.packages });
       for (const n of nested.files) {
@@ -692,6 +700,17 @@ const computeScriptCacheKey = async (
       hash.update(relKey);
       hash.update("MISSING");
     }
+  }
+
+  // Only a file that runs reads a variable. One the script opens as text, such
+  // as a code sample, only mentions it, and so does what that file imports.
+  const running = new Set(scan.runtimeImports);
+  for (const file of running) {
+    const imported = scans.get(file);
+    if (!imported) continue;
+    warnUndeclaredEnvironment(imported.environmentReads, file);
+    // A set also visits what is added to it on the way.
+    for (const next of imported.runtimeImports) running.add(next);
   }
 
   // Context files: a helper that reads BASCIK_SOURCE_FILE or BASCIK_PAGE_FILE
@@ -1120,18 +1139,6 @@ export const executeBuildScripts = async (
       return annotateLeadingSlash(err);
     }
 
-    // When `scripts.cache.environment` is configured, warn about statically
-    // visible `process.env.NAME` reads that are not declared. This is advisory
-    // only: it never fails the build, and it only fires when the declaration
-    // is present so existing projects see no new noise (Option A).
-    if (BascikConfig.scripts?.cache?.environment?.length) {
-      for (const name of detectUndeclaredEnvReads(trimmedScript)) {
-        console.warn(
-          `[bascik] warning: build script reads process.env.${name} but "${name}" is not declared in scripts.cache.environment; its value is not part of the cache key.`,
-        );
-      }
-    }
-
     // A script whose effective dependency graph static analysis cannot know
     // (a dynamic import of a non-literal, computed at runtime) is classified
     // NON-cacheable rather than mis-keyed: we re-run it always and never write
@@ -1141,6 +1148,12 @@ export const executeBuildScripts = async (
     // so an author whose script reads them must disable caching for the page
     // (scripts.cache.exclude) or treat it as non-repeatable.
     const scriptIsNonCacheable = hasDynamicImport(trimmedScript) && useCache;
+    if (useCache && !scriptIsNonCacheable)
+      warnUndeclaredEnvironment(
+        scanDependencies(trimmedScript, scriptBaseDir, importRoot)
+          .environmentReads,
+        moduleSourcePath,
+      );
     const computeKey =
       useCache && !scriptIsNonCacheable
         ? await computeScriptCacheKey(

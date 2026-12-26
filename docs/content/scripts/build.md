@@ -544,7 +544,7 @@ Subsequent builds skip subprocess execution entirely for unchanged scripts. The 
 - The authored script body before temporary-module import rewriting
 - Whether the script runs as TypeScript (a `type="text/typescript"` tag or a `.ts` `src=`) and through a `scripts.typescript` compiler, so removing the marker re-runs the same text as JavaScript
 - The normalized paths and contents of detected local dependencies
-- The component file path (if in a component), page path, site URL (`BASCIK_SITE_URL`), deployment base (`BASCIK_BASE`), and dynamic route parameters
+- The component file path (if in a component), page path, pages folder (`BASCIK_PAGES_DIR`), site URL (`BASCIK_SITE_URL`), deployment base (`BASCIK_BASE`), and dynamic route parameters
 - The contents of the source and page files, when the script or a local helper it imports names `BASCIK_SOURCE_FILE` or `BASCIK_PAGE_FILE`, so a helper that reads its own page re-runs when the page changes
 - **Resolved package identity** for every bare, scoped, and subpath package the script or a local helper it imports uses: the resolved entry file contents plus the package manifest, resolved with Node ESM semantics and walked as a bounded graph with cycle detection, so a package upgrade or an in-place edit to a workspace/`file:`-linked package invalidates cached output even when the script text is unchanged
 
@@ -592,8 +592,6 @@ Bascik statically scans genuine relative ESM specifiers, quoted local data paths
 
 A script whose dependency graph cannot be statically known (a dynamic `import()` of a non-literal specifier, such as `import(name)` or a template string) is automatically classified **non-cacheable**: it re-runs on every build and never writes a cache entry.
 
-This is an explicit contract, not a blanket cache disable.
-
 If your script reads from any of the undetectable sources above, configure `scripts.cache.exclude` in `bascik.config.ts`:
 
 `include` and `exclude` globs match script source paths relative to the project root, such as `src/pages/live-feed/index.html`, even when Bascik passes an absolute path internally. Existing patterns prefixed with `**/` continue to match.
@@ -614,9 +612,9 @@ export default defineConfig({
 
 ### Declaring environment inputs
 
-Environment variables are not part of the cache key by default, so a script that reads `process.env` would otherwise reuse stale cached output when the variable changes.
+A variable of your own is not part of the cache key until you declare it, so a build with a new value can reuse old output: another brand's logo, say.
 
-Declare the exact variable names you read in `scripts.cache.environment` to fold their resolved values into the cache key:
+Declare the names you read in `scripts.cache.environment`, and the script re-runs when a value changes:
 
 ```ts
 // bascik.config.ts
@@ -632,17 +630,26 @@ export default defineConfig({
 });
 ```
 
-When a declared variable's value changes, the cache key changes and the script re-runs. Unchanged values reuse the cached output.
-
 - Only exact names are supported; globs are not.
-- The resolved value reflects the same precedence as the rest of Bascik: a real shell environment variable beats a `.env` file value, and a later `--env-file` beats an earlier one.
-- Values are hashed into the key and never persisted or displayed, so it is safe to declare secrets.
-- Missing and empty are distinct: a variable that is unset produces a different key than one set to an empty string.
-- Declaration order does not matter; the key is deterministic.
+- As in the rest of Bascik, a real shell environment variable beats a `.env` file value, and a later `--env-file` beats an earlier one.
+- Values are hashed, never stored or shown, so it is safe to declare secrets.
+- An unset variable and an empty one give different keys.
+- Declaration order does not matter.
 
-When `scripts.cache.environment` is configured, Bascik warns about statically visible `process.env.NAME` reads that are not declared, so you can catch a variable you forgot to add.
+For cached scripts, Bascik warns once about each variable you did not declare. The warning never fails the build. It covers these forms in the script and the local files it imports:
 
-The warning is advisory only and never fails the build. It does not fire when the declaration is absent, so existing projects see no new noise.
+- `process.env.NAME`
+- `process.env["NAME"]`
+- `const { NAME } = process.env`
+
+It misses other forms, such as:
+
+- `const env = process.env`
+- `const { NAME }: Env = process.env`
+- `import { env } from "node:process"`
+- files loaded by `require()` or an `import()` you do not `await`
+
+It also names a variable the script sets itself; declare it anyway. Bascik's page, pages folder, route, site URL, base and build variables need no declaration. No warning names one of Bascik's own server or logging settings, such as `BASCIK_SERVER_PORT`: declare one a script prints.
 
 To clear the cache manually:
 

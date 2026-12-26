@@ -5,6 +5,7 @@ import type { ComponentList, TranspilePageResult } from "./types.ts";
 import { setChildWorkerCount } from "./script-runner.ts";
 import { stopSharedCheckerGracefully } from "./typescript.ts";
 import { mem } from "./mem.ts";
+import { installWarnOnceRelay, WARN_ONCE_RELAY_KEY } from "./warn-once.ts";
 import {
   toPageWorkerFailure,
   type PageWorkerFailure,
@@ -234,6 +235,9 @@ if (parentPort && workerData) {
     installEventRelay((event) =>
       port.postMessage({ [EVENT_RELAY_KEY]: event }),
     );
+  installWarnOnceRelay((warning) =>
+    port.postMessage({ [WARN_ONCE_RELAY_KEY]: warning }),
+  );
   port.on(
     "message",
     createPageWorkerListener(
