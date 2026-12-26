@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   components: vi.fn(),
   planPages: vi.fn(),
   failedPages: vi.fn(),
+  checkComponents: vi.fn(),
   buildScripts: vi.fn(),
   importers: vi.fn(),
   clear: vi.fn(),
@@ -39,7 +40,11 @@ const mocks = vi.hoisted(() => ({
     },
     pipeline: {
       watchPaths: ["content/*.md"],
-      exec: [{ script: "scripts/pre.ts", watch: ["content/*.md"] }],
+      exec: [{ script: "scripts/pre.ts", watch: ["content/*.md"] }] as {
+        script: string;
+        watch: string[];
+        phase?: "post";
+      }[],
     },
   },
 }));
@@ -63,6 +68,7 @@ vi.mock("./exec.ts", async (importOriginal) => ({
 vi.mock("./processing.ts", () => ({
   processAllPages: mocks.all,
   processPageBatch: mocks.batch,
+  checkComponentsLoad: mocks.checkComponents,
   removePage: mocks.remove,
 }));
 // Every member watch-source.ts and pages-root-removal.ts read. A missing one
@@ -99,6 +105,7 @@ vi.mock("./asset-filter.ts", () => ({
 
 import { watchSourceCycles } from "./watch-source.ts";
 import { eventEmitter } from "./events.ts";
+import { publishFileBuilt } from "./compilation-events.ts";
 
 // The pages folder is a real folder (pages-root-removal.ts checks the disk
 // for it), so a test can remove it and put it back. Mem stores page paths
@@ -199,6 +206,116 @@ describe("source observer and phase queue integration", () => {
       inPages("consumer.html"),
     ]);
     expect(mocks.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that a page's file has built well at once, though another page of the same edit fails", async () => {
+    consoleError.mockImplementation(() => {});
+    const said = vi.fn();
+    eventEmitter.on("file-built", said);
+    try {
+      mocks.batch.mockImplementationOnce(async () => {
+        publishFileBuilt();
+        throw new Error("Another page is broken");
+      });
+      await watchSourceCycles(vi.fn());
+      eventEmitter.emit("boot-done");
+      watcher.emit("all", "change", inPages("index.html"));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(mocks.batch).toHaveBeenCalledOnce();
+      expect(said).toHaveBeenCalledOnce();
+    } finally {
+      eventEmitter.off("file-built", said);
+      consoleError.mockClear();
+    }
+  });
+
+  it("says that a page's file was deleted when its cycle ends, though another page fails", async () => {
+    consoleError.mockImplementation(() => {});
+    const said = vi.fn();
+    eventEmitter.on("file-removed", said);
+    try {
+      mocks.config.pipeline.exec = [
+        { script: "scripts/post.ts", phase: "post", watch: ["src/"] },
+      ];
+      await watchSourceCycles(vi.fn());
+      eventEmitter.emit("boot-done");
+      mocks.all.mockClear();
+      mocks.all.mockImplementationOnce(async () => {
+        expect(said).not.toHaveBeenCalled();
+        throw new Error("Another page is broken");
+      });
+      watcher.emit("all", "unlink", inPages("about.html"));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(mocks.all).toHaveBeenCalledOnce();
+      expect(said.mock.calls).toEqual([[inPages("about.html")]]);
+      // It is said once, not again after the next edit.
+      watcher.emit("all", "change", inPages("index.html"));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(said).toHaveBeenCalledOnce();
+    } finally {
+      eventEmitter.off("file-removed", said);
+      consoleError.mockClear();
+    }
+  });
+
+  // The watcher reports a removed folder at once, and the files that were in it
+  // 100 ms later (its `atomic` hold), here as chokidar orders them.
+  const removeFolder = (folder: string, page: string) => {
+    const { atomic } = mocks.watch.mock.calls[0][1];
+    setTimeout(() => watcher.emit("all", "unlink", inPages(page)), atomic);
+    watcher.emit("all", "unlinkDir", inPages(folder));
+  };
+
+  it("deleting a folder is one cycle with the pages that were in it, so a tab reloads once", async () => {
+    const said = vi.fn();
+    eventEmitter.on("file-removed", said);
+    try {
+      mocks.config.pipeline.exec = [
+        { script: "scripts/pre.ts", watch: [`${alias("")}/`] },
+      ];
+      await watchSourceCycles(vi.fn());
+      eventEmitter.emit("boot-done");
+      mocks.all.mockClear();
+      removeFolder("books", "books/emma.html");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(mocks.all).toHaveBeenCalledOnce();
+      expect(mocks.remove.mock.calls).toEqual(
+        expect.arrayContaining([
+          [inPages("books")],
+          [inPages("books/emma.html")],
+        ]),
+      );
+      expect(said.mock.calls).toEqual([[inPages("books/emma.html")]]);
+    } finally {
+      eventEmitter.off("file-removed", said);
+    }
+  });
+
+  it("a folder deleted during boot is handled once boot is done", async () => {
+    await watchSourceCycles(vi.fn());
+    mocks.all.mockClear();
+    removeFolder("books", "books/emma.html");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mocks.all).not.toHaveBeenCalled();
+    eventEmitter.emit("boot-done");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mocks.all).toHaveBeenCalledOnce();
+    expect(mocks.remove).toHaveBeenCalledWith(inPages("books"));
+  });
+
+  it("a folder put back before its files' events is built once, as the folder that is there", async () => {
+    mocks.deps.mockReturnValue([]);
+    mocks.config.pipeline.exec = [
+      { script: "scripts/pre.ts", watch: [`${alias("")}/`] },
+    ];
+    await watchSourceCycles(vi.fn());
+    eventEmitter.emit("boot-done");
+    mocks.all.mockClear();
+    watcher.emit("all", "unlinkDir", inPages("books"));
+    watcher.emit("all", "addDir", inPages("books"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mocks.all).toHaveBeenCalledOnce();
+    expect(mocks.remove).not.toHaveBeenCalled();
   });
 
   it("a root-level glob does not watch node_modules, .git or the output (F187)", async () => {
@@ -302,7 +419,7 @@ describe("source observer and phase queue integration", () => {
     mocks.all.mockClear();
 
     watcher.emit("all", "unlinkDir", inPages("images"));
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(150);
 
     expect(mocks.remove).toHaveBeenCalledWith(inPages("images"));
     expect(mocks.copy).not.toHaveBeenCalled();
@@ -390,6 +507,19 @@ describe("source observer and phase queue integration", () => {
     expect(mocks.batch).toHaveBeenCalledExactlyOnceWith([
       inPages("index.html"),
     ]);
+  });
+
+  it("loads the components when one that no page uses changes, so its mistakes are said", async () => {
+    await watchSourceCycles(vi.fn());
+    eventEmitter.emit("boot-done");
+    mocks.checkComponents.mockClear();
+    mocks.deps.mockReturnValue([]);
+    watcher.emit("all", "change", inPages("index.html"));
+    await vi.advanceTimersByTimeAsync(50);
+    expect(mocks.checkComponents).not.toHaveBeenCalled();
+    watcher.emit("all", "change", resolve("src/components/unused.html"));
+    await vi.advanceTimersByTimeAsync(50);
+    expect(mocks.checkComponents).toHaveBeenCalledOnce();
   });
 
   it("rebuilds a page whose last build failed when a component file changes, though no index names it (finding 40)", async () => {
@@ -502,6 +632,8 @@ describe("source observer when the pages folder is removed", () => {
     mocks.storedPages.mockReturnValue([
       { absolutePagePath: inPages("index.html") },
     ]);
+    // One that never built is not stored, and its error goes with it too.
+    mocks.failedPages.mockReturnValueOnce([inPages("never.html")]);
     mocks.copiedAssets.mockReturnValue([inPages("covers/middlemarch.txt")]);
     await watchSourceCycles(vi.fn());
     eventEmitter.emit("boot-done");
@@ -511,10 +643,11 @@ describe("source observer when the pages folder is removed", () => {
     rmSync(pagesDir, { recursive: true, force: true });
     watcher.emit("all", "unlink", inPages("index.html"));
     watcher.emit("all", "unlinkDir", pagesDir);
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(150);
 
     expect(warnings()).toHaveLength(1);
     expect(mocks.remove).toHaveBeenCalledWith(inPages("index.html"));
+    expect(mocks.remove).toHaveBeenCalledWith(inPages("never.html"));
     expect(mocks.remove).toHaveBeenCalledWith(
       inPages("covers/middlemarch.txt"),
     );

@@ -6,7 +6,10 @@ import { eventEmitter, registerShutdownHandler } from "./events.ts";
 import { createSourceCycle } from "./source-cycle.ts";
 import { execWatchCoversPath, runScript } from "./exec.ts";
 import { getExecErrorAction, stopAfterExecFailure } from "./exec-policy.ts";
-import { withCompilationPublisher } from "./compilation-events.ts";
+import {
+  publishFileRemoved,
+  withCompilationPublisher,
+} from "./compilation-events.ts";
 import { clearBuildScriptCaches } from "./build-scripts.ts";
 import {
   componentsHaveBuildScripts,
@@ -15,7 +18,12 @@ import {
 } from "./components.ts";
 import { mem } from "./mem.ts";
 import { getHttpPath } from "./paths.ts";
-import { processAllPages, processPageBatch, removePage } from "./processing.ts";
+import {
+  checkComponentsLoad,
+  processAllPages,
+  processPageBatch,
+  removePage,
+} from "./processing.ts";
 import {
   copyStaticAssets,
   copyReplicatePath,
@@ -27,6 +35,9 @@ import { createSourceWatchIgnore, sourceWatchRoot } from "./watch-root.ts";
 import { privateDirFor } from "./private-dir.ts";
 import { createPagesRootRemoval } from "./pages-root-removal.ts";
 import { createUnreadableWatchFolders } from "./watch-permission.ts";
+
+/** How long the watcher holds a file's `unlink`, in case an editor is replacing the file. */
+const UNLINK_HOLD_MS = 100;
 
 /** One filesystem observer owns source/exec overlap, including page edits.
  * Outputs are ignored unconditionally. No timestamp or self-write heuristic
@@ -56,19 +67,27 @@ export const watchSourceCycles = async (
   const privateRoot = privateDirFor(outRoot);
   const changes = new Map<string, string>();
   const deferred = new Set<string>();
+  const removedPages = new Set<string>();
   let booted = false;
   const cycle = createSourceCycle({
     entries,
     run: runScript,
     emitter: eventEmitter,
-    // A page open in a browser reloads the moment it is stored, ahead of the pages still compiling.
+    // A page open in a browser reloads the moment it is stored, ahead of the pages still compiling,
+    // and a tab that shows an error the moment that is mended.
     publishEarly: (event, payload) => {
+      if (event === "file-built") return true;
       if (event !== "transpiled") return false;
       const { relativePagePath } = payload as { relativePagePath?: string };
       if (typeof relativePagePath !== "string") return false;
       const route = (path: string) => path.replace(/\/$/, "") || "/";
       const pageRoute = route(getHttpPath(relativePagePath));
       return mem.openPages.some((open) => route(open) === pageRoute);
+    },
+    // A deleted page waits for no post script, and for no other page to build.
+    onSettled: () => {
+      removedPages.forEach(publishFileRemoved);
+      removedPages.clear();
     },
     // Under the default dev action ('warn') the cycle already reported a
     // build-error and retries on the next edit. Under 'error' the session ends.
@@ -179,6 +198,7 @@ export const watchSourceCycles = async (
             } else if (inPages && path.endsWith(".html")) {
               if (kind === "unlink") {
                 await removePage(path);
+                removedPages.add(path);
                 all = true;
               } else if (kind === "add") all = true;
               else pages.add(path);
@@ -216,6 +236,7 @@ export const watchSourceCycles = async (
             if (staticAssetsInvalidated) await copyStaticAssets();
             if (all) await processAllPages();
             else if (pages.size) await processPageBatch([...pages]);
+            else if (shouldInvalidateComponents) await checkComponentsLoad();
           } catch (error) {
             if (pagesRootRemoval.isMissing()) return;
             throw error;
@@ -242,7 +263,7 @@ export const watchSourceCycles = async (
   const watcher = chokidar.watch(watchRoots, {
     ignoreInitial: true,
     followSymlinks: true,
-    atomic: true,
+    atomic: UNLINK_HOLD_MS,
     awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 20 },
     ignored: createSourceWatchIgnore(watchRoots, [outRoot, privateRoot]),
   });
@@ -256,8 +277,15 @@ export const watchSourceCycles = async (
     if (!owned && !execWatchCoversPath([...watchPaths, ...execPatterns], path))
       return;
     changes.set(path, kind);
-    if (booted) cycle.enqueue(path);
-    else deferred.add(path);
+    const enqueue = () => {
+      if (!booted) deferred.add(path);
+      // A cycle that ran meanwhile may have taken a later event of this path.
+      else if (changes.has(path)) cycle.enqueue(path);
+    };
+    // A removed folder is reported at once, its files after the hold. It waits
+    // for them, so that deleting a folder is one cycle and one reload.
+    if (kind === "unlinkDir") setTimeout(enqueue, UNLINK_HOLD_MS);
+    else enqueue();
   });
   // `rm -rf src` (a folder above the pages folder), and putting it back,
   // can reach the watcher as no event at all: the folder coming back is

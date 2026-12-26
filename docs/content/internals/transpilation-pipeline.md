@@ -183,6 +183,10 @@ Bascik assigns every page a monotonically increasing **generation**. A job claim
 
 Because no job reads its inputs before it claims, the job that claimed last read the newest files, so a newer edit always supersedes an older one regardless of completion order. A job checks its generation again after every await before the store, the dev component manifest included, so nothing awaits between that check and the store.
 
+A job that fails follows the same rule: its error reaches the overlay only if its generation is still the latest, because the newer job reports for itself.
+
+An edit of a component or an imported file finds its pages by what their last build used, so it misses a page whose running build is the first to use it. When a job ends, stored or failed, it looks up again the edits that arrived after its claim and rebuilds the pages they missed.
+
 The disk-write queue is versioned:
 
 - A queued write carries its page's generation and is skipped if that generation is superseded.
@@ -269,11 +273,12 @@ The key is the SHA-256 hex digest of:
 6. The page route path (`BASCIK_PAGE_PATH`), so component build scripts that depend on page context use distinct cache entries on different pages.
 7. The site URL (`BASCIK_SITE_URL`), since it can influence output and changes rarely.
 8. The normalized deployment base (`BASCIK_BASE`), since scripts can emit base-aware output.
-9. The dynamic route payload (`BASCIK_ROUTE`), if applicable.
-10. The normalized path and full content of every detected local dependency. Relative ESM imports are followed recursively from each containing module, while generic quoted data paths are rooted at `process.cwd()`.
-11. The resolved package identity for every external (bare, scoped, subpath) package the script or one of its local helpers imports: resolved entry content and manifest, plus the bounded transitive package graph (`package-identity.ts`). A helper's packages resolve from the helper, then from the project. Each importing file's identity is kept until the next `clearBuildScriptCaches()`, not computed per page. A script with no package imports contributes nothing for this item.
-12. The content of the source file and page file, only when the script or one of its local dependencies names `BASCIK_SOURCE_FILE` or `BASCIK_PAGE_FILE`. A helper that reads its own page (for example to copy `<title>` into `og:title`) re-runs when that page changes. Both files are recorded as dependencies, so a dev edit drops the memoized output. Scripts that name neither variable keep their key across page edits.
-13. The script's language, only when it is TypeScript: `ts` for a `type="text/typescript"` tag or a `.ts` `src=`, `ts-compiler` when `scripts.typescript` names a compiler. The same text runs as different code in each, so a cached TypeScript run never answers the body once its marker is removed. JavaScript contributes nothing, so existing JavaScript entries keep their keys.
+9. The absolute path of the pages folder (`BASCIK_PAGES_DIR`).
+10. The dynamic route payload (`BASCIK_ROUTE`), if applicable.
+11. The normalized path and full content of every detected local dependency. Relative ESM imports are followed recursively from each containing module, while generic quoted data paths are rooted at `process.cwd()`.
+12. The resolved package identity for every external (bare, scoped, subpath) package the script or one of its local helpers imports: resolved entry content and manifest, plus the bounded transitive package graph (`package-identity.ts`). A helper's packages resolve from the helper, then from the project. Each importing file's identity is kept until the next `clearBuildScriptCaches()`, not computed per page. A script with no package imports contributes nothing for this item.
+13. The content of the source file and page file, only when the script or one of its local dependencies names `BASCIK_SOURCE_FILE` or `BASCIK_PAGE_FILE`. A helper that reads its own page (for example to copy `<title>` into `og:title`) re-runs when that page changes. Both files are recorded as dependencies, so a dev edit drops the memoized output. Scripts that name neither variable keep their key across page edits.
+14. The script's language, only when it is TypeScript: `ts` for a `type="text/typescript"` tag or a `.ts` `src=`, `ts-compiler` when `scripts.typescript` names a compiler. The same text runs as different code in each, so a cached TypeScript run never answers the body once its marker is removed. JavaScript contributes nothing, so existing JavaScript entries keep their keys.
 
 File references are extracted by `extractScriptDeps()` (exported from `build-scripts.ts`). It lexically identifies genuine relative and import-root (`@/`) ESM specifiers and path-like string arguments used in code, so editing an alias-imported helper invalidates the cache and triggers a dev rebuild. The following paths are illustrative examples, not an exhaustive list of supported directories or extensions:
 

@@ -98,9 +98,9 @@ const versionOf = (html: string): string | undefined =>
   /data-bascik-live-reload-version="?(\d+)/.exec(html)?.[1];
 
 /** An open live-reload stream that collects every build-error payload. */
-const openLiveReload = async (base: string) => {
+const openLiveReload = async (base: string, path: string) => {
   const controller = new AbortController();
-  const res = await fetch(`${base}/bascik-live-reload?page=%2Fabout`, {
+  const res = await fetch(`${base}/bascik-live-reload?at=${path}`, {
     headers: { accept: "text/event-stream" },
     signal: controller.signal,
   });
@@ -225,7 +225,9 @@ describe("dev server with page workers: failures and versions cross the thread b
     const bootVersion = versionOf(before.body);
     expect(bootVersion).toBeDefined();
 
-    const live = await openLiveReload(server.base);
+    // The overlay belongs to the page that uses the broken component.
+    const live = await openLiveReload(server.base, "/broken");
+    const other = await openLiveReload(server.base, "/about");
     try {
       // Adding a page rebuilds every page in a fresh worker pool.
       await writeFile(
@@ -234,13 +236,14 @@ describe("dev server with page workers: failures and versions cross the thread b
       );
       await until(
         async () => live.errors,
+        // The first is the boot compile's, still standing when the tab opens.
         (errors) =>
-          errors.some((e) => String(e.file).includes("broken-card.html")),
+          errors.filter((e) => String(e.file).includes("broken-card.html"))
+            .length > 1,
         30000,
       );
-      const located = live.errors.find((e) =>
-        String(e.file).includes("broken-card.html"),
-      );
+      expect(live.errors).toHaveLength(2);
+      const located = live.errors[1];
       expect(located, JSON.stringify(live.errors)).toMatchObject({
         file: expect.stringMatching(/components\/broken-card\.html$/),
         line: expect.any(Number),
@@ -260,8 +263,10 @@ describe("dev server with page workers: failures and versions cross the thread b
         30000,
       );
       expect(versionOf(rebuilt.body)).not.toBe(bootVersion);
+      expect(other.errors).toEqual([]);
     } finally {
       live.close();
+      other.close();
     }
   }, 60000);
 });

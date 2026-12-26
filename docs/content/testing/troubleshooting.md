@@ -319,9 +319,9 @@ It cannot detect runtime dependencies such as network API calls, `readdir` direc
 
 Configure `scripts.cache.exclude` in `bascik.config.ts` to exclude that script from caching.
 
-A script that reads the clock, such as one that prints the year, runs again in every build, unless a package reads it for the script; see [Scripts that read the clock](/scripts/build#scripts-that-read-the-clock).
+A script that reads the clock, such as one that prints the year, runs again in every build, unless a package or `Intl` reads it for the script; see [Scripts that read the clock](/scripts/build#scripts-that-read-the-clock).
 
-If the stale data comes from an environment variable, declare the variable in `scripts.cache.environment` so its value becomes part of the cache key; the warning `build script reads process.env.X but "X" is not declared in scripts.cache.environment` names any you missed. See [Invalidation Limits & Cache Exclusions](/scripts/build#invalidation-limits-cache-exclusions) for the full cache key and invalidation limits.
+If the stale data comes from an environment variable, declare the variable in `scripts.cache.environment` so its value becomes part of the cache key; the warning `"X" is not declared in scripts.cache.environment` names any you missed. See [Invalidation Limits & Cache Exclusions](/scripts/build#invalidation-limits-cache-exclusions) for the full cache key and invalidation limits.
 
 ### `<script> tag has both data-bascik-build and data-bascik-server`
 

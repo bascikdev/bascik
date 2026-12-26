@@ -10,6 +10,7 @@ import { BascikConfig } from "./config.ts";
 import { eventEmitter } from "./events.ts";
 import { errorCodeOf } from "./event-stream.ts";
 import { sourceFileOpenAt } from "./source-file-markers.ts";
+import type { SseBuildError } from "./sse.ts";
 
 export const getFilePosition = (
   filePath: string,
@@ -167,30 +168,29 @@ export const normalizePageError = (
     ? error
     : new PageProcessingError(pagePath, stage, error);
 
-export const publishBuildError = (err: PageProcessingError): void => {
+/** What the browser overlay is told about a page's error. */
+export const describePageError = (err: PageProcessingError): SseBuildError => {
   // A build script carries where it was written (which may be a component, not the page),
   // named as the terminal names it, so the overlay and the terminal agree.
   const located = locateBuildError(err);
   const code = errorCodeOf(err);
-  if (located) {
-    eventEmitter.emit("build-error", {
-      message: err.message,
-      code,
-      ...located,
-    });
-    return;
-  }
+  if (located) return { message: err.message, code, ...located };
   const position = getFilePosition(err.pagePath, err.message, undefined);
-  eventEmitter.emit("build-error", {
+  return {
     message: err.message,
     code,
     file: getProjectPath(err.pagePath),
     line: position?.line,
     column: position?.character,
-  });
+  };
 };
 
-const componentLoadFailures = new WeakSet<object>();
+export const publishBuildError = (err: PageProcessingError): void => {
+  eventEmitter.emit("build-error", describePageError(err), [err.pagePath]);
+};
+
+/** The errors {@link reportComponentLoadFailure} has seen, with the pages each one stopped. */
+const componentLoadFailures = new WeakMap<object, string[]>();
 
 /**
  * True for an error that {@link reportComponentLoadFailure} has seen: the components could not be loaded,
@@ -203,24 +203,45 @@ export const isComponentLoadFailure = (error: unknown): boolean =>
   componentLoadFailures.has(error);
 
 /**
- * Tells the dev browser that the components could not be loaded, which is the one failure that happens
- * before any page exists to attach it to. A component's build script that throws lands here.
+ * What the browser overlay is told when the components could not be loaded, such as by a component's
+ * build script that throws.
+ */
+export const describeComponentLoadFailure = (
+  error: unknown,
+): SseBuildError => ({
+  message: error instanceof Error ? error.message : String(error),
+  code: errorCodeOf(error),
+  ...(locateBuildError(error) ?? {}),
+});
+
+/**
+ * Tells the dev browser that the components could not be loaded, so none of `pages` could be built.
  *
  * It follows the same ownership rule as {@link reportPageErrors}: a production build has no browsers, and
  * a compile scope with the `throw` policy hands the failure to its source cycle, which reports it once.
  * Everything else (the plain dev watcher, a newly added component) has no other owner, so it publishes.
  */
-export const reportComponentLoadFailure = (error: unknown): void => {
+export const reportComponentLoadFailure = (
+  error: unknown,
+  pages: string[],
+): void => {
   if (typeof error === "object" && error !== null)
-    componentLoadFailures.add(error);
+    componentLoadFailures.set(error, pages);
   if (BascikConfig.isBuild || getCompilationPageErrorPolicy() === "throw")
     return;
-  const location = locateBuildError(error);
-  eventEmitter.emit("build-error", {
-    message: error instanceof Error ? error.message : String(error),
-    code: errorCodeOf(error),
-    ...(location ?? {}),
-  });
+  eventEmitter.emit("build-error", describeComponentLoadFailure(error), pages);
+};
+
+/**
+ * The source files of the pages that failed with `error`, or undefined when it is not about pages (an
+ * exec script): every open tab is shown such an error.
+ */
+export const pagesOfFailure = (error: unknown): string[] | undefined => {
+  if (error instanceof PageProcessingAggregateError)
+    return error.pageErrors.map(({ pagePath }) => pagePath);
+  return typeof error === "object" && error !== null
+    ? componentLoadFailures.get(error)
+    : undefined;
 };
 
 export const reportPageErrors = (pageErrors: PageProcessingError[]): void => {

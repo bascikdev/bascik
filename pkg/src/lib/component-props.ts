@@ -32,6 +32,7 @@ import {
   isSafeUrl,
   urlVerdict,
 } from "./url-safety.ts";
+import { scriptText, styleText } from "./raw-text.ts";
 
 /**
  * `html.replace(/<([a-zA-Z][\w:-]*)(?:[^>"']|"[^"]*"|'[^']*')*>/gi, replace)`
@@ -260,15 +261,10 @@ const UNFILLABLE_RECEIVERS = new Set(["script", "style"]);
 /**
  * A prop value for a `<script>` or `<style>` body, which is raw text: the
  * browser never decodes entities there, so the value goes in as written.
- * Only what would end the element early is changed: `</script` (or
- * `</style`) becomes `<\/script`, which a JS or CSS string reads as the same
- * text, and in a script `<!--` becomes `<\!--`, so it cannot start the
- * escaped state in which `<script` nests.
+ * Only what would move the element's end is changed (see raw-text.ts).
  */
 const rawTextPropValue = (tagName: string, value: string): string =>
-  tagName.toLowerCase() === "script"
-    ? value.replace(/<(\/script|!--)/gi, "<\\$1")
-    : value.replace(/<(\/style)/gi, "<\\$1");
+  tagName.toLowerCase() === "script" ? scriptText(value) : styleText(value);
 
 /**
  * Extract data-bascik-prop-* attributes from a component usage tag string.

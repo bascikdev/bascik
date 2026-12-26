@@ -57,8 +57,11 @@ export class AdapterDevHtmlTransform extends Transform {
   private decoder = new StringDecoder("utf8");
   private pending = "";
   private injected = false;
-  constructor(private generation: number) {
+  // Not a parameter property: Node cannot strip one, so this file would not run from source.
+  private generation: number;
+  constructor(generation: number) {
     super();
+    this.generation = generation;
   }
   private emitHtml(final: boolean): void {
     const head = /<head(?:\s[^>]*)?>/i.exec(this.pending);

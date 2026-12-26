@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { __resetWarnOnceForTests, WARN_ONCE_RELAY_KEY } from "./warn-once.ts";
 import {
   _resetEventStreamForTesting,
   startEventBacklog,
@@ -112,6 +113,21 @@ describe("WorkerPool", () => {
     } finally {
       _resetEventStreamForTesting();
     }
+  });
+
+  it("prints a warning that several workers found once, and takes none for a result", async () => {
+    __resetWarnOnceForTests();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const pool = makePool(2);
+    const results = Promise.all([pool.run("a"), pool.run("b")]);
+    for (const worker of workers)
+      worker.emit("message", {
+        [WARN_ONCE_RELAY_KEY]: { key: "brand", message: "declare BRAND" },
+      });
+    workers.forEach((worker, index) => completeWith(worker, `r${index}`));
+    expect((await results).sort()).toEqual(["r0", "r1"]);
+    expect(warn.mock.calls).toEqual([["declare BRAND"]]);
+    warn.mockRestore();
   });
 
   it("gives workers the environment it was handed, and leaves the default alone when it was not", () => {

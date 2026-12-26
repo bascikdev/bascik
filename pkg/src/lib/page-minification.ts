@@ -12,6 +12,8 @@ import {
   directiveScriptParts,
   type ScriptElementParts,
 } from "./output-directives.ts";
+import { scriptText, styleText } from "./raw-text.ts";
+import { decodeSource } from "./source-text.ts";
 
 type AsyncMinifier = (code: string) => Promise<string>;
 
@@ -78,7 +80,7 @@ export const resolveInlineStylesHtml = async (): Promise<string> => {
     inlineStyles.map(async (filePath) => {
       let css: string;
       try {
-        css = (await readFile(filePath)).toString();
+        css = decodeSource(await readFile(filePath));
       } catch (error) {
         console.warn(
           "[bascik] inlineStyles: could not read %s:",
@@ -91,7 +93,7 @@ export const resolveInlineStylesHtml = async (): Promise<string> => {
     }),
   );
   const combined = sheets.filter(Boolean).join(" ");
-  return combined ? `<style>${combined}</style>` : "";
+  return combined ? `<style>${styleText(combined)}</style>` : "";
 };
 
 /**
@@ -296,7 +298,7 @@ export const minifyScriptTagsInHtml = async (
     parts.push(
       html.slice(cursor, index),
       open,
-      appendSourceUrl(minified[i], sourceUrl),
+      scriptText(appendSourceUrl(minified[i], sourceUrl)),
       close,
     );
     cursor = index + len;
@@ -329,7 +331,9 @@ export const minifyInlineStyles = async (
   for (const match of matches) {
     minified +=
       html.slice(cursor, match.contentStart) +
-      (await cssMinifier(html.slice(match.contentStart, match.contentEnd)));
+      styleText(
+        await cssMinifier(html.slice(match.contentStart, match.contentEnd)),
+      );
     cursor = match.contentEnd;
   }
   minified += html.slice(cursor);

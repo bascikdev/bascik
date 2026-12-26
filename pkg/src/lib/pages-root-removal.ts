@@ -67,10 +67,10 @@ const createTracker = (root: string): PagesRootRemoval => {
   // drop every stored page and copied asset whose source is gone.
   const clearOutput = async (): Promise<void> => {
     const pagePaths = new Set(
-      mem
-        .pages()
-        .map((page) => page.absolutePagePath)
-        .filter((pagePath) => !existsSync(pagePath)),
+      [
+        ...mem.pages().map((page) => page.absolutePagePath),
+        ...mem.pagesWhoseLastBuildFailed(),
+      ].filter((pagePath) => !existsSync(pagePath)),
     );
     for (const pagePath of pagePaths) {
       clearBuildScriptCaches(pagePath);

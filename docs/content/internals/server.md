@@ -115,6 +115,8 @@ Custom 404 and 500 error pages are supported by filesystem convention:
 
 The development server binds its port immediately while page transpilation runs asynchronously. Requests arriving before a page finishes transpiling receive a lightweight boot page displaying a spinner and status message. The message is a `role="status"` paragraph inside `<main>`, and the spinner stops under `prefers-reduced-motion: reduce`.
 
+Without a `404.html`, it also answers for a page that has never built, with status 500 and "This page did not build". While a component that could not load at boot is still broken, each address with no built page is answered as during startup, with status 200 and "Building site…", and shows the component's error in the overlay.
+
 #### How the boot page reloads
 
 The boot page connects to `/bascik-live-reload?boot=1` with its own address (`&at=<path>`). It does not wait for the `"transpiled"` event: during boot that event is buffered by the boot publication scope until the `post` phase has run (see `compilation-events.ts` below).
@@ -198,7 +200,7 @@ The folder itself maps to the output root, so it is never passed to the director
 
 #### Watched exec entries
 
-With watched exec entries, `watch-source.ts` replaces the asset, page, component, and extra-path observers with one source observer. It watches the union of source roots and literal roots extracted from globs, filters events using the configured patterns, and excludes `directory.out`. Runtime import-root and API observers remain separate. Overlapping page, content, and exec watches therefore cannot race into duplicate compilation.
+With watched exec entries, `watch-source.ts` replaces the asset, page, component, and extra-path observers with one source observer. It watches the union of source roots and literal roots extracted from globs, filters events using the configured patterns, and excludes `directory.out`. Runtime import-root and API observers remain separate. Overlapping page, content, and exec watches therefore cannot race into duplicate compilation. A deleted folder waits 100 ms, as long as the watcher holds its files' own events, so it is one cycle with them.
 
 `source-cycle.ts` debounces source paths into one serialized phase cycle:
 
@@ -295,7 +297,9 @@ The SSE system features:
 - **Periodic Heartbeats:** Sends `: ping\n\n` comments every 20 seconds, preventing proxy/VPN idle disconnection.
 - **Bounded Backpressure:** Honors `res.write()` return values. Each connection owns exactly one drain subscription, so a burst of backpressured writes cannot accumulate listeners; writes stop until the watcher drains, and the single listener is removed on client removal or manager destroy. Persistently wedged clients are terminated after a heartbeat threshold.
 - **Connection Cap & Cleanup:** Bounded at 200 concurrent SSE streams (`DEFAULT_MAX_SSE_CONNECTIONS`). The handler checks the cap before it commits the `200` event-stream headers, so a connection over the cap gets `503 Too Many SSE Connections` and the client's retry and offline banner take over; open-page tracking starts only once a client is registered. Stream close immediately removes the client from the manager and keeps open-page tracking balanced, rather than waiting for the next heartbeat.
-- **Build Error Overlay:** The `SseManager` owns exactly one `build-error` subscription on the event bus and routes a located failure (file, line, column) to every live client exactly once, so N connections never produce N broadcasts. Errors clear on subsequent successful builds.
+- **Build Error Overlay:** The `SseManager` owns exactly one `build-error` subscription on the event bus and routes a located failure (file, line, column) to each client it concerns exactly once, so N connections never produce N broadcasts. A failed job publishes its error only while its generation is still the latest for the page: the overlay leaves a page only when the page loads again, so an error that arrived after that would stay.
+
+  So a tab shows only the errors of its own page, the page an error page stands in for, or, at an address with no page yet, any page file that could serve it. Another page's error would cover a working page, and mending it would not reload that tab. An error belongs to a page's source file and stands until a build of that file has ended well, all of its pages stored; only then is it forgotten, and every tab that shows it reloads once (`file-built`). When the file is deleted, its error ends with it: each tab that shows it reloads once the other pages are built again, whether or not they built well (`file-removed`), and gets the ordinary "not found". A tab whose own page was stored by a build that then fails reloads when that build ends, and gets the error again. A matching `post` script holds both reloads: after a failed cycle, a tab keeps its overlay and its older page until a cycle succeeds. A component that fails to load fails every page being built; when no page uses it, only the terminal names it. An error that is not about pages, such as a failing exec script, goes to every tab.
 
   In the browser the overlay is a native `<dialog>` with `role="alertdialog"`, opened with `showModal()`: it sits in the top layer above any dialog or popover the page has open, moves focus to Dismiss, closes on Escape, and returns focus when it closes. A later error updates the open overlay in place, or opens a new one after a dismissal. Its text is set with `textContent` and its styles through `element.style`, so an error message never becomes markup.
 

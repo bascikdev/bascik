@@ -2605,6 +2605,14 @@ export default function retentionShared129(request, context) { ${requestObservat
             /^data: connected( \d+)? boot=[0-9a-f]{32}$/,
             "SSE armed before helper mutation",
           );
+          // The page's last build failed on the deleted helper, and a tab that
+          // opens it is told so.
+          if (watchEvent === "add")
+            assert.match(
+              await nextFrame(),
+              /^event: build-error\ndata: .*helper\.mjs/,
+              "SSE names the standing error",
+            );
         }
         if (watchEvent === "unlink") {
           await unlink(path);

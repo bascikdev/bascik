@@ -394,6 +394,7 @@ export interface ScopableOptions {
    * Environment variable names whose resolved values are folded into the
    * build-script cache key. Only exact names are supported. A changed value
    * invalidates cached build-script output; values are hashed, never persisted.
+   * A cached script that reads a variable not listed here gets a warning.
    * Only meaningful for `scripts.cache`.
    */
   environment?: string[];

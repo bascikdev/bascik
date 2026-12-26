@@ -6,6 +6,7 @@ import {
   acceptRelayedEvent,
   eventsRecorded,
 } from "./event-stream.ts";
+import { WARN_ONCE_RELAY_KEY, warnOnce } from "./warn-once.ts";
 
 /**
  * A task the worker itself reported as failed (`{ ok: false, error }`). A
@@ -326,6 +327,12 @@ export class WorkerPool<Task, Result> {
       // An event a page worker relayed (event-stream.ts), never a task result.
       if (message?.[EVENT_RELAY_KEY] !== undefined) {
         acceptRelayedEvent(message[EVENT_RELAY_KEY]);
+        return;
+      }
+      // A warning every worker may find, printed once by this thread.
+      if (message?.[WARN_ONCE_RELAY_KEY] !== undefined) {
+        const { key, message: text } = message[WARN_ONCE_RELAY_KEY];
+        warnOnce(key, text);
         return;
       }
       this.#onMessage(slot, message);

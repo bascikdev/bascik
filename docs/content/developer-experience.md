@@ -60,7 +60,9 @@ A syntax error, missing `<body>`, or other page-level transpilation failure does
 - The failed route returns an error response instead of remaining on the boot screen.
 - Bascik logs the source path, stage, and error message.
 
-The browser shows a [**build-error overlay**](/development-server#browser-error-overlay) at once, sent via SSE (`event: build-error`). Fix and save the page, and it goes away. Here a typo in a build script throws a `ReferenceError`:
+The browser shows a [**build-error overlay**](/development-server#browser-error-overlay) with the file, line number and stack trace at once, sent via SSE (`event: build-error`). Only tabs of the failed page show it, until every page its file makes has built or you delete the file. A component that cannot load is named in the terminal even if no page uses it.
+
+Fix and save the page, and it refreshes once, without the overlay. Here a typo in a build script throws a `ReferenceError`:
 
 ![An editor above a browser. A typo in a build script, String changed to Strin, is saved and the browser shows a Bascik Build Error overlay naming the file and the ReferenceError. Restoring the letter and saving dismisses the overlay](/assets/demos/error-overlay@2x.webp)
 

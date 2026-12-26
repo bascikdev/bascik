@@ -84,6 +84,7 @@ vi.mock("./mem.js", () => ({
     getPageExact: vi.fn(),
     trackOpenPage: vi.fn(),
     untrackOpenPage: vi.fn(),
+    buildErrors: vi.fn(() => []),
     isBooting: false,
     setBootingDone: vi.fn(),
   },
@@ -210,6 +211,7 @@ const mockMem = mem as unknown as {
   getPageExact: ReturnType<typeof vi.fn>;
   trackOpenPage: ReturnType<typeof vi.fn>;
   untrackOpenPage: ReturnType<typeof vi.fn>;
+  buildErrors: ReturnType<typeof vi.fn>;
   isBooting: boolean;
   setBootingDone: ReturnType<typeof vi.fn>;
 };
@@ -2312,6 +2314,52 @@ describe("startHttp2Server – boot page", () => {
       );
       const body = stream.end.mock.calls[0]?.[0];
       expect(body?.toString()).toContain("Building site");
+    }
+  });
+
+  // Plain "Not Found" has no live-reload client to show the error.
+  it("says that a page which has never built did not build, on a site with no 404 page", async () => {
+    mockMem.isBooting = false;
+    mockMem.getPageExact.mockReturnValue(undefined);
+    mockMem.buildErrors.mockReturnValue([
+      ["pages/new.html", { message: "Broken" }],
+      ["pages/books/[slug].html", { message: "Broken" }],
+    ]);
+    const request = async (path: string) => {
+      const stream = makeStream();
+      await getStreamHandler()!(stream, makeHeaders(path, "GET"));
+      return {
+        status: stream.respond.mock.calls[0][0][":status"],
+        body: String(stream.end.mock.calls[0][0]),
+      };
+    };
+    try {
+      mockMem.getPage.mockReturnValue(undefined);
+      for (const path of ["/new", "/new.html", "/books/emma"]) {
+        const { status, body } = await request(path);
+        expect(status).toBe(500);
+        expect(body).toContain("This page did not build");
+        expect(body).not.toContain("Building site");
+        expect(body).not.toContain('class="spinner"');
+        expect(body).toContain("/bascik-live-reload?boot=1");
+      }
+      expect(await request("/authors")).toEqual({
+        status: 404,
+        body: "Not Found",
+      });
+      // A 404 page shows the error itself.
+      mockMem.getPage.mockReturnValue(
+        makePage({
+          relativePagePath: "pages/404.html",
+          content: Buffer.from("<html>404 Page</html>"),
+        }),
+      );
+      expect(await request("/new")).toEqual({
+        status: 404,
+        body: "<html>404 Page</html>",
+      });
+    } finally {
+      mockMem.buildErrors.mockReturnValue([]);
     }
   });
 

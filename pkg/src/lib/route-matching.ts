@@ -46,6 +46,19 @@ export const isDynamicRoute = (pagePath: string): boolean => {
   return DYNAMIC_ROUTE_RE.test(pagePath);
 };
 
+/**
+ * True when a page's route, `[param]` placeholders included, could be the
+ * page at `path`. A trailing slash makes no difference.
+ */
+export const routeCouldServe = (route: string, path: string): boolean => {
+  const names = route.split("/").filter(Boolean);
+  const asked = path.split("/").filter(Boolean);
+  return (
+    names.length === asked.length &&
+    names.every((name, i) => isDynamicRoute(name) || name === asked[i])
+  );
+};
+
 /** Ordered param names from the path, e.g. ['category', 'slug']. */
 export const extractRouteParamNames = (pagePath: string): string[] => {
   const matches = pagePath.match(DYNAMIC_ROUTE_RE);

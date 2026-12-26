@@ -8,6 +8,11 @@ import {
 } from "./compilation-events.ts";
 import { BuildScriptError } from "./build-error.ts";
 import {
+  PageProcessingAggregateError,
+  PageProcessingError,
+  reportComponentLoadFailure,
+} from "./page-diagnostics.ts";
+import {
   markShutdownStarted,
   resetShutdownStateForTests,
 } from "./exit-stoppers.ts";
@@ -49,6 +54,55 @@ describe("source-owned phase cycles", () => {
       [{ relativePagePath: "2.html" }],
     ]);
     cycle.close();
+  });
+
+  it.each([
+    {
+      name: "pages that failed",
+      failure: () =>
+        new PageProcessingAggregateError([
+          new PageProcessingError("src/pages/books.html", "expand", "bad"),
+          new PageProcessingError("src/pages/authors.html", "expand", "bad"),
+        ]),
+      pages: ["src/pages/books.html", "src/pages/authors.html"],
+    },
+    {
+      name: "pages stopped by a component that does not load",
+      failure: () => {
+        const failure = new Error("bad component");
+        reportComponentLoadFailure(failure, ["src/pages/books.html"]);
+        return failure;
+      },
+      pages: ["src/pages/books.html"],
+    },
+    {
+      name: "no pages",
+      failure: () => new Error("EACCES"),
+      pages: undefined,
+    },
+  ])("says which pages a compile failure is about: $name", async (failing) => {
+    vi.useFakeTimers();
+    const emitter = new EventEmitter();
+    const reported: unknown[] = [];
+    emitter.on("build-error", (_error, pages) => reported.push(pages));
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const cycle = createSourceCycle({
+      entries: [],
+      run: vi.fn(),
+      emitter,
+      compile: async () => {
+        throw failing.failure();
+      },
+    });
+    cycle.enqueue("src/components/x.html");
+    await vi.advanceTimersByTimeAsync(50);
+    await cycle.idle();
+    expect(reported).toEqual([failing.pages]);
+    cycle.close();
+    consoleError.mockRestore();
+    vi.useRealTimers();
   });
 
   it("reports a located build-error when compilation fails inside a component build script", async () => {
@@ -259,6 +313,66 @@ describe("source-owned phase cycles", () => {
     await cycle.idle();
     expect(reload.mock.calls).toEqual([[{ relativePagePath: "about.html" }]]);
     cycle.close();
+  });
+
+  // The server reloads a tab at `file-built` when its error is gone, and
+  // would reload it again for a later `transpiled` of its page.
+  it("sends a held file-built once, after every held reload", async () => {
+    vi.useFakeTimers();
+    const emitter = new EventEmitter();
+    const sent: string[] = [];
+    emitter.on("transpiled", (page: string) => sent.push(page));
+    emitter.on("file-built", () => sent.push("file-built"));
+    const cycle = createSourceCycle({
+      entries: [{ script: "post.ts", phase: "post", watch: ["src/"] }],
+      run: async () => {},
+      compile: async (_paths, publish) => {
+        for (const page of ["index.html", "about.html", "books.html"]) {
+          publish("transpiled", page);
+          publish("file-built");
+        }
+      },
+      emitter,
+    });
+    cycle.enqueue("src/components/x-card.html");
+    await vi.advanceTimersByTimeAsync(50);
+    await cycle.idle();
+    expect(sent).toEqual([
+      "index.html",
+      "about.html",
+      "books.html",
+      "file-built",
+    ]);
+    cycle.close();
+  });
+
+  it("calls onSettled after the last cycle of a burst, failed or not", async () => {
+    vi.useFakeTimers();
+    const settled = vi.fn();
+    const compiled: string[] = [];
+    const cycle = createSourceCycle({
+      entries: [],
+      run: async () => {},
+      compile: async () => {
+        compiled.push(`settled ${settled.mock.calls.length} times`);
+        // An edit that arrives while the first cycle compiles.
+        if (compiled.length === 1) cycle.enqueue("src/pages/about.html");
+        else throw new Error("made-up failure");
+      },
+      emitter: new EventEmitter().on("build-error", () => {}),
+      onSettled: settled,
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      cycle.enqueue("src/pages/index.html");
+      await vi.advanceTimersByTimeAsync(200);
+      await cycle.idle();
+      expect(compiled).toEqual(["settled 0 times", "settled 0 times"]);
+      expect(settled).toHaveBeenCalledOnce();
+    } finally {
+      error.mockRestore();
+      cycle.close();
+    }
   });
 
   it("emits a publication chosen by publishEarly while compilation is still running, and holds the rest", async () => {
@@ -520,7 +634,10 @@ describe("source-owned phase cycles", () => {
           await cycle.idle();
           expect(current.postStarted).toBe(false);
           expect(testErrorListener.mock.calls).toEqual([
-            [{ code: "other", message: failure.message, file: undefined }],
+            [
+              { code: "other", message: failure.message, file: undefined },
+              undefined,
+            ],
           ]);
           expect(emittedPublications).toEqual(expectedPublications);
         } else {
@@ -549,7 +666,10 @@ describe("source-owned phase cycles", () => {
       expect(parallelTasks).toHaveLength(101);
       expect(emittedPublications).toHaveLength(100);
       expect(testErrorListener.mock.calls).toEqual([
-        [{ code: "other", message: failure.message, file: undefined }],
+        [
+          { code: "other", message: failure.message, file: undefined },
+          undefined,
+        ],
       ]);
       expect(consoleSpy.mock.calls).toEqual([
         ["[bascik] source cycle error:", failure],

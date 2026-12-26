@@ -5,6 +5,9 @@ export default {
   pipeline: { workers: false },
   // The opt-in name scoping lane: pkg/e2e itself keeps the default (off).
   scoping: { attributes: { name: true } },
+  assets: { inlineStyles: ["src/css/inlined-global.css"] },
+  // No CSS or script tool of its own: pkg/e2e's postcss and esbuild escape
+  // `</style` and `</script` themselves, which would hide that Bascik does.
   minify: { identifiers: false },
 };
 
