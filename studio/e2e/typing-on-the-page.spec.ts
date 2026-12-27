@@ -718,29 +718,40 @@ async function changeHeading(page: Page, text: string) {
   expect(answer.ok(), await answer.text()).toBe(true);
 }
 
-test("someone else changed the page before its words were opened: the line says so, and the page is drawn again", async ({
-  page,
-}) => {
-  const answer = await holdList(page);
-  await show(page, WORDS);
-  await doubleClick(page, "slow");
-  await expect(status(page)).toHaveText("Opening these words…");
-  writeFileSync(
-    join(site(), PAGE),
-    original()[PAGE]!.replace("slow readers", "slow walkers"),
-  );
-  // It waits for what was asked on it.
-  await page.waitForTimeout(1000);
-  await expect(view(page).locator("h1")).toHaveText("Shelves for slow readers");
-  answer();
-  await expect(status(page)).toHaveText(
-    "Someone else changed this page, so it is being drawn again. Click these words once more.",
-  );
-  await expect(view(page).locator("h1")).toHaveText("Shelves for slow walkers");
-  await drawnNow(page);
-  await doubleClick(page, "slow");
-  await expect(typing(page)).toHaveCount(1);
-});
+for (const answered of [false, true])
+  test(`someone else changed the page before its words were opened${answered ? ", the first click answered" : ""}: the line says so, and the page is drawn again`, async ({
+    page,
+  }) => {
+    const answer = await holdList(page);
+    await show(page, WORDS);
+    await doubleClick(page, "slow");
+    await expect(status(page)).toHaveText("Opening these words…");
+    if (answered)
+      await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
+        "Shelves for slow readers",
+      );
+    writeFileSync(
+      join(site(), PAGE),
+      original()[PAGE]!.replace("slow readers", "slow walkers"),
+    );
+    // It waits for what was asked on it.
+    await page.waitForTimeout(1000);
+    await expect(view(page).locator("h1")).toHaveText(
+      "Shelves for slow readers",
+    );
+    answer();
+    // Either line is true. Which comes depends on whether the first click was
+    // answered before the change.
+    await expect(status(page)).toHaveText(
+      /^(Someone else changed this page, so it is being drawn again\. Click these words once more\.|src\/pages\/words\.html changed since this was drawn\. Select the element again\.)$/,
+    );
+    await expect(view(page).locator("h1")).toHaveText(
+      "Shelves for slow walkers",
+    );
+    await drawnNow(page);
+    await doubleClick(page, "slow");
+    await expect(typing(page)).toHaveCount(1);
+  });
 
 test("the person's own change saved before the words were opened: they open, and both are kept", async ({
   page,
