@@ -679,14 +679,20 @@ describe("source observer when the pages folder is removed", () => {
 
     expect(warnings()).toHaveLength(1);
     expect(mocks.remove).toHaveBeenCalledWith(inPages("index.html"));
+    // The rest is cleared after real checks on the disk, which the fake clock
+    // does not wait for. The asset is the last of it.
+    await vi.waitFor(
+      () =>
+        expect(mocks.forgetAsset).toHaveBeenCalledWith(
+          inPages("covers/middlemarch.txt"),
+        ),
+      { timeout: 5_000, interval: 1 },
+    );
     expect(mocks.remove).toHaveBeenCalledWith(inPages("never.html"));
     expect(mocks.remove).toHaveBeenCalledWith(
       inPages("covers/middlemarch.txt"),
     );
     expect(mocks.remove).not.toHaveBeenCalledWith(pagesDir);
-    expect(mocks.forgetAsset).toHaveBeenCalledWith(
-      inPages("covers/middlemarch.txt"),
-    );
     expect(mocks.all).not.toHaveBeenCalled();
     expect(mocks.batch).not.toHaveBeenCalled();
 

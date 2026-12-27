@@ -319,7 +319,6 @@ chokidar.watch = (...args: Parameters<typeof originalWatch>) => {
 const { scriptRegistry } = await import("./script-registry.ts");
 const { mem } = await import("./mem.ts");
 const { eventEmitter } = await import("./events.ts");
-const { lookDelayMs } = await import("./gone-pages.ts");
 const { apiRouteRegistry } = await import("./server-api.ts");
 const { moduleKeyForPath } = await import("./module-graph.ts");
 const { serverSidecarRegistry } = await import("./server-sidecar.ts");
@@ -1175,19 +1174,27 @@ if (cancellationEnabled) {
   } as typeof apiRouteRegistry.dispatch;
 }
 
-let lastBuildEndedAt = -Infinity;
-eventEmitter.on("pages-built", () => {
-  lastBuildEndedAt = performance.now();
-});
+let buildsEnded = 0;
+const countBuild = (): void => {
+  buildsEnded++;
+};
+eventEmitter.on("pages-built", countBuild);
 /**
- * Wait for the looks for gone pages (gone-pages.ts) that the last build of
- * pages started: one that was waiting already, and one more after it. Each
- * owns a live `Timeout` until its wait ends. One left running stays in the
- * sample and fails it.
+ * Wait until no look for gone pages (gone-pages.ts) runs or waits. Each owns a
+ * live `Timeout` until it ends, however long that takes on a busy machine, so
+ * this awaits the looks themselves and not a time.
  */
 async function drainGonePageLooks(): Promise<void> {
-  const over = lastBuildEndedAt + 2 * lookDelayMs() + 200;
-  while (performance.now() < over) await delay(over - performance.now());
+  let seen: number;
+  do {
+    seen = buildsEnded;
+    // The watcher's look is the event's other listener. Called, it ends once
+    // the look under way and one after it have ended.
+    const looks = eventEmitter
+      .listeners("pages-built")
+      .filter((listener) => listener !== countBuild);
+    await Promise.all(looks.map((look) => look()));
+  } while (seen !== buildsEnded);
 }
 
 function observePlans() {
