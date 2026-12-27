@@ -822,9 +822,10 @@
     return element.id === "" ? at : `${fileOf(at)}#${element.id}`;
   };
 
-  /** An empty element with no place on the page. */
+  /** An empty element, or a link or bold without its words, with no place on
+   * the page. */
   const isNowhere = (element) =>
-    words?.[element.getAttribute(MARK)]?.kind === "empty" &&
+    ["empty", "words"].includes(words?.[element.getAttribute(MARK)]?.kind) &&
     element.getBoundingClientRect().width === 0;
 
   /** A text left with no words keeps a place on the page, and says so. One that

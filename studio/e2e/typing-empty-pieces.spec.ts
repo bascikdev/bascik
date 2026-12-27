@@ -28,7 +28,8 @@ const { files, nothingChanged, onlyChanged, show } = bookshop(PORT + 92, {
     <title>Filled</title>
     <link rel="stylesheet" href="/css/styles.css" />
     <style>
-      main > * { margin-block: 6px; }
+      /* All of it is in the frame, without scrolling. */
+      main > * { margin-block: 0; }
       .star { display: inline-block; width: 16px; height: 16px; background: gold; }
     </style>
   </head>
@@ -47,6 +48,15 @@ const { files, nothingChanged, onlyChanged, show } = bookshop(PORT + 92, {
       <h2 id="later">Late words</h2>
       <p>Points <b id="points"></b></p>
       <p id="notice"></p>
+      <p>Freight <strong id="post"></strong><small id="unit"></small> each</p>
+      <p>Alpha <b id="one"></b> <b id="two"></b> beta</p>
+      <p>Grand <b>sums </b><span id="sums"></span> follow</p>
+      <p>Har<quiet-mark></quiet-mark>bour lights</p>
+      <p>Ending <b id="third"></b> <b id="fourth"></b></p>
+      <p>Quoted <b id="quote"></b><say-more></say-more></p>
+      <p>Stock <b id="stock"></b> left</p>
+      <ul><li><a href="/shop">Basket <span id="basket"></span></a></li></ul>
+      <p data-testid="flagged">Flagged <i class="star" id="flag"></i></p>
     </main>
     <script>
       const sum = document.getElementById("sum");
@@ -66,6 +76,8 @@ const { files, nothingChanged, onlyChanged, show } = bookshop(PORT + 92, {
   </body>
 </html>
 `,
+  "src/components/quiet-mark/quiet-mark.html": "<strong></strong>",
+  "src/components/say-more/say-more.html": " in full",
 });
 
 /** What the page's scripts could not do. */
@@ -146,6 +158,162 @@ for (const [first, last, element] of LATER) {
   });
 }
 
+/* ---- The space beside an element that nobody sees ---- */
+
+/** The key for the word before the caret: Alt+Backspace on a Mac. */
+const WORD_BACK =
+  process.platform === "darwin" ? "Alt+Backspace" : "Control+Backspace";
+
+const FREIGHT = '<strong id="post"></strong><small id="unit"></small>';
+const TWO = '<b id="one"></b> <b id="two"></b>';
+for (const [first, line, left] of [
+  ["Total", '<span id="total"></span> books', ""],
+  ["Freight", `${FREIGHT} each`, ""],
+  ["Alpha", `${TWO} beta`, ""],
+  ["sums", '</b><span id="sums"></span> follow', "Grand "],
+] as const)
+  for (const [what, keys] of [
+    ["Delete", ["Delete"]],
+    ["Backspace", ["Backspace"]],
+    ["a letter that is taken back", ["x", "Backspace"]],
+  ] as const)
+    test(`"${first}" alone goes with ${what}, and the space after ${line} stays`, async ({
+      page,
+    }) => {
+      await doubleClick(page, first);
+      await expect(typing(page)).toHaveCount(1);
+      expect(await highlighted(page)).toBe(first);
+      await press(page, ...keys, "Enter");
+      await onlyChanged(
+        page,
+        PAGE,
+        left ? `<p>${left}<b>${first} ${line}</p>` : `<p>${first} ${line}</p>`,
+        `<p>${left}${line.replace("</b><span", "<span")}</p>`,
+      );
+    });
+
+for (const [first, last, elements] of [
+  ["Total", "books", '<span id="total"></span>'],
+  ["Freight", "each", FREIGHT],
+] as const)
+  test(`the key for a word takes "${first}" from the other side of ${elements}, and the space after stays`, async ({
+    page,
+  }) => {
+    await doubleClick(page, last);
+    await expect(typing(page)).toHaveCount(1);
+    await press(page, "ArrowLeft", WORD_BACK, "Enter");
+    await onlyChanged(
+      page,
+      PAGE,
+      `<p>${first} ${elements} ${last}</p>`,
+      `<p>${elements} ${last}</p>`,
+    );
+  });
+
+for (const [first, last, elements] of [
+  ["Freight", "each", FREIGHT],
+  ["Alpha", "beta", TWO],
+] as const) {
+  const words = (page: Page) =>
+    typing(page).evaluate((text) => text.textContent);
+
+  // The spaces beside and between them were drawn as one, which is gone.
+  const together = elements.replace("> <", "><");
+
+  test(`Backspace goes past ${elements}, two in a row, a letter at each press`, async ({
+    page,
+  }) => {
+    await doubleClick(page, last);
+    await expect(typing(page)).toHaveCount(1);
+    await press(page, "ArrowLeft", "Backspace");
+    expect(await words(page)).toBe(first + last);
+    await press(page, "Backspace", "Backspace");
+    expect(await words(page)).toBe(first.slice(0, -2) + last);
+    await press(page, "Enter");
+    await onlyChanged(
+      page,
+      PAGE,
+      `${first} ${elements} ${last}`,
+      `${first.slice(0, -2)}${together}${last}`,
+    );
+  });
+
+  test(`Delete goes past ${elements}, two in a row, a letter at each press`, async ({
+    page,
+  }) => {
+    await doubleClick(page, first);
+    await expect(typing(page)).toHaveCount(1);
+    await press(page, "ArrowRight", "Delete");
+    expect(await words(page)).toBe(first + last);
+    await press(page, "Delete", "Delete");
+    expect(await words(page)).toBe(first + last.slice(2));
+    await press(page, "Enter");
+    await onlyChanged(
+      page,
+      PAGE,
+      `${first} ${elements} ${last}`,
+      `${first}${together}${last.slice(2)}`,
+    );
+  });
+}
+
+test("the key for a word takes it at once round a component that nobody sees, which stays", async ({
+  page,
+}) => {
+  await doubleClick(page, "lights");
+  await expect(typing(page)).toHaveCount(1);
+  await press(page, "ArrowLeft", WORD_BACK);
+  await expect(typing(page)).toHaveText("lights");
+  await press(page, "Enter");
+  await onlyChanged(
+    page,
+    PAGE,
+    "Har<quiet-mark></quiet-mark>bour lights",
+    "<quiet-mark></quiet-mark>lights",
+  );
+});
+
+test("the space between two elements that nobody sees at the end of a line stays when the words before them are typed over", async ({
+  page,
+}) => {
+  await doubleClick(page, "Ending");
+  await expect(typing(page)).toHaveCount(1);
+  await page.keyboard.type("Last");
+  await press(page, "Enter");
+  await onlyChanged(page, PAGE, "Ending <b", "Last <b");
+});
+
+test("a component that begins with a space goes, and the space before it, beside an element that nobody sees", async ({
+  page,
+}) => {
+  await doubleClick(page, "Quoted");
+  await expect(typing(page)).toHaveCount(1);
+  await press(page, "ArrowRight", "Delete");
+  await expect(typing(page)).toHaveText("Quotedin full");
+  // It is highlighted first, and then it goes.
+  await press(page, "Delete", "Delete", "Enter");
+  await onlyChanged(
+    page,
+    PAGE,
+    'Quoted <b id="quote"></b><say-more></say-more>',
+    'Quoted<b id="quote"></b>',
+  );
+});
+
+test("an element that a script fills while its sentence is typed in is seen from then on: no key reaches past it", async ({
+  page,
+}) => {
+  await doubleClick(page, "left");
+  await expect(typing(page)).toHaveCount(1);
+  await view(page)
+    .locator("#stock")
+    .evaluate((element) => (element.textContent = "77"));
+  await press(page, "ArrowLeft", "Backspace", "Backspace");
+  await expect(typing(page)).toHaveText("Stock 77left");
+  await press(page, "Enter");
+  await nothingChanged(page, 0);
+});
+
 for (const [words, id, element, shown] of [
   ["Sum", "sum", '<strong id="sum" data-testid="sum"></strong>', "$12.00"],
   ["Postage", "post", '<span class="post" data-testid="post"></span>', "$3.00"],
@@ -224,7 +392,10 @@ for (const [isBack, word, to] of [
     await press(page, "ControlOrMeta+z");
     await expect(typing(page).locator("br")).toHaveCount(1);
     // With something on that side in its line, that is what goes.
-    await press(page, isBack ? "End" : "Home");
+    // (Not End or Home: on a Mac they scroll a page that is taller than its
+    // frame, and leave the caret.)
+    await doubleClick(page, isBack ? "room" : "First");
+    await press(page, isBack ? "ArrowRight" : "ArrowLeft");
     await lineKey(page, isBack);
     await expect(typing(page)).toHaveText(
       isBack ? "First shelf" : "upper room",
@@ -266,6 +437,13 @@ for (const [what, word, selector, from, to] of [
     'Points <b id="points"></b>',
     '<b id="points"></b>',
   ],
+  [
+    "of a link with an empty element left in it",
+    "Basket",
+    "li",
+    'Basket <span id="basket"></span>',
+    '<span id="basket"></span>',
+  ],
 ] as const)
   test(`a text ${what}, emptied, keeps a place on the page to type in again, also once it is drawn again`, async ({
     page,
@@ -283,6 +461,25 @@ for (const [what, word, selector, from, to] of [
     // One that was empty all along is a script's to fill.
     expect(await view(page).locator("#notice").evaluate(says)).toBe("none");
   });
+
+test("an emptied text with an icon left in it has a place on the page, and is not marked", async ({
+  page,
+}) => {
+  await doubleClick(page, "Flagged");
+  await expect(typing(page)).toHaveCount(1);
+  await press(page, "Delete", "Enter");
+  await onlyChanged(
+    page,
+    PAGE,
+    'Flagged <i class="star" id="flag"></i>',
+    '<i class="star" id="flag"></i>',
+  );
+  expect(
+    await view(page)
+      .getByTestId("flagged")
+      .evaluate((element) => getComputedStyle(element, "::before").content),
+  ).toBe("none");
+});
 
 test("an emptied text whose id a script names is typed in again where it says that it has no words", async ({
   page,

@@ -218,6 +218,11 @@
     isText(node)
       ? node.data === ""
       : node.localName !== "br" && node.getBoundingClientRect().width === 0;
+  /** Asked each time: a script can fill a piece while the person types. A space
+   * alone in one is drawn only while its text is typed in. */
+  const isUnseen = ({ nodes, wasUnseen }) =>
+    nodes.every(takesNoRoom) ||
+    (wasUnseen && nodes.every(({ textContent }) => /^\s+$/.test(textContent)));
 
   const isDrawnAsWritten = (element) =>
     /^(preserve|break)/.test(getComputedStyle(element).whiteSpaceCollapse);
@@ -242,7 +247,7 @@
       const one = {
         at: piece.at,
         isFixed: piece.kind === "fixed",
-        isUnseen: nodes.every(takesNoRoom),
+        wasUnseen: nodes.every(takesNoRoom),
         nodes,
       };
       for (const node of nodes) kept.set(node, one);
@@ -321,7 +326,7 @@
               text += " ";
               spaced = node;
               isPastEmpty = false;
-            } else if (isPastEmpty && text === "")
+            } else if (isPastEmpty && text === "" && !kept.has(node))
               undrawn.before.set(node, spaced);
           }
           moved.push(text.length);
@@ -346,14 +351,32 @@
    * place for the caret there. It is no part of the text. */
   const FILLER = document.createElement("br");
 
+  /** Whether the undrawn space before a text is still there: the one drawn in
+   * its place is, or the text starts its line now, where none is drawn. */
+  function hasSpaceBefore(sentence, node) {
+    const { element, undrawn } = sentence;
+    const drawn = undrawn.before.get(node);
+    if (drawn === undefined) return false;
+    if (drawn === null || undrawn.after.has(drawn) || /\s$/.test(drawn.data))
+      return true;
+    const ahead = document.createRange();
+    ahead.selectNodeContents(element);
+    ahead.setEndBefore(node);
+    const leaves = covered(sentence, ahead);
+    const last = leaves.findLastIndex(
+      ({ piece }) => piece?.nodes[0].localName === "br",
+    );
+    return leaves
+      .slice(last + 1)
+      .every(({ piece, letters }) => (piece ? isUnseen(piece) : letters === 0));
+  }
+
   /** The words now, as the server takes them (src/words.ts, Piece). */
-  function piecesOf({ element, kept, undrawn }) {
+  function piecesOf(sentence) {
+    const { element, kept, undrawn } = sentence;
     const textOf = (node) => {
       const { data } = node;
-      const drawn = undrawn.before.get(node);
-      const isThere =
-        drawn === null ||
-        (drawn && (undrawn.after.has(drawn) || /\s$/.test(drawn.data)));
+      const isThere = hasSpaceBefore(sentence, node);
       const before = isThere && !/^\s/.test(data) ? " " : "";
       const after = undrawn.after.has(node) && !/\s$/.test(data) ? " " : "";
       return data === "" ? before || after : before + data + after;
@@ -770,20 +793,25 @@
       side.selectNodeContents(element);
       if (isBack) side.setEnd(...from);
       else side.setStart(...from);
-      const { piece } = next(covered(sentence, side)) ?? {};
-      if (piece && !isBreak(piece) && !piece.isUnseen) {
+      const near = covered(sentence, side);
+      if (isBack) near.reverse();
+      const seen = near.findIndex(({ piece }) => !piece || !isUnseen(piece));
+      const unseen = seen < 0 ? near : near.slice(0, seen);
+      const { piece } = near[unseen.length] ?? {};
+      if (piece && !isBreak(piece)) {
         if (!piece.isFixed) show(rangeOver([{ piece }]));
         return null;
       }
       const past = document.createRange();
       past.setStart(...from);
-      if (piece?.isUnseen) {
-        past.setStartBefore(piece.nodes[0]);
-        past.setEndAfter(piece.nodes.at(-1));
+      if (unseen.length > 0) {
+        const { nodes } = unseen.at(-1).piece;
+        past.setStartBefore(nodes[0]);
+        past.setEndAfter(nodes.at(-1));
         past.collapse(isBack);
       }
       // Chrome does not say what the key would take: the caret's own moves do,
-      // from the far side of a piece that nobody sees. At the end of a line the
+      // from the far side of the pieces that nobody sees. At the end of a line the
       // key for all of it takes the line break, as in any text field.
       for (const by of [GRAINS[grain], "character"]) {
         selection.collapse(past.startContainer, past.startOffset);
@@ -792,7 +820,7 @@
         const found =
           range && cut(sentence, range, { typing: true, prefer: next });
         const going = (found?.leaves ?? []).filter(
-          ({ piece }) => !piece || isBreak(piece) || !piece.isUnseen,
+          ({ piece }) => !piece || isBreak(piece) || !isUnseen(piece),
         );
         if (going.some(({ piece }) => piece && !isBreak(piece))) {
           show(found.range);
@@ -932,8 +960,14 @@
           node.removeAttribute("contenteditable");
         for (const node of painted) node.removeAttribute(OVER);
         FILLER.remove();
+        if (asWritten) return;
+        // Which undrawn spaces are still there, before the drawn ones go too.
+        const { before } = sentence.undrawn;
+        for (const node of [...before.keys()])
+          if (hasSpaceBefore(sentence, node)) before.set(node, null);
+          else before.delete(node);
         // Two spaces are one again.
-        if (!asWritten) tidy(sentence, [], true);
+        tidy(sentence, [], true);
       },
     };
   }
