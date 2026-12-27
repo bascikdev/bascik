@@ -7,10 +7,12 @@
  * - One page is reviewed per change: of the pages the first file written
  *   reaches (`pagesOf`: a page file is that page; a component's file is
  *   every page using it), the home page (`index.html`) when it is one of
- *   them, else the first by name. The other pages the change reaches are
- *   named as not checked. One review, whatever the change, is
- *   what keeps the cost flat (measured in the README, "Checked after every
- *   change").
+ *   them, else the first by name. A template (blog/[slug]/index.html) makes
+ *   many pages and review_page takes one plain page, so it is never the one
+ *   reviewed, and the answer says to open a page it makes. The other pages
+ *   the change reaches are named as not checked. One review, whatever the
+ *   change, is what keeps the cost flat (measured in the README, "Checked
+ *   after every change").
  * - The review is of a build made after the change, not an older one:
  *   the page's build version (the number Bascik's dev server stamps on each
  *   compiled page) is read just before each file is written, and the review
@@ -36,6 +38,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { pagesOf } from "./changes.ts";
+import { isTemplate } from "./page-order.ts";
 import {
   routeOf,
   serverFile,
@@ -91,7 +94,8 @@ export async function runningUrl(project: Project): Promise<string | null> {
  * The version on the page's live-reload script (Bascik's
  * `data-bascik-live-reload-version`, a number unique to each compile), or
  * null when the page that is served carries none (no such page yet, or an
- * error page). Throws when the dev server does not answer: a read that
+ * error page: the site's own not-found page has a version too, and it is not
+ * this page's). Throws when the dev server does not answer: a read that
  * failed is not a page without a build.
  */
 export async function buildVersion(
@@ -101,6 +105,11 @@ export async function buildVersion(
   const response = await fetch(url + routeOf(page), {
     signal: AbortSignal.timeout(2_000),
   });
+  // The not-found page itself answers 404.
+  if (response.status !== (page === "404.html" ? 404 : 200)) {
+    await response.body?.cancel();
+    return null;
+  }
   const versions = [
     ...(await response.text()).matchAll(
       /data-bascik-live-reload-version=["']?(\d+)/g,
@@ -167,7 +176,9 @@ export async function checked<T>(
       if (files.length === 1) seen.url = await checker.url(project);
       if (!seen.url) return;
       if (!seen.first) {
-        const reached = await pagesOf(project, [path]);
+        const reached = (await pagesOf(project, [path])).filter(
+          (each) => !isTemplate(each),
+        );
         const page = reached.includes("index.html") ? "index.html" : reached[0];
         if (!page) return;
         seen.first = { page, version: undefined };
@@ -191,8 +202,15 @@ export async function checked<T>(
     };
   }
   if (pages.length === 0) return { value, note: null };
+  const templates = pages.filter(isTemplate);
+  pages = pages.filter((page) => !isTemplate(page));
+  const openOne =
+    templates.length > 0
+      ? `No page made by ${list(templates)} was checked: list_routes names them, and open_page shows one. Look at one before saying it is done.`
+      : "";
+  if (pages.length === 0) return { value, note: `Not checked: ${openOne}` };
   const unchecked = (why: string): string =>
-    `Not checked: ${why} Run review_page on ${list(pages)} before saying it is done.`;
+    `Not checked: ${why} Run review_page on ${list(pages)} before saying it is done.${openOne && `\n${openOne}`}`;
   const { url, first: target } = seen;
   if (!url) {
     return {
@@ -240,7 +258,9 @@ export async function checked<T>(
     return {
       value,
       note:
-        findingsNote(await checker.review(project, target.page, url)) + also,
+        findingsNote(await checker.review(project, target.page, url)) +
+        also +
+        (openOne && `\n${openOne}`),
     };
   } catch (error) {
     return {

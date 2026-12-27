@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
- * node trials/logged-mcp.ts <project> <log.jsonl>
+ * node trials/logged-mcp.ts <project> <log.jsonl> [--no-instructions]
  *
  * The studio's MCP server, exactly as `bascik-studio mcp <project>` serves
  * it (the same tools, the same instructions), with one addition for trials:
  * every tool call is appended to `log.jsonl` as one line (time, tool, input
  * cut to 2000 characters, whether it failed and the error's message, how
  * long it took, how long the answer was). The builder agent talks to this
- * process; the runner reads the log after each turn.
+ * process; the runner reads the log after each turn. With --no-instructions
+ * it sends none, as for a client that does not pass them to its model.
  */
 import { appendFileSync } from "node:fs";
 import { serveMcp } from "../src/mcp.ts";
@@ -95,9 +96,11 @@ function logged(tool: Tool, log: string): Tool {
   };
 }
 
-const [folder, log] = process.argv.slice(2);
+const [folder, log, bare] = process.argv.slice(2);
 if (!folder || !log) {
-  console.error("Usage: node trials/logged-mcp.ts <project> <log.jsonl>");
+  console.error(
+    "Usage: node trials/logged-mcp.ts <project> <log.jsonl> [--no-instructions]",
+  );
   process.exit(1);
 }
 const project = openProject(folder, await configuredComponentRoots(folder));
@@ -106,7 +109,9 @@ await serveMcp(
   {
     name: "bascik-studio",
     version: "trial",
-    instructions: STUDIO_INSTRUCTIONS,
+    ...(bare === "--no-instructions"
+      ? {}
+      : { instructions: STUDIO_INSTRUCTIONS }),
   },
 );
 process.exit(0);
