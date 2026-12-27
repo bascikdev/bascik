@@ -33,6 +33,7 @@ import {
 import { isInlineStylesheet, isStaticAssetPath } from "./asset-filter.ts";
 import { createSourceWatchIgnore, sourceWatchRoot } from "./watch-root.ts";
 import { privateDirFor } from "./private-dir.ts";
+import { watchForGonePages } from "./gone-pages.ts";
 import { createPagesRootRemoval } from "./pages-root-removal.ts";
 import { createUnreadableWatchFolders } from "./watch-permission.ts";
 
@@ -267,7 +268,7 @@ export const watchSourceCycles = async (
     awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 20 },
     ignored: createSourceWatchIgnore(watchRoots, [outRoot, privateRoot]),
   });
-  watcher.on("all", (kind, changed) => {
+  const onWatchEvent = (kind: string, changed: string): void => {
     if (!["add", "change", "unlink", "unlinkDir", "addDir"].includes(kind))
       return;
     const path = resolve(changed);
@@ -286,7 +287,14 @@ export const watchSourceCycles = async (
     // for them, so that deleting a folder is one cycle and one reload.
     if (kind === "unlinkDir") setTimeout(enqueue, UNLINK_HOLD_MS);
     else enqueue();
-  });
+  };
+  watcher.on("all", onWatchEvent);
+  registerShutdownHandler(
+    watchForGonePages(
+      (page) => onWatchEvent("unlink", page),
+      (error) => console.error("[bascik] watch error:", error),
+    ),
+  );
   // `rm -rf src` (a folder above the pages folder), and putting it back,
   // can reach the watcher as no event at all: the folder coming back is
   // handled as if it had been re-created in place.

@@ -319,6 +319,7 @@ chokidar.watch = (...args: Parameters<typeof originalWatch>) => {
 const { scriptRegistry } = await import("./script-registry.ts");
 const { mem } = await import("./mem.ts");
 const { eventEmitter } = await import("./events.ts");
+const { lookDelayMs } = await import("./gone-pages.ts");
 const { apiRouteRegistry } = await import("./server-api.ts");
 const { moduleKeyForPath } = await import("./module-graph.ts");
 const { serverSidecarRegistry } = await import("./server-sidecar.ts");
@@ -1174,6 +1175,21 @@ if (cancellationEnabled) {
   } as typeof apiRouteRegistry.dispatch;
 }
 
+let lastBuildEndedAt = -Infinity;
+eventEmitter.on("pages-built", () => {
+  lastBuildEndedAt = performance.now();
+});
+/**
+ * Wait for the looks for gone pages (gone-pages.ts) that the last build of
+ * pages started: one that was waiting already, and one more after it. Each
+ * owns a live `Timeout` until its wait ends. One left running stays in the
+ * sample and fails it.
+ */
+async function drainGonePageLooks(): Promise<void> {
+  const over = lastBuildEndedAt + 2 * lookDelayMs() + 200;
+  while (performance.now() < over) await delay(over - performance.now());
+}
+
 function observePlans() {
   for (const page of mem.pages()) {
     const plan = page.serverScriptPlan;
@@ -1212,6 +1228,7 @@ async function sample(
     return { blocked: expectedStage, pending: boundary.pending() };
   }
 
+  await drainGonePageLooks();
   await drainWatcherTimers();
   await boundary.join();
   await Promise.all([...pendingCompression]);

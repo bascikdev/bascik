@@ -291,6 +291,38 @@ describe("source observer and phase queue integration", () => {
     }
   });
 
+  // Chokidar never reports a new page deleted within its first 100 ms.
+  it("a page found gone after a build is handled as if its unlink had come", async () => {
+    const said = vi.fn();
+    eventEmitter.on("file-removed", said);
+    const page = inPages("books/emma.html");
+    mocks.storedPages.mockReturnValue([{ absolutePagePath: page }]);
+    mocks.remove.mockImplementation(async (path) => {
+      if (path === page) mocks.storedPages.mockReturnValue([]);
+    });
+    try {
+      await watchSourceCycles(vi.fn());
+      eventEmitter.emit("boot-done");
+      mocks.all.mockClear();
+      eventEmitter.emit("pages-built");
+      await vi.waitFor(() => expect(said).toHaveBeenCalled(), {
+        timeout: 5_000,
+      });
+      expect(said.mock.calls).toEqual([[page]]);
+      expect(mocks.remove.mock.calls).toEqual([[page]]);
+      expect(mocks.all).toHaveBeenCalledOnce();
+    } finally {
+      eventEmitter.off("file-removed", said);
+    }
+  });
+
+  it("the look for gone pages ends with the server", async () => {
+    await watchSourceCycles(vi.fn());
+    expect(eventEmitter.listenerCount("pages-built")).toBe(1);
+    for (const close of mocks.shutdown.splice(0)) await close();
+    expect(eventEmitter.listenerCount("pages-built")).toBe(0);
+  });
+
   it("a folder deleted during boot is handled once boot is done", async () => {
     await watchSourceCycles(vi.fn());
     mocks.all.mockClear();

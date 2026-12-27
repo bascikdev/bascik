@@ -1,10 +1,23 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+  onTestFinished,
+} from "vitest";
 import { resolve } from "node:path";
 
 // ─── Hoisted mock factories ───────────────────────────────────────────────────
 
 const mockStopPagePools = vi.hoisted(() =>
   vi.fn().mockResolvedValue(undefined),
+);
+
+const mockStopLooking = vi.hoisted(() => vi.fn());
+const mockWatchForGonePages = vi.hoisted(() =>
+  vi.fn((_onUnlink: (page: string) => void) => mockStopLooking),
 );
 
 const {
@@ -256,6 +269,11 @@ vi.mock("./events.js", () => ({
   registerShutdownHandler: vi.fn(),
 }));
 
+vi.mock("./gone-pages.js", () => ({
+  watchForGonePages: mockWatchForGonePages,
+  pagesWithoutFile: vi.fn().mockResolvedValue([]),
+}));
+
 vi.mock("./script-registry.js", () => ({
   scriptRegistry: {
     invalidate: mockScriptRegistryInvalidate,
@@ -286,7 +304,7 @@ import {
   deleteDistFile,
 } from "./file-system.ts";
 import { BascikConfig } from "./config.ts";
-import { eventEmitter } from "./events.ts";
+import { eventEmitter, registerShutdownHandler } from "./events.ts";
 import { clearBootFailure, getBootFailure } from "./boot-failure.ts";
 import {
   _resetEventStreamForTesting,
@@ -901,6 +919,24 @@ describe("watchFiles – html page watcher (watcher 1)", () => {
     const handler = getHandler(1, "unlink");
     handler?.("/path/to/deleted.html");
     expect(removePage).toHaveBeenCalledWith("/path/to/deleted.html");
+  });
+
+  // Chokidar never reports a new page deleted within its first 100 ms.
+  it("a page found gone is handled as if its unlink had come", async () => {
+    const [onGone] = mockWatchForGonePages.mock.lastCall!;
+    const page = "/project/src/pages/books/emma.html";
+    vi.mocked(processAllPages).mockClear();
+    onGone(page);
+    expect(clearBuildScriptCaches).toHaveBeenCalledWith(page);
+    expect(removePage).toHaveBeenCalledWith(page);
+    await vi.waitFor(() =>
+      expect(mockEventEmit.mock.calls).toContainEqual(["file-removed", page]),
+    );
+    expect(processAllPages).toHaveBeenCalledOnce();
+  });
+
+  it("the look for gone pages ends with the server", () => {
+    expect(registerShutdownHandler).toHaveBeenCalledWith(mockStopLooking);
   });
 
   it("says that a page's file was deleted once the other pages are built again", async () => {
@@ -2202,6 +2238,11 @@ describe("watchFiles – chokidar 6 contract", () => {
   });
 
   it("passes chokidar 6 option validation and uses no deprecated alias", async () => {
+    // Chokidar reads it over its options, and a busy Mac may need it set.
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    vi.stubEnv("CHOKIDAR_USEPOLLING", undefined);
     const { FSWatcher } =
       await vi.importActual<typeof import("chokidar")>("chokidar");
     await withEveryWatcher(async () => {

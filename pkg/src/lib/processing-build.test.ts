@@ -2317,7 +2317,7 @@ describe("monotonic dev publication & concurrency overlap", () => {
       const { eventEmitter } = await import("./events.ts");
       return (eventEmitter.emit as ReturnType<typeof vi.fn>).mock.calls
         .map(([event]) => event)
-        .filter((event) => event !== "file-built");
+        .filter((event) => event !== "file-built" && event !== "pages-built");
     };
     /** The first compile waits, then ends as told; later ones pass. */
     const firstCompile = async () => {
@@ -2910,6 +2910,45 @@ describe("monotonic dev publication & concurrency overlap", () => {
     // Must NOT store or resurrect the removed page
     expect(mem.storePage).toHaveBeenCalledTimes(storeCountAfterDelete);
   });
+
+  // gone-pages.ts looks then for pages whose deletion the watcher never saw.
+  it.each([
+    ["one page saved", false, () => pageProcessing(PAGE_ABS, {})],
+    ["some pages", false, () => processPageBatch([PAGE_ABS], {})],
+    ["every page", false, () => processAllPages()],
+    ["every page, one failing", true, () => processAllPages()],
+  ])(
+    "says once that a build of %s has ended, after its pages are stored",
+    async (_name, fails, build) => {
+      const { eventEmitter } = await import("./events.ts");
+      const { executeBuildScripts } = await import("./build-scripts.ts");
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.mocked(listPages).mockResolvedValue([PAGE_ABS]);
+      vi.mocked(readFile).mockResolvedValue(
+        "<!DOCTYPE html><html><body><h1>Books</h1></body></html>",
+      );
+      if (fails)
+        vi.mocked(executeBuildScripts).mockRejectedValueOnce(
+          new Error("Broken"),
+        );
+      const order: string[] = [];
+      vi.mocked(mem.storePage).mockImplementation(async () => {
+        order.push("stored");
+      });
+      vi.mocked(eventEmitter.emit).mockImplementation((event) => {
+        if (event === "pages-built") order.push("said");
+        return true;
+      });
+      try {
+        await build();
+        expect(order).toEqual(fails ? ["said"] : ["stored", "said"]);
+      } finally {
+        vi.mocked(eventEmitter.emit).mockReset();
+        vi.mocked(mem.storePage).mockReset();
+        vi.mocked(console.error).mockRestore();
+      }
+    },
+  );
 
   it("drops stale worker completion if newer direct transpile finished first", async () => {
     const { WorkerPool } = await import("./worker-pool.ts");

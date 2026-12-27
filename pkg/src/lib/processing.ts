@@ -101,6 +101,7 @@ import {
   formatBuildScriptSummary,
   type BuildScriptStats,
 } from "./build-script-stats.ts";
+import { eventEmitter } from "./events.ts";
 import { formatDuration } from "./format.ts";
 import { logInfo } from "./log.ts";
 import { mem } from "./mem.ts";
@@ -845,6 +846,8 @@ const endPageBuilds = async (
   const isNewest = (pagePath: string) => isNewestJob(claims, pagePath);
   for (const { pagePath, buildError } of failures)
     mem.recordFailedPage(pagePath, isNewest(pagePath) ? buildError : undefined);
+  // A page whose file went unseen by the watcher is looked for (gone-pages.ts).
+  eventEmitter.emit("pages-built");
   // Claims the pages at once, so their errors are then superseded.
   const rebuilt = rebuildPagesMissedByEdits(claims);
   report(isNewest);
@@ -1788,7 +1791,7 @@ export const pageProcessing = (
               isCurrentGeneration(pagePath, generation),
             );
             setPagesLeft(claims, pagePath, 0);
-            await rebuildPagesMissedByEdits(claims);
+            await endPageBuildsWithErrors(claims, []);
             resolveAvailable(relativePagePath);
             return relativePagePath;
           }

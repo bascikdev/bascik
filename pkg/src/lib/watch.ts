@@ -22,6 +22,7 @@ import {
   deleteDistDir,
   deleteDistFile,
 } from "./file-system.ts";
+import { watchForGonePages } from "./gone-pages.ts";
 import { createPagesRootRemoval } from "./pages-root-removal.ts";
 import { createUnreadableWatchFolders } from "./watch-permission.ts";
 import { isInlineStylesheet, isStaticAssetPath } from "./asset-filter.ts";
@@ -414,6 +415,21 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
       await rebuildAllPages();
       removed.forEach(publishFileRemoved);
     };
+    const onPageUnlink = (path: string): void => {
+      clearBuildScriptCaches(path);
+      const bootRunning = !initialScanDone;
+      if (bootRunning) pagesRemovedDuringBoot.add(path);
+      const startedAt = performance.now();
+      void removePage(path)
+        .then(async () => {
+          if (bootRunning) return;
+          await rebuildAllPages();
+          publishFileRemoved(path);
+        })
+        .catch(onWatchError)
+        .finally(() => rebuilt(path, startedAt));
+    };
+    registerShutdownHandler(watchForGonePages(onPageUnlink, onWatchError));
     await new Promise<void>((resolve, reject) => {
       // A failure before `ready` rejects boot; later ones are logged.
       let ready = false;
@@ -448,20 +464,7 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
               .catch(onWatchError)
               .finally(() => rebuilt(path, startedAt));
           })
-          .on("unlink", (path: string, _stats?: Stats) => {
-            clearBuildScriptCaches(path);
-            const bootRunning = !initialScanDone;
-            if (bootRunning) pagesRemovedDuringBoot.add(path);
-            const startedAt = performance.now();
-            void removePage(path)
-              .then(async () => {
-                if (bootRunning) return;
-                await rebuildAllPages();
-                publishFileRemoved(path);
-              })
-              .catch(onWatchError)
-              .finally(() => rebuilt(path, startedAt));
-          })
+          .on("unlink", onPageUnlink)
           .on("unlinkDir", (path: string, _stats?: Stats) =>
             handleUnlinkDir(path),
           )
