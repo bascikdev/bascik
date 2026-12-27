@@ -290,8 +290,15 @@ export type Box = { x: number; y: number; width: number; height: number };
 /** `scale`: how much of its size the frame draws the page at. */
 export type Drawn = Box & { scale: number };
 
-/** Where these words are drawn, on screen. */
-export async function boxOf(page: Page, words: string): Promise<Drawn> {
+/** Where these words are drawn, on screen. A page that is loaded again just
+ * then, as after every save, is asked once more. */
+export const boxOf = (page: Page, words: string): Promise<Drawn> =>
+  drawnAt(page, words).catch((error: Error) => {
+    if (!/context was destroyed|frame was detached/i.test(error.message))
+      throw error;
+    return drawnAt(page, words);
+  });
+async function drawnAt(page: Page, words: string): Promise<Drawn> {
   const element = await page
     .getByTestId("studio-frame")
     .locator("iframe")
@@ -381,8 +388,11 @@ export const NOT_TYPED =
   "These words can't be typed here. Ask your assistant to change them.";
 export const typing = (page: Page) =>
   view(page).locator('[contenteditable="plaintext-only"]');
+/** Keys, one after another. `Word+` is the key held to go by the word: Alt on
+ * a Mac, Control elsewhere. */
 export const press = async (page: Page, ...keys: string[]) => {
-  for (const key of keys) await page.keyboard.press(key);
+  const word = process.platform === "darwin" ? "Alt+" : "Control+";
+  for (const key of keys) await page.keyboard.press(key.replace("Word+", word));
 };
 
 /** Drag from the first of these words to the last, beginning this many of the

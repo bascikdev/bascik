@@ -160,10 +160,6 @@ for (const [first, last, element] of LATER) {
 
 /* ---- The space beside an element that nobody sees ---- */
 
-/** The key for the word before the caret: Alt+Backspace on a Mac. */
-const WORD_BACK =
-  process.platform === "darwin" ? "Alt+Backspace" : "Control+Backspace";
-
 const FREIGHT = '<strong id="post"></strong><small id="unit"></small>';
 const TWO = '<b id="one"></b> <b id="two"></b>';
 for (const [first, line, left] of [
@@ -201,7 +197,7 @@ for (const [first, last, elements] of [
   }) => {
     await doubleClick(page, last);
     await expect(typing(page)).toHaveCount(1);
-    await press(page, "ArrowLeft", WORD_BACK, "Enter");
+    await press(page, "ArrowLeft", "Word+Backspace", "Enter");
     await onlyChanged(
       page,
       PAGE,
@@ -262,7 +258,7 @@ test("the key for a word takes it at once round a component that nobody sees, wh
 }) => {
   await doubleClick(page, "lights");
   await expect(typing(page)).toHaveCount(1);
-  await press(page, "ArrowLeft", WORD_BACK);
+  await press(page, "ArrowLeft", "Word+Backspace");
   await expect(typing(page)).toHaveText("lights");
   await press(page, "Enter");
   await onlyChanged(

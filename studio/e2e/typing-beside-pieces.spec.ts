@@ -127,7 +127,7 @@ test("an icon between highlighted words is painted and goes with them; Backspace
   await expect.poll(() => isPainted(page, "p")).toBe(true);
   await press(page, "ArrowRight");
   await expect.poll(() => isPainted(page, "p")).toBe(false);
-  await press(page, "Alt+ArrowLeft", "Backspace", "Backspace");
+  await press(page, "Word+ArrowLeft", "Backspace", "Backspace");
   await expect.poll(() => isPainted(page, "p")).toBe(true);
   await press(page, "Backspace", "Enter");
   await onlyChanged(page, PAGE, `Ring ${SVG} ahead`, "Ring ahead");
@@ -207,7 +207,7 @@ test("a word deleted by its key: a component there is highlighted first", async 
 }) => {
   await doubleClick(page, "tonight");
   await expect(typing(page)).toHaveCount(1);
-  await press(page, "ArrowLeft", "Alt+Backspace");
+  await press(page, "ArrowLeft", "Word+Backspace");
   expect(await highlighted(page)).toBe("Lantern");
   await expect(typing(page)).toContainText("Lantern");
   await press(page, "Delete", "Enter");

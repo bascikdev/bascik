@@ -408,7 +408,7 @@ for (const [what, open, keys, from, to] of [
   [
     "a word deleted by its key",
     "quiet",
-    ["ArrowRight", "Alt+Backspace"],
+    ["ArrowRight", "Word+Backspace"],
     "A quiet shop",
     "A shop",
   ],
