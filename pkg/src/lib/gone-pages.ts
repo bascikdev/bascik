@@ -8,7 +8,8 @@
  * is a link brings no `unlink` either when only the file it leads to goes.
  *
  * Rule, the same for both watchers (watch.ts and watch-source.ts): a moment
- * after a build of pages ends, of one page or of many, look once for each page the dev server knows.
+ * after a build of pages ends, of one page or of many, look for the file of
+ * each page the dev server knows.
  * A page whose file is missing, and is still missing a moment later, is
  * handled as if its `unlink` had come: it is removed and the pages are built
  * again from the folder. So a page that is written again meanwhile is not
