@@ -75,8 +75,20 @@ export async function settle(): Promise<void> {
   }
 }
 
-/** Everything the rules need at the window's current width. */
-export function collect(width: number): Snapshot {
+/**
+ * Everything the rules need at the window's current width. With
+ * `focusLinks`, `colors` holds instead only the words of links shown while
+ * they have keyboard focus. Giving focus can change the page for good (a
+ * drawer a script opens on focus and leaves open), so ask for that after
+ * everything else that looks at the page.
+ */
+export function collect({
+  width,
+  focusLinks = false,
+}: {
+  width: number;
+  focusLinks?: boolean;
+}): Snapshot {
   const MARK = "data-bascik-at";
   const USED = "data-bascik-used-at";
   const root = document.documentElement;
@@ -410,6 +422,13 @@ export function collect(width: number): Snapshot {
     const [r, g, b, a] = paint.getImageData(0, 0, 1, 1).data;
     return [r!, g!, b!, Math.round((a! / 255) * 1000) / 1000];
   };
+  // What a page with no background is drawn on: white, or in a dark color
+  // scheme the browser's near-black.
+  const probe = document.createElement("i");
+  probe.style.cssText = "display: none; background-color: Canvas";
+  root.append(probe);
+  const pageColor = rgba(getComputedStyle(probe).backgroundColor);
+  probe.remove();
   const MEDIA = new Set([
     "IMG",
     "VIDEO",
@@ -427,7 +446,10 @@ export function collect(width: number): Snapshot {
       !visuallyHidden(element),
   );
   const colors: Snapshot["colors"] = [];
-  for (const element of colorsOf.slice(0, 1000)) {
+  const scheme = matchMedia("(prefers-color-scheme: dark)").matches
+    ? "dark"
+    : "light";
+  const measureColor = (element: Element, focused: boolean) => {
     const style = getComputedStyle(element);
     const color = rgba(style.color);
     const entry = {
@@ -437,6 +459,7 @@ export function collect(width: number): Snapshot {
       why: null as string | null,
       fontSize: parseFloat(style.fontSize),
       fontWeight: Number(style.fontWeight) || 400,
+      focused: focused ? (scheme as "light" | "dark") : null,
     };
     colors.push(entry);
     const node = [...element.childNodes].find(
@@ -450,7 +473,7 @@ export function collect(width: number): Snapshot {
     );
     if (!line) {
       entry.why = "it has no box to test";
-      continue;
+      return;
     }
     for (let up: Element | null = element; up; up = up.parentElement) {
       const s = getComputedStyle(up);
@@ -461,12 +484,12 @@ export function collect(width: number): Snapshot {
       }
       if (entry.why) break;
     }
-    if (entry.why) continue;
+    if (entry.why) return;
     const x = line.left + scrollX + Math.min(line.width, 8) / 2;
     const y = line.top + scrollY + line.height / 2;
     if (x < 0 || x >= clientWidth || y < 0) {
       entry.why = "outside the window";
-      continue;
+      return;
     }
     if (y < scrollY || y >= scrollY + viewHeight) {
       scrollTo(0, Math.max(0, y - viewHeight / 2));
@@ -478,7 +501,7 @@ export function collect(width: number): Snapshot {
     if (at === -1) {
       entry.why =
         "not found at its own place (covered, or pointer-events: none)";
-      continue;
+      return;
     }
     const covers = (hit: Element) => {
       const s = getComputedStyle(hit);
@@ -492,7 +515,7 @@ export function collect(width: number): Snapshot {
       stack.slice(0, at).some((hit) => !element.contains(hit) && covers(hit))
     ) {
       entry.why = "covered by another element";
-      continue;
+      return;
     }
     const layers: [number, number, number, number][] = [];
     for (const hit of stack.slice(at)) {
@@ -513,7 +536,56 @@ export function collect(width: number): Snapshot {
       if (background[3] > 0) layers.push(background);
       if (background[3] >= 1) break;
     }
-    if (!entry.why) entry.layers = layers;
+    if (entry.why) return;
+    if ((layers.at(-1)?.[3] ?? 0) < 1) layers.push(pageColor);
+    entry.layers = layers;
+  };
+
+  // Links shown only while they have keyboard focus, as a skip link is:
+  // each is given focus, and its words measured if that brings it onto the
+  // page. O(links × their depth), and at most 50 are given focus.
+  const away = (element: Element) => {
+    if (!visible(element) || visuallyHidden(element)) return true;
+    const r = box(element);
+    return r.y + r.height <= 0 || r.x + r.width <= 0 || r.x >= clientWidth;
+  };
+  // A move or fade that focus starts is over before anything is measured.
+  const still = () => {
+    for (const animation of document.getAnimations()) {
+      try {
+        animation.finish();
+      } catch {
+        animation.cancel();
+      }
+    }
+  };
+  // The window has just changed, which can start one too: a link on its way to
+  // being hidden would still count as shown, and never be given focus.
+  if (focusLinks) still();
+  const hiddenLinks = focusLinks
+    ? [...document.body.querySelectorAll<HTMLAnchorElement>("a[href]")].filter(
+        (link) => link.tabIndex >= 0 && away(link),
+      )
+    : [];
+  for (const link of hiddenLinks.slice(0, 50)) {
+    link.focus({ preventScroll: true });
+    // Not displayed, inert: the keyboard does not reach it either.
+    if (document.activeElement !== link) continue;
+    still();
+    if (!away(link)) {
+      for (const element of [link, ...link.querySelectorAll("*")]) {
+        if (SKIP.has(element.tagName) || element.closest("svg")) continue;
+        if (!ownText(element) || away(element)) continue;
+        measureColor(element, true);
+      }
+      scrollTo(0, 0);
+    }
+    link.blur();
+    still();
+  }
+
+  if (!focusLinks) {
+    for (const element of colorsOf.slice(0, 1000)) measureColor(element, false);
   }
   scrollTo(0, 0);
 

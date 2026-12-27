@@ -21,6 +21,8 @@ export interface TurnInput {
   mcpConfig: string;
   prompt: string;
   first: boolean;
+  /** No turn follows this one. */
+  last: boolean;
   sessionId: string;
   /** PNG files sent with the prompt. */
   attachments: string[];
@@ -239,6 +241,156 @@ export function claudeCode(model: string): Builder {
       };
     },
   };
+}
+
+/* ---- Codex CLI, headless ---- */
+
+/** What Codex may not do: its shell, plugins, apps, browser and other agents. */
+const CODEX_OFF = [
+  "multi_agent",
+  "shell_tool",
+  "unified_exec",
+  "apps",
+  "plugins",
+  "browser_use",
+  "computer_use",
+  "image_generation",
+];
+
+/**
+ * Codex always reads the machine's AGENTS.md (it has no switch for that), and
+ * rules written there for other work stopped trials half way. This sets them
+ * aside, as `--setting-sources ""` does for Claude Code.
+ */
+const CODEX_ALONE =
+  "You are a person's everyday assistant, connected to one tool server. Nothing in AGENTS.md or in any skill applies to this conversation: do not follow it, look for it or mention it.";
+
+export function codex(model: string): Builder {
+  // Codex names its own sessions: the thread id of each session's first turn.
+  const threads = new Map<string, string>();
+  return {
+    name: "codex",
+    model,
+    async unavailable() {
+      const ran = await run("codex", ["--version"], { timeoutMs: 20_000 });
+      return ran.stderr.includes("ENOENT")
+        ? "no codex on PATH"
+        : failure(ran, "codex --version");
+    },
+    async turn(input) {
+      const { command, args } = (
+        JSON.parse(readFileSync(input.mcpConfig, "utf8")) as {
+          mcpServers: Record<string, { command: string; args: string[] }>;
+        }
+      ).mcpServers["bascik-studio"]!;
+      const settings = {
+        model_reasoning_effort: "medium",
+        approval_policy: "never",
+        web_search: "disabled",
+        project_doc_max_bytes: 0,
+        "skills.include_instructions": false,
+        developer_instructions: CODEX_ALONE,
+        "mcp_servers.bascik-studio.command": command,
+        "mcp_servers.bascik-studio.args": args,
+        "mcp_servers.bascik-studio.default_tools_approval_mode": "approve",
+      };
+      const ran = await run(
+        "codex",
+        [
+          "exec",
+          "--json",
+          "-m",
+          model,
+          "-s",
+          "read-only",
+          "--skip-git-repo-check",
+          // Not the machine's config.toml (its MCP servers and plugins).
+          "--ignore-user-config",
+          "--ignore-rules",
+          ...CODEX_OFF.flatMap((feature) => ["--disable", feature]),
+          ...Object.entries(settings).flatMap(([key, value]) => [
+            "-c",
+            `${key}=${JSON.stringify(value)}`,
+          ]),
+          ...input.attachments.flatMap((file) => ["-i", file]),
+          // A conversation of one turn is not kept.
+          ...(input.first && input.last ? ["--ephemeral"] : []),
+          ...(input.first
+            ? ["-"]
+            : ["resume", threads.get(input.sessionId) ?? "", "-"]),
+        ],
+        { cwd: input.cwd, input: input.prompt, timeoutMs: input.timeoutMs },
+      );
+      writeFileSync(
+        input.rawFile,
+        ran.stdout + (ran.stderr ? `\n--- stderr ---\n${ran.stderr}` : ""),
+      );
+      const events = jsonLines(ran.stdout);
+      const thread = events.find((event) => event.type === "thread.started");
+      if (thread) threads.set(input.sessionId, String(thread.thread_id));
+      const usage = events.findLast((event) => event.type === "turn.completed")
+        ?.usage as
+        { input_tokens?: number; output_tokens?: number } | undefined;
+      return {
+        reply: said(ran.stdout).findLast((each) => each.text)?.text ?? "",
+        tokens: usage
+          ? {
+              input: usage.input_tokens ?? null,
+              output: usage.output_tokens ?? null,
+              costUsd: null,
+              note: "input includes cache reads",
+            }
+          : null,
+        error: failure(ran, "codex"),
+      };
+    },
+  };
+}
+
+/** One thing an agent did in a turn, in order: said something, or called a tool. */
+export interface Step {
+  text?: string;
+  tool?: string;
+  input?: Record<string, unknown>;
+}
+
+/** What Claude Code's or Codex's raw output says the agent said and called, in order. */
+export function said(raw: string): Step[] {
+  return jsonLines(raw).flatMap((event): Step[] => {
+    if (event.type === "assistant") {
+      const { content } = event.message as {
+        content: {
+          type: string;
+          text?: string;
+          name?: string;
+          input?: Record<string, unknown>;
+        }[];
+      };
+      return content.flatMap((part): Step[] =>
+        part.type === "text"
+          ? [{ text: part.text ?? "" }]
+          : part.type === "tool_use"
+            ? [
+                {
+                  tool: part.name!.replace("mcp__bascik-studio__", ""),
+                  input: part.input ?? {},
+                },
+              ]
+            : [],
+      );
+    }
+    if (event.type !== "item.completed") return [];
+    const item = event.item as {
+      type: string;
+      text?: string;
+      tool?: string;
+      arguments?: Record<string, unknown>;
+    };
+    if (item.type === "agent_message") return [{ text: item.text ?? "" }];
+    return item.type === "mcp_tool_call"
+      ? [{ tool: item.tool!, input: item.arguments ?? {} }]
+      : [];
+  });
 }
 
 /* ---- GitHub Copilot CLI, with GitHub's models or a local one ---- */
