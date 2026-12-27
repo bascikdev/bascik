@@ -1164,7 +1164,7 @@ async function typeOnPage(
   await expect(part(page, "heading")).toHaveText(`<${tag}>`);
   await drawingDone(page);
   await element.click();
-  await expect(element).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(element).toHaveJSProperty("isContentEditable", true);
   await page.keyboard.press("ControlOrMeta+a");
   if (times > 1) await page.keyboard.insertText(words.repeat(times));
   else await page.keyboard.type(words);
@@ -1179,8 +1179,8 @@ function changesAsked(page: Page): string[] {
   page.on("request", (request) => {
     if (request.method() !== "POST") return;
     if (!/\/api\/(undo|element)$/.test(request.url())) return;
-    const { action, value, text, op } = request.postDataJSON();
-    sent.push(action ?? value ?? text ?? op);
+    const { action, value, text, pieces, op } = request.postDataJSON();
+    sent.push(action ?? value ?? text ?? pieces?.join("") ?? op);
   });
   return sent;
 }
@@ -1417,7 +1417,7 @@ test("Undo by its key takes back a change that waited while words asked for befo
 /** The words "Refused", typed on the page, are not saved. */
 const refuseOnPage = (page: Page) =>
   page.route("**/api/element", (route) =>
-    route.request().postDataJSON()?.text === "Refused"
+    route.request().postDataJSON()?.pieces?.join("") === "Refused"
       ? route.fulfill({ status: 409, json: { error: "Not saved." } })
       : route.fallback(),
   );
@@ -1456,7 +1456,7 @@ test("Undo by its key takes back a change still being saved, asked for once word
 test("Undo by its key held back says so at once when nothing is being saved, until an element is clicked, and never over what an Undo came to", async ({
   page,
 }) => {
-  await typeInto(page, { color: "red" });
+  await loadedAgainAfter(page, () => typeInto(page, { color: "red" }));
   await expect.poll(featured).toBe("margin: 0; color: red;");
   await drawingDone(page);
   await refuseInPanel(page);
@@ -2533,7 +2533,7 @@ test("an Undo from the menu that is refused keeps the words typed on the page th
   page,
 }) => {
   await refuseOnPage(page);
-  await typeInto(page, { color: "red" });
+  await loadedAgainAfter(page, () => typeInto(page, { color: "red" }));
   await drawingDone(page);
   await typeOnPage(page, "Refused");
   const lost = "Not saved. What you typed: Refused";

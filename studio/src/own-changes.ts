@@ -23,9 +23,9 @@
  *   end with it.
  */
 import {
+  hasPlace,
   parseSource,
   textHash,
-  UNMARKED,
   walk,
   type SourceElement,
 } from "./source.ts";
@@ -82,22 +82,23 @@ function keep(person: string, path: string, change: OwnChange): void {
  */
 export type Arrange = (old: SourceElement[]) => (SourceElement | null)[];
 
-/** The marked elements in the order of the text, each with its place. One
- * pass: O(length). */
-function placed(html: string): { element: SourceElement; place: Place }[] {
+/** The marked elements in the order of the text, each with its place, and the
+ * build scripts, which draw something where they are. One pass: O(length). */
+export function placed(
+  html: string,
+): { element: SourceElement; place: Place }[] {
   let line = 1;
   let lineStart = html.startsWith("\uFEFF") ? 1 : 0;
-  return [...walk(parseSource(html))]
-    .filter((element) => !UNMARKED.has(element.tag))
-    .map((element) => {
-      for (;;) {
-        const end = html.indexOf("\n", lineStart);
-        if (end === -1 || end >= element.start) break;
-        lineStart = end + 1;
-        line++;
-      }
-      return { element, place: `${line}:${element.start - lineStart + 1}` };
-    });
+  // Looked for once a line, however many elements are on it.
+  let lineEnd = html.indexOf("\n");
+  return [...walk(parseSource(html))].filter(hasPlace).map((element) => {
+    while (lineEnd !== -1 && lineEnd < element.start) {
+      lineStart = lineEnd + 1;
+      lineEnd = html.indexOf("\n", lineStart);
+      line++;
+    }
+    return { element, place: `${line}:${element.start - lineStart + 1}` };
+  });
 }
 
 /**
@@ -202,6 +203,16 @@ export function followPlace(
     place,
   );
 }
+
+/** The text a file had in a version of it, when all that changed it since is
+ * this person's own; else null. */
+export const textAt = (
+  person: string,
+  path: string,
+  version: string,
+  now: string,
+): string | null =>
+  changesSince(person, path, version, now)?.[0]?.before ?? null;
 
 /** Whether only this person changed a file, as it is now, since a text of it
  * that `had` is true of. O(their changes to it), each looked at once. */

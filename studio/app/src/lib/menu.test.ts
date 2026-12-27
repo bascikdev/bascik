@@ -17,12 +17,15 @@ const state = (change: Partial<MenuState> = {}): MenuState => ({
 });
 const item = (s: MenuState, command: string) =>
   allItems(s).find((each) => each.command === command);
-const block = (change: Partial<NonNullable<MenuState["block"]>> = {}) => ({
+const block = (
+  change: Partial<NonNullable<MenuState["block"]>> = {},
+): NonNullable<MenuState["block"]> => ({
   moves: [
     { label: "Move up", blocked: "" },
     { label: "Move down", blocked: "It is the last one." },
-  ] as NonNullable<MenuState["block"]>["moves"],
-  typeable: true,
+  ],
+  name: "Main heading",
+  texts: "one",
   canAddBelow: true,
   ...change,
 });
@@ -85,14 +88,26 @@ describe("the menus", () => {
     expect(item(s, "move-ahead")!.disabled).toBe("It is the last one.");
     expect(item(s, "insert-block")!.disabled).toBe("");
     const words = state({
-      block: block({ typeable: false, canAddBelow: false }),
+      block: block({ texts: "some", canAddBelow: false }),
     });
     expect(item(words, "type-text")!.disabled).toBe(
-      "Only plain words the page writes itself, in one place, can be typed over.",
+      "This holds more than one text. Double-click the words you mean.",
+    );
+    // An image, or words a script made: there is nothing to double-click.
+    const image = state({ block: block({ texts: "none" }) });
+    expect(item(image, "type-text")!.disabled).toBe(
+      "There are no words here that can be typed on the page.",
     );
     expect(item(words, "insert-block")!.disabled).toBe(
       "The site has no blocks to add yet.",
     );
+  });
+
+  test("Delete names the block it removes, so it is not taken for a word's", () => {
+    expect(item(state({ block: block() }), "delete")!.label).toBe(
+      "Delete main heading",
+    );
+    expect(item(state(), "delete")!.label).toBe("Delete");
   });
 
   test("View starts with the navigator, All pages and Close other pages", () => {

@@ -232,7 +232,7 @@ test("change_element refuses a stale version and an unknown op", async () => {
   // The MCP server refuses an op outside the enum before the tool runs;
   // the tool refuses it too, for a caller that skips the schema.
   const tool = tools.find((each) => each.name === "change_element")!;
-  for (const op of ["extract", "rename"]) {
+  for (const op of ["extract", "words", "rename"]) {
     const input = { at: ONE, version: latest, op };
     expect(invalidToolInput(tool.inputSchema, input)).toContain('"op"');
     await expect(tool.run(input)).rejects.toThrow(

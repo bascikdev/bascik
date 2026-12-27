@@ -160,7 +160,7 @@ test("clicking text selects it, and editing it changes the page's file", async (
   await expect(text).toHaveValue("Staff picks & <rereads>");
 });
 
-test("selected text is typed over on the page: Enter keeps it in the file, Escape puts it back", async ({
+test("selected text is typed over on the page: Enter and Escape keep it in the file, and Undo puts it back", async ({
   page,
 }) => {
   const heading = shelf(page).getByRole("heading", { level: 1 });
@@ -171,7 +171,7 @@ test("selected text is typed over on the page: Enter keeps it in the file, Escap
   );
   // A second click types where it lands; the page's words, nothing else.
   await heading.click();
-  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(heading).toHaveJSProperty("isContentEditable", true);
   await heading.press("ControlOrMeta+a");
   await heading.pressSequentially("Our <favorite> picks");
   await heading.press("Enter");
@@ -181,23 +181,29 @@ test("selected text is typed over on the page: Enter keeps it in the file, Escap
   );
   await drawn(page);
 
-  // Escape puts the words back and writes nothing.
+  // Escape keeps them too: a change made by mistake is one Undo away.
   const typed = shelf(page).getByRole("heading", { level: 1 });
   await typed.click();
   await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
     "Our <favorite> picks",
   );
   await typed.click();
+  await typed.press("End");
   await typed.pressSequentially(" again");
   await typed.press("Escape");
-  await expect(typed).toHaveText("Our <favorite> picks");
   await expect(typed).not.toHaveAttribute("contenteditable");
-  expect(source()).toContain("<h1>Our &lt;favorite&gt; picks</h1>");
+  await expect
+    .poll(source)
+    .toContain("<h1>Our &lt;favorite&gt; picks again</h1>");
+  await drawn(page);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(source).toContain("<h1>Our &lt;favorite&gt; picks</h1>");
+  await drawn(page);
 
   // The right-click menu offers it too.
   await typed.click({ button: "right" });
   await page.getByTestId("studio-context-edit-text").click();
-  await expect(typed).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(typed).toHaveJSProperty("isContentEditable", true);
   await typed.press("Escape");
 });
 
@@ -217,7 +223,7 @@ test("typed words are saved when Select goes off mid-typing, and the page's own 
     });
   });
   await heading.click();
-  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(heading).toHaveJSProperty("isContentEditable", true);
   await heading.press("End");
   await heading.pressSequentially(" today");
   await expect(shelfFrame(page)).toHaveAttribute("data-typing", "");
@@ -241,7 +247,7 @@ test("closing the studio while words are being typed on the page asks first", as
     "Staff picks",
   );
   await heading.click();
-  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(heading).toHaveJSProperty("isContentEditable", true);
   await heading.pressSequentially(" now");
   // The canvas knows the words are being typed (the frame says so).
   await expect(shelfFrame(page)).toHaveAttribute("data-typing", "");
@@ -291,7 +297,7 @@ test("words over 10,000 characters are not saved, and the note says so", async (
     "Staff picks",
   );
   await heading.click();
-  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(heading).toHaveJSProperty("isContentEditable", true);
   await heading.evaluate((element) => {
     element.textContent = "a".repeat(10_001);
   });
@@ -303,18 +309,20 @@ test("words over 10,000 characters are not saved, and the note says so", async (
   expect(source()).toBe(SHELF_HTML);
 });
 
-test("text drawn at each use of a component is not typed on the page", async ({
+test("a card's author typed on the page changes that card only", async ({
   page,
 }) => {
-  // A book card's author line, inside its template, is drawn three times:
-  // it is changed in the inspector, where every use changes.
+  // The line is in the card's template, its words on this card's tag.
   const title = shelf(page).getByText("Ada Okafor");
   await title.dblclick();
   await expect(page.getByTestId("studio-inspector-heading")).not.toHaveText(
     "<book-card>",
   );
-  await title.click();
-  await expect(title).not.toHaveAttribute("contenteditable");
+  await expect(title).toHaveJSProperty("isContentEditable", true);
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Bea Holm");
+  await page.keyboard.press("Enter");
+  await expect.poll(source).toBe(SHELF_HTML.replace("Ada Okafor", "Bea Holm"));
 });
 
 test("a component's tag is selected with one click and its props are edited", async ({
@@ -1067,6 +1075,8 @@ test("a click on a page that is about to load again is made there, a double clic
   await expect(page.getByTestId("studio-canvas-status")).toHaveText("");
   await expect(main).toHaveAttribute("data-old", "");
   await drawAgain();
+  // The double click opened the words: the page stays until they are left.
+  await page.keyboard.press("Escape");
   await expect(main).not.toHaveAttribute("data-old");
   await drawn(page);
   await expect(heading).toHaveText("<p>");
@@ -1251,10 +1261,7 @@ for (const how of ["the panel", "the page"])
     if (how === "the panel") await text.fill("Our picks");
     else {
       await heading.click();
-      await expect(heading).toHaveAttribute(
-        "contenteditable",
-        "plaintext-only",
-      );
+      await expect(heading).toHaveJSProperty("isContentEditable", true);
       await heading.press("ControlOrMeta+a");
       await heading.pressSequentially("Our picks");
     }
@@ -1311,7 +1318,7 @@ test("a page not drawn again yet after the person's own changes is edited on as 
   const text = page.getByTestId("studio-inspector-text");
   await expect(text).toHaveValue("Staff picks");
   await heading.click();
-  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(heading).toHaveJSProperty("isContentEditable", true);
   await heading.press("ControlOrMeta+a");
   await heading.pressSequentially("Our picks");
   await heading.press("Enter");
@@ -1330,7 +1337,7 @@ test("a page not drawn again yet after the person's own changes is edited on as 
   await expect(status).toHaveText("");
   // An agent's change is not: the page shows another file now.
   writeFileSync(SHELF, OTHER_HEADING);
-  await cards.last().click();
+  await cards.first().click();
   await expect(page.getByTestId("studio-inspector-note")).toContainText(
     CHANGED,
   );
@@ -1443,7 +1450,7 @@ test("an element shown in two frames is typed in and dragged in either", async (
   );
   const heading = other!.getByRole("heading", { level: 1 });
   await heading.click();
-  await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(heading).toHaveJSProperty("isContentEditable", true);
   await heading.press("ControlOrMeta+a");
   await heading.pressSequentially("Our picks");
   await heading.press("Enter");
@@ -1519,7 +1526,7 @@ const typeOver = async (page: Page, element: Locator, words: string) => {
   await element.click();
   await expect(page.getByTestId("studio-inspector-text")).toHaveValue(words);
   await element.click();
-  await expect(element).toHaveAttribute("contenteditable", "plaintext-only");
+  await expect(element).toHaveJSProperty("isContentEditable", true);
   await expect(shelfFrame(page)).toHaveAttribute("data-typing", "");
   await page.keyboard.press("ControlOrMeta+a");
 };
@@ -1673,8 +1680,8 @@ const onlyAdaGoes = async (page: Page, was: string) => {
 };
 
 const KEY_NOT_USED = "Click the element first, then press the key again.";
-/** With words highlighted, as Ctrl or Cmd with A does. */
-const WORDS_KEPT = "Those words were not deleted.";
+/** While the studio has not said yet which words can be typed over. */
+const OPENING = "Opening these words…";
 
 /** With a press on a frame whose page is not ready. */
 const STILL_LOADING =
@@ -1818,14 +1825,15 @@ test("after Enter or Escape in the words the keys stay text, so Delete deletes n
   await expect.poll(source).toBe(SHELF_HTML);
   await drawn(page);
   await typeOver(page, linkIn(page), LINK);
-  await page.keyboard.type("Never kept");
+  await page.keyboard.type("Kept too");
   await page.keyboard.press("Escape");
-  await expect(linkIn(page)).toHaveText(LINK);
+  await expect.poll(source).toBe(withLink("Kept too"));
+  await drawn(page);
   await page.keyboard.press("Delete");
   await expect(page.getByTestId("studio-canvas-status")).toHaveText(
     KEY_NOT_USED,
   );
-  await onlyAdaGoes(page, SHELF_HTML);
+  await onlyAdaGoes(page, withLink("Kept too"));
 });
 
 test("words typed in the page's own field leave the keys text once the page is loaded again", async ({
@@ -1910,29 +1918,19 @@ for (const first of ["11:7", "inside"])
     await expect.poll(source).toBe(without(SAM));
   });
 
-for (const clicks of ["one click", "a second click that came too soon"])
-  test(`letters typed after ${clicks} on a text go nowhere, and Backspace deletes nothing`, async ({
-    page,
-  }) => {
-    const text = page.getByTestId("studio-inspector-text");
-    let release = () => {};
-    if (clicks !== "one click") {
-      // The studio is still reading the element, so typing does not start.
-      release = await hold(page, "GET");
-      await linkIn(page).click();
-    }
-    await linkIn(page).click();
-    if (clicks === "one click") await expect(text).toHaveValue(LINK);
-    await page.keyboard.type("shopp");
-    await page.keyboard.press("Backspace");
-    await expect(page.getByTestId("studio-canvas-status")).toHaveText(
-      KEY_NOT_USED,
-    );
-    release();
-    await expect(text).toHaveValue(LINK);
-    await onlyAdaGoes(page, SHELF_HTML);
-    await expect(page.getByTestId("studio-canvas-status")).toHaveText("");
-  });
+test("letters typed after one click on a text go nowhere, and Backspace deletes nothing", async ({
+  page,
+}) => {
+  await linkIn(page).click();
+  await expect(page.getByTestId("studio-inspector-text")).toHaveValue(LINK);
+  await page.keyboard.type("shopp");
+  await page.keyboard.press("Backspace");
+  await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+    KEY_NOT_USED,
+  );
+  await onlyAdaGoes(page, SHELF_HTML);
+  await expect(page.getByTestId("studio-canvas-status")).toHaveText("");
+});
 
 test("Delete after a press on another page in the navigator deletes nothing, and says why", async ({
   page,
@@ -1977,6 +1975,8 @@ test("a key that is text is not used after a button of the panel, and says why; 
   await expect(page.getByTestId("studio-canvas-status")).toHaveText(
     KEY_NOT_USED,
   );
+  // (A click on the chosen card's own words would type in them.)
+  await shelf(page).getByRole("heading", { level: 1 }).click();
   await selectCard(page, "Grace Lin", "Our own");
   await page.keyboard.press("Delete");
   await expect.poll(source).toBe(without(GRACE));
@@ -2120,7 +2120,7 @@ test("Undo by its key works again once another change is saved after words that 
 
 /* ---- What the keys are for: asking to type, and what is not typing ---- */
 
-test("a component's words drawn on every card are not offered for typing on the page, and the keys leave them", async ({
+test("a component's words drawn on every card are typed on the page once, in the component", async ({
   page,
 }) => {
   const putBack = cardSaved((html) =>
@@ -2138,25 +2138,14 @@ test("a component's words drawn on every card are not offered for typing on the 
     await expect(page.getByTestId("studio-inspector-text")).toHaveValue(
       "In stock today",
     );
-    await page.getByTestId("studio-menu-edit").click();
-    const item = page.getByTestId("studio-menu-item-type-text");
-    await expect(item).toHaveAttribute("aria-disabled", "true");
-    await expect(item).toContainText(
-      "Only plain words the page writes itself, in one place, can be typed over.",
-    );
-    await page.keyboard.press("Escape");
-    await stock.first().click({ button: "right" });
-    await expect(page.getByTestId("studio-context-delete")).toBeVisible();
-    await expect(page.getByTestId("studio-context-edit-text")).toHaveCount(0);
-    await page.keyboard.press("Escape");
-    await stock.first().dblclick();
     await page.keyboard.press("ControlOrMeta+a");
-    await page.keyboard.press("Backspace");
-    await expect(page.getByTestId("studio-canvas-status")).toHaveText(
-      WORDS_KEPT,
-    );
-    await onlyAdaGoes(page, SHELF_HTML);
-    expect(readFileSync(CARD_FILE, "utf8")).toBe(words);
+    await page.keyboard.type("Sold out");
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(() => readFileSync(CARD_FILE, "utf8"))
+      .toBe(words.replace("In stock today", "Sold out"));
+    await expect(shelf(page).getByText("Sold out")).toHaveCount(3);
+    expect(source()).toBe(SHELF_HTML);
   } finally {
     putBack();
   }
@@ -2178,29 +2167,26 @@ test("Type on the page asked for while the page loads makes the keys text at onc
     KEY_NOT_USED,
   );
   release();
-  await expect(linkIn(page)).toHaveAttribute(
-    "contenteditable",
-    "plaintext-only",
-  );
+  await expect(linkIn(page)).toHaveJSProperty("isContentEditable", true);
   expect(source()).toBe(SHELF_HTML);
-  await linkIn(page).press("ControlOrMeta+a");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("All about");
   await page.keyboard.press("Enter");
   await expect.poll(source).toBe(withLink("All about"));
 });
 
 for (const keys of ["ControlOrMeta+a", "End", "Shift+Home"])
-  test(`${keys}, pressed on a text that is not open for typing yet, makes Backspace text`, async ({
+  test(`${keys}, pressed on a text that is not open for typing yet, leaves Backspace with nothing to delete`, async ({
     page,
   }) => {
-    const release = await hold(page, "GET");
+    const release = await hold(page, "GET", "**/api/words?*");
+    await page.goto("/");
+    await drawn(page);
     await linkIn(page).click();
     await linkIn(page).click();
     await page.keyboard.press(keys);
     await page.keyboard.press("Backspace");
-    await expect(page.getByTestId("studio-canvas-status")).toHaveText(
-      keys === "ControlOrMeta+a" ? WORDS_KEPT : KEY_NOT_USED,
-    );
+    await expect(page.getByTestId("studio-canvas-status")).toHaveText(OPENING);
     release();
     await onlyAdaGoes(page, SHELF_HTML);
   });
@@ -2538,7 +2524,7 @@ for (const how of ["a second click", "the right-click menu"])
       writeFileSync(SHELF, OTHER_HEADING);
       await item.click();
     }
-    await expect(heading).toHaveAttribute("contenteditable", "plaintext-only");
+    await expect(heading).toHaveJSProperty("isContentEditable", true);
     await heading.press("ControlOrMeta+a");
     await heading.pressSequentially("Our picks");
     await heading.press("Enter");
@@ -2563,14 +2549,17 @@ test("words typed after the panel read the element again are not saved over the 
   await read;
   await page.keyboard.press("Escape");
   await heading.click({ button: "right" });
-  await expect(menu).toBeVisible();
-  // Typing is not offered: the panel holds no element of that page.
-  await expect(page.getByTestId("studio-inspector")).toBeHidden();
-  await expect(menu.getByTestId("studio-context-edit-text")).toHaveCount(0);
+  await menu.getByTestId("studio-context-edit-text").click();
+  await expect(heading).toHaveJSProperty("isContentEditable", true);
+  await page.keyboard.type(" for you");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("studio-canvas-status")).toHaveText(
+    `${CHANGED} Select the element again. What you typed: Staff picks for you`,
+  );
   expect(source()).toBe(OTHER_HEADING);
 });
 
-test("a page whose file changed selects nothing in its place: not to type in, not to delete", async ({
+test("a page whose file changed selects nothing in its place, so no key deletes it", async ({
   page,
 }) => {
   await staysAsDrawn(page);
@@ -2583,12 +2572,6 @@ test("a page whose file changed selects nothing in its place: not to type in, no
   await expect(page.getByTestId("studio-inspector")).toBeHidden();
   await page.keyboard.press("Delete");
   await expect(note).toContainText("That was not done.");
-  await heading.click({ button: "right" });
-  await expect(page.getByTestId("studio-context-menu")).toBeVisible();
-  await expect(page.getByTestId("studio-context-edit-text")).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await heading.click();
-  await expect(heading).not.toHaveAttribute("contenteditable");
   expect(source()).toBe(OTHER_HEADING);
 });
 
@@ -3084,4 +3067,72 @@ test("the arrow keys step a number, shown before it is saved; a spacing value op
   } finally {
     writeFileSync(file, before);
   }
+});
+
+test("the server says which words of a drawn page can be typed over, and writes new ones among a link's tags", async ({
+  page,
+}) => {
+  const file = "src/pages/shelf.html";
+  writeFileSync(
+    SHELF,
+    SHELF_HTML.replace(
+      '<p><a href="/about">About the shop</a></p>',
+      '<p>\n        Read &copy; <a href="/about">the <b>rules</b></a>,<br />\n        <img src="/x.png" alt="" /> then buy\n      </p>',
+    ),
+  );
+  await showsFile(page);
+  const response = await page.request.get(
+    `/api/words?file=${file}&file=src/components/book-card/book-card.html&file=package.json`,
+  );
+  expect(response.status()).toBe(200);
+  const { files } = await response.json();
+  expect(files[file].version).toBe(textHash(source()));
+  expect(files["package.json"]).toEqual({ error: expect.any(String) });
+
+  // Each mark is one the page draws, with the same elements among its words
+  // and the text round each.
+  const marksIn = (of: Locator) =>
+    of.evaluateAll((all) =>
+      all.map((each) => each.getAttribute("data-bascik-at")),
+    );
+  const text = shelf(page).locator("main > p");
+  const [at] = await marksIn(text);
+  const among = await marksIn(text.locator("> *"));
+  expect(among).toHaveLength(3);
+  expect(files[file].words[at!]).toEqual({
+    kind: "words",
+    children: among,
+    runs: ["\n        Read © ", ",", "\n        ", " then buy\n      "],
+  });
+  const title = shelf(page).getByText("Practical Type Systems");
+  const [prop] = await marksIn(title);
+  expect(files[prop!.replace(/:\d+:\d+$/, "")].words[prop!]).toEqual({
+    kind: "prop",
+    name: "title",
+  });
+
+  const [link, line, picture] = among;
+  const saved = await page.request.post("/api/element", {
+    data: {
+      op: "words",
+      at,
+      version: files[file].version,
+      pieces: [
+        "Read © ",
+        { at: link, pieces: ["all <i>\nof it"] },
+        ",",
+        { at: line },
+        { at: picture },
+        " then buy",
+      ],
+    },
+  });
+  expect(saved.status()).toBe(200);
+  expect(source()).toContain(
+    '<p>\n        Read &copy; <a href="/about">all &lt;i&gt;<br />of it</a>,<br />\n        <img src="/x.png" alt="" /> then buy\n      </p>',
+  );
+  await expect(text).toHaveText("Read © all <i>of it, then buy");
+  await expect(text.locator("i, b")).toHaveCount(0);
+
+  expect((await page.request.get("/api/words")).status()).toBe(400);
 });

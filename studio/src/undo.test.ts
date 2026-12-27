@@ -140,6 +140,7 @@ test("the save hook hears each file undo writes", async () => {
 
 test("labels name the change in plain words", () => {
   expect(labelFor("POST /api/element", { op: "text" })).toBe("text change");
+  expect(labelFor("POST /api/element", { op: "words" })).toBe("text change");
   expect(labelFor("POST /api/element", { op: "step" })).toBe("move");
   expect(labelFor("POST /api/element", { op: "remove" })).toBe("delete");
   expect(labelFor("POST /api/element", { op: "duplicate" })).toBe("copy");

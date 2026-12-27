@@ -459,6 +459,7 @@ export const history = new History();
 
 const ELEMENT_OPS: Record<string, string> = {
   text: "text change",
+  words: "text change",
   style: "style change",
   "variant-style": "style change",
   prop: "change",

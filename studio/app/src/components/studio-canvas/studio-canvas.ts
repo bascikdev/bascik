@@ -2,9 +2,17 @@ import { frameUrl } from "./frame-url.ts";
 import { notReadyNote, reloadDelay } from "./ready.ts";
 import { zoomKey } from "./zoom.ts";
 import { ARROW, markFile, movesFor } from "../../lib/moves.ts";
-import { deviceName, frameName, humanize, pageName } from "../../lib/names.ts";
+import {
+  deviceName,
+  elementName,
+  frameName,
+  humanize,
+  pageName,
+} from "../../lib/names.ts";
 import { mode as wordsMode, say as words } from "../../lib/words.ts";
 import { FIELD, writes } from "../../lib/keys.ts";
+import type { FileWords } from "../../../../src/element.ts";
+import type { Words } from "../../../../src/words.ts";
 import {
   fetchInPlace,
   inLine,
@@ -19,10 +27,12 @@ import {
 import { LEFT_UNSAVED } from "../../lib/leaving.ts";
 import {
   PAGE_STALE,
+  SEVERAL_TEXTS,
   withTyped,
   type Command,
   type Drawn,
   type MenuState,
+  type Texts,
   type ViewSize,
 } from "../../lib/menu.ts";
 import {
@@ -84,8 +94,10 @@ interface Pick extends Drawn {
   place?: Place | null;
   /** For a component's tag: the component's own root mark, or null. */
   inner?: string | null;
-  /** One element draws its words, and only them (in-frame.js `wordsElement`). */
-  words?: boolean;
+  /** How many texts it is, or holds, that can be typed over (in-frame.js). */
+  texts?: Texts;
+  /** The text in it that was typed in last, as its page says it. */
+  lastText?: unknown;
 }
 
 /** Across a row or down a column, and whether it is first or last. */
@@ -290,9 +302,7 @@ const part = <T extends HTMLElement>(element: HTMLElement, name: string): T =>
 
 function drawView(): void {
   world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
-  // The "AI" tag is sized for the zoom: told again when the zoom changes
-  // (a change fits its frame just after it is shown).
-  if (flaggedAt !== view.scale) tellFlagged();
+  if (toldScale !== view.scale) tellScale();
   // A frame's title is drawn in the world, so it would shrink with it.
   world.style.fontSize = `${0.8125 / view.scale}rem`;
   // The titles' height in the world follows the zoom, so the rows move.
@@ -387,17 +397,18 @@ let lastChangeId: string | null | undefined;
 
 /** The elements an agent just changed, and until when they are shown. */
 let flagged: { marks: string[]; until: number } | null = null;
-/** The zoom the frames were last told the flagged elements at. */
-let flaggedAt = 0;
 function tellFlagged(only?: Window): void {
   const ms = flagged ? flagged.until - Date.now() : 0;
-  if (flagged && ms > 0) {
-    flaggedAt = view.scale;
-    tell(
-      { type: "changed", marks: flagged.marks, ms, scale: view.scale },
-      only,
-    );
-  }
+  if (flagged && ms > 0)
+    tell({ type: "changed", marks: flagged.marks, ms }, only);
+}
+
+/** The zoom the pages were last told. They size the "AI" tag for it, and
+ * measure on the screen how far beside a text a press is. */
+let toldScale = 0;
+function tellScale(only?: Window): void {
+  toldScale = view.scale;
+  tell({ type: "scale", scale: view.scale }, only);
 }
 
 /** Mark a frame's title "changed" for CHANGED_MS; a newer change restarts it. */
@@ -561,7 +572,7 @@ function sayUnsaved(why: string, words = "", asked = performance.now()): void {
  * loading also saves the words just typed, and what it says is about the
  * press. (Words not saved stay said by themselves: say.) */
 function answered(asked: number, problem: string): void {
-  const stays = saidAt > asked || HINTS.includes(problems.change);
+  const stays = saidAt > asked || isHint(problems.change);
   if (problem !== "" || !stays) say("change", problem);
 }
 /** Requests that move or open frames: they change the canvas, not the site. */
@@ -740,6 +751,7 @@ async function readCanvas(): Promise<void> {
     if (seen.has(id) || typing.has(id)) continue;
     element.remove();
     shown.delete(id);
+    drawnWords.delete(id);
     if (picked?.frame === id) pick(null);
   }
   showSizes();
@@ -1386,7 +1398,7 @@ async function checkWidths(): Promise<void> {
  * Backspace, Delete and the copy act on the selected element only while the
  * person's hand is on it: they chose it (a click on it that did not move, a
  * choice in the studio) and have not typed or turned to something else since.
- * A drag, a double click, Escape out of its words and a click on words a
+ * A drag, a double click, typing, Escape out of it and a click on words a
  * script made turn to something else: words, or a move. Typing is a key that
  * writes, pressed anywhere, where a field takes it or nowhere (keys.ts), and
  * asking to type on the page. Something else is any part of the studio but the
@@ -1451,6 +1463,11 @@ const undoIsHeld = (): boolean =>
 
 /* ---- Elements: what is selected inside a frame ---- */
 
+/** How many choices each frame's page has told of: what it is told goes with
+ * the number, so nothing said of an earlier choice undoes a later one that is
+ * on its way (in-frame.js, `turn`). */
+const turns = new Map<string, number>();
+
 /** Say something to the page in every frame, or in one. */
 function tell(
   message: {
@@ -1467,17 +1484,21 @@ function tell(
     x?: number;
     y?: number;
     detail?: number;
+    words?: Record<string, Words> | null;
+    emptied?: string[];
+    lastText?: unknown;
     menu?: boolean;
   },
   only?: Window,
 ): void {
   if (frameOrigin === "") return;
-  for (const entry of shown.values()) {
+  for (const [id, entry] of shown) {
     const { element } = entry;
     if (message.type === "select" && !onPage(entry)) continue;
     const page = part<HTMLIFrameElement>(element, "view").contentWindow;
     if (page && (only === undefined || only === page)) {
-      page.postMessage({ studio: true, ...message }, entry.origin);
+      const turn = turns.get(id) ?? 0;
+      page.postMessage({ studio: true, turn, ...message }, entry.origin);
     }
   }
 }
@@ -1550,7 +1571,7 @@ function moveOn(at: string, version: string): void {
 
 /** Tell every frame, or one, which element is selected. */
 const tellSelected = (only?: Window): void =>
-  tell({ type: "select", places: places() }, only);
+  tell({ type: "select", places: places(), lastText: picked?.lastText }, only);
 
 /** Select an element, or none. Every frame shows it, and the inspector.
  * What was asked for the one before, a menu open on it too, goes with it. */
@@ -1619,6 +1640,10 @@ function placeOf(value: unknown): Place | null {
     : null;
 }
 
+/** A frame's word on how many texts can be typed over, checked. */
+const textsIn = (value: unknown): Texts =>
+  value === "one" || value === "some" ? value : "none";
+
 const onPage = (entry: { frame: Frame; pathname?: string }): boolean =>
   entry.pathname !== undefined &&
   entry.pathname.replace(/\/$/, "") === entry.frame.route.replace(/\/$/, "");
@@ -1639,6 +1664,7 @@ window.addEventListener("message", (event) => {
   const version = typeof message.version === "string" ? message.version : "";
   const number = (value: unknown) =>
     typeof value === "number" && Number.isFinite(value) ? value : null;
+  if (message.type === "select") turns.set(frame, number(message.turn) ?? 0);
   // Zooms come from any page in a frame, even one it navigated to.
   if (message.type === "zoom" || message.type === "pinch") {
     const x = number(message.x);
@@ -1664,8 +1690,35 @@ window.addEventListener("message", (event) => {
     handTo(message.scripted === true ? "scripted" : "elsewhere");
     return;
   }
-  if (message.type === "words-kept") {
-    hint(WORDS_KEPT);
+  if (message.type === "words-wanted") {
+    if (message.on === false) {
+      wanted = null;
+      clearHint();
+      return;
+    }
+    wanted = frame;
+    hint(OPENING);
+    const drawn = drawnWords.get(frame);
+    if (drawn?.files === null) void readWords(frame, drawn.from);
+    return;
+  }
+  if (message.type === "words-refused") {
+    hint(whyNotTyped(frame, String(message.at)));
+    if (message.again === true) flash();
+    return;
+  }
+  if (message.type === "press-enter") {
+    hint(message.texts === "some" ? SEVERAL_TEXTS : PRESS_ENTER);
+    return;
+  }
+  if (message.type === "choose-none") {
+    clearHint();
+    pick(null);
+    return;
+  }
+  if (message.type === "to-panel") {
+    openForSelection();
+    document.dispatchEvent(new CustomEvent("studio:focus-inspector"));
     return;
   }
   // A menu shortcut pressed in the page (Undo, Delete): the menu bar runs
@@ -1724,6 +1777,8 @@ window.addEventListener("message", (event) => {
     // its last words came from could not be told (frameOf).
     if (typing.has(frame)) interruptTyping(frame, "");
     if (handed.has(frame)) pressLost(frame);
+    turns.delete(frame);
+    void readWords(frame, message.files);
     entry.ready = true;
     entry.gaveUp = false;
     delete entry.element.dataset.waiting;
@@ -1731,13 +1786,11 @@ window.addEventListener("message", (event) => {
       typeof message.pathname === "string" ? message.pathname : undefined;
     tell({ type: "design", on: design }, event.source as Window);
     tell({ type: "colors", ...pickColors() }, event.source as Window);
+    tellScale(event.source as Window);
     tellFlagged(event.source as Window);
     tellMarked();
     const { pending } = entry;
     entry.pending = undefined;
-    // A page loaded again (every save ends in a reload) is told again
-    // which selected text can be typed over.
-    tellEditable(event.source as Window);
     // A color picked and not saved yet is shown again on the new page.
     if (previewed !== null) {
       tell({ type: "preview", ...previewed }, event.source as Window);
@@ -1775,7 +1828,7 @@ window.addEventListener("message", (event) => {
         message.path.find((step) => step.at === message.at)?.holdsPage === true,
       place: placeOf(message.place),
       inner: typeof message.inner === "string" ? message.inner : null,
-      words: message.words === true,
+      texts: textsIn(message.texts),
     });
   } else if (
     message.type === "menu" &&
@@ -1800,13 +1853,8 @@ window.addEventListener("message", (event) => {
     // The marks of a changed file are new: the frame sends the path again.
     // The panel is drawn again only when what it shows of it changed, not
     // for a step's new version alone: a field may be being typed in.
-    const shows = ({ path, place, inner, words }: Pick) =>
-      JSON.stringify([
-        path.map(({ at, tag }) => [at, tag]),
-        place,
-        inner,
-        words,
-      ]);
+    const shows = ({ path, place, inner }: Pick) =>
+      JSON.stringify([path.map(({ at, tag }) => [at, tag]), place, inner]);
     const before = shows(picked);
     picked = {
       ...picked,
@@ -1814,30 +1862,39 @@ window.addEventListener("message", (event) => {
       path: message.path,
       place: placeOf(message.place),
       inner: typeof message.inner === "string" ? message.inner : null,
-      words: message.words === true,
+      texts: textsIn(message.texts),
     };
+    publish();
     if (shows(picked) === before) return;
     document.dispatchEvent(new CustomEvent("studio:pick", { detail: picked }));
-    publish();
   } else if (message.type === "editing" && typeof message.at === "string") {
-    // Typing starts only on the selected element, with Select on, when it
-    // was offered for typing: a page's script cannot write other text. It may
-    // start in any frame that shows the element, since each offers it. What
-    // is typed is kept with the version the page was drawn from, so the
-    // words are saved even when the selection moves or Select goes off
-    // before they arrive. The frame sends the words before it says typing stopped.
+    // Typing starts only with Select on, in words the page was told can be
+    // typed over: a page's script cannot write other text. What is typed is
+    // kept with the version the page was drawn from, so the words are saved
+    // even when the selection moves or Select goes off before they arrive.
+    // The frame sends the words before it says typing stopped.
+    const file = drawnWords.get(frame)?.files?.[markFile(message.at).file];
     if (
       message.on === true &&
       design &&
-      isPicked(message.at, version) &&
-      typeable()
-    )
-      startTyping(frame, { at: message.at, version });
-    else stopTyping(frame);
+      file &&
+      "words" in file &&
+      file.version === version &&
+      message.at in file.words
+    ) {
+      if (picked?.frame === frame)
+        picked = { ...picked, lastText: message.lastText };
+      startTyping(
+        frame,
+        { at: message.at, version },
+        number(message.uses) ?? 1,
+      );
+    } else stopTyping(frame);
   } else if (message.type === "text" && typeof message.text === "string") {
     const from = typing.get(frame);
     const words = message.text;
     stopTyping(frame);
+    if (typeof message.emptied === "string") emptied.add(message.emptied);
     // Not saved (typing was not started here, the file changed, the server
     // is down): the page is loaded again (when what is being done on it now
     // is finished, in-frame.js), so it shows the words the file holds, not
@@ -1851,8 +1908,16 @@ window.addEventListener("message", (event) => {
     if (from === undefined || from.at !== message.at) notSaved(PAGE_STALE);
     else if (words.length > 10_000) sayUnsaved(TOO_LONG, "", asked);
     else
-      void change(from, { op: "text", text: words }).then((problem) => {
+      void change(from, {
+        op: "words",
+        pieces: message.pieces,
+        prop: message.prop,
+        asWritten: message.asWritten,
+        was: message.was,
+        from: message.from,
+      }).then((problem) => {
         if (problem !== "") notSaved(problem);
+        else tell({ type: "saved" }, event.source as Window);
       });
   } else if (message.type === "text-too-long" && typing.has(frame)) {
     stopTyping(frame);
@@ -1905,27 +1970,120 @@ function icon(path: string): SVGSVGElement {
 
 /* ---- Typing on the page (in-frame.js states the rules) ---- */
 
-/** The selected element when its text can be typed over, else null: the
-    inspector says so once it has read the element from its file. */
-let editable: Drawn | null = null;
-const typeable = (): boolean =>
-  editable !== null && isPicked(editable.at, editable.version);
-const tellEditable = (only?: Window): void =>
-  tell({ type: "editable", places: typeable() ? places() : [] }, only);
+/** The words that can be typed over in each frame's page (src/words.ts), by the
+ * files it was drawn from. They are asked for as the page is drawn, and `files`
+ * is null when the studio did not say: asked again when they are wanted. */
+const drawnWords = new Map<
+  string,
+  { from: unknown; files?: Record<string, FileWords> | null }
+>();
+/** The texts whose words were taken out, as their pages name them (in-frame.js,
+ * `emptied`): drawn again, each still has a place to click. */
+const emptied = new Set<string>();
+/** How long the studio has to say. */
+const WORDS_LIMIT_MS = 3000;
+/** The frame whose page waits for them, to type in some. */
+let wanted: string | null = null;
+async function readWords(frame: string, from: unknown): Promise<void> {
+  const drawn: { from: unknown; files?: Record<string, FileWords> | null } = {
+    from,
+  };
+  drawnWords.set(frame, drawn);
+  const asked = new URLSearchParams();
+  for (const [file, version] of Array.isArray(from) ? from : []) {
+    asked.append("file", String(file));
+    asked.append("version", String(version));
+  }
+  let files: typeof drawn.files = asked.size === 0 ? {} : null;
+  if (files === null)
+    try {
+      const read = await readWithin(`/api/words?${asked}`, WORDS_LIMIT_MS);
+      if (read.ok) files = JSON.parse(read.body).files;
+    } catch {
+      // Said when they are wanted, below.
+    }
+  // The page was loaded again meanwhile, and asked for its own.
+  if (drawnWords.get(frame) !== drawn) return;
+  drawn.files = files;
+  if (wanted === frame) {
+    wanted = null;
+    clearHint();
+    if (files === null) hint(NOT_OPENED);
+  }
+  const words =
+    files &&
+    Object.assign(
+      {},
+      ...Object.values(files).map((each) =>
+        "words" in each ? each.words : {},
+      ),
+    );
+  const page = part<HTMLIFrameElement>(shown.get(frame)!.element, "view");
+  tell({ type: "words", words, emptied: [...emptied] }, page.contentWindow!);
+}
+/** Why words cannot be typed on their page: a script made them, someone else
+ * changed their file since the page was drawn, or they are more than a text. */
+function whyNotTyped(frame: string, at: string): string {
+  if (at === "") return SCRIPTED;
+  const file = drawnWords.get(frame)?.files?.[markFile(at).file];
+  return file && "stale" in file ? CHANGED : NOT_TYPED;
+}
+/** Show that a line already there was said again. */
+function flash(): void {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  status.animate([{ opacity: 0.2 }, { opacity: 1 }], 300);
+}
+
+/** What was said of the words being typed in, or "". */
+let sharedNote = "";
+/** Say so when words that are being typed in are on several pages, or drawn
+ * several times on this one (`uses`). */
+async function sayShared(
+  frame: string,
+  words: Drawn,
+  uses: number,
+): Promise<void> {
+  const { at, version } = words;
+  const isLayout = at.includes("[");
+  if (at.startsWith("src/pages/") && !isLayout) return;
+  try {
+    const read = await readWithin(
+      `/api/element?${new URLSearchParams({ at, version })}`,
+      READ_LIMIT_MS,
+    );
+    const pages = Number(JSON.parse(read.body).origin?.pages);
+    const everywhere =
+      pages > 1
+        ? `all ${pages} pages that use it`
+        : `all ${uses} places that use it on this page`;
+    if (typing.get(frame) !== words || !(pages > 1 || uses > 1)) return;
+    const block = humanize(markFile(at).file.split("/").at(-1)!);
+    sharedNote = isLayout
+      ? `These words are in a layout. Changing them changes ${everywhere}.`
+      : `These words are part of the ${block} block. Changing them changes ${everywhere}.`;
+    hint(sharedNote);
+  } catch {
+    // Not known: the words can be typed over all the same.
+  }
+}
+
 /** The element being typed into in each frame, as its page was drawn: set
     when the frame says typing started, used once by its words. A click in
     another frame can start there before this one's words arrive. */
 const typing = new Map<string, Drawn>();
 /** The frame being typed in carries `data-typing` while it lasts, so a test
     can wait until the canvas knows. */
-function startTyping(frame: string, element: Drawn): void {
+function startTyping(frame: string, element: Drawn, uses: number): void {
   handTo("elsewhere");
   wentOn = performance.now();
   typing.set(frame, element);
   shown.get(frame)!.element.dataset.typing = "";
+  void sayShared(frame, element, uses);
 }
 function stopTyping(frame: string): void {
-  if (typing.delete(frame)) delete shown.get(frame)?.element.dataset.typing;
+  if (!typing.delete(frame)) return;
+  delete shown.get(frame)?.element.dataset.typing;
+  if (sharedNote !== "" && problems.change === sharedNote) say("change", "");
 }
 /** A frame's page was loaded again while it was typed in. */
 function interruptTyping(frame: string, words: string): void {
@@ -1939,7 +2097,18 @@ const CLICK_NOT_USED =
 const KEY_NOT_USED = "Click the element first, then press the key again.";
 const SCRIPTED =
   "Your site puts these words together, so they can't be typed here. Ask your assistant to change them.";
-const WORDS_KEPT = "Those words were not deleted.";
+const NOT_TYPED =
+  "These words can't be typed here. Ask your assistant to change them.";
+const CHANGED =
+  "Someone else changed this page, so it is being drawn again. Click these words once more.";
+const OPENING = "Opening these words…";
+const NOT_OPENED =
+  "The studio is not answering, so these words can't be opened yet.";
+const PRESS_ENTER = "Press Enter to type in these words.";
+/** As the server says it (src/undo.ts). */
+const NOTHING_TO = ["undo", "redo"].map(
+  (action) => `There is nothing to ${action}.`,
+);
 const PAGE_KEPT =
   "The Delete key leaves the main content alone, because it holds the page. To remove it, choose Delete in the Edit menu.";
 /** Undo's or Redo's key did nothing (undoIsHeld). */
@@ -1952,13 +2121,21 @@ const HINTS = [
   CLICK_NOT_USED,
   KEY_NOT_USED,
   SCRIPTED,
-  WORDS_KEPT,
+  NOT_TYPED,
+  OPENING,
+  NOT_OPENED,
+  PRESS_ENTER,
+  SEVERAL_TEXTS,
+  CHANGED,
   PAGE_KEPT,
   undoHeld("undo"),
   undoHeld("redo"),
+  ...NOTHING_TO,
 ];
+const isHint = (message: string): boolean =>
+  HINTS.includes(message) || (message !== "" && message === sharedNote);
 const clearHint = (): void => {
-  if (HINTS.includes(problems.change)) say("change", "");
+  if (isHint(problems.change)) say("change", "");
 };
 document.addEventListener(LEFT_UNSAVED, (event) =>
   say("change", (event as CustomEvent<string>).detail),
@@ -1966,7 +2143,7 @@ document.addEventListener(LEFT_UNSAVED, (event) =>
 function hint(message: string): void {
   if (
     problems.typed === "" &&
-    (problems.change === "" || HINTS.includes(problems.change))
+    (problems.change === "" || isHint(problems.change))
   )
     say("change", message);
 }
@@ -1977,12 +2154,6 @@ addEventListener("beforeunload", (event) => {
 });
 const TOO_LONG =
   "Those words are over 10,000 characters, so they were not saved. Put long text in the source.";
-document.addEventListener("studio:editable", (event) => {
-  editable = (event as CustomEvent<Drawn | null>).detail;
-  tellEditable();
-  publish();
-});
-
 // The panel has something to say: it is opened, so a change that was refused
 // once its element was left is not said out of sight.
 document.addEventListener("studio:noted", openForSelection);
@@ -2035,8 +2206,6 @@ function tellPage(frame: string, message: ToPage): void {
 const tellPicked = (message: ToPage): void => {
   if (picked) tellPage(picked.frame, message);
 };
-/** True when the selected element's words can be typed over on its page. */
-const typeableThere = (): boolean => typeable() && picked?.words === true;
 /** Type on the page. The keys are text from here on, and not once typing has
  * started: its page may be loading. */
 function typeOnPage(): void {
@@ -2111,7 +2280,7 @@ function openContext(x: number, y: number): void {
     },
     "edit",
   );
-  if (typeableThere()) {
+  if (picked.texts === "one") {
     item(
       words("Type on the page", "Edit text in place"),
       ICONS.edit,
@@ -2227,7 +2396,7 @@ const change = (
     } catch {
       problem = NO_ANSWER;
     }
-    if (problem === "" || body.op !== "text") answered(place.asked, problem);
+    if (problem === "" || body.op !== "words") answered(place.asked, problem);
     return problem;
   });
 
@@ -2545,6 +2714,12 @@ document.addEventListener("studio:insertable", (event) => {
   publish();
 });
 
+/** What the selected element is called, in the words the studio speaks. */
+const pickedName = ({ at, path }: Pick): string => {
+  const tag = path.find((step) => step.at === at)?.tag ?? "element";
+  return words(elementName(tag, tag.includes("-")), `<${tag}>`);
+};
+
 /** Tell the menu bar what it needs to know (lib/menu.ts, MenuState),
     once per turn of the event loop however often something changed (and
     only after this script has run to its end). */
@@ -2569,7 +2744,8 @@ function sendState(): void {
               { label: moves[0].label, blocked: moves[0].blocked },
               { label: moves[1].label, blocked: moves[1].blocked },
             ],
-            typeable: typeableThere(),
+            name: pickedName(picked),
+            texts: picked.texts ?? "none",
             canAddBelow: insertable,
           }
         : null,

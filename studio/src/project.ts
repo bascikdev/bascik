@@ -43,6 +43,10 @@ import { saved, textBefore } from "./saves.ts";
 import { textHash } from "./source.ts";
 import { routeOf, sortPages, TEMPLATE_NAME, isTemplate } from "./page-order.ts";
 
+/** The studio's own scripts in each page a frame shows, in the order they are
+ * loaded (app/src/pages): typing in a text, and what uses it. */
+export const IN_FRAME = ["/typing-in-frame.js", "/in-frame.js"];
+
 export { routeOf };
 
 export interface Project {

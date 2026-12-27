@@ -14,6 +14,9 @@ import { Tokenizer, TokenizerMode, type Token } from "parse5";
 export interface SourceAttribute {
   name: string;
   value: string;
+  /** Whether it is written with a value, an empty one too: `alt=""`, not
+   * `alt`. To Bascik only a prop or slot without one is a place to fill. */
+  hasValue: boolean;
   /** Where the whole attribute is, name through closing quote. */
   start: number;
   end: number;
@@ -63,6 +66,8 @@ const TEXT_MODES: Record<
   plaintext: TokenizerMode.PLAINTEXT,
 };
 
+const EQUALS = /[ \t\n\f\r]*=/y;
+
 /**
  * The top-level elements of `html`, each with its descendants. O(length).
  * `onComment` hears where each comment starts and ends.
@@ -94,12 +99,14 @@ export function parseSource(
           startTagEnd: location.endOffset,
           end: location.endOffset,
           contentEnd: location.endOffset,
-          attributes: token.attrs.map((attribute) => ({
-            name: attribute.name,
-            value: attribute.value,
-            start: location.attrs![attribute.name]!.startOffset,
-            end: location.attrs![attribute.name]!.endOffset,
-          })),
+          attributes: token.attrs.map(({ name, value }) => {
+            const { startOffset: start, endOffset } = location.attrs![name]!;
+            EQUALS.lastIndex = start + name.length;
+            const hasValue = EQUALS.test(html);
+            // The tokenizer leaves the `=` out of an attribute like `alt=>`.
+            const end = Math.max(endOffset, hasValue ? EQUALS.lastIndex : 0);
+            return { name, value, hasValue, start, end };
+          }),
           children: [],
           parent,
           hasText: false,
@@ -156,11 +163,15 @@ export function withoutComments(html: string): string {
   return kept.join(" ");
 }
 
-/** Every element, parents before children, in the order of the text. */
+/** Every element, parents before children, in the order of the text. Any
+ * depth: a list whose items are never closed is read as one in another. */
 export function* walk(roots: SourceElement[]): Generator<SourceElement> {
-  for (const element of roots) {
+  const next = roots.toReversed();
+  for (let element = next.pop(); element; element = next.pop()) {
     yield element;
-    yield* walk(element.children);
+    for (let at = element.children.length - 1; at >= 0; at--) {
+      next.push(element.children[at]!);
+    }
   }
 }
 
@@ -230,6 +241,16 @@ export const UNMARKED = new Set([
   "noscript",
 ]);
 
+/** A script that Bascik runs as it builds the page, and puts what it prints in
+ * its place. */
+export const isBuildScript = ({ tag, attributes }: SourceElement): boolean =>
+  tag === "script" &&
+  attributes.some(({ name }) => /^data-bascik-build(-once)?$/.test(name));
+
+/** Whether something is drawn where an element is written. */
+export const hasPlace = (element: SourceElement): boolean =>
+  !UNMARKED.has(element.tag) || isBuildScript(element);
+
 /* ---- Edits: each returns the file's new text ---- */
 
 /** The element that starts at `start`, or an error that says to look again. */
@@ -244,13 +265,15 @@ export function elementAt(html: string, start: number): SourceElement {
 const escapeText = (text: string): string =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/** With no `<` either: Bascik looks for its scripts in the whole text of a
+ * page, a prop's value included. */
 const escapeAttribute = (text: string): string =>
-  text.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
 const splice = (html: string, from: number, to: number, text: string): string =>
   html.slice(0, from) + text + html.slice(to);
 
-function needsExtent(element: SourceElement, verb: string): void {
+export function needsExtent(element: SourceElement, verb: string): void {
   if (element.closed === "open") {
     throw new Error(
       `This <${element.tag}> has no end tag, so the studio cannot tell where it ends. Add </${element.tag}> in the source to ${verb} it.`,
@@ -504,6 +527,16 @@ export function insertAfter(
   return insertBeside(html, element, "after", text);
 }
 
+/** The props whose words an element of a component shows. One written with a
+ * value, an empty one too, is given to the component whose tag it is on. */
+export const filledProps = (element: SourceElement): string[] =>
+  element.attributes
+    .filter(
+      ({ name, hasValue }) =>
+        name.startsWith(PROP) && name !== PROP && !hasValue,
+    )
+    .map(({ name }) => name.slice(PROP.length));
+
 /**
  * The props a component's template declares, each with what shows when it is
  * not written: the text of the element it fills, else the value of the
@@ -513,10 +546,8 @@ export function declaredProps(template: string): Record<string, string> {
   const props: Record<string, string> = {};
   const elements = [...walk(parseSource(template))];
   for (const element of elements) {
-    for (const attribute of element.attributes) {
-      if (!attribute.name.startsWith(PROP) || attribute.name === PROP) continue;
-      props[attribute.name.slice(PROP.length)] ??=
-        editableText(template, element) ?? "";
+    for (const name of filledProps(element)) {
+      props[name] ??= editableText(template, element) ?? "";
     }
   }
   // After every text, so a prop that fills both keeps its text as default.
@@ -550,7 +581,9 @@ export function duplicateElement(html: string, element: SourceElement): string {
 const contains = (outer: SourceElement, inner: SourceElement): boolean =>
   inner.start >= outer.start && inner.end <= outer.end;
 
-/** Move an element to just before or after another in the same file. */
+/** Move an element to just before or after another in the same file. On a line
+ * with others, the space on one side of it goes along, so the elements stay as
+ * far apart as they were. */
 export function moveElement(
   html: string,
   element: SourceElement,
@@ -562,8 +595,17 @@ export function moveElement(
   if (contains(element, target)) {
     throw new Error("An element cannot be moved into itself.");
   }
-  const text = html.slice(element.start, element.end);
-  const [from, to] = cutRange(html, element);
+  let text = html.slice(element.start, element.end);
+  let [from, to] = cutRange(html, element);
+  const isAlone = from !== element.start || to !== element.end;
+  if (!isAlone && indentOf(html, target) === null) {
+    const [after] = /^[ \t]*/.exec(html.slice(to))!;
+    const [before] = /[ \t]*$/.exec(html.slice(0, from))!;
+    if (after !== "") to += after.length;
+    else from -= before.length;
+    const space = after || before;
+    text = where === "before" ? text + space : space + text;
+  }
   // Change the later place first, so the earlier offsets still hold. The
   // place to insert is after the element also when the target is around it
   // (out of a section, to after the section).

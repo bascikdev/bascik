@@ -157,12 +157,19 @@ test("the real sources stay unmarked and dev output alone loads Studio", async (
   expect(response.headers()["x-frame-options"]).toBeUndefined();
   expect(response.headers()["x-content-type-options"]).toBe("nosniff");
   const frame = frameOf(page, "index.html").frameLocator("iframe");
-  const script = frame.locator("script[data-bascik-dev-script]");
-  await expect(script).toHaveAttribute(
-    "src",
-    `http://localhost:${PORT}/in-frame.js`,
-  );
-  expect(await script.getAttribute("data-page")).toBeNull();
+  const scripts = frame.locator("script[data-bascik-dev-script]");
+  const attributesOf = (name: string) =>
+    scripts.evaluateAll(
+      (all, name) => all.map((each) => each.getAttribute(name)),
+      name,
+    );
+  await expect
+    .poll(() => attributesOf("src"))
+    .toEqual([
+      `http://localhost:${PORT}/typing-in-frame.js`,
+      `http://localhost:${PORT}/in-frame.js`,
+    ]);
+  expect(await attributesOf("data-page")).toEqual([null, null]);
   expect(existsSync(join(PROJECT, ".bascik/studio/src"))).toBe(false);
   expect(existsSync(join(PROJECT, ".bascik/studio.config.mjs"))).toBe(false);
   // changed.json is there once an agent has changed a page (changes.spec.ts),
@@ -482,8 +489,14 @@ test("Ctrl or Cmd+S pressed in a frame's page saves the open file, never the bro
   const original = readFileSync(file, "utf8");
   const about = frameOf(page, "about.html").frameLocator("iframe");
   try {
-    await about.getByRole("heading", { level: 1 }).click();
-    await page.getByTestId("studio-inspector-view-source").click();
+    // The test before this one put the file back: a click on the page it had
+    // before is refused, and made again.
+    const viewSource = page.getByTestId("studio-inspector-view-source");
+    await expect(async () => {
+      await about.getByRole("heading", { level: 1 }).click();
+      await expect(viewSource).toBeVisible({ timeout: 2000 });
+    }).toPass();
+    await viewSource.click();
     const code = page.getByTestId("studio-source-text");
     await expect(code).toHaveValue(original);
     await code.fill(original.replace("<h1>About</h1>", "<h1>About us</h1>"));

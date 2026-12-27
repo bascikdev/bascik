@@ -34,6 +34,7 @@ import { loadHookFunction, loadSaveHook, setSaveHook } from "./saves.ts";
 import {
   configFile,
   configuredComponentRoots,
+  IN_FRAME,
   openProject,
   serverFile,
   type Project,
@@ -98,7 +99,7 @@ const freePort = (): Promise<number> =>
   });
 
 /**
- * The project's real sources, with positions and the in-frame script in
+ * The project's real sources, with positions and the in-frame scripts in
  * dev output only. The project's own config file is not touched.
  */
 function studioConfig(project: Project, studioUrl: string): string {
@@ -133,7 +134,7 @@ function studioConfig(project: Project, studioUrl: string): string {
       // Each page says which version of its files it was drawn from
       // (in-frame.js, versionOf).
       "  sourceHashes: true,",
-      `  devScripts: [...(devConfig.devScripts ?? config.devScripts ?? []), ${JSON.stringify(`${studioUrl}/in-frame.js`)}],`,
+      `  devScripts: [...(devConfig.devScripts ?? config.devScripts ?? []), ${IN_FRAME.map((name) => JSON.stringify(`${studioUrl}${name}`)).join(", ")}],`,
       "  security: {",
       "    ...config.security,",
       "    ...devConfig.security,",

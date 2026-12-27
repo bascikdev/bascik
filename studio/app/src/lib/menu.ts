@@ -63,6 +63,8 @@ export interface MoveState {
   blocked: string;
 }
 
+export type Texts = "one" | "some" | "none";
+
 export interface MenuState {
   mode: Mode;
   /** True on a Mac: ⌘ and ⇧ are drawn, and Cmd is the key. */
@@ -73,8 +75,11 @@ export interface MenuState {
   /** The selected block on a page, or null when none is. */
   block: null | {
     moves: [MoveState, MoveState];
-    /** True when its words can be typed over on the page. */
-    typeable: boolean;
+    /** What it is called. */
+    name: string;
+    /** Whether its words can be typed over on the page: it is one text, holds
+     * some, or none. */
+    texts: Texts;
     /** True when the site has blocks to add below it. */
     canAddBelow: boolean;
   };
@@ -189,6 +194,10 @@ const SHORTCUTS: Partial<Record<Command, Shortcut>> = {
 };
 
 const NO_BLOCK = "Select a block on a page first.";
+/** Said when words are asked for in something with several. */
+export const SEVERAL_TEXTS =
+  "This holds more than one text. Double-click the words you mean.";
+const NO_TEXT = "There are no words here that can be typed on the page.";
 const NO_PAGE = "There is no page on the canvas yet.";
 
 /** The menus for a state. O(items). */
@@ -228,7 +237,13 @@ export function menus(state: MenuState): Menu[] {
     ),
     "separator",
     item("duplicate", say("Make a copy", "Duplicate"), block ? "" : NO_BLOCK),
-    item("delete", "Delete", block ? "" : NO_BLOCK),
+    item(
+      "delete",
+      block
+        ? `Delete ${block.name.charAt(0).toLowerCase()}${block.name.slice(1)}`
+        : "Delete",
+      block ? "" : NO_BLOCK,
+    ),
     "separator",
     item("move-back", back.label, back.blocked),
     item("move-ahead", ahead.label, ahead.blocked),
@@ -238,9 +253,7 @@ export function menus(state: MenuState): Menu[] {
       say("Type on the page", "Edit text in place"),
       !block
         ? "Select some text on a page first."
-        : block.typeable
-          ? ""
-          : "Only plain words the page writes itself, in one place, can be typed over.",
+        : { one: "", some: SEVERAL_TEXTS, none: NO_TEXT }[block.texts],
     ),
     ...(simple
       ? []

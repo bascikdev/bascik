@@ -480,6 +480,8 @@ test("a refused save says why and takes the preview off the frames", async ({
   await palette(page).getByText("Grace Lin").dblclick();
   const swatch = page.getByTestId("studio-inspector-color-pick");
   await expect(swatch).toHaveValue("#6b6862");
+  // The words the double click opened are left: the page is drawn again.
+  await page.keyboard.press("Escape");
   const changed = CARD_HTML.replace(
     "margin: 0.25rem 0 0;",
     "margin: 0.5rem 0 0;",
@@ -506,6 +508,7 @@ test("a refused save says why and takes the preview off the frames", async ({
   await palette(page).getByText("Refactoring the Monolith").dblclick();
   const light = page.getByTestId("studio-inspector-color-pick-light");
   await expect(light).toHaveValue("#1a1a1a");
+  await page.keyboard.press("Escape");
   const moved = STYLES_CSS.replace(INK, "light-dark(#222222, #f0f0f0)");
   writeFileSync(STYLES, moved);
   const title = card(page, "palette.html", "Grace Lin").locator("h2");
