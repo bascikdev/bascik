@@ -267,17 +267,21 @@ function isWithout(
 }
 
 /** After a gesture: a key, then Enter. What was painted as highlighted goes from
- * the files and nothing else, or nothing was opened, and a line says why. */
+ * the files and nothing else, or nothing was opened, and a line says why.
+ * `isOutside`: a drag that highlighted nothing, let go outside the text it began
+ * in, did nothing, and no line says so. */
 async function onlyThatGoes(
   page: Page,
   frame: Frame,
   before: string,
   gesture: string,
+  isOutside = false,
 ) {
   const key = oneOf(["Delete", "q"]);
   await expect
     .poll(
       async () =>
+        isOutside ||
         (await typedIn(frame)) !== null ||
         (await status(page).textContent()) === NOT_TYPED,
       gesture,
@@ -361,12 +365,23 @@ test("any drag over the page: only what it highlights goes from the files, or no
     await page.mouse.move(...place(from));
     await page.mouse.down();
     await page.mouse.move(...place(to), { steps: 6 });
+    // From the near half of a component's first letter and away from it, in a
+    // sentence that is not typed in as a whole, there is nothing to highlight.
+    const isOutside = await frame.evaluate(([x, y]) => {
+      const text = document.querySelector("[data-bascik-studio-open]");
+      return (
+        text !== null &&
+        !text.contains(document.elementFromPoint(x!, y!)) &&
+        getSelection()!.toString().trim() === ""
+      );
+    }, to);
     await page.mouse.up();
     await onlyThatGoes(
       page,
       frame,
       before,
       `TYPING_SEED=${SEED}, drag ${turn} in ${at}, ${from} to ${to}`,
+      isOutside,
     );
   }
 });
