@@ -94,15 +94,19 @@ test("a page an agent changes off-screen comes into view, its title marked chang
   await openLookingAway(page);
   expect(await mostlyInCanvas(page, "about.html")).toBe(false);
   try {
-    await changeAbout();
     const about = frameOf(page, "about.html");
-    await expect(about).toHaveAttribute("data-changed", /\d+/, {
-      timeout: 5_000,
-    });
-    await expect(about.getByTestId("studio-frame-title")).toHaveAccessibleName(
-      /^changed · about\.html/,
-    );
-    await expect.poll(() => mostlyInCanvas(page, "about.html")).toBe(true);
+    const marked = async () => {
+      await expect(about).toHaveAttribute("data-changed", /\d+/, {
+        timeout: 10_000,
+      });
+      await expect(
+        about.getByTestId("studio-frame-title"),
+      ).toHaveAccessibleName(/^changed · about\.html/);
+      await expect.poll(() => mostlyInCanvas(page, "about.html")).toBe(true);
+    };
+    // The mark is there before the agent's tool answers: it reviews the page
+    // first, which can take longer than the mark lasts.
+    await Promise.all([marked(), changeAbout()]);
     // The mark goes after a few seconds; the frame stays where it is.
     await expect(about).not.toHaveAttribute("data-changed", /.*/, {
       timeout: 8_000,

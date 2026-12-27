@@ -307,6 +307,16 @@ test.each([
   },
 );
 
+test("one from a line of several takes no space along to a line of its own", () => {
+  const html = "<div>\n  <p>one</p>\n  <a>1</a> <b>2</b>\n</div>\n";
+  expect(moveElement(html, find(html, "b"), find(html, "p"), "after")).toMatch(
+    /^<div>\n  <p>one<\/p>\n  <b>2<\/b>\n  <a>1<\/a> ?\n<\/div>\n$/,
+  );
+  expect(moveElement(html, find(html, "b"), find(html, "p"), "before")).toMatch(
+    /^<div>\n  <b>2<\/b>\n  <p>one<\/p>\n  <a>1<\/a> ?\n<\/div>\n$/,
+  );
+});
+
 test("text with a named character or a comment is not offered for editing", () => {
   const html = `<p>&copy; 2026 Tom&nbsp;Sawyer <!-- keep --></p><p>a &amp; b &lt;c&gt;</p><p>AT & T</p>`;
   expect(editableText(html, find(html, "p", 0))).toBeNull();

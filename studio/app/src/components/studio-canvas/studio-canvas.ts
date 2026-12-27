@@ -1485,6 +1485,7 @@ function tell(
     y?: number;
     detail?: number;
     words?: Record<string, Words> | null;
+    emptied?: string[];
     lastText?: unknown;
     menu?: boolean;
   },
@@ -1893,6 +1894,7 @@ window.addEventListener("message", (event) => {
     const from = typing.get(frame);
     const words = message.text;
     stopTyping(frame);
+    if (typeof message.emptied === "string") emptied.add(message.emptied);
     // Not saved (typing was not started here, the file changed, the server
     // is down): the page is loaded again (when what is being done on it now
     // is finished, in-frame.js), so it shows the words the file holds, not
@@ -1975,6 +1977,9 @@ const drawnWords = new Map<
   string,
   { from: unknown; files?: Record<string, FileWords> | null }
 >();
+/** The texts whose words were taken out, as their pages name them (in-frame.js,
+ * `emptied`): drawn again, each still has a place to click. */
+const emptied = new Set<string>();
 /** How long the studio has to say. */
 const WORDS_LIMIT_MS = 3000;
 /** The frame whose page waits for them, to type in some. */
@@ -2014,7 +2019,7 @@ async function readWords(frame: string, from: unknown): Promise<void> {
       ),
     );
   const page = part<HTMLIFrameElement>(shown.get(frame)!.element, "view");
-  tell({ type: "words", words }, page.contentWindow!);
+  tell({ type: "words", words, emptied: [...emptied] }, page.contentWindow!);
 }
 /** Why words cannot be typed on their page: a script made them, someone else
  * changed their file since the page was drawn, or they are more than a text. */

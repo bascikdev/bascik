@@ -652,14 +652,21 @@
   });
 
   /** What the file says a text holds, for typing-in-frame.js. An element that
-   * a script may look for stays where it is, as a card's prop does. */
+   * a script may look for stays where it is, as a card's prop does, and so does
+   * one that is empty in the file and not on the page: a script filled it. */
   const KINDS = {
     words: "part",
     tag: "component",
     script: "component",
     prop: "fixed",
   };
-  const isKept = (at) => words[at]?.whole === true || scripted.has(at);
+  const isFilled = (at) =>
+    words[at]?.kind === "empty" &&
+    elementsOf({ at, attribute: MARK }).some(
+      (each) => each.childElementCount > 0 || each.textContent.trim() !== "",
+    );
+  const isKept = (at) =>
+    words[at]?.whole === true || scripted.has(at) || isFilled(at);
   const inFile = ({ runs, children }) => ({
     runs,
     pieces: children.map((at) => {
@@ -807,13 +814,30 @@
         ),
       ));
 
-  /** A text left with no words keeps a place on the page, and says so. */
+  /** The texts whose words the person took out, by their id, which stays when
+   * the file changes. The canvas keeps them for when the page is drawn again. */
+  let emptied = new Set();
+  const emptiedKey = (element) => {
+    const at = element.getAttribute(MARK);
+    return element.id === "" ? at : `${fileOf(at)}#${element.id}`;
+  };
+
+  /** An empty element with no place on the page. */
+  const isNowhere = (element) =>
+    words?.[element.getAttribute(MARK)]?.kind === "empty" &&
+    element.getBoundingClientRect().width === 0;
+
+  /** A text left with no words keeps a place on the page, and says so. One that
+   * waits for a script does not, unless the person took its words out: then it
+   * could not be found to type in again. */
   function markEmpty() {
     for (const element of document.querySelectorAll(`[${MARK}]`)) {
+      const others = [...element.querySelectorAll(":not(br)")];
       const text =
         element.textContent.trim() === "" &&
-        !element.querySelector(":not(br)") &&
-        !isForScript(element) &&
+        (emptied.has(emptiedKey(element))
+          ? others.every(isNowhere)
+          : others.length === 0 && !isForScript(element)) &&
         wordsIn(element);
       element.toggleAttribute(
         EMPTY,
@@ -1033,6 +1057,8 @@
         // What the file may hold: the words typed over, or, when the person
         // has undone those, the ones of before.
         const was = [firstWords.get(element), textOf(JSON.parse(before))];
+        const isEmptied = typed.trim() === "";
+        if (isEmptied) emptied.add(emptiedKey(element));
         send({
           type: "text",
           at,
@@ -1042,6 +1068,7 @@
           prop,
           asWritten,
           was,
+          emptied: isEmptied ? emptiedKey(element) : undefined,
         });
       }
     }
@@ -1756,6 +1783,7 @@
     } else if (message.type === "words") {
       // Null when the studio could not say.
       words = message.words;
+      emptied = new Set(message.emptied);
       markEmpty();
       const was = asked;
       asked = null;

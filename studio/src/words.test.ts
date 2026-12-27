@@ -115,7 +115,8 @@ test.each<[string, string, string?]>([
   ["a choice", "<select><option>One</option></select>", "in the source"],
 ])("%s is not a text, and why is said", (_, html, why = "more than words") => {
   const tag = /^<([a-z]+)/.exec(html)![1]!;
-  expect(wordsIn(html, FILE, "page")[mark(html, tag)]).toBeUndefined();
+  const said = wordsIn(html, FILE, "page")[mark(html, tag)];
+  expect(said ?? { kind: "empty" }).toEqual({ kind: "empty" });
   expect(() => write(html, tag, ["New"])).toThrow(why);
 });
 
@@ -141,7 +142,7 @@ test("an icon with no text among the words is kept whole; a link that holds only
   expect(words[mark(html, "p")]).toMatchObject({
     children: [mark(html, "i"), mark(html, "a")],
   });
-  expect(words[mark(html, "i")]).toBeUndefined();
+  expect(words[mark(html, "i")]).toEqual({ kind: "empty" });
   const [i, a, img] = ["i", "a", "img"].map((tag) => mark(html, tag));
   expect(words[a!]).toEqual({ kind: "words", children: [img], runs: ["", ""] });
   expect(() => write(html, "p", ["Go ", { at: i!, pieces: ["x"] }])).toThrow(
@@ -445,6 +446,49 @@ test("words typed beside one the page keeps whole are saved over the ones it was
   const now = drawn.replace("of books", "of maps");
   expect(write(now, "p", typed("Basket"), how).html).toBe(
     now.replace("Cart", "Basket"),
+  );
+});
+
+test.each([
+  ["an id", '<strong id="total"></strong>', true],
+  ["an id, and a space in it", '<strong id="kg"> </strong>', true],
+  ["an id, and a comment in it", '<b id="kg"><!-- filled --></b>', true],
+  ["a data- attribute", "<b data-count></b>", true],
+  ["a time", "<time></time>", true],
+  ["an icon's class", '<i class="icon-star"></i>', false],
+  ["a test's hook", '<i data-testid="star"></i>', false],
+])(
+  "%s: whether an element with nothing in it stays is said to the page",
+  (_, element, isWhole) => {
+    const [tag] = /\w+/.exec(element)!;
+    // By itself, and in a bold or the like of its own.
+    for (const html of [
+      `<p>Total ${element} books</p>`,
+      `<p>Total <span class="x">${element}</span> books</p>`,
+    ])
+      expect(wordsIn(html, FILE, "page")[mark(html, tag!)]).toEqual({
+        kind: "empty",
+        ...(isWhole && { whole: true }),
+      });
+  },
+);
+
+test("an empty element that shows a prop is said to be the prop's", () => {
+  const html = '<p>By <b id="who" data-bascik-prop-author></b></p>';
+  expect(wordsIn(html, FILE, "component")[mark(html, "b")]).toEqual({
+    kind: "prop",
+    name: "author",
+  });
+});
+
+test("words right beside one the page keeps whole are saved beside a quick change after it", () => {
+  const drawn = '<p>Cart<span class="count">0</span> of books</p>';
+  const at = mark(drawn, "span");
+  const typed = (words: string): Piece[] => [words, { at }, " of books"];
+  const how = { from: typed("Cart"), was: ["Cart of books"] };
+  const now = drawn.replace("of books", "of maps");
+  expect(write(now, "p", typed("Shop"), how).html).toBe(
+    now.replace("Cart", "Shop"),
   );
 });
 
@@ -1009,7 +1053,9 @@ test("a link emptied beside other words goes; one that never had words stays", (
   const two = '<li><a href="/1"></a><a href="/2"></a></li>';
   expect(write(two, "a", ["One"]).html).toBe(two.replace('1">', '1">One'));
   const html = '<h2>Hours <a class="anchor" href="#hours"></a></h2>';
-  expect(wordsIn(html, FILE, "page")[mark(html, "a")]).toBeUndefined();
+  expect(wordsIn(html, FILE, "page")[mark(html, "a")]).toEqual({
+    kind: "empty",
+  });
   expect(write(html, "h2", ["Times ", { at: mark(html, "a") }]).html).toBe(
     html.replace("Hours", "Times"),
   );

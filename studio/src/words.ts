@@ -62,6 +62,9 @@ export type Words =
    * file's white space. The page is typed on only where it draws them.
    * `whole`: a sentence round it keeps it whole (isWhole). */
   | { kind: "words"; children: string[]; runs: string[]; whole?: true }
+  /** An element of a sentence with nothing in it: an icon that a style draws,
+   * or one that a script fills. `whole` as above. */
+  | { kind: "empty"; whole?: true }
   /** The words of this prop on the tag that uses the component. */
   | { kind: "prop"; name: string }
   /** What is written between the tags that use the component, or in the
@@ -309,6 +312,7 @@ export function wordsIn(
       ? element.children.map((child) => marks.get(child.start)!)
       : null;
     const runs = isTyped ? runsOf(source, element) : [];
+    const whole = isWhole(element) && { whole: true as const };
     if (isComponent(element)) {
       const props = element.attributes
         .filter((each) => each.name.startsWith(PROP) && each.hasValue)
@@ -331,7 +335,6 @@ export function wordsIn(
     } else if (isBuildScript(element)) {
       words[at] = { kind: "script" };
     } else if (children) {
-      const whole = isWhole(element) && { whole: true as const };
       words[at] = { kind: "words", children, runs, ...whole };
     } else if (kind === "component" && element.closed === "tag") {
       const [name] = filledProps(element);
@@ -341,6 +344,13 @@ export function wordsIn(
         if (slot !== null)
           words[at] = { kind: "slot", ...(slot && { name: slot }) };
       }
+    }
+    if (
+      PHRASE.has(element.tag) &&
+      element.children.length === 0 &&
+      !source.worded.has(element.start)
+    ) {
+      words[at] ??= { kind: "empty", ...whole };
     }
   }
   return words;
@@ -1018,7 +1028,8 @@ function piecesFor(
     text.replaceAll(OBJECT, "").replace(/\s+/g, "");
   // The page says what it keeps whole: a script of its own may write there.
   const kept = new Set(marksKept(from ?? pieces).map(startOf));
-  const now = letters(allText(piecesOf(old, kept)));
+  const inFile = piecesOf(old, kept);
+  const now = letters(allText(inFile));
   if (!was || was.some((each) => letters(each) === now))
     return { pieces, startOf };
   const both =
@@ -1026,7 +1037,7 @@ function piecesFor(
     bothChanges([
       [...tokensOf(from, startOf)],
       [...tokensOf(pieces, startOf)],
-      [...tokensOf(piecesOf(old, kept), Number)],
+      [...tokensOf(inFile, Number)],
     ]);
   if (!both)
     throw new Error(

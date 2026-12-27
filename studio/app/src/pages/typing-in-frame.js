@@ -20,7 +20,8 @@
 // - With nothing highlighted, only what the key names goes: a letter, a word, a
 //   line, a line break too. Right beside a component or a picture the key
 //   highlights it, and the next one takes it out; beside a card's prop it takes
-//   nothing.
+//   nothing. A piece that nobody sees (an empty element that a script fills
+//   later) is in no key's way, and stays.
 // - A piece that is "fixed" stays where it is: what shows a card's own prop, and
 //   an element that a script of the page may look for.
 // - New words go where the old ones were: in a link or bold that held all of
@@ -211,15 +212,24 @@
     return [empty];
   }
 
+  /** Whether nobody sees a node: in one with a space alone, the space beside it
+   * is drawn. */
+  const takesNoRoom = (node) =>
+    isText(node)
+      ? node.data === ""
+      : node.localName !== "br" && node.getBoundingClientRect().width === 0;
+
   const isDrawnAsWritten = (element) =>
     /^(preserve|break)/.test(getComputedStyle(element).whiteSpaceCollapse);
 
   /**
    * A text to type in: { element, asWritten, kept, undrawn }, `kept` being the
    * piece of each node that is kept whole, `undrawn` the texts that had a space
-   * before or after them beside a component that draws nothing: a browser does
-   * not draw it, and it stays in the file. Null when the page does not draw what the
-   * file says. What is highlighted stays so.
+   * before or after them beside a piece that draws nothing: a browser does not
+   * draw it, and it stays in the file. One before a text has with it the text
+   * whose space is drawn in its place (null at the start of a line): once that
+   * space is taken out, neither is there. Null when the page does not draw what
+   * the file says. What is highlighted stays so.
    */
   function open(element, file, isMarked) {
     const read = match(element, file, isMarked);
@@ -229,13 +239,18 @@
     // From the end, so the places before stay as they were read.
     for (const { piece, ...where } of found.reverse()) {
       const nodes = cutOut(element, cells, where);
-      const one = { at: piece.at, isFixed: piece.kind === "fixed", nodes };
+      const one = {
+        at: piece.at,
+        isFixed: piece.kind === "fixed",
+        isUnseen: nodes.every(takesNoRoom),
+        nodes,
+      };
       for (const node of nodes) kept.set(node, one);
     }
     const asWritten = isDrawnAsWritten(element);
     const parts = file ? partsOf(file) : [];
     const isPart = (node) => parts.some((at) => isMarked(node, at));
-    const undrawn = { before: new Set(), after: new Set() };
+    const undrawn = { before: new Map(), after: new Set() };
     const sentence = { element, asWritten, kept, isPart, undrawn };
     if (!asWritten) {
       const selection = getSelection();
@@ -306,7 +321,8 @@
               text += " ";
               spaced = node;
               isPastEmpty = false;
-            } else if (isPastEmpty && text === "") undrawn.before.add(node);
+            } else if (isPastEmpty && text === "")
+              undrawn.before.set(node, spaced);
           }
           moved.push(text.length);
           set(node, text, (at) => moved[at]);
@@ -315,7 +331,7 @@
         else if (isElement(node) && isPart(node)) read(node);
         else if (isElement(node)) {
           // One that takes no room does not part two spaces.
-          isPastEmpty = node.getBoundingClientRect().width === 0;
+          isPastEmpty = takesNoRoom(node);
           if (isPastEmpty) continue;
           atStart = false;
           spaced = null;
@@ -334,7 +350,11 @@
   function piecesOf({ element, kept, undrawn }) {
     const textOf = (node) => {
       const { data } = node;
-      const before = undrawn.before.has(node) && !/^\s/.test(data) ? " " : "";
+      const drawn = undrawn.before.get(node);
+      const isThere =
+        drawn === null ||
+        (drawn && (undrawn.after.has(drawn) || /\s$/.test(drawn.data)));
+      const before = isThere && !/^\s/.test(data) ? " " : "";
       const after = undrawn.after.has(node) && !/\s$/.test(data) ? " " : "";
       return data === "" ? before || after : before + data + after;
     };
@@ -751,29 +771,39 @@
       if (isBack) side.setEnd(...from);
       else side.setStart(...from);
       const { piece } = next(covered(sentence, side)) ?? {};
-      if (piece && !isBreak(piece)) {
+      if (piece && !isBreak(piece) && !piece.isUnseen) {
         if (!piece.isFixed) show(rangeOver([{ piece }]));
         return null;
       }
-      // Chrome does not say what the key would take: the caret's own moves do,
-      // from the far side of a place to break a word, which nobody sees.
-      selection.collapse(...from);
-      if (piece?.nodes[0].localName === "wbr") {
-        const past = document.createRange();
-        past.selectNode(piece.nodes[0]);
+      const past = document.createRange();
+      past.setStart(...from);
+      if (piece?.isUnseen) {
+        past.setStartBefore(piece.nodes[0]);
+        past.setEndAfter(piece.nodes.at(-1));
         past.collapse(isBack);
-        selection.collapse(past.startContainer, past.startOffset);
       }
-      selection.modify("extend", way.toLowerCase(), GRAINS[grain]);
-      const range = highlight();
-      const found =
-        range && cut(sentence, range, { typing: true, prefer: next });
-      if (found?.leaves.some(({ piece }) => piece && !isBreak(piece))) {
-        show(found.range);
-        return null;
+      // Chrome does not say what the key would take: the caret's own moves do,
+      // from the far side of a piece that nobody sees. At the end of a line the
+      // key for all of it takes the line break, as in any text field.
+      for (const by of [GRAINS[grain], "character"]) {
+        selection.collapse(past.startContainer, past.startOffset);
+        selection.modify("extend", way.toLowerCase(), by);
+        const range = highlight();
+        const found =
+          range && cut(sentence, range, { typing: true, prefer: next });
+        const going = (found?.leaves ?? []).filter(
+          ({ piece }) => !piece || isBreak(piece) || !piece.isUnseen,
+        );
+        if (going.some(({ piece }) => piece && !isBreak(piece))) {
+          show(found.range);
+          return null;
+        }
+        if (going.length === 0) continue;
+        putCaret(...from);
+        return going;
       }
       putCaret(...from);
-      return found?.leaves ?? null;
+      return null;
     }
 
     /** What the browser would put another word in place of (a correction). */
