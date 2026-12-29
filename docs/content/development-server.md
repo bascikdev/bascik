@@ -99,7 +99,7 @@ Here it is on a new project. The first edit changes a page. The second changes t
 
 ## Browser Error Overlay
 
-When a syntax error, build script failure, or invalid component reference occurs, Bascik presents a full-screen interactive error overlay directly in the browser:
+The browser gives a build error 150 ms before opening the overlay. A reload during that time cancels it, so you can fix a short-lived error without seeing it flash on the page. The terminal and event stream still report the failure immediately.
 
 - **Source Line Remapping:** Displays the original HTML template file, line number, and column.
 - **Detailed Stack Traces:** Strips internal V8 and Node runtime frames to highlight your authored code.
@@ -112,6 +112,12 @@ A typo in a build script raises a `ReferenceError`; saving the fix dismisses the
 ![An editor above a browser. A typo in a build script, String changed to Strin, is saved and the browser shows a Bascik Build Error overlay naming the file and the ReferenceError. Restoring the letter and saving dismisses the overlay](/assets/demos/error-overlay@2x.webp)
 
 ## Automatic Watching & Invalidation
+
+When you save a file, Bascik checks its size and modification time again and starts work immediately if they match and the file has content. It gives an empty file or a write still in progress up to 320 ms. A replacement within 100 ms of deletion counts as a change.
+
+Nearby saves share a rebuild. The first save can start a build right away. Later saves gather for at most 150 ms and wait for any running build to finish. When you edit a component, its style and its script together, Bascik builds each affected page once per batch.
+
+If a tool pauses between writes, a nonempty part of a page can look complete and reach the browser. To keep intermediate versions out of the browser, write a temporary file outside the watched folders and rename it into place.
 
 The development server watches:
 
@@ -143,17 +149,19 @@ curl -N http://localhost:8080/__bascik/events
 
 Every event has `kind` and `time` (an ISO 8601 timestamp). The kinds:
 
-| `kind`    | Fields                                                        | When                                                                                                                                                                |
-| --------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`   | `version`, `bascik`, `mode`                                   | First, on every run and every connection. `version` is the event format's version (now `1`), `bascik` the installed Bascik version, `mode` `"dev"` or `"build"`     |
-| `ready`   | `url`                                                         | The dev server has compiled the site and serves it at `url`, the port it really bound (Bascik moves to a free port when the configured one is taken)                |
-| `rebuild` | `files`, `ms`, and `more` when the list was shortened         | The work a change started has ended, failed or not. `files` are the changed files, relative to the project folder; `more` counts the files left out of a long list  |
-| `script`  | `type`, `file`, `ms`, `ok`                                    | A script ran. `type` is `build`, `build-once`, `routes`, `server` or `stream`; `ok` is `false` when it threw or timed out                                           |
-| `error`   | `code`, `message`, and `file`, `line` and `column` when known | Something failed. `code` is one of `build-script`, `routes-script`, `server-script`, `component-syntax`, `component-css-syntax`, `page`, `exec`, `watch` or `other` |
-| `exec`    | `name`, `ms`, `exitCode`                                      | A `pipeline.exec` script ended. `exitCode` is `null` when it could not start or was stopped for running too long                                                    |
-| `done`    | `ok`, `ms`                                                    | `bascik --build` only, last: the build ended, and `ok` says whether it succeeded                                                                                    |
+| `kind`    | Fields                                                          | When                                                                                                                                                                |
+| --------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`   | `version`, `bascik`, `mode`                                     | First, on every run and every connection. `version` is the event format's version (now `1`), `bascik` the installed Bascik version, `mode` `"dev"` or `"build"`     |
+| `ready`   | `url`                                                           | The dev server has compiled the site and serves it at `url`, the port it really bound (Bascik moves to a free port when the configured one is taken)                |
+| `rebuild` | `files`, `ms`, `waitMs`, and `more` when the list was shortened | The work a change started has ended, failed or not. `files` are the changed files, relative to the project folder; `more` counts the files left out of a long list  |
+| `script`  | `type`, `file`, `ms`, `ok`                                      | A script ran. `type` is `build`, `build-once`, `routes`, `server` or `stream`; `ok` is `false` when it threw or timed out                                           |
+| `error`   | `code`, `message`, and `file`, `line` and `column` when known   | Something failed. `code` is one of `build-script`, `routes-script`, `server-script`, `component-syntax`, `component-css-syntax`, `page`, `exec`, `watch` or `other` |
+| `exec`    | `name`, `ms`, `exitCode`                                        | A `pipeline.exec` script ended. `exitCode` is `null` when it could not start or was stopped for running too long                                                    |
+| `done`    | `ok`, `ms`                                                      | `bascik --build` only, last: the build ended, and `ok` says whether it succeeded                                                                                    |
 
 Branch on `kind` and `code`; `message` is for people and its wording may change. A field may be added to an event in a later release without a new `version`; a changed or removed field gets a new `version`. In dev, an `error` event goes out for every failure the [browser error overlay](#browser-error-overlay) shows, and for a failure that stops the server from starting, including a `pipeline.exec` script that fails before the server starts. A server or stream script that fails while answering a request sends an `error` event with code `server-script`, at the line in your file the failure names, besides its `script` event with `ok: false`. `bascik --build` sends an `error` event for each failure that ends the build, and with `pipeline.onExecError: "warn"` also for each exec script failure it carries on past.
+
+For a rebuild, `ms` measures the work. Add `waitMs` for the time from the first watcher notification through the end of the work. That wait includes file checks, gathering and time behind another build. It cannot include time before the watcher reported the change or the browser reload. Older versions omit `waitMs`.
 
 A `rebuild` event says the work a change started has ended, not whether it succeeded. Its `error` events are sent before it, and they may name another file than the one changed: a component save can break the pages that use it. No event says that an earlier failure is fixed, so do not infer it from a quiet `rebuild`. In a build, `done` says how it ended.
 
