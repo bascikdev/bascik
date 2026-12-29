@@ -182,7 +182,15 @@ vi.mock("./watch-source.ts", () => ({
   watchSourceCycles: vi.fn().mockResolvedValue(undefined),
 }));
 
+const mockEditedPages = vi.hoisted(() =>
+  vi.fn(async (_batch: ReadonlyMap<string, { kind: string }>) => {}),
+);
+vi.mock("node:fs/promises", async (original) => ({
+  ...(await original<typeof import("node:fs/promises")>()),
+  stat: async () => ({ size: 10, mtimeMs: 1 }),
+}));
 vi.mock("./processing.js", () => ({
+  processEditedPages: mockEditedPages,
   pageProcessing: mockPageProcessing,
   processAllPages: mockProcessAllPages,
   processPageBatch: mockProcessPageBatch,
@@ -657,6 +665,21 @@ describe("watchFiles – asset watcher (watcher 0)", () => {
     );
   });
 
+  it("finishes an older copy before deleting or replacing the same file", async () => {
+    const gate = Promise.withResolvers<void>();
+    vi.mocked(copyReplicatePath).mockReturnValueOnce(gate.promise);
+    const path = "/path/to/cover.png";
+    const copy = getHandler(0, "change")?.(path);
+    const remove = getHandler(0, "unlink")?.(path);
+    const replace = getHandler(0, "add")?.(path);
+    expect(deleteDistFile).not.toHaveBeenCalled();
+    expect(copyReplicatePath).toHaveBeenCalledOnce();
+    gate.resolve();
+    await Promise.all([copy, remove, replace]);
+    expect(deleteDistFile).toHaveBeenCalledWith(path);
+    expect(copyReplicatePath).toHaveBeenCalledTimes(2);
+  });
+
   it("calls deleteDistFile on 'unlink'", async () => {
     const handler = getHandler(0, "unlink");
     handler?.("/path/to/old.css");
@@ -921,7 +944,7 @@ describe("watchFiles – html page watcher (watcher 1)", () => {
     expect(removePage).toHaveBeenCalledWith("/path/to/deleted.html");
   });
 
-  // Chokidar never reports a new page deleted within its first 100 ms.
+  // A page can disappear between watcher scans.
   it("a page found gone is handled as if its unlink had come", async () => {
     const [onGone] = mockWatchForGonePages.mock.lastCall!;
     const page = "/project/src/pages/books/emma.html";
@@ -2513,4 +2536,35 @@ describe("watchFiles – watch error output (audit 159 finding 48)", () => {
     expect(errorSpy).toHaveBeenCalledWith("[bascik] watch error:", error);
     errorSpy.mockRestore();
   });
+});
+
+it("dispatches a component and its companions as one selective batch", async () => {
+  await watchFiles();
+  vi.mocked(processAllPages).mockClear();
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const change = getHandler(2, "change")!;
+  const snapshot = { size: 10, mtimeMs: 1 };
+  const gate = Promise.withResolvers<void>();
+  mockSelectivelyProcessPages.mockReturnValueOnce(gate.promise);
+  const first = change("src/components/other.html", snapshot);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(selectivelyProcessPages).toHaveBeenCalledOnce();
+  const files = ["html", "css", "ts"].map(
+    (ext) => "src/components/card." + ext,
+  );
+  const pending = files.map((file) => change(file, snapshot));
+  await vi.advanceTimersByTimeAsync(100);
+  gate.resolve();
+  await Promise.all([first, ...pending]);
+  expect(processAllPages).not.toHaveBeenCalled();
+  expect(mockEditedPages).toHaveBeenCalledOnce();
+  expect(
+    [...mockEditedPages.mock.calls[0][0]].map(([path, item]) => [
+      path,
+      item.kind,
+    ]),
+  ).toEqual(files.map((path) => [path, "component"]));
 });

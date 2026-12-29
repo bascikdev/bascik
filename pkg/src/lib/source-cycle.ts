@@ -13,11 +13,10 @@ import {
 import { isExitInProgress } from "./exit-stoppers.ts";
 import { isHeldPublicationCurrent } from "./compilation-events.ts";
 import { pagesOfFailure } from "./page-diagnostics.ts";
-import {
-  nativeClock,
-  type FrameworkClock,
-  type TimeoutHandle,
-} from "./clock.ts";
+import { nativeClock, type FrameworkClock } from "./clock.ts";
+
+import { MAX_GATHER_MS } from "./edit-timing.ts";
+import { createEditQueue } from "./edit-queue.ts";
 
 export type PublishCompilation = (event: string, payload?: unknown) => void;
 
@@ -38,7 +37,12 @@ const cycleScope = new AsyncLocalStorage<object>();
 export const createSourceCycle = (options: {
   entries: ExecEntry[];
   run: (entry: ExecEntry) => Promise<unknown>;
-  compile: (paths: string[], publish: PublishCompilation) => Promise<void>;
+  compile: (
+    paths: string[],
+    publish: PublishCompilation,
+    // An action already completed can be marked before a later step fails.
+    changes: Map<string, string>,
+  ) => Promise<void>;
   emitter: EventEmitter;
   clock?: FrameworkClock;
   /** Called for every exec script failure after it was reported as a build-error. */
@@ -53,13 +57,13 @@ export const createSourceCycle = (options: {
   onSettled?: () => void;
 }) => {
   const clock = options.clock ?? nativeClock;
-  const pending = new Set<string>();
-  const failed = new Set<string>();
+
+  const failed = new Map<string, string>();
   const heldPublications = new Map<string, [string, unknown]>();
   const parallelTails = new Map<ExecEntry, Promise<void>>();
-  let timer: TimeoutHandle | undefined;
-  let running: Promise<void> | undefined;
+
   let closed = false;
+  let heldSince: number | undefined;
 
   const report = (error: unknown, entry?: ExecEntry) => {
     console.error("[bascik] source cycle error:", error);
@@ -90,20 +94,12 @@ export const createSourceCycle = (options: {
       throw error;
     }
   };
-  const schedule = () => {
-    if (closed || running || timer !== undefined || !pending.size) return;
-    timer = clock.setTimeout(() => {
-      timer = undefined;
-      running = flush().finally(() => {
-        running = undefined;
-        schedule();
-      });
-    }, 50);
-  };
-  const flush = async () => {
-    const paths = [...new Set([...failed, ...pending])];
+  const queue = createEditQueue<string>(async (batch, waitMs) => {
+    // Freeze the event kinds before pre runs. A delete arriving during
+    // pre belongs to the next batch and must still be a delete then.
+    const changes = new Map([...failed, ...batch]);
+    const paths = [...changes.keys()];
     const startedAt = performance.now();
-    pending.clear();
     failed.clear();
     const matching = options.entries.filter((entry) => {
       const patterns = entry.watch
@@ -142,17 +138,21 @@ export const createSourceCycle = (options: {
             if (parallelTails.get(entry) === task) parallelTails.delete(entry);
           });
         }
-        await options.compile(paths, (event, payload) => {
-          if (
-            !hasPostScript &&
-            !closed &&
-            options.publishEarly?.(event, payload)
-          ) {
-            options.emitter.emit(event, payload);
-            return;
-          }
-          publications.push([event, payload]);
-        });
+        await options.compile(
+          paths,
+          (event, payload) => {
+            if (
+              !hasPostScript &&
+              !closed &&
+              options.publishEarly?.(event, payload)
+            ) {
+              options.emitter.emit(event, payload);
+              return;
+            }
+            publications.push([event, payload]);
+          },
+          changes,
+        );
         if (hadError) throw new Error("Source compilation failed");
         for (const entry of matching.filter((entry) => entry.phase === "post"))
           await runEntry(entry);
@@ -165,7 +165,11 @@ export const createSourceCycle = (options: {
             heldPublications.delete(key);
             heldPublications.set(key, [event, payload]);
           }
-          if (pending.size === 0) {
+          // A stream that never goes quiet must still show completed,
+          // successful post runs. The generation check applies either way.
+          heldSince ??= clock.now();
+          if (!queue.hasPending() || clock.now() - heldSince >= MAX_GATHER_MS) {
+            heldSince = undefined;
             // A held reload whose page a newer job has claimed since is
             // dropped: that job sends its own.
             for (const [event, payload] of heldPublications.values())
@@ -176,11 +180,11 @@ export const createSourceCycle = (options: {
         }
       });
     } catch (error) {
-      for (const path of paths) failed.add(path);
+      for (const [path, kind] of changes) failed.set(path, kind);
       if (!hadError && !isExitInProgress()) report(error);
     } finally {
       options.emitter.removeListener("build-error", onError);
-      if (pending.size === 0 && !closed) options.onSettled?.();
+      if (!queue.hasPending() && !closed) options.onSettled?.();
       // A `rebuild` event for every cycle, failed or not (event-stream.ts).
       if (eventsRecorded())
         emitEvent({
@@ -189,22 +193,23 @@ export const createSourceCycle = (options: {
             relative(process.cwd(), path).replace(/\\/g, "/"),
           ),
           ms: elapsedMs(startedAt),
+          waitMs,
         });
     }
-  };
+  }, clock);
   return {
-    enqueue(path: string) {
-      if (closed) return;
-      pending.add(resolve(process.cwd(), path.replace(/\\/g, "/")));
-      schedule();
+    enqueue(path: string, observed?: number, kind = "change") {
+      queue.enqueue(
+        resolve(process.cwd(), path.replace(/\\/g, "/")),
+        kind,
+        observed,
+        kind === "unlink" || kind === "unlinkDir",
+      );
     },
-    async idle() {
-      await running;
-    },
+    idle: queue.idle,
     close() {
       closed = true;
-      if (timer !== undefined) clock.clearTimeout(timer);
-      pending.clear();
+      queue.close();
     },
   };
 };

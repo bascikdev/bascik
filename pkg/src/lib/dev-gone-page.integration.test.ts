@@ -1,11 +1,8 @@
 /**
  * A new page deleted before the watcher has reported it.
  *
- * Chokidar holds a new file's `add` until the file has been left alone for
- * 100 ms. When the file, or its folder, is deleted before that, it reports
- * nothing about the file, ever. A rebuild that something else started may
- * have built the page by then: it was served until the dev server was
- * restarted.
+ * A rebuild can read a new page between watcher scans and store a page
+ * that has disappeared again by the next scan.
  *
  * A page that is a link brings no event either when only the file it leads to
  * is deleted, however old both are.
@@ -16,8 +13,8 @@
  *
  * A REAL `bascik` dev server child (real config, chokidar and HTTP), once with
  * each watcher: watch.ts, and watch-source.ts for sites with watched exec
- * entries. Each test of a new page keeps writing to it, so that its `add` stays
- * held, until the page is served, and deletes it at once. Polling, so that the
+ * entries. Each test of a new page keeps writing to it until the build
+ * reaches the chosen point and deletes it at once. Polling, so that the
  * operating system's file events have no part in it.
  */
 
@@ -300,6 +297,7 @@ describe.each([
     async () => {
       await boot(watchedExec);
       const started = join(running!.root, "started");
+      const finished = join(running!.root, "finished");
       await writeUntil(
         "src/pages/slow.html",
         page(
@@ -308,13 +306,21 @@ describe.each([
 import { writeFileSync } from "node:fs";
 writeFileSync(${JSON.stringify(started)}, "");
 await new Promise((done) => setTimeout(done, 1500));
+writeFileSync(${JSON.stringify(finished)}, "");
 export default () => "<p>Built</p>";
 </script>`,
         ),
         () => existsSync(started),
       );
       await remove("src/pages/slow.html");
-      await waitFor("the build ends", () => served("/slow", "Built"));
+      // An add used to stay hidden for the entire write. Now the unlink
+      // can supersede the slow job before it publishes anything. Wait for
+      // the script and a following rebuild instead of requiring stale HTML.
+      await waitFor("the script ends", () => existsSync(finished));
+      await write("src/pages/index.html", page("After deletion"));
+      await waitFor("the following build ends", () =>
+        served("/", "After deletion"),
+      );
       await expectGone("/slow", "Built");
     },
     TEST_TIMEOUT_MS,

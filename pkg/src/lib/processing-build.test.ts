@@ -5,6 +5,8 @@ import {
   recursivelyTranspile,
   pageProcessing,
   processPageBatch,
+  processEditedPages,
+  type EditKind,
   selectivelyProcessPagesForWatchPath,
   partitionByOpenPages,
   getDisplayPath,
@@ -2371,6 +2373,70 @@ describe("monotonic dev publication & concurrency overlap", () => {
       vi.mocked(mem.pagesDependentOnFile).mockReset().mockReturnValue([]);
     });
 
+    const companions = new Map<string, { kind: EditKind }>([
+      ["src/components/card.html", { kind: "component" }],
+      ["src/components/card.css", { kind: "component" }],
+    ]);
+
+    it("builds only the union, including failed pages and server script plans, once", async () => {
+      const rebuildAll = vi.fn(async () => {});
+      const path = (name: string) => "src/pages/" + name + ".html";
+      vi.mocked(mem.pagesThisComponentIsUsedOn).mockReturnValue([
+        PAGE_REL,
+        path("card"),
+      ]);
+      vi.mocked(mem.pagesDependentOnFile).mockImplementation((file) =>
+        file === "content/book.md" ? [path("book"), path("card")] : [],
+      );
+      vi.mocked(mem.pagesWhoseLastBuildFailed).mockReturnValue([
+        path("failed"),
+      ]);
+      vi.mocked(mem.pagesWithServerScriptPlan).mockReturnValue([path("plan")]);
+      await processEditedPages(
+        new Map([
+          ...companions,
+          [PAGE_ABS, { kind: "page" }],
+          ["content/book.md", { kind: "extra" }],
+        ]),
+        rebuildAll,
+      );
+      expect(rebuildAll).not.toHaveBeenCalled();
+      expect(
+        vi
+          .mocked(mem.storePage)
+          .mock.calls.map(([page]) => resolve(page.absolutePagePath))
+          .sort(),
+      ).toEqual(
+        ["index", "card", "book", "failed", "plan"]
+          .map((n) => resolve(path(n)))
+          .sort(),
+      );
+    });
+
+    it("checks unused components and rebuilds all pages for a watched file with no known readers", async () => {
+      const rebuildAll = vi.fn(async () => {});
+      const { listComponents } = await import("./components.ts");
+      await processEditedPages(companions, rebuildAll);
+      expect(listComponents).toHaveBeenCalledOnce();
+      expect(mem.storePage).not.toHaveBeenCalled();
+      expect(rebuildAll).not.toHaveBeenCalled();
+      await processEditedPages(
+        new Map([...companions, ["content/new.md", { kind: "extra" }]]),
+        rebuildAll,
+      );
+      expect(rebuildAll).toHaveBeenCalledOnce();
+    });
+
+    it("remembers batched component edits that miss a page still compiling", async () => {
+      const first = await firstCompile();
+      const building = pageProcessing(PAGE_ABS);
+      await first.started;
+      await processEditedPages(companions, vi.fn());
+      first.end();
+      await building;
+      expect(await published()).toEqual(["transpiled", "transpiled"]);
+    });
+
     const jobs = {
       "a page save": () => pageProcessing(PAGE_ABS),
       "a rebuild of some pages": () => processPageBatch([PAGE_ABS]),
@@ -2427,6 +2493,18 @@ describe("monotonic dev publication & concurrency overlap", () => {
     const otherEdits = {
       "a script it starts to import": () =>
         processPagesDependentOnFile("src/pages/_help.ts"),
+      "a watched file saved with a page": async () => {
+        vi.mocked(mem.pagesDependentOnFile).mockReturnValueOnce([
+          "src/pages/authors.html",
+        ]);
+        await processEditedPages(
+          new Map([
+            ["src/pages/authors.html", { kind: "page" }],
+            ["data/books.json", { kind: "extra" }],
+          ]),
+          vi.fn(),
+        );
+      },
       "a watched file it starts to read": async () => {
         // Another page reads it already, so not every page is built again.
         vi.mocked(mem.pagesDependentOnFile).mockReturnValueOnce([

@@ -764,7 +764,7 @@ export const MUTATIONS: readonly Mutation[] = [
     ],
     kind: "survives",
     caughtBy: [],
-    why: 'every path into processing.ts here is relative ("src/pages/..."): chokidar watches the relative directory.pages (watch.ts:438-444) and listPages joins it (file-system.ts:553), so both forms never meet; processing-build.test.ts covers aliases',
+    why: 'every path into processing.ts here is relative ("src/pages/..."): chokidar watches the relative directory.pages (watch.ts:475-481) and listPages joins it (file-system.ts:553), so both forms never meet; processing-build.test.ts covers aliases',
   },
   {
     id: "component-edit-no-invalidate",
@@ -972,17 +972,18 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "component-pages-not-selected",
     guard:
-      "a component edit rebuilds the pages that use the component (processing.ts:730)",
+      "a component edit rebuilds the pages that use the component (processing.ts:728)",
     file: "processing.ts",
     edits: [
       [
-        '    ...mem.pagesThisComponentIsUsedOn(\n      basename(path).split(".")[0].toLowerCase(),\n    ),\n',
+        '  ...mem.pagesThisComponentIsUsedOn(basename(path).split(".")[0].toLowerCase()),\n',
         "",
       ],
     ],
     kind: "guard",
     caughtBy: [
       { scenario: "staticVsComponentRebuild", rule: "SettlesFresh" },
+      { scenario: "staticVsComponentBatch", rule: "SettlesFresh" },
       {
         scenario: "serverRemovedVsComponentRebuildPlain",
         rule: "SettlesFresh",
@@ -1044,7 +1045,7 @@ export const MUTATIONS: readonly Mutation[] = [
     edits: [["  pageProcessingQueues.set(absolutePagePath, removal);\n", ""]],
     kind: "survives",
     caughtBy: [],
-    why: "a write queued after a delete comes from a job that claimed after it, so it read the page again: here only a re-create's full rebuild. If the removal lands after that write, the delete's own trailing full rebuild (watch.ts:423-430) writes the page again, so dist/ settles the same; DistDeletedStaysDeleted does not apply once the page exists again, and memory and dist/ disagree only for a moment",
+    why: "a write queued after a delete comes from a job that claimed after it, so it read the page again: here only a re-create's full rebuild. If the removal lands after that write, the delete's own trailing full rebuild (watch.ts:460-467) writes the page again, so dist/ settles the same; DistDeletedStaysDeleted does not apply once the page exists again, and memory and dist/ disagree only for a moment",
   },
   {
     id: "delete-memory-late",
@@ -1095,7 +1096,7 @@ export const MUTATIONS: readonly Mutation[] = [
     ],
     kind: "survives",
     caughtBy: [],
-    why: "templateToGeneratedRelativePaths is read only by removePage (processing.ts:1877-1878, 1887-1888), the zero-routes cleanup in expandPageToJobs (476-482) and route pruning (522-529). Keeping a deleted template's entry only lets a later removePage of it (the end of boot's, watch.ts:411) remove dist/post.html again, behind the writes already queued for the page; removePage waits for those writes, so none of them is left behind either way and no rule or count changes. With one route that never changes, pruning finds nothing to remove",
+    why: "templateToGeneratedRelativePaths is read only by removePage (processing.ts:1877-1878, 1887-1888), the zero-routes cleanup in expandPageToJobs (476-482) and route pruning (522-529). Keeping a deleted template's entry only lets a later removePage of it (the end of boot's, watch.ts:447) remove dist/post.html again, behind the writes already queued for the page; removePage waits for those writes, so none of them is left behind either way and no rule or count changes. With one route that never changes, pruning finds nothing to remove",
   },
   {
     id: "delete-reads-routes-after-wait",
@@ -1302,7 +1303,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "watch-end-of-boot-removal",
     guard:
-      "the end of boot removes the pages deleted during boot (watch.ts:411), seen by the check's mirror excerpts",
+      "the end of boot removes the pages deleted during boot (watch.ts:447), seen by the check's mirror excerpts",
     file: "watch.ts",
     edits: [
       [
@@ -1317,7 +1318,7 @@ export const MUTATIONS: readonly Mutation[] = [
   {
     id: "mirror-end-of-boot-removal",
     guard:
-      "the end of boot removes pages deleted during boot (watch.ts:409-413), applied to the check's mirror",
+      "the end of boot removes pages deleted during boot (watch.ts:445-449), applied to the check's mirror",
     file: "mirror",
     edits: [],
     kind: "survives",
