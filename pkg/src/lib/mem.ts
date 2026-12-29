@@ -329,6 +329,9 @@ class MemoryStore {
     // A deleted page must no longer own any failed-dependency entries.
     this.clearFailedDependencies(absolutePagePath);
     this.#failedPages.delete(resolve(absolutePagePath));
+    // End the missing-page check for this deletion now. The browser's
+    // file-removed event waits for the rebuild and any post script.
+    eventEmitter.emit("page-removed", absolutePagePath);
   }
 
   removeByRelativePath(relativePagePath: string): void {

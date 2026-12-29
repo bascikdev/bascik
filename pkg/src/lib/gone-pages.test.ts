@@ -135,6 +135,28 @@ describe("watchForGonePages", () => {
     expect(onUnlink).not.toHaveBeenCalled();
   });
 
+  it("does not combine missing files from two different deletions of one page", async () => {
+    const { onUnlink } = start();
+    store(EMMA, DUNE);
+    eventEmitter.emit("pages-built");
+    await moment();
+    // The watcher handles the first deletion. The page comes back and
+    // disappears again while the next unlink is still in its atomic hold.
+    store(DUNE);
+    eventEmitter.emit("page-removed", EMMA);
+    disk.add(EMMA);
+    store(EMMA, DUNE);
+    eventEmitter.emit("pages-built");
+    disk.delete(EMMA);
+    await moment();
+    expect(onUnlink.mock.calls).toEqual([[DUNE]]);
+    // If the second unlink never comes, the next pair of looks covers it.
+    store(EMMA);
+    await moment();
+    await moment();
+    expect(onUnlink.mock.calls).toEqual([[DUNE], [EMMA]]);
+  });
+
   it("builds that end while a look waits or runs share one more after it", async () => {
     start();
     store(EMMA);

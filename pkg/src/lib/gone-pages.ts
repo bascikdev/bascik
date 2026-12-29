@@ -13,6 +13,7 @@
  * lost, whichever comes first.
  */
 
+import { resolve } from "node:path";
 import { stat } from "node:fs/promises";
 import {
   nativeClock,
@@ -89,20 +90,29 @@ export const watchForGonePages = (
     new Promise((done) => {
       if (!stopped) timer = clock.setTimeout(done, lookDelayMs());
     });
+  // A path can be deleted, rebuilt and deleted again between two looks.
+  // Only pair observations if no removal handled the first absence.
+  const removed = new Set<string>();
+  const onRemoved = (path: string) => removed.add(resolve(path));
   const look = coalesceRuns(async () => {
     await moment();
+    removed.clear();
     const missing = await pagesWithoutFile();
     if (missing.length === 0) return;
     await moment();
     // Without those whose own `unlink` came meanwhile.
     const stillKnown = knownPages().intersection(new Set(missing));
-    const gone = await pagesWithoutFile(stillKnown);
+    const gone = (await pagesWithoutFile(stillKnown)).filter(
+      (page) => !removed.has(resolve(page)),
+    );
     if (!stopped) gone.forEach((page) => onUnlink(page));
   }, onError);
+  eventEmitter.on("page-removed", onRemoved);
   eventEmitter.on("pages-built", look);
   return () => {
     stopped = true;
     if (timer) clock.clearTimeout(timer);
+    eventEmitter.removeListener("page-removed", onRemoved);
     eventEmitter.removeListener("pages-built", look);
   };
 };

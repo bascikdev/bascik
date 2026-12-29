@@ -182,6 +182,19 @@ describe("getPage fallback to /404", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("removePage", () => {
+  it("reports the removal immediately, before another build can store the same path", async () => {
+    const { eventEmitter } = await import("./events.ts");
+    const removed = vi.fn();
+    await storeSample("book");
+    eventEmitter.on("page-removed", removed);
+    try {
+      mem.removePage("book");
+      expect(removed).toHaveBeenCalledExactlyOnceWith("book");
+    } finally {
+      eventEmitter.off("page-removed", removed);
+    }
+  });
+
   it("removes the page so getPage returns undefined", async () => {
     await storeSample("remove-me");
     expect(mem.getPage("remove-me")).toBeDefined();

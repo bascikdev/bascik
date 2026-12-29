@@ -229,7 +229,7 @@
  *   page-transpile.ts transpilePage
  *   (192-768) and writeTranspiledPage (138-185); component-manifest.ts
  *   buildComponentManifest (829-866) and its build-script branch (574-591);
- *   mem.ts storePage (118-293) and removePage (313-332); page-worker.ts
+ *   mem.ts storePage (118-293) and removePage (313-335); page-worker.ts
  *   handlePageWorkerMessage and createPageWorkerListener (53-237);
  *   coalesced-run.ts; compilation-events.ts withCompilationPublisher,
  *   trackCompilationWrite, publishTranspiled and isHeldPublicationCurrent
