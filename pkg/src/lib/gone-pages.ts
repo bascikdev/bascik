@@ -1,11 +1,8 @@
 /**
  * Pages whose file is gone without a word from the watcher.
  *
- * Chokidar holds a new file's `add` for 100 ms. When the file, or its folder,
- * is deleted in that time, it drops the `add` and never reports the file's
- * `unlink`. A rebuild that something else started may have built the page by
- * then, and the dev server would serve it until it was restarted. A page that
- * is a link brings no `unlink` either when only the file it leads to goes.
+ * A new page can disappear between scans after another rebuild stored it.
+ * A link can also lose its target without a watcher event.
  *
  * Rule, the same for both watchers (watch.ts and watch-source.ts): a moment
  * after a build of pages ends, of one page or of many, look for the file of
@@ -16,6 +13,7 @@
  * lost, whichever comes first.
  */
 
+import { resolve } from "node:path";
 import { stat } from "node:fs/promises";
 import {
   nativeClock,
@@ -29,8 +27,8 @@ import { mem } from "./mem.ts";
 /**
  * How long a look waits. By then the watcher has reported every file that was
  * there when the build ended: it notices the file within its polling interval
- * (at once, or 100 ms, unless `CHOKIDAR_INTERVAL` sets another) and holds it
- * for 100 ms. The rest is for a busy machine. It is also longer than the
+ * (at once, or 100 ms, unless `CHOKIDAR_INTERVAL` sets another) on a quiet
+ * machine. The rest is for a busy machine. It is also longer than the
  * 100 ms for which an `unlink` is held while an editor replaces the file.
  */
 export const lookDelayMs = (): number =>
@@ -92,20 +90,29 @@ export const watchForGonePages = (
     new Promise((done) => {
       if (!stopped) timer = clock.setTimeout(done, lookDelayMs());
     });
+  // A path can be deleted, rebuilt and deleted again between two looks.
+  // Only pair observations if no removal handled the first absence.
+  const removed = new Set<string>();
+  const onRemoved = (path: string) => removed.add(resolve(path));
   const look = coalesceRuns(async () => {
     await moment();
+    removed.clear();
     const missing = await pagesWithoutFile();
     if (missing.length === 0) return;
     await moment();
     // Without those whose own `unlink` came meanwhile.
     const stillKnown = knownPages().intersection(new Set(missing));
-    const gone = await pagesWithoutFile(stillKnown);
+    const gone = (await pagesWithoutFile(stillKnown)).filter(
+      (page) => !removed.has(resolve(page)),
+    );
     if (!stopped) gone.forEach((page) => onUnlink(page));
   }, onError);
+  eventEmitter.on("page-removed", onRemoved);
   eventEmitter.on("pages-built", look);
   return () => {
     stopped = true;
     if (timer) clock.clearTimeout(timer);
+    eventEmitter.removeListener("page-removed", onRemoved);
     eventEmitter.removeListener("pages-built", look);
   };
 };

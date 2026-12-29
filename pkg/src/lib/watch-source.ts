@@ -22,6 +22,7 @@ import {
   checkComponentsLoad,
   processAllPages,
   processPageBatch,
+  recordEdit,
   removePage,
 } from "./processing.ts";
 import {
@@ -37,8 +38,9 @@ import { watchForGonePages } from "./gone-pages.ts";
 import { createPagesRootRemoval } from "./pages-root-removal.ts";
 import { createUnreadableWatchFolders } from "./watch-permission.ts";
 
-/** How long the watcher holds a file's `unlink`, in case an editor is replacing the file. */
-const UNLINK_HOLD_MS = 100;
+import { createWriteGuard } from "./edit-queue.ts";
+import { UNLINK_HOLD_MS } from "./edit-timing.ts";
+import type { Stats } from "node:fs";
 
 /** One filesystem observer owns source/exec overlap, including page edits.
  * Outputs are ignored unconditionally. No timestamp or self-write heuristic
@@ -66,8 +68,9 @@ export const watchSourceCycles = async (
   // Bascik's private build folder beside the output (private-dir.ts) is
   // output too: a watch path over the project root must not see its writes.
   const privateRoot = privateDirFor(outRoot);
-  const changes = new Map<string, string>();
-  const deferred = new Set<string>();
+  const removedFolders = new Map<string, ReturnType<typeof setTimeout>>();
+  const deferred = new Map<string, { since: number; kind: string }>();
+  const guard = createWriteGuard();
   const removedPages = new Set<string>();
   let booted = false;
   const cycle = createSourceCycle({
@@ -95,18 +98,15 @@ export const watchSourceCycles = async (
     onExecFailure: (error) => {
       if (getExecErrorAction() === "error") stopAfterExecFailure(error);
     },
-    compile: async (paths, publish) =>
+    compile: async (paths, publish, batchChanges) =>
       withCompilationPublisher(
         publish,
         async () => {
-          const batchChanges = new Map(
-            paths.map((path) => [path, changes.get(path) ?? "change"]),
-          );
-          for (const path of paths) changes.delete(path);
           const pages = new Set<string>();
           let all = false;
           let staticAssetsInvalidated = false;
           let shouldInvalidateComponents = false;
+          let componentEdited = false;
           let shouldClearAllBuildCaches = entries.some((entry) => {
             const patterns = entry.watch
               ? Array.isArray(entry.watch)
@@ -134,6 +134,11 @@ export const watchSourceCycles = async (
             ) {
               shouldInvalidateComponents = true;
             }
+            if (
+              !isDirectPageHtmlEdit &&
+              (kind === "change" || kind === "add" || kind === "unlink")
+            )
+              recordEdit(path);
             if (isDirectPageHtmlEdit || inComponents) {
               if (!shouldClearAllBuildCaches) clearBuildScriptCaches(path);
             } else {
@@ -200,16 +205,17 @@ export const watchSourceCycles = async (
               if (kind === "unlink") {
                 await removePage(path);
                 removedPages.add(path);
+                // A failure elsewhere retries the full build. The deletion
+                // has already happened and must be announced only once.
+                batchChanges.set(path, "removed");
                 all = true;
-              } else if (kind === "add") all = true;
+              } else if (kind === "add" || kind === "removed") all = true;
               else pages.add(path);
             } else if (inPages && isInlineStylesheet(path)) {
               all = true;
             } else if (inComponents) {
               if (kind === "add") all = true;
-              // A page that failed during component expansion is in no component index (finding 40).
-              for (const page of mem.pagesWhoseLastBuildFailed())
-                pages.add(resolve(page));
+              componentEdited = true;
               for (const page of mem.pagesThisComponentIsUsedOn(
                 basename(path).split(".")[0].toLowerCase(),
               ))
@@ -230,6 +236,10 @@ export const watchSourceCycles = async (
               publish("asset-changed");
             }
           }
+          // A page that failed during expansion is in no component index.
+          if (componentEdited && !all)
+            for (const page of mem.pagesWhoseLastBuildFailed())
+              pages.add(resolve(page));
           // Nothing to compile from a removed pages folder, and a compile
           // that started before it went fails on it: the warning says so.
           if (pagesRootRemoval.isMissing()) return;
@@ -248,7 +258,8 @@ export const watchSourceCycles = async (
   });
   const onBoot = () => {
     booted = true;
-    for (const path of deferred) cycle.enqueue(path);
+    for (const [path, { since, kind }] of deferred)
+      cycle.enqueue(path, since, kind);
     deferred.clear();
   };
   eventEmitter.once("boot-done", onBoot);
@@ -265,10 +276,10 @@ export const watchSourceCycles = async (
     ignoreInitial: true,
     followSymlinks: true,
     atomic: UNLINK_HOLD_MS,
-    awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 20 },
+    alwaysStat: true,
     ignored: createSourceWatchIgnore(watchRoots, [outRoot, privateRoot]),
   });
-  const onWatchEvent = (kind: string, changed: string): void => {
+  const onWatchEvent = (kind: string, changed: string, stats?: Stats): void => {
     if (!["add", "change", "unlink", "unlinkDir", "addDir"].includes(kind))
       return;
     const path = resolve(changed);
@@ -277,16 +288,29 @@ export const watchSourceCycles = async (
       componentRoots.some((root) => isSameOrInside(path, root));
     if (!owned && !execWatchCoversPath([...watchPaths, ...execPatterns], path))
       return;
-    changes.set(path, kind);
-    const enqueue = () => {
-      if (!booted) deferred.add(path);
-      // A cycle that ran meanwhile may have taken a later event of this path.
-      else if (changes.has(path)) cycle.enqueue(path);
+    const enqueue = (since: number) => {
+      if (!booted)
+        deferred.set(path, { kind, since: deferred.get(path)?.since ?? since });
+      else cycle.enqueue(path, since, kind);
     };
-    // A removed folder is reported at once, its files after the hold. It waits
-    // for them, so that deleting a folder is one cycle and one reload.
-    if (kind === "unlinkDir") setTimeout(enqueue, UNLINK_HOLD_MS);
-    else enqueue();
+    clearTimeout(removedFolders.get(path));
+    removedFolders.delete(path);
+    if (kind === "change" || kind === "add") {
+      void guard.write(path, stats, enqueue);
+      return;
+    }
+    guard.cancel(path);
+    // Folders arrive before their files. Group both sides of the atomic hold.
+    const now = Date.now();
+    if (kind === "unlinkDir") {
+      removedFolders.set(
+        path,
+        setTimeout(() => {
+          removedFolders.delete(path);
+          enqueue(now);
+        }, UNLINK_HOLD_MS),
+      );
+    } else enqueue(now);
   };
   watcher.on("all", onWatchEvent);
   registerShutdownHandler(
@@ -301,8 +325,7 @@ export const watchSourceCycles = async (
   registerShutdownHandler(
     pagesRootRemoval.poll(() => {
       if (!booted) return;
-      changes.set(pagesRoot, "addDir");
-      cycle.enqueue(pagesRoot);
+      onWatchEvent("addDir", pagesRoot);
     }),
   );
   // A folder watched again once it is readable (Linux): the watcher ignores
@@ -311,13 +334,13 @@ export const watchSourceCycles = async (
   // folder coming back.
   const unreadableFolders = createUnreadableWatchFolders({
     onWatchedAgain: () => {
-      changes.set(pagesRoot, "addDir");
-      if (booted) cycle.enqueue(pagesRoot);
-      else deferred.add(pagesRoot);
+      onWatchEvent("addDir", pagesRoot);
     },
   });
   registerShutdownHandler(async () => {
     unreadableFolders.close();
+    for (const timer of removedFolders.values()) clearTimeout(timer);
+    guard.close();
     cycle.close();
     eventEmitter.removeListener("boot-done", onBoot);
     await watcher.close();

@@ -120,6 +120,8 @@ export type BascikEventBody =
       kind: "rebuild";
       files: string[];
       ms: number;
+      /** Time from the first observed edit until work started. */
+      waitMs?: number;
       /** How many more files changed than `files` lists (set only when shortened). */
       more?: number;
     }

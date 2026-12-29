@@ -958,8 +958,10 @@ function runDevClient() {
     MockEventSource,
   );
   const source = sources[0];
-  const buildError = (data: string) =>
+  const buildError = (data: string) => {
     source.listeners.get("build-error")!({ data });
+    vi.advanceTimersByTime(150);
+  };
   const overlay = () =>
     doc.body.children.find((node) => node.id === "bascik-build-error-overlay");
   const byTestId = (id: string) =>
@@ -970,6 +972,24 @@ function runDevClient() {
 }
 
 describe("dev client build-error overlay accessibility", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  it("cancels a short-lived failure and never postpones a lasting one", () => {
+    const { source, overlay } = runDevClient();
+    const error = source.listeners.get("build-error")!;
+    error({ data: "first" });
+    vi.advanceTimersByTime(99);
+    expect(overlay()).toBeUndefined();
+    source.onmessage!({ data: "reload 1" });
+    vi.advanceTimersByTime(200);
+    expect(overlay()).toBeUndefined();
+    error({ data: "next" });
+    vi.advanceTimersByTime(149);
+    error({ data: "latest" });
+    expect(overlay()).toBeUndefined();
+    vi.advanceTimersByTime(1);
+    expect(overlay()?.textContent).toContain("latest");
+  });
   const located = JSON.stringify({
     file: "src/pages/index.html",
     line: 12,

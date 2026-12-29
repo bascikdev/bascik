@@ -4,10 +4,14 @@ import { relative, resolve } from "node:path";
 import { isSameOrInside } from "./path-containment.ts";
 import { fileURLToPath } from "node:url";
 import type { FSWatcher } from "chokidar";
+import { createEditQueue, createWriteGuard } from "./edit-queue.ts";
+import { UNLINK_HOLD_MS } from "./edit-timing.ts";
 import { loadChokidar } from "./dev-watcher.ts";
 import { isComponentSourceFile } from "./components.ts";
 import {
   pageProcessing,
+  processEditedPages,
+  type EditKind,
   processAllPages,
   processPagesDependentOnFile,
   processPagesImportingStylesheet,
@@ -220,11 +224,8 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
   });
 
   const watchOptions: NonNullable<Parameters<typeof chokidar.watch>[1]> = {
-    atomic: true,
-    awaitWriteFinish: {
-      stabilityThreshold: 100,
-      pollInterval: 20,
-    },
+    atomic: UNLINK_HOLD_MS,
+    alwaysStat: true,
     followSymlinks: false,
     persistent: !BascikConfig.isBuild,
   };
@@ -314,7 +315,95 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
       await processPagesDependentOnFile(path);
     };
 
-    // Copy non-page files
+    // Single saves keep their selective handlers. Several related edits
+    // share a page pass, so a component and its companions compile once.
+    type Save = (path: string, waitMs: number) => Promise<void>;
+    const saves = createEditQueue<{ run: Save; kind: EditKind }>(
+      async (batch, waitMs) => {
+        const paths = [...batch.keys()];
+        const startedAt = performance.now();
+        if (batch.size === 1) return batch.get(paths[0])!.run(paths[0], waitMs);
+        try {
+          for (const path of paths) {
+            clearBuildScriptCaches(path);
+            invalidateRuntimeModule(path);
+          }
+          if (getBootFailure()) await recoverFromBootFailure();
+          else await processEditedPages(batch, rebuildAllPages);
+          for (const [path, item] of batch)
+            if (item.kind === "extra")
+              eventEmitter.emit("watch-path-processed", { path });
+        } catch (error) {
+          onWatchError(error);
+        } finally {
+          rebuilt(paths, startedAt, waitMs);
+        }
+      },
+    );
+    registerShutdownHandler(async () => {
+      saves.close();
+      await saves.idle();
+    });
+    const observer = () => {
+      const guard = createWriteGuard();
+      registerShutdownHandler(guard.close);
+      return {
+        save:
+          (run: Save, kind: EditKind | "asset" = "add") =>
+          (path: string, stats?: Stats) => {
+            // The initial listing belongs to boot. Events without a file
+            // snapshot cannot be checked for a write in progress.
+            if (!initialScanDone || !stats) return run(path, 0);
+            return guard.write(path, stats, (since) => {
+              if (kind === "asset") return run(path, Date.now() - since);
+              return saves.enqueue(path, { run, kind }, since);
+            });
+          },
+        remove: (path: string) => {
+          guard.cancel(path);
+          saves.cancel(path);
+        },
+      };
+    };
+    const assets = observer();
+    const pages = observer();
+    const components = observer();
+    // A slow copy must not finish after a later copy or deletion. Keep
+    // independent files parallel and forget each path as soon as it drains.
+    const writing = new Map<string, Promise<void>>();
+    const changeAsset = (path: string, waitMs: number, remove = false) => {
+      const since = Date.now();
+      const script = isUnpublishedScriptSource(path);
+      const inline = isInlineStylesheet(path);
+      const previous = writing.get(path);
+      const apply = async () => {
+        if (previous) await previous;
+        waitMs += Date.now() - since;
+        const startedAt = performance.now();
+        try {
+          if (script) await onPageScriptSource(path);
+          else if (inline) await rebuildAllPagesOnceBooted();
+          else {
+            if (remove) await deleteDistFile(path);
+            else await copyReplicatePath(path, BascikConfig.directory.out);
+            await processPagesImportingStylesheet(path);
+            if (!remove) eventEmitter.emit("asset-changed");
+          }
+        } catch (err) {
+          onWatchError(err);
+        } finally {
+          rebuilt(path, startedAt, waitMs);
+        }
+      };
+      if (script || inline) return apply();
+      const operation = apply().finally(() => {
+        if (writing.get(path) === operation) writing.delete(path);
+      });
+      writing.set(path, operation);
+      return operation;
+    };
+    const updateAsset = assets.save(changeAsset, "asset");
+
     w(
       chokidar
         .watch([BascikConfig.directory.pages], {
@@ -329,64 +418,11 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
           ignoreInitial: true,
           persistent: !BascikConfig.isBuild,
         })
-        .on("add", async (path) => {
-          const startedAt = performance.now();
-          try {
-            if (isUnpublishedScriptSource(path)) {
-              await onPageScriptSource(path);
-            } else if (isInlineStylesheet(path)) {
-              if (!BascikConfig.isBuild) {
-                await rebuildAllPagesOnceBooted();
-              }
-            } else {
-              await copyReplicatePath(path, BascikConfig.directory.out);
-              if (!BascikConfig.isBuild) {
-                await processPagesImportingStylesheet(path);
-                eventEmitter.emit("asset-changed");
-              }
-            }
-          } catch (err) {
-            onWatchError(err);
-          } finally {
-            rebuilt(path, startedAt);
-          }
-        })
-        .on("change", async (path) => {
-          const startedAt = performance.now();
-          try {
-            if (isUnpublishedScriptSource(path)) {
-              await onPageScriptSource(path);
-            } else if (isInlineStylesheet(path)) {
-              if (!BascikConfig.isBuild) {
-                await rebuildAllPagesOnceBooted();
-              }
-            } else {
-              await copyReplicatePath(path, BascikConfig.directory.out);
-              // Reload any currently-open page when a static asset changes.
-              // A stylesheet a component imports is also inlined into pages.
-              if (!BascikConfig.isBuild) {
-                await processPagesImportingStylesheet(path);
-                eventEmitter.emit("asset-changed");
-              }
-            }
-          } catch (err) {
-            onWatchError(err);
-          } finally {
-            rebuilt(path, startedAt);
-          }
-        })
+        .on("add", updateAsset)
+        .on("change", updateAsset)
         .on("unlink", (path) => {
-          const startedAt = performance.now();
-          const operation = isUnpublishedScriptSource(path)
-            ? onPageScriptSource(path)
-            : isInlineStylesheet(path)
-              ? rebuildAllPagesOnceBooted()
-              : deleteDistFile(path).then(() =>
-                  processPagesImportingStylesheet(path),
-                );
-          void operation
-            .catch(onWatchError)
-            .finally(() => rebuilt(path, startedAt));
+          assets.remove(path);
+          return changeAsset(path, 0, true);
         })
         .on("unlinkDir", handleUnlinkDir)
         .on("addDir", () => {
@@ -416,6 +452,7 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
       removed.forEach(publishFileRemoved);
     };
     const onPageUnlink = (path: string): void => {
+      pages.remove(path);
       clearBuildScriptCaches(path);
       const bootRunning = !initialScanDone;
       if (bootRunning) pagesRemovedDuringBoot.add(path);
@@ -442,28 +479,36 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
               !!(stats?.isFile() && !path.endsWith(".html")),
             persistent: !BascikConfig.isBuild,
           })
-          .on("add", (path) => {
-            // A page replaced by delete and create (an editor, a checkout)
-            // arrives as unlink then add: its old content may be memoized.
-            if (pagesWatcherReady) clearBuildScriptCaches(path);
-            if (initialScanDone) {
+          .on(
+            "add",
+            pages.save(async (path, waitMs) => {
+              // A page replaced by delete and create (an editor, a checkout)
+              // arrives as unlink then add: its old content may be memoized.
+              if (pagesWatcherReady) clearBuildScriptCaches(path);
+              if (initialScanDone) {
+                const startedAt = performance.now();
+                await rebuildAllPages().finally(() =>
+                  rebuilt(path, startedAt, waitMs),
+                );
+              }
+              // Before `ready` an add is the initial scan, which the boot
+              // compile already covers.
+              else if (pagesWatcherReady) rebuildAfterBoot = true;
+            }),
+          )
+          .on(
+            "change",
+            pages.save(async (path, waitMs) => {
+              // A build script that reads BASCIK_PAGE_FILE folds the page's
+              // content into its cache key through the build-script content
+              // memo, so the edited page's memoized content must go first.
+              clearBuildScriptCaches(path);
               const startedAt = performance.now();
-              void rebuildAllPages().finally(() => rebuilt(path, startedAt));
-            }
-            // Before `ready` an add is the initial scan, which the boot
-            // compile already covers.
-            else if (pagesWatcherReady) rebuildAfterBoot = true;
-          })
-          .on("change", (path) => {
-            // A build script that reads BASCIK_PAGE_FILE folds the page's
-            // content into its cache key through the build-script content
-            // memo, so the edited page's memoized content must go first.
-            clearBuildScriptCaches(path);
-            const startedAt = performance.now();
-            void pageProcessing(path)
-              .catch(onWatchError)
-              .finally(() => rebuilt(path, startedAt));
-          })
+              await pageProcessing(path)
+                .catch(onWatchError)
+                .finally(() => rebuilt(path, startedAt, waitMs));
+            }, "page"),
+          )
           .on("unlink", onPageUnlink)
           .on("unlinkDir", (path: string, _stats?: Stats) =>
             handleUnlinkDir(path),
@@ -502,34 +547,41 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
           persistent: !BascikConfig.isBuild,
         })
         // If you add a component, how will we know what pages to update unless we go and look
-        .on("add", async (path) => {
-          const startedAt = performance.now();
-          invalidateRuntimeModule(path);
-          try {
-            clearBuildScriptCaches(path);
-            await rebuildAllPagesOnceBooted();
-          } catch (err) {
-            onWatchError(err);
-          } finally {
-            rebuilt(path, startedAt);
-          }
-        })
+        .on(
+          "add",
+          components.save(async (path, waitMs) => {
+            const startedAt = performance.now();
+            invalidateRuntimeModule(path);
+            try {
+              clearBuildScriptCaches(path);
+              await rebuildAllPagesOnceBooted();
+            } catch (err) {
+              onWatchError(err);
+            } finally {
+              rebuilt(path, startedAt, waitMs);
+            }
+          }),
+        )
         // For changes and deletion of components we can be selective
-        .on("change", async (path) => {
-          const startedAt = performance.now();
-          invalidateRuntimeModule(path);
-          try {
-            clearBuildScriptCaches(path);
-            if (!initialScanDone) rebuildAfterBoot = true;
-            else if (getBootFailure()) await recoverFromBootFailure();
-            else await selectivelyProcessPages(path);
-          } catch (err) {
-            onWatchError(err);
-          } finally {
-            rebuilt(path, startedAt);
-          }
-        })
+        .on(
+          "change",
+          components.save(async (path, waitMs) => {
+            const startedAt = performance.now();
+            invalidateRuntimeModule(path);
+            try {
+              clearBuildScriptCaches(path);
+              if (!initialScanDone) rebuildAfterBoot = true;
+              else if (getBootFailure()) await recoverFromBootFailure();
+              else await selectivelyProcessPages(path);
+            } catch (err) {
+              onWatchError(err);
+            } finally {
+              rebuilt(path, startedAt, waitMs);
+            }
+          }, "component"),
+        )
         .on("unlink", async (path) => {
+          components.remove(path);
           const startedAt = performance.now();
           invalidateRuntimeModule(path);
           try {
@@ -575,7 +627,8 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
     if (!BascikConfig.isBuild && watchPaths.length) {
       // Chokidar (since 4) does not expand globs: watch each glob's folder, then keep
       // only the files a pattern matches.
-      const onWatchPathEvent = async (path: string) => {
+      const extra = observer();
+      const onWatchPathEvent = async (path: string, waitMs = 0) => {
         if (!execWatchCoversPath(watchPaths, path)) return;
         const startedAt = performance.now();
         try {
@@ -594,8 +647,13 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
         } catch (err) {
           onWatchError(err);
         } finally {
-          rebuilt(path, startedAt);
+          rebuilt(path, startedAt, waitMs);
         }
+      };
+      const saveExtra = extra.save(onWatchPathEvent, "extra");
+      const onSave = (path: string, stats?: Stats) => {
+        if (execWatchCoversPath(watchPaths, path))
+          return saveExtra(path, stats);
       };
       const watchPathRoots = [...new Set(watchPaths.map(sourceWatchRoot))];
       const outRoot = resolve(process.cwd(), BascikConfig.directory.out);
@@ -612,9 +670,12 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
             ignoreInitial: true,
             persistent: true,
           })
-          .on("add", onWatchPathEvent)
-          .on("change", onWatchPathEvent)
-          .on("unlink", onWatchPathEvent),
+          .on("add", onSave)
+          .on("change", onSave)
+          .on("unlink", (path) => {
+            if (execWatchCoversPath(watchPaths, path)) extra.remove(path);
+            return onWatchPathEvent(path);
+          }),
       );
     }
   }
@@ -838,7 +899,8 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
   } finally {
     const held = heldRebuilds ?? [];
     heldRebuilds = null;
-    for (const { path, startedAt } of held) rebuilt(path, startedAt);
+    for (const { path, startedAt, waitMs } of held)
+      rebuilt(path, startedAt, waitMs);
   }
 };
 
@@ -848,22 +910,31 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
  * work is the one rebuild after the boot compile, so its event is sent when
  * boot ends, not when its handler returns. Null once boot is over.
  */
-let heldRebuilds: { path: string; startedAt: number }[] | null = null;
+let heldRebuilds:
+  { path: string | string[]; startedAt: number; waitMs: number }[] | null =
+  null;
 
 /**
  * Record a `rebuild` event (event-stream.ts): the work a change to `path`
  * started has ended, `startedAt` (performance.now()) ago, whether or not it
  * failed. A failure is its own `error` event.
  */
-const rebuilt = (path: string, startedAt: number): void => {
+const rebuilt = (
+  path: string | string[],
+  startedAt: number,
+  waitMs = 0,
+): void => {
   if (!eventsRecorded()) return;
   if (heldRebuilds !== null) {
-    heldRebuilds.push({ path, startedAt });
+    heldRebuilds.push({ path, startedAt, waitMs });
     return;
   }
   emitEvent({
     kind: "rebuild",
-    files: [relative(process.cwd(), path).replace(/\\/g, "/")],
+    files: [path]
+      .flat()
+      .map((file) => relative(process.cwd(), file).replace(/\\/g, "/")),
+    waitMs,
     ms: elapsedMs(startedAt),
   });
 };

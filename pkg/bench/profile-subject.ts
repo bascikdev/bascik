@@ -341,11 +341,12 @@ if (["prepare", "serial", "workers"].includes(scenario)) {
           observer.close();
           reject(new Error("edit publication timeout"));
         }, 15_000);
-        const observer = watch("dist", async (_event, filename) => {
-          if (filename !== "page-0.html") return;
-          const html = await readFile("dist/page-0.html", "utf8").catch(
-            () => "",
-          );
+        // The boot build already wrote this file. Adding a folder watch
+        // here can restart the process's macOS event stream just as the
+        // measured edit lands, dropping the source notification.
+        const output = "dist/page-0.html";
+        const observer = watch(output, async () => {
+          const html = await readFile(output, "utf8").catch(() => "");
           if (
             !html.includes("page-0-edited") ||
             !html.includes("</html>") ||

@@ -11,6 +11,7 @@
  * scanning page content for the SSE path, which ordinary pages may mention.
  */
 
+import { ERROR_GRACE_MS } from "./edit-timing.ts";
 import {
   readStartTagAttributes,
   removeHtmlRanges,
@@ -152,6 +153,8 @@ export const getLiveReloadScript = (
     var banner = null;
     var bannerDot = null;
     var bannerText = null;
+    var pendingError;
+    var errorDelay = null;
     var errorOverlay = null;
     var errorDetails = null;
     var lastGeneration = 0;
@@ -166,6 +169,16 @@ export const getLiveReloadScript = (
       'page=' + encodeURIComponent(own('${LIVE_RELOAD_PAGE_ATTR}')) +
       '&at=' + encodeURIComponent(window.location.pathname) +
       '&served=' + encodeURIComponent(own('${LIVE_RELOAD_SERVED_ATTR}'));
+
+    // A navigation with a known asset version can rule out a missed
+    // change exactly. Browsers without Server Timing keep the age check.
+    var navigation = window.performance && window.performance.getEntriesByType &&
+      window.performance.getEntriesByType('navigation')[0];
+    if (navigation && navigation.serverTiming) {
+      for (var metric of navigation.serverTiming) {
+        if (metric.name === 'bascik-assets') streamUrl += '&assets=' + encodeURIComponent(metric.description);
+      }
+    }
 
     // The overlay is a native modal <dialog> with the alertdialog role: showModal() puts it in the top layer
     // above any dialog or popover the page has open, moves focus to Dismiss, makes the page behind it inert,
@@ -239,6 +252,8 @@ export const getLiveReloadScript = (
     }
 
     function closeErrorOverlay() {
+      clearTimeout(errorDelay);
+      errorDelay = null;
       if (!errorOverlay) return;
       var overlay = errorOverlay;
       if (typeof overlay.close === 'function' && overlay.open) overlay.close();
@@ -337,12 +352,17 @@ export const getLiveReloadScript = (
         }
       };
       source.addEventListener('build-error', function(e) {
+        // Keep the latest failure, but never move the deadline. Every
+        // reload cancels a pending overlay just as it closes a visible one.
         try {
-          var errData = JSON.parse(e.data);
-          showErrorOverlay(errData);
+          pendingError = JSON.parse(e.data);
         } catch (_) {
-          showErrorOverlay({ message: e.data });
+          pendingError = { message: e.data };
         }
+        if (errorDelay === null) errorDelay = setTimeout(function() {
+          errorDelay = null;
+          showErrorOverlay(pendingError);
+        }, ${ERROR_GRACE_MS});
       });
       source.onerror = function() {
         if (source) {

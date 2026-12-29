@@ -720,18 +720,18 @@ const countStoredPage = (claims: PageClaims, pagePath: string): void =>
 // file's newest one, by its place in the count. At most one entry per file.
 let editCount = 0;
 const edits = new Map<string, number>();
-const recordEdit = (path: string): void => {
+export const recordEdit = (path: string): void => {
   edits.set(path, ++editCount);
 };
 
-/** The pages an edited component file reaches, as of the pages' last builds. */
+const componentUsers = (path: string): string[] => [
+  ...mem.pagesThisComponentIsUsedOn(basename(path).split(".")[0].toLowerCase()),
+  ...pagesImportingStylesheet(path),
+  ...mem.pagesDependentOnFile(path),
+];
 const pagesReachedByComponentFile = (path: string): string[] =>
   withRequestRenderedPages([
-    ...mem.pagesThisComponentIsUsedOn(
-      basename(path).split(".")[0].toLowerCase(),
-    ),
-    ...pagesImportingStylesheet(path),
-    ...mem.pagesDependentOnFile(path),
+    ...componentUsers(path),
     ...mem.pagesWhoseLastBuildFailed(),
   ]);
 
@@ -1933,4 +1933,50 @@ function pagePathMap<V>(): Map<string, V> {
       return super.delete(pageGenKey(pagePath));
     }
   })();
+}
+
+export type EditKind = "page" | "component" | "extra" | "add";
+
+/** Collect every dependency before entering the batch. The batch claims
+ * the whole union synchronously, before it loads components or reads pages.
+ */
+export function processEditedPages(
+  edits: ReadonlyMap<string, { kind: EditKind }>,
+  rebuildAll: () => Promise<void>,
+): Promise<unknown> {
+  const pages = pagePathMap<string>();
+  let all = false;
+  let invalidated = false;
+  let component = false;
+  for (const [path, { kind }] of edits) {
+    if (kind === "page") {
+      pages.set(path, path);
+      continue;
+    }
+    if (kind === "add") {
+      all = true;
+      continue;
+    }
+    if (!invalidated) invalidateComponentListCache();
+    invalidated = true;
+    recordEdit(path);
+    if (all) continue;
+    if (kind === "component") {
+      component = true;
+      for (const page of componentUsers(path)) pages.set(page, page);
+    } else {
+      const dependent = mem.pagesDependentOnFile(path);
+      if (!dependent.length) all = true;
+      for (const page of dependent) pages.set(page, page);
+    }
+  }
+  if (all) return rebuildAll();
+  // These two indexes are shared by every component in the batch.
+  if (component)
+    for (const page of mem.pagesWhoseLastBuildFailed()) pages.set(page, page);
+  if (component || (invalidated && componentsHaveBuildScripts()))
+    for (const page of mem.pagesWithServerScriptPlan()) pages.set(page, page);
+  return pages.size
+    ? processPageBatch([...pages.values()])
+    : checkComponentsLoad();
 }

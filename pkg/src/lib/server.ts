@@ -83,7 +83,7 @@ import {
   MAX_PORT_INCREMENTS,
   createGracefulShutdownHandler,
 } from "./server-lifecycle.ts";
-import { SseManager } from "./sse.ts";
+import { SseManager, staticAssetVersion } from "./sse.ts";
 import { apiRouteRegistry } from "./server-api.ts";
 import {
   checkAllowedHostDetail,
@@ -1314,6 +1314,7 @@ export const createRequestHandler = () => {
           shownPath ?? addressPath,
           shownPage ? liveReloadVersionOf(shownPage.content.toString()) : null,
           showsErrorsOf,
+          reloadParams.get("assets"),
         );
         if (!client) {
           // The manager was destroyed (shutdown) or filled between the check
@@ -1575,6 +1576,14 @@ export const createRequestHandler = () => {
         ...secHeaders,
         ...pageCsp,
       };
+
+      // The age frame alone includes network and rounding error. A document
+      // already served with the new assets need not reload a second time.
+      if (!BascikConfig.isProdServer) {
+        const assets = staticAssetVersion();
+        if (assets !== null)
+          responseHeaders["server-timing"] = `bascik-assets;desc="${assets}"`;
+      }
 
       if (BascikConfig.http.httpCache === false) {
         responseHeaders["cache-control"] =

@@ -7,6 +7,7 @@ import {
   vi,
   type MockInstance,
 } from "vitest";
+import { MOVING_MS } from "./edit-timing.ts";
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   watch: vi.fn(),
   run: vi.fn(),
   batch: vi.fn(),
+  recordEdit: vi.fn(),
   all: vi.fn(),
   remove: vi.fn(),
   deps: vi.fn(),
@@ -68,6 +70,7 @@ vi.mock("./exec.ts", async (importOriginal) => ({
 vi.mock("./processing.ts", () => ({
   processAllPages: mocks.all,
   processPageBatch: mocks.batch,
+  recordEdit: mocks.recordEdit,
   checkComponentsLoad: mocks.checkComponents,
   removePage: mocks.remove,
 }));
@@ -291,7 +294,7 @@ describe("source observer and phase queue integration", () => {
     }
   });
 
-  // Chokidar never reports a new page deleted within its first 100 ms.
+  // A page can disappear between watcher scans.
   it("a page found gone after a build is handled as if its unlink had come", async () => {
     const said = vi.fn();
     eventEmitter.on("file-removed", said);
@@ -457,7 +460,9 @@ describe("source observer and phase queue integration", () => {
     expect(mocks.copy).not.toHaveBeenCalled();
 
     watcher.emit("all", "addDir", inPages("images"));
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(MOVING_MS - 1);
+    expect(mocks.copy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
 
     expect(mocks.copy).toHaveBeenCalledOnce();
     expect(mocks.all).toHaveBeenCalledTimes(2);
@@ -625,7 +630,9 @@ describe("source observer and phase queue integration", () => {
     mocks.invalidateComponents.mockClear();
     mocks.buildScripts.mockReturnValue(true);
     watcher.emit("all", "change", resolve("content/post.md"));
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(MOVING_MS - 1);
+    expect(mocks.batch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
     expect(mocks.invalidateComponents).toHaveBeenCalledOnce();
     expect(mocks.batch).toHaveBeenCalledOnce();
     expect([...mocks.batch.mock.calls[0][0]].sort()).toEqual(
@@ -767,4 +774,30 @@ describe("source observer errors (chokidar 6)", () => {
       { code: "watch", message: "EMFILE: too many open files" },
     ]);
   });
+});
+
+it("claims the union of a page, components and known watched inputs once in an exec cycle", async () => {
+  const card = resolve("src/components/card.html"),
+    css = resolve("src/components/card.css"),
+    md = resolve("content/book.md");
+  mocks.components.mockReturnValue([alias("index.html"), alias("card.html")]);
+  mocks.failedPages.mockReturnValue([alias("failed.html")]);
+  mocks.planPages.mockReturnValue([alias("script.html")]);
+  mocks.deps.mockImplementation((path) =>
+    path === md ? [alias("card.html"), alias("book.html")] : [],
+  );
+  await watchSourceCycles(vi.fn());
+  eventEmitter.emit("boot-done");
+  mocks.all.mockClear();
+  for (const path of [inPages("index.html"), card, css, md])
+    watcher.emit("all", "change", path);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mocks.recordEdit.mock.calls).toEqual([[card], [css], [md]]);
+  expect(mocks.all).not.toHaveBeenCalled();
+  expect(mocks.batch).toHaveBeenCalledOnce();
+  expect(mocks.batch.mock.calls[0][0].sort()).toEqual(
+    ["index", "card", "failed", "script", "book"]
+      .map((n) => inPages(n + ".html"))
+      .sort(),
+  );
 });
