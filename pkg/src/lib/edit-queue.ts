@@ -16,8 +16,7 @@ import {
   MAX_GATHER_MS,
 } from "./edit-timing.ts";
 
-type Snapshot = Pick<Stats, "mtimeMs" | "size"> &
-  Partial<Pick<Stats, "ctimeMs" | "ino">>;
+type Snapshot = Pick<Stats, "mtimeMs" | "size">;
 
 /** One guard per observer. A later event, including deletion, owns the path. */
 export function createWriteGuard(
@@ -26,38 +25,18 @@ export function createWriteGuard(
 ) {
   type Check = { since: number; wake?: () => void };
   const checking = new Map<string, Check>();
-  // A truncate and its write can produce a second notification 50 ms
-  // later with the same final stats. Never infer this from size alone,
-  // or on a filesystem with coarse change times. Forget on unlink.
-  const recent = new Map<string, { at: number; stamp: string }>();
-  function replay(path: string, file: Snapshot) {
-    const last = recent.get(path);
-    if (!file.ino || !file.ctimeMs || Number.isInteger(file.ctimeMs)) {
-      recent.delete(path);
-      return false;
-    }
-    const at = clock.now();
-    const stamp = [file.ino, file.ctimeMs, file.mtimeMs, file.size].join("/");
-    if (last?.stamp === stamp && at - last.at < MOVING_MS) return true;
-    recent.set(path, { at, stamp });
-    return false;
-  }
   function cancel(path: string) {
     checking.get(path)?.wake?.();
     checking.delete(path);
   }
   return {
-    cancel(path: string) {
-      recent.delete(path);
-      cancel(path);
-    },
+    cancel,
     close() {
-      recent.clear();
       for (const path of checking.keys()) cancel(path);
     },
     async write(
       path: string,
-      stats: Pick<Stats, "mtimeMs" | "size"> | undefined,
+      stats: Snapshot | undefined,
       ready: (since: number) => unknown,
     ) {
       const since = checking.get(path)?.since ?? clock.now();
@@ -81,7 +60,8 @@ export function createWriteGuard(
           wait = MOVING_MS;
         if (wait <= 0 || age >= EMPTY_MS) {
           checking.delete(path);
-          if (current && replay(path, current)) return;
+          // Matching stats can still describe different bytes written in
+          // one clock tick. Only coalesce edits that still await a build.
           return ready(since);
         }
         if (current) previous = current;

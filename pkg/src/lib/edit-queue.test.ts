@@ -263,7 +263,7 @@ it("stops checking a moving file at the deadline measured from the first event",
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it("ignores a replay of the same precise file stamp but keeps a rewrite and a replacement", async () => {
+it("delivers a possible replay as well as rewrites and replacements", async () => {
   let file = { size: 30, mtimeMs: 1.25, ctimeMs: 1.25, ino: 1 };
   const guard = createWriteGuard(undefined, async () => file);
   const ready = vi.fn();
@@ -271,7 +271,7 @@ it("ignores a replay of the same precise file stamp but keeps a rewrite and a re
   await save();
   await vi.advanceTimersByTimeAsync(50);
   await save();
-  expect(ready).toHaveBeenCalledOnce();
+  expect(ready).toHaveBeenCalledTimes(2);
   file = { ...file, ctimeMs: 1.75 };
   await save();
   file = { ...file, ino: 2 };
@@ -280,11 +280,11 @@ it("ignores a replay of the same precise file stamp but keeps a rewrite and a re
   await save();
   await vi.advanceTimersByTimeAsync(100);
   await save();
-  expect(ready).toHaveBeenCalledTimes(5);
+  expect(ready).toHaveBeenCalledTimes(6);
   file = { ...file, ctimeMs: 2 };
   await save();
   await save();
-  expect(ready).toHaveBeenCalledTimes(7);
+  expect(ready).toHaveBeenCalledTimes(8);
 });
 
 it("keeps the first three neighbors in the shortest gather", async () => {
@@ -311,3 +311,28 @@ it("switches from the replay delay to the group delay when a different path join
   await vi.advanceTimersByTimeAsync(6);
   expect(build).toHaveBeenCalledTimes(2);
 });
+
+it.each([1, 50])(
+  "builds both versions when notifications %i ms apart share inode, size, mtime and ctime",
+  async (gap) => {
+    const file = { size: 1, mtimeMs: 1.25, ctimeMs: 1.25, ino: 1 };
+    const guard = createWriteGuard(undefined, async () => ({ ...file }));
+    let bytes = "A";
+    const built: string[] = [];
+    const queue = createEditQueue(async () => {
+      built.push(bytes);
+    });
+    const save = () =>
+      guard.write("book", file, (since) =>
+        queue.enqueue("book", "change", since),
+      );
+    await save();
+    expect(built).toEqual(["A"]);
+    await vi.advanceTimersByTimeAsync(gap);
+    bytes = "B";
+    const second = save();
+    await vi.advanceTimersByTimeAsync(60);
+    await second;
+    expect(built).toEqual(["A", "B"]);
+  },
+);
