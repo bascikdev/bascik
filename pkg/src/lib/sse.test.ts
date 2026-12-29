@@ -87,6 +87,23 @@ describe("SseManager", () => {
     }
   });
 
+  it("suppresses the age frame only for a document already served with the latest assets", () => {
+    try {
+      recordStaticAssetChange(1);
+      const fresh = makeMockRes();
+      sseManager.addClient(fresh.mockRes, "/", "7", undefined, "1");
+      expect(fresh.writes).toEqual([
+        `data: connected 7 boot=${sseManager.boot}\n\n`,
+      ]);
+      recordStaticAssetChange(2);
+      const missed = makeMockRes();
+      sseManager.addClient(missed.mockRes, "/", "7", undefined, "1");
+      expect(missed.writes[1]).toMatch(/^data: assets /);
+    } finally {
+      resetStaticAssetChangeForTesting();
+    }
+  });
+
   it("rounds the static asset age down, never below zero", () => {
     resetStaticAssetChangeForTesting();
     try {

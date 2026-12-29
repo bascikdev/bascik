@@ -64,6 +64,10 @@ export interface SseManagerOptions {
  */
 let lastStaticAssetChangeAt: number | null = null;
 
+/** Opaque to the browser. Equal means no asset changed since the HTML response. */
+export const staticAssetVersion = (): string | null =>
+  lastStaticAssetChangeAt === null ? null : String(lastStaticAssetChangeAt);
+
 export const recordStaticAssetChange = (now = performance.now()): void => {
   lastStaticAssetChangeAt = now;
 };
@@ -135,6 +139,7 @@ export class SseManager {
     openPagePath?: string | null,
     version?: string | null,
     showsErrorsOf: SseClient["showsErrorsOf"] = () => true,
+    loadedAssets?: string | null,
   ): SseClient | null {
     if (this.destroyed) {
       return null;
@@ -189,7 +194,8 @@ export class SseManager {
     // Then how long ago the static assets last changed, so a page that began
     // loading before that change reloads (see recordStaticAssetChange).
     const assetAge = staticAssetChangeAgeMs();
-    if (assetAge !== null) this.send(client, `data: assets ${assetAge}\n\n`);
+    if (assetAge !== null && loadedAssets !== staticAssetVersion())
+      this.send(client, `data: assets ${assetAge}\n\n`);
 
     return client;
   }
