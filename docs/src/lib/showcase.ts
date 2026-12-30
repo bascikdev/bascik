@@ -4,6 +4,11 @@ import { demoImage, renderMdRange } from "./md-renderer.ts";
 
 export const SHOWCASE_SITES = [
   { slug: "rinsesoft", name: "Rinsesoft", url: "https://rinsesoft.com" },
+  {
+    slug: "rinsesoft-racing",
+    name: "Rinsesoft Racing",
+    url: "https://rinsesoftracing.com",
+  },
   { slug: "wdz", name: "WDZ", url: "https://wdz.dev" },
   {
     slug: "sunridge",
