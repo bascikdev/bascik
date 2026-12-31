@@ -44,14 +44,14 @@ yarn docs:coverage                   # unit and integration tests with coverage 
 The `/showcase` page and homepage preview share the site list in
 `src/lib/showcase.ts` and descriptions in `content/showcase.md`. The homepage
 features Lateral EMDR and Bascik Shop; the full showcase also includes Rinsesoft,
-WDZ, Sunridge Counseling, Outside The Session, DGCO, Fraktul, and Bascik itself.
+Rinsesoft Racing, WDZ, Sunridge Counseling, Outside The Session, DGCO, and Fraktul.
 New submissions arrive through `.github/ISSUE_TEMPLATE/showcase.yml`.
 
 Capture public homepage screenshots with the existing recording script:
 
 ```sh
 # from docs/, using Node 26
-node scripts/capture-demos.ts showcase-rinsesoft showcase-wdz showcase-sunridge showcase-outside-the-session showcase-dgco showcase-lateral showcase-fraktul showcase-bascik-shop
+node scripts/capture-demos.ts showcase-rinsesoft showcase-rinsesoft-racing showcase-wdz showcase-sunridge showcase-outside-the-session showcase-dgco showcase-lateral showcase-fraktul showcase-bascik-shop
 ```
 
 Screenshots are committed WebP images, not fetched during builds. Keep them free

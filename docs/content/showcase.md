@@ -4,7 +4,7 @@ Made with Bascik: real websites built with HTML components, scoped styles, and z
 
 ## New tool. Familiar output.
 
-Choosing a new tool for a production site is a real decision. Bascik is already in production on business websites, a CPA and business consulting firm, an online counseling practice, a consulting practice for therapists, a SaaS product with a server-rendered dashboard, an open-source project, and an online shop. The sites below show it at work.
+Choosing a new tool for a production site is a real decision. Bascik is already in production on business websites, a CPA and business consulting firm, an online counseling practice, a consulting practice for therapists, a SaaS product with a server-rendered dashboard, an open-source project, a racing program, and an online shop. The sites below show it at work.
 
 You do not have to take the compiler's output on faith. Bascik ships HTML, JavaScript, and CSS to the browser. [Turn off minification](/configuration#minify-byominifier) to inspect the generated files yourself, then use the browser's developer tools to see what is actually running.
 
@@ -14,7 +14,11 @@ Bascik itself is checked with [unit, integration, and end-to-end tests](/interna
 
 ### Rinsesoft
 
-A process and technology firm that helps owners and executive teams replace manual, people-dependent operations with systems the company owns.
+A process and technology firm for growing companies. It finds what is holding a business back, then builds the systems that take it where the owner wants to go.
+
+### Rinsesoft Racing
+
+A racing program with a Spec Boxster, ChampCar endurance races, and a vintage 911 being built in the garage. The site has onboard video, build episodes, and the season schedule.
 
 ### WDZ
 

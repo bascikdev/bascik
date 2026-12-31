@@ -2,6 +2,11 @@ import { test, expect } from "@playwright/test";
 
 const sites = [
   { slug: "rinsesoft", name: "Rinsesoft", url: "https://rinsesoft.com" },
+  {
+    slug: "rinsesoft-racing",
+    name: "Rinsesoft Racing",
+    url: "https://rinsesoftracing.com",
+  },
   { slug: "wdz", name: "WDZ", url: "https://wdz.dev" },
   {
     slug: "sunridge-counseling",
@@ -172,7 +177,9 @@ for (const width of [1440, 390]) {
       expect(card.x + card.width).toBeLessThanOrEqual(width);
     }
     const link = cards
-      .filter({ has: page.getByRole("heading", { name: "Rinsesoft" }) })
+      .filter({
+        has: page.getByRole("heading", { name: "Rinsesoft", exact: true }),
+      })
       .getByTestId("showcase-card-link");
     await link.focus();
     await expect(link).toBeFocused();
