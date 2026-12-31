@@ -1,0 +1,31 @@
+<style>
+  /* Three 128px buttons and two 8px gaps: 400px, so the row wraps in a
+     window under 400px wide. */
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  /* Styled, so the only finding here is the wrap (not default-control). */
+  .actions button {
+    width: 128px;
+    min-height: 32px;
+    border: 1px solid #5b616e;
+    border-radius: 6px;
+    background: #ffffff;
+    font: inherit;
+  }
+  @media (min-width: 600px) {
+    .actions {
+      padding-block: 8px;
+    }
+  }
+</style>
+<menu class="actions" data-testid="review-actions">
+  <li><button type="button">Save draft</button></li>
+  <li><button type="button">Preview</button></li>
+  <li><button type="button">Publish</button></li>
+</menu>

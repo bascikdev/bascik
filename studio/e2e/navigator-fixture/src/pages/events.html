@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Events · Larkspur Books</title>
+    <meta name="description" content="Readings and signings this month." />
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <site-header />
+    <main>
+      <h1>Events</h1>
+      <p class="lede">Readings, signings and the Thursday circle.</p>
+      <script data-bascik-server type="text/typescript">
+        import { html } from "@bascik/bascik/html";
+        // Made for each visit: the next event from today.
+        export default () =>
+          html`<p class="date">Next: the Thursday reading circle, 7 pm.</p>`;
+      </script>
+    </main>
+  </body>
+</html>

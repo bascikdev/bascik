@@ -1,0 +1,72 @@
+/* Larkspur Books: ink on warm paper, a larkspur blue for links and the
+   one action, a serif for headings. */
+:root {
+  color-scheme: light;
+  --paper: #f7f2e9;
+  --ink: #1f1b16;
+  --muted: #5d554b;
+  --larkspur: #3b4fa0;
+  --rule: #dcd2c2;
+  --card: #fffdf8;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --space: 1rem;
+  --measure: 68rem;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.0625rem / 1.6 var(--sans);
+}
+main {
+  max-inline-size: var(--measure);
+  margin-inline: auto;
+  padding: calc(var(--space) * 3) var(--space);
+}
+h1,
+h2,
+h3 {
+  font-family: var(--serif);
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+h1 {
+  margin: 0 0 var(--space);
+  font-size: clamp(2.25rem, 5vw, 3.75rem);
+}
+a {
+  color: var(--larkspur);
+}
+.lede {
+  max-inline-size: 38rem;
+  color: var(--muted);
+  font-size: 1.25rem;
+}
+.shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
+  gap: calc(var(--space) * 1.5);
+  margin: calc(var(--space) * 2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.post-list {
+  display: grid;
+  gap: calc(var(--space) * 1.5);
+  margin: calc(var(--space) * 2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.post-list a {
+  font-family: var(--serif);
+  font-size: 1.5rem;
+  text-decoration: none;
+}
+.date {
+  color: var(--muted);
+  font-size: 0.875rem;
+}

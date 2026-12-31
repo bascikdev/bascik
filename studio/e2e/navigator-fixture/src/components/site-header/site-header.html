@@ -1,0 +1,48 @@
+<!-- site-header: the shop's name and its links, on every page. -->
+<style>
+  .header {
+    border-block-end: 1px solid var(--rule);
+    background: var(--card);
+  }
+  .inner {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+    max-inline-size: var(--measure);
+    margin-inline: auto;
+    padding: 1rem;
+  }
+  .name {
+    margin-inline-end: auto;
+    color: var(--ink);
+    font: 700 1.375rem / 1 var(--serif);
+    text-decoration: none;
+  }
+  .links {
+    display: flex;
+    gap: 1.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .links a {
+    color: var(--ink);
+    text-decoration: none;
+  }
+  @media (max-width: 560px) {
+    .links {
+      display: none;
+    }
+  }
+</style>
+<header class="header" data-testid="site-header">
+  <div class="inner">
+    <a class="name" href="/">Larkspur Books</a>
+    <ul class="links">
+      <li><a href="/shelves/fiction">Fiction</a></li>
+      <li><a href="/journal/">Journal</a></li>
+      <li><a href="/events">Events</a></li>
+      <li><a href="/about">About</a></li>
+    </ul>
+  </div>
+</header>

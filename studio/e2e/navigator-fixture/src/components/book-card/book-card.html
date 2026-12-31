@@ -1,0 +1,24 @@
+<!-- book-card: a book on a shelf, its title and author. -->
+<style>
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 1.25rem;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    background: var(--card);
+  }
+  .title {
+    margin: 0;
+    font: 600 1.25rem / 1.2 var(--serif);
+  }
+  .author {
+    margin: 0;
+    color: var(--muted);
+  }
+</style>
+<li class="card" data-testid="book-card">
+  <h3 class="title" data-bascik-prop-title>Untitled</h3>
+  <p class="author" data-bascik-prop-author>Unknown author</p>
+</li>

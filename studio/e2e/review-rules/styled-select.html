@@ -1,0 +1,86 @@
+<!doctype html>
+<!-- Selects for the select-arrow rule. Found: the one given padding and a
+     border that still has the browser's arrow. Not found: the one that
+     draws its own chevron (appearance: none), the untouched one, the one
+     with only its font changed, and the list boxes (multiple, size 4),
+     which have no arrow. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Selects</title>
+    <style>
+      label {
+        display: grid;
+        gap: 0.25rem;
+        justify-items: start;
+        margin-block: 1rem;
+      }
+      .styled {
+        padding: 0.5rem 0.75rem;
+        border: 1px solid #5b616e;
+        border-radius: 0.5rem;
+        background-color: #fff;
+        font: inherit;
+      }
+      .chevron {
+        padding-right: 2.5rem;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%231b1d21' stroke-width='1.5'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right 0.75rem center;
+        background-size: 1rem;
+        appearance: none;
+      }
+      .font-only {
+        font: inherit;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Order</h1>
+      <label>
+        Format
+        <select class="styled" name="format">
+          <option>Hardcover</option>
+          <option>Paperback</option>
+        </select>
+      </label>
+      <label>
+        Edition
+        <select class="styled chevron" name="edition">
+          <option>First edition</option>
+          <option>Second edition</option>
+        </select>
+      </label>
+      <label>
+        Language
+        <select name="language">
+          <option>English</option>
+          <option>French</option>
+        </select>
+      </label>
+      <label>
+        Binding
+        <select class="font-only" name="binding">
+          <option>Sewn</option>
+          <option>Glued</option>
+        </select>
+      </label>
+      <label>
+        Genres
+        <select class="styled" name="genres" multiple>
+          <option>Fiction</option>
+          <option>History</option>
+        </select>
+      </label>
+      <label>
+        Shelf
+        <select class="styled" name="shelf" size="4">
+          <option>Upper</option>
+          <option>Lower</option>
+        </select>
+      </label>
+    </main>
+  </body>
+</html>

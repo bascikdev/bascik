@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Skip link that fades out</title>
+    <meta
+      name="description"
+      content="A page whose skip link fades out on a wide window, where nobody can read it once it has focus."
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        margin: 0;
+        padding: 1rem;
+        font-family: system-ui, sans-serif;
+      }
+      main {
+        max-width: 40rem;
+        margin-inline: auto;
+      }
+      .skip {
+        display: inline-block;
+        padding: 0.5rem 1rem;
+        background: #2457d6;
+        color: #ffffff;
+        transition: all 0.3s;
+      }
+      @media (min-width: 800px) {
+        .skip {
+          opacity: 0;
+          color: #2457d6;
+        }
+        .skip:focus {
+          opacity: 1;
+        }
+      }
+      p a {
+        color: light-dark(#0b3d91, #8ab0ff);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a class="skip" href="#main">Skip to content</a>
+    </header>
+    <main id="main">
+      <h1>Books this month</h1>
+      <p>Grace Lin's <a href="/">Refactoring the Monolith</a> is back.</p>
+    </main>
+  </body>
+</html>

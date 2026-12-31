@@ -1,0 +1,452 @@
+<!-- The starter site's home page as Bascik rendered it on 11 Dec 2026, with
+     its global stylesheet inlined and the dev server's scripts taken out: the
+     header that shows every link and wraps "Dark theme" onto a second row at
+     390px. Kept as it was, to test the review's nav-no-collapse and
+     default-control rules against, whatever the starter becomes. -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <!-- @bascik
+Shared head markup for every page: charset, viewport, the saved theme, the global stylesheet, and icons. Put it first in <head>, then add each page's own title and description (the seo() helper in src/lib/seo.ts writes both):
+
+  <head>
+    <site-head />
+    <title>About - Example Site</title><meta name="description" content="..." /><meta property="og:type" content="website" /><meta property="og:title" content="About - Example Site" /><meta property="og:description" content="..." /><meta name="twitter:card" content="summary" />
+  </head>
+-->
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="theme-color"
+      content="#ffffff"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#121316"
+      media="(prefers-color-scheme: dark)"
+    />
+    <!-- @bascik
+Applies the saved light or dark theme before first paint. Place it in <head> of every page so there is no flash of the wrong theme; its script stays in <head> and runs before the body renders. Pairs with <theme-toggle />.
+-->
+    <!-- Tells the browser both schemes are supported before any CSS loads, so form controls and the canvas match. -->
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        try {
+          const theme = localStorage.getItem("theme");
+          if (theme === "light" || theme === "dark")
+            document.documentElement.setAttribute("data-theme", theme);
+        } catch {
+          // Storage can be unavailable (private mode, blocked cookies). The operating system theme then applies.
+        }
+      })();
+      //# sourceURL=../components/theme-init/theme-init.html
+    </script>
+
+    <style>
+      /* src/pages/css/styles.css: the global stylesheet. Design tokens, base element styles, and a few global helpers.
+   Components consume these tokens with var(--token). Because components never declare them, Bascik leaves the
+   var() references unscoped and they resolve here. Link it from the shared head component:
+   <link rel="stylesheet" href="/css/styles.css" />  (or list it in assets.inlineStyles to inject it into every page's <head> instead, and drop the <link>). */
+
+      :root {
+        /* light-dark() picks the first value in light mode and the second in dark mode, following color-scheme. */
+        color-scheme: light dark;
+
+        --color-bg: light-dark(#ffffff, #121316);
+        --color-surface: light-dark(#f4f5f7, #1c1e22);
+        --color-text: light-dark(#1b1d21, #e8e9ec);
+        --color-muted: light-dark(#5b616e, #a2a8b4);
+        --color-border: light-dark(#d9dce1, #33363d);
+        --color-accent: light-dark(#2457d6, #8ab0ff);
+        --color-accent-contrast: light-dark(#ffffff, #0b1530);
+        --color-danger: light-dark(#b42318, #ff8a80);
+
+        --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+        --space-1: 0.25rem;
+        --space-2: 0.5rem;
+        --space-3: 1rem;
+        --space-4: 1.5rem;
+        --space-5: 2.5rem;
+        --space-6: 4rem;
+
+        --radius: 0.5rem;
+        --content-width: 70rem;
+        --measure: 65ch;
+      }
+
+      /* Explicit choices from a theme toggle. Without data-theme the operating system setting applies. */
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--color-bg);
+        color: var(--color-text);
+        font-family: var(--font-sans);
+        line-height: 1.6;
+      }
+
+      img,
+      svg,
+      video {
+        display: block;
+        max-width: 100%;
+        height: auto;
+      }
+
+      a {
+        color: var(--color-accent);
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 2px;
+      }
+
+      code,
+      pre {
+        font-family: var(--font-mono);
+      }
+
+      /* Global helpers. Components that use these class names without defining them get them unscoped. */
+      .container {
+        width: min(100% - 2 * var(--space-3), var(--content-width));
+        margin-inline: auto;
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+          scroll-behavior: auto !important;
+        }
+      }
+    </style>
+    <title>Example Site - Fast pages, plain HTML</title>
+    <meta
+      name="description"
+      content="Example Site builds fast, accessible websites from plain HTML, CSS, and a little JavaScript."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Example Site - Fast pages, plain HTML" />
+    <meta
+      property="og:description"
+      content="Example Site builds fast, accessible websites from plain HTML, CSS, and a little JavaScript."
+    />
+    <meta property="og:site_name" content="Example Site" />
+    <meta name="twitter:card" content="summary" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "Example Site"
+      }
+    </script>
+
+    <style>
+      .bascik__site-header__skip-link {
+        position: absolute;
+        top: -10rem;
+        left: var(--space-3, 1rem);
+        z-index: 100;
+        padding: var(--space-2, 0.5rem) var(--space-3, 1rem);
+        background: var(--color-accent, #2457d6);
+        color: var(--color-accent-contrast, #ffffff);
+      }
+
+      .bascik__site-header__skip-link:focus {
+        top: var(--space-3, 1rem);
+      }
+
+      .bascik__site-header__header {
+        border-bottom: 1px solid var(--color-border, currentColor);
+      }
+
+      .bascik__site-header__bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-3, 1rem);
+        max-width: var(--content-width, 70rem);
+        margin-inline: auto;
+        padding: var(--space-3, 1rem);
+      }
+
+      .bascik__site-header__brand {
+        margin-right: auto;
+        color: inherit;
+        font-weight: 700;
+        text-decoration: none;
+      }
+
+      .bascik__site-header__header .bascik__site-header__nav-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-3, 1rem);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .bascik__site-header__nav-list .b_el_site-header_li {
+        margin: 0;
+      }
+
+      .bascik__site-header__nav-list .b_el_site-header_a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      .bascik__site-header__nav-list .b_el_site-header_a[aria-current] {
+        color: var(--color-accent, inherit);
+        text-decoration: underline;
+        text-underline-offset: 0.3em;
+      }
+      .bascik__theme-toggle__toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-2, 0.5rem);
+        padding: var(--space-1, 0.25rem) var(--space-2, 0.5rem);
+        border: 1px solid var(--color-border, currentColor);
+        border-radius: var(--radius, 0.5rem);
+        background: var(
+          --color-surface,
+          color-mix(in srgb, currentColor 8%, transparent)
+        );
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+
+      .bascik__theme-toggle__toggle[hidden] {
+        display: none;
+      }
+      .bascik__site-footer__footer {
+        margin-top: var(--space-6, 4rem);
+        border-top: 1px solid var(--color-border, currentColor);
+        color: var(--color-muted, inherit);
+        font-size: 0.9rem;
+      }
+
+      .bascik__site-footer__row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-3, 1rem);
+        max-width: var(--content-width, 70rem);
+        margin-inline: auto;
+        padding: var(--space-4, 1.5rem) var(--space-3, 1rem);
+      }
+
+      .bascik__site-footer__footer .bascik__site-footer__links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-3, 1rem);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .bascik__site-footer__links .b_el_site-footer_li {
+        margin: 0;
+      }
+
+      .bascik__site-footer__links .b_el_site-footer_a {
+        color: inherit;
+      }
+
+      .bascik__site-footer__footer .bascik__site-footer__copyright {
+        margin: 0;
+      }
+    </style>
+  </head>
+
+  <body>
+    <!-- @bascik
+A site header: a skip link, the site name, and the main navigation, with the current page marked at build time. The links live in links.ts next to this file. Every page needs <main id="main"> for the skip link.
+@prop name - Site name, linking to the home page. Defaults to "Example Site".
+@slot default - Controls at the end of the bar, such as a theme toggle. Optional.
+-->
+
+    <!-- The skip link is the header's first child, so it is the first stop in the Tab order and the <header> is the
+     component's one root (a data-testid or class on <site-header> lands on it). -->
+    <header class="bascik__site-header__header" data-testid="site-header">
+      <a
+        class="bascik__site-header__skip-link b_el_site-header_a"
+        href="#main"
+        data-testid="site-header-skip-link"
+        >Skip to content</a
+      >
+      <div class="bascik__site-header__bar">
+        <a class="bascik__site-header__brand b_el_site-header_a" href="/"
+          ><span>Example Site</span></a
+        >
+        <nav aria-label="Site" data-testid="site-header-nav">
+          <ul class="bascik__site-header__nav-list">
+            <li class="b_el_site-header_li">
+              <a class="b_el_site-header_a" href="/" aria-current="page"
+                >Home</a
+              >
+            </li>
+            <li class="b_el_site-header_li">
+              <a class="b_el_site-header_a" href="/about">About</a>
+            </li>
+            <li class="b_el_site-header_li">
+              <a class="b_el_site-header_a" href="/blog/">Blog</a>
+            </li>
+            <li class="b_el_site-header_li">
+              <a class="b_el_site-header_a" href="/contact">Contact</a>
+            </li>
+          </ul>
+        </nav>
+        <!-- @bascik
+A button that switches between light and dark themes and remembers the choice. Needs <theme-init /> in <head> and the color-scheme rules in styles.css. Hidden until its script runs.
+-->
+
+        <button
+          class="bascik__theme-toggle__toggle"
+          id="bascik__theme-toggle__eaf52fa8__toggle"
+          type="button"
+          data-testid="theme-toggle"
+          hidden
+        >
+          Dark theme
+        </button>
+        <script>
+          (function () {
+            // aria-pressed tells assistive technology whether dark theme is on; the label stays the same.
+            const toggle = document.getElementById(
+              "bascik__theme-toggle__eaf52fa8__toggle",
+            );
+            const media = matchMedia("(prefers-color-scheme: dark)");
+            const preview = toggle.closest("[data-demo-theme]");
+            const themeTarget = preview ?? document.documentElement;
+            const themeAttribute = preview ? "data-demo-theme" : "data-theme";
+            const storageKey = preview ? "theme-demo" : "theme";
+
+            if (preview) {
+              try {
+                const savedTheme = localStorage.getItem(storageKey);
+                if (savedTheme === "light" || savedTheme === "dark")
+                  preview.setAttribute(themeAttribute, savedTheme);
+              } catch {
+                // The preview keeps its default theme when storage is unavailable.
+              }
+            }
+
+            const current = () =>
+              themeTarget.getAttribute(themeAttribute) ??
+              (media.matches ? "dark" : "light");
+
+            const render = () => {
+              toggle.setAttribute("aria-pressed", String(current() === "dark"));
+            };
+
+            toggle.addEventListener("click", () => {
+              const next = current() === "dark" ? "light" : "dark";
+              themeTarget.setAttribute(themeAttribute, next);
+              try {
+                localStorage.setItem(storageKey, next);
+              } catch {
+                // Not persisted when storage is unavailable; the choice still applies here.
+              }
+              render();
+              // Other components can react without reaching into this one.
+              toggle.dispatchEvent(
+                new CustomEvent("theme-change", {
+                  bubbles: true,
+                  detail: { theme: next },
+                }),
+              );
+            });
+
+            media.addEventListener("change", render);
+            // Stay in sync when another toggle, or any other script, changes the theme.
+            new MutationObserver(render).observe(themeTarget, {
+              attributes: true,
+              attributeFilter: [themeAttribute],
+            });
+            render();
+            toggle.hidden = false;
+          })();
+          //# sourceURL=../components/theme-toggle/theme-toggle.html
+        </script>
+      </div>
+    </header>
+
+    <main id="main" class="container" data-testid="home-main">
+      <h1>Fast pages, plain HTML</h1>
+      <p>
+        Replace this copy with what the site is for, who it is for, and the one
+        thing a visitor should do next.
+      </p>
+      <p><a href="/about">Learn more about us</a></p>
+    </main>
+    <!-- @bascik
+A site footer: secondary links and a copyright line. The links live in links.ts next to this file, and the year is written at build time, so the footer ships no JavaScript.
+@prop name - Copyright holder. Defaults to "Example Site".
+-->
+
+    <footer class="bascik__site-footer__footer" data-testid="site-footer">
+      <div class="bascik__site-footer__row">
+        <nav aria-label="Footer" data-testid="site-footer-nav">
+          <ul class="bascik__site-footer__links">
+            <li class="b_el_site-footer_li">
+              <a class="b_el_site-footer_a" href="/about">About</a>
+            </li>
+            <li class="b_el_site-footer_li">
+              <a class="b_el_site-footer_a" href="/blog/">Blog</a>
+            </li>
+            <li class="b_el_site-footer_li">
+              <a class="b_el_site-footer_a" href="/feed.xml">Feed</a>
+            </li>
+            <li class="b_el_site-footer_li">
+              <a class="b_el_site-footer_a" href="/contact">Contact</a>
+            </li>
+          </ul>
+        </nav>
+        <p class="bascik__site-footer__copyright">
+          &copy; 2026
+          <span>Example Site</span>
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>

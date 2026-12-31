@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Journal · Larkspur Books</title>
+    <meta name="description" content="News and notes from the shop." />
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <site-header />
+    <main>
+      <h1>Journal</h1>
+      <p class="lede">News and notes from the shop.</p>
+      <ul class="post-list">
+        <script data-bascik-build type="text/typescript">
+          import { html } from "@bascik/bascik/html";
+          import { posts } from "@/lib/journal.ts";
+          export default () =>
+            html`${posts().map(
+              (post) =>
+                html`<li>
+                  <a href="/journal/${post.slug}/">${post.title}</a>
+                  <p class="date">${post.date}</p>
+                </li>`,
+            )}`;
+        </script>
+      </ul>
+    </main>
+  </body>
+</html>

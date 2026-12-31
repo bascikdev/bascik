@@ -5,6 +5,7 @@ type Workspace =
   | "docs"
   | "skills"
   | "extension"
+  | "studio"
   | "adapter-cloudflare"
   | "adapter-netlify";
 

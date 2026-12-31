@@ -1,0 +1,104 @@
+<!doctype html>
+<!-- A page with no cap on its content, as it falls apart on a very wide
+     screen: its paragraph runs the whole window (long-line), and its heading,
+     its two-column band and its form sit against the window's edges
+     (edge-content). Under 2560px neither rule judges it. Its header and its
+     ticker run edge to edge on purpose and are not judged. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>No content cap</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        color: #1b1d21;
+      }
+      a {
+        color: #1d4f00;
+      }
+      .bar {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 1rem;
+      }
+      main {
+        padding: 1rem;
+      }
+      .band {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 2rem;
+      }
+      .ticker {
+        overflow: hidden;
+      }
+      .ticker p {
+        width: max-content;
+        margin: 0;
+        white-space: nowrap;
+      }
+      form {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+      }
+      input {
+        min-height: 2.75rem;
+        padding: 0 0.75rem;
+        border: 1px solid #5b616e;
+        border-radius: 0.5rem;
+        font: inherit;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="bar" data-testid="site-header">
+      <a href="/" data-testid="site-header-brand">Corner Bookshop</a>
+      <a href="/about" data-testid="site-header-about">About</a>
+    </header>
+    <main data-testid="uncapped-main">
+      <h1>Books this month</h1>
+      <p class="long">
+        Grace Lin spent two years taking one large program apart, and
+        Refactoring the Monolith is her account of it: which seams she cut
+        first, which she left alone, what she measured before and after each
+        cut, and the three times she put a piece back. Ada Okafor's Practical
+        Type Systems is the other book on the front table this month, a short
+        and patient walk from the types every programmer already uses to the
+        ones that catch a whole class of mistakes before the program runs, with
+        exercises at the end of each chapter and answers at the back.
+      </p>
+      <div class="band">
+        <p class="left">Open every day from nine.</p>
+        <p class="right">Twelve Mill Lane.</p>
+      </div>
+      <div class="ticker">
+        <p>
+          New this week: Refactoring the Monolith. New this week: Practical Type
+          Systems. New this week: Refactoring the Monolith. New this week:
+          Practical Type Systems. New this week: Refactoring the Monolith. New
+          this week: Practical Type Systems. New this week: Refactoring the
+          Monolith. New this week: Practical Type Systems. New this week:
+          Refactoring the Monolith. New this week: Practical Type Systems. New
+          this week: Refactoring the Monolith. New this week: Practical Type
+          Systems. New this week: Refactoring the Monolith. New this week:
+          Practical Type Systems. New this week: Refactoring the Monolith. New
+          this week: Practical Type Systems. New this week: Refactoring the
+          Monolith. New this week: Practical Type Systems. New this week:
+          Refactoring the Monolith. New this week: Practical Type Systems. New
+          this week: Refactoring the Monolith. New this week: Practical Type
+          Systems. New this week: Refactoring the Monolith. New this week:
+          Practical Type Systems.
+        </p>
+      </div>
+      <form data-testid="uncapped-search">
+        <label for="search">Search the shelf</label>
+        <input id="search" type="search" data-testid="uncapped-search-field" />
+      </form>
+    </main>
+  </body>
+</html>
