@@ -233,7 +233,7 @@ The E2E suite supports four Bascik server modes plus three exec lanes and two ad
 
    `yarn adapter:nf:demo:test` runs the same suite against the dedicated HTTPS project; its exact foreign-origin 403 check is hosted-only because Netlify Dev 27.14.2 retries function 403s as static paths and returns 404. Identity, OAuth, databases and payments are not covered. The adapter's Vitest parity test separately compares a real CLI build, called in-process, with `bascik --server`.
 
-Each of the four main lanes also serves `e2e/base-fixture/`, a second project with its own config: it deploys under `base: "/sub/"` and opts in to `scoping.attributes.name`, which `pkg/e2e` itself leaves at the default (off). Its specs are `BASE_FIXTURE_SPECS` in each config (`base-serving.test.ts`, `base-name-scoping.test.ts`).
+Each of the four main lanes also serves `e2e/base-fixture/`, a second project with its own config: it deploys under `base: "/sub/"` and opts in to `scoping.attributes.name`, which `pkg/e2e` itself leaves at the default (off), and has no custom minifier. Its specs are `BASE_FIXTURE_SPECS` in each config (`base-serving.test.ts`, `base-name-scoping.test.ts`, `base-raw-text-end.test.ts`).
 
 Every port across the four main lanes, the exec lanes, the docs e2e (8080) and the adapter e2e lanes (Cloudflare 9876, Netlify 9877/9878) is distinct.
 
@@ -377,8 +377,6 @@ export default defineConfig({
             "src/**/*.linear-time.test.ts",
           ],
           env: { BASCIK_VERIFY_SCOPING_TEMPLATES: "1" },
-          // Whether the run collects coverage, for calibrated cost ratios.
-          globalSetup: ["./vitest.coverage-setup.ts"],
         },
       },
       {
@@ -388,7 +386,6 @@ export default defineConfig({
           // Projects inherit the root `benchmark.include`; run benchmarks once.
           benchmark: { exclude: ["bench/**"] },
           env: { BASCIK_VERIFY_SCOPING_TEMPLATES: "1" },
-          globalSetup: ["./vitest.coverage-setup.ts"],
         },
       },
       {
@@ -397,7 +394,6 @@ export default defineConfig({
           include: ["src/**/*.linear-time.test.ts"],
           benchmark: { exclude: ["bench/**"] },
           env: { BASCIK_VERIFY_SCOPING_TEMPLATES: "1" },
-          globalSetup: ["./vitest.coverage-setup.ts"],
         },
       },
     ],
@@ -491,14 +487,13 @@ Tests that guard against super-linear work on hostile input (masking, tag and at
 
 - A run too fast to time is repeated within a sample.
 - A growth in the band that load reaches is sampled again.
-- A fixed cost both sizes share is measured as a `baseline` and taken out.
 - A full-size ceiling still fails catastrophic regressions.
 
-Work that a cap keeps linear but slow is checked with `expectCostRatio` against reference work in the same process, with separate limits with and without coverage.
+Component expansion is counted, not timed: a pass repeated for each usage, up to the usage limit, is linear but slow. `expansionWork` counts the characters read and copied.
 
 > **Placement.** A test that measures growth goes in a `*.linear-time.test.ts` file and sets `LINEAR_TIME_TIMEOUT_MS` as its timeout, because Windows counts CPU time in coarse ticks and the check takes seconds there. The helper throws in a test of the `unit` project, and in a test with a shorter timeout.
 
-The language server's tests share the same approach (`lsp/src/linear-time.test.util.ts`), and so do the agent skills' tests (`skills-tests/tests/linear-time.test-helper.ts`, which also throws in the `unit` project).
+The agent skills' tests use the same helper, and the language server's tests share the approach (`lsp/src/linear-time.test.util.ts`).
 
 For architecture ownership, cancellation rules, and timeout surfaces, see [Time Boundaries](/internals/time-boundaries).
 

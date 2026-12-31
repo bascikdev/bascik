@@ -46,18 +46,20 @@ export const cleanupFixture = async (root: string): Promise<void> => {
   await rm(root, { recursive: true, force: true });
 };
 
+/** The CLI, run from source. */
+export const BASCIK_CLI = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../src/index.ts",
+);
+
 /** A single real `bascik --build` against `root`; throws if the CLI fails. */
 export const runRealBuildScriptBuild = async (
   root: string,
   args: string[] = [],
 ): Promise<{ stdout: string; stderr: string }> => {
-  const cli = resolve(
-    dirname(fileURLToPath(import.meta.url)),
-    "../../src/index.ts",
-  );
   const { stdout, stderr } = await execFileAsync(
     process.execPath,
-    [cli, "--build", ...args],
+    [BASCIK_CLI, "--build", ...args],
     {
       cwd: root,
       encoding: "utf8",

@@ -38,17 +38,6 @@ import {
   changedWorkspaces,
   PREVIEW_TEMPLATES,
 } from "../../../.github/scripts/changed-workspaces.mjs";
-import {
-  BOT_LOGIN,
-  MARKER,
-  commentBody,
-  findOpenPullRequests,
-  findStickyComment,
-  run,
-  templatePreviews,
-  upsertComment,
-} from "../../../.github/scripts/preview-comment.mjs";
-
 // WHY: these tests spawn shell and node child processes (the run-lanes stub,
 // the retrying GitHub CLI stub). Under a loaded machine, such as several
 // agents or CI jobs sharing a runner, process startup alone can exceed
@@ -402,282 +391,6 @@ describe("smoke-test", () => {
     await expect(
       smokeTest("ftp://bascik.dev", [{ path: "/", status: 200 }]),
     ).rejects.toThrow(/not an http/);
-  });
-});
-
-describe("preview-comment", () => {
-  const previews = [
-    {
-      label: "Docs",
-      worker: "bascik",
-      url: "https://feature-bascik.example.workers.dev/",
-      paths: ["/", "/components"],
-    },
-    {
-      label: "Demo",
-      worker: "cloudflare-adapter",
-      url: "https://feature-cloudflare-adapter.example.workers.dev",
-      paths: ["/catalog"],
-    },
-  ];
-  const built = {
-    sha: "fc70e85a0123456789abcdef0123456789abcdef",
-    branch: "feature/milk-frother",
-  };
-
-  it("starts with the marker and lists every Preview URL, the branch, and the commit it was built from", () => {
-    const body = commentBody({ ...built, previews, runUrl: "https://run" });
-    expect(body.startsWith(MARKER)).toBe(true);
-    // A push run builds the branch commit itself, not a merge with main.
-    expect(body).toContain(
-      "Built from fc70e85a0123 on `feature/milk-frother`.",
-    );
-    expect(body).not.toContain("merge");
-    expect(body).toContain(
-      "[/components](https://feature-bascik.example.workers.dev/components)",
-    );
-    expect(body).toContain(
-      "[/catalog](https://feature-cloudflare-adapter.example.workers.dev/catalog)",
-    );
-    expect(body).toContain("[Deploy run](https://run)");
-    // Git allows a backtick in a branch name; it must not end the code span.
-    expect(commentBody({ ...built, branch: "odd`name", previews })).toContain(
-      "on `odd'name`.",
-    );
-  });
-
-  it("refuses an empty URL, a non-https URL, a bad SHA, or a missing branch", () => {
-    const withUrl = (url: string) => [{ ...previews[0], url }];
-    expect(() => commentBody({ ...built, previews: withUrl("") })).toThrow(
-      /https/,
-    );
-    expect(() =>
-      commentBody({ ...built, previews: withUrl("http://x.workers.dev") }),
-    ).toThrow(/https/);
-    expect(() =>
-      commentBody({ ...built, previews: withUrl("https://x|y") }),
-    ).toThrow(/https/);
-    expect(() => commentBody({ ...built, sha: "main", previews })).toThrow(
-      /SHA/,
-    );
-    expect(() => commentBody({ ...built, sha: "", previews })).toThrow(/SHA/);
-    expect(() => commentBody({ ...built, branch: " ", previews })).toThrow(
-      /branch name/,
-    );
-    expect(() => commentBody({ ...built, previews: [] })).toThrow(/no Preview/);
-  });
-
-  it("only treats the bot's own marker comment as the sticky one", () => {
-    const comments = [
-      { id: 1, body: `Quoting it: ${MARKER}`, user: { login: BOT_LOGIN } },
-      { id: 2, body: `${MARKER} spoof`, user: { login: "someone" } },
-      { id: 3, body: null, user: null },
-      { id: 4, body: `${MARKER}\nold`, user: { login: BOT_LOGIN } },
-    ];
-    expect(findStickyComment(comments)?.id).toBe(4);
-    expect(findStickyComment(comments.slice(0, 3))).toBeUndefined();
-  });
-
-  /**
-   * A fake GitHub API holding `count` unrelated comments on every pull
-   * request, plus the sticky one at `stickyAt`, and `pulls` as the open pull
-   * requests of any branch.
-   */
-  function fakeGitHub(
-    count: number,
-    stickyAt?: number,
-    pulls: { number: number; head?: { repo: { full_name: string } } }[] = [],
-  ) {
-    const calls: { method: string; url: string; body?: string }[] = [];
-    const comments = Array.from({ length: count }, (_, i) => ({
-      id: i + 1,
-      body: i === stickyAt ? `${MARKER}\nold` : "lgtm",
-      user: { login: i === stickyAt ? BOT_LOGIN : "reviewer" },
-    }));
-    const fetchImpl = (async (url: string, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      calls.push({ method, url, body: init?.body as string | undefined });
-      expect(new Headers(init?.headers).get("authorization")).toBe(
-        "Bearer t0ken",
-      );
-      const parsed = new URL(url);
-      const page = Number(parsed.searchParams.get("page") ?? 1);
-      const json =
-        method !== "GET"
-          ? { id: 999 }
-          : parsed.pathname.endsWith("/pulls")
-            ? pulls
-            : comments.slice((page - 1) * 100, page * 100);
-      return new Response(JSON.stringify(json), { status: 200 });
-    }) as typeof fetch;
-    return { calls, fetchImpl };
-  }
-  const input = {
-    repository: "bascikdev/bascik",
-    issue: 113,
-    token: "t0ken",
-    body: `${MARKER}\nnew`,
-  };
-
-  it("creates the comment when none exists, reading every page first", async () => {
-    const { calls, fetchImpl } = fakeGitHub(150);
-    const result = await upsertComment({ ...input, fetchImpl });
-    expect(result).toEqual({ action: "created", id: 999 });
-    expect(calls.map((call) => call.method)).toEqual(["GET", "GET", "POST"]);
-    expect(calls[2].url).toBe(
-      "https://api.github.com/repos/bascikdev/bascik/issues/113/comments",
-    );
-    expect(JSON.parse(calls[2].body!)).toEqual({ body: input.body });
-  });
-
-  it("updates the sticky comment found on a later page", async () => {
-    const { calls, fetchImpl } = fakeGitHub(150, 120);
-    const result = await upsertComment({ ...input, fetchImpl });
-    expect(result).toEqual({ action: "updated", id: 121 });
-    expect(calls.map((call) => call.method)).toEqual(["GET", "GET", "PATCH"]);
-    expect(calls[2].url).toBe(
-      "https://api.github.com/repos/bascikdev/bascik/issues/comments/121",
-    );
-  });
-
-  it("finds the branch's open pull requests in this repository only", async () => {
-    const { calls, fetchImpl } = fakeGitHub(0, undefined, [
-      { number: 120, head: { repo: { full_name: "bascikdev/bascik" } } },
-      { number: 113, head: { repo: { full_name: "bascikdev/bascik" } } },
-      // GitHub filters by owner already; a stray fork entry is still ignored.
-      { number: 7, head: { repo: { full_name: "someone/bascik" } } },
-    ]);
-    const found = await findOpenPullRequests({
-      repository: "bascikdev/bascik",
-      branch: "feature/milk frother",
-      token: "t0ken",
-      fetchImpl,
-    });
-    expect(found).toEqual([113, 120]);
-    const url = new URL(calls[0].url);
-    expect(url.pathname).toBe("/repos/bascikdev/bascik/pulls");
-    expect(url.searchParams.get("head")).toBe("bascikdev:feature/milk frother");
-    expect(url.searchParams.get("state")).toBe("open");
-    await expect(
-      findOpenPullRequests({
-        repository: "bascikdev/bascik",
-        branch: "",
-        token: "t0ken",
-        fetchImpl,
-      }),
-    ).rejects.toThrow(/branch name/);
-  });
-
-  const env = {
-    GITHUB_TOKEN: "t0ken",
-    GITHUB_REPOSITORY: "bascikdev/bascik",
-    GITHUB_STEP_SUMMARY: "/summary.md",
-    BRANCH: "feature/milk-frother",
-    // github.sha of a push run: the branch commit CI built and tested.
-    SHA: "a18dc30c0123456789abcdef0123456789abcdef",
-    RUN_URL: "https://github.com/bascikdev/bascik/actions/runs/1",
-    DOCS_PREVIEW_URL: "https://feature-bascik.example.workers.dev",
-    DEMO_PREVIEW_URL: "https://feature-cloudflare-adapter.example.workers.dev",
-    NETLIFY_PREVIEW_URL:
-      "https://feature-milk-frother-5c0e2f--bascik-netlify-adapter.netlify.app",
-  };
-
-  it("writes all three URLs to the job summary and succeeds without posting when the branch has no pull request", async () => {
-    const { calls, fetchImpl } = fakeGitHub(0);
-    const summary: [string, string][] = [];
-    const log: string[] = [];
-    const result = await run(env, {
-      fetchImpl,
-      log: (line) => log.push(line),
-      appendSummary: (path, text) => summary.push([path, text]),
-    });
-    expect(result.comments).toEqual([]);
-    expect(calls.map((call) => call.method)).toEqual(["GET"]);
-    expect(summary).toHaveLength(1);
-    expect(summary[0][0]).toBe("/summary.md");
-    expect(summary[0][1]).toContain(env.DOCS_PREVIEW_URL);
-    expect(summary[0][1]).toContain(env.DEMO_PREVIEW_URL);
-    expect(summary[0][1]).toContain(
-      "| Bascik docs (Cloudflare branch preview) | `bascik` | [/](https://feature-bascik.example.workers.dev/)",
-    );
-    expect(summary[0][1]).toContain(
-      "| Cloudflare adapter (branch preview) | `cloudflare-adapter` | [/](https://feature-cloudflare-adapter.example.workers.dev/)",
-    );
-    expect(summary[0][1]).toContain(
-      "| Netlify adapter (branch preview) | `Netlify: bascik-netlify-adapter` | [/](https://feature-milk-frother-5c0e2f--bascik-netlify-adapter.netlify.app/)",
-    );
-    expect(summary[0][1]).toContain(
-      "[/catalog-stream](https://feature-milk-frother-5c0e2f--bascik-netlify-adapter.netlify.app/catalog-stream)",
-    );
-    expect(summary[0][1]).not.toContain("netlify-adapter.bascik.dev");
-    expect(summary[0][1]).toContain("None of them is production.");
-    expect(summary[0][1]).toContain(
-      "hostname prefix is `pr-<number>` (or the branch name when there is no pull request), not the hosting provider",
-    );
-    expect(summary[0][1]).toContain("Built from a18dc30c0123 on");
-    expect(log.join("\n")).toMatch(/No open pull request/);
-  });
-
-  it("names github.sha as the built commit in the comment on the branch's pull request", async () => {
-    const { calls, fetchImpl } = fakeGitHub(3, 1, [
-      { number: 113, head: { repo: { full_name: "bascikdev/bascik" } } },
-    ]);
-    const result = await run(env, {
-      fetchImpl,
-      log: () => {},
-      appendSummary: () => {},
-    });
-    expect(result.comments).toEqual([{ pr: 113, action: "updated", id: 2 }]);
-    const patch = calls.find((call) => call.method === "PATCH")!;
-    const { body } = JSON.parse(patch.body!) as { body: string };
-    expect(body).toContain(`Built from ${env.SHA.slice(0, 12)} on`);
-    expect(body).toBe(result.body);
-  });
-
-  it("names the missing variable instead of posting a half-empty comment", async () => {
-    for (const name of [
-      "SHA",
-      "BRANCH",
-      "DOCS_PREVIEW_URL",
-      "DEMO_PREVIEW_URL",
-      "NETLIFY_PREVIEW_URL",
-    ])
-      await expect(
-        run({ ...env, [name]: "" }, { appendSummary: () => {} }),
-        name,
-      ).rejects.toThrow(new RegExp(`${name} is not set`));
-  });
-
-  it("refuses a Netlify URL that is production or another project", async () => {
-    for (const url of [
-      "https://netlify-adapter.bascik.dev",
-      "https://bascik-netlify-adapter.netlify.app",
-      "https://pr-1--some-other-site.netlify.app",
-      "http://pr-1--bascik-netlify-adapter.netlify.app",
-    ])
-      await expect(
-        run({ ...env, NETLIFY_PREVIEW_URL: url }, { appendSummary: () => {} }),
-        url,
-      ).rejects.toThrow(/not production/);
-  });
-
-  it("fails on an API error or bad input without printing the token", async () => {
-    const denied = (async () =>
-      new Response("{}", { status: 403 })) as typeof fetch;
-    const error = await upsertComment({ ...input, fetchImpl: denied }).catch(
-      (caught: Error) => caught,
-    );
-    expect(String(error)).toMatch(/GET .*comments answered 403/);
-    expect(String(error)).not.toContain("t0ken");
-    await expect(upsertComment({ ...input, token: "" })).rejects.toThrow(
-      /GITHUB_TOKEN/,
-    );
-    await expect(upsertComment({ ...input, issue: NaN })).rejects.toThrow(
-      /pull request number/,
-    );
-    await expect(
-      upsertComment({ ...input, repository: "bascik" }),
-    ).rejects.toThrow(/owner\/name/);
   });
 });
 
@@ -1110,6 +823,10 @@ describe("CI stages and the deploy stage", () => {
     [...jobs].filter(([, job]) => job.stage === n).map(([id]) => id);
 
   it("validates shop asset-builder changes across all shop suites", () => {
+    // Its rules are unit tests: what a closing pull request's shop loses.
+    expect(
+      changedWorkspaces(["shop/scripts/preview-resources.ts"]),
+    ).toMatchObject({ "run-shop-unit": "true" });
     expect(changedWorkspaces(["shop/scripts/build-assets.ts"])).toMatchObject({
       "run-shop-unit": "true",
       "run-shop-integration": "true",
@@ -1158,6 +875,17 @@ describe("CI stages and the deploy stage", () => {
         ".github/workflows/newsletter.yml",
       ]),
     ).toMatchObject({ "run-docs": "false", "run-any": "false" });
+  });
+
+  it("runs both adapter suites for a change to the examples, which they build and run", () => {
+    expect(
+      changedWorkspaces(["examples/starter-site/src/api/contact.ts"]),
+    ).toMatchObject({
+      "run-docs": "true",
+      "run-adapter-cloudflare": "true",
+      "run-adapter-netlify": "true",
+      "run-lsp": "false",
+    });
   });
 
   it("runs only shop suites touched by a shop-only PR and leaves root suites to root changes", () => {
@@ -1622,6 +1350,8 @@ describe("CI stages and the deploy stage", () => {
         "e2e-docs",
         "e2e-gate",
         "deploy-docs",
+        // Writes the docs row; the other sites keep theirs.
+        "preview-comment",
       ]);
       expect(wranglerSteps(steps.get("deploy-docs"))).toEqual([
         "Upload a Preview version",
@@ -2058,9 +1788,27 @@ describe("CI stages and the deploy stage", () => {
     const comment = jobs.get("preview-comment")!.body.join("\n");
     expect(comment).toContain("SHA: ${{ github.sha }}");
     expect(comment).toContain("BRANCH: ${{ github.ref_name }}");
-    expect(comment).toContain("needs.deploy-docs.outputs.preview-url != ''");
-    expect(comment).toContain("needs.deploy-demo.outputs.preview-url != ''");
-    expect(comment).toContain("needs.deploy-netlify.outputs.preview-url != ''");
+    for (const [site, id] of [
+      ["DOCS", "deploy-docs"],
+      ["DEMO", "deploy-demo"],
+      ["NETLIFY", "deploy-netlify"],
+    ]) {
+      expect(comment).toContain(
+        `${site}_PREVIEW_URL: \${{ needs.${id}.outputs.preview-url }}`,
+      );
+      expect(comment).toContain(
+        `${site}_DEPLOYED_AT: \${{ needs.${id}.outputs.deployed-at }}`,
+      );
+      // The time belongs to the upload, before the smoke test: the alias shows
+      // the new commit from then on, whether or not the test passes.
+      const upload = jobs
+        .get(id)!
+        .steps.find((step) => step.name.startsWith("Upload a Preview"))!;
+      expect(upload.text).toContain('echo "deployed-at=$(date -u +%FT%TZ)"');
+      expect(jobs.get(id)!.body.join("\n")).toContain(
+        "deployed-at: ${{ steps.upload.outputs.deployed-at }}",
+      );
+    }
     expect(comment).not.toMatch(/github\.event\.pull_request|github\.head_ref/);
   });
 
@@ -2094,10 +1842,12 @@ describe("CI stages and the deploy stage", () => {
     expect(at("refs/pull/113/merge", "4", "pull_request").group).not.toBe(
       branch1.group,
     );
-    // No job has its own group. GitHub keeps only one pending job per group, so on main a shared deploy group would
+    // No deploy job has its own group. GitHub keeps only one pending job per group, so on main a shared deploy group would
     // let an older commit's deploy that queued later cancel the newer commit's pending one; the older one's
     // newest-commit check then skips Wrangler, and the newest commit is never deployed.
     for (const [id, job] of jobs) {
+      // The comment job deploys nothing and never runs on main; see preview-comment.test.ts.
+      if (id === "preview-comment") continue;
       expect(job.body.join("\n"), id).not.toMatch(/^ {4}concurrency:/m);
     }
   });
@@ -2139,7 +1889,7 @@ describe("CI stages and the deploy stage", () => {
     );
     expect(tokenSteps).toHaveLength(5);
     expect(jobs.get("preview-comment")!.body.join("\n")).toMatch(
-      /permissions:\n {6}contents: read\n {6}pull-requests: write/,
+      /permissions:\n {6}contents: read\n {6}pull-requests: write\n {6}actions: write\n {4}\S/,
     );
   });
 });
@@ -2167,14 +1917,6 @@ describe("CI job permissions", () => {
 
 describe("template branch Previews", () => {
   const jobs = ciStages(workflow);
-  const row = (slug: string, order: number) => ({
-    order,
-    label: `Template: ${slug} (branch preview)`,
-    worker: `bascik-template-${slug}-preview`,
-    url: `https://pr-295-bascik-template-${slug}-preview.example.workers.dev`,
-    paths: ["/", "/x"],
-  });
-
   it("previews only the templates whose sources changed", () => {
     expect(
       changedTemplates([
@@ -2247,6 +1989,25 @@ describe("template branch Previews", () => {
       new Set(["deploy-templates"]),
     );
     expect(failed.ran.has("preview-comment")).toBe(true);
+    // A template's row is recorded once it is uploaded, before its smoke test.
+    const order = branch.steps.get("deploy-templates")!;
+    expect(order.indexOf("Upload the Preview row")).toBeLessThan(
+      order.indexOf("Smoke-test the Preview"),
+    );
+
+    // Only the templates went up: their aliases show the new commit.
+    const publishes = (docs: string, templates: string) =>
+      isTruthy(
+        evaluate(jobs.get("preview-comment")!.if!, {
+          ...runContext("push", "refs/heads/feature/x"),
+          "needs.deploy-docs.result": docs,
+          "needs.deploy-templates.result": templates,
+        }),
+      );
+    expect(publishes("failure", "success")).toBe(true);
+    expect(publishes("failure", "skipped")).toBe(false);
+    // An older commit's run uploads nothing and succeeds.
+    expect(publishes("success", "success")).toBe(false);
 
     const main = simulate(jobs, runContext("push", "refs/heads/main"));
     expect(main.ran.has("deploy-templates")).toBe(false);
@@ -2288,63 +2049,5 @@ describe("template branch Previews", () => {
       expect(
         `${long}-bascik-template-${slug}-preview`.length,
       ).toBeLessThanOrEqual(MAX_DNS_LABEL_LENGTH);
-  });
-
-  it("lists template rows after the three fixed rows, in template order, and refuses a foreign row", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "bascik-template-previews-"));
-    try {
-      expect(templatePreviews(undefined)).toEqual([]);
-      expect(templatePreviews(join(dir, "missing"))).toEqual([]);
-      writeFileSync(join(dir, "shop.json"), JSON.stringify(row("shop", 6)));
-      writeFileSync(join(dir, "blog.json"), JSON.stringify(row("blog", 1)));
-      expect(templatePreviews(dir).map((link) => link.worker)).toEqual([
-        "bascik-template-blog-preview",
-        "bascik-template-shop-preview",
-      ]);
-      const { body } = await run(
-        {
-          GITHUB_TOKEN: "t0ken",
-          GITHUB_REPOSITORY: "bascikdev/bascik",
-          BRANCH: "templates-mobile-nav",
-          SHA: "a18dc30c0123456789abcdef0123456789abcdef",
-          DOCS_PREVIEW_URL: "https://pr-295-bascik.example.workers.dev",
-          DEMO_PREVIEW_URL:
-            "https://pr-295-cloudflare-adapter.example.workers.dev",
-          NETLIFY_PREVIEW_URL:
-            "https://pr-295--bascik-netlify-adapter.netlify.app",
-          TEMPLATE_PREVIEWS_DIR: dir,
-        },
-        {
-          fetchImpl: (async () =>
-            new Response("[]", { status: 200 })) as unknown as typeof fetch,
-          log: () => {},
-        },
-      );
-      const rows = body.split("\n").filter((line) => line.startsWith("| "));
-      expect(rows.slice(2).map((line) => line.split(" | ")[0])).toEqual([
-        "| Bascik docs (Cloudflare branch preview)",
-        "| Cloudflare adapter (branch preview)",
-        "| Netlify adapter (branch preview)",
-        "| Template: blog (branch preview)",
-        "| Template: shop (branch preview)",
-      ]);
-      expect(body).toContain(
-        "[/x](https://pr-295-bascik-template-shop-preview.example.workers.dev/x)",
-      );
-
-      for (const bad of [
-        { ...row("docs", 2), worker: "bascik-template-docs" },
-        { ...row("docs", 2), url: "https://pr-1-bascik.example.workers.dev" },
-        { ...row("docs", 2), label: "Template: shop (branch preview)" },
-        { ...row("docs", 2), paths: ["javascript:alert(1)"] },
-      ]) {
-        writeFileSync(join(dir, "docs.json"), JSON.stringify(bad));
-        expect(() => templatePreviews(dir), JSON.stringify(bad)).toThrow(
-          /not a template Preview row/,
-        );
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
   });
 });

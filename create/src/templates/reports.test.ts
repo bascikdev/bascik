@@ -520,10 +520,7 @@ it("renders the Cloudflare bundle using a local D1 binding, without a local SQLi
       },
     );
     // Test-only bootstrap. The generated worker itself contains no setup route.
-    const setup = join(dir, "local-test.js");
-    await writeFile(
-      setup,
-      `import worker from "./worker.js";
+    const setup = `import worker from "./worker.js";
       export default {
         async fetch(request, env, ctx) {
           if (new URL(request.url).pathname === "/__test_setup" && request.method === "POST") {
@@ -533,29 +530,40 @@ it("renders the Cloudflare bundle using a local D1 binding, without a local SQLi
           }
           return worker.fetch(request, env, ctx);
         },
-      };`,
-    );
+      };`;
     const { Miniflare } = await import("miniflare");
     const worker = new Miniflare({
-      modules: true,
-      modulesRoot: dir,
-      modulesRules: [{ type: "ESModule", include: ["**/*.js"] }],
-      scriptPath: setup,
       cf: false,
-      compatibilityDate: compatibility_date,
-      compatibilityFlags: compatibility_flags,
-      d1Databases: { DB: "reports-local" },
-      assets: {
-        directory: join(dir, "public"),
-        binding: "ASSETS",
-        routerConfig: {
-          has_user_worker: true,
-          invoke_user_worker_ahead_of_assets: false,
-          static_routing: {
-            user_worker: [...assets.run_worker_first, "/__test_setup"],
+      enableDevRegistry: false,
+      workers: [
+        {
+          config: {
+            name: "reports",
+            compatibilityDate: compatibility_date,
+            compatibilityFlags: compatibility_flags,
+            manifest: {
+              mainModule: "local-test.js",
+              modulesRoot: dir,
+              modules: {
+                "local-test.js": { type: "esm", contents: setup },
+                "worker.js": {
+                  type: "esm",
+                  contents: await readFile(join(dir, "worker.js"), "utf8"),
+                },
+              },
+            },
+            env: {
+              ASSETS: { type: "assets" },
+              DB: { type: "d1", id: "reports-local" },
+            },
+            assets: {
+              directory: join(dir, "public"),
+              hasUserWorker: true,
+              runWorkerFirst: [...assets.run_worker_first, "/__test_setup"],
+            },
           },
         },
-      },
+      ],
     });
     try {
       const url = await worker.ready;

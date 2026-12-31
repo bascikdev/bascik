@@ -56,7 +56,7 @@ The config subpath is the recommended import for `bascik.config.ts`. It exports 
 import { defineConfig } from "@bascik/bascik/config";
 
 export default defineConfig({
-  generate: { sitemapLastmod: true },
+  base: "/docs/",
 });
 ```
 
@@ -70,7 +70,7 @@ It has zero Node builtins, so it bundles cleanly for serverless and edge platfor
 
 - `composeBufferedResponse(plan, run, signal)` composes a fully buffered `Uint8Array` body for a page whose `data-bascik-server` jobs all resolve before the response starts.
 - `streamComposedResponse(plan, run, writer, options)` drives the two-phase streamer: `server` jobs resolve before commit, `stream` jobs run with bounded lookahead after headers are sent. A `stream` job whose runner resolves to an async iterable (a script that yields) is written one chunk at a time. Returns a `ComposedStreamer` with `ready`, `commit`, `done`, `signal`, and `toReadableStream()`.
-- `dispatchApiHandler(module, request, context, options)` dispatches a web `Request` to an API route module's exported methods, handling `HEAD`, `OPTIONS`, and the `Allow` header.
+- `dispatchApiHandler(module, request, context, options)` dispatches a web `Request` to an API route module's exported methods, handling `HEAD`, `OPTIONS`, and the `Allow` header. Its `maxBodySize` option answers `413` for a larger request body.
 
 ### Invoking Under a Deadline
 
@@ -120,7 +120,7 @@ export default defineAdapter({
 });
 ```
 
-It also exports the site-graph readers used inside adapters: `readSiteGraph`, `pageAliasesFor`, `detectPublicCollisions`, `isPublicAssetPath`, and `splitDistPageIntoSegments`.
+It also exports the site-graph readers used inside adapters: `readSiteGraph`, `pageAliasesFor`, `requestPathsFor`, `detectPublicCollisions`, `isPublicAssetPath`, and `splitDistPageIntoSegments`.
 
 Importing `@bascik/bascik/adapter` does not read `bascik.config`; it loads through CommonJS `require` or ESM `import`, and `readSiteGraph` loads the config on first call.
 

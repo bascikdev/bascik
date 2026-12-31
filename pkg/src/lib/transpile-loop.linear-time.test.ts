@@ -7,9 +7,10 @@ import {
 } from "./component-scan-budget.ts";
 import { __componentScanStatsForTests } from "./component-scan-stats.ts";
 import {
-  expectLinearTime,
-  LINEAR_TIME_TIMEOUT_MS,
-} from "./linear-time.test-helper.ts";
+  EXPANSION_WORK_TIMEOUT_MS,
+  LINEAR_WORK_PER_CHARACTER,
+  expansionWork,
+} from "./expansion-work.test-helper.ts";
 import type { ComponentList } from "./types.ts";
 
 describe("close and closer look-alikes keep unclosed usages linear", () => {
@@ -96,29 +97,19 @@ describe("close and closer look-alikes keep unclosed usages linear", () => {
     withScanBudget(budgetFor(html), () => expand(html));
 
   it.each(shapes)(
-    "%s renders every usage within a quarter of the scan budget, in linear time",
-    (label, make) => {
+    "%s renders every usage within a quarter of the scan budget, reading each part of the page a bounded number of times",
+    async (_label, make) => {
       const html = make(1_000_000);
-      const out = expandWithin(html);
-      expect(out.split(">v</p>").length - 1).toBe(999);
+      const { result, read } = await expansionWork(() => expandWithin(html));
+      expect(result.split(">v</p>").length - 1).toBe(999);
       expect(
         __scanBudgetStatsForTests.lastSpent / budgetFor(html),
       ).toBeLessThan(0.25);
-      // Fixed millisecond bounds here (1500 ms at 200k, 3000 ms at 1M) flaked
-      // on shared CI runners under coverage. Every size renders the same 999
-      // usages, so their cost is measured as a baseline (no padding) and the
-      // growth is taken over it: the re-mask per usage this guards against
-      // grows with the padding and reads about 16.
-      // The scan budget above bounds the work on any machine; the default
-      // 2 s ceiling on a 1M-character run is a machine bound, which CI's
-      // Linux runner under coverage passed at 2.26 s.
-      expectLinearTime(make, 1_000_000, expandWithin, {
-        label,
-        baseline: make(0),
-        ceilingMs: 10_000,
-      });
+      // The budget counts what the loop charges; this counts what it reads.
+      // What it copies is not linear: each splice copies the page.
+      expect(read / html.length).toBeLessThan(LINEAR_WORK_PER_CHARACTER);
     },
-    LINEAR_TIME_TIMEOUT_MS,
+    EXPANSION_WORK_TIMEOUT_MS,
   );
 
   it(
@@ -140,7 +131,7 @@ describe("close and closer look-alikes keep unclosed usages linear", () => {
     },
     // Byte counts, not time, but a 200k-character page under coverage on a
     // loaded runner passed the 5 s default (Collin's coverage:all, 2026-10-30).
-    LINEAR_TIME_TIMEOUT_MS,
+    EXPANSION_WORK_TIMEOUT_MS,
   );
 
   it(
@@ -166,6 +157,6 @@ describe("close and closer look-alikes keep unclosed usages linear", () => {
         8 * html.length,
       );
     },
-    LINEAR_TIME_TIMEOUT_MS,
+    EXPANSION_WORK_TIMEOUT_MS,
   );
 });

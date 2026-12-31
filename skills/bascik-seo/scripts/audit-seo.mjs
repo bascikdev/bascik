@@ -42,21 +42,73 @@ const decode = (text) =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** Attributes of every tag with the given name. */
-function tags(html, name) {
+/** Elements whose content is text to a browser, whatever it looks like. */
+const TEXT_ONLY = new Set(["script", "style", "title", "textarea"]);
+
+/**
+ * The tags of `html` in order, as { name, end, attributes }, where `attributes` is the text after the name. What only
+ * looks like a tag, in a quoted attribute value, a comment, or a TEXT_ONLY element, is not one.
+ */
+function readTags(html) {
   const out = [];
-  for (const match of html.matchAll(new RegExp(`<${name}\\b([^>]*)>`, "gi"))) {
-    const attrs = {};
-    for (const attr of match[1].matchAll(
-      /([^\s=/"'>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g,
-    )) {
-      attrs[attr[1].toLowerCase()] = decode(
-        attr[2] ?? attr[3] ?? attr[4] ?? "",
-      );
+  const start = /<!--|<(\/?)([a-z][^\s/>]*)/gi;
+  // Up to the ">" that ends the tag: one inside a quoted value does not.
+  const rest = /(?:=\s*(?:"[^"]*"|'[^']*'|(?!["'\s]))|[^>=])*>/y;
+  let match;
+  while ((match = start.exec(html))) {
+    if (!match[2]) {
+      const end = html.indexOf("-->", match.index + 2);
+      if (end < 0) break;
+      start.lastIndex = end + 3;
+      continue;
     }
-    out.push(attrs);
+    rest.lastIndex = start.lastIndex;
+    const attributes = rest.exec(html)?.[0];
+    if (attributes === undefined) break;
+    const name = match[2].toLowerCase();
+    out.push({ name, end: match[1] === "/", attributes });
+    start.lastIndex = rest.lastIndex;
+    if (match[1] || !TEXT_ONLY.has(name)) continue;
+    // Found in the page itself, in ASCII case: a lowercased copy can be longer than
+    // the page ("İ" becomes two characters), so its offsets point past the tag.
+    const endTag = new RegExp(`</${name}(?=[\\s/>])`, "gi");
+    endTag.lastIndex = rest.lastIndex;
+    const close = endTag.exec(html);
+    if (!close) break;
+    start.lastIndex = close.index;
   }
   return out;
+}
+
+/** Attribute values by lowercase name, from the text after a tag's name. */
+function attributesOf(text) {
+  const attrs = {};
+  for (const attr of text.matchAll(
+    /([^\s=/"'>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g,
+  )) {
+    attrs[attr[1].toLowerCase()] = decode(attr[2] ?? attr[3] ?? attr[4] ?? "");
+  }
+  return attrs;
+}
+
+/**
+ * `tags` without those inside `<template>`, whose content is not part of the document until a script clones it. A
+ * declarative shadow root (`shadowrootmode`) is rendered, so its content stays.
+ */
+function outsideTemplates(tags) {
+  const open = []; // one entry per open template: whether its content is left out
+  let hidden = 0;
+  return tags.filter((tag) => {
+    if (tag.name !== "template") return hidden === 0;
+    if (tag.end) {
+      if (open.pop()) hidden--;
+    } else {
+      const inert = !("shadowrootmode" in attributesOf(tag.attributes));
+      open.push(inert);
+      if (inert) hidden++;
+    }
+    return false;
+  });
 }
 
 /**
@@ -83,30 +135,14 @@ function imageTagsBeforeRoot(metas) {
 
 /** Facts about one page. Exported for tests. */
 export function inspectPage(html) {
-  const metas = tags(html, "meta");
+  const all = readTags(html);
+  const starts = (list, name) =>
+    list.filter((tag) => tag.name === name && !tag.end);
+  const tags = (name) =>
+    starts(all, name).map((tag) => attributesOf(tag.attributes));
+  const metas = tags("meta");
   const metaBy = (key, value) =>
     metas.find((m) => (m[key] ?? "").toLowerCase() === value)?.content;
-  // Preserve boundaries between visible regions, rather than joining text on
-  // either side of a removed element into a new tag on another pass.
-  const visible = [];
-  const opening = /<(script|style)\b[^>]*>/gi;
-  let from = 0;
-  let match;
-  while ((match = opening.exec(html))) {
-    if (match.index < from) continue;
-    visible.push(html.slice(from, match.index));
-    const name = match[1].toLowerCase();
-    // Found in the page itself, in ASCII case: a lowercased copy can be longer than
-    // the page ("İ" becomes two characters), so its offsets point past the tag.
-    const endTag = new RegExp(`</${name}(?=[\\s/>])`, "gi");
-    endTag.lastIndex = opening.lastIndex;
-    const close = endTag.exec(html)?.index ?? -1;
-    const end = close < 0 ? -1 : html.indexOf(">", close + name.length + 2);
-    from = end < 0 ? html.length : end + 1;
-    opening.lastIndex = from;
-  }
-  visible.push(html.slice(from));
-  const body = visible.join(" ");
   const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
   const jsonLd = [
     ...html.matchAll(
@@ -114,12 +150,12 @@ export function inspectPage(html) {
     ),
   ].map((m) => m[1]);
   return {
-    lang: tags(html, "html")[0]?.lang,
+    lang: tags("html")[0]?.lang,
     title: titleMatch ? decode(titleMatch[1]) : undefined,
     description: metaBy("name", "description"),
     viewport: metaBy("name", "viewport"),
     robots: metaBy("name", "robots"),
-    canonical: tags(html, "link").find((l) =>
+    canonical: tags("link").find((l) =>
       (l.rel ?? "").toLowerCase().split(/\s+/).includes("canonical"),
     )?.href,
     og: {
@@ -129,8 +165,8 @@ export function inspectPage(html) {
       image: metaBy("property", "og:image"),
     },
     imageTagsBeforeRoot: imageTagsBeforeRoot(metas),
-    h1Count: (body.match(/<h1\b/gi) ?? []).length,
-    imagesWithoutAlt: tags(body, "img").filter((img) => !("alt" in img)).length,
+    h1Count: starts(outsideTemplates(all), "h1").length,
+    imagesWithoutAlt: tags("img").filter((img) => !("alt" in img)).length,
     jsonLd,
   };
 }

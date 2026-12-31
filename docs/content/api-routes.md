@@ -9,16 +9,18 @@ export const POST = async (request: Request): Promise<Response> => {
   if (!email) {
     return Response.json({ error: "email is required" }, { status: 400 });
   }
-  await sendEmail({ name, email });
+  if (process.env.BASCIK_CHECKS !== "1") await sendEmail({ name, email });
   return Response.json({ ok: true }, { status: 201 });
 };
 ```
 
 Handlers take a standard WHATWG `Request` and return a standard WHATWG `Response`.
 
+The `BASCIK_CHECKS` check [keeps tests from sending real messages](/testing/e2e-testing#keep-tests-from-sending-real-messages): the test configs `create-bascik` writes set it to `"1"`.
+
 There is no proprietary context wrapper, no middleware chain, and no custom decorator syntax. Server scripts and stream scripts receive this same `Request` object; see [Server Scripts](/scripts/server).
 
-The [Contact Form](/example-components/contact-form) example posts to a route like this one.
+This route reads JSON. For one that takes a form post, with and without JavaScript, see the [Contact Form](/example-components/contact-form) example.
 
 > **See it live on Cloudflare Workers.** The [edge API client](https://cloudflare-adapter.bascik.dev/api-demo) calls a deployed `src/api/ping.ts` route from the browser and shows the JSON response. You can also request it directly at [/api/ping](https://cloudflare-adapter.bascik.dev/api/ping).
 
@@ -186,12 +188,12 @@ Handlers parse bodies using standard WHATWG methods such as `await request.json(
 
 - **Streaming Size Enforcement (`http.maxBodySize`):** The maximum request body size defaults to `1048576` bytes (1 MB) and can be customized in `bascik.config.ts`. A value of `0` or less disables the limit. One route can have its own limit through [`http.apiRoutes`](/configuration#http), such as `{ "/api/upload": { maxBodySize: 26214400 } }`.
 - **Stream Counting:** Bytes are counted on the fly as they stream from the client. Bascik never buffers an unbounded payload in memory to measure it.
-- **Payload Rejection:** If the payload exceeds the limit, the handler's body stream errors and Bascik responds with `413 Payload Too Large` and `Connection: close`.
+- **Payload Rejection:** If the payload exceeds the limit, the handler's body stream errors and Bascik responds with `413 Payload Too Large`, on `bascik --server` with `Connection: close`. A handler that catches the failed read sends its own answer, and one that never reads the body is not stopped when the client sent no `Content-Length`.
 - **Declared Length:** A `Content-Length` above the limit is answered `413` before the handler runs, even for a handler that never reads its body.
 - **Method Policy First:** a method the route does not export still gets `405` with `Allow`, and an automatic `OPTIONS` still gets `204`.
 - **Expect:** A client that sends `Expect: 100-continue` with such a length gets the `413` without a `100 Continue`, so it never uploads the body.
-- **Lingering Close:** After a body is rejected, Bascik keeps reading and discarding the rest of the upload, so the client finishes sending and reads the response instead of failing with `EPIPE` or `ECONNRESET`. See [Lingering Close Limits](#lingering-close-limits) below.
-- **Streamed Echoes:** If a response streams the request body back (for example `new Response(request.body)`), its `200` headers are already sent when the limit trips. The client gets a truncated response, and the rest of its upload is still drained before the connection closes.
+- **Lingering Close:** After a body is rejected, `bascik --server` keeps reading and discarding the rest of the upload, so the client finishes sending and reads the response instead of failing with `EPIPE` or `ECONNRESET`. See [Lingering Close Limits](#lingering-close-limits) below.
+- **Streamed Echoes:** If a response streams the request body back (for example `new Response(request.body)`), its `200` headers are already sent when the limit trips. The client gets a truncated response, and the rest of its upload is still drained before `bascik --server` closes the connection.
 - **Client Headers Untrusted:** A `Content-Length` below the limit is never trusted; size limits are enforced against the bytes actually received.
 
 ### Lingering Close Limits

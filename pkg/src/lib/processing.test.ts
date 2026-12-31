@@ -32,11 +32,17 @@ import { collectAllScriptDeps } from "./build-scripts.ts";
 import { BascikConfig } from "./config.ts";
 import { manifestCollector } from "./manifest.ts";
 import { cspHashCollector } from "./csp-hashes.ts";
-import { LIVE_RELOAD_SCRIPT, LIVE_RELOAD_VERSION_ATTR } from "./live-reload.ts";
+import {
+  LIVE_RELOAD_PAGE_ATTR,
+  LIVE_RELOAD_SCRIPT,
+  LIVE_RELOAD_VERSION_ATTR,
+} from "./live-reload.ts";
 
-/** Compiled output without its live-reload page version, which counts up per compile. */
+/** Compiled output without its live-reload page version, which counts up per compile, and page name. */
 const withoutPageVersion = (html: string | undefined): string | undefined =>
-  html?.replace(new RegExp(` ${LIVE_RELOAD_VERSION_ATTR}="\\d+"`), "");
+  html
+    ?.replace(new RegExp(` ${LIVE_RELOAD_VERSION_ATTR}="\\d+"`), "")
+    .replace(new RegExp(` ${LIVE_RELOAD_PAGE_ATTR}="[^"]*"`), "");
 import { BuildScriptError } from "./build-error.ts";
 import { sourceFileEnd, sourceFileStart } from "./source-file-markers.ts";
 
@@ -119,6 +125,7 @@ vi.mock("./mem.js", () => ({
     recordFailedDependencies: vi.fn(),
     clearFailedDependencies: vi.fn(),
     recordFailedPage: vi.fn(),
+    forgetFailedPage: vi.fn(),
     pagesWhoseLastBuildFailed: vi.fn(() => []),
     openPages: [] as string[],
     trackOpenPage: vi.fn(),
@@ -1212,7 +1219,7 @@ describe("transpilePage – base path transform", () => {
     expect(result?.distHtml).toContain('href="/sub/about"');
     expect(result?.distHtml).toContain("url(/sub/hero.png)");
     expect(result?.distHtml).toContain(
-      'new EventSource("/sub/bascik-live-reload")',
+      'var streamUrl = "/sub/bascik-live-reload?"',
     );
   });
 
@@ -1370,6 +1377,11 @@ describe("pageProcessing – inlineStyles", () => {
   });
 });
 
+const transpiledCount = (emit: unknown): number =>
+  vi
+    .mocked(emit as (event: string) => boolean)
+    .mock.calls.filter(([event]) => event === "transpiled").length;
+
 describe("selectivelyProcessPagesForWatchPath", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1398,7 +1410,7 @@ describe("selectivelyProcessPagesForWatchPath", () => {
     );
     await selectivelyProcessPagesForWatchPath("scripts/nav.mjs");
     const { eventEmitter } = await import("./events.ts");
-    expect(eventEmitter.emit).toHaveBeenCalledTimes(pages.length);
+    expect(transpiledCount(eventEmitter.emit)).toBe(pages.length);
   });
 
   it("rebuilds only the dependent pages when mem identifies specific page dependencies", async () => {
@@ -1415,7 +1427,7 @@ describe("selectivelyProcessPagesForWatchPath", () => {
 
     const { eventEmitter } = await import("./events.ts");
     expect(mem.pagesDependentOnFile).toHaveBeenCalledWith("content/cli.md");
-    expect(eventEmitter.emit).toHaveBeenCalledTimes(1);
+    expect(transpiledCount(eventEmitter.emit)).toBe(1);
     expect(eventEmitter.emit).toHaveBeenCalledWith("transpiled", {
       relativePagePath: "pages/cli.html",
     });
@@ -1441,16 +1453,17 @@ describe("processPagesDependentOnFile", () => {
     expect(mem.pagesDependentOnFile).toHaveBeenCalledWith(
       "src/pages/client.ts",
     );
-    expect(eventEmitter.emit).toHaveBeenCalledExactlyOnceWith("transpiled", {
+    expect(transpiledCount(eventEmitter.emit)).toBe(1);
+    expect(eventEmitter.emit).toHaveBeenCalledWith("transpiled", {
       relativePagePath: "pages/cli.html",
     });
   });
 
-  it("does nothing, not even a component reload, when no page depends on the file", async () => {
+  it("builds nothing when no page depends on the file, and has the components read again, since one may import it", async () => {
     await processPagesDependentOnFile("src/pages/unused.ts");
     const { eventEmitter } = await import("./events.ts");
     expect(eventEmitter.emit).not.toHaveBeenCalled();
-    expect(invalidateComponentListCache).not.toHaveBeenCalled();
+    expect(invalidateComponentListCache).toHaveBeenCalledOnce();
   });
 });
 
@@ -1864,6 +1877,25 @@ describe("pageProcessing – live-reload script injection", () => {
   afterEach(() => {
     (BascikConfig as any).isBuild = false;
     Object.assign(BascikConfig, { devScripts: [] });
+  });
+
+  it.each([
+    ["src/pages/index.html", "/"],
+    ["src/pages/500.html", "/500"],
+    ["src/pages/blog/index.html", "/blog/"],
+    ["src/pages/blog/404.html", "/blog/404"],
+    ["src/pages/pages/about.html", "/pages/about"],
+    [
+      'src/pages/a "quoted" & <b>.html',
+      "/a &quot;quoted&quot; &amp; &lt;b&gt;",
+    ],
+  ])("names %s %s on its live-reload script", async (path, name) => {
+    (readFile as ReturnType<typeof vi.fn>).mockResolvedValue(
+      "<!DOCTYPE html><html><head></head><body><p>Page</p></body></html>",
+    );
+    expect(await compiledPage(path)).toContain(
+      ` ${LIVE_RELOAD_PAGE_ATTR}="${name}"`,
+    );
   });
 
   it("injects devScripts once each, in order, after live reload", async () => {
@@ -2779,6 +2811,7 @@ describe("processAllPages – side effects", () => {
     expect(mem.recordFailedPage).toHaveBeenCalledTimes(1);
     expect(mem.recordFailedPage).toHaveBeenCalledWith(
       expect.stringMatching(/src\/pages\/broken\.html$/),
+      expect.objectContaining({ message: expect.any(String) }),
     );
     errorSpy.mockRestore();
   });
@@ -2796,6 +2829,7 @@ describe("processAllPages – side effects", () => {
     ).rejects.toThrow("validate markup");
     expect(mem.recordFailedPage).toHaveBeenCalledWith(
       expect.stringMatching(/scoped-broken\.html$/),
+      expect.objectContaining({ message: expect.any(String) }),
     );
   });
 
@@ -3321,6 +3355,20 @@ describe("processPagesImportingStylesheet", () => {
     }
   });
 
+  it("has the components read again when one that no page uses yet imports the stylesheet", async () => {
+    const componentsModule = await import("./components.ts");
+    const importers = vi
+      .spyOn(componentsModule, "componentsImportingStylesheet")
+      .mockReturnValue(["my-card"]);
+    try {
+      await processPagesImportingStylesheet("src/pages/styles/tokens.css");
+      expect(invalidateComponentListCache).toHaveBeenCalledOnce();
+      expect(mem.storePage).not.toHaveBeenCalled();
+    } finally {
+      importers.mockRestore();
+    }
+  });
+
   it("reloads components and rebuilds each importing page once", async () => {
     const componentsModule = await import("./components.ts");
     const importers = vi
@@ -3431,13 +3479,26 @@ describe("component load failures (a component build script that throws)", () =>
 
     const errors = await emitted();
     expect(errors).toHaveLength(1);
-    expect(errors[0][1]).toEqual({
+    const shown = {
       message: expect.stringContaining("Strin is not defined"),
       code: "build-script",
       file: "components/site-footer.html",
       line: 37,
       column: 16,
-    });
+    };
+    expect(errors[0].slice(1)).toEqual([shown, ["src/pages/index.html"]]);
+    // Remembered as this page's failure, so mending the component rebuilds it.
+    expect(mem.recordFailedPage).toHaveBeenCalledWith(
+      "src/pages/index.html",
+      shown,
+    );
+  });
+
+  it("says the mistake in a component that no page uses, for the terminal alone", async () => {
+    await expect(
+      selectivelyProcessPages("src/components/site-footer.html"),
+    ).rejects.toBeInstanceOf(BuildScriptError);
+    expect((await emitted()).map(([, , pages]) => pages)).toEqual([[]]);
   });
 
   it("publishes for the processAllPages path that a newly added component takes", async () => {
@@ -3457,7 +3518,9 @@ describe("component load failures (a component build script that throws)", () =>
     await expect(
       selectivelyProcessPagesForWatchPath("nav.mjs"),
     ).rejects.toBeInstanceOf(BuildScriptError);
-    expect(await emitted()).toHaveLength(1);
+    expect((await emitted()).map(([, , pages]) => pages)).toEqual([
+      ["src/pages/index.html"],
+    ]);
   });
 
   it("publishes a message-only build-error for a failure that has no location", async () => {

@@ -274,6 +274,7 @@ Production builds shorten these to hashes. Never hard-code a scoped name. Tests 
 
 11. **Surfaces step toward the reader; text has three strengths.** A raised surface (card, popover, menu, code block) is lighter than the canvas it sits on in both themes, so in light mode panels are white on a tinted canvas, never gray on white. A hover fill is its own token, a translucent fill (dark in light mode, white in dark mode), never the raised color, which vanishes on a raised surface. Headings use the text color, running prose one step softer, and only metadata and navigation the muted color. Cap prose paragraphs and lists at about 42rem (75 characters); code, demos, and tables keep the full column. Read `/how-to/surfaces-spacing-motion`.
 12. **A panel opens without making the page jump.** Animate a one-row grid from `grid-template-rows: 0fr` to `1fr` with `visibility`, and put padding and borders on an element inside the clipping one (`min-height: 0; overflow: hidden`), or the closed panel leaves a strip. Fade and move an overlay with `@starting-style` and `transition-behavior: allow-discrete`. 150ms for colors and fills; 250ms with one shared easing token for opening and closing. Read `/how-to/surfaces-spacing-motion#open-and-close-without-a-jump`.
+13. **No colored stripe down one side of a box.** Set a notice, quote, or card apart with the site's own type, shapes, or rules, never a thick border, inset shadow, or thin pseudo-element on one edge. A timeline's line, a divider between columns, and the marker of the current link in a side navigation are structure and stay.
 
 ## Theming
 
@@ -301,7 +302,7 @@ Use the `bascik-images` skill for responsive assets, its WebP generator, image l
 | `popover-menu`               | No JavaScript: `popover`, implicit anchor, `position-area` in `@supports`            |
 | `copy-button`                | Prop bound to an attribute with `data-bascik-attr-*`, clipboard, `role="status"`     |
 | `filter-list`                | Slotted `<li>` items via a container, `pageshow` re-sync, `<search>` hidden until JS |
-| `contact-form`               | Literal field names, validation, JSON `fetch`, the API route behind it               |
+| `contact-form`               | A form with its API route and its store; says "sent" only once a message is kept     |
 | `select-field`               | Native `<select>` with a padded chevron from `--select-chevron`, long options cut    |
 | `theme-toggle`, `theme-init` | Theme with no flash, an action-named icon button, a `theme-change` event             |
 | `site-header`                | One-row header: links collapse into a `popover` menu when a measurement says so      |

@@ -10,17 +10,22 @@ import { getLiveReloadScript } from "./live-reload.ts";
  * who ask for reduced motion.
  * Its empty icon keeps the browser from asking for /favicon.ico, which would log a 404 while the site builds.
  * Only live reload is injected here, never devScripts: tools need a compiled page.
+ *
+ * With `failed` it answers for a page that has never built: it says so, without the spinner, behind the
+ * error overlay that live reload opens.
  */
 
 export const getBootPageHtml = (
   liveReloadUrl = "/bascik-live-reload?boot=1",
-): Buffer =>
-  Buffer.from(`<!DOCTYPE html>
+  failed = false,
+): Buffer => {
+  const message = failed ? "This page did not build" : "Building site\u2026";
+  return Buffer.from(`<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Building site\u2026</title>
+<title>${message}</title>
 <link rel="icon" href="data:,">
 <style>
 body{display:flex;align-items:center;justify-content:center;height:100vh;margin:0;
@@ -35,11 +40,12 @@ p{margin:0;font-size:.875rem;opacity:.5}
 </head>
 <body>
 <main class="box">
-  <div class="spinner"></div>
-  <p role="status">Building site\u2026</p>
+  ${failed ? "" : `<div class="spinner"></div>`}
+  <p role="status">${message}</p>
 </main>
 ${getLiveReloadScript(liveReloadUrl)}
 </body>
 </html>`);
+};
 
 export const BOOT_PAGE_HTML = getBootPageHtml();

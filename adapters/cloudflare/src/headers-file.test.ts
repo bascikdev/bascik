@@ -626,6 +626,36 @@ describe("buildHeadersFile: Cloudflare's 100-rule limit", () => {
   });
 });
 
+describe("buildHeadersFile: pages whose names a URL escapes", () => {
+  const csp = {
+    policy: { directives: { "default-src": ["'self'"] } },
+    hashes: {},
+    staticRoutes: ["/café", "/q&a"],
+  };
+  const file = (authored: string) =>
+    buildHeadersFile({ authored, security: NONE, base: "/", csp });
+
+  it("writes the one URL the asset layer serves each page at", () => {
+    expect(file("").match(/^\/.*$/gm)).toEqual(["/caf%C3%A9", "/q%26a"]);
+  });
+
+  it.each(["/café", "/caf%C3%A9"])(
+    "adds to the author's own rule for the page, written %s, never a second one",
+    (path) => {
+      const text = file(`${path}\n  X-Shelf: fiction\n`);
+      expect(text.match(/^\/.*$/gm)).toEqual(["/q%26a", path]);
+      expect(text).toMatch(
+        /Content-Security-Policy: default-src 'self'\n {2}X-Shelf: fiction/,
+      );
+    },
+  );
+
+  it("leaves the policy to an author's rule that sets it", () => {
+    const text = file("/café\n  Content-Security-Policy: img-src 'none'\n");
+    expect(text).not.toContain("/caf%C3%A9");
+  });
+});
+
 describe("workerPageHeaderOverrides", () => {
   it("names an author rule that sets a security header on a page the Worker renders", () => {
     const warnings = workerPageHeaderOverrides({
@@ -638,6 +668,17 @@ describe("workerPageHeaderOverrides", () => {
     expect(warnings[0]).toMatch(
       /rule \/shop\/embed\/\* sets X-Frame-Options.*\/shop\/embed\/dyn is rendered by the Worker.*security\.headers/s,
     );
+  });
+
+  it("matches a page whose name a URL escapes, and names the rule as written", () => {
+    const warnings = workerPageHeaderOverrides({
+      authored: "/café/*\n  X-Frame-Options: DENY\n",
+      base: "/",
+      workerPages: ["/café/menu"],
+    });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("rule /café/* sets X-Frame-Options");
+    expect(warnings[0]).toContain("/café/menu is rendered by the Worker");
   });
 
   it("is silent when no rule reaches a Worker page", () => {

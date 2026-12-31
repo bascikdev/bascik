@@ -72,7 +72,7 @@ p {
 .card {
   padding: 20px;
   background: #2a1712;
-  border-left: 4px solid #ff8a5c;
+  border: 1px solid #ff8a5c;
 }
 
 .tag {
@@ -151,7 +151,7 @@ p {
 .bascik__alert-card__card {
   padding: 20px;
   background: #2a1712;
-  border-left: 4px solid #ff8a5c;
+  border: 1px solid #ff8a5c;
 }
 
 .bascik__alert-card__tag {
@@ -258,9 +258,9 @@ The same holds for class names a component's script passes to `classList`, `quer
 
 `--var-name` declarations in a component's CSS are automatically scoped. All `var(--var-name)` references within the same file are updated to match, so custom properties stay isolated to their component.
 
-In `style` attributes:
+In `style` attributes, and in the SVG attributes that hold CSS (`fill`, `stroke`, `stop-color` and the other presentation attributes):
 
-- **In the component's template**, the same names are renamed, so a per-element override such as `<li style="--i: 2">` still reaches the scoped `var(--i)`.
+- **In the component's template**, the same names are renamed, so a per-element override such as `<li style="--i: 2">` still reaches the scoped `var(--i)`, and `<path fill="var(--ink)">` takes the component's `--ink`.
 - **On the component tag where a page uses it**, they are not renamed: the attribute belongs to the page, so a property the component declares cannot be overridden from there.
 - **On a custom element tag inside a template**, such as a child component's tag, the attribute is passed through as written: `<child-btn style="--accent: blue">` sets the global `--accent` even when the parent declares an `--accent` of its own, and a child that reads `var(--accent)` without declaring it receives `blue`.
 
@@ -285,7 +285,7 @@ Define your design tokens once in a global stylesheet, then consume them inside 
   .card {
     padding: 24px 28px;
     background: var(--card-bg); /* global: Bascik leaves untouched */
-    border-top: 3px solid var(--brand);
+    border: 1px solid var(--brand);
     border-radius: 10px;
   }
   .label {
@@ -303,7 +303,7 @@ Define your design tokens once in a global stylesheet, then consume them inside 
 .bascik__brand-card__card {
   padding: 24px 28px;
   background: var(--card-bg);
-  border-top: 3px solid var(--brand);
+  border: 1px solid var(--brand);
   border-radius: 10px;
 }
 .bascik__brand-card__label {
@@ -528,11 +528,9 @@ p {
 
 Component CSS can live in a `<style>` block inside the component or in a `.css` file with the same name beside it. [Components](/components#add-styles-in-the-same-file) shows both.
 
-They work the same: Bascik scopes the CSS, writes it once per page however many instances there are, and moves it into the page `<head>`, so no `<style>` tags are left in the body.
+They work the same: Bascik scopes the CSS, writes it once per page however many instances there are, and moves it into the page `<head>`. A component that a server or stream script returns brings its `<style>` with it, in the body.
 
-If a component contains multiple `<style>` tags or both a paired `.css` file and inline `<style>` tags, Bascik combines all stylesheets before scoping.
-
-> **Readability & Maintainability:** While Bascik supports multiple `<style>` tags in a single component file, using multiple `<style>` tags (or mixing an inline `<style>` tag with a companion `.css` file) is not recommended for readability and maintainability. Choose one stylesheet pattern per component.
+Bascik combines several `<style>` tags, or `<style>` tags and a paired `.css` file, before scoping. One pattern per component is easier to read and maintain.
 
 Use paired files for most components so the HTML and CSS stay easy to scan. Inline `<style>` tags are convenient when keeping a small component in a single file is preferred.
 

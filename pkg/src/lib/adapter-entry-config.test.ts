@@ -56,13 +56,13 @@ describe("@bascik/bascik/adapter loads bascik.config lazily", () => {
     const result = runNode(root, [
       "-e",
       `const a = require(${JSON.stringify(adapterEntry)});
-       console.log("exports:" + ["defineAdapter","readSiteGraph","pageAliasesFor","detectPublicCollisions","isPublicAssetPath","splitDistPageIntoSegments","resolveAdapterProjectPaths","resolvePlatformCli","availableDevPort"].map((n) => typeof a[n]).join(","));`,
+       console.log("exports:" + ["defineAdapter","readSiteGraph","pageAliasesFor","requestPathsFor","detectPublicCollisions","isPublicAssetPath","splitDistPageIntoSegments","resolveAdapterProjectPaths","resolvePlatformCli","availableDevPort"].map((n) => typeof a[n]).join(","));`,
     ]);
     expect(result.stderr).not.toContain("ERR_REQUIRE_ASYNC_MODULE");
     expect(result.stderr).not.toContain("Failed to load bascik.config");
     expect(result.status).toBe(0);
     expect(result.stdout).toContain(
-      `exports:${Array(9).fill("function").join(",")}`,
+      `exports:${Array(10).fill("function").join(",")}`,
     );
   });
 

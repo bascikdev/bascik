@@ -1,0 +1,10 @@
+/* base-raw-text-end.test.ts: </style> in a comment, a string and an address, and a rule after them. */
+.raw-text-end-global::before {
+  content: "</style>";
+}
+.raw-text-end-global {
+  background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><style>a{}</style></svg>");
+}
+.raw-text-end-global {
+  color: rgb(3, 2, 1);
+}

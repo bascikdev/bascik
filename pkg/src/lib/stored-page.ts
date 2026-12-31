@@ -13,6 +13,8 @@ export interface StoredPage {
   relativePagePath: string;
   absolutePagePath: string;
   content: Buffer;
+  /** When it was stored (`epochNow` in live-reload.ts). */
+  storedAt: number;
   // Computed asynchronously in the background; undefined until brotli
   // compression finishes, in which case the server falls back to gzip
   // (if ready) or identity.

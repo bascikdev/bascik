@@ -4,24 +4,21 @@
     <site-head />
     <script data-bascik-build type="text/typescript">
       // Uses the seo() helper in src/lib/seo.ts. Replace with a plain <title> and description if needed.
+      import { html } from "@bascik/bascik/html";
       import { seo } from "@/lib/seo.ts";
-      export default () =>
-        seo({
-          title: "Blog - Example Site",
-          description:
-            "Notes, release announcements, and guides from the Example team.",
+      import { SITE } from "@/lib/site.ts";
+      export default () => {
+        const tags = seo({
+          title: `Blog - ${SITE.name}`,
+          description: `Notes, release announcements, and guides from the ${SITE.name} team.`,
         });
+        return html`${tags}<link rel="alternate" type="application/atom+xml" title="${SITE.name}" href="/feed.xml" />`;
+      };
     </script>
-    <link
-      rel="alternate"
-      type="application/atom+xml"
-      title="Example Site"
-      href="/feed.xml"
-    />
   </head>
 
   <body>
-    <site-header><theme-toggle /></site-header>
+    <page-header />
     <main id="main" class="container" data-testid="blog-main">
       <h1>Blog</h1>
       <script data-bascik-build type="text/typescript">
@@ -30,6 +27,6 @@
       </script>
       <p><a href="/blog/tags/">Browse by tag</a></p>
     </main>
-    <site-footer />
+    <page-footer />
   </body>
 </html>

@@ -46,7 +46,6 @@ export const KNOWN_DEFAULTS = {
   "assets.symlink": false,
   "generate.sitemap": true,
   "generate.robots": true,
-  "generate.sitemapLastmod": false,
   "generate.cspHashes": false,
   "generate.manifest": false,
   "pipeline.watchPaths": [],

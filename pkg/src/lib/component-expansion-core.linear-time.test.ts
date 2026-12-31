@@ -45,6 +45,11 @@ import {
   expandComponents,
   stripSourceFileComments,
 } from "./component-expansion-core.ts";
+import {
+  EXPANSION_WORK_TIMEOUT_MS,
+  LINEAR_WORK_PER_CHARACTER,
+  expansionWork,
+} from "./expansion-work.test-helper.ts";
 import type { ComponentList } from "./types.ts";
 import {
   sourceFileEndPrefix,
@@ -86,13 +91,10 @@ describe("stripSourceFileComments", () => {
 
 describe("expandComponents on failing instances", () => {
   it(
-    "strips each failed usage where it was found, in time linear in the page",
-    () => {
+    "strips each failed usage where it was found, reading each part of the page a bounded number of times",
+    async () => {
       // A host whose onError returns (the build logs) strips the usage and
-      // goes on, splicing the mask like an empty template (R2-07). Each
-      // splice copies the page, as every substitution does, so the check
-      // holds the usage count and grows the text around them, like the
-      // other loop checks (transpile-loop.linear-time.test.ts).
+      // goes on, splicing the mask like an empty template (R2-07).
       const list: ComponentList = {
         "x-fail": { fileName: "x-fail.html", fileContent: "<p>never</p>" },
       };
@@ -118,8 +120,11 @@ describe("expandComponents on failing instances", () => {
           warn: () => {},
         }).transpiledHtmlBody;
       expect(expand(page(1))).not.toContain("x-fail");
-      expectLinearTime(page, 400_000, expand);
+      const html = page(400_000);
+      const { read } = await expansionWork(() => expand(html));
+      // Each splice copies the page, so only what is read is linear.
+      expect(read / html.length).toBeLessThan(LINEAR_WORK_PER_CHARACTER);
     },
-    LINEAR_TIME_TIMEOUT_MS,
+    EXPANSION_WORK_TIMEOUT_MS,
   );
 });

@@ -1,48 +1,35 @@
 /**
  * Growth checks for the bascik skill's markup.mjs on hostile input: tags
  * that never close. The fixed-input tests stay in
- * attribute-tokenizer-agreement.test.ts. These measure CPU time with
+ * attribute-tokenizer-agreement.test.ts. These measure CPU time with pkg's
  * linear-time.test-helper.ts, so they run in the `linear-time` Vitest project
  * (`yarn skills:linear-time`), never under coverage, where a wall-clock
  * ratio read 3.79 against a bound of 2.5 (R3-19).
  */
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 import { parseMarkup } from "../../skills/bascik/scripts/lib/markup.mjs";
 import {
   LINEAR_TIME_TIMEOUT_MS,
-  MAX_GROWTH,
-  growthOf,
-} from "./linear-time.test-helper.ts";
+  expectLinearTime,
+} from "../../pkg/src/lib/linear-time.test-helper.ts";
 
-/**
- * The growth of parseMarkup from `count` to four times `count` copies of
- * `fragment`, after `prefix`.
- */
-const growthOfRepeats = (
+/** Requires parseMarkup to take linear time in the copies of `fragment` after `prefix`. */
+const expectLinearRepeats = (
   fragment: string,
   count: number,
   prefix = "",
-): number => {
-  const small = prefix + fragment.repeat(count);
-  const large = prefix + fragment.repeat(count * 4);
-  return growthOf(
-    () => parseMarkup(small),
-    () => parseMarkup(large),
+): void =>
+  expectLinearTime(
+    (copies) => prefix + fragment.repeat(copies),
+    count,
+    parseMarkup,
   );
-};
 
 describe("markup.mjs reads a tag that never closes in linear time (R3-17)", () => {
   it(
     "unquoted values full of = and quotes",
     () => {
-      expect(growthOfRepeats(` a=b"c='d=e`, 5_000, "<p")).toBeLessThan(
-        MAX_GROWTH,
-      );
-      // A ceiling for a catastrophic regression, at the unit test's size.
-      const html = `<p${" a=b\"c='d=e".repeat(20_000)}`;
-      const started = performance.now();
-      expect(() => parseMarkup(html)).not.toThrow();
-      expect(performance.now() - started).toBeLessThan(2_000);
+      expectLinearRepeats(` a=b"c='d=e`, 20_000, "<p");
     },
     LINEAR_TIME_TIMEOUT_MS,
   );
@@ -50,9 +37,7 @@ describe("markup.mjs reads a tag that never closes in linear time (R3-17)", () =
   it(
     "quoted, unquoted and bare attributes",
     () => {
-      expect(growthOfRepeats(` a="x" b=y c`, 5_000, "<p")).toBeLessThan(
-        MAX_GROWTH,
-      );
+      expectLinearRepeats(` a="x" b=y c`, 20_000, "<p");
     },
     LINEAR_TIME_TIMEOUT_MS,
   );
@@ -77,7 +62,7 @@ describe("markup.mjs reads many unclosed tags in linear time (R3-18)", () => {
   ])(
     "%s",
     (_name, fragment) => {
-      expect(growthOfRepeats(fragment, 2_000)).toBeLessThan(MAX_GROWTH);
+      expectLinearRepeats(fragment, 8_000);
     },
     LINEAR_TIME_TIMEOUT_MS,
   );

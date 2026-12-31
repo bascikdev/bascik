@@ -148,22 +148,34 @@ async function fetchFromWorker(
     assets: { run_worker_first: string[] };
   };
   const mf = new Miniflare({
-    modules: true,
-    modulesRoot: dir,
-    scriptPath: join(dir, "worker.js"),
-    compatibilityDate: wrangler.compatibility_date,
-    compatibilityFlags: wrangler.compatibility_flags,
-    // The asset layer answers first, and the Worker runs for the routes the
-    // generated config lists, as on Cloudflare.
-    assets: {
-      directory: join(dir, "public"),
-      binding: "ASSETS",
-      routerConfig: {
-        has_user_worker: true,
-        invoke_user_worker_ahead_of_assets: false,
-        static_routing: { user_worker: wrangler.assets.run_worker_first },
+    enableDevRegistry: false,
+    workers: [
+      {
+        config: {
+          name: "worker",
+          compatibilityDate: wrangler.compatibility_date,
+          compatibilityFlags: wrangler.compatibility_flags,
+          manifest: {
+            mainModule: "worker.js",
+            modulesRoot: dir,
+            modules: {
+              "worker.js": {
+                type: "esm",
+                contents: await readFile(join(dir, "worker.js"), "utf8"),
+              },
+            },
+          },
+          env: { ASSETS: { type: "assets" } },
+          // The asset layer answers first, and the Worker runs for the routes
+          // the generated config lists, as on Cloudflare.
+          assets: {
+            directory: join(dir, "public"),
+            hasUserWorker: true,
+            runWorkerFirst: wrangler.assets.run_worker_first,
+          },
+        },
       },
-    },
+    ],
   });
   try {
     const response = await mf.dispatchFetch(`http://localhost${path}`);
@@ -296,6 +308,8 @@ describe("scaffold-to-compiler integration", () => {
       `Build failed with stderr: ${buildResult.stderr}`,
     ).toBe(0);
     expect(buildResult.stdout).toContain("Build complete");
+    // A new project's first build has nothing to warn about.
+    expect(buildResult.stderr).toBe("");
 
     const distDir = join(projectDir, "dist");
 
@@ -363,6 +377,45 @@ describe("scaffold-to-compiler integration", () => {
     );
     expect(indexHtml).toMatch(/<style\b[^>]*>[^<]*:root\s*\{/);
     expect(indexHtml).not.toMatch(/<link\b[^>]*href="[^"]*styles\.css/);
+  }, 45_000);
+
+  it("one edit of src/lib/site.ts changes the name and description on every page", async () => {
+    const parentDir = await createTempDir("site-facts");
+    const projectDir = join(parentDir, "facts-site");
+    await scaffold("facts-site", parentDir);
+    const siteFile = join(projectDir, "src/lib/site.ts");
+    const source = await readFile(siteFile, "utf8");
+    const edited = source
+      .replace('"facts-site"', () => `'Tom & "Runa" $& Books'`)
+      .replace("A fast, modern website built with Bascik.", "Used books.");
+    expect(edited).not.toContain("facts-site");
+    await writeFile(siteFile, edited, "utf8");
+
+    const built = await runBascikBuild(projectDir);
+    expect(built.exitCode, built.stderr).toBe(0);
+    const name = "Tom &amp; &quot;Runa&quot; $&amp; Books";
+    for (const [page, title] of [
+      ["index", "Home"],
+      ["about", "About"],
+      ["contact", "Contact"],
+      ["404", "404"],
+    ]) {
+      const html = await readFile(
+        join(projectDir, `dist/${page}.html`),
+        "utf8",
+      );
+      expect(html, page).not.toContain("facts-site");
+      expect(html, page).toContain(`<title>${title} - ${name}</title>`);
+      expect(html, page).toContain('content="Used books."');
+      // The header's logo and the footer's line, with no space added after the name.
+      expect(html, page).toContain(
+        `data-testid="site-header-logo">${name}</a>`,
+      );
+      expect(html, page).toContain(`<span>${name}</span>`);
+    }
+    expect(
+      await readFile(join(projectDir, "dist/index.html"), "utf8"),
+    ).toContain(`<h1>Welcome to <span>${name}</span></h1>`);
   }, 45_000);
 
   it("compiles scaffolded project with workers enabled in config", async () => {
@@ -777,6 +830,7 @@ describe("scaffold-to-compiler integration", () => {
         env: Record<string, string>;
       };
       expect(webServer.env.BASCIK_SITE_URL).toBe(expected);
+      expect(webServer.env.BASCIK_CHECKS).toBe("1");
 
       // Run its build step where Playwright would, with webServer.env merged
       // over the environment, as Playwright does.

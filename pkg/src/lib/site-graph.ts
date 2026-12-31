@@ -13,6 +13,7 @@ import {
   rewriteModuleSpecifiers,
   resolveScriptSrcPath,
 } from "./module-specifiers.ts";
+import { apiRouteLimits, resolveMaxBodySize } from "./api-route-limits.ts";
 import { scanApiRouteFiles, buildApiRouteTree } from "./api-routes.ts";
 import {
   isPublicAssetPath,
@@ -58,6 +59,7 @@ export type { DistPageSegment };
 export {
   splitDistPageIntoSegments,
   pageAliasesFor,
+  requestPathsFor,
   isPublicAssetPath,
   detectPublicCollisions,
 } from "./site-graph-paths.ts";
@@ -355,6 +357,8 @@ export const readSiteGraph = async (
     filePath: r.filePath,
     paramNames: r.paramNames,
     isDynamic: r.isDynamic,
+    maxBodySize:
+      apiRouteLimits(r.path, base).maxBodySize ?? resolveMaxBodySize(),
   }));
 
   const hashOf = (str: string) =>

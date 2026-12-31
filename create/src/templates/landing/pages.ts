@@ -137,8 +137,12 @@ export const POST = async (request: Request): Promise<Response> => {
   const result = validateSignup(input);
   if (!result.ok) return Response.json({ errors: result.errors }, { status: 422 });
 
-  // Save result.value with your email provider here. Keep its API key in the
-  // host's secrets, never in a component or a page.
+  // npm test and npm run e2e post real-looking addresses here with
+  // BASCIK_CHECKS=1, so the call to your email provider stays inside this if.
+  if (process.env.BASCIK_CHECKS !== "1") {
+    // Save result.value with your email provider here. Keep its API key in the
+    // host's secrets, never in a component or a page.
+  }
   return Response.json({ ok: true }, { status: 201 });
 };
 `;
@@ -358,7 +362,7 @@ export const NOT_FOUND_HTML = `<!doctype html>
 export const LANDING_STYLES_CSS = `${STYLES_CSS}
 /* ── Landing page ── */
 :root {
-  --landing-accent: #4263d8;
+  --landing-accent: #3f5fd2;
   --bg: light-dark(#f6f7fb, #151a26);
   --surface: light-dark(#fff, #202736);
   --surface-top: light-dark(#fff, #293244);
@@ -368,7 +372,7 @@ export const LANDING_STYLES_CSS = `${STYLES_CSS}
   --accent: light-dark(var(--landing-accent), #a8b8ff);
   --accent-hover: light-dark(#344fb7, #c0cbff);
   --accent-dim: light-dark(#e9edff, #2b3450);
-  --on-accent: #fff;
+  --on-accent: light-dark(#fff, #151a26);
   --error: light-dark(#a83d42, #ffaaa8);
   --text: light-dark(#172139, #eff2f8);
   --text-muted: light-dark(#5d6880, #b6bfd0);

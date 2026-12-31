@@ -15,6 +15,7 @@ type Manifest = {
   name: string;
   version: string;
   private?: boolean;
+  scripts?: Record<string, string>;
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
@@ -214,5 +215,89 @@ describe("release.yml instructions", () => {
     for (const [, tag, push] of commands) {
       expect(push.trim().split(/\s{2,}/)[0]).toBe(`git push origin ${tag}`);
     }
+  });
+});
+
+describe("root scripts", () => {
+  it("call only scripts their workspace has", () => {
+    const { workspaces, scripts } = JSON.parse(
+      readFileSync(join(repoDir, "package.json"), "utf8"),
+    ) as { workspaces: string[]; scripts: Record<string, string> };
+    const scriptsOf = new Map(
+      workspaces.map((dir) => {
+        const { name, scripts = {} } = manifest(dir);
+        return [name, new Set(["exec", ...Object.keys(scripts)])];
+      }),
+    );
+    const calls = Object.values(scripts).flatMap((command) => [
+      ...command.matchAll(/yarn workspace (\S+) (\S+)/g),
+    ]);
+    expect(calls.length).toBeGreaterThan(0);
+    const missing = calls.filter(
+      ([, name, script]) => !scriptsOf.get(name)?.has(script),
+    );
+    expect(missing.map(([call]) => call)).toEqual([]);
+  });
+});
+
+/**
+ * Root `resolutions` that no package in yarn.lock asks for. Yarn ignores such
+ * an entry without a word, so a dependency update can turn a security floor or
+ * a patch (netlify-cli, 0x) into nothing. Handles the three forms the root
+ * package.json uses: `name`, `name@range` and `parent/name`.
+ */
+const unusedResolutions = (keys: string[], lock: string): string[] => {
+  const asked = new Set<string>();
+  let parents: string[] = [];
+  let section = "";
+  for (const line of lock.split(/\r?\n/)) {
+    if (line.startsWith('"')) {
+      parents = [...line.matchAll(/(?:"|, )(@?[^@",\s]+)@/g)].map((m) => m[1]);
+    } else if (/^ {2}\S/.test(line)) {
+      section = line.trim();
+    } else if (section === "dependencies:") {
+      const [, name, range] =
+        /^ {4}"?([^":]+)"?: "?([^"]+)"?$/.exec(line) ?? [];
+      if (!name) continue;
+      asked.add(name).add(`${name}@${range}`);
+      for (const parent of parents) asked.add(`${parent}/${name}`);
+    }
+  }
+  return keys.filter((key) => !asked.has(key));
+};
+
+describe("root resolutions", () => {
+  it("finds an entry that no package asks for, in each form", () => {
+    const lock = `"@books/shelf@npm:^1.0.0, @books/shelf@npm:^1.1.0":
+  version: 1.1.0
+  dependencies:
+    "@books/title": "npm:^2.0.0"
+    author: "npm:^3.0.0"
+  peerDependencies:
+    rating: ^4.0.0
+  checksum: 10c0/0
+`;
+    const used = [
+      "author",
+      "author@npm:^3.0.0",
+      "@books/title@npm:^2.0.0",
+      "@books/shelf/author",
+      "@books/shelf/@books/title",
+    ];
+    const unused = [
+      "rating",
+      "author@npm:^3.0.1",
+      "@books/shelf/rating",
+      "author/@books/title",
+    ];
+    expect(unusedResolutions([...used, ...unused], lock)).toEqual(unused);
+  });
+
+  it("are each asked for by a package in yarn.lock; delete an entry this names, or move its range", () => {
+    const { resolutions } = JSON.parse(
+      readFileSync(join(repoDir, "package.json"), "utf8"),
+    ) as { resolutions: Record<string, string> };
+    const lock = readFileSync(join(repoDir, "yarn.lock"), "utf8");
+    expect(unusedResolutions(Object.keys(resolutions), lock)).toEqual([]);
   });
 });

@@ -24,7 +24,7 @@ Create `bascik.config.ts` only after naming a concrete requirement that differs 
 - `originMarkers` when a tool shows what made each element of a dev page: a component, a slot, or a build, server or stream script, with file and line (dev server only); see `/configuration#originmarkers`
 - `devScripts` to load a tool's script on compiled dev pages without editing page files; see `/configuration#devscripts`
 - `scoping.attributes.class: false` for Tailwind
-- `generate.sitemapLastmod`, `generate.cspHashes`, or a custom `minify.js`
+- `generate.cspHashes` or a custom `minify.js`
 - `contentSecurityPolicy` to send a Content-Security-Policy header (see below)
 
 If every value would equal a default, do not create the file. If one exists, keep only the non-default values. Run the audit after every edit:
@@ -42,7 +42,7 @@ It reports values that restate defaults, `siteUrl` in config, exec scripts that 
 import { defineConfig } from "@bascik/bascik/config";
 
 export default defineConfig({
-  generate: { sitemapLastmod: true },
+  base: "/docs/",
 });
 
 // Optional per-mode overrides, deep-merged over the default export:
@@ -65,7 +65,7 @@ Merge order is: built-in defaults, then the mode's defaults, then your `default`
 
 ## Rules (must follow)
 
-1. **Never put `siteUrl` in config.** It is an error. Provide it per deployment: `--site-url` flag, then `BASCIK_SITE_URL`, then `.env` (loaded automatically; `--env-file <path>` is repeatable). Sitemap and robots generation (on by default) fail the build without it.
+1. **Never put `siteUrl` in config.** It is an error. Provide it per deployment: `--site-url` flag, then `BASCIK_SITE_URL`, then `.env` (loaded automatically; `--env-file <path>` is repeatable). The build fails without it when it has to generate `sitemap.xml` or `robots.txt` (both by default, unless written by hand in `src/pages/`; Bascik before 1.4.0 needs the URL for those too).
 2. **Do not restate defaults** such as `directory.pages: 'src/pages'`, `scoping.deduplicateCss: true`, `scoping.scriptBlocks: true`, empty `pipeline.exec` or `pipeline.watchPaths`, or `base: '/'`.
 3. **Do not invent `pipeline.exec` scripts.** Reference only script files that exist in the project. A relative `script` is a project-root path even when the entry sets `cwd` (the directory it starts in). `timeout` (60 s) applies to `parallel` entries too: a watcher such as `tailwindcss --watch` needs `timeout: 0` and belongs only in a dev-mode export, since a build waits for every `parallel` script. Details: `read-doc.mjs /exec-scripts`.
 4. **Exec scripts write to `BASCIK_OUT_DIR` only.** Never into `src/` or any watched path, and never list generated output in `pipeline.watchPaths` or an exec entry's `watch`. There is no `outputs` option.
@@ -132,6 +132,32 @@ node <skill-dir>/scripts/check-workspace.mjs
 
 It lists every site with its component roots, import root, base, and Bascik version, and reports duplicate tags, nested roots, `@/` imports in shared components that do not resolve for some site, unwatched external helpers, and version drift. Exit code 1 on errors. Details: `read-doc.mjs /how-to/monorepos`.
 
+## One site, several brands
+
+Choose the brand while building, never with a browser script that swaps the logo after the page shows. Each build then holds one brand only:
+
+```ts
+// bascik.config.ts (illustrative brand names)
+import { defineConfig } from "@bascik/bascik/config";
+
+const brands = ["north", "south"];
+const brand = process.env.BRAND ?? "north";
+
+export default defineConfig({
+  assets: {
+    exclude: brands
+      .filter((name) => name !== brand)
+      .map((name) => `brands/${name}/**`),
+  },
+  scripts: { cache: { environment: ["BRAND"] } },
+});
+```
+
+1. **Read `process.env.BRAND` in a `data-bascik-build-once` script** (or a helper it imports) and print that brand's name, logo and links.
+2. **Declare the variable** in `scripts.cache.environment`. Without it, a build for one brand can reuse the other's output; the build warns and names the variable.
+3. **Keep the other brands' files out** with `assets.exclude`: every file under `src/pages` is published, used or not.
+4. **Check the output:** after `BRAND=south bascik --build`, search `dist/` for the other brand's name and file names. There must be no match.
+
 ## Assets and error pages
 
 - Everything public lives under `directory.pages` (images, fonts, downloads, standalone CSS and JS) and is copied to `dist/` with the same structure. CSS and JS there are minified by `--build` automatically.
@@ -139,7 +165,7 @@ It lists every site with its component roots, import root, base, and Bascik vers
 - Exception: `src/pages/.well-known/` (top level only) is published to `/.well-known/` for RFC 8615 files such as `security.txt` or `assetlinks.json`. Dotfiles inside it stay private, the deny-list still applies to its files, and files need an extension to be served as assets.
 - `src/pages/404.html` becomes `dist/404.html`, which static hosts and both Bascik servers serve for unknown paths.
 - `src/pages/500.html` is used only by `bascik --server`. Do not port a 500 page into a static site.
-- To exclude a redirect-only page from `sitemap.xml`: `<meta name="bascik-sitemap" content="exclude">`. An authored `src/pages/robots.txt` or `sitemap.xml` takes precedence (with a warning) over generation; turn the matching `generate` flag off when you keep one deliberately.
+- To exclude a redirect-only page from `sitemap.xml`: `<meta name="bascik-sitemap" content="exclude">`. To choose which crawlers may visit, write `src/pages/robots.txt` with its own `Sitemap:` line, and change that line when the domain changes. A hand-written `robots.txt` or `sitemap.xml` there is published as it is, and the build warns about it until you set the matching `generate` flag to `false`.
 
 ## Content-Security-Policy (opt in)
 
@@ -220,6 +246,7 @@ Every option here is off or automatic by default, and a small site needs none of
 | Deploy to Netlify Functions                                                            | `/deployment/netlify`                             |
 | Write exec scripts and pick a phase                                                    | `/exec-scripts`                                   |
 | Control the sitemap and robots.txt                                                     | `/sitemap`                                        |
+| Add `<lastmod>` dates to the sitemap                                                   | `/how-to/sitemap-dates`                           |
 | Set per-environment values                                                             | `/environment-variables`                          |
 | Share components across sites or repositories                                          | `/how-to/monorepos`, `/how-to/sharing-components` |
 

@@ -795,6 +795,11 @@ describe("audit-components: build-once and once-reads-page", () => {
     expect(findings[0].message).toMatch(
       /reads BASCIK_PAGE_PATH \(in src\/components\/site-footer\/hero\.ts\), which is empty there/,
     );
+    // The script may not use the export that reads the page, so the advice covers that too.
+    expect(findings[0].suggestion).toMatch(
+      /move that part to a file of its own/,
+    );
+    expect(findings[1].suggestion).not.toMatch(/a file of its own/);
     expect(findings[1].file).toBe("src/pages/post.html");
     expect(findings[1].message).toMatch(/this page reads BASCIK_ROUTE/);
     expect(findings[1].suggestion).toMatch(/Use <script data-bascik-build>/);

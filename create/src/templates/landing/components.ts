@@ -27,6 +27,7 @@ The questions section: a heading and one <details> per entry in faqs.ts, printed
   color: var(--text);
   cursor: pointer;
   list-style: none;
+  overflow-wrap: anywhere;
 }
 .question::-webkit-details-marker { display: none; }
 .question::after {
@@ -310,7 +311,7 @@ The home page's one h1, a focused product promise, and a CSS-built preview of a 
 h1 { max-width: 11ch; font-size: clamp(3rem, 6.7vw, 5.5rem); margin-bottom: 24px; }
 h1 span { color: var(--accent); }
 .lede { max-width: 48ch; font-size: clamp(1.05rem, 1.6vw, 1.2rem); margin-bottom: 30px; }
-.hero-actions { gap: 12px; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
 .reassurance { margin: 18px 0 0; font-size: 0.84rem; }
 .preview {
   min-width: 0;
@@ -1086,6 +1087,12 @@ ${SITE_HEADER_CSS}
 /* The last link is the page's call to action. */
 .menu .cta { color: var(--accent); font-weight: 600; }
 
+@media (min-width: 641px) and (max-width: 820px) {
+  nav { gap: 12px; }
+  .menu { gap: 0; }
+  .menu a { padding-inline: 8px; }
+}
+
 .theme-toggle {
   display: inline-flex;
   align-items: center;
@@ -1113,7 +1120,7 @@ ${SITE_HEADER_CSS}
 .toggle[hidden] { display: none; }
 
 @media (max-width: 640px) {
-  nav { height: auto; min-height: 60px; flex-wrap: wrap; row-gap: 0; }
+  nav { row-gap: 0; }
 
   .panel.static {
     display: flex;
@@ -1295,6 +1302,8 @@ export const WAITLIST_SEND_STATIC = `  const DONE = 'You are on the list. This s
   /**
    * Sends the sign-up. Nothing receives it yet: post the form to your own
    * endpoint here, and return what it says is wrong with the fields, or ''.
+   * e2e/app.spec.ts submits this form, so a route in src/api/ must skip the
+   * real send when process.env.BASCIK_CHECKS is '1'.
    */
   const send = async (): Promise<string> => '';`;
 
@@ -1340,7 +1349,7 @@ The sign-up section: a heading and the waitlist form. Its script checks the emai
 .field input {
   width: 100%;
   padding: 10px 14px;
-  background: var(--elevated);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
   color: var(--text);
@@ -1361,7 +1370,7 @@ The sign-up section: a heading and the waitlist form. Its script checks the emai
       data-bascik-prop-title="Give your next project a clearer home"
       data-bascik-prop-text="Leave your email and we will send one note when the workspace is ready to try."
     />
-    <form id="form" class="form" data-testid="waitlist-signup-form">
+    <form id="form" class="form" method="post" data-testid="waitlist-signup-form">
       <div class="field">
         <label for="email">Email address</label>
         <input type="email" id="email" name="email" autocomplete="email" required aria-describedby="problem" data-testid="waitlist-signup-email" />

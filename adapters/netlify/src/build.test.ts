@@ -14,6 +14,7 @@ import {
   fileUrlPlugin,
   functionPaths,
 } from "./build.js";
+import { headersFileText } from "./headers-file.js";
 
 describe("functionPaths", () => {
   it("answers the clean URL, the .html URL and the trailing slash", () => {
@@ -28,6 +29,24 @@ describe("functionPaths", () => {
 
   it("returns nothing without dynamic pages", () => {
     assert.deepEqual(functionPaths({ pages: {} as never, base: "/" }), []);
+  });
+
+  it("lists names a URL escapes as requests spell them, in either case", () => {
+    const paths = functionPaths({
+      pages: { "/café": {}, "/q&a": {} } as never,
+      base: "/",
+      apiRoutes: [{ path: "/api/métro/[id]" }] as never,
+    });
+    for (const path of [
+      "/caf%C3%A9",
+      "/caf%c3%a9",
+      "/caf%C3%A9.html",
+      "/q&a",
+      "/q%26a",
+      "/api/m%C3%A9tro/:id",
+      "/api/m%c3%a9tro/:id",
+    ])
+      assert.ok(paths.includes(path), path);
   });
 
   it("adds API routes after the pages, as URLPattern paths", () => {
@@ -55,7 +74,10 @@ describe("apiRoutePattern", () => {
       "/api/users/:id/posts",
     );
     assert.equal(apiRoutePattern("/docs/api/[...rest]"), "/docs/api/*");
-    assert.equal(apiRoutePattern("/api/v1:beta/(x)"), "/api/v1\\:beta/\\(x\\)");
+    assert.equal(
+      apiRoutePattern("/api/v1:beta/(x)"),
+      "/api/v1{\\:}beta/{\\(}x{\\)}",
+    );
     assert.equal(apiRoutePattern("/api/[user-id]"), "/api/:user_id");
   });
 
@@ -66,6 +88,26 @@ describe("apiRoutePattern", () => {
     assert.ok(!match(apiRoutePattern("/api/items/[id]"), "/api/items/42/x"));
     assert.ok(match(apiRoutePattern("/api/files/[...path]"), "/api/files/a/b"));
     assert.ok(match(apiRoutePattern("/api/v1:beta"), "/api/v1:beta"));
+  });
+});
+
+describe("headersFileText", () => {
+  it("sends a static page's policy at its address as requests spell it", () => {
+    const text = headersFileText({
+      base: "/",
+      contentSecurityPolicy: {
+        policy: { directives: { "default-src": ["'self'"] } },
+        hashes: {},
+        staticRoutes: ["/café"],
+      },
+    } as never);
+    for (const path of ["/café", "/caf%C3%A9", "/caf%C3%A9.html"])
+      assert.ok(
+        text.includes(
+          `\n${path}\n  Content-Security-Policy: default-src 'self'\n`,
+        ),
+        path,
+      );
   });
 });
 

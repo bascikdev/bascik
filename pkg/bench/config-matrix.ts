@@ -242,14 +242,14 @@ const VARIANTS: Variant[] = [
   {
     name: "generate-all",
     config: {
-      generate: { sitemapLastmod: true, cspHashes: true, manifest: true },
+      generate: { cspHashes: true, manifest: true },
     },
     expect: "html-bytes",
   },
   {
     name: "generate-all+workers",
     config: {
-      generate: { sitemapLastmod: true, cspHashes: true, manifest: true },
+      generate: { cspHashes: true, manifest: true },
       pipeline: { workers: true },
     },
     expect: "bytes",

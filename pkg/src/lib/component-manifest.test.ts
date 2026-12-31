@@ -559,6 +559,33 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("a stylesheet that names its own end tag", () => {
+  it.each([
+    ["once per response", `<p class="end">x</p>`, ""],
+    [
+      "once per instance",
+      `<svg><filter id="glow"></filter></svg><p class="end">x</p>`,
+      ".end { filter: url(#glow) }",
+    ],
+  ])("is escaped in the block sent %s", async (_when, fileContent, more) => {
+    const list: ComponentList = {
+      "end-card": {
+        fileName: "src/components/end-card.html",
+        fileContent,
+        cssFileContent: `.end::before { content: "</style>" } ${more}`,
+      },
+    };
+    const { css, template } = entryOf(await build(list), "end-card");
+    const text =
+      css && "text" in css
+        ? css.text
+        : JSON.stringify(template?.cssFileContent);
+    expect(css && "perInstance" in css).toBe(more !== "");
+    expect(text).not.toContain("</style");
+    expect(text).toMatch(/<\/\\{1,2}73tyle>/);
+  });
+});
+
 describe("attr-binding classification", () => {
   it.each([
     "id",

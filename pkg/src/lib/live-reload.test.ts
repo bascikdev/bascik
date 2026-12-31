@@ -7,6 +7,9 @@ import {
   liveReloadVersionOf,
   getLiveReloadScript,
   stripLiveReloadScript,
+  LIVE_RELOAD_PAGE_ATTR,
+  LIVE_RELOAD_SERVED_ATTR,
+  stampServedAt,
 } from "./live-reload.ts";
 import { BOOT_PAGE_HTML } from "./boot-page.ts";
 import { domSnapshot } from "./html-parse-oracle.test-helper.ts";
@@ -518,6 +521,71 @@ describe("page versions", () => {
       oldServer.send("connected 7");
       expect(oldServer.reloads()).toBe(1);
     });
+  });
+
+  it("connects with the page's name, its address, and when it was served", () => {
+    const connectedTo = (url: string, attributes: Record<string, string>) => {
+      const urls: string[] = [];
+      const script = getLiveReloadScript(url, "7");
+      const body = script.slice(
+        script.indexOf(">") + 1,
+        script.lastIndexOf("</script>"),
+      );
+      new Function("window", "document", "EventSource", body)(
+        {
+          location: { pathname: "/caf%C3%A9 &" },
+          addEventListener: () => {},
+        },
+        {
+          currentScript: {
+            getAttribute: (name: string) => attributes[name] ?? null,
+          },
+          addEventListener: () => {},
+        },
+        class {
+          addEventListener = () => {};
+          constructor(to: string) {
+            urls.push(to);
+          }
+        },
+      );
+      const { pathname, searchParams } = new URL(urls[0], "http://localhost");
+      return { pathname, ...Object.fromEntries(searchParams) };
+    };
+    expect(
+      connectedTo("/sub/bascik-live-reload", {
+        [LIVE_RELOAD_PAGE_ATTR]: "/a&b=c#d",
+        [LIVE_RELOAD_SERVED_ATTR]: "12.5",
+      }),
+    ).toEqual({
+      pathname: "/sub/bascik-live-reload",
+      page: "/a&b=c#d",
+      at: "/caf%C3%A9 &",
+      served: "12.5",
+    });
+    expect(connectedTo("/bascik-live-reload?boot=1", {})).toEqual({
+      pathname: "/bascik-live-reload",
+      boot: "1",
+      page: "",
+      at: "/caf%C3%A9 &",
+      served: "",
+    });
+  });
+
+  it("stamps when a 500 page was served on its live-reload script only", () => {
+    const text = `<p>${LIVE_RELOAD_VERSION_ATTR}</p>`;
+    const script = getLiveReloadScript("/r", "12");
+    const stamped = stampServedAt(Buffer.from(text + script), 5.25).toString();
+    expect(stamped).toBe(
+      text +
+        script.replace(
+          LIVE_RELOAD_VERSION_ATTR,
+          `${LIVE_RELOAD_SERVED_ATTR}="5.25" ${LIVE_RELOAD_VERSION_ATTR}`,
+        ),
+    );
+    expect(liveReloadVersionOf(stamped)).toBe("12");
+    const plain = Buffer.from("<p>no script</p>");
+    expect(stampServedAt(plain, 5)).toBe(plain);
   });
 
   it("reads the version back from the stored page, quoted or minified, last one wins", () => {

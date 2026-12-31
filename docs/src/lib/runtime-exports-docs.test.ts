@@ -237,6 +237,7 @@ describe("docs imports from @bascik/bascik/runtime", () => {
     // it comes from, so a new one is a decision rather than a pass.
     const notRuntime = new Map([
       ["join", "node:path, in the tutorial's build"],
+      ["requestPathsFor", "@bascik/bascik/adapter, for an adapter's build"],
     ]);
     const page = path.join(DOCS_ROOT, "content/deployment/custom-adapters.md");
     const unknown = proseCalls(await readFile(page, "utf8")).filter(

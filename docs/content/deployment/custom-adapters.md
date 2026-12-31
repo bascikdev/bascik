@@ -394,6 +394,7 @@ const handle = async (request, remoteIp) => {
       { params: api.params, remoteIp, platform },
       {
         timeoutMs: graph.apiTimeoutMs,
+        maxBodySize: api.route.maxBodySize,
         signal: request.signal,
         onError: (message, error) => console.error(message, error ?? ""),
       },
@@ -476,7 +477,7 @@ server.listen(port, () => console.log(`Listening on http://localhost:${port}`));
 What each part does:
 
 - **Paths.** The decoded pathname is refused when it is unsafe (`isUnsafePathname`) or names a dotfile (`hasHiddenSegment`), as on every Bascik host. This handler assumes the site's `base` is `/`; under another base, strip `graph.base` from the pathname before page lookup, as the Cloudflare adapter does.
-- **API routes.** `matchApiRoute` finds the route and its params; `dispatchApiHandler` applies the method rules (405 with `Allow`, derived `HEAD`, automatic `OPTIONS`), the `graph.apiTimeoutMs` deadline and the generic 500.
+- **API routes.** `matchApiRoute` finds the route and its params; `dispatchApiHandler` applies the method rules (405 with `Allow`, derived `HEAD`, automatic `OPTIONS`), the `graph.apiTimeoutMs` deadline, the route's `maxBodySize` (413 for a larger request body, as the handler reads it when there is no `Content-Length`; a `GET` or `HEAD` handler gets no body) and the generic 500.
 - **Pages.** `pageLookupCandidates` tries every alias of a page path.
   - A page with no stream script, or a `HEAD` request, is composed in full with `composeBufferedResponse`.
   - Otherwise `streamComposedResponse` waits for the server scripts, so a failure there is still a 500 page, and then streams the rest.
@@ -679,7 +680,7 @@ bascik --build --target ./adapters/my-cloud.ts
 Follow these principles when authoring adapters:
 
 1. **Filesystem isolation:** Write all generated files inside `context.outDir` (`dist/.bascik/<target>/`). Never mutate `dist/` directly, and never write into `src/`.
-2. **CDN-first routing:** Pure static pages and assets in `graph.publicFiles` should be served directly by the platform CDN or object storage. Route only API endpoints and dynamic page routes to serverless compute.
+2. **CDN-first routing:** Pure static pages and assets in `graph.publicFiles` should be served directly by the platform CDN or object storage. Route only API endpoints and dynamic page routes to serverless compute. Paths in the graph are decoded (`/café`); `requestPathsFor(path)` returns the encoded ones requests carry (`["/caf%C3%A9"]`).
 3. **Template encapsulation:** Pages containing `data-bascik-server` or `data-bascik-stream` are excluded from `public/`. Their templates live in `graph.pages`. If a static layer route accidentally matches them, it produces a 404 rather than leaking unrendered placeholder tags.
 4. **Error handling:** Respect `graph.onServerScriptError` and provide a fallback response using `graph.custom500` if present when an unhandled runtime error occurs.
 
@@ -899,6 +900,7 @@ export interface SiteGraphApiRoute {
   filePath: string; // Absolute path to compiled handler file
   paramNames: string[]; // List of dynamic path parameters
   isDynamic: boolean; // True if route contains parameterized segments
+  maxBodySize?: number; // Request body limit in bytes: the route's http.apiRoutes entry, else http.maxBodySize; 0 is no limit
 }
 ```
 

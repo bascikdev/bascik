@@ -23,7 +23,7 @@ The files live in the [`examples/` folder](https://github.com/bascikdev/bascik/t
 | [Popover Menu](/example-components/popover-menu) | A dropdown with no JavaScript, using `popover` and anchor positioning                  |
 | [Copy Button](/example-components/copy-button)   | The Clipboard API with an announced result, and a prop bound to an attribute           |
 | [Filter List](/example-components/filter-list)   | Live filtering of slotted list items                                                   |
-| [Contact Form](/example-components/contact-form) | Validation, a JSON `fetch`, field names as written, and the API route behind it        |
+| [Contact Form](/example-components/contact-form) | A form, its API route, and its store: "sent" is said only once a message is kept       |
 | [Select Field](/example-components/select-field) | A native `<select>` with its own chevron, set in by the padding, in light and dark     |
 | [Theme Toggle](/example-components/theme-toggle) | Light and dark themes with no flash on load                                            |
 

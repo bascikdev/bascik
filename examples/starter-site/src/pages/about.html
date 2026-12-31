@@ -5,11 +5,11 @@
     <script data-bascik-build type="text/typescript">
       import { html } from "@bascik/bascik/html";
       import { seo, jsonLd, breadcrumbList } from "@/lib/seo.ts";
+      import { SITE } from "@/lib/site.ts";
       export default () => {
         const tags = seo({
-          title: "About - Example Site",
-          description:
-            "Who runs Example Site, what we build, and how to get in touch with the team.",
+          title: `About - ${SITE.name}`,
+          description: `Who runs ${SITE.name}, what we build, and how to get in touch with the team.`,
         });
         const breadcrumbs = jsonLd(
           breadcrumbList([{ name: "Home", path: "/" }, { name: "About" }]),
@@ -20,7 +20,7 @@
   </head>
 
   <body>
-    <site-header><theme-toggle /></site-header>
+    <page-header />
     <main id="main" class="container" data-testid="about-main">
       <h1>About</h1>
       <p>
@@ -28,8 +28,13 @@
         clear purpose.
       </p>
       <h2 id="contact">Contact</h2>
-      <p>Email <a href="mailto:hello@example.com">hello@example.com</a>.</p>
+      <script data-bascik-build type="text/typescript">
+        import { html } from "@bascik/bascik/html";
+        import { SITE } from "@/lib/site.ts";
+        export default () =>
+          html`<p>Email <a href="mailto:${SITE.email}">${SITE.email}</a>.</p>`;
+      </script>
     </main>
-    <site-footer />
+    <page-footer />
   </body>
 </html>

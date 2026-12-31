@@ -79,7 +79,7 @@ Two other things to rule out: only the project root is searched (a config in a s
 
 If the file is found but an edit is not taking effect, the dev server is still running with the old configuration.
 
-It prints `[bascik] Config file changed: ... Restart the server to apply configuration changes.` and does not hot-reload configuration on purpose: Bascik deep-freezes the resolved configuration at boot so worker threads, routers, and watchers all see the same values, and reloading it in place could leave them out of sync.
+It prints `[bascik] Config file changed: ... Restart the server to apply configuration changes.` and does not hot-reload configuration on purpose.
 
 The hint watches all three root filenames, `bascik.config.js`, `bascik.config.mjs`, and `bascik.config.ts`, plus the file passed with `--config`, so editing an unused root config file prints it too. See [Config Changes Need a Restart](/configuration#config-changes-need-a-restart).
 
@@ -319,7 +319,9 @@ It cannot detect runtime dependencies such as network API calls, `readdir` direc
 
 Configure `scripts.cache.exclude` in `bascik.config.ts` to exclude that script from caching.
 
-If the stale data comes from an environment variable, declare the variable in `scripts.cache.environment` so its value becomes part of the cache key; the warning `build script reads process.env.X but "X" is not declared in scripts.cache.environment` names any you missed. See [Invalidation Limits & Cache Exclusions](/scripts/build#invalidation-limits-cache-exclusions) for the full cache key and invalidation limits.
+A script that reads the clock, such as one that prints the year, runs again in every build, unless a package or `Intl` reads it for the script; see [Scripts that read the clock](/scripts/build#scripts-that-read-the-clock).
+
+If the stale data comes from an environment variable, declare the variable in `scripts.cache.environment` so its value becomes part of the cache key; the warning `"X" is not declared in scripts.cache.environment` names any you missed. See [Invalidation Limits & Cache Exclusions](/scripts/build#invalidation-limits-cache-exclusions) for the full cache key and invalidation limits.
 
 ### `<script> tag has both data-bascik-build and data-bascik-server`
 
@@ -471,7 +473,7 @@ A third message, `is left unexpanded: the scoped names computed for instance ...
 
 > **Where these show.** The production server and the Cloudflare Worker log none of these.
 
-A misspelled tag shows only in the dev server log: `bascik --check` reads the build's component manifest, so it lists unsupported components but never sees the tags a script returns at request time.
+A misspelled tag shows in the dev server log. `bascik --check` never sees what a script returns at request time, but it reads the script itself: a hyphenated tag written there [one slip from a component's name](/cli#misspelled-component-names) is reported. Any other misspelling shows only in the dev server log.
 
 A site whose components are all unsupported, or that has none, gets no dev log either; use `bascik --check` for the unsupported ones.
 
@@ -903,7 +905,7 @@ The linter reports `API route method export "get" must be uppercase ("GET")` and
 
 ### 413 Payload Too Large
 
-The request body exceeded `http.maxBodySize` (1 MB by default). Bascik answers with a plain-text `Payload Too Large` body and `Connection: close`. Raise the limit in `bascik.config.ts` if the payload is legitimate. See [Request Body Handling and Streaming](/api-routes#request-body-handling-and-streaming).
+The request body exceeded `http.maxBodySize` (1 MB by default). Bascik answers with a plain-text `Payload Too Large` body, on `bascik --server` with `Connection: close`. Raise the limit in `bascik.config.ts` if the payload is legitimate. See [Request Body Handling and Streaming](/api-routes#request-body-handling-and-streaming).
 
 ### 504 Gateway Timeout
 
@@ -1025,7 +1027,7 @@ A targeted `bascik --build --only "<glob>"` leaves other pages in place but skip
 
 ### My hand-written `robots.txt` or `sitemap.xml` was replaced
 
-Bascik checks the source tree (`src/pages/robots.txt` or `src/pages/sitemap.xml`) before generating these files. If an authored file exists, Bascik preserves it and emits a warning with steps to configure `generate.robots: false` or delete the authored file. See [Sitemap & robots.txt](/sitemap).
+Keep the file directly in `src/pages/`, not in `dist/`, which each build rewrites. Bascik publishes `src/pages/robots.txt` and `src/pages/sitemap.xml` as they are and does not generate its own. See [Sitemap & robots.txt](/sitemap).
 
 ### Requests under `base` return 404 or `fetch('/api/x')` fails
 

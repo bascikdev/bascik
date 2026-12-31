@@ -1,14 +1,13 @@
+import { basename } from "node:path";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   existsSync: vi.fn((_p?: any) => false),
-  statSync: vi.fn((_p?: any) => ({ mtime: new Date("2026-08-15T12:00:00Z") })),
   readFile: vi.fn(async (_p?: any) => ""),
 }));
 
 vi.mock("node:fs", () => ({
   existsSync: mocks.existsSync,
-  statSync: mocks.statSync,
   readFileSync: vi.fn(() => ""),
 }));
 
@@ -38,7 +37,7 @@ import { BascikConfig } from "./config.ts";
 vi.mock("./config.js", () => ({
   BascikConfig: {
     base: "/",
-    generate: { sitemap: true, robots: true, sitemapLastmod: false },
+    generate: { sitemap: true, robots: true },
     directory: {
       pages: "/project/src/pages",
       components: ["/project/src/components"],
@@ -564,6 +563,35 @@ describe("generateSitemapFiles – early-return branches", () => {
     expect(writtenPaths.some((p) => p.includes("sitemap.xml"))).toBe(false);
   });
 
+  it("says nothing about a hand-written file when its setting is false", async () => {
+    (BascikConfig as Record<string, unknown>).generate = {
+      sitemap: false,
+      robots: false,
+    };
+    mocks.existsSync.mockReturnValue(true);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await generateSitemapFiles();
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("needs no site URL when both files are hand-written", async () => {
+    mocks.existsSync.mockReturnValue(true);
+    delete process.env.BASCIK_SITE_URL;
+    await generateSitemapFiles();
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("asks for a site URL only for the file it has to write", async () => {
+    mocks.existsSync.mockImplementation(
+      (path) => basename(String(path)) === "robots.txt",
+    );
+    delete process.env.BASCIK_SITE_URL;
+    await expect(generateSitemapFiles()).rejects.toThrow(
+      /but generate\.sitemap is enabled/,
+    );
+  });
+
   it("ignores nested src/pages/about/robots.txt and generates dist/robots.txt", async () => {
     mocks.existsSync.mockImplementation((p: any) => {
       return String(p).includes("about/robots.txt");
@@ -650,28 +678,6 @@ describe("generateSitemapFiles – early-return branches", () => {
     const xml = String(sitemapCall?.[1]);
     expect(xml).toContain("<loc>https://example.com/blog/published</loc>");
     expect(xml).not.toContain("draft-post");
-  });
-
-  it("includes <lastmod> when generate.sitemapLastmod is enabled", async () => {
-    (BascikConfig as any).generate.sitemapLastmod = true;
-    mocks.existsSync.mockImplementation((p: any) => {
-      if (String(p).endsWith("sitemap.xml") || String(p).endsWith("robots.txt"))
-        return false;
-      return true;
-    });
-    mocks.statSync.mockReturnValue({
-      mtime: new Date("2026-08-15T12:00:00Z"),
-    } as any);
-
-    const transpiledPaths = ["pages/index.html"];
-    await generateSitemapFiles(transpiledPaths);
-
-    const sitemapCall = vi
-      .mocked(writeFile)
-      .mock.calls.find(([f]) => String(f).includes("sitemap.xml"));
-    expect(sitemapCall).toBeDefined();
-    const xml = String(sitemapCall?.[1]);
-    expect(xml).toContain("<lastmod>2026-08-15</lastmod>");
   });
 
   it("deduplicates duplicate route paths in sitemap.xml", async () => {

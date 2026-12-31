@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Copy an example component or site from https://bascik.dev/example-components into the current Bascik project.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import {
   basename,
@@ -30,6 +31,7 @@ and in a browser before it is published.
 
 References:
   tab-group                          a component, into your first component folder
+  contact-form                       a component with a form, plus the API route it posts to and that route's modules
   starter-site                       a whole example site
   starter-site/src/lib/seo.ts        one file of a site
   starter-site/src/pages/blog        a folder of a site
@@ -38,10 +40,13 @@ Copying site files also copies the components they use, from the site or from th
 modules they import (such as src/lib/seo.ts) and the content folders those modules read.
 Site files map to your config's folders:
 src/components -> first directory.components root, src/pages -> directory.pages, src/lib -> <scripts.importRoot>/lib,
-src/api -> directory.api, and anything else (scripts/, content/) to the same path under the project root.
+src/api -> directory.api (its "../lib/" imports are corrected when it moves), and anything else (scripts/, content/) to the same path under the project root.
 bascik.config.ts, package.json, and README.md are printed, never copied: merge them by hand.
 
 Nothing is written when any file would overwrite a different existing file, unless you pass --force.
+A src/lib/site.ts you already have is always kept, with --force too: it holds your site's name and other facts. When
+the copied files read a fact it lacks, nothing is written and the missing lines are printed for you to add (the whole
+SITE object when it exports none).
 
 Options:
   --list            List every example
@@ -59,6 +64,9 @@ const REFERENCE_ONLY = new Set([
   "package.json",
   "README.md",
 ]);
+
+/** Holds what is true of one site (its name, description, email), so a project's own copy is never replaced. */
+const SITE_FACTS = "src/lib/site.ts";
 
 /** Load the examples bundle from a URL or a local file. Exported for tests. */
 export async function loadBundle(
@@ -141,9 +149,11 @@ function exampleProblem(example) {
     text(file.path) &&
     text(file.content) &&
     Array.isArray(file.uses) &&
-    file.uses.every(text);
+    file.uses.every(text) &&
+    (file.needs === undefined ||
+      (Array.isArray(file.needs) && file.needs.every(text)));
   if (!example.files.every(fileOk))
-    return `a file of ${name} lacks its path, content or uses`;
+    return `a file of ${name} lacks its path, content or uses, or its needs are not a list`;
   return null;
 }
 
@@ -208,6 +218,41 @@ const MODULE_EXTENSIONS = [
   "/index.js",
 ];
 
+/**
+ * A route's text with its "../lib/" imports pointing at the project's lib folder, which directory.api or
+ * scripts.importRoot can move. Node loads a route as written, so a wrong path fails every request. Exported for tests.
+ */
+export function withLibImports(content, destination, layout) {
+  const lib = relative(
+    dirname(destination),
+    join(layout.importRoot, "lib"),
+  ).replace(/\\/g, "/");
+  const from = lib.startsWith(".") ? lib : `./${lib}`;
+  return content.replace(
+    /(\bfrom\s*")(?:\.\.\/)+lib\//g,
+    (_, start) => `${start}${from}/`,
+  );
+}
+
+/**
+ * The lines a project's own site.ts lacks for the files being copied: one per field they read as `SITE.<field>` that
+ * `site`, the SITE it exports, does not have, with the example's value from `exampleSource`. Exported for tests.
+ */
+export function missingSiteFacts(contents, site, exampleSource) {
+  const fields = new Set(
+    contents.flatMap((content) =>
+      [...content.matchAll(/\bSITE\.(\w+)/g)].map((match) => match[1]),
+    ),
+  );
+  return [...fields]
+    .filter((field) => site?.[field] === undefined)
+    .map(
+      (field) =>
+        new RegExp(`^ *(${field}:\\s*".*",)$`, "m").exec(exampleSource)?.[1] ??
+        `${field}: "",`,
+    );
+}
+
 /** Resolve "a/./b/../c" against a base folder inside the example, or undefined when it leaves the example. */
 function normalizeInside(path) {
   const out = [];
@@ -263,7 +308,7 @@ export function siteDependencies(file, sitePaths) {
 }
 
 /**
- * The files a reference selects, plus the example components and the modules those files use. Returns
+ * The files a reference selects, plus the example components, API routes and modules those files use. Returns
  * [{ example, file }] with each file once. Throws on an unknown reference. Exported for tests.
  */
 export function selectFiles(bundle, references) {
@@ -275,6 +320,17 @@ export function selectFiles(bundle, references) {
     const key = `${example.name}/${file.path}`;
     if (picked.has(key)) return;
     picked.set(key, { example, file });
+    // A form is no use without the route it posts to, and that route brings its own modules.
+    for (const reference of file.needs ?? []) {
+      const [site, ...path] = reference.split("/");
+      const owner = byName.get(site);
+      const route = owner?.files.find((f) => f.path === path.join("/"));
+      if (!route)
+        throw new Error(
+          `${key} needs ${reference}, which the examples bundle does not have`,
+        );
+      add(owner, route);
+    }
     // A site page that imports "@/lib/x.ts" does not build without that file, and --check cannot tell.
     if (example.kind !== "site") return;
     const sitePaths = new Set(example.files.map((f) => f.path));
@@ -402,8 +458,10 @@ async function main() {
   }
 
   const existingComponents = listComponents(roots, root);
+  const show = (path) => relative(root, path).replace(/\\/g, "/");
   const plan = [];
   const printed = [];
+  let keptFacts;
   for (const { example, file } of selected) {
     let destination;
     try {
@@ -432,10 +490,49 @@ async function main() {
         );
       }
     }
-    plan.push({ example, file, destination });
+    if (
+      file.path === SITE_FACTS &&
+      existsSync(destination) &&
+      readFileSync(destination, "utf8") !== file.content
+    ) {
+      console.log(`keep  ${show(destination)}  (your site's facts)`);
+      keptFacts = { destination, exampleSource: file.content };
+      continue;
+    }
+    const content = file.path.startsWith("src/api/")
+      ? withLibImports(file.content, destination, layout)
+      : file.content;
+    plan.push({ example, file: { ...file, content }, destination });
   }
 
-  const show = (path) => relative(root, path).replace(/\\/g, "/");
+  // Everything that stops the copy, so that one run names it all.
+  const problems = [];
+  // A field the kept file lacks would print "undefined" on a page of a build that passes, so stop here instead.
+  if (keptFacts) {
+    const path = show(keptFacts.destination);
+    let facts;
+    try {
+      facts = await import(pathToFileURL(keptFacts.destination).href);
+    } catch (error) {
+      fail(
+        `add-example: could not load ${path} to check it has the facts the copied files read; nothing was written. ${error.message}`,
+      );
+    }
+    const missing = missingSiteFacts(
+      plan.map(({ file }) => file.content),
+      facts.SITE,
+      keptFacts.exampleSource,
+    );
+    if (missing.length) {
+      const lines = missing.map((line) => `  ${line}`).join("\n");
+      problems.push(
+        "SITE" in facts
+          ? `add-example: the copied files read facts your ${path} lacks; nothing was written. Add these lines to the SITE object it exports, with your own values, then rerun:\n${lines}`
+          : `add-example: the copied files read SITE from your ${path}, which exports no SITE; nothing was written. Add this to that file, with your own values, and keep what it has now, then rerun:\nexport const SITE = {\n${lines}\n};`,
+      );
+    }
+  }
+
   const conflicts = plan.filter(
     ({ file, destination }) =>
       existsSync(destination) &&
@@ -446,10 +543,11 @@ async function main() {
       ({ example, file, destination }) =>
         `  ${show(destination)}  (compare with ${docsLink(example)}, file ${file.path})`,
     );
-    fail(
+    problems.push(
       `add-example: these files already exist and differ; nothing was written. Merge by hand, or rerun with --force:\n${list.join("\n")}`,
     );
   }
+  if (problems.length) fail(problems.join("\n\n"));
 
   let written = 0;
   for (const { file, destination } of plan) {

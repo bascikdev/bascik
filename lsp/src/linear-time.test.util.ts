@@ -7,9 +7,12 @@
  * It measures this thread's CPU time. Each sample spans sixteen steps of
  * the clock, since Windows counts CPU time in ticks of about 15.6 ms. It
  * keeps the fastest of interleaved samples, and takes more pairs while the
- * growth is in the band load reaches on linear work. The run cap rises with
- * the sample target: a run of microseconds capped at 64 runs reached only
- * one Windows tick and read a growth of 9.2.
+ * growth is in the band load reaches on linear work. A full-size sample
+ * repeats its run a quarter as often, so both sizes are timed for about as
+ * long: a sample four times longer seldom fits between other work on a
+ * shared core, and the fastest of them then reads slow on its own. The run
+ * cap rises with the sample target: a run of microseconds capped at 64 runs
+ * reached only one Windows tick and read a growth of 9.2.
  *
  * Tests that call `growthOf` go in `<name>.linear-time.test.ts`: the
  * `linear-time` Vitest project runs them (`yarn workspace
@@ -96,12 +99,14 @@ export const growthOf = (
     );
     smallMs = sample(small, runs);
   }
+  const largeRuns = Math.ceil(runs / 4);
   let largeMs = Infinity;
-  const growth = () => largeMs / Math.max(smallMs, floorMs);
+  const growth = () =>
+    largeMs / largeRuns / (Math.max(smallMs, floorMs) / runs);
   for (let i = 0; i < 9; i++) {
     if (i >= 3 && !(growth() > 5 && growth() < 12)) break;
     if (i > 0) smallMs = Math.min(smallMs, sample(small, runs));
-    largeMs = Math.min(largeMs, sample(large, runs));
+    largeMs = Math.min(largeMs, sample(large, largeRuns));
   }
   return growth();
 };

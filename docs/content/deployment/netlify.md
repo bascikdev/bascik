@@ -14,7 +14,7 @@ Deploy a Bascik site to Netlify so the CDN serves your static files and one gene
 
 - **Static pages and assets come from the CDN:** pages without request-time scripts, CSS, client JavaScript, images, and fonts are plain files in `publish/`. The function is never invoked for them.
 - **Dynamic pages and API routes run in one function:** `bascik-pages` (Netlify Functions API v2, streaming) carries each `data-bascik-server` and `data-bascik-stream` job, the precompiled templates they render into, every API route in `src/api/`, and the component manifest, so component tags a script returns are rendered with the component's markup and scoped CSS. See [Returning component tags](/scripts#returning-component-tags).
-- **Netlify routes only those paths to it:** the function's `config.path` lists every URL of each dynamic page (`/account`, `/account.html`, `/account/`) and each API route, written as URLPattern paths (`/api/items/[id]` becomes `/api/items/:id`, a final `[...rest]` becomes `*`).
+- **Netlify routes only those paths to it:** the function's `config.path` lists every URL of each dynamic page (`/account`, `/account.html`, `/account/`) and each API route, written as URLPattern paths (`/api/items/[id]` becomes `/api/items/:id`, a final `[...rest]` becomes `*`). `/café` is also listed as `/caf%C3%A9`.
 
 The function produces the same status, body bytes, and headers as `bascik --server` for pages, streamed pages, rendered components, and API routes; the adapter's parity tests compare the two on every change.
 
@@ -264,5 +264,6 @@ Identity, OAuth, database and payments are separate application integrations and
 ## Limits
 
 - Netlify's function limits apply to `bascik-pages`: execution time, response size, and memory. See [Netlify Functions](https://docs.netlify.com/build/functions/overview/).
+- [`http.maxBodySize`](/configuration#http) (1 MB by default) and a route's own `maxBodySize` in `http.apiRoutes` apply to API routes as they do on `bascik --server`: a larger request body gets `413 Payload Too Large`, as the handler reads it when the request has no `Content-Length`. Netlify's own request size limit still applies above yours.
 - A streamed page's static prefix and each fragment reach the browser as they resolve. A buffered page (no stream scripts, or a `HEAD` request) is sent whole with a `content-length`.
 - Dynamic pages are `cache-control: private, no-store` by default (`security.privateDynamicPages`), so Netlify's CDN does not cache them.

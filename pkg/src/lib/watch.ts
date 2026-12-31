@@ -22,6 +22,7 @@ import {
   deleteDistDir,
   deleteDistFile,
 } from "./file-system.ts";
+import { watchForGonePages } from "./gone-pages.ts";
 import { createPagesRootRemoval } from "./pages-root-removal.ts";
 import { createUnreadableWatchFolders } from "./watch-permission.ts";
 import { isInlineStylesheet, isStaticAssetPath } from "./asset-filter.ts";
@@ -38,6 +39,7 @@ import { createSourceWatchIgnore, sourceWatchRoot } from "./watch-root.ts";
 import { privateDirFor } from "./private-dir.ts";
 import { execWatchCoversPath } from "./exec.ts";
 import { coalesceRuns } from "./coalesced-run.ts";
+import { publishFileRemoved } from "./compilation-events.ts";
 import {
   isComponentLoadFailure,
   PageProcessingAggregateError,
@@ -407,10 +409,27 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
       if (!rebuildAfterBoot && pagesRemovedDuringBoot.size === 0) return;
       // The boot compile may have stored a removed page after its removal.
       for (const path of pagesRemovedDuringBoot) await removePage(path);
+      const removed = [...pagesRemovedDuringBoot];
       pagesRemovedDuringBoot.clear();
       rebuildAfterBoot = false;
       await rebuildAllPages();
+      removed.forEach(publishFileRemoved);
     };
+    const onPageUnlink = (path: string): void => {
+      clearBuildScriptCaches(path);
+      const bootRunning = !initialScanDone;
+      if (bootRunning) pagesRemovedDuringBoot.add(path);
+      const startedAt = performance.now();
+      void removePage(path)
+        .then(async () => {
+          if (bootRunning) return;
+          await rebuildAllPages();
+          publishFileRemoved(path);
+        })
+        .catch(onWatchError)
+        .finally(() => rebuilt(path, startedAt));
+    };
+    registerShutdownHandler(watchForGonePages(onPageUnlink, onWatchError));
     await new Promise<void>((resolve, reject) => {
       // A failure before `ready` rejects boot; later ones are logged.
       let ready = false;
@@ -445,16 +464,7 @@ export const watchFiles = async (options: WatchFilesOptions = {}) => {
               .catch(onWatchError)
               .finally(() => rebuilt(path, startedAt));
           })
-          .on("unlink", (path: string, _stats?: Stats) => {
-            clearBuildScriptCaches(path);
-            const bootRunning = !initialScanDone;
-            if (bootRunning) pagesRemovedDuringBoot.add(path);
-            const startedAt = performance.now();
-            void removePage(path)
-              .then(() => (bootRunning ? undefined : rebuildAllPages()))
-              .catch(onWatchError)
-              .finally(() => rebuilt(path, startedAt));
-          })
+          .on("unlink", onPageUnlink)
           .on("unlinkDir", (path: string, _stats?: Stats) =>
             handleUnlinkDir(path),
           )

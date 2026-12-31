@@ -90,10 +90,26 @@ const payment = {
 };
 beforeAll(async () => {
   runtime = new Miniflare({
-    modules: true,
-    script: "export default { fetch() { return new Response('fixture'); } }",
-    compatibilityDate: "2026-07-30",
-    d1Databases: ["DB"],
+    enableDevRegistry: false,
+    workers: [
+      {
+        config: {
+          name: "fixture",
+          compatibilityDate: "2026-07-30",
+          manifest: {
+            mainModule: "fixture.js",
+            modules: {
+              "fixture.js": {
+                type: "esm",
+                contents:
+                  "export default { fetch() { return new Response('fixture'); } }",
+              },
+            },
+          },
+          env: { DB: { type: "d1", id: "shop-orders" } },
+        },
+      },
+    ],
   });
   const DB = await runtime.getD1Database("DB");
   const sql =

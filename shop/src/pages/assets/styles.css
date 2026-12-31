@@ -270,9 +270,9 @@ html.order-exchanging [data-testid="order"] [data-testid="order-skeleton"] {
   color: #9c2319;
 }
 .notice {
-  border-left: 3px solid var(--accent);
-  padding-left: 18px;
-  color: var(--muted);
+  padding: 12px 18px;
+  border: 1px solid var(--accent-fg);
+  border-radius: var(--r-sm);
 }
 @media (max-width: 640px) {
   main {

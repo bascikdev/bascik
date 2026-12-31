@@ -70,15 +70,15 @@ import {
   wrapRunner,
   type RenderHost,
 } from "./request-render.ts";
-import { __componentScanStatsForTests } from "./component-scan-stats.ts";
+import {
+  EXPANSION_WORK_TIMEOUT_MS,
+  LINEAR_WORK_PER_CHARACTER,
+  expansionWork,
+} from "./expansion-work.test-helper.ts";
 import {
   LINEAR_TIME_TIMEOUT_MS,
-  expectCostRatio,
   expectLinearTime,
   expectLinearTimeAsync,
-  measureCostRatio,
-  spliceCopies,
-  type CalibratedRatio,
   repeatTo,
 } from "./linear-time.test-helper.ts";
 import {
@@ -319,12 +319,11 @@ describe.each([true, false])(
     // each unclosed opener by walking to the end of the output (about 29 s
     // at 160k characters), and a quoted value holding many `<!--` rescanned
     // to its far closing quote from every one of them (about 3.5 s at 400k
-    // and 14 s at 800k). Each check times the output and a quarter of it and
-    // requires the time to grow linearly (linear-time.test-helper.ts); its
-    // ceiling is far below the old times.
+    // and 14 s at 800k). Where the loop counts what it reads, the count is
+    // the check (expansion-work.test-helper.ts); the rescan for a quote is a
+    // native search, so that one is timed (linear-time.test-helper.ts).
     const HOSTILE_SIZE = 200_000;
-    const fill = (unit: string, size = HOSTILE_SIZE): string =>
-      repeatTo(unit, size);
+    const fill = (unit: string): string => repeatTo(unit, HOSTILE_SIZE);
     const requestLimits = {
       maxSubstitutions: 1000,
       maxOutputBytes: 64 * 1024 * 1024,
@@ -340,34 +339,10 @@ describe.each([true, false])(
       }
     };
 
-    // Both sizes reach the substitution limit, and its 1000 substitutions
-    // cost more than locating the rest of the usages: read alone, the
-    // growth of a quadratic locate hid under that fixed cost (1.3 to 1.9).
-    // So each output is the usages that reach the limit, then more usages
-    // of the same, and the growth is taken over the first part alone (the
-    // baseline): it is the growth of the part that varies.
+    // Each output is the usages that reach the substitution limit, then many
+    // more of the same, which are located but not expanded.
     const BASE_USAGES = requestLimits.maxSubstitutions + 1;
-    // The part that varies is counted in usages, not characters: locating
-    // costs about the same for each usage whatever its length. Counted in
-    // characters (1.6M of them) it was 145k usages of the 11-character
-    // openers but 57k of the 28-character one with a closer in its
-    // attribute, so at a quarter size that part was 3 times the fixed cost
-    // for the first two inputs and only 1.1 to 1.9 times it for the other
-    // two (the 28-character opener, and `<plain-card>`, whose substitutions
-    // cost twice as much). On the Linux x64 CI runner, with the other
-    // linear-time files running beside it, the 28-character opener once read
-    // 22 ms over a baseline of 52 ms (0.43 times it, under the half that
-    // expectGrowth requires before it reads a growth) and 277 ms over it at
-    // full size, a growth of 12.4: the quarter-size input (400k characters)
-    // was located at 1.5 microseconds a usage, and the full-size one at 4.8.
-    // At 400k usages the part that varies is 4 to 10 times the fixed cost
-    // for every input (measured on an M-series Mac), and the quarter-size
-    // input is 1.1M characters or more, past the size a core's own cache
-    // holds, which is the likely reason the smaller one was located faster.
-    // (At 800k characters, under coverage on CI, the fixed cost was three
-    // times the part that varies, and noise on that small part read as a
-    // growth of 16.)
-    const VARYING_USAGES = 400_000;
+    const EXTRA_USAGES = 20_000;
     it.each([
       [
         "unclosed openers, one closer at the end",
@@ -391,66 +366,38 @@ describe.each([true, false])(
       ],
     ])(
       "locates the usages of %s in linear time",
-      (_name, unit, around) => {
-        const html = (usages: number) =>
-          around(unit.repeat(BASE_USAGES + usages));
-        const baseline = html(0);
-        expect(expand(html(VARYING_USAGES))).toBe("limit");
-        expect(expand(baseline)).toBe("limit");
-        // Linear growth over the baseline is the bound; one full-size run
-        // can pass the default ceiling on a CI runner.
-        expectLinearTime(html, VARYING_USAGES, expand, {
-          baseline,
-          ceilingMs: 10_000,
-        });
+      async (_name, unit, around) => {
+        const html = around(unit.repeat(BASE_USAGES + EXTRA_USAGES));
+        const { result, read, copied } = await expansionWork(() =>
+          expand(html),
+        );
+        expect(result).toBe("limit");
+        expect((read + copied) / html.length).toBeLessThan(
+          LINEAR_WORK_PER_CHARACTER,
+        );
       },
-      2 * LINEAR_TIME_TIMEOUT_MS,
+      EXPANSION_WORK_TIMEOUT_MS,
     );
 
     // A usage whose slot opens many nested usages, each after a lone `<`:
     // the loop re-masked the whole instance after every one of up to 1000
-    // nested instances (about 10 s at 200k characters, 48 s at 1M). Both
-    // sizes reach the instance limit, so that cost is linear in the output
-    // too, and growth cannot see it. What fails it is the cost against the
-    // copying the substitutions do anyway, one splice of the fragment each
-    // (`spliceCopies`): a re-mask per instance costs tens of times it. The
-    // highest of four runs on an M-series Mac was 2.06 plain and 3.58 with
-    // coverage, but the Linux x64 CI runner measured 4.19 plain (against a
-    // limit of 4.12), so the plain calibration is set from Linux: 3.0, a
-    // limit of 6, still several times under a re-mask per instance. The
-    // growth, over the usages that reach the limit (as above), still fails
-    // a pass quadratic in the output.
-    const NESTED_COST: CalibratedRatio = { plain: 3.0, coverage: 3.58 };
+    // nested instances (about 10 s at 200k characters, 48 s at 1M).
     it.each([
       ["after a lone <", "<bare-card><"],
       ["after <<", "<bare-card><<"],
     ])(
       "expands nested usages %s without re-masking the instance each time",
-      (name, unit) => {
-        const html = (size: number) =>
-          `<server-card>${unit.repeat(BASE_USAGES)}${fill(unit, size)}</server-card>`;
-        const full = html(HOSTILE_SIZE);
-        expect(expand(full)).toBe("limit");
-        // The growth is taken over the baseline (the 1000 substitutions
-        // both sizes pay). At 200k that baseline was two thirds of the
-        // quarter-size run, so a few milliseconds of jitter in that sample
-        // read as a growth of 14 on the Node 26 CI lane (4 to 6 alone).
-        // Measured at four times the size, the part that varies is most of
-        // the quarter-size run, and the check still runs well under the
-        // ceiling.
-        expectLinearTime(html, 4 * HOSTILE_SIZE, expand, {
-          baseline: html(0),
-        });
-        expectCostRatio(
-          measureCostRatio(
-            () => expand(full),
-            () => spliceCopies(full, requestLimits.maxSubstitutions),
-          ),
-          NESTED_COST,
-          name,
+      async (_name, unit) => {
+        const html = `<server-card>${unit.repeat(BASE_USAGES)}${fill(unit)}</server-card>`;
+        const { result, read, copied } = await expansionWork(() =>
+          expand(html),
+        );
+        expect(result).toBe("limit");
+        expect((read + copied) / html.length).toBeLessThan(
+          LINEAR_WORK_PER_CHARACTER,
         );
       },
-      LINEAR_TIME_TIMEOUT_MS,
+      EXPANSION_WORK_TIMEOUT_MS,
     );
 
     // At 1M characters: V8 searches for the far quote fast enough that the

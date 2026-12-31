@@ -90,11 +90,11 @@ export function branchPreview(slug: string, url: string) {
   )
     throw new Error(`${url} is not a Preview alias URL of ${worker.name}`);
   return {
-    order: TEMPLATE_SLUGS.indexOf(slug as (typeof TEMPLATE_SLUGS)[number]),
     label: `Template: ${slug} (branch preview)`,
     worker: worker.name,
     url: parsed.origin,
     paths: ["/", routes[slug as keyof typeof routes]],
+    deployedAt: new Date().toISOString(),
   };
 }
 

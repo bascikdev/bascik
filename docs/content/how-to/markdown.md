@@ -112,7 +112,7 @@ Then style the HTML elements the parser emits:
 .markdown-body blockquote {
   margin-inline: 0;
   padding: 1rem 1.25rem;
-  border-left: 4px solid #d7b329;
+  border-block: 1px solid #d7b329;
   background: #fff9df;
 }
 
@@ -163,7 +163,7 @@ Pair it with component CSS. Start selectors with the wrapper class, and put the 
 .markdown-content :is(blockquote) {
   margin-inline: 0;
   padding: 1rem 1.25rem;
-  border-left: 4px solid #d7b329;
+  border-block: 1px solid #d7b329;
   background: #fff9df;
 }
 

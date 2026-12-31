@@ -11,6 +11,7 @@ import * as defaultIcons from "./default-icons.js";
 import { agentFilesReportLines, writeAgentFiles } from "./agent-setup.js";
 import { vscodeReportLines, writeVscodeFiles } from "./vscode-settings.js";
 import { LANDING_ICONS } from "./templates/landing/icons.js";
+import { ANSWER_OUTSIDE_POSTS } from "./templates/outside-posts.js";
 
 /**
  * The range a new project depends on `@bascik/bascik` with: the oldest release
@@ -55,23 +56,6 @@ export interface TemplateContext {
   adapter?: Adapter;
 }
 
-const HTML_ESCAPES: Readonly<Record<string, string>> = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;",
-};
-
-/**
- * Text made safe for HTML text and quoted attribute values. A template puts the
- * site name through this before writing it into a page: the CLI only accepts
- * names that need no escaping, but `scaffold` can be called with any name.
- * The sites themselves use `@bascik/bascik/html`; create-bascik has no dependencies.
- */
-export const escapeHtml = (text: string): string =>
-  text.replace(/[&<>"']/g, (character) => HTML_ESCAPES[character]);
-
 /** One file a template writes, relative to the project root, with `/` separators. */
 export type TemplateFile = [path: string, data: string | Buffer];
 
@@ -112,7 +96,7 @@ export interface StarterTemplate {
  * rejects a compatibility date newer than itself and the adapter pins a recent one.
  */
 const WRANGLER_VERSION = "^4.153.0";
-const NETLIFY_CLI_VERSION = "^27.20.1";
+const NETLIFY_CLI_VERSION = "^27.29.0";
 
 export const PACKAGE_JSON = (
   name: string,
@@ -230,14 +214,16 @@ export const VSCODE_LAUNCH_JSON =
 /**
  * Imports `defineConfig` from `vitest/config`, Vitest's documented entry point for its config. The project also
  * declares `vite` (Vitest 5 needs it as a peer). Coverage lists `src/**\/*.ts` because Vitest 4 and later only
- * report files a test loads, so a module no test imports would otherwise be missing, not 0%. The starter has no
- * `.ts` modules (its tests read the component HTML), so its report is empty until you add one.
+ * report files a test loads, so a module no test imports would otherwise be missing, not 0%.
  */
 export const VITE_CONFIG = `import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
     include: ['src/**/*.test.ts'],
+    // An API route that sends mail or calls a paid service skips that call when
+    // process.env.BASCIK_CHECKS is '1', so a test can post to it.
+    env: { BASCIK_CHECKS: '1' },
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
@@ -271,9 +257,13 @@ export default defineConfig({
     // Playwright runs the command beside this config; the site is one up.
     cwd: '..',
     command: 'npx bascik --build && npx bascik --server --port 8080',
-    env: { BASCIK_SITE_URL: siteUrl },
+    // An API route or server script that sends mail or calls a paid service
+    // skips that call when process.env.BASCIK_CHECKS is '1'.
+    env: { BASCIK_SITE_URL: siteUrl, BASCIK_CHECKS: '1' },
     url: 'http://localhost:8080',
-    reuseExistingServer: !process.env.CI,
+    // Never test a server that is already running, such as \`npm run dev\`: it is
+    // not this production build, and its handlers would send for real.
+    reuseExistingServer: false,
   },
 });
 `;
@@ -283,6 +273,7 @@ const e2eAppSpec = (
   extraTests = "",
 ): string => `import { test, expect } from '@playwright/test';
 
+${ANSWER_OUTSIDE_POSTS}
 test.describe('Starter App E2E Tests', () => {
   test('navigates pages and checks titles', async ({ page }) => {
     await page.goto('/');
@@ -361,6 +352,7 @@ test.describe('Starter App E2E Tests', () => {
     await page.goto('/contact');
     await page.getByTestId('contact-form-name').fill('collin');
     await page.getByTestId('contact-form-email').fill('collin@example.com');
+    await page.getByTestId('contact-form-message').fill('Hello from the browser test.');
     await page.getByTestId('contact-form-submit').click();
     await expect(page).toHaveURL('/contact');
     await expect(page.getByTestId('contact-form-status')).toBeVisible();
@@ -490,6 +482,8 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   font-size: 16px;
   line-height: 1.7;
+  /* A word longer than its line, such as a long site name, breaks instead of widening the page. */
+  overflow-wrap: break-word;
   margin: 0;
   min-height: 100vh;
   min-height: 100dvh;
@@ -638,7 +632,39 @@ export const FAVICON_32_PNG_B64 = `iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0A
 
 export const APPLE_TOUCH_ICON_PNG_B64 = `iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAYAAAA9zQYyAAAACXBIWXMAAAsTAAALEwEAmpwYAAAGKUlEQVR4nO2bzWqdVRSGN72AtqO0WicWJ1KtoTi0dGjTK8gFGGtnH1ghJpXOw1l0kHoTUvlIU6rQa9Dg2R9W8OcK2guwky0nkIGU0kTfsvZZ63nhnWWwz7ufnTwcSCmEEEIIIYQQQgghhBBCCCGEEEII6SG12Xptsyd0Fm2DrZIxtdlYmzVq0TYYSra0dvfUvM2edTA+bdoNpnZvtWTL4kMDU7zHNG+z54tfViVbFn+WvMen9iY2GEvG4M9hH9RQsgV/jtsJf/a/BGqSDfBnYGrBNsCfO7gE2mQb4M8AZWE2wJ87uARqkg3wZ2CK9pjGkjF8/xy2Q8kWvn+O24nvn/0vgZpkA/wZmKI9prFkDP4ctkPJFvw5bif82f8SqEk2wJ+BKdpjGkvG4M9hO5RswZ/jdsKf/S+BmmQD/BmYoj2msWQM/hy2Q8kW/DluJ/zZ/xKoSTbAn4Ep2mMaS8bgz2E7lGzBn+N2wp/9L4GaZAP8GZiiPaaxZAz+HLZDyRb8OW4n/Nn/EqhJNsCfgSnaYxpLxuDPYTuUbMGf43bCn5evj3/farsPNw77+I9t9/PUToo/L1n3ft1sn3z6YTt95uy/evX65bb3dNP9fNW/+POy9Lufvmzn3l55Ceajnr+w0h4c3HY/Z/Ut/rwM/fnvnfb+6ruvhPmol65cbAcvdtzPW52KPy9Jd/c+ey3MR72/v+F+3upQ/HmJenN77dhAf3Fnzf281af487J0/da1YwO9+Fnv81af4s8dXAJAN81G+HMHoAK0SfbBnzuAFKBNuRH+7A0pQJtyI/zZG1KANtk++HMHkAK0SbbBnzsAFKBNuQ/+7A0oQJtyH/zZG1CANtk2+HMHgAK0SXbBnzuAE6BNuQ3+7A0nQJtyG/zZG04ANtku+HMHcAK0STbBnzsAE6BNuQv+7A0mQJtyF/zZG0yANtkm+HMHYAK0SfbAnzuAEqBNuQn+7A0lQJtyE/zZG0qANtke+HMHUAK0SbbAnzsAEgBNuQf+7A0kQJtyD/zZG0iANtkW+HMHQAK0SXbAnzuAEaBNuQX+7A0jQJtyC/zZG0aANtkO+HMHMAK0STbAnzsAEQBNuQP+7A0iQJtyB/zZG0SANtkG+HMHIAK0ZgP8uQMIAdqUG+DP3hACtCk3wJ+9IQRok22AP3cAIUCbZAP8uQMAAdqUG+DP3gACtCk3wJ+9AQRok22AP3cAIECbZAP8uQP4ANqUG+DP3vABtCk3wJ+94QNok22AP3cAH0CbZAP8uQPwANqUG+DP3uABtCk3wJ+9wQNok22AP3cAHkCbZAP8uQPoANqUG+DP3tABtCk3wJ+9oQNok22AP3cAHUCbZAP8uQPgANqUG+DP3sABtCk3wJ+9gQNok22AP3cAHECbZAP8uQPYANqUG+DP3rABtCk3wJ+9YQNok22AP3cAG0CbZAP8uQPQANqUG+DP3qABtCk3wJ+9QQNok22AP3cAGkCbZAP8uQPIANqUG+DPmXpze62dPnP2WL31zQ3389aTF3/O1N2HG8cG+ttHn7uft56w+HOyHrzYaZeuXHwtzB98/N7hz3qft56g+HPSPji43c5fWHklzG+9c659/8tX7uesJy/+nLV7Tzfb1euXX4L52o2P2v5vX7ufr/634s/Z+8Of2+3+/sZhf/zrjvt56v8o/tzBJVCTbIA/A1O0xzSWjFl88A7Gp02+Af4MWHEe1tTurZZsWXxo7+GpyTfAnwEr2sMaS8bgz2E7lGxp7e6peZs962B82rQb4M9AFeZRzdvs+eKXVcmWxZ8l7/GpvYnW/d2iwC0CBAgAIAAAAAAAAgAAAAAAQIECBAgAIAAAAAAAAgAAAAAAQIECBAgAIAAAAAAAAgAAAAAAQIECBAgAIAAAAAAAAgAAAAAAQIEC`;
 
-/** Head component: charset, viewport, favicon, and pre-paint theme restoration. */
+/**
+ * `src/lib/site.ts`, the one file the site's facts are written in. The name is
+ * a JSON string there, which is also a valid TypeScript string for any name;
+ * the pages print it with `html`, which escapes it.
+ */
+export const siteModule = (
+  siteName: string,
+): string => `// src/lib/site.ts: the facts about this site, each written once. The header, the footer and every page's head
+// tags read them from here when the site is built, so a new name or description is one edit.
+export const SITE = {
+  /** The site's name: the header, the footer, every page's title and the home page's welcome. */
+  name: ${JSON.stringify(siteName)},
+  /** One or two sentences about the site, for search results: every page's description. */
+  description: "A fast, modern website built with Bascik.",
+};
+`;
+
+/**
+ * The site's name as text, from `src/lib/site.ts`. The header, the footer and
+ * the home page's welcome use it. No line break at the end: it would print as
+ * a space after the name.
+ */
+export const SITE_NAME_HTML = `<script data-bascik-build-once type="text/typescript">
+  import { html } from "@bascik/bascik/html";
+  import { SITE } from "@/lib/site.ts";
+  export default () => html\`\${SITE.name}\`;
+</script>`;
+
+/**
+ * Head component: charset, viewport, description, favicon, and pre-paint theme
+ * restoration. Other templates take this without its description line; the
+ * default starter prints the one in `src/lib/site.ts` (`DEFAULT_SITE_META_HTML`).
+ */
 export const SITE_META_HTML = `<meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="light dark" />
@@ -654,6 +680,17 @@ export const SITE_META_HTML = `<meta charset="UTF-8" />
   } catch { /* System colors remain available when storage is blocked. */ }
 </script>
 `;
+
+/** The default starter's `site-meta`: the shared head tags with the description from `src/lib/site.ts`. */
+export const DEFAULT_SITE_META_HTML = SITE_META_HTML.replace(
+  /<meta name="description".*\n/,
+  () => `<script data-bascik-build-once type="text/typescript">
+  import { html } from "@bascik/bascik/html";
+  import { SITE } from "@/lib/site.ts";
+  export default () => html\`<meta name="description" content="\${SITE.description}" />\`;
+</script>
+`,
+);
 
 export const SITE_HEADER_CSS = `.skip-link {
   position: absolute;
@@ -698,7 +735,11 @@ nav {
   font-size: 1rem;
   color: var(--text);
   letter-spacing: -0.01em;
-  flex-shrink: 0;
+  /* A long site name is cut short: the header stays on one line and the page never gets wider. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .logo:hover { opacity: 0.8; }
 
@@ -719,6 +760,7 @@ nav {
   color: var(--text-muted);
   border-radius: var(--r-sm);
   text-decoration: none;
+  white-space: nowrap;
 }
 .menu a:hover { color: var(--text); background: var(--elevated); opacity: 1; }
 
@@ -787,8 +829,13 @@ nav {
 
 @media (max-width: 640px) {
   .container { padding: 0 16px; }
-  /* Without JavaScript there is no menu button: the links wrap under the logo. */
-  nav { min-height: 60px; height: auto; gap: 8px; flex-wrap: wrap; }
+  /* Without JavaScript there is no menu button: the links wrap under the logo, and the header scrolls away with
+     the page instead of covering it. */
+  header:has(.toggle[hidden]) { position: static; }
+  /* The site name keeps the place it has beside the menu button. */
+  header:has(.toggle[hidden]) nav { flex-wrap: wrap; padding-block: 8px; }
+  header:has(.toggle[hidden]) .logo { line-height: 44px; }
+  nav { min-height: 60px; height: auto; gap: 8px; }
   .menu { flex-wrap: wrap; }
 
   .toggle:not([hidden]) { display: flex; }
@@ -848,7 +895,7 @@ nav {
 `;
 
 /**
- * Sticky top nav with logo (brand prop). At phone width the links collapse behind a menu button at the top
+ * Sticky top nav with the site's name. At phone width the links collapse behind a menu button at the top
  * right, and the theme switch moves to the bottom of the open menu, as on the Bascik docs site.
  */
 export const SITE_HEADER_HTML = `<style>
@@ -857,7 +904,7 @@ ${SITE_HEADER_CSS}</style>
   <a href="#main" class="skip-link" data-testid="site-header-skip-link">Skip to content</a>
   <div class="container">
     <nav aria-label="Main" data-testid="site-header-nav">
-      <a href="/" class="logo" data-bascik-prop-brand data-testid="site-header-logo">My Site</a>
+      <a href="/" class="logo" data-testid="site-header-logo"><site-name /></a>
       <button id="nav-toggle" type="button" class="toggle" aria-label="Toggle menu" aria-controls="nav-menu" aria-expanded="false" data-testid="site-header-nav-toggle" hidden>
         <span class="toggle-icon"></span>
       </button>
@@ -957,7 +1004,8 @@ export const SITE_FOOTER_CSS = `footer {
   flex-wrap: wrap;
 }
 
-.copy { font-size: 0.85rem; color: var(--text-muted); }
+/* "anywhere", not "break-word": a flex item is otherwise as wide as its longest word. */
+.copy { font-size: 0.85rem; color: var(--text-muted); overflow-wrap: anywhere; }
 
 nav {
   display: flex;
@@ -975,7 +1023,7 @@ nav a:hover { color: var(--text); opacity: 1; }
 }
 `;
 
-/** Footer with brand prop and build-time year. */
+/** Footer with the site's name and a build-time year. */
 export const SITE_FOOTER_HTML = `<style>
 ${SITE_FOOTER_CSS}</style>
 <footer data-testid="site-footer">
@@ -983,7 +1031,7 @@ ${SITE_FOOTER_CSS}</style>
     <div class="inner">
       <span class="copy">
         &copy; <script data-bascik-build-once type="text/typescript">export default (): string => String(new Date().getFullYear());</script>
-        <span data-bascik-prop-brand>My Site</span>
+        <span><site-name /></span>
       </span>
       <nav aria-label="Footer navigation" data-testid="site-footer-nav">
         <a href="/" data-testid="site-footer-home">Home</a>
@@ -1081,15 +1129,16 @@ output {
   .btn-primary:hover { background: var(--accent-hover, var(--accent)); color: var(--on-accent, #18191b); }
   .btn-ghost:hover   { border-color: var(--accent); color: var(--accent); }
 }
+.btn:disabled { opacity: 0.5; pointer-events: none; }
 `;
 
 /** Interactive counter: two instances on a page stay fully independent. */
 export const MY_COUNTER_HTML = `<style>
 ${MY_COUNTER_CSS}</style>
 <div class="counter" role="group" aria-label="Counter" data-testid="my-counter">
-  <button id="btn-dec" type="button" class="btn btn-ghost" aria-label="Decrease" data-testid="my-counter-dec">−</button>
+  <button id="btn-dec" type="button" class="btn btn-ghost" aria-label="Decrease" data-testid="my-counter-dec" disabled>−</button>
   <output id="count-val" class="value" data-value="0" aria-live="polite" data-testid="my-counter-value">0</output>
-  <button id="btn-inc" type="button" class="btn btn-primary" aria-label="Increase" data-testid="my-counter-inc">+</button>
+  <button id="btn-inc" type="button" class="btn btn-primary" aria-label="Increase" data-testid="my-counter-inc" disabled>+</button>
 </div>
 <script type="text/typescript">
   // Each instance has scoped ids. Reflect the raw number; CSS alone detects its minus sign.
@@ -1100,8 +1149,13 @@ ${MY_COUNTER_CSS}</style>
     val.textContent = String(count);
     val.dataset.value = String(count);
   };
-  document.getElementById('btn-dec')!.addEventListener('click', () => show(count - 1));
-  document.getElementById('btn-inc')!.addEventListener('click', () => show(count + 1));
+  // The buttons do nothing without this script, so they are off until it runs.
+  const decrease = document.getElementById('btn-dec') as HTMLButtonElement;
+  const increase = document.getElementById('btn-inc') as HTMLButtonElement;
+  decrease.addEventListener('click', () => show(count - 1));
+  increase.addEventListener('click', () => show(count + 1));
+  decrease.disabled = false;
+  increase.disabled = false;
 </script>
 `;
 
@@ -1114,10 +1168,12 @@ export const CONTACT_FORM_CSS = `.form { max-width: 520px; }
 }
 .field input,
 .field textarea {
-  width: 100%; background: var(--elevated); border: 1px solid var(--border);
+  width: 100%; background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--r-sm); color: var(--text); font-family: inherit;
   font-size: 0.9rem; padding: 10px 14px;
 }
+.field input::placeholder,
+.field textarea::placeholder { color: var(--text-muted); opacity: 1; }
 .field input:focus,
 .field textarea:focus { border-color: var(--accent); }
 .field textarea { min-height: 120px; resize: vertical; }
@@ -1144,7 +1200,7 @@ export const CONTACT_FORM_CSS = `.form { max-width: 520px; }
  */
 export const CONTACT_FORM_HTML = `<style>
 ${CONTACT_FORM_CSS}</style>
-<form id="contact-form" class="form" data-testid="contact-form">
+<form id="contact-form" class="form" method="post" data-testid="contact-form">
   <div class="field">
     <label for="name">Name</label>
     <input type="text" id="name" name="name" placeholder="Your name" autocomplete="name" data-testid="contact-form-name" />
@@ -1159,12 +1215,15 @@ ${CONTACT_FORM_CSS}</style>
   </div>
   <button type="submit" class="btn" data-testid="contact-form-submit">Send message</button>
   <p id="contact-status" class="status" role="status" data-testid="contact-form-status" hidden></p>
+  <noscript><p class="status">This form needs JavaScript to send.</p></noscript>
 </form>
 <script type="text/typescript">
   const form = document.getElementById('contact-form') as HTMLFormElement;
   const status = document.getElementById('contact-status') as HTMLParagraphElement;
   form.addEventListener('submit', (event: SubmitEvent): void => {
     // Nothing receives the form yet: send it to your own endpoint here.
+    // e2e/app.spec.ts submits this form, so a route in src/api/ must skip the
+    // real send when process.env.BASCIK_CHECKS is '1'.
     event.preventDefault();
     status.textContent = 'Thanks! This starter form does not send anything yet.';
     status.hidden = false;
@@ -1187,6 +1246,7 @@ describe('site-meta component', () => {
     expect(html).toContain('name="viewport"');
     expect(html).toContain('<meta name="color-scheme" content="light dark"');
     expect(html).toContain('name="description"');
+    expect(html).toContain('SITE.description');
     expect(html).toContain('favicon.ico');
     expect(html).toContain('favicon-32x32.png');
     expect(html).toContain('favicon.svg');
@@ -1198,6 +1258,21 @@ describe('site-meta component', () => {
 });
 `;
 
+export const SITE_NAME_TEST = `import { describe, it, expect } from 'vitest';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+describe('site-name component', () => {
+  const path = join(process.cwd(), 'src/components/site-name/site-name.html');
+
+  it('prints the name from src/lib/site.ts', async () => {
+    const html = await readFile(path, 'utf8');
+    expect(html).toContain('from "@/lib/site.ts"');
+    expect(html).toContain('SITE.name');
+  });
+});
+`;
+
 export const SITE_HEADER_TEST = `import { describe, it, expect } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -1205,9 +1280,9 @@ import { join } from 'node:path';
 describe('site-header component', () => {
   const path = join(process.cwd(), 'src/components/site-header/site-header.html');
 
-  it('renders brand prop placeholder and navigation links', async () => {
+  it('renders the site name and navigation links', async () => {
     const html = await readFile(path, 'utf8');
-    expect(html).toContain('data-bascik-prop-brand');
+    expect(html).toContain('<site-name />');
     expect(html).toContain('href="/"');
     expect(html).toContain('href="/about"');
     expect(html).toContain('href="/contact"');
@@ -1231,9 +1306,9 @@ import { join } from 'node:path';
 describe('site-footer component', () => {
   const path = join(process.cwd(), 'src/components/site-footer/site-footer.html');
 
-  it('renders brand prop placeholder and build-once year script', async () => {
+  it('renders the site name and build-once year script', async () => {
     const html = await readFile(path, 'utf8');
-    expect(html).toContain('data-bascik-prop-brand');
+    expect(html).toContain('<site-name />');
     expect(html).toContain('data-bascik-build-once');
     expect(html).toContain('getFullYear');
   });
@@ -1299,23 +1374,27 @@ describe('contact-form component', () => {
 
 // ─── Pages ───────────────────────────────────────────────────────────────────
 
+/** Every page of the default starter. `title` goes before the site's name in the page's title. */
 const pageShell = (
   title: string,
-  brand: string,
   body: string,
   page: string,
 ): string => `<!doctype html>
 <html lang="en">
 <head>
   <site-meta />
-  <title>${title}</title>
+  <script data-bascik-build type="text/typescript">
+    import { html } from "@bascik/bascik/html";
+    import { SITE } from "@/lib/site.ts";
+    export default () => html\`<title>${title} - \${SITE.name}</title>\`;
+  </script>
 </head>
 <body>
-  <site-header data-bascik-prop-brand="${brand}" />
+  <site-header />
   <main id="main" data-testid="${page}-main">
 ${body}
   </main>
-  <site-footer data-bascik-prop-brand="${brand}" />
+  <site-footer />
 </body>
 </html>
 `;
@@ -1329,17 +1408,13 @@ const edgeFeatureCard = (runtime: string): string => `
             <div data-bascik-slot="footer"><a href="/edge" class="btn btn-ghost">See it run →</a></div>
           </feature-card>`;
 
-export const indexPage = (
-  brand: string,
-  options: { adapter?: Adapter } = {},
-): string =>
+export const indexPage = (options: { adapter?: Adapter } = {}): string =>
   pageShell(
-    `Home - ${brand}`,
-    brand,
+    "Home",
     `    <section class="hero">
       <div class="container">
         <p class="section-label">Welcome</p>
-        <h1>Welcome to <span>${brand}</span></h1>
+        <h1>Welcome to <span><site-name /></span></h1>
         <p>A Bascik site. HTML components, scoped CSS, and zero runtime overhead.</p>
         <div class="hero-actions">
           <a href="/about" class="btn btn-primary">About</a>
@@ -1390,11 +1465,9 @@ export const indexPage = (
     "home",
   );
 
-export const aboutPage = (brand: string): string =>
-  pageShell(
-    `About - ${brand}`,
-    brand,
-    `    <div class="container">
+export const ABOUT_PAGE: string = pageShell(
+  "About",
+  `    <div class="container">
       <section class="section">
         <p class="section-label">About</p>
         <h1>About us</h1>
@@ -1418,14 +1491,12 @@ export const aboutPage = (brand: string): string =>
         </div>
       </section>
     </div>`,
-    "about",
-  );
+  "about",
+);
 
-export const contactPage = (brand: string): string =>
-  pageShell(
-    `Contact - ${brand}`,
-    brand,
-    `    <div class="container">
+export const CONTACT_PAGE: string = pageShell(
+  "Contact",
+  `    <div class="container">
       <section class="section">
         <p class="section-label">Contact</p>
         <h1>Get in touch</h1>
@@ -1434,14 +1505,12 @@ export const contactPage = (brand: string): string =>
         <contact-form />
       </section>
     </div>`,
-    "contact",
-  );
+  "contact",
+);
 
-export const notFoundPage = (brand: string): string =>
-  pageShell(
-    `404 - ${brand}`,
-    brand,
-    `    <div class="container">
+export const NOT_FOUND_PAGE: string = pageShell(
+  "404",
+  `    <div class="container">
       <section class="section not-found">
         <p class="section-label">Error</p>
         <p class="not-found-code">404</p>
@@ -1450,8 +1519,8 @@ export const notFoundPage = (brand: string): string =>
         <a href="/" class="btn btn-primary">Go home</a>
       </section>
     </div>`,
-    "404",
-  );
+  "404",
+);
 
 // ─── Hosted templates (Cloudflare, Netlify) ───────────────────────────────────
 
@@ -1464,13 +1533,9 @@ export const notFoundPage = (brand: string): string =>
  * The script builds its markup with `html` from @bascik/bascik/html, which
  * escapes the query parameter for where it lands.
  */
-export const edgePage = (
-  brand: string,
-  runtime = HOST_RUNTIME.cloudflare,
-): string =>
+export const edgePage = (runtime = HOST_RUNTIME.cloudflare): string =>
   pageShell(
-    `Edge - ${brand}`,
-    brand,
+    "Edge",
     `    <div class="container">
       <section class="section">
         <p class="section-label">Edge</p>
@@ -1761,8 +1826,10 @@ const assertDistinctPaths = (
 
 /** The folders the default starter creates under `src/`. */
 const defaultDirectories = (): string[] => [
+  "src/lib",
   "src/pages/css",
   "src/components/site-meta",
+  "src/components/site-name",
   "src/components/site-header",
   "src/components/site-footer",
   "src/components/feature-card",
@@ -1783,30 +1850,35 @@ const defaultFiles = ({
 
 export default defineConfig({
   assets: { inlineStyles: ['src/pages/css/styles.css'] },
+  // Rebuild pages in the dev server when a shared helper or a fact in src/lib/site.ts changes.
+  pipeline: { watchPaths: ['src/lib/'] },
 });
 `,
     ],
     ["e2e/app.spec.ts", runtime ? CLOUDFLARE_E2E_APP_SPEC : E2E_APP_SPEC],
 
+    // The site's facts; the only file that holds its name
+    ["src/lib/site.ts", siteModule(siteName)],
+
     // Global CSS
     ["src/pages/css/styles.css", STYLES_CSS],
 
     // Pages
-    ["src/pages/index.html", indexPage(siteName, { adapter })],
-    ["src/pages/about.html", aboutPage(siteName)],
-    ["src/pages/contact.html", contactPage(siteName)],
-    ["src/pages/404.html", notFoundPage(siteName)],
+    ["src/pages/index.html", indexPage({ adapter })],
+    ["src/pages/about.html", ABOUT_PAGE],
+    ["src/pages/contact.html", CONTACT_PAGE],
+    ["src/pages/404.html", NOT_FOUND_PAGE],
 
     // With an adapter: the edge demo page, next to the shared /api/hello route
     ...(runtime
-      ? ([
-          ["src/pages/edge.html", edgePage(siteName, runtime)],
-        ] as TemplateFile[])
+      ? ([["src/pages/edge.html", edgePage(runtime)]] as TemplateFile[])
       : []),
 
     // Components
-    ["src/components/site-meta/site-meta.html", SITE_META_HTML],
+    ["src/components/site-meta/site-meta.html", DEFAULT_SITE_META_HTML],
     ["src/components/site-meta/site-meta.test.ts", SITE_META_TEST],
+    ["src/components/site-name/site-name.html", SITE_NAME_HTML],
+    ["src/components/site-name/site-name.test.ts", SITE_NAME_TEST],
     ["src/components/site-header/site-header.html", SITE_HEADER_HTML],
     ["src/components/site-header/site-header.test.ts", SITE_HEADER_TEST],
     ["src/components/site-footer/site-footer.html", SITE_FOOTER_HTML],

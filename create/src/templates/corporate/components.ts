@@ -275,7 +275,7 @@ export function timeline(milestones: Milestone[] = MILESTONES): SafeHtml {
     `<!-- @bascik
 The contact form: name, email, topic and message, each with a label and its own error line. Without JavaScript the browser's built-in validation checks the fields. contact-form.ts replaces that with messages beside each field and, because a new site has no backend, shows a note in place of sending: connect the form to your endpoint there. Field names ship as written, so the server receives name, email, topic and message.
 -->
-<form id="form" class="form" aria-labelledby="form-heading" data-testid="contact-form">
+<form id="form" class="form" method="post" aria-labelledby="form-heading" data-testid="contact-form">
   <h2 id="form-heading">Send a message</h2>
   <p class="hint">All fields are required.</p>
   <div class="field">
@@ -306,6 +306,7 @@ The contact form: name, email, topic and message, each with a label and its own 
   </div>
   <button type="submit" class="btn btn-primary" data-testid="contact-form-submit">Send message</button>
   <p id="status" class="status" role="status" data-testid="contact-form-status"></p>
+  <noscript><p class="status">This form needs JavaScript to send.</p></noscript>
 </form>
 <script src="contact-form.ts"></script>
 `,
@@ -397,6 +398,8 @@ form.addEventListener("submit", (event: SubmitEvent): void => {
     return;
   }
   // Nothing receives the form yet: send new FormData(form) to your own endpoint here.
+  // e2e/app.spec.ts submits this form, so a route in src/api/ must skip the real send
+  // when process.env.BASCIK_CHECKS is "1".
   form.reset();
   status.textContent =
     "Thanks. This starter form does not send anything yet.";
@@ -512,7 +515,8 @@ The body of a legal page, such as the privacy policy or the terms: a notice that
 -->
 <style>
   .legal { padding-top: 48px; padding-bottom: 88px; }
-  .notice { margin: 0 0 28px; padding: 16px 20px; background: var(--brand-soft); border-left: 4px solid var(--brand); border-radius: var(--r-sm); }
+  .notice { margin: 0 0 28px; padding: 16px 0; border-block: 1px solid var(--brand); }
+  .notice strong:first-child { display: block; margin-bottom: 4px; color: var(--brand); font-family: var(--serif); font-size: 1.15rem; font-weight: 600; }
   .notice p { margin: 0; color: var(--text); }
 </style>
 <article class="container legal" data-testid="legal-text">
@@ -1129,7 +1133,6 @@ ${SKIP_LINK_CLIP_CSS}
 nav {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   min-height: 68px;
   gap: 8px 24px;
 }
@@ -1142,6 +1145,11 @@ nav {
   font-weight: 600;
   letter-spacing: -0.01em;
   text-decoration: none;
+  /* A long company name is cut short: the header stays on one line and the page never gets wider. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .logo:hover { color: var(--brand); }
 
@@ -1152,7 +1160,6 @@ nav {
   margin: 0;
   padding: 0;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
@@ -1293,7 +1300,12 @@ nav {
 @media (max-width: 760px) {
   .toggle:not([hidden]) { display: flex; }
 
-  /* One column, full width. Without JavaScript it is always shown, services included. */
+  /* One column, full width. Without JavaScript it is always shown, services included, so the bar scrolls away
+     with the page: kept at the top it would cover most of the screen. */
+  .bar:not(.enhanced) { position: static; }
+  /* The company name keeps the place it has beside the menu button. */
+  .bar:not(.enhanced) nav { flex-wrap: wrap; padding-top: 12px; }
+  .bar:not(.enhanced) .logo { line-height: 44px; }
   .panel { order: 1; flex-basis: 100%; flex-direction: column; align-items: stretch; }
   .menu { flex-direction: column; align-items: stretch; gap: 0; padding-bottom: 12px; }
   .menu a { padding: 12px 4px; }
@@ -1315,7 +1327,7 @@ nav {
     background: var(--bg);
   }
   .toggle[aria-expanded="true"] + .panel { display: flex; }
-  .toggle:not([hidden]) + .panel .menu { flex-wrap: nowrap; padding-bottom: 0; }
+  .toggle:not([hidden]) + .panel .menu { padding-bottom: 0; }
   .toggle:not([hidden]) + .panel .menu a {
     display: flex;
     align-items: center;
@@ -1700,9 +1712,9 @@ Quotes from authors, each a <figure> with a <blockquote> and a <figcaption>, fro
 -->
 <style>
   .quotes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }
-  .quote { margin: 0; height: 100%; padding: 24px; display: flex; flex-direction: column; gap: 16px; background: var(--surface) var(--panel); border: 1px solid var(--border); border-inline-start: 3px solid var(--brand); border-radius: var(--r); box-shadow: var(--sheen), var(--shadow); }
+  .quote { margin: 0; height: 100%; padding: 24px; display: flex; flex-direction: column; gap: 16px; background: var(--surface) var(--panel); border: 1px solid var(--border); border-radius: var(--r); box-shadow: var(--sheen), var(--shadow); }
   .quote blockquote { margin: 0; flex: 1; }
-  .quote blockquote p { margin: 0; color: var(--text); }
+  .quote blockquote p { margin: 0; color: var(--text); font-family: var(--serif); font-size: 1.15rem; line-height: 1.55; }
   .quote figcaption { font-size: 0.88rem; color: var(--text-muted); }
 </style>
 <ul class="quotes" data-testid="testimonial-list">

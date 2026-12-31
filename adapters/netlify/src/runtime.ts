@@ -102,6 +102,8 @@ export interface GraphPage {
 }
 
 export interface GraphApiRoute extends ApiRouteDefinition {
+  /** The route's request body limit in bytes, from the build. Absent or 0: none. */
+  maxBodySize?: number;
   load: () => Promise<ApiHandlerModule>;
 }
 
@@ -587,6 +589,7 @@ export const createNetlifyHandler = (
       };
       const response = await dispatchApiHandler(mod, request, context, {
         timeoutMs: graph.apiTimeoutMs ?? graph.scriptTimeoutMs,
+        maxBodySize: route.maxBodySize,
         signal: request.signal,
         onError: (message, error) =>
           log(

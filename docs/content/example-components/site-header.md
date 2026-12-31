@@ -50,6 +50,7 @@ The styles, in a companion file that Bascik merges because it has the component'
 
 ## Adapt It
 
+- To keep the site's name in one file, pass it from `src/lib/site.ts` in a build script, as the [starter site](https://github.com/bascikdev/bascik/tree/main/examples/starter-site)'s `page-header` does.
 - To share one list between the header and other places, move `links.ts` to `src/lib/` and import it as `@/lib/links.ts`.
 - Add or remove links in `links.ts`; the header collapses at the right width on its own.
 - A control in the slot should be at most 44px tall in the bar, so the row keeps its height.

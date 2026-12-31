@@ -33,6 +33,7 @@ import {
   readComponentManifest,
   type ComponentManifest,
 } from "./component-manifest-file.ts";
+import { installProjectPackagesHook } from "./project-packages-hook.ts";
 import { loadComponentJobs } from "./request-render-node.ts";
 import { setServerHealthState } from "./server-lifecycle.ts";
 import {
@@ -343,6 +344,7 @@ const loadDistIntoMemory = async (): Promise<void> => {
  */
 export const startProdServer = async (): Promise<string> => {
   const { startServer } = await import("./server.ts");
+  installProjectPackagesHook(process.cwd());
   try {
     await loadDistIntoMemory();
     const url = await startServer();

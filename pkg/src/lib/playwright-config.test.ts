@@ -40,6 +40,7 @@ describe("Playwright project test selection", () => {
         "**/exec-error-policy.test.ts",
         "**/base-serving.test.ts",
         "**/base-name-scoping.test.ts",
+        "**/base-raw-text-end.test.ts",
       ],
     ],
     [
@@ -63,6 +64,7 @@ describe("Playwright project test selection", () => {
         "**/server-scripts-stream.test.ts",
         "**/base-serving.test.ts",
         "**/base-name-scoping.test.ts",
+        "**/base-raw-text-end.test.ts",
         "**/static-asset-symlinks.test.ts",
       ],
     ],
@@ -80,6 +82,7 @@ describe("Playwright project test selection", () => {
         "**/exec-error-policy.test.ts",
         "**/base-serving.test.ts",
         "**/base-name-scoping.test.ts",
+        "**/base-raw-text-end.test.ts",
       ],
     ],
     [
@@ -96,6 +99,7 @@ describe("Playwright project test selection", () => {
         "**/exec-error-policy.test.ts",
         "**/base-serving.test.ts",
         "**/base-name-scoping.test.ts",
+        "**/base-raw-text-end.test.ts",
       ],
     ],
   ])(

@@ -89,7 +89,8 @@ Bascik injects a lightweight, zero-dependency SSE client into HTML pages served 
 
 - When an HTML, CSS, or JavaScript file is saved, Bascik re-transpiles only affected pages and notifies connected browsers via an SSE event stream (`/bascik-live-reload`).
 - Browsers reload seamlessly without requiring browser extensions or external polling tools.
-- A page that was still loading when a file changed reloads too, even if it connected just after the reload went out: a page reloads when its compiled version is older than the one the server holds, or when a static file (a stylesheet, script or image under the pages folder) changed after the page began loading.
+- A page still loading when a file changed reloads too: it reloads when the server holds a newer version of it, or when a static file (a stylesheet, script or image under the pages folder) changed after it began loading.
+- Your own `404.html` or `500.html`, shown for a missing or failed page, reloads when you edit it and when you mend the page. An edit to a component both use can load it twice.
 - Live reload scripts are completely stripped from production builds (`bascik --build`).
 
 Here it is on a new project. The first edit changes a page. The second changes the `feature-card` component, and every card on the page updates because they all use it:
@@ -106,7 +107,7 @@ When a syntax error, build script failure, or invalid component reference occurs
 - **Errors at Startup:** If a component fails to compile when the dev server starts, the server keeps running and the error overlay names the file and line; save a fix and the page loads.
 - **Keyboard and Screen Readers:** The overlay is a modal alert dialog named "Bascik Build Error". It moves focus to its Dismiss button, Escape closes it, and focus returns to where it was. The next error opens it again. While the connection is down, the reconnect banner is a polite status message, so screen readers announce it without moving focus.
 
-A typo in a build script, then the fix:
+A typo in a build script raises a `ReferenceError`; saving the fix dismisses the overlay:
 
 ![An editor above a browser. A typo in a build script, String changed to Strin, is saved and the browser shows a Bascik Build Error overlay naming the file and the ReferenceError. Restoring the letter and saving dismisses the overlay](/assets/demos/error-overlay@2x.webp)
 

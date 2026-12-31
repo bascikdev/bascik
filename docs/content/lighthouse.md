@@ -75,7 +75,7 @@ The server serves a sidecar only when its `.bmeta` hash matches the current asse
 
 Sidecars are also useful when `dist/` is deployed to a static host or CDN that honors precompressed files.
 
-The option is off by default because it adds two max-quality codec passes per asset to the build and roughly doubles the on-disk footprint of compressible assets.
+It is off by default because of [what it costs the build](/configuration#http).
 
 Hitting 100 across the board is achievable on any Bascik site. The category pages cover the rest: standard HTML patterns with no build plugins, no dependencies, and no configuration required.
 

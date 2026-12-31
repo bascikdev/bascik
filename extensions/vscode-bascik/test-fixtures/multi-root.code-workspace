@@ -12,5 +12,8 @@
       "name": "secondary",
       "path": "secondary-workspace"
     }
-  ]
+  ],
+  "settings": {
+    "workbench.secondarySideBar.defaultVisibility": "hidden"
+  }
 }

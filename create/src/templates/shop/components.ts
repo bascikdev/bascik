@@ -73,14 +73,20 @@ html[data-theme="dark"] { color-scheme: dark; }
 .status { min-height: 1.7em; color: var(--accent); }
 .filters { display: flex; flex-wrap: wrap; align-items: end; gap: 14px; margin-block: 24px; }
 .filters label { display: grid; gap: 6px; font-size: 0.88rem; font-weight: 600; }
-.filters select, .filters button { padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--elevated); color: var(--text); font: inherit; }
 /* The browser's own arrow ignores padding and sits against the border, so the select draws one inset to match. */
 .filters select {
+  min-height: 44px;
+  padding: 8px 3rem 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  /* White like the button beside it: a gray fill is for a control that is off. */
+  background-color: var(--surface);
+  color: var(--text);
+  font: inherit;
   appearance: none;
   /* Its label is a grid or flex item: without a zero minimum a long option widens the select instead of truncating. */
   min-width: 0;
   max-width: 100%;
-  padding-right: 3rem;
   background-image: var(--select-chevron);
   background-repeat: no-repeat;
   background-position: right 1rem center;
@@ -608,7 +614,7 @@ export async function catalogPage(request: Request, context: CatalogContext): Pr
           \${option("all", "All categories", format)}
           \${FORMATS.map(value => option(value, value, format))}
         </select></label>
-        <button type="submit" data-testid="book-catalog-apply">Apply filters</button>
+        <button type="submit" class="btn btn-ghost" data-testid="book-catalog-apply">Apply filters</button>
       </form>
     </div>
     \${selected.map(book => html\`<li>\${bookCard(book)}</li>\`)}
@@ -649,15 +655,15 @@ One product's detail page and add-to-cart button. Its illustration goes in the s
   .price { font-size: 1.5rem; font-weight: 700; color: var(--accent); }
   .actions { display: flex; flex-wrap: wrap; gap: 12px; }
   .information { min-width: 0; }
-  .specs { margin: 24px 0; font-size: 0.9rem; }
-  .specs > div { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 16px; padding-block: 12px; border-top: 1px solid var(--border); }
+  /* The first column is as wide as its longest word, in whatever font the visitor has. */
+  .specs { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 16px; margin: 24px 0; font-size: 0.9rem; }
+  .specs > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding-block: 12px; border-top: 1px solid var(--border); }
   dt { font-weight: 650; }
   dd { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
   .demo { font-size: 0.8rem; }
   @media (max-width: 760px) {
     article { grid-template-columns: minmax(0, 1fr); min-height: auto; padding: 24px 20px; }
     .art { width: 100%; max-width: 420px; margin-inline: auto; }
-    .specs > div { grid-template-columns: 84px minmax(0, 1fr); gap: 12px; }
   }
 </style>
 <article data-testid="book-detail">
@@ -727,13 +733,15 @@ export const CART_LIST_HTML = `<style>
   .quantity input {
     width: 4.5em;
     padding: 8px;
-    background: var(--elevated);
+    background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--r-sm);
     color: var(--text);
     font: inherit;
   }
   .amount { min-width: 5em; text-align: right; }
+  /* The product's name inside it is hidden, and the button's own gap would still push the word off center. */
+  .line > button { gap: 0; }
   .summary {
     display: flex;
     flex-wrap: wrap;
@@ -742,9 +750,16 @@ export const CART_LIST_HTML = `<style>
     gap: 16px;
   }
   .total { margin: 0; font-size: 1.2rem; color: var(--text); }
-  @media (max-width: 640px) {
-    .line { grid-template-columns: 56px minmax(0, 1fr) auto; }
+  /* Beside three controls, a long product name needs more than a phone's width. */
+  @media (max-width: 760px) {
+    .line { grid-template-columns: 56px minmax(0, 1fr) auto auto; }
     .about { grid-column: 2 / -1; }
+    .quantity { grid-column: 1 / 3; }
+  }
+  /* On a phone, Remove does not fit beside the quantity and the amount: it goes under the amount. */
+  @media (max-width: 479px) {
+    .line { grid-template-columns: 56px minmax(0, 1fr) auto; }
+    .line > button { grid-column: 3; }
   }
 </style>
 <section class="section" data-testid="cart-list">
@@ -893,7 +908,7 @@ One required text field with its label and its error message.
   input {
     width: 100%;
     padding: 10px 14px;
-    background: var(--elevated);
+    background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--r-sm);
     color: var(--text);
@@ -943,7 +958,7 @@ export const CHECKOUT_FORM_HTML = `<style>
   <p id="empty" data-testid="checkout-form-empty" hidden>There is nothing to check out yet. <a href="/">Choose a product first</a>.</p>
   <!-- Shown by the script when the cart has something in it. novalidate turns off the browser's
        pop-up bubbles: the script checks the fields and each one shows its message in the page. -->
-  <form id="form" novalidate data-testid="checkout-form-form" hidden>
+  <form id="form" method="post" novalidate data-testid="checkout-form-form" hidden>
     <div class="callout">
       <p>This is a demo checkout. No payment is taken and nothing you type leaves your browser.</p>
     </div>
@@ -991,6 +1006,8 @@ form.addEventListener("submit", (event: SubmitEvent): void => {
   // (loadCart(books)) and new FormData(form) to your server, which prices the cart from the
   // catalog (priceCart in src/browser/cart.ts), creates the payment with your provider, and sends
   // the visitor to the provider's page. Empty the cart only once the provider confirms payment.
+  // e2e/app.spec.ts places an order here, so the server must skip the call to the provider when
+  // process.env.BASCIK_CHECKS is "1".
   saveCart([]);
   window.location.assign("/order-confirmed");
 });

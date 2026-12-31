@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { marked } from "marked";
+import { slugFromHeadingHtml } from "./heading-slug.ts";
 
 /**
  * Link-integrity test.
@@ -8,6 +10,8 @@ import path from "node:path";
  * Walks every .md file under docs/content and every .html file under
  * docs/src/pages, extracts internal links (href="/..." and Markdown
  * [text](/...)), and asserts each resolves to a real page in docs/src/pages.
+ * A Markdown link to a heading, in the docs or in CHANGELOG.md, must name an id
+ * the renderer writes: only h2 and h3 headings have one.
  *
  * This test exists so renames (like Recipes -> How-to) and new cross-linked
  * pages (prompts 56, 57, 58) cannot leave stale links behind.
@@ -129,5 +133,46 @@ describe("link integrity", () => {
       }
     }
     expect(broken).toEqual([]);
+  });
+
+  it("every #anchor a Markdown link names is an h2 or h3 on its page", async () => {
+    const files = await walk(CONTENT_DIR, ".md");
+    const texts = new Map<string, string>();
+    const anchors = new Map<string, Set<string>>();
+    for (const file of files) {
+      const route = path
+        .relative(CONTENT_DIR, file)
+        .replace(/\\/g, "/")
+        .replace(/(\/index)?\.md$/, "");
+      const text = await readFile(file, "utf8");
+      texts.set(route, text);
+      const ids = new Set<string>();
+      for (const token of marked.lexer(text))
+        if (token.type === "heading" && [2, 3].includes(token.depth))
+          ids.add(
+            slugFromHeadingHtml(
+              marked.parseInline(token.text, { async: false }),
+            ),
+          );
+      anchors.set(route, ids);
+    }
+    texts.set(
+      "CHANGELOG.md",
+      await readFile(path.join(DOCS_ROOT, "..", "CHANGELOG.md"), "utf8"),
+    );
+
+    const dead: string[] = [];
+    let checked = 0;
+    for (const [source, text] of texts)
+      for (const [link, route, id] of stripCode(text, false).matchAll(
+        /\]\((?:https:\/\/bascik\.dev)?(?:\/([^)\s#]*))?#([^)\s]+)\)/g,
+      )) {
+        const ids = anchors.get(route?.replace(/\/$/, "") ?? source);
+        if (!ids) continue; // A page with no Markdown file of its own.
+        checked++;
+        if (!ids.has(id)) dead.push(`${source}: ${link}`);
+      }
+    expect(checked).toBeGreaterThan(100);
+    expect(dead).toEqual([]);
   });
 });

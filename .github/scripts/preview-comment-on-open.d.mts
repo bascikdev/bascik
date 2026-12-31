@@ -1,5 +1,5 @@
-export declare const WORKFLOW_FILE: string;
 export declare const COMMENT_JOB: string;
+export declare const SHOP_JOB: string;
 export declare const RUNS_SEARCHED: number;
 
 export interface WorkflowRun {
@@ -33,4 +33,4 @@ export declare function run(
     pollMs?: number;
     maxWaitMs?: number;
   },
-): Promise<{ rerun: number | undefined; reason?: string }>;
+): Promise<number[]>;

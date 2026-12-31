@@ -17,8 +17,8 @@
  * - `tests.ts`: the generated project's Vitest files and Playwright spec.
  *
  * The site name is written once, as a JSON string in `src/lib/site.ts`; no
- * page holds it, so nothing here needs `escapeHtml`. The site is static, so an
- * adapter changes nothing: the shared `/api/hello` route is all it adds.
+ * page holds it. The site is static, so an adapter changes nothing: the shared
+ * `/api/hello` route is all it adds.
  */
 
 import {

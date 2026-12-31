@@ -45,6 +45,11 @@ export interface SiteGraphApiRoute {
   filePath: string;
   paramNames: string[];
   isDynamic: boolean;
+  /**
+   * The route's request body limit in bytes: its `http.apiRoutes` entry, else
+   * `http.maxBodySize`. 0 is no limit. Pass it to `dispatchApiHandler`.
+   */
+  maxBodySize?: number;
 }
 
 /**

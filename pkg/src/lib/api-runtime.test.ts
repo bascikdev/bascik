@@ -402,6 +402,7 @@ describe("API runtime execution", () => {
       // 100 bytes limit configured
       const bigChunk = Buffer.alloc(200, "a");
       const stream = Readable.from([bigChunk]);
+      let overLimit = false;
       const req = createWebRequest(
         {
           method: "POST",
@@ -412,6 +413,9 @@ describe("API runtime execution", () => {
         },
         "http://localhost",
         100, // maxBodySize = 100
+        () => {
+          overLimit = true;
+        },
       );
 
       const res = await executeApiRoute({
@@ -419,6 +423,7 @@ describe("API runtime execution", () => {
         request: req,
         params: {},
         remoteIp: "127.0.0.1",
+        isBodyOverLimit: () => overLimit,
       });
 
       expect(res.status).toBe(413);
@@ -450,6 +455,7 @@ describe("API runtime execution", () => {
       // Content-Length says 10 bytes, but actually streams 200 bytes with limit 100
       const bigChunk = Buffer.alloc(200, "a");
       const stream = Readable.from([bigChunk]);
+      let overLimit = false;
       const req = createWebRequest(
         {
           method: "POST",
@@ -460,6 +466,9 @@ describe("API runtime execution", () => {
         },
         "http://localhost",
         100,
+        () => {
+          overLimit = true;
+        },
       );
 
       const res = await executeApiRoute({
@@ -467,6 +476,7 @@ describe("API runtime execution", () => {
         request: req,
         params: {},
         remoteIp: "127.0.0.1",
+        isBodyOverLimit: () => overLimit,
       });
 
       expect(res.status).toBe(413);
@@ -500,6 +510,7 @@ describe("API runtime execution", () => {
         Buffer.alloc(60, "x"),
         Buffer.alloc(60, "y"),
       ]);
+      let overLimit = false;
       const req = createWebRequest(
         {
           method: "POST",
@@ -510,6 +521,9 @@ describe("API runtime execution", () => {
         },
         "http://localhost",
         100,
+        () => {
+          overLimit = true;
+        },
       );
 
       const res = await executeApiRoute({
@@ -517,6 +531,7 @@ describe("API runtime execution", () => {
         request: req,
         params: {},
         remoteIp: "127.0.0.1",
+        isBodyOverLimit: () => overLimit,
       });
 
       expect(res.status).toBe(413);
@@ -552,6 +567,7 @@ describe("API runtime execution", () => {
         },
       });
 
+      let overLimit = false;
       const req = createWebRequest(
         {
           method: "POST",
@@ -562,6 +578,9 @@ describe("API runtime execution", () => {
         },
         "http://localhost",
         100,
+        () => {
+          overLimit = true;
+        },
       );
 
       const res = await executeApiRoute({
@@ -569,10 +588,41 @@ describe("API runtime execution", () => {
         request: req,
         params: {},
         remoteIp: "127.0.0.1",
+        isBodyOverLimit: () => overLimit,
       });
 
       expect(res.status).toBe(413);
       expect(streamDestroyed).toBe(true);
+    });
+
+    it("a handler's own error named PayloadTooLargeError is a logged 500 while the body is within its limit", async () => {
+      const error = Object.assign(new Error("Cover image too large"), {
+        name: "PayloadTooLargeError",
+      });
+      vi.spyOn(scriptRegistry, "load").mockResolvedValue({
+        filePath: "/app/src/api/cover.ts",
+        module: {
+          POST: () => {
+            throw error;
+          },
+        },
+        version: 0,
+      });
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const res = await executeApiRoute({
+        filePath: "/app/src/api/cover.ts",
+        request: new Request("http://localhost/api/cover", { method: "POST" }),
+        params: {},
+        remoteIp: "127.0.0.1",
+        isBodyOverLimit: () => false,
+      });
+
+      expect(res.status).toBe(500);
+      expect(log.mock.calls.flat().join(" ")).toContain(
+        "Cover image too large",
+      );
+      log.mockRestore();
     });
 
     it("7. A hung handler hits apiTimeout, responds 504, and the AbortSignal fires with exact fake timer advancement", async () => {

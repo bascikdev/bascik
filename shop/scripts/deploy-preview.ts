@@ -9,6 +9,15 @@ import {
   type HeadStatus,
   type OpenPull,
 } from "./preview-target.ts";
+import {
+  ACCOUNT,
+  attempt,
+  cloudflare,
+  removeShops,
+  request,
+  stripeSandbox,
+  type Outcome,
+} from "./preview-resources.ts";
 
 if (
   process.env.GITHUB_ACTIONS !== "true" ||
@@ -33,52 +42,6 @@ if (!stripeKey.startsWith("sk_test_") || tokenSeed.length < 32)
     "Preview requires Stripe sandbox credentials and a strong order-token seed.",
   );
 const branch = required("GITHUB_REF_NAME");
-const account = "8572c3fcc06b71dbf05fe590e8b3f74e";
-async function request<T>(
-  url: string,
-  token: string,
-  data?: unknown,
-  method?: string,
-): Promise<T> {
-  const form = data instanceof URLSearchParams;
-  const response = await fetch(url, {
-    method: method ?? (data === undefined ? "GET" : "POST"),
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": form
-        ? "application/x-www-form-urlencoded"
-        : "application/json",
-    },
-    body: data === undefined ? undefined : form ? data : JSON.stringify(data),
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!response.ok)
-    throw new Error(
-      `Preview provider request failed: ${new URL(url).hostname}${new URL(url).pathname} HTTP ${response.status}${await providerReason(response)}`,
-    );
-  return response.json() as Promise<T>;
-}
-/**
- * Stripe's or Cloudflare's own one-line reason for a refused request, so a
- * failed run says why (Stripe answers `error`, Cloudflare `errors[]`).
- */
-async function providerReason(response: Response): Promise<string> {
-  const host = new URL(response.url).hostname;
-  if (host !== "api.stripe.com" && host !== "api.cloudflare.com") return "";
-  try {
-    const body = (await response.json()) as {
-      error?: { code?: string; message?: string };
-      errors?: { code?: number; message?: string }[];
-    };
-    const reason = [body.error, ...(body.errors ?? [])]
-      .flatMap((entry) => (entry ? [entry.code, entry.message] : []))
-      .filter((part) => part !== undefined && part !== "")
-      .join(": ");
-    return reason ? ` (${reason.slice(0, 300)})` : "";
-  } catch {
-    return "";
-  }
-}
 const target = await previewTarget({
   sha: required("GITHUB_SHA"),
   repository: "bascikdev/bascik",
@@ -108,37 +71,21 @@ if ("skip" in target) {
 }
 const { pr } = target;
 const name = `bascik-shop-pr-${pr}`;
-async function cf<T>(path: string, data?: unknown) {
-  const response = await request<{ success: boolean; result: T }>(
-    `https://api.cloudflare.com/client/v4/accounts/${account}/${path}`,
-    cfToken,
-    data,
-  );
-  if (!response.success)
-    throw new Error(`Cloudflare preview operation failed: ${path}`);
-  return response.result;
-}
-// Every open pull request's preview has its own database and two queues, so
-// the account holds more than one page of each: read every page, or an
-// existing queue looks missing and creating it again answers HTTP 409.
-async function cfList<T>(path: string): Promise<T[]> {
-  const found: T[] = [];
-  for (let page = 1; ; ++page) {
-    const batch = await cf<T[]>(`${path}?per_page=100&page=${page}`);
-    found.push(...batch);
-    if (batch.length < 100) return found;
-    if (page === 100)
-      throw new Error(`Incomplete Cloudflare pagination: ${path}`);
-  }
-}
+// The comment job reads these: the pull request as soon as it is known, so that
+// a shop deployed while its pull request closed is found and removed again, and
+// the address once the new code is up.
+const output = (text: string) => appendFile(required("GITHUB_OUTPUT"), text);
+await output(`pr=${pr}\n`);
+const { cf, list: cfList } = cloudflare(cfToken);
+const stripe = stripeSandbox(stripeKey);
 const { subdomain } = await cf<{ subdomain: string }>("workers/subdomain");
 if (!subdomain || !/^[a-z0-9-]+$/.test(subdomain))
   throw new Error("Cloudflare Workers subdomain is not configured.");
 const origin = `https://${name}.${subdomain}.workers.dev`;
-// The pull requests open now. A preview's Stripe endpoint, Worker, database
-// and queues outlive its pull request (nothing runs when one closes), so
-// those of pull requests no longer open are removed before this preview
-// makes its own.
+// Closing a pull request removes its shop (.github/workflows/preview-cleanup.yml).
+// This is the safety net for one that was missed: the shops of pull requests
+// that are not open are removed before this preview makes its own. Stripe also
+// allows only 16 webhook endpoints per sandbox, or the seventeenth is refused.
 const openPulls = new Set<string>();
 for (let page = 1; ; ++page) {
   const batch = await request<{ number: number }[]>(
@@ -150,72 +97,28 @@ for (let page = 1; ; ++page) {
 }
 if (!openPulls.has(String(pr)))
   throw new Error("The open pull request list does not include this one.");
-// Every pkg pull request gets a preview, and each one's Worker, database and
-// two queues stayed in the account after it closed. Only names this script
-// makes are touched. Cloudflare refuses to delete a Worker that consumes a
-// queue (10064), a queue a Worker binds (11005), and a dead-letter queue a
-// consumer names (11005), so the queue consumers go first, then the Worker,
-// then its queues and database.
-const closedPreview = (resource: string) => {
-  const match = /^bascik-shop-pr-(\d+)(?:-db|-jobs|-dead)?$/.exec(resource);
-  return match !== null && !openPulls.has(match[1]);
-};
 // A leftover that cannot be removed must not stop this pull request's own
-// preview: the failure becomes a warning on the run, and the next preview
-// tries again.
-function warnCleanup(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
-  // Escaped as a workflow command value, so a provider's text stays one line.
-  const value = message
-    .replaceAll("%", "%25")
-    .replaceAll("\r", "%0D")
-    .replaceAll("\n", "%0A");
-  console.log(`::warning title=Shop preview cleanup::${value}`);
+// preview: the failure becomes a warning on the run, and the next one tries
+// again.
+function warnCleanup(outcomes: Outcome[]) {
+  for (const { name, error } of outcomes)
+    if (error) {
+      // Escaped as a workflow command value, so a provider's text stays one line.
+      const value = `${name}: ${error}`
+        .replaceAll("%", "%25")
+        .replaceAll("\r", "%0D")
+        .replaceAll("\n", "%0A");
+      console.log(`::warning title=Shop preview cleanup::${value}`);
+    }
 }
-let removed = 0;
-async function cfDelete(path: string) {
-  try {
-    const response = await request<{ success: boolean }>(
-      `https://api.cloudflare.com/client/v4/accounts/${account}/${path}`,
-      cfToken,
-      undefined,
-      "DELETE",
-    );
-    if (!response.success)
-      throw new Error(`Cloudflare preview cleanup failed: ${path}`);
-    ++removed;
-  } catch (error) {
-    warnCleanup(error);
-  }
-}
-const closedQueues = (
-  await cfList<{ queue_id: string; queue_name: string }>("queues")
-).filter((queue) => closedPreview(queue.queue_name));
-for (const queue of closedQueues) {
-  let consumers: { consumer_id: string }[] = [];
-  try {
-    consumers = await cf<{ consumer_id: string }[]>(
-      `queues/${queue.queue_id}/consumers`,
-    );
-  } catch (error) {
-    warnCleanup(error);
-  }
-  for (const consumer of consumers)
-    await cfDelete(
-      `queues/${queue.queue_id}/consumers/${consumer.consumer_id}`,
-    );
-}
-for (const script of await cf<{ id: string }[]>("workers/scripts"))
-  if (closedPreview(script.id))
-    await cfDelete(`workers/scripts/${script.id}?force=true`);
-for (const queue of closedQueues) await cfDelete(`queues/${queue.queue_id}`);
-for (const database of await cfList<{ name: string; uuid: string }>(
-  "d1/database",
-))
-  if (closedPreview(database.name))
-    await cfDelete(`d1/database/${database.uuid}`);
+const leftovers = await removeShops({
+  cfToken,
+  stripeKey,
+  wanted: (number) => !openPulls.has(number),
+});
+warnCleanup(leftovers);
 console.log(
-  `Removed ${removed} Cloudflare resources of closed pull request previews.`,
+  `Removed ${leftovers.filter(({ error }) => !error).length} resources of closed pull request previews.`,
 );
 const dbs = await cfList<{ name: string; uuid: string }>("d1/database");
 const dbName = `${name}-db`;
@@ -319,7 +222,7 @@ if (
 )
   throw new Error("Unsafe preview build.");
 config.name = name;
-config.account_id = account;
+config.account_id = ACCOUNT;
 config.vars = {
   ...config.vars,
   SHOP_MODE: "test",
@@ -382,55 +285,6 @@ wrangler(
   "--file",
   ".output/preview-mappings.sql",
 );
-interface PreviewWebhook {
-  id: string;
-  metadata: Record<string, string>;
-  url: string;
-}
-async function previewWebhooks(): Promise<PreviewWebhook[]> {
-  const found: PreviewWebhook[] = [];
-  for (let starting_after = ""; ;) {
-    const page = await request<{ data: PreviewWebhook[]; has_more: boolean }>(
-      `https://api.stripe.com/v1/webhook_endpoints?limit=100${starting_after ? `&starting_after=${starting_after}` : ""}`,
-      stripeKey,
-    );
-    for (const entry of page.data)
-      if (entry.metadata.app === "bascik-shop-preview") found.push(entry);
-    if (!page.has_more) break;
-    if (!page.data.length)
-      throw new Error("Incomplete Stripe webhook pagination.");
-    starting_after = page.data.at(-1)!.id;
-  }
-  return found;
-}
-// Previews of different pull requests deploy at the same time, and each one
-// removes the same stale endpoints: when another run removed one first,
-// Stripe answers 404 resource_missing, and the endpoint is gone either way.
-const deleteWebhook = async (id: string) => {
-  try {
-    await request(
-      `https://api.stripe.com/v1/webhook_endpoints/${id}`,
-      stripeKey,
-      undefined,
-      "DELETE",
-    );
-  } catch (error) {
-    if (
-      !(error instanceof Error) ||
-      !/ HTTP 404 \(resource_missing\b/.test(error.message)
-    )
-      throw error;
-  }
-};
-// Stripe allows 16 webhook endpoints per sandbox: endpoints of pull
-// requests that are no longer open are removed before this preview asks for
-// its own, or the seventeenth preview is refused.
-for (const entry of await previewWebhooks())
-  if (
-    /^\d+$/.test(entry.metadata.pr ?? "") &&
-    !openPulls.has(entry.metadata.pr)
-  )
-    await deleteWebhook(entry.id);
 const webhook = await request<{
   id: string;
   secret: string;
@@ -476,13 +330,20 @@ try {
 } finally {
   await rm(secretFile, { force: true });
 }
-for (const entry of await previewWebhooks())
+await output(`url=${origin}\ndeployed-at=${new Date().toISOString()}\n`);
+const replaced: Outcome[] = [];
+for (const entry of await stripe.webhooks())
   if (
     entry.id !== webhook.id &&
     entry.metadata.pr === String(pr) &&
     entry.url === `${origin}/api/webhooks/stripe`
   )
-    await deleteWebhook(entry.id);
+    await attempt(
+      replaced,
+      { site: "shop", name: `Stripe webhook ${entry.id}` },
+      () => stripe.remove(entry.id),
+    );
+warnCleanup(replaced);
 let status = 0;
 for (let attempt = 0; attempt < 6; ++attempt) {
   const response = await fetch(origin, { signal: AbortSignal.timeout(30_000) });
@@ -496,16 +357,3 @@ await appendFile(
   required("GITHUB_STEP_SUMMARY"),
   `## Shop PR #${pr}\n\n${origin}\n\nStripe sandbox; Printful draft-only; no customer email or production confirmation. D1: ${dbName}; queues: ${name}-jobs / ${name}-dead. Stripe endpoint: ${webhook.id}.\n`,
 );
-const comment = spawnSync(
-  "gh",
-  [
-    "pr",
-    "comment",
-    String(pr),
-    "--body",
-    `Shop preview: ${origin}\n\nStripe sandbox payments are enabled. Paid orders create unconfirmed Printful drafts only. Production confirmation and customer email are blocked in test mode. No live domain changes.`,
-  ],
-  { stdio: "inherit" },
-);
-if (comment.error || comment.status !== 0)
-  throw new Error("Preview deployed but PR comment failed.");

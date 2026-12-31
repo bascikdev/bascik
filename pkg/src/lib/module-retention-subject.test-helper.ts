@@ -1174,6 +1174,29 @@ if (cancellationEnabled) {
   } as typeof apiRouteRegistry.dispatch;
 }
 
+let buildsEnded = 0;
+const countBuild = (): void => {
+  buildsEnded++;
+};
+eventEmitter.on("pages-built", countBuild);
+/**
+ * Wait until no look for gone pages (gone-pages.ts) runs or waits. Each owns a
+ * live `Timeout` until it ends, however long that takes on a busy machine, so
+ * this awaits the looks themselves and not a time.
+ */
+async function drainGonePageLooks(): Promise<void> {
+  let seen: number;
+  do {
+    seen = buildsEnded;
+    // The watcher's look is the event's other listener. Called, it ends once
+    // the look under way and one after it have ended.
+    const looks = eventEmitter
+      .listeners("pages-built")
+      .filter((listener) => listener !== countBuild);
+    await Promise.all(looks.map((look) => look()));
+  } while (seen !== buildsEnded);
+}
+
 function observePlans() {
   for (const page of mem.pages()) {
     const plan = page.serverScriptPlan;
@@ -1212,6 +1235,7 @@ async function sample(
     return { blocked: expectedStage, pending: boundary.pending() };
   }
 
+  await drainGonePageLooks();
   await drainWatcherTimers();
   await boundary.join();
   await Promise.all([...pendingCompression]);

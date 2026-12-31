@@ -329,48 +329,6 @@ body {
   --cblock-font-size: 0.78rem;
 }
 
-/* ── Tab button: parallelogram active state, used with tab-bar component ── */
-.tab-btn {
-  padding: 10px 16px;
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  font-size: 0.85rem;
-  font-weight: 500;
-  cursor: pointer;
-  touch-action: manipulation;
-  position: relative;
-  isolation: isolate;
-  transition: color 0.15s;
-}
-
-.tab-btn::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  clip-path: polygon(7px 0%, 100% 0%, calc(100% - 7px) 100%, 0% 100%);
-  z-index: -1;
-}
-
-@media (hover: hover) {
-  .tab-btn:hover:not(.active) {
-    color: var(--text);
-  }
-
-  .tab-btn:hover:not(.active)::before {
-    background: var(--hover);
-  }
-}
-
-.tab-btn.active {
-  color: #18191b;
-  font-weight: 600;
-}
-
-.tab-btn.active::before {
-  background: var(--accent);
-}
-
 /* ── Layout ── */
 .container {
   max-width: var(--site-max-width);
@@ -624,12 +582,6 @@ pre code {
   gap: 20px;
 }
 
-.grid-3 {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 20px;
-}
-
 /* ── Callout ── */
 .callout {
   background: var(--callout-bg);
@@ -656,9 +608,15 @@ pre code {
   color: var(--accent-fg);
 }
 
-/* Live-demo callout: rendered from MD blockquotes that open with **See it live** */
-.callout-live {
-  border-left: 4px solid var(--accent);
+/* Live-demo callout: rendered from MD blockquotes that open with **See it live**. Those words sit on the slanted
+   lime tile of the logo, which also marks the current page in the header and the sidebar. */
+.docs-content .callout-live > p:first-child > strong:first-child {
+  display: table;
+  margin-bottom: 8px;
+  padding: 3px 16px;
+  clip-path: polygon(7px 0%, 100% 0%, calc(100% - 7px) 100%, 0% 100%);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .docs-content .callout-live ul {

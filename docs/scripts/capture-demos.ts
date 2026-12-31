@@ -184,6 +184,8 @@ async function openEditorAndBrowser({
           : STACKED_BROWSER_HEIGHT,
     },
     deviceScaleFactor: 2,
+    // The starter follows the system theme. Dark matches the editor above it and the other recordings.
+    colorScheme: "dark",
   });
   await page.goto(server.url + path);
   const capture = await createCapture(vscode.page);
@@ -264,24 +266,24 @@ async function liveReload(layout: Layout): Promise<Frame[]> {
       "src/components/feature-card/feature-card.html",
     );
 
-    // Beat 1: edit a page. The brand name in the heading is the lime green word.
+    // Beat 1: edit a page. The heading's first word changes; the site's name after it comes from src/lib/site.ts.
     await openFile(editor, "index.html");
-    const heading = await readLine(pageFile, "<span>my-site</span>");
-    const endOfName = heading.column + "<span>my-site".length;
-    await selectBackwards(editor, heading.line, endOfName, "my-site".length);
+    const heading = await readLine(pageFile, "<h1>Welcome to");
+    const endOfWord = heading.column + "<h1>Welcome".length;
+    await selectBackwards(editor, heading.line, endOfWord, "Welcome".length);
     await rig.snap(frames, INTRO_HOLD + 400);
-    for (const chunk of ["A", "c", "m", "e"]) {
+    for (const chunk of ["H", "e", "l", "l", "o"]) {
       await editor.keyboard.type(chunk);
       await rig.snap(frames, 220);
     }
     await rig.snap(frames, 700);
     await press(editor, "Meta+s");
     await rig.page.waitForFunction(
-      () => document.querySelector("h1 span")?.textContent === "Acme",
+      () => document.querySelector("h1")?.textContent?.startsWith("Hello to"),
       null,
       { timeout: 15_000 },
     );
-    if (!(await readFile(pageFile, "utf8")).includes("<span>Acme</span>"))
+    if (!(await readFile(pageFile, "utf8")).includes("<h1>Hello to"))
       throw new Error("The heading edit did not save as expected");
     await rig.snap(frames, 2600);
 
@@ -401,23 +403,22 @@ async function errorOverlay(): Promise<Frame[]> {
 }
 
 /** A component the starter does not have. Its file name is its tag name: nothing registers or imports it. */
-const HELLO_CARD = `<article class="hello-card">
-  <p class="kicker">One file. One tag.</p>
-  <h2 class="title">Vanilla HTML, ready to reuse.</h2>
-</article>
-
-<style>
+const HELLO_CARD = `<style>
   .hello-card {
     margin-top: 18px;
     padding: 16px 20px;
     background: var(--elevated);
     border: 1px solid var(--border);
-    border-top: 3px solid var(--accent);
     border-radius: var(--r);
   }
   .kicker { margin: 0 0 6px; color: var(--accent); font-size: 0.85rem; }
   .title { margin: 0; font-size: 1.2rem; }
 </style>
+
+<article class="hello-card">
+  <p class="kicker">One file. One tag.</p>
+  <h2 class="title">Vanilla HTML, ready to reuse.</h2>
+</article>
 `;
 
 /** A page that does not use the component yet. The blank line in `<main>` is where its tag gets typed. */
@@ -428,7 +429,7 @@ const HELLO_PAGE = `<!DOCTYPE html>
   <site-meta />
 </head>
 <body>
-  <site-header data-bascik-prop-brand="my-site" />
+  <site-header />
   <main class="container">
 
   </main>
@@ -480,9 +481,13 @@ async function componentTag(): Promise<Frame[]> {
   try {
     const pageFile = join(rig.project.dir, "src/pages/hello.html");
 
-    // Beat 1: the component is one file. The tab shows its name and folder.
+    // Beat 1: the component is one file. The tab shows its name and folder, and the pane its markup, below the styles.
     await openFile(editor, "hello-card.html");
-    await gotoLine(editor, 1, 1);
+    const markup = await readLine(
+      join(rig.project.dir, "src/components/hello-card/hello-card.html"),
+      '<p class="kicker">',
+    );
+    await gotoLine(editor, markup.line, 1);
     await rig.snap(frames, INTRO_HOLD + 1600);
 
     // Beat 2: use the file name as a tag. The editor suggests it, with no import anywhere.
@@ -531,7 +536,7 @@ const STREAM_PAGE = `<!DOCTYPE html>
   </style>
 </head>
 <body>
-  <site-header data-bascik-prop-brand="my-site" />
+  <site-header />
   <main>
     <section class="section">
       <div class="container">
@@ -551,7 +556,7 @@ const STREAM_PAGE = `<!DOCTYPE html>
       </div>
     </section>
   </main>
-  <site-footer data-bascik-prop-brand="my-site" />
+  <site-footer />
 </body>
 </html>
 `;
@@ -689,7 +694,7 @@ const LINT_PAGE = `<!DOCTYPE html>
   </script>
   <feature-card>
     <h3>Unclosed card</h3>
-  <site-footer data-bascik-prop-brand="my-site" />
+  <site-footer />
 </body>
 </html>
 `;
@@ -738,7 +743,7 @@ const NOTES_PAGE = `<!DOCTYPE html>
   <site-meta />
 </head>
 <body>
-  <site-header data-bascik-prop-brand="my-site" />
+  <site-header />
   <main>
     <section class="section">
       <div class="container">
@@ -867,7 +872,7 @@ const GREET_PAGE = `<!DOCTYPE html>
   <site-meta />
 </head>
 <body>
-  <site-header data-bascik-prop-brand="my-site" />
+  <site-header />
   <main>
     <section class="section">
       <div class="container">
@@ -1181,7 +1186,7 @@ const BLOG_TEMPLATE = `<!DOCTYPE html>
   <site-meta />
 </head>
 <body>
-  <site-header data-bascik-prop-brand="my-site" />
+  <site-header />
   <main class="section container">
     <script data-bascik-routes>
       export default () => [

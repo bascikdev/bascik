@@ -44,10 +44,17 @@ The element keeps the template's own text and Bascik warns. To hand a value to a
 <!-- demo:basic-props-css -->
 
 ```css
-.alert-box {
+aside {
   padding: 20px;
   border: 1px solid #3a3d40;
-  border-left: 3px solid #d3ff8d;
+}
+
+strong {
+  display: inline-block;
+  padding: 3px 16px;
+  clip-path: polygon(7px 0%, 100% 0%, calc(100% - 7px) 100%, 0% 100%);
+  background: #d3ff8d;
+  color: #18191b;
 }
 ```
 
@@ -141,7 +148,7 @@ Each of these checks is a protection that changes what you wrote, so each can be
 
 An attribute value is still escaped, so it stays one attribute.
 
-A `<script>` or `<style>` gets the text as written, with only `</script` (or `</style`) changed to `<\/script` so it cannot end the element. Turning `blockCodeBindings` off lets a prop become code. See [Turning protections off](/scripts/security#turning-protections-off).
+A `<script>` or `<style>` gets the text as written, except for a tag that could move the end of the element: the `s` of each `</script` and `<script` (or `</style`) is then written as an escape. Code reads the escape as the same letter, apart from [code that reads its own source text](/compatibility#component-template-structure-html-standards). Turning `blockCodeBindings` off lets a prop become code. See [Turning protections off](/scripts/security#turning-protections-off).
 
 This is the same prop mechanism with a different destination. It adds no variables, expressions, interpolation, or templating syntax.
 

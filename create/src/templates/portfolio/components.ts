@@ -505,7 +505,7 @@ the script's submit handler.
     padding: 10px 14px;
     border: 1px solid var(--border);
     border-radius: var(--r-sm);
-    background: var(--elevated);
+    background: var(--surface);
     color: var(--text);
     font-family: inherit;
     font-size: 0.9rem;
@@ -516,7 +516,7 @@ the script's submit handler.
     outline-offset: 1px;
   }
   .input[aria-invalid="true"] {
-    border-color: #ff9d8a;
+    border-color: var(--error);
   }
   textarea {
     min-height: 120px;
@@ -527,10 +527,10 @@ the script's submit handler.
     color: var(--accent);
   }
   .status[data-state="error"] {
-    color: #ff9d8a;
+    color: var(--error);
   }
 </style>
-<form id="form" data-testid="contact-form">
+<form id="form" method="post" data-testid="contact-form">
   <div class="field">
     <label for="name">Name</label>
     <input
@@ -579,6 +579,7 @@ the script's submit handler.
     role="status"
     data-testid="contact-form-status"
   ></p>
+  <noscript><p class="status">This form needs JavaScript to send.</p></noscript>
 </form>
 <script type="text/typescript">
   type Field = HTMLInputElement | HTMLTextAreaElement;
@@ -605,6 +606,8 @@ the script's submit handler.
       return;
     }
     // Nothing receives the form yet: send new FormData(form) to your own endpoint here.
+    // e2e/app.spec.ts submits this form, so a route in src/api/ must skip the real send
+    // when process.env.BASCIK_CHECKS is "1".
     status.setAttribute("data-state", "sent");
     status.textContent = "Thanks! This starter form does not send anything yet.";
   });

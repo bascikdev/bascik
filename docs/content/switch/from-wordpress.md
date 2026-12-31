@@ -289,7 +289,10 @@ export const POST = async (request: Request): Promise<Response> => {
       { status: 400 },
     );
   }
-  // Send the message with your email provider here.
+  // The test configs from create-bascik set BASCIK_CHECKS=1: a test never sends.
+  if (process.env.BASCIK_CHECKS !== "1") {
+    // Send the message with your email provider here.
+  }
   return Response.json({ ok: true }, { status: 201 });
 };
 ```

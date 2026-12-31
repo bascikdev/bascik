@@ -16,6 +16,16 @@ const URL_ATTRIBUTES = new Set([
 
 const SRCSET_ATTRIBUTES = new Set(["imagesrcset", "srcset"]);
 const URL_META_PROPERTIES = new Set(["og:image", "og:url", "twitter:image"]);
+/**
+ * Percent-encode each segment of an already canonical URL path.
+ * Empty segments are retained so directory-index trailing slashes remain canonical.
+ */
+export const encodeUrlPath = (urlPath: string): string =>
+  urlPath
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+
 const joinBasePath = (value: string, base: string): string =>
   `${base}${value.slice(1)}`;
 

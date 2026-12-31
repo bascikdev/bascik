@@ -19,8 +19,8 @@
  */
 import http from "node:http";
 import { readFile, realpath } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { Miniflare } from "miniflare";
+import { basename, dirname, join } from "node:path";
+import { Miniflare, Response as WorkerdResponse } from "miniflare";
 import {
   CLOUDFLARE_COMPATIBILITY_DATE,
   CLOUDFLARE_COMPATIBILITY_FLAGS,
@@ -47,6 +47,8 @@ export interface HarnessOptions {
   target: DeployTarget;
   /** Text bindings made available on `env`. */
   bindings?: Record<string, string>;
+  /** Names of empty in-memory R2 buckets made available on `env`. */
+  r2Buckets?: string[];
   /** Service bindings resolved on demand. */
   gate?: Gate;
   /** Override the invocation route list (fault injection). */
@@ -190,34 +192,61 @@ export const startHarness = async (
           },
         }
       : {}),
-    modules: true,
-    // Module names are computed relative to this root; without it, a script
-    // outside cwd gets a `../..`-prefixed name that workerd rejects.
-    modulesRoot: dirname(scriptPath),
-    scriptPath,
-    compatibilityDate: options.compatibilityDate ?? settings.compatibilityDate,
-    compatibilityFlags: settings.compatibilityFlags,
-    bindings: options.bindings ?? {},
-    serviceBindings: gate
-      ? {
-          GATE: async () => {
-            await gate.released;
-            return new Response("released");
+    // Harnesses run side by side; none may find another's Worker.
+    enableDevRegistry: false,
+    workers: [
+      {
+        config: {
+          name: "worker",
+          compatibilityDate:
+            options.compatibilityDate ?? settings.compatibilityDate,
+          compatibilityFlags: settings.compatibilityFlags,
+          manifest: {
+            mainModule: basename(scriptPath),
+            modulesRoot: dirname(scriptPath),
+            modules: {
+              [basename(scriptPath)]: {
+                type: "esm",
+                contents: await readFile(scriptPath, "utf8"),
+              },
+            },
           },
-        }
-      : {},
-    assets: {
-      directory: join(targetDir, "public"),
-      binding: "ASSETS",
-      // What the deployment uses (readHarnessSettings): by default an
-      // authored 404.html answers misses, and `/about` serves `about.html`.
-      assetConfig: settings.assetConfig,
-      routerConfig: {
-        has_user_worker: true,
-        invoke_user_worker_ahead_of_assets: false,
-        static_routing: { user_worker: userWorkerRoutes },
+          env: {
+            ASSETS: { type: "assets" },
+            ...Object.fromEntries(
+              Object.entries(options.bindings ?? {}).map(([name, value]) => [
+                name,
+                { type: "text" as const, value },
+              ]),
+            ),
+            ...Object.fromEntries(
+              (options.r2Buckets ?? []).map((name) => [
+                name,
+                { type: "r2" as const, name },
+              ]),
+            ),
+            ...(gate && {
+              GATE: {
+                type: "fetcher",
+                handler: async () => {
+                  await gate.released;
+                  return new WorkerdResponse("released");
+                },
+              },
+            }),
+          },
+          assets: {
+            directory: join(targetDir, "public"),
+            hasUserWorker: true,
+            // What the deployment uses (readHarnessSettings): by default an
+            // authored 404.html answers misses, and `/about` serves `about.html`.
+            notFoundHandling: settings.assetConfig.not_found_handling,
+            htmlHandling: settings.assetConfig.html_handling,
+            runWorkerFirst: userWorkerRoutes,
+          },
+        },
       },
-    },
+    ],
   });
   let url: URL;
   try {

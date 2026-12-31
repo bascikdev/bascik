@@ -66,7 +66,6 @@ import {
 } from "./request-execution.ts";
 import {
   REQUEST_RENDER_LIMITS,
-  RequestRenderError,
   wrapRunner,
   type RenderHost,
 } from "./request-render.ts";
@@ -77,13 +76,14 @@ import {
 import { serverSidecarRegistry } from "./server-sidecar.ts";
 import {
   LINEAR_TIME_TIMEOUT_MS,
-  expectCostRatio,
   expectLinearTime,
   expectLinearTimeAsync,
-  measureCostRatioAsync,
-  spliceCopies,
-  type CalibratedRatio,
 } from "./linear-time.test-helper.ts";
+import {
+  EXPANSION_WORK_TIMEOUT_MS,
+  LINEAR_WORK_PER_CHARACTER,
+  expansionWork,
+} from "./expansion-work.test-helper.ts";
 import type { ComponentList } from "./types.ts";
 
 type MutableConfig = {
@@ -416,124 +416,44 @@ describe("G. a hostile output settles in time proportional to its size", () => {
       fileContent: `<p class="p" data-bascik-prop-v>v</p>`,
     },
   };
-  // 999 nested usages (under the instance budget), each opener cut mid-tag
-  // at the splice, padded to 400 KB: before a scanning budget this re-masks
-  // the whole instance once per nested instance (about 4 s here, about 40 s
-  // at 1 MB). Both sizes hold 999 usages, so that cost is linear in the
-  // output too, and only the calibrated cost at the cap below fails it. The
-  // growth is taken over the same 999 usages with no padding (the
-  // baseline), whose fixed cost otherwise held it at 2.7 and hid a quadratic
-  // term: it fails a pass quadratic in the padding.
+  // 999 usages (under the instance budget), padded to 400 KB: a re-mask of
+  // the whole instance per nested usage took about 4 s here and about 40 s at
+  // 1 MB. The work is counted, not timed: at a fixed number of usages that
+  // cost is linear in the output, so no growth in time shows it.
   const SIZE = 400_000;
   const USAGES = 999;
-  /** `usages` copies of `unit`, padded with text to `size` characters in all. */
-  const padded = (unit: string, size: number, usages = USAGES): string =>
-    (
-      unit + "x".repeat(Math.max(0, Math.ceil(size / usages) - unit.length))
-    ).repeat(usages);
-  // Each `<a>` is a whole tag: after an `<a ` with no `>`, every later
-  // `<x-p>` would be part of its attributes, as a browser reads it.
-  const nested = (size: number, usages = USAGES) =>
-    `<my-card>${padded("<x-p><a>", size, usages)}</my-card>`;
-  /** One request for `html`: rendered, or a RequestRenderError. */
-  const settlerOf = async () => {
-    const manifest = await build(list);
-    config.minify.identifiers = false;
-    const host = makeHost(manifest);
-    return (html: string) =>
-      wrapRunner(
-        runnerOf(html),
-        serverPlan("a"),
-        host,
-      )("a", new AbortController().signal).catch((error) => {
-        expect(error).toBeInstanceOf(RequestRenderError);
-      });
-  };
-
-  it(
-    "<my-card> + fill('<x-p><a>') + </my-card> settles (rendered or a RequestRenderError) in linear time",
-    async () => {
-      const settle = await settlerOf();
-      // The padding is read a few times and no longer copied once per
-      // usage, so beside 999 usages its cost is a fraction of their fixed
-      // cost at any size under the output limit, and its growth unreadable.
-      // So a tenth of the usages go around eight times the padding, where
-      // a pass over the padding per usage would again be most of the run.
-      const few = (size: number) => nested(size, 99);
-      await expectLinearTimeAsync(few, 8 * SIZE, settle, {
-        baseline: few(0),
-      });
-    },
-    LINEAR_TIME_TIMEOUT_MS,
-  );
-
-  // Each usage its own fragment: the request's fixed cost is per usage, so
-  // the padding hardly moves it (12 ms at 50 KB, 19 ms at 800 KB) and a
-  // growth in the padding read 0.8. A pass over the rest of the output per
-  // usage is what to fail, and it is quadratic in the usage count: so the
-  // count is what grows, from a quarter of `USAGES` to all of them, each
-  // padded to 400 characters as above.
-  it(
-    "fill('<x-p><s') settles (rendered or a RequestRenderError) in linear time in its usage count",
-    async () => {
-      const settle = await settlerOf();
-      const unit = padded("<x-p><s", SIZE).slice(0, Math.ceil(SIZE / USAGES));
-      // 996 usages, 249 at a quarter: under the instance budget.
-      await expectLinearTimeAsync((count) => unit.repeat(count), 996, settle);
-    },
-    LINEAR_TIME_TIMEOUT_MS,
-  );
-
-  // The nested case once cost usages times fragment length: `<my-card>`
-  // holds every usage, so it expanded as one fragment, and each substitution
-  // spliced the whole fragment and its mask, which V8 copies whole the next
-  // time it is read (at 400 bytes per usage, 7 ms for 100 usages, 60 ms for
-  // 500, 186 ms for 1000; 998 usages in a 4 MB output took 1.4 s of CPU).
-  // Each instance is now expanded in its own text (`expandByUsage`), so the
-  // fragment is spliced once per level, not once per usage. The cost at the
-  // instance cap (`REQUEST_RENDER_LIMITS.maxInstances`) stays pinned, as a
-  // ratio to the copying the old way did, timed in the same process: one
-  // splice of the page and of its mask per substitution, each then read
-  // (`spliceCopies`). CPU time on both sides keeps load out of the ratio.
-  // Splicing per usage read 1.24 to 1.25 plain and 2.31 to 2.32 with
-  // coverage; four runs on Linux x64 now read 0.11 to 0.14 plain and 0.20
-  // to 0.23 with coverage (which slows the renderer and not the copying).
-  // The calibration leaves room for a machine that copies faster, and a
-  // return to one copy per usage still reads three times the limit.
-  //
-  // Apple silicon copies memory so much faster that the same renderer reads
-  // about five times the Linux ratio there (Apple M5 Max, Node 26, 14 Dec
-  // 2026): 0.32 to 0.62 plain and 0.50 to 0.87 with coverage, the high end
-  // when this check runs alone (the reference then takes 40 ms, against 56
-  // to 81 ms after the rest of the file). Splicing per usage (the renderer
-  // before 6cb7b969, with this check) read 1.34 to 3.19 plain and 1.54 to
-  // 3.44 with coverage on the same machine, so its limits (1.0 and 1.3)
-  // still fail a return to one copy per usage there.
-  const CAP_COST: CalibratedRatio = {
-    plain: 0.2,
-    coverage: 0.35,
-    machines: { "darwin-arm64": { plain: 0.5, coverage: 0.65 } },
-  };
-  it(
-    "costs at most twice its calibrated share at the instance cap",
-    async () => {
+  /** 999 copies of `unit`, padded with text to `SIZE` characters in all. */
+  const padded = (unit: string): string =>
+    unit.padEnd(Math.ceil(SIZE / USAGES), "x").repeat(USAGES);
+  it.each([
+    // Each `<a>` is a whole tag: after an `<a ` with no `>`, every later
+    // `<x-p>` would be part of its attributes, as a browser reads it.
+    [
+      "<my-card> + fill('<x-p><a>') + </my-card>",
+      `<my-card>${padded("<x-p><a>")}</my-card>`,
+    ],
+    // Each usage its own fragment. The `>` ends the tag the one before it
+    // left open.
+    ["fill('><x-p><s')", padded("><x-p><s")],
+  ])(
+    "%s renders in work linear in its size at the instance cap",
+    async (_label, output) => {
       expect(REQUEST_RENDER_LIMITS.maxInstances).toBe(1000);
-      const output = nested(SIZE);
       const manifest = await build(list);
       config.minify.identifiers = false;
-      const host = makeHost(manifest);
-      const settle = () =>
-        wrapRunner(
-          runnerOf(output),
-          serverPlan("a"),
-          host,
-        )("a", new AbortController().signal);
-      expect(await settle()).not.toContain("<x-p");
-      expectCostRatio(
-        await measureCostRatioAsync(settle, () => spliceCopies(output, USAGES)),
-        CAP_COST,
+      const settle = wrapRunner(
+        runnerOf(output),
+        serverPlan("a"),
+        makeHost(manifest),
+      );
+      const { result, read, copied } = await expansionWork(() =>
+        settle("a", new AbortController().signal),
+      );
+      expect(result.split(">v</p>").length - 1).toBe(USAGES);
+      expect((read + copied) / output.length).toBeLessThan(
+        LINEAR_WORK_PER_CHARACTER,
       );
     },
-    LINEAR_TIME_TIMEOUT_MS,
+    EXPANSION_WORK_TIMEOUT_MS,
   );
 });

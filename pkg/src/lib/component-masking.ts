@@ -48,6 +48,7 @@ export const maskBlankedHtml = (blanked: string): string =>
  * one that brings one in, re-masks the page whole (`spliceRawTextMask`).
  */
 export const blankForeignCdata = (html: string): string => {
+  __componentScanStatsForTests.textPassBytesScanned += html.length;
   const sections = scanForeignCdataText(html);
   if (sections.length === 0) return html;
   const parts: string[] = [];
@@ -73,10 +74,12 @@ const FOREIGN_OPENER = "<svg>";
  * usage. Read alone, its `<![CDATA[` would be a bogus comment ending at the
  * first `>`, and a tag written after that would open a component.
  */
-export const blankForeignCdataInForeignContent = (html: string): string =>
-  html.includes("<![CDATA[")
+export const blankForeignCdataInForeignContent = (html: string): string => {
+  __componentScanStatsForTests.textPassBytesScanned += html.length;
+  return html.includes("<![CDATA[")
     ? blankForeignCdata(FOREIGN_OPENER + html).slice(FOREIGN_OPENER.length)
     : html;
+};
 
 /**
  * Stands in for a usage while its place in the text is read. In HTML content
@@ -98,6 +101,7 @@ export const spansInForeignContent = (
   spans: ReadonlyArray<{ start: number; end: number }>,
   inForeignContent: boolean,
 ): boolean[] => {
+  __componentScanStatsForTests.textPassBytesScanned += html.length;
   const found = spans.map(() => false);
   if (!inForeignContent && !MAY_OPEN_FOREIGN.test(html)) return found;
   const parts: string[] = [inForeignContent ? FOREIGN_OPENER : ""];
@@ -186,6 +190,7 @@ const maskInDocumentOrder = (
   /** The tag state at the end, when `wantEndState`. */
   endState: TagState;
 } => {
+  __componentScanStatsForTests.maskBytesScanned += html.length;
   const starts: number[] = [];
   const ends: number[] = [];
   let comments = commentsOn && html.includes("<!--");
@@ -539,6 +544,7 @@ const lastClosers = (
     comment: -1,
   },
 ): Record<PendingKind, number> => {
+  __componentScanStatsForTests.textPassBytesScanned += text.length;
   CLOSER_TOKEN.lastIndex = 0;
   for (
     let token = CLOSER_TOKEN.exec(text);
@@ -758,10 +764,11 @@ export const spliceRawTextMask = (
     replacement +
     body.slice(end, end + 8)
   ).includes("<![CDATA[");
-  if (
-    bringsCdata ||
-    (facts.lastCdata ??= body.lastIndexOf("<![CDATA[")) >= start
-  ) {
+  const lastCdata = (): number => {
+    __componentScanStatsForTests.textPassBytesScanned += body.length;
+    return body.lastIndexOf("<![CDATA[");
+  };
+  if (bringsCdata || (facts.lastCdata ??= lastCdata()) >= start) {
     // Its position after this splice is not known: found again when needed.
     delete facts.lastCdata;
     return finish({ masked: null, checkpoint: null });

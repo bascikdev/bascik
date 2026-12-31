@@ -803,6 +803,33 @@ describe("generateWranglerConfig: the authored config carried into the generated
     ).toEqual(["/_routes.json", "/_worker.js", "/admin/*"]);
   });
 
+  it("drops the rules an authored wildcard covers, and the `!` rules an authored `!` wildcard covers, which Wrangler refuses", () => {
+    const rules = (authored: string[]) =>
+      (
+        generate(
+          { assets: { run_worker_first: authored } },
+          {
+            runWorkerFirst: [
+              "/%C3%A9crits/un",
+              "/%C3%A9crits/un.html",
+              "/%C3%A9crits/un/",
+              "/_worker.js",
+              "/account",
+              "/account/",
+            ],
+          },
+        ).config.assets as { run_worker_first: unknown }
+      ).run_worker_first;
+    expect(rules(["/%C3%A9crits/*", "/account*"])).toEqual([
+      "/_worker.js",
+      "/%C3%A9crits/*",
+      "/account*",
+    ]);
+    expect(rules(["/*", "!/img/live/*", "!/img/*", "!/fonts/a.woff2"])).toEqual(
+      ["/*", "!/img/*", "!/fonts/a.woff2"],
+    );
+  });
+
   it("misuse: an authored main is replaced by worker.js with a warning naming the file and key", () => {
     const { config, warnings } = generate({ main: "src/index.ts" });
     expect(config.main).toBe("worker.js");

@@ -16,7 +16,7 @@ Both, and they do different jobs. Each rule lives in exactly one of them.
 
 `bascik --check` also runs the linter.
 
-When `@bascik/language-server` is installed, `bascik --check` hands it your pages, components, and API routes and lists what it finds, so one command covers both halves and an editor squiggle always matches what CI reports.
+When `@bascik/language-server` is installed, `bascik --check` hands it your pages, stylesheets, components, and API routes and lists what it finds, so one command covers both halves and an editor squiggle always matches what CI reports.
 
 The full list of which rule lives where is in [Diagnostics](/internals/diagnostics#where-each-rule-lives).
 
@@ -100,11 +100,7 @@ npx @bascik/language-server --check --typescript
 
 Each error is reported at its line and column with TypeScript's number as the rule, such as `(TS2322)`, and fails the run like any other error.
 
-The check uses the project's own `typescript` package, or, when the project cannot resolve one, a `typescript` the `@bascik/language-server` package can resolve from where it is installed (a pnpm strict layout or a global install, for example).
-
-It must be TypeScript 5 or 6 (`npm install --save-dev typescript@6`); TypeScript 7 publishes no language service and TypeScript 4 cannot resolve `.ts` imports as Bascik does, so both are skipped.
-
-Without a usable TypeScript the run prints one `note:` line saying why and checks everything else.
+It needs TypeScript 5 or 6, found as [`bascik --check --typescript`](/cli#typescript-errors-with-typescript) finds it. Without a usable one the run prints one `note:` line saying why and checks everything else.
 
 > **Why opt-in.** TypeScript errors are opt-in so that adding the language server to an existing project's CI never fails it on errors its build ignores.
 
@@ -134,6 +130,8 @@ A component's `<style>` block or companion stylesheet with a `{` that is never c
 Every component's CSS goes into one stylesheet for the page, so a missing `}` would nest every rule after it, including other components' rules, and a stray `}` would make the browser drop the rule after it.
 
 The build stops on the same brace and names the same file and line, and the dev server shows it in the error overlay.
+
+The same brace in a page's `<style>` block or in a global stylesheet, such as `src/pages/css/styles.css`, is a warning: the build does not stop there, but the browser reads the rest of that stylesheet wrongly.
 
 Braces inside strings, comments, and `url(...)` do not count.
 

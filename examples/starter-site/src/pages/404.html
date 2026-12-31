@@ -3,17 +3,21 @@
   <head>
     <site-head />
     <!-- Served with status 404 for unknown URLs by bascik --server, the dev server, and most static hosts. -->
-    <title>Page not found - Example Site</title>
+    <script data-bascik-build type="text/typescript">
+      import { html } from "@bascik/bascik/html";
+      import { SITE } from "@/lib/site.ts";
+      export default () => html`<title>Page not found - ${SITE.name}</title>`;
+    </script>
     <meta name="robots" content="noindex" />
   </head>
 
   <body>
-    <site-header><theme-toggle /></site-header>
+    <page-header />
     <main id="main" class="container" data-testid="not-found-main">
       <h1>Page not found</h1>
       <p>The page you asked for does not exist or has moved.</p>
       <p><a href="/">Go to the home page</a></p>
     </main>
-    <site-footer />
+    <page-footer />
   </body>
 </html>

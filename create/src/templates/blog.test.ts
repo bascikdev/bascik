@@ -304,7 +304,7 @@ describe("blog template: content pipeline", () => {
       ).toBe(true);
     expect(config).toContain('watchPaths: ["content/", "src/lib/"]');
     expect(config).toContain(
-      '{ script: "scripts/feed.ts", phase: "post", watch: ["content/"] }',
+      '{ script: "scripts/feed.ts", phase: "post", watch: ["content/", "src/lib/"] }',
     );
   });
 

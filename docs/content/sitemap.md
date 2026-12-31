@@ -51,13 +51,31 @@ Allow: /
 Sitemap: https://example.com/sitemap.xml
 ```
 
+## Choosing which crawlers may visit
+
+Bascik cannot work out which crawlers you want, so that is a file you write: `src/pages/robots.txt`. This one asks two AI crawlers to stay away, and every other crawler to skip one folder. Copy it and change it:
+
+```text
+User-agent: GPTBot
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: *
+Disallow: /internal/
+
+Sitemap: https://example.com/sitemap.xml
+```
+
+- **Write the `Sitemap:` line yourself**, with your own site's address, and change it when the domain changes. Bascik publishes your file as it is and does not add or update the line.
+- **A crawler follows only the group that names it**, not the `*` group as well. To close the site to everyone but one crawler, write `Disallow: /` under `User-agent: *` and give that crawler a group with `Allow: /`.
+
+> **`robots.txt` is a request, not a lock.** Some crawlers ignore it, and a disallowed page can still appear in search results. To keep a page out of results, leave it crawlable and add `<meta name="robots" content="noindex">`.
+
 ## Authored file precedence and source-tree checks
 
-If you author your own `src/pages/robots.txt` or `src/pages/sitemap.xml`, Bascik preserves your authored file and skips writing the generated version.
+If you write your own `src/pages/robots.txt` or `src/pages/sitemap.xml`, Bascik publishes it unchanged and does not generate that file. The dev server serves your file too. If you leave your file out of the build with `assets.exclude`, the site has no such file: Bascik does not generate one in its place.
 
-Bascik checks for the existence of authored files in `directory.pages` (the source tree), never in `directory.out` (the output tree). Checking the output tree would cause stale artifacts from past builds to block regeneration indefinitely.
-
-When an authored file is found in `src/pages/` while generation is enabled, Bascik emits an actionable warning:
+While the config still says to generate the file, which it does by default, the build warns that yours is used instead:
 
 ```text
 warning: src/pages/robots.txt exists, so generate.robots did not write dist/robots.txt.
@@ -66,8 +84,9 @@ warning: src/pages/robots.txt exists, so generate.robots did not write dist/robo
   - Your authored robots.txt should include its own "Sitemap:" line
 ```
 
-- Robots.txt and sitemap precedence are evaluated independently. Authoring one does not suppress generation of the other.
-- Nested files (such as `src/pages/about/robots.txt`) are ignored for site-root precedence.
+- The two files are separate: writing one does not stop Bascik from generating the other.
+- Only a file directly in `src/pages/` counts, not a nested one such as `src/pages/about/robots.txt`.
+- Bascik looks in `directory.pages`, never in `directory.out`, so a file left there by an earlier build does not stop it from generating a new one.
 
 ### Composing generated sitemaps with custom additions
 
@@ -94,40 +113,13 @@ To exclude a specific page (such as a legacy URL redirect) from `sitemap.xml`, p
 
 The `404` and `500` error pages are automatically excluded from `sitemap.xml`, since neither is real content.
 
-## Optional lastmod timestamps
+## Dates are optional
 
-By default, `generate.sitemapLastmod` is `false`. When enabled, `<lastmod>` tags in `sitemap.xml` are populated using the source file's last modified timestamp:
+A sitemap needs no dates, and the one Bascik writes has none. The [sitemap protocol](https://www.sitemaps.org/protocol.html) requires only the address of each page; `<lastmod>`, `<changefreq>` and `<priority>` are optional.
 
-```ts
-// bascik.config.ts
-export default defineConfig({
-  generate: {
-    sitemapLastmod: true,
-  },
-});
-```
+A wrong date is of no use. Google [uses `<lastmod>`](https://developers.google.com/search/docs/crawling-indexing/sitemaps/build-sitemap) only when it is "consistently and verifiably" accurate, and ignores `<changefreq>` and `<priority>`.
 
-`sitemapLastmod` is opt-in because filesystem mtimes can vary across CI checkouts, which would create unnecessary diff churn.
-
-Bascik intentionally omits `changefreq` and `priority` elements, as search engines publicly ignore them.
-
-### Dates from git history
-
-A git checkout sets every file's modification time to the checkout time, so mtime-based dates claim that every page changed on each deploy. Search engines stop trusting `<lastmod>` once it proves unreliable.
-
-If your pages live in a git repository, a `post` exec script can use the date of the last commit that touched each page's source files instead:
-
-```sh
-git log -1 --format=%cI -- src/pages/about.html content/about.md
-```
-
-The script reads `dist/sitemap.xml`, adds a `<lastmod>` to each `<url>`, and writes the file back. Two details matter:
-
-- **Shallow clones:** CI systems often fetch only recent history. A shallow clone treats its oldest visible commit as if it created every file, so dates taken from it are only upper bounds.
-
-  Skip that boundary commit and leave a page undated when no real commit is visible, or fetch the full history (`git fetch --unshallow`, or `fetch-depth: 0` in GitHub Actions).
-
-- **Pages built from content files:** a page whose text comes from a Markdown file changed when either the HTML shell or the Markdown changed, so use the newest date across both.
+If your pages are written in Markdown files in a git repository, a short script can add the day each file was last changed. See [Sitemap Dates from Git](/how-to/sitemap-dates).
 
 ## URL path rules
 
@@ -148,6 +140,8 @@ Directory index URLs include a trailing slash. The sitemap uses the same canonic
 When `base` is not `/`, every generated absolute URL composes `BASCIK_SITE_URL`, the normalized base, and the page path.
 
 For example, `BASCIK_SITE_URL=https://example.com`, `base: '/docs/'`, and `src/pages/about.html` produce `https://example.com/docs/about`. The `Sitemap:` line in `robots.txt` uses the same composition and never adds a doubled slash.
+
+> **Crawlers read `robots.txt` only at the root of a host.** With `base: '/docs/'`, the file is published at `https://example.com/docs/robots.txt`, whether Bascik or you wrote it, and crawlers do not look there. Put your rules, and the `Sitemap:` line, in the `robots.txt` of the site at `https://example.com/`.
 
 ### Dynamic route expansion and percent-encoding
 
@@ -178,10 +172,10 @@ export default {
 };
 ```
 
-> **Missing site URL with generation enabled.** If `generate.sitemap` or `generate.robots` is `true` but no site URL is available from any source, the build **fails** with an error showing how to set `BASCIK_SITE_URL`.
+> **Missing site URL with generation enabled.** If Bascik has to generate either file and no site URL is available from any source, the build **fails** with an error showing how to set `BASCIK_SITE_URL`.
 
 The build cannot produce absolute URLs without a base URL, and a warning on every zero-config build would train you to ignore Bascik warnings.
 
 ## Build-only
 
-Sitemap and robots.txt are only generated during a full `bascik --build`. The dev server does not write these files, and a targeted `--only` build skips them with a warning that the existing files may be stale.
+Sitemap and robots.txt are only generated during a full `bascik --build`. The dev server does not write these files (it serves the ones you wrote yourself), and a targeted `--only` build skips them with a warning that the existing files may be stale.

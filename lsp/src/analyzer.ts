@@ -625,6 +625,9 @@ const underscoreMessage = (
   return `Component "${tag}" has an underscore in its name. The name is legal, but underscores can make two components' generated id classes spell the same name${example}. Use hyphens (e.g. "${tag.replace(/_/g, "-")}").`;
 };
 
+/** `css-unbalanced-braces` for an unclosed `{` in a page's `<style>` or a global stylesheet. */
+const UNCLOSED_GLOBAL_BRACE_MESSAGE = `This "{" is never closed, so the browser reads every rule after it as nested inside it. Add the missing "}".`;
+
 /**
  * createDiagnostics, or one analysis-failed warning when it throws, so one
  * file cannot stop `bascik --check` or end the language server. The
@@ -897,8 +900,8 @@ export function createDiagnostics(
 
   // Component CSS is joined into one page stylesheet, where an unbalanced brace nests or drops other
   // components' rules; the build stops on it (pkg components.ts), so this is an error at the same line.
+  // A page's <style> or a global stylesheet ships as written, broken from that brace on: a warning.
   const addBraceBalanceDiagnostic = (sourceText: string, offset: number) => {
-    if (!appliesScopingRules) return;
     const imbalance = findCssBraceImbalance(sourceText);
     if (!imbalance) return;
     diagnostics.push({
@@ -906,8 +909,13 @@ export function createDiagnostics(
         start: document.positionAt(offset + imbalance.offset),
         end: document.positionAt(offset + imbalance.offset + 1),
       },
-      message: cssBraceImbalanceMessage(imbalance),
-      severity: DiagnosticSeverity.Error,
+      message:
+        appliesScopingRules || imbalance.kind === "stray"
+          ? cssBraceImbalanceMessage(imbalance)
+          : UNCLOSED_GLOBAL_BRACE_MESSAGE,
+      severity: appliesScopingRules
+        ? DiagnosticSeverity.Error
+        : DiagnosticSeverity.Warning,
       source: "bascik",
       code: "css-unbalanced-braces",
     });

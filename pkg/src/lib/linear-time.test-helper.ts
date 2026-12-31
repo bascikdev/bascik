@@ -14,17 +14,14 @@
  * generous ceiling on the full-size time still fails catastrophic
  * regressions.
  *
- * A fixed cost that both sizes share (a substitution limit both reach) hides
- * a quadratic term under a growth near 1: such a check passes a `baseline`
- * input with that cost alone, and the growth is taken over it. Amplification
- * that a cap keeps linear in the input (a pass repeated once per instance,
- * up to an instance limit, is linear in the input once the limit is
- * reached, yet takes seconds) passes any growth check: a calibrated cost
- * ratio against reference work in the same process fails it
- * (`expectCostRatio`).
+ * Growth does not see amplification that a cap keeps linear in the input: a
+ * pass over the page repeated once per usage, up to the usage limit, takes
+ * seconds and still grows with the page. Nor does it see a quadratic term
+ * under a larger fixed cost. The component expansion loop has both, and is
+ * checked by counting its work (expansion-work.test-helper.ts).
  */
 import { appendFileSync } from "node:fs";
-import { TestRunner, expect, inject } from "vitest";
+import { TestRunner, expect } from "vitest";
 
 /**
  * Linear work grows about 4 times when the input quadruples, and quadratic
@@ -126,23 +123,6 @@ const requireLinearTimeTimeout = (): void => {
 const threadCpuUsage: (previous?: NodeJS.CpuUsage) => NodeJS.CpuUsage =
   process.threadCpuUsage?.bind(process) ?? process.cpuUsage.bind(process);
 
-/**
- * Whether this run collects coverage, from the resolved Vitest
- * configuration (vitest.coverage-setup.ts, a global setup of every project).
- * Coverage slows the code under test and not plain JavaScript, so a
- * calibrated cost ratio needs a limit for each. It throws rather than guess:
- * a run that took the looser limit by mistake would let through what the
- * tighter one fails.
- */
-export const coverageEnabled = (): boolean => {
-  const enabled: unknown = inject("bascikCoverage");
-  if (typeof enabled !== "boolean")
-    throw new Error(
-      `coverageEnabled: the run did not say whether it collects coverage (got ${String(enabled)}); vite.config.js must list vitest.coverage-setup.ts in the project's globalSetup`,
-    );
-  return enabled;
-};
-
 /** `unit` repeated to at least `size` characters. */
 export const repeatTo = (unit: string, size: number): string =>
   unit.repeat(Math.ceil(size / unit.length));
@@ -233,20 +213,11 @@ export interface Growth {
   /** CPU time of one run at full size, fastest sample. */
   largeMs: number;
   /**
-   * CPU time of one run of the baseline input, fastest sample: only for a
-   * check given one (`LinearTimeOptions.baseline`).
-   */
-  baseMs?: number;
-  /**
-   * `largeMs` over `smallMs`, less `baseMs` from each when there is a
-   * baseline, where a quarter-size sample (or its part over the baseline)
-   * under the noise floor counts as the floor.
+   * `largeMs` over `smallMs`, where a quarter-size sample under the noise
+   * floor counts as the floor.
    */
   growth: number;
-  /**
-   * Runs per quarter-size sample, so it (or its part over the baseline)
-   * reaches `MIN_SAMPLE_MS`.
-   */
+  /** Runs per quarter-size sample, so it reaches `MIN_SAMPLE_MS`. */
   runs: number;
   /**
    * Runs per full-size sample: a quarter of `runs`, so that it too takes
@@ -254,55 +225,6 @@ export interface Growth {
    */
   largeRuns: number;
 }
-
-/**
- * The most a calibration step may take: a run with a baseline repeats until
- * its part over the baseline reaches `MIN_SAMPLE_MS`, which a run that is
- * nearly all baseline would otherwise take `MAX_RUNS` runs of tens of
- * milliseconds to do.
- */
-export const MAX_SAMPLE_MS = 1_000;
-
-const growthOf = (
-  smallSampleMs: number,
-  largeSampleMs: number,
-  runs: number,
-  largeRuns: number,
-  baseSampleMs: number | undefined,
-  floorMs: number,
-): Growth => {
-  const smallMs = smallSampleMs / runs;
-  const largeMs = largeSampleMs / largeRuns;
-  if (baseSampleMs === undefined)
-    return {
-      smallMs,
-      largeMs,
-      growth: largeMs / (Math.max(smallSampleMs, floorMs) / runs),
-      runs,
-      largeRuns,
-    };
-  const baseMs = baseSampleMs / runs;
-  return {
-    smallMs,
-    largeMs,
-    baseMs,
-    growth:
-      (largeMs - baseMs) /
-      (Math.max(smallSampleMs - baseSampleMs, floorMs) / runs),
-    runs,
-    largeRuns,
-  };
-};
-
-/**
- * Runs for the next step after one that read no time at all. Windows counts
- * a thread's CPU time in 15.625 ms scheduler ticks, so a run shorter than a
- * tick reads 0: that says nothing about how short it is, and taken as
- * "too fast to time" it sent calibration straight to `MAX_RUNS` of a run
- * that took milliseconds. Doubling reaches one tick in a few steps.
- */
-const growRuns = (runs: number, maxRuns: number): number =>
-  Math.min(maxRuns, runs * 2);
 
 /**
  * The most runs per sample for a sample target of `targetMs`: `MAX_RUNS` at
@@ -315,31 +237,24 @@ const maxRunsFor = (targetMs: number, minimumMs: number): number =>
   Math.ceil((MAX_RUNS * targetMs) / minimumMs);
 
 /**
- * Runs for the next calibration step, after `runs` runs took `ms`, of which
- * `varyingMs` over the baseline: enough for `targetMs` of it with room
- * for a run that gets faster once compiled, at least twice as many, at most
- * `MAX_RUNS`, and no more than fit in `MAX_SAMPLE_MS`.
+ * Runs for the next calibration step, after `runs` runs took `ms`: enough for
+ * `targetMs` with room for a run that gets faster once compiled, at least
+ * twice as many, at most `maxRuns`. Windows counts a thread's CPU time in
+ * 15.625 ms scheduler ticks, so a run shorter than a tick reads 0: that says
+ * nothing about how short it is, and taken as "too fast to time" it sent
+ * calibration straight to `MAX_RUNS` of a run that took milliseconds.
+ * Doubling reaches one tick in a few steps.
  */
 const nextRuns = (
   runs: number,
   ms: number,
-  varyingMs: number,
   targetMs: number,
   maxRuns: number,
 ): number =>
-  ms <= 0
-    ? growRuns(runs, maxRuns)
-    : Math.max(
-        runs,
-        Math.min(
-          maxRuns,
-          Math.floor((runs * MAX_SAMPLE_MS) / Math.max(ms, 0.001)),
-          Math.max(
-            runs * 2,
-            Math.ceil((runs * targetMs * 1.5) / Math.max(varyingMs, 0.001)),
-          ),
-        ),
-      );
+  Math.min(
+    maxRuns,
+    Math.max(runs * 2, ms > 0 ? Math.ceil((runs * targetMs * 1.5) / ms) : 0),
+  );
 
 const LOG = process.env.BASCIK_LINEAR_TIME_LOG;
 const log = (growth: Growth): Growth => {
@@ -364,55 +279,46 @@ interface Step<T> {
 function* samplesOf<T>(
   small: T,
   large: T,
-  baseline: T | undefined,
   resolutionMs: number,
 ): Generator<Step<T>, Growth, number> {
-  const based = baseline !== undefined;
   const targetMs = minSampleMs(resolutionMs);
   const maxRuns = maxRunsFor(targetMs, MIN_SAMPLE_MS);
-  const base = (runs: number) => ({ subject: baseline as T, runs });
   // A first run compiles the code it calls, and can take the minimum on
   // its own.
   yield { subject: small, runs: 1 };
-  if (based) yield base(1);
   let runs = 1;
   let ms = yield { subject: small, runs };
-  let baseMs = based ? yield base(runs) : 0;
   let calibrated = false;
   for (;;) {
-    while (ms - baseMs < targetMs) {
-      const more = nextRuns(runs, ms, ms - baseMs, targetMs, maxRuns);
-      if (more === runs) break;
-      runs = more;
+    while (ms < targetMs && runs < maxRuns) {
+      runs = nextRuns(runs, ms, targetMs, maxRuns);
       ms = yield { subject: small, runs };
-      if (based) baseMs = yield base(runs);
     }
     const largeRuns = Math.ceil(runs / 4);
     // The last calibration step is the first quarter-size sample.
     let smallMs = ms;
     let largeMs = Infinity;
     const growth = () =>
-      growthOf(
-        smallMs,
-        largeMs,
-        runs,
-        largeRuns,
-        based ? baseMs : undefined,
-        noiseFloorMs(resolutionMs),
-      );
+      largeMs /
+      largeRuns /
+      (Math.max(smallMs, noiseFloorMs(resolutionMs)) / runs);
     for (let i = 0; i < SAMPLES + EXTRA_SAMPLES; i++) {
       // Past `SAMPLES`, only a growth in the band noise reaches goes on.
-      if (i >= SAMPLES && !inResampleBand(growth().growth)) break;
-      if (i > 0) {
-        smallMs = Math.min(smallMs, yield { subject: small, runs });
-        if (based) baseMs = Math.min(baseMs, yield base(runs));
-      }
+      if (i >= SAMPLES && !inResampleBand(growth())) break;
+      if (i > 0) smallMs = Math.min(smallMs, yield { subject: small, runs });
       largeMs = Math.min(largeMs, yield { subject: large, runs: largeRuns });
     }
     // A calibration step slowed by a collection or a deoptimization can set
     // too few runs, leaving the fastest sample under the noise floor: once,
     // calibrate again from the fastest sample.
-    if (calibrated || smallMs - baseMs >= targetMs / 2) return growth();
+    if (calibrated || smallMs >= targetMs / 2)
+      return {
+        smallMs: smallMs / runs,
+        largeMs: largeMs / largeRuns,
+        growth: growth(),
+        runs,
+        largeRuns,
+      };
     calibrated = true;
     ms = smallMs;
   }
@@ -427,23 +333,16 @@ function* samplesOf<T>(
  * size, the last step counting as the first quarter-size one, and keeps the
  * fastest of each. `size` is whatever `input` scales by: characters,
  * repetitions, instances.
- *
- * With a `baseline`, an input that costs what both sizes cost whatever their
- * size (a fixed number of usages, each substituted once), it is timed at the
- * quarter size's runs next to each quarter-size sample, and the growth is
- * that of the time over it: a fixed cost that dominates both sizes would
- * otherwise hide a quadratic term under a growth near 1.
  */
 export const measureGrowth = <T>(
   input: (size: number) => T,
   size: number,
   run: (input: T) => unknown,
   clock: (run: () => unknown) => number = cpuMs,
-  baseline?: T,
   resolutionMs: number = clock === cpuMs ? cpuMsResolution() : 0,
 ): Growth => {
   if (clock === cpuMs) requireLinearTimeTimeout();
-  const steps = samplesOf(input(size / 4), input(size), baseline, resolutionMs);
+  const steps = samplesOf(input(size / 4), input(size), resolutionMs);
   const sample = ({ subject, runs }: Step<T>): number =>
     clock(() => {
       for (let i = 0; i < runs; i++) run(subject);
@@ -459,11 +358,10 @@ export const measureGrowthAsync = async <T>(
   size: number,
   run: (input: T) => Promise<unknown>,
   clock: (run: () => Promise<unknown>) => Promise<number> = cpuMsAsync,
-  baseline?: T,
   resolutionMs: number = clock === cpuMsAsync ? cpuMsAsyncResolution() : 0,
 ): Promise<Growth> => {
   if (clock === cpuMsAsync) requireLinearTimeTimeout();
-  const steps = samplesOf(input(size / 4), input(size), baseline, resolutionMs);
+  const steps = samplesOf(input(size / 4), input(size), resolutionMs);
   const sample = ({ subject, runs }: Step<T>): Promise<number> =>
     clock(async () => {
       for (let i = 0; i < runs; i++) await run(subject);
@@ -473,42 +371,30 @@ export const measureGrowthAsync = async <T>(
   return log(step.value);
 };
 
-export interface LinearTimeOptions<T = unknown> {
+export interface LinearTimeOptions {
   /** Defaults to `CEILING_MS`. */
   ceilingMs?: number;
   /** Named in the failure message, for a check run over several inputs. */
   label?: string;
-  /**
-   * An input with the cost both sizes share and none of the work that
-   * grows with the size, such as the same number of usages with no text
-   * around them: the growth is measured over it (`measureGrowth`).
-   */
-  baseline?: T;
 }
 
 /** The failure message's account of a measurement. */
 export const describeGrowth = (
-  { smallMs, largeMs, baseMs, runs, largeRuns }: Growth,
+  { smallMs, largeMs, runs, largeRuns }: Growth,
   label?: string,
 ): string =>
-  `${label ? `${label}: ` : ""}${smallMs.toFixed(2)} ms at a quarter size, ${largeMs.toFixed(2)} ms at full size, ${baseMs === undefined ? "" : `${baseMs.toFixed(2)} ms of baseline, `}${runs}/${largeRuns} runs per sample`;
+  `${label ? `${label}: ` : ""}${smallMs.toFixed(2)} ms at a quarter size, ${largeMs.toFixed(2)} ms at full size, ${runs}/${largeRuns} runs per sample`;
 
 /**
  * Fails a measurement whose growth reaches `MAX_GROWTH`, or whose full-size
  * run reaches the ceiling, with a message that names the check, both times
- * (and the baseline's) and the runs per sample.
+ * and the runs per sample.
  */
 export const expectGrowth = (
   growth: Growth,
-  { ceilingMs = CEILING_MS, label }: LinearTimeOptions<unknown> = {},
+  { ceilingMs = CEILING_MS, label }: LinearTimeOptions = {},
 ): void => {
   const what = describeGrowth(growth, label);
-  if (growth.baseMs !== undefined)
-    // Under the baseline's noise, the part that varies is not measured.
-    expect(
-      growth.smallMs - growth.baseMs,
-      `${what}: the baseline is most of the quarter-size run; raise the size until the part that varies is at least half of it (baseline)`,
-    ).toBeGreaterThanOrEqual(growth.baseMs / 2);
   expect(growth.growth, `${what} (growth)`).toBeLessThan(MAX_GROWTH);
   expect(growth.largeMs, `${what} (ceiling)`).toBeLessThan(ceilingMs);
 };
@@ -522,242 +408,14 @@ export const expectLinearTime = <T>(
   input: (size: number) => T,
   size: number,
   run: (input: T) => unknown,
-  options: LinearTimeOptions<T> = {},
-): void =>
-  expectGrowth(
-    measureGrowth(input, size, run, undefined, options.baseline),
-    options,
-  );
+  options: LinearTimeOptions = {},
+): void => expectGrowth(measureGrowth(input, size, run), options);
 
 /** `expectLinearTime` for a run that returns a promise. */
 export const expectLinearTimeAsync = async <T>(
   input: (size: number) => T,
   size: number,
   run: (input: T) => Promise<unknown>,
-  options: LinearTimeOptions<T> = {},
+  options: LinearTimeOptions = {},
 ): Promise<void> =>
-  expectGrowth(
-    await measureGrowthAsync(input, size, run, undefined, options.baseline),
-    options,
-  );
-
-// ─── Calibrated cost ratios ─────────────────────────────────────────────────
-//
-// Some amplification is linear in the input once a limit is reached: a pass
-// over the whole output repeated once per instance, up to the instance
-// limit, grows with the output like the work it replaced, so growth cannot
-// see it. Such a check compares the run's CPU time with that of a reference
-// workload timed in the same process, plain JavaScript that does the work
-// the run is made of (or a fixed multiple of it), and requires the ratio to
-// stay under twice the ratio calibrated for it. Both sides slow down
-// together on a loaded or slower machine, so the ratio holds where an
-// absolute bound flakes, and it is far tighter than such a bound.
-
-/** The headroom over a calibrated ratio before a check fails. */
-export const COST_RATIO_HEADROOM = 2;
-
-/**
- * A calibrated ratio for each coverage mode: coverage instruments the code
- * under test, not the reference workload (test helpers are excluded from
- * coverage in vite.config.js), so it raises the ratio.
- */
-export interface CalibratedRatio {
-  /** Measured without coverage. */
-  plain: number;
-  /** Measured with coverage (`yarn pkg:test:ci`). */
-  coverage: number;
-  /**
-   * Calibrations for machines whose ratio differs from the one above, keyed
-   * by `machineKey()` (such as `darwin-arm64`). A reference workload that
-   * copies memory runs much faster on some machines than the code under
-   * test does, so the same code reads a higher ratio there.
-   */
-  machines?: Record<string, { plain: number; coverage: number }>;
-}
-
-/** This machine's key in `CalibratedRatio.machines`: platform and CPU. */
-export const machineKey = (): string => `${process.platform}-${process.arch}`;
-
-export interface CostRatio {
-  /** CPU time of one run, fastest sample. */
-  runMs: number;
-  /** CPU time of one reference run, fastest sample. */
-  referenceMs: number;
-  /** `runMs` over `referenceMs`. */
-  ratio: number;
-  /**
-   * Runs of each per sample, so the reference's reaches
-   * `COST_MIN_SAMPLE_MS`.
-   */
-  runs: number;
-}
-
-/**
- * Each reference sample repeats the reference until it takes at least this
- * long. At 10 ms a reference of 5 to 16 ms ran once or a few times per
- * sample, and the same check read 22 and 67 from run to run.
- */
-export const COST_MIN_SAMPLE_MS = 30;
-
-/** How often a cost ratio's samples are sized again from the fastest one. */
-const COST_RESIZE_ATTEMPTS = 2;
-
-/** The samples of a cost ratio, each answered with its CPU time. */
-function* costSamplesOf(
-  resolutionMs: number,
-): Generator<{ reference: boolean; runs: number }, CostRatio, number> {
-  // A first run of each compiles the code it calls.
-  yield { reference: false, runs: 1 };
-  let runs = 1;
-  let referenceMs = yield { reference: true, runs };
-  const targetMs = Math.max(
-    COST_MIN_SAMPLE_MS,
-    TICKS_PER_SAMPLE * resolutionMs,
-  );
-  const maxRuns = maxRunsFor(targetMs, COST_MIN_SAMPLE_MS);
-  while (referenceMs < targetMs && runs < maxRuns) {
-    runs =
-      referenceMs <= 0
-        ? growRuns(runs, maxRuns)
-        : Math.min(
-            maxRuns,
-            Math.max(
-              runs * 2,
-              Math.ceil((runs * targetMs * 1.5) / Math.max(referenceMs, 0.001)),
-            ),
-          );
-    referenceMs = yield { reference: true, runs };
-  }
-  let runMs = Infinity;
-  for (let attempt = 0; ; attempt++) {
-    runMs = Infinity;
-    for (let i = 0; i < SAMPLES; i++) {
-      runMs = Math.min(runMs, yield { reference: false, runs });
-      if (i > 0)
-        referenceMs = Math.min(referenceMs, yield { reference: true, runs });
-    }
-    // The sample that set `runs` can be the slow one (a GC pause, code not
-    // yet compiled): it reached the target, and the fastest sample then came
-    // in under half of it (14 ms against a 30 ms target on CI), too short to
-    // read. Size the samples from the fastest one and take them again.
-    if (
-      referenceMs >= targetMs / 2 ||
-      runs >= maxRuns ||
-      attempt >= COST_RESIZE_ATTEMPTS
-    )
-      break;
-    runs = Math.min(
-      maxRuns,
-      Math.max(
-        runs + 1,
-        Math.ceil((runs * targetMs * 1.5) / Math.max(referenceMs, 0.001)),
-      ),
-    );
-    referenceMs = yield { reference: true, runs };
-  }
-  return {
-    runMs: runMs / runs,
-    referenceMs: referenceMs / runs,
-    ratio: runMs / referenceMs,
-    runs,
-  };
-}
-
-const logRatio = (ratio: CostRatio): CostRatio => {
-  if (LOG) {
-    const test = expect.getState().currentTestName ?? "";
-    appendFileSync(LOG, `${JSON.stringify({ test, ...ratio })}\n`);
-  }
-  return ratio;
-};
-
-/**
- * The CPU time of `run` over that of `reference`, fastest of `SAMPLES` each.
- * Both are timed with the same clock, the process's CPU time for an
- * asynchronous run, so the share of V8's GC threads counts on both sides.
- */
-export const measureCostRatioAsync = async (
-  run: () => Promise<unknown>,
-  reference: () => unknown,
-  clock: (run: () => Promise<unknown>) => Promise<number> = cpuMsAsync,
-  resolutionMs: number = clock === cpuMsAsync ? cpuMsAsyncResolution() : 0,
-): Promise<CostRatio> => {
-  if (clock === cpuMsAsync) requireLinearTimeTimeout();
-  const steps = costSamplesOf(resolutionMs);
-  let step = steps.next();
-  while (!step.done) {
-    const { reference: isReference, runs } = step.value;
-    step = steps.next(
-      await clock(async () => {
-        for (let i = 0; i < runs; i++)
-          if (isReference) reference();
-          else await run();
-      }),
-    );
-  }
-  return logRatio(step.value);
-};
-
-/** `measureCostRatioAsync` for a synchronous run. */
-export const measureCostRatio = (
-  run: () => unknown,
-  reference: () => unknown,
-  clock: (run: () => unknown) => number = cpuMs,
-  resolutionMs: number = clock === cpuMs ? cpuMsResolution() : 0,
-): CostRatio => {
-  if (clock === cpuMs) requireLinearTimeTimeout();
-  const steps = costSamplesOf(resolutionMs);
-  let step = steps.next();
-  while (!step.done) {
-    const { reference: isReference, runs } = step.value;
-    step = steps.next(
-      clock(() => {
-        for (let i = 0; i < runs; i++) (isReference ? reference : run)();
-      }),
-    );
-  }
-  return logRatio(step.value);
-};
-
-/**
- * Fails a cost ratio at `COST_RATIO_HEADROOM` times its calibrated value for
- * this run's coverage mode, and this machine's when it has one, naming the
- * check and both times.
- */
-export const expectCostRatio = (
-  { runMs, referenceMs, ratio, runs }: CostRatio,
-  calibrated: CalibratedRatio,
-  label = "",
-): void => {
-  const coverage = coverageEnabled();
-  const machine = machineKey();
-  const forMachine = calibrated.machines?.[machine];
-  const chosen = forMachine ?? calibrated;
-  const limit =
-    COST_RATIO_HEADROOM * (coverage ? chosen.coverage : chosen.plain);
-  expect(
-    ratio,
-    `${label ? `${label}: ` : ""}${runMs.toFixed(2)} ms against ${referenceMs.toFixed(2)} ms of reference work, ${runs} runs per sample, ratio ${ratio.toFixed(2)} against ${limit.toFixed(2)} (twice the ${coverage ? "coverage" : "plain"} calibration${forMachine ? ` for ${machine}` : ""})`,
-  ).toBeLessThan(limit);
-};
-
-/**
- * Reference work for request-time expansion: `count` splices of `text` and
- * of a mask as long as it, spread evenly, each spliced string then read so
- * V8 copies it whole. That is the copying a substitution in one fragment
- * does (expandComponents, spliceRawTextMask).
- */
-export const spliceCopies = (text: string, count: number): number => {
-  const tag = `<p class="p">v</p>`;
-  let page = text;
-  let mask = text.replaceAll("x", " ");
-  let read = 0;
-  for (let i = 0; i < count; i++) {
-    const at = Math.floor((i * page.length) / count);
-    page = page.slice(0, at) + tag + page.slice(at + 8);
-    mask = mask.slice(0, at) + tag + mask.slice(at + 8);
-    // Taking a piece of a joined string flattens it: one copy each.
-    if (page.slice(at, at + 1) === mask.slice(at, at + 1)) read++;
-  }
-  return read;
-};
+  expectGrowth(await measureGrowthAsync(input, size, run), options);

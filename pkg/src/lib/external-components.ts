@@ -2,7 +2,7 @@ import { isReservedCustomElementName } from "./reserved-element-names.ts";
 import { compilePreservedTags } from "./shielding.ts";
 
 /**
- * Build a predicate for `components.external`: hyphenated tags owned by a
+ * Build a predicate for `components.external`: tags owned by a
  * browser custom element or a third-party library rather than a Bascik
  * component file. Entries are exact tag names or `*` wildcard patterns and use
  * the same matching rules as `scoping.preserve` (case-insensitive, `*` matches

@@ -4,8 +4,9 @@
  * other pages, so only the edited page is checked again; re-checking every open page made each keystroke cost
  * grow with the number of open pages.
  *
- * The engine here is TypeScript's own, run in process, with the CPU time of each check counted. Only that time
- * is compared, so the server's own revalidation of open pages (Bascik's diagnostics) does not blur the result.
+ * The engine here is TypeScript's own, run in process, and the files it is asked to check are counted. Their CPU
+ * time does not show the fault: an edit costs about 6 ms however many pages are open, and checking 40 small pages
+ * again adds too little to that to read.
  */
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -16,32 +17,47 @@ import { LINEAR_TIME_TIMEOUT_MS } from "./linear-time.test.util.js";
 import { BascikLanguageServer } from "./server.js";
 import { createFakeConnection } from "./server.test.util.js";
 import type { TypeScriptEngine } from "./typescript-engine.js";
+import type { TypeScriptModule } from "./typescript-loader.js";
 import { TypeScriptProjects } from "./typescript-service.js";
-import { TYPESCRIPT_6_DIR } from "./typescript.test.util.js";
+import { TYPESCRIPT_6_DIR, typescript6 } from "./typescript.test.util.js";
 
-const threadCpuMs = () => {
-  const { user, system } = (
-    process.threadCpuUsage?.bind(process) ?? process.cpuUsage.bind(process)
-  )();
-  return (user + system) / 1000;
-};
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** An in-process engine that counts its checks and the CPU time they take. */
-function measuredEngine() {
-  const projects = new TypeScriptProjects({ clientPath: TYPESCRIPT_6_DIR });
-  const stats = { requests: 0, running: 0, cpuMs: 0, lastRequestAt: 0 };
+/** An in-process engine that counts its checks, and lists the files TypeScript is asked to check. */
+function countedEngine() {
+  const checked: string[] = [];
+  const ts: TypeScriptModule = {
+    ...typescript6,
+    createLanguageService: (...args) => {
+      const service = typescript6.createLanguageService(...args);
+      const check = service.getSemanticDiagnostics;
+      service.getSemanticDiagnostics = (fileName) => {
+        checked.push(fileName);
+        return check(fileName);
+      };
+      return service;
+    },
+  };
+  const projects = new TypeScriptProjects({
+    resolve: () => ({
+      ok: true,
+      ts,
+      version: ts.version,
+      source: "client",
+      packageDir: TYPESCRIPT_6_DIR,
+      skipped: [],
+    }),
+  });
+  const stats = { requests: 0, running: 0, lastRequestAt: 0 };
   const engine: TypeScriptEngine = {
     async diagnostics(request) {
       stats.requests++;
       stats.running++;
       stats.lastRequestAt = performance.now();
       await new Promise((resolve) => setImmediate(resolve));
-      const start = threadCpuMs();
       try {
         return projects.diagnostics(request);
       } finally {
-        stats.cpuMs += threadCpuMs() - start;
         stats.running--;
       }
     },
@@ -75,19 +91,19 @@ function measuredEngine() {
         return;
     }
   };
-  return { engine, stats, settled };
+  return { engine, stats, checked, settled };
 }
 
 const pageText = (index: number, value: string) =>
   `<main>Milk frother ${index}</main>\n<script type="text/typescript">\n  const speed: number = ${value};\n  document.title = String(speed);\n</script>\n`;
 
-/** TypeScript's CPU time and checks for `edits` edits in one page while `openPages` pages are open. */
+/** The checks asked for, and the files checked, by `edits` edits in one page while `openPages` pages are open. */
 async function editCost(openPages: number, edits: number) {
   const root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "bascik-lsp-ts-linear-")),
   );
   const fake = createFakeConnection();
-  const { engine, stats, settled } = measuredEngine();
+  const { engine, stats, checked, settled } = countedEngine();
   const server = new BascikLanguageServer(fake.connection as never, {
     createTypeScriptEngine: () => engine,
   });
@@ -119,7 +135,7 @@ async function editCost(openPages: number, edits: number) {
       });
     }
     await settled(openPages);
-    // Warm the edited page, as an open page is, so the samples measure edits only.
+    // Warm the edited page, as an open page is, so the counts are of edits only.
     let version = 1;
     const edit = () => {
       version++;
@@ -132,15 +148,13 @@ async function editCost(openPages: number, edits: number) {
     };
     edit();
     await settled(1);
-    const before = { ...stats };
+    stats.requests = 0;
+    checked.length = 0;
     for (let index = 0; index < edits; index++) {
       edit();
       await settled(1);
     }
-    return {
-      cpuMs: stats.cpuMs - before.cpuMs,
-      requests: stats.requests - before.requests,
-    };
+    return { requests: stats.requests, checked };
   } finally {
     server.dispose();
     await fs.rm(root, { recursive: true, force: true });
@@ -149,16 +163,13 @@ async function editCost(openPages: number, edits: number) {
 
 describe("TypeScript checks in the language server: linear time", () => {
   it(
-    "costs an edit in one page the same TypeScript work with 10 or 40 pages open",
+    "checks only the edited page again, however many pages are open",
     async () => {
-      const edits = 6;
-      const small = await editCost(10, edits);
-      const large = await editCost(40, edits);
-      // One check per edit, of the edited page only.
-      expect(small.requests).toBe(edits);
-      expect(large.requests).toBe(edits);
-      // Re-checking every open page would read about 4; the same work reads about 1.
-      expect(large.cpuMs / Math.max(small.cpuMs, 5)).toBeLessThan(2.5);
+      const edits = 4;
+      const { requests, checked } = await editCost(20, edits);
+      expect(requests).toBe(edits);
+      expect(checked).toHaveLength(edits);
+      for (const fileName of checked) expect(fileName).toContain("page-0.html");
     },
     LINEAR_TIME_TIMEOUT_MS,
   );

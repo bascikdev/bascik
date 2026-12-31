@@ -1,13 +1,23 @@
 name: Preview Comment
 
-# CI's push run deploys the branch Previews (the docs, both adapter demos, and the templates) and its last job,
-# Publish Preview URLs, comments their URLs on the branch's open pull request. A pull request opened after that job
-# finished got no comment. When one is opened or reopened, this reruns that job of the branch's newest push run that
-# published Previews (.github/scripts/preview-comment-on-open.mjs). It deploys nothing and needs no secret.
-# Fork pull requests have no branch Previews in this repository and are skipped.
+# What a pull request's opening and closing do to its previews. Neither job has a hosting secret.
+#
+# Opened: the push run deploys the branch Previews and comments their URLs on the branch's open pull request, and the
+# Shop workflow deploys a test shop for one. A pull request opened after that got neither, so this reruns those two jobs
+# of the branch's newest push runs (.github/scripts/preview-comment-on-open.mjs). The shop comes only when the Shop
+# workflow ran for the branch's newest commit; otherwise the next push that starts that workflow deploys it.
+#
+# Closed, merged or not: this starts preview-cleanup.yml on main, which removes the previews and says so in the comment.
+# It does not do it here: this run's code is the pull request's, and the shop-preview environment refuses its secrets to
+# a pull_request run. pull_request_target would get them, but GitHub blocks that event in public repositories unless a
+# repository policy allows it. GitHub runs no pull_request workflow for a pull request with a merge conflict; the
+# cleanup's daily run looks for what such a one left.
+#
+# Reopened: each site comes back with its next deploy. Not every push deploys every site.
+# Fork pull requests have no previews in this repository and are skipped.
 on:
   pull_request:
-    types: [opened, reopened]
+    types: [opened, closed]
 
 permissions: {}
 
@@ -16,9 +26,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  rerun-preview-comment:
+  rerun-preview-jobs:
     name: Post the branch Previews
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      github.event.action == 'opened' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     # The script waits up to 30 minutes for a push run that is still finishing.
     timeout-minutes: 40
@@ -37,8 +49,35 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
-      - name: Rerun the push run's comment job
+      - name: Rerun the push runs' jobs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
         run: node .github/scripts/preview-comment-on-open.mjs
+
+  start-cleanup:
+    name: Start the removal of the previews
+    if: >-
+      github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Use the .nvmrc Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Start preview-cleanup.yml on main
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PREVIEW_PR: ${{ github.event.pull_request.number }}
+        run: node .github/scripts/preview-comment.mjs closed

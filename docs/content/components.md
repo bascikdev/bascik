@@ -66,7 +66,6 @@ Put a `<style>` block above the markup. Bascik scopes it to the component at bui
     padding: 24px;
     background: var(--elevated);
     border: 1px solid var(--border);
-    border-top: 3px solid var(--accent);
     border-radius: 6px;
   }
 
@@ -113,7 +112,6 @@ Put a `<style>` block above the markup. Bascik scopes it to the component at bui
         padding: 24px;
         background: var(--elevated);
         border: 1px solid var(--border);
-        border-top: 3px solid var(--accent);
         border-radius: 6px;
       }
       .bascik__hello-card__kicker {
@@ -791,7 +789,7 @@ When transpiled, all root-level elements are inserted directly into the page mar
 
 ## Component Structure & Tag Ordering
 
-When writing component files containing both styles and scripts alongside HTML, always place `<style>` tags above the HTML markup as a style guide, and always place `<script>` tags below the HTML markup.
+In a component file with styles and scripts, place `<style>` tags above the markup and `<script>` tags below it.
 
 ## Multiple Style Blocks
 
@@ -820,7 +818,7 @@ At build time, Bascik extracts every `<style>` block from the component file, co
 
 A page that leaves out `<head>` (HTML allows it) gets one, written right before `<body>` where the browser would imply it, so its component styles still ship.
 
-> **Readability & Maintainability:** While Bascik supports multiple `<style>` tags in a single component file, using multiple `<style>` tags (or mixing an inline `<style>` tag with a companion `.css` file) is not recommended for readability and maintainability. Choose a single stylesheet pattern per component.
+> **One stylesheet pattern.** Several `<style>` tags in one component, or a `<style>` tag beside a companion `.css` file, work but are harder to read and maintain. Choose one pattern per component.
 
 ## Multiple Script Blocks
 

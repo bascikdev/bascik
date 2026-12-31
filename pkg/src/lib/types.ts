@@ -235,8 +235,9 @@ export interface ScopingOptions {
 
 export interface ComponentsOptions {
   /**
-   * Hyphenated tags owned by a browser custom element or third-party library,
-   * not by a Bascik component file. Entries are exact tag names or `*` wildcard
+   * Tags owned by a browser custom element or third-party library, or right as
+   * they are though close to a component's name, not by a Bascik component file.
+   * Entries are exact tag names, which may hold an underscore, or `*` wildcard
    * patterns (for example `heading-anchors` or `vendor-*`). Matching tags are
    * left out of the "Unresolved component tag" build warning and the
    * `bascik --check` unmatched-tag findings. Resolution and scoping are
@@ -337,7 +338,8 @@ export interface AssetsOptions {
 export interface GenerateOptions {
   sitemap: boolean;
   robots: boolean;
-  sitemapLastmod: boolean;
+  /** @deprecated Does nothing. For true dates, see https://bascik.dev/how-to/sitemap-dates */
+  sitemapLastmod?: boolean;
   cspHashes: boolean;
   manifest: boolean;
 }
@@ -367,6 +369,7 @@ export interface ScopableOptions {
    * Environment variable names whose resolved values are folded into the
    * build-script cache key. Only exact names are supported. A changed value
    * invalidates cached build-script output; values are hashed, never persisted.
+   * A cached script that reads a variable not listed here gets a warning.
    * Only meaningful for `scripts.cache`.
    */
   environment?: string[];

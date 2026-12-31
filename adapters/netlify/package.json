@@ -1,6 +1,6 @@
 {
   "name": "@bascik/adapter-netlify",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/bascikdev/bascik.git",
@@ -58,17 +58,17 @@
     "esbuild": "^0.28.2"
   },
   "peerDependencies": {
-    "@bascik/bascik": "^1.2.0"
+    "@bascik/bascik": "^1.4.0"
   },
   "devDependencies": {
-    "@bascik/bascik": "^1.2.0",
-    "@netlify/functions": "^6.1.2",
-    "@playwright/test": "^1.65.1",
-    "@types/node": "^24.19.1",
+    "@bascik/bascik": "^1.4.0",
+    "@netlify/functions": "^7.0.0",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^24.19.5",
     "@vitest/coverage-v8": "^5.1.1",
-    "netlify-cli": "^27.20.1",
+    "netlify-cli": "^27.29.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8",
+    "vite": "^8.4.4",
     "vitest": "^5.1.1"
   },
   "publishConfig": {

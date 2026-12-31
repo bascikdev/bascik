@@ -2,7 +2,7 @@
 
 Bascik needs **no config file** to start building. You do not need one of any kind: running `bascik` starts the dev server right away, resolving components, scoping CSS and JS, and managing routing using sensible defaults.
 
-The one setting a production build cannot guess is your site's URL: `bascik --build` writes `sitemap.xml` and `robots.txt`, so it exits with an error until `BASCIK_SITE_URL` is set (see [The site URL](#the-site-url) below) or you turn off `generate.sitemap` and `generate.robots`.
+The one setting a production build cannot guess is your site's URL: `bascik --build` generates `sitemap.xml` and `robots.txt`, so it exits with an error until `BASCIK_SITE_URL` is set (see [The site URL](#the-site-url) below). It needs no URL when you wrote both files yourself or turned off `generate.sitemap` and `generate.robots`.
 
 However, Bascik is also **highly configurable** for both development and production. Rather than forcing a single architectural opinion on your project, Bascik is designed to put control directly in your hands. Whenever a technical choice involves trade-offs, Bascik exposes fine-grained preferences so you can tailor the build pipeline to your exact workflow.
 
@@ -103,7 +103,7 @@ Start without `bascik.config.ts`. Create one only after identifying a concrete r
 import { defineConfig } from "@bascik/bascik/config";
 
 export default defineConfig({
-  generate: { sitemapLastmod: true },
+  base: "/docs/",
 });
 ```
 
@@ -239,7 +239,6 @@ export default defineConfig({
   generate: {
     sitemap: true,
     robots: true,
-    sitemapLastmod: false,
     cspHashes: false,
     manifest: false,
   },
@@ -553,7 +552,7 @@ Files in `directory.components` are source-only and are never copied directly.
 
 ```ts
 components: {
-  external: [], // hyphenated tags owned by a custom element or library, not a Bascik component
+  external: [], // tags owned by a custom element or library, not a Bascik component
   runtime: [], // component folders or globs written as tags only at request time
   expansionLimits: { maxInstances: 10000, maxPageLength: 52428800 },
 }
@@ -561,7 +560,7 @@ components: {
 
 ### `components.external`
 
-An array of hyphenated tag names that belong to a browser custom element or a third-party library rather than a file in `directory.components`. Entries are exact tag names or `*` wildcard patterns, matched case-insensitively with the same rules as [`scoping.preserve`](#scopingpreserve).
+An array of tag names that belong to a browser custom element or a third-party library rather than a file in `directory.components`. Entries are exact tag names or `*` wildcard patterns, matched case-insensitively with the same rules as [`scoping.preserve`](#scopingpreserve), except that an exact name may also hold an underscore.
 
 ```ts
 export default defineConfig({
@@ -572,6 +571,8 @@ export default defineConfig({
 ```
 
 By default, any hyphenated tag with no component file prints `Unresolved component tag` during every transpile and appears under "Components with no matching file" in `bascik --check`. Declaring a tag here removes it from both.
+
+`bascik --check` also reports a tag without a hyphen when it is [one slip from a component's name](/cli#misspelled-component-names). List that tag here too when it is right as it is.
 
 Typos such as `<my-crd>` are still reported, so keep the list to tags you own on purpose.
 
@@ -791,23 +792,25 @@ Set `assets.symlink` to `true` to use relative links for unchanged development a
 
 ### `generate`
 
-Control which build artifacts are generated during `bascik --build`.
+The files `bascik --build` writes besides your pages and assets.
 
 ```ts
 generate: {
-  sitemap: true,         // write sitemap.xml
-  robots: true,          // write robots.txt
-  sitemapLastmod: false, // include lastmod timestamps
-  cspHashes: false,      // generate CSP hash manifest (contentSecurityPolicy turns it on)
-  manifest: false,       // write .bascik/dist/manifest.json build manifest
+  sitemap: true,    // sitemap.xml, unless you wrote one in src/pages/
+  robots: true,     // robots.txt, unless you wrote one in src/pages/
+  cspHashes: false, // hashes for a Content-Security-Policy
+  manifest: false,  // a list of every file Bascik wrote
 }
 ```
 
-When `generate.manifest` is enabled (default `false`), Bascik records every emitted file in `directory.out` and writes `.bascik/dist/manifest.json`.
+`generate` covers only what Bascik can work out by itself from your site or the build. What is your own decision, such as which crawlers may visit, is a file you write: put a `robots.txt` or `sitemap.xml` in `src/pages/` and it is published as it is. See [Choosing which crawlers may visit](/sitemap#choosing-which-crawlers-may-visit).
 
-The manifest contains the Bascik version and an inventory of all emitted files with forward-slash output-relative paths, SHA-256 content hashes, and byte sizes, sorted byte-wise by path.
+- **`generate.sitemap`** writes `sitemap.xml` into `directory.out`: the address of every page, except the 404 and 500 pages and the [pages you exclude](/sitemap#per-page-sitemap-exclusion). It needs [the site URL](#the-site-url). Turn it off when the site should have no sitemap, or when you write your own. See [Sitemap & robots.txt](/sitemap).
+- **`generate.robots`** writes `robots.txt` into `directory.out`: every crawler may visit every page, and the sitemap is at your site URL. It needs [the site URL](#the-site-url) too. Turn it off when the site should have no `robots.txt`, or when you write your own.
+- **`generate.cspHashes`** writes `.bascik/dist/csp-hashes.json`: the SHA-256 hashes of each page's inline scripts and styles, which a strict Content-Security-Policy lists. Setting [`contentSecurityPolicy`](#contentsecuritypolicy) turns it on. Turn it on yourself when something else sends the policy, such as your host or CDN, and leave it off when nothing does. See [Content Security Policy](/how-to/content-security-policy).
+- **`generate.manifest`** writes `.bascik/dist/manifest.json`: the Bascik version, and the path, SHA-256 content hash and size in bytes of every file Bascik wrote to `directory.out`, sorted by path. It is written before `post` [exec scripts](/exec-scripts) run, so a file such a script adds is missing from it, and one it changes keeps its old hash. Turn it on when a tool of yours compares two builds, and leave it off when nothing reads it.
 
-The manifest lists the files in `dist/`, what a deploy publishes; it lives in the private build folder beside `dist/`, so it is never deployed or served (see [What is the `.bascik/` folder?](/faq#what-is-the-bascik-folder)).
+The last two files are in the private build folder beside `dist/`, so they are never deployed or served (see [What is the `.bascik/` folder?](/faq#what-is-the-bascik-folder)).
 
 ### `pipeline`
 
@@ -1184,7 +1187,7 @@ Each value is checked like its global counterpart, and a key must start with `/a
 
 The limits are set in the config rather than in the route module because Bascik applies them before it loads the module: the body limit is enforced as the body arrives, and the timeout also covers loading the module.
 
-They apply to the dev server and `bascik --server`; the serverless adapters use the global `apiTimeout` for every route.
+They apply to the dev server and `bascik --server`. The Cloudflare and Netlify adapters apply `maxBodySize` the same way, and use the global `apiTimeout` for every route.
 
 #### Allowed Hosts
 
@@ -1371,7 +1374,7 @@ Each one is on by default, so a site whose author has never heard of it is prote
 | Key                     | Default | What it protects                                                                                                                                                                                                                                          | What turning it off means                                                                                                                                                                                                                                                              |
 | ----------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `blockScriptUrls`       | `true`  | A prop bound to a URL attribute (`href`, `src`, `srcset`, ...) or inherited onto an `<object data>` cannot hold script URLs such as `javascript:`, which runs code when the link is clicked or the frame loads; it becomes `about:invalid`.               | Every bound URL is written as given, with no warning.                                                                                                                                                                                                                                  |
-| `blockCodeBindings`     | `true`  | A prop never becomes an event handler (`on*`), `srcdoc`, a `<meta http-equiv>` value, an SVG animation target, an unsafe `style`, or the text of a `<script>` or `<style>`.                                                                               | Those props are bound and filled as written. An attribute value is still escaped so it stays one attribute; a `<script>` or `<style>` gets the text unchanged except that `</script` (or `</style`) is written `<\/script` so it cannot end the element. This lets a prop become code. |
+| `blockCodeBindings`     | `true`  | A prop never becomes an event handler (`on*`), `srcdoc`, a `<meta http-equiv>` value, an SVG animation target, an unsafe `style`, or the text of a `<script>` or `<style>`.                                                                               | Those props are bound and filled as written. An attribute value is still escaped so it stays one attribute; a `<script>` or `<style>` gets the text, with the `s` escaped in every `</script`, `<script` or `</style` that could move the element's end. This lets a prop become code. |
 | `headers`               | `true`  | Five response headers that stop browsers from guessing file types, keep other sites from framing your pages, trim the referrer sent to other sites, and keep pages you open in a popup from reaching back into yours (see below).                         | `false` sends none of them; an object changes or removes single headers.                                                                                                                                                                                                               |
 | `hsts`                  | `true`  | `Strict-Transport-Security: max-age=31536000` over HTTPS, so browsers keep using HTTPS for a year. Without it, someone on the same network as a visitor, such as public Wi-Fi, can intercept the first plain-HTTP request and keep the visitor off HTTPS. | No HSTS header; an object sets `maxAge`, `includeSubDomains` and `preload`.                                                                                                                                                                                                            |
 | `privateDynamicPages`   | `true`  | `cache-control: private, no-store` on pages with server or stream scripts, so a shared cache never stores one visitor's page.                                                                                                                             | Bascik sends no `cache-control` on those pages and your host or CDN decides. A shared cache can show one visitor's page to another.                                                                                                                                                    |
@@ -1464,7 +1467,7 @@ Exporting `dev`, `build`, or `server` mode configuration objects lets you specif
 import { defineConfig } from "@bascik/bascik/config";
 
 export default defineConfig({
-  generate: { sitemapLastmod: true },
+  base: "/docs/",
 });
 
 export const dev = defineConfig({

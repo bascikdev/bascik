@@ -10,7 +10,7 @@
  * - The site name is written once, as a JSON string in `src/lib/site.ts`. The
  *   header, the footer and every page's head tags read it there at build time
  *   and print it with `html` from `@bascik/bascik/html`, so no page holds the
- *   name as markup and there is nothing for `escapeHtml` to escape.
+ *   name as markup.
  * - Repeated content (features, steps, quotes, plans, questions) is typed data
  *   in a `.ts` module beside the component that prints it. An empty list
  *   throws, which fails the build with the file to edit and the tag to remove.

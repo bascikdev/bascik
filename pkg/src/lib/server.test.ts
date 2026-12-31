@@ -84,6 +84,7 @@ vi.mock("./mem.js", () => ({
     getPageExact: vi.fn(),
     trackOpenPage: vi.fn(),
     untrackOpenPage: vi.fn(),
+    buildErrors: vi.fn(() => []),
     isBooting: false,
     setBootingDone: vi.fn(),
   },
@@ -210,6 +211,7 @@ const mockMem = mem as unknown as {
   getPageExact: ReturnType<typeof vi.fn>;
   trackOpenPage: ReturnType<typeof vi.fn>;
   untrackOpenPage: ReturnType<typeof vi.fn>;
+  buildErrors: ReturnType<typeof vi.fn>;
   isBooting: boolean;
   setBootingDone: ReturnType<typeof vi.fn>;
 };
@@ -1482,17 +1484,12 @@ describe("startHttp2Server – base path routing", () => {
     expect(mockStat).not.toHaveBeenCalled();
   });
 
-  it("accepts the live-reload endpoint and tracks a base-relative referer", async () => {
+  it("accepts the live-reload endpoint and tracks a base-relative address", async () => {
     const handler = getStreamHandler()!;
     const stream = makeStream();
     await handler(
       stream,
-      makeHeaders(
-        "/sub/bascik-live-reload",
-        "GET",
-        "",
-        "https://localhost:8443/sub/about",
-      ),
+      makeHeaders("/sub/bascik-live-reload?at=%2Fsub%2Fabout"),
     );
     expect(stream.respond).toHaveBeenCalledWith(
       expect.objectContaining({ "content-type": "text/event-stream" }),
@@ -1507,7 +1504,7 @@ describe("startHttp2Server – base path routing", () => {
     try {
       await handler(stream, makeHeaders("/sub/pending"));
       expect(String(stream.end.mock.calls[0][0])).toContain(
-        'new EventSource("/sub/bascik-live-reload?boot=1")',
+        'var streamUrl = "/sub/bascik-live-reload?boot=1&"',
       );
     } finally {
       mockMem.isBooting = false;
@@ -1581,6 +1578,31 @@ describe("onError and server resiliency edge cases", () => {
       "Request/Stream error:",
       serverError,
     );
+  });
+
+  it("says when a custom 500 page was served on the dev server only", async () => {
+    const { onError } = await import("./server.ts");
+    const { getLiveReloadScript, LIVE_RELOAD_SERVED_ATTR } =
+      await import("./live-reload.ts");
+    const content = Buffer.from(getLiveReloadScript("/r", "7"));
+    mockMem.getPageExact.mockReturnValue(makePage({ content }));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const served = (): string => {
+      const res: any = { headersSent: false, respond: vi.fn(), end: vi.fn() };
+      onError(new Error("boom"), res, undefined, 200, 12.5);
+      const body: Buffer = res.end.mock.calls[0][0];
+      expect(res.respond.mock.calls[0][1]["content-length"]).toBe(body.length);
+      return body.toString();
+    };
+    try {
+      expect(served()).toContain(`${LIVE_RELOAD_SERVED_ATTR}="12.5"`);
+      (BascikConfig as any).isProdServer = true;
+      expect(served()).toBe(content.toString());
+    } finally {
+      (BascikConfig as any).isProdServer = false;
+      mockMem.getPageExact.mockReset();
+      errorSpy.mockRestore();
+    }
   });
 
   it("handles exceptions thrown during res.respond in onError safely", async () => {
@@ -1839,15 +1861,7 @@ describe("onError and server resiliency edge cases", () => {
         return stream;
       });
 
-    await handler(
-      stream,
-      makeHeaders(
-        "/bascik-live-reload",
-        "GET",
-        "",
-        "http://localhost:8443/about",
-      ),
-    );
+    await handler(stream, makeHeaders("/bascik-live-reload?page=%2Fabout"));
 
     expect(mockMem.trackOpenPage).toHaveBeenCalledWith("/about");
     expect(closeCallback).toBeDefined();
@@ -2300,6 +2314,52 @@ describe("startHttp2Server – boot page", () => {
       );
       const body = stream.end.mock.calls[0]?.[0];
       expect(body?.toString()).toContain("Building site");
+    }
+  });
+
+  // Plain "Not Found" has no live-reload client to show the error.
+  it("says that a page which has never built did not build, on a site with no 404 page", async () => {
+    mockMem.isBooting = false;
+    mockMem.getPageExact.mockReturnValue(undefined);
+    mockMem.buildErrors.mockReturnValue([
+      ["pages/new.html", { message: "Broken" }],
+      ["pages/books/[slug].html", { message: "Broken" }],
+    ]);
+    const request = async (path: string) => {
+      const stream = makeStream();
+      await getStreamHandler()!(stream, makeHeaders(path, "GET"));
+      return {
+        status: stream.respond.mock.calls[0][0][":status"],
+        body: String(stream.end.mock.calls[0][0]),
+      };
+    };
+    try {
+      mockMem.getPage.mockReturnValue(undefined);
+      for (const path of ["/new", "/new.html", "/books/emma"]) {
+        const { status, body } = await request(path);
+        expect(status).toBe(500);
+        expect(body).toContain("This page did not build");
+        expect(body).not.toContain("Building site");
+        expect(body).not.toContain('class="spinner"');
+        expect(body).toContain("/bascik-live-reload?boot=1");
+      }
+      expect(await request("/authors")).toEqual({
+        status: 404,
+        body: "Not Found",
+      });
+      // A 404 page shows the error itself.
+      mockMem.getPage.mockReturnValue(
+        makePage({
+          relativePagePath: "pages/404.html",
+          content: Buffer.from("<html>404 Page</html>"),
+        }),
+      );
+      expect(await request("/new")).toEqual({
+        status: 404,
+        body: "<html>404 Page</html>",
+      });
+    } finally {
+      mockMem.buildErrors.mockReturnValue([]);
     }
   });
 

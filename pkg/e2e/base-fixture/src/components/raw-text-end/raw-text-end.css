@@ -1,0 +1,10 @@
+/* An icon with its own <style>...</style> in it. */
+.title::before {
+  content: "</style>";
+}
+.title {
+  background-image: url(data:image/svg+xml,<svg><style>a{}</style></svg>);
+}
+.author {
+  color: rgb(1, 2, 3);
+}

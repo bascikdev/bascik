@@ -5,6 +5,7 @@ import * as cssRef from "@webref/css";
 import * as webidl2 from "webidl2";
 import bcd from "@mdn/browser-compat-data";
 import { NATIVE_HTML_ELEMENTS } from "./components.ts";
+import { SVG_AND_MATHML_ELEMENTS } from "./reserved-element-names.ts";
 import {
   convertCssElementSelectorsToClasses,
   scopeLayerNames,
@@ -38,6 +39,27 @@ describe("Web Standards Validation via @webref & MDN BCD", () => {
       expect(
         [...NATIVE_HTML_ELEMENTS].filter((name) => !expected.has(name)),
       ).toEqual([]);
+    });
+
+    it("SVG_AND_MATHML_ELEMENTS holds every SVG and MathML element that HTML does not have", async () => {
+      const allElements = await elements.listAll();
+      const specNames = [
+        "SVG11",
+        "SVG2",
+        "filter-effects-1",
+        "svg-animations",
+        "mathml-core",
+      ].flatMap((spec) =>
+        allElements[spec].elements.map((el: { name: string }) => el.name),
+      );
+      const names = [...specNames, ...Object.keys(bcd.mathml.elements)]
+        .map((name) => name.toLowerCase())
+        .filter(
+          (name) => !name.includes("-") && !NATIVE_HTML_ELEMENTS.has(name),
+        );
+      expect([...SVG_AND_MATHML_ELEMENTS].sort()).toEqual(
+        [...new Set(names)].sort(),
+      );
     });
 
     it("validates NATIVE_HTML_ELEMENTS against WHATWG HTML elements from @webref/elements", async () => {

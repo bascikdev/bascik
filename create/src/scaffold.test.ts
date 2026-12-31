@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { USAGE, parseCliOptions } from "./cli.js";
 import {
+  BASCIK_RANGE,
+  LANGUAGE_SERVER_RANGE,
   CLOUDFLARE_E2E_APP_SPEC,
   CLOUDFLARE_GITIGNORE,
   E2E_APP_SPEC,
@@ -32,20 +34,19 @@ import {
   VITE_CONFIG,
   VSCODE_LAUNCH_JSON,
   VSCODE_SETTINGS_JSON,
-  aboutPage,
-  contactPage,
+  ABOUT_PAGE,
+  CONTACT_PAGE,
   edgePage,
   MANUAL_SETUP_URL,
   ScaffoldTargetError,
   indexPage,
-  notFoundPage,
+  NOT_FOUND_PAGE,
   packageNameOf,
   scaffold,
   siteNameOf,
   validateProjectName,
   ADAPTERS,
   DEFAULT_TEMPLATE,
-  escapeHtml,
 } from "./scaffold.js";
 import { CLAUDE_MD, agentsMd } from "./agent-setup.js";
 import { parseJsonc } from "./vscode-settings.js";
@@ -376,21 +377,6 @@ describe("parseCliOptions", () => {
   });
 });
 
-describe("escapeHtml", () => {
-  it("escapes the five characters that are markup in text and quoted attributes", () => {
-    expect(escapeHtml(`Tom & "Jerry" <b>'s`)).toBe(
-      "Tom &amp; &quot;Jerry&quot; &lt;b&gt;&#39;s",
-    );
-  });
-
-  it("leaves plain names and replacement tokens alone, and escapes an ampersand once", () => {
-    expect(escapeHtml("my-site")).toBe("my-site");
-    expect(escapeHtml("$& $1 $`")).toBe("$&amp; $1 $`");
-    expect(escapeHtml("&amp;")).toBe("&amp;amp;");
-    expect(escapeHtml("")).toBe("");
-  });
-});
-
 // The registry every template is added to: these hold for a template nobody has written yet.
 describe("template registry", () => {
   it("lists the default template first, with unique lowercase names that are not adapter names or aliases", () => {
@@ -637,6 +623,17 @@ describe("PACKAGE_JSON", () => {
       "^1.0.0",
     );
     expect(caretAdmits("^1.2.0", pkgJson.version)).toBe(true);
+    // The starter site example names the same oldest releases as a new project.
+    const example = JSON.parse(
+      readFileSync(
+        resolve(repoRoot, "examples/starter-site/package.json"),
+        "utf8",
+      ),
+    );
+    expect(example.dependencies["@bascik/bascik"]).toBe(BASCIK_RANGE);
+    expect(example.devDependencies["@bascik/language-server"]).toBe(
+      LANGUAGE_SERVER_RANGE,
+    );
     expect(caretAdmits("^1.0.0", lspJson.version)).toBe(true);
     // The adapter's peer range names the oldest @bascik/bascik it needs, not the
     // newest one: a new pkg minor must not force an adapter release.
@@ -792,6 +789,12 @@ describe("VITE_CONFIG", () => {
     expect(VITE_CONFIG).toContain("exclude: ['src/**/*.test.ts']");
   });
 
+  it("misuse: tells unit tests that call a route that tests are running, so the route can skip sending real mail", () => {
+    expect(VITE_CONFIG).toMatch(
+      /test:\s*\{[^}]*\benv:\s*\{\s*BASCIK_CHECKS:\s*(['"])1\1\s*\}/,
+    );
+  });
+
   it("misuse: every package the generated configs import is declared in the generated package.json", () => {
     for (const template of ["default", "cloudflare"] as const) {
       const pkg = JSON.parse(
@@ -812,6 +815,39 @@ describe("VITE_CONFIG", () => {
         }
       }
     }
+  });
+});
+
+describe("places a template tells the reader to connect a service", () => {
+  const PLACE =
+    /^\s*(?:\/\/|\*)[^\n]*(?:endpoint|email provider|payment provider) here/gm;
+
+  // Every template with every adapter: a new "send it here" comment is held to this with no test of its own.
+  it("misuse: each one names BASCIK_CHECKS in the same place, because the generated tests submit there", () => {
+    const found = new Set<string>();
+    for (const template of TEMPLATES)
+      for (const adapter of [undefined, ...ADAPTERS])
+        for (const [path, content] of template.files({
+          siteName: "Fieldnote",
+          adapter,
+        })) {
+          const text = String(content);
+          for (const { index } of text.matchAll(PLACE)) {
+            found.add(`${template.name}: ${path}`);
+            expect(
+              text.slice(Math.max(0, index - 300), index + 900),
+              `${template.name}: ${path}`,
+            ).toContain("process.env.BASCIK_CHECKS");
+          }
+        }
+    expect([...found].sort()).toEqual([
+      "corporate: src/components/contact-form/contact-form.ts",
+      "default: src/components/contact-form/contact-form.html",
+      "landing: src/api/waitlist.ts",
+      "landing: src/components/waitlist-signup/waitlist-signup.html",
+      "portfolio: src/components/contact-form/contact-form.html",
+      "shop: src/components/checkout-form/checkout-form.ts",
+    ]);
   });
 });
 
@@ -841,7 +877,20 @@ describe("PLAYWRIGHT_CONFIG", () => {
     expect(PLAYWRIGHT_CONFIG).toContain("process.env.BASCIK_SITE_URL");
     expect(PLAYWRIGHT_CONFIG).toContain("new URL('../.env', import.meta.url)");
     expect(PLAYWRIGHT_CONFIG).toMatch(
-      /webServer:\s*\{[^}]*\benv:\s*\{\s*BASCIK_SITE_URL:\s*siteUrl\s*\}/,
+      /webServer:\s*\{[^}]*\benv:\s*\{[^}]*\bBASCIK_SITE_URL:\s*siteUrl\b/,
+    );
+  });
+
+  it("misuse: tells the server it starts that tests are running, so a handler can skip sending real mail", () => {
+    // The value is a string because Playwright passes it through the environment.
+    expect(PLAYWRIGHT_CONFIG).toMatch(
+      /webServer:\s*\{[^}]*\benv:\s*\{[^}]*\bBASCIK_CHECKS:\s*(['"])1\1/,
+    );
+  });
+
+  it("misuse: never tests a server that is already on the port, such as npm run dev, which would send real mail and is not the production build", () => {
+    expect(PLAYWRIGHT_CONFIG).toMatch(
+      /webServer:\s*\{[^}]*\{[^}]*\}[^}]*\breuseExistingServer:\s*false\b/,
     );
   });
 });
@@ -873,11 +922,11 @@ describe("E2E_APP_SPEC", () => {
       FEATURE_CARD_HTML,
       MY_COUNTER_HTML,
       CONTACT_FORM_HTML,
-      indexPage("My App", { adapter: "cloudflare" }),
-      aboutPage("My App"),
-      contactPage("My App"),
-      notFoundPage("My App"),
-      edgePage("My App"),
+      indexPage({ adapter: "cloudflare" }),
+      ABOUT_PAGE,
+      CONTACT_PAGE,
+      NOT_FOUND_PAGE,
+      edgePage(),
     ].join("\n");
     for (const spec of [E2E_APP_SPEC, CLOUDFLARE_E2E_APP_SPEC])
       for (const [, id] of spec.matchAll(/getByTestId\('([^']+)'\)/g))
@@ -975,14 +1024,14 @@ describe("CLOUDFLARE_GITIGNORE", () => {
 });
 
 describe("edgePage", () => {
-  const html = edgePage("My App");
+  const html = edgePage();
 
-  it("uses the shared page shell with the brand", () => {
-    expect(html).toContain("<title>Edge - My App</title>");
+  it("uses the shared page shell", () => {
+    expect(html).toContain("<title>Edge - ${SITE.name}</title>");
     expect(html).toContain('<main id="main" data-testid="edge-main">');
     expect(html).toContain("<site-meta />");
-    expect(html).toContain('<site-header data-bascik-prop-brand="My App" />');
-    expect(html).toContain('<site-footer data-bascik-prop-brand="My App" />');
+    expect(html).toContain("<site-header />");
+    expect(html).toContain("<site-footer />");
   });
 
   it("renders the greeting from a TypeScript data-bascik-server script with a default export", () => {
@@ -1002,7 +1051,7 @@ describe("edgePage", () => {
     // time, with the header, default, and footer slots filled.
     const script = html.slice(
       html.indexOf('<script data-bascik-server type="text/typescript">'),
-      html.indexOf("</script>"),
+      html.indexOf("</script>", html.indexOf("data-bascik-server")),
     );
     expect(script).toContain('<feature-card data-testid="edge-card">');
     expect(script).toContain('<div data-bascik-slot="header">');
@@ -1028,7 +1077,7 @@ describe("edgePage", () => {
   it("escapes the query parameter with html from @bascik/bascik/html, not a handwritten escaper", () => {
     const script = html.slice(
       html.indexOf('<script data-bascik-server type="text/typescript">'),
-      html.indexOf("</script>"),
+      html.indexOf("</script>", html.indexOf("data-bascik-server")),
     );
     expect(script).toContain('import { html } from "@bascik/bascik/html";');
     expect(script).toMatch(/return html`/);
@@ -1056,12 +1105,11 @@ describe("HELLO_API_ROUTE", () => {
 });
 
 describe("semantic HTML in the starter", () => {
-  const brand = "Okafor Books";
   const pages = {
-    index: indexPage(brand),
-    about: aboutPage(brand),
-    contact: contactPage(brand),
-    notFound: notFoundPage(brand),
+    index: indexPage(),
+    about: ABOUT_PAGE,
+    contact: CONTACT_PAGE,
+    notFound: NOT_FOUND_PAGE,
   };
   const levels = (html: string) =>
     [...html.matchAll(/<h([1-6])[\s>]/g)].map((m) => Number(m[1]));
@@ -1171,12 +1219,12 @@ describe("component test templates", () => {
     expect(SITE_META_TEST).toContain("styles.css");
   });
 
-  it("SITE_HEADER_TEST asserts brand and links", () => {
-    expect(SITE_HEADER_TEST).toContain("data-bascik-prop-brand");
+  it("SITE_HEADER_TEST asserts the name and links", () => {
+    expect(SITE_HEADER_TEST).toContain("<site-name />");
     expect(SITE_HEADER_TEST).toContain("nav-toggle");
   });
 
-  it("SITE_FOOTER_TEST asserts brand and year script", () => {
+  it("SITE_FOOTER_TEST asserts the name and year script", () => {
     expect(SITE_FOOTER_TEST).toContain("getFullYear");
   });
 
@@ -1217,8 +1265,8 @@ describe("SITE_META_HTML", () => {
 });
 
 describe("SITE_HEADER_HTML", () => {
-  it("has a brand prop placeholder", () => {
-    expect(SITE_HEADER_HTML).toContain("data-bascik-prop-brand");
+  it("prints the site's name", () => {
+    expect(SITE_HEADER_HTML).toContain("<site-name />");
   });
 
   it("interpolates SITE_HEADER_CSS inside style block without escaping", () => {
@@ -1253,8 +1301,8 @@ describe("SITE_HEADER_CSS", () => {
 });
 
 describe("SITE_FOOTER_HTML", () => {
-  it("has a brand prop placeholder", () => {
-    expect(SITE_FOOTER_HTML).toContain("data-bascik-prop-brand");
+  it("prints the site's name", () => {
+    expect(SITE_FOOTER_HTML).toContain("<site-name />");
   });
 
   it("interpolates SITE_FOOTER_CSS inside style block without escaping", () => {
@@ -1348,12 +1396,12 @@ describe("MY_COUNTER_CSS", () => {
 
 describe("the starter passes the linters the docs give, unchanged", () => {
   const pages = {
-    index: indexPage("My App"),
-    cloudflareIndex: indexPage("My App", { adapter: "cloudflare" }),
-    about: aboutPage("My App"),
-    contact: contactPage("My App"),
-    notFound: notFoundPage("My App"),
-    edge: edgePage("My App"),
+    index: indexPage(),
+    cloudflareIndex: indexPage({ adapter: "cloudflare" }),
+    about: ABOUT_PAGE,
+    contact: CONTACT_PAGE,
+    notFound: NOT_FOUND_PAGE,
+    edge: edgePage(),
   };
 
   it("has no inline style attributes, which webhint's no-inline-styles reports", () => {
@@ -1411,14 +1459,14 @@ describe("the starter passes the linters the docs give, unchanged", () => {
 
 describe("page templates", () => {
   it("indexPage uses feature-card with named slots for the features section", () => {
-    const html = indexPage("My App");
+    const html = indexPage();
     expect(html).toContain('<feature-card data-testid="feature-zero-runtime">');
     expect(html).toContain('data-bascik-slot="header"');
     expect(html).toContain('data-bascik-slot="footer"');
   });
 
   it("indexPage contains hero, features, and counter demo", () => {
-    const html = indexPage("My App");
+    const html = indexPage();
     expect(html).toContain("hero");
     expect(html).toContain("<my-counter />");
     expect(html).toContain("<site-header");
@@ -1427,11 +1475,11 @@ describe("page templates", () => {
   });
 
   it("indexPage adds an edge feature card only for the cloudflare template", () => {
-    const plain = indexPage("My App");
-    const cloudflare = indexPage("My App", { adapter: "cloudflare" });
+    const plain = indexPage();
+    const cloudflare = indexPage({ adapter: "cloudflare" });
     expect(plain).not.toContain('href="/edge"');
     expect(plain.match(/<feature-card /g)).toHaveLength(3);
-    expect(indexPage("My App", {})).toBe(plain);
+    expect(indexPage({})).toBe(plain);
     expect(cloudflare).toContain('href="/edge"');
     expect(cloudflare.match(/<feature-card /g)).toHaveLength(4);
     // The extra card is an insertion: everything else on the page is unchanged.
@@ -1440,8 +1488,8 @@ describe("page templates", () => {
     expect(cloudflare.replace(edgeCard, "")).toBe(plain);
   });
 
-  it("aboutPage composes two <feature-card> components with test ids", () => {
-    const html = aboutPage("My App");
+  it("ABOUT_PAGE composes two <feature-card> components with test ids", () => {
+    const html = ABOUT_PAGE;
     expect(html).toContain("<site-header");
     expect(html).toContain('<feature-card data-testid="about-mission">');
     expect(html).toContain('<feature-card data-testid="about-approach">');
@@ -1449,8 +1497,8 @@ describe("page templates", () => {
     expect(html).toContain("/contact");
   });
 
-  it("contactPage places the <contact-form> component, which has the name, email, and message fields", () => {
-    const html = contactPage("My App");
+  it("CONTACT_PAGE places the <contact-form> component, which has the name, email, and message fields", () => {
+    const html = CONTACT_PAGE;
     expect(html).toContain("<contact-form />");
     expect(html).not.toContain("onsubmit");
     expect(CONTACT_FORM_HTML).toContain('<input type="text"');
@@ -1527,22 +1575,33 @@ describe("page templates", () => {
       ]);
   });
 
-  it("notFoundPage contains 404 and a home link", () => {
-    const html = notFoundPage("My App");
+  it("NOT_FOUND_PAGE contains 404 and a home link", () => {
+    const html = NOT_FOUND_PAGE;
     expect(html).toContain("404");
     expect(html).toContain('href="/"');
   });
 
-  it("all pages inject brand name into header and footer props", () => {
-    for (const fn of [indexPage, aboutPage, contactPage, notFoundPage]) {
-      const html = fn("cool-site");
-      expect(html).toContain('data-bascik-prop-brand="cool-site"');
+  it("no page passes the header or the footer a name: they read it from src/lib/site.ts", () => {
+    for (const html of [
+      indexPage(),
+      ABOUT_PAGE,
+      CONTACT_PAGE,
+      NOT_FOUND_PAGE,
+      edgePage(),
+    ]) {
+      expect(html).toContain("<site-header />");
+      expect(html).toContain("<site-footer />");
     }
   });
 
   it("all pages use site-meta head component", () => {
-    for (const fn of [indexPage, aboutPage, contactPage, notFoundPage]) {
-      expect(fn("x")).toContain("<site-meta />");
+    for (const html of [
+      indexPage(),
+      ABOUT_PAGE,
+      CONTACT_PAGE,
+      NOT_FOUND_PAGE,
+    ]) {
+      expect(html).toContain("<site-meta />");
     }
   });
 });
@@ -1573,9 +1632,9 @@ describe("scaffold", () => {
     expect(dirs.some((d) => d.includes("site-meta"))).toBe(true);
   });
 
-  it("writes all 32 expected files", async () => {
+  it("writes all 35 expected files", async () => {
     await scaffold("my-app", "/tmp");
-    expect(mockWriteFile.mock.calls.length).toBe(32);
+    expect(mockWriteFile.mock.calls.length).toBe(35);
   });
 
   it("writes E2E config and spec files", async () => {
@@ -1631,6 +1690,7 @@ describe("scaffold", () => {
     await scaffold("my-app", "/tmp");
     expect(writtenTo("package.json")).toBeDefined();
     expect(writtenTo("bascik.config.ts")).toContain("inlineStyles");
+    expect(allWrittenPaths().filter((p) => p.includes("drafts"))).toEqual([]);
     expect(writtenTo("vite.config.ts")).toBeDefined();
     expect(writtenTo("vite.config.js")).toBeUndefined();
     expect(writtenTo(".gitignore")).toBeDefined();
@@ -1864,7 +1924,7 @@ describe("scaffold", () => {
       ]);
       await scaffold("my-app", "/tmp");
       expect(writtenTo("/tmp/my-app/package.json")).toBeDefined();
-      expect(mockWriteFile.mock.calls.length).toBe(32);
+      expect(mockWriteFile.mock.calls.length).toBe(35);
     });
   });
 
@@ -1877,17 +1937,23 @@ describe("scaffold", () => {
       "my-site",
     );
     const index = writtenTo("/tmp/sites/My-Site/src/pages/index.html")!;
-    expect(index).toContain('data-bascik-prop-brand="My-Site"');
-    expect(index).not.toContain("sites/My-Site");
+    expect(writtenTo("/tmp/sites/My-Site/src/lib/site.ts")).toContain(
+      'name: "My-Site"',
+    );
+    expect(index).not.toContain("My-Site");
   });
 
-  it("injects the project name into the index page", async () => {
-    await scaffold("hello-world", "/tmp");
-    const indexCall = mockWriteFile.mock.calls.find((c) =>
-      String(c[0]).endsWith("index.html"),
-    );
-    expect(indexCall?.[1]).toContain("hello-world");
-  });
+  it.each([undefined, ...ADAPTERS])(
+    "writes the site's name in src/lib/site.ts and in no other file under src/ (adapter %s)",
+    (adapter) => {
+      const siteName = 'Tom & "Runa" $& Books';
+      const holders = DEFAULT_TEMPLATE.files({ siteName, adapter }).filter(
+        ([, data]) => String(data).includes("Runa"),
+      );
+      expect(holders.map(([path]) => path)).toEqual(["src/lib/site.ts"]);
+      expect(holders[0][1]).toContain(`name: ${JSON.stringify(siteName)},`);
+    },
+  );
 
   const writtenFiles = (): Map<string, string> =>
     new Map(
@@ -1924,8 +1990,8 @@ describe("scaffold", () => {
   describe("cloudflare template", () => {
     beforeEach(() => scaffold("my-app", "/tmp", { adapter: "cloudflare" }));
 
-    it("writes the 32 default files plus the edge page and API route", () => {
-      expect(mockWriteFile.mock.calls.length).toBe(34);
+    it("writes the 35 default files plus the edge page and API route", () => {
+      expect(mockWriteFile.mock.calls.length).toBe(37);
       const paths = allWrittenPaths();
       expect(paths).toContain("/tmp/my-app/src/pages/edge.html");
       expect(paths).toContain("/tmp/my-app/src/api/hello.ts");
@@ -1946,11 +2012,9 @@ describe("scaffold", () => {
       );
       expect(files.get("/tmp/my-app/.gitignore")).toBe(CLOUDFLARE_GITIGNORE);
       expect(files.get("/tmp/my-app/src/pages/index.html")).toBe(
-        indexPage("my-app", { adapter: "cloudflare" }),
+        indexPage({ adapter: "cloudflare" }),
       );
-      expect(files.get("/tmp/my-app/src/pages/edge.html")).toBe(
-        edgePage("my-app"),
-      );
+      expect(files.get("/tmp/my-app/src/pages/edge.html")).toBe(edgePage());
       expect(files.get("/tmp/my-app/src/api/hello.ts")).toBe(HELLO_API_ROUTE);
       expect(files.get("/tmp/my-app/e2e/app.spec.ts")).toBe(
         CLOUDFLARE_E2E_APP_SPEC,

@@ -114,6 +114,8 @@ const importedModules = (script: string): string[] => {
 const EXEC_SCRIPT_READS: Record<string, string[]> = {
   // The Home result's title and description come from the Home page's <title> and <meta name="description">.
   "scripts/generate-search-index.ts": ["src/pages/index.html"],
+  // Example files that content names in markers, and the release notes.
+  "scripts/publish-markdown.ts": ["../examples", "../CHANGELOG.md"],
 };
 
 const watchedExecEntries = () =>

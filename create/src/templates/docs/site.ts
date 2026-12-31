@@ -100,8 +100,8 @@ nav a, .logo { text-decoration: none; }
 .prose th { color: var(--text); font-weight: 600; }
 .prose td { color: var(--text-muted); }
 .prose blockquote {
-  margin-inline: 0; padding: 4px 0 4px 18px;
-  border-inline-start: 2px solid var(--accent);
+  margin-inline: 0; padding: 14px 20px;
+  border-radius: var(--r); background: var(--accent-dim);
 }
 .prose blockquote p { color: var(--text); margin: 0; }
 
@@ -490,8 +490,11 @@ export const DOCS_SEARCH_CSS = `.root { position: relative; }
   color: var(--text-muted);
   background: var(--surface);
   font: inherit;
+  white-space: nowrap;
   cursor: pointer;
 }
+/* Without JavaScript nothing opens the dialog, so the button stays hidden. */
+.open[hidden] { display: none; }
 .open:hover { color: var(--text); border-color: var(--border-hover); }
 .shortcut {
   padding: 1px 6px;

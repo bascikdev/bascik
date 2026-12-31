@@ -14,7 +14,11 @@
  * every HTTPS response of a site with a certificate.
  */
 
-import { pageAliasesFor, type SiteGraph } from "@bascik/bascik/adapter";
+import {
+  pageAliasesFor,
+  requestPathsFor,
+  type SiteGraph,
+} from "@bascik/bascik/adapter";
 import {
   contentSecurityPolicyHeader,
   DEFAULT_RESPONSE_SECURITY,
@@ -52,8 +56,14 @@ export function headersFileText(
       csp!.policy,
       csp!.hashes[route],
     );
-    for (const alias of pageAliasesFor(route, graph.base))
-      rules.push(`${alias}\n  ${headerName(name.toLowerCase())}: ${value}`);
+    // As written, and as a request spells it (`/caf%C3%A9`), which is what
+    // Netlify Dev compares. The same policy sent twice is the same policy.
+    const paths = pageAliasesFor(route, graph.base).flatMap((alias) => [
+      alias,
+      ...requestPathsFor(alias),
+    ]);
+    for (const path of new Set(paths))
+      rules.push(`${path}\n  ${headerName(name.toLowerCase())}: ${value}`);
   }
   return rules.length ? `${rules.join("\n\n")}\n` : "";
 }

@@ -59,7 +59,12 @@ Running `npx create-bascik <name>` writes this structure:
       404.html
       css/
         styles.css
+    lib/
+      site.ts            the site's name and description
     components/
+      site-name/
+        site-name.html
+        site-name.test.ts
       site-meta/
         site-meta.html
         site-meta.test.ts
@@ -82,6 +87,7 @@ Running `npx create-bascik <name>` writes this structure:
 
 The starter's components demonstrate:
 
+- `site-name`: a build script that prints the name from `src/lib/site.ts`. The header, the footer, and the home page's welcome use it.
 - `feature-card`: named slots and semantic selectors, with only a short `.body` class where a class is useful.
 - `my-counter`: scoped JS with two independent instances on the home page.
 - `contact-form`: a contact form.
@@ -186,10 +192,11 @@ What a template owns and what it is given:
 - **Owns:** everything it writes under `src/` and `e2e/app.spec.ts`. It must write `src/pages/index.html` and `src/pages/404.html`. A kind of site that needs them may also write a `bascik.config.ts` and top-level folders of its own, listed in `directories`: `blog` writes `content/posts/` and `scripts/feed.ts`, while `docs` writes `content/docs/` and watches it with `pipeline.watchPaths`. A template that needs no config writes none. See [Markdown](/how-to/markdown#building-a-content-collection).
 - **Given:** `package.json`, `vite.config.ts`, `.gitignore`, `netlify.toml` (Netlify), `e2e/playwright.config.ts`, the favicons under `src/pages/`, `AGENTS.md`, `CLAUDE.md`, the `.vscode` files and, with an adapter, the `/api/hello` route in `src/api/hello.ts`. A template that writes one of these fails `scaffold`.
 - **With an adapter:** `context.adapter` is set. A template may add a page that runs per request, as the default template's `/edge` page does, or change nothing.
+- **Sends:** where a template tells the reader to add an email provider, a payment provider or another service, following it must not make the generated tests send. In a route, leave an `if (process.env.BASCIK_CHECKS !== "1")` for the call to go in; the shared Vitest and Playwright configs set the variable. For a form that is sent from the browser, say so in the comment and put `ANSWER_OUTSIDE_POSTS` (`create/src/templates/outside-posts.ts`) in `e2e/app.spec.ts`. `form-sends.browser.test.ts` checks both with a stand-in provider.
 - **Read-only fixtures:** `netlifyIncludedFiles` lists exact fixture paths for Netlify's `functions.included_files`. The shop includes its seeded `data/racing.db`; other templates add no inclusion rule. Server-backed templates run on `bascik --server` without an adapter, not a plain static host. Cloudflare uses a dedicated D1 `DB` binding rather than the local SQLite file.
 - **Packages:** a site that imports a package beyond `@bascik/bascik` lists it in the template's `dependencies`. It must be installed in this repo's root `node_modules`, where the integration test links it from.
 - **Reuse:** the default template's pieces are exported from `scaffold.ts` (`SITE_META_HTML`, `HOST_RUNTIME`, and so on). Import what fits; do not copy it.
-- **Site name:** put `context.siteName` through `escapeHtml` from `scaffold.ts` before writing it into a page.
+- **Site name:** write `context.siteName` once, as `JSON.stringify(siteName)` in `src/lib/site.ts`, with the site's other facts. Build scripts print them with `html`, which escapes them.
 
 Templates follow the same house rules as the docs examples: TypeScript, component-first pages, semantic HTML, a `data-testid` on every component root and interactive part, a skip link first in the header, one `<main id="main">` per page, and books and authors as demo data.
 

@@ -87,6 +87,13 @@ export interface ServerlessFixtureOptions {
   /** `scripts.renderLimits`; unset by default (today's limits). */
   renderLimits?: Record<string, number>;
   /**
+   * `http` settings besides `apiTimeout` (2000). Also adds the routes the body
+   * limit tests send to (`/api/upload`, `/api/unread`, `/api/any`,
+   * `/api/byob`, `/api/byob-unlimited`, `/api/store`,
+   * `/api/store-sized`, `/api/compress`, `/api/own-error`).
+   */
+  http?: Record<string, unknown>;
+  /**
    * The source of a `post` exec script (`scripts/post-edit.mjs`), run in the
    * project root after the pages are written: a deploy step that edits dist/.
    */
@@ -138,7 +145,7 @@ export const createServerlessFixture = async (
   security: ${JSON.stringify(options.securityConfig)},`
       : ""
   }
-  http: { apiTimeout: 2000 },${
+  http: ${JSON.stringify({ apiTimeout: 2000, ...options.http })},${
     options.postExec
       ? `
   pipeline: { exec: [{ script: "scripts/post-edit.mjs", phase: "post" }] },`
@@ -336,6 +343,73 @@ export const DELETE = async () => new Response(null, { status: 204 });`,
   return new Response(body, { status: 201, headers: [["content-type", "text/plain"], ["set-cookie", "a=1; Path=/"], ["set-cookie", "b=2; Path=/"]] });
 };`,
   );
+  if (options.http) {
+    await write(
+      root,
+      "src/api/upload.ts",
+      `export const POST = async (req: Request) =>
+  Response.json({ bytes: (await req.arrayBuffer()).byteLength });`,
+    );
+    await write(
+      root,
+      "src/api/unread.ts",
+      `export const POST = () => new Response("not read");
+export const GET = () => new Response("get");`,
+    );
+    // A default export answers every method, GET and HEAD included.
+    await write(
+      root,
+      "src/api/any.ts",
+      `export default async (req: Request) =>
+  Response.json({ body: req.body !== null, bytes: (await req.arrayBuffer()).byteLength });`,
+    );
+    for (const name of ["byob", "byob-unlimited"])
+      await write(
+        root,
+        `src/api/${name}.ts`,
+        `export const POST = async (req: Request) => {
+  const reader = req.body!.getReader({ mode: "byob" });
+  const { value } = await reader.read(new Uint8Array(100));
+  return Response.json({ bytes: value!.byteLength });
+};`,
+      );
+    // R2 takes a stream only when it knows how long it is.
+    await write(
+      root,
+      "src/api/store.ts",
+      `export const POST = async (req: Request, context: any) => {
+  const stored = await context.platform.env.COVERS.put("cover", req.body);
+  return Response.json({ stored: stored.size });
+};`,
+    );
+    // A body with no length, given one: only workerd has FixedLengthStream.
+    await write(
+      root,
+      "src/api/store-sized.ts",
+      `export const POST = async (req: Request, context: any) => {
+  const sized = new (globalThis as any).FixedLengthStream(Number(req.headers.get("x-size")));
+  const stored = await context.platform.env.COVERS.put("cover", req.body!.pipeThrough(sized));
+  return Response.json({ stored: stored.size });
+};`,
+    );
+    await write(
+      root,
+      "src/api/compress.ts",
+      `export const POST = async (req: Request) => {
+  const zipped = req.body!.pipeThrough(new CompressionStream("gzip"));
+  await new Response(zipped).arrayBuffer();
+  return Response.json({ compressed: true });
+};`,
+    );
+    await write(
+      root,
+      "src/api/own-error.ts",
+      `export const POST = async (req: Request) => {
+  await req.text();
+  throw Object.assign(new Error("Cover image too large"), { name: "PayloadTooLargeError" });
+};`,
+    );
+  }
   await write(
     root,
     "src/api/stream.ts",

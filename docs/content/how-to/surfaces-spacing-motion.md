@@ -21,6 +21,7 @@ Give every surface a role and keep the roles in order. The canvas is the page it
 - **Keep hover separate from raised.** A hover fill drawn with the raised color disappears on a raised surface. A translucent fill, dark in the light theme and white in the dark theme, shifts whatever it lands on by the same step, so it shows on the canvas and on every raised surface.
 - **Two or three steps, never a stack of near-equal grays.** Pair each step with a 1px border so the edge holds when the colors are close.
 - **A tinted canvas makes the input stand out by being white,** together with every other raised surface, so the input is never the only white thing on the screen.
+- **Set a notice or a quote apart with your own type, shapes, or rules,** not a colored stripe down one side. That stripe looks the same on every site.
 
 ## Three Text Strengths
 

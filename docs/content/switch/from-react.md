@@ -6,9 +6,8 @@ React renders components in JavaScript using a virtual DOM and client-side runti
 
 ## Why Switch to Bascik
 
-- **Zero Runtime Overhead:** Ship vanilla HTML, CSS, and scoped JavaScript without paying the cost of a virtual DOM or client hydration bundle.
-- **Standards-First Workflow:** Build pages, components, dynamic routes, and API endpoints using the standard web platform APIs you already know.
-- **Instant Page Delivery:** Deliver fast initial paints and excellent Core Web Vitals while retaining the flexibility to add server scripts, streaming, or interactive client scripts as needed.
+- **Zero Runtime Overhead:** Ship vanilla HTML, CSS, and scoped JavaScript with no virtual DOM or hydration bundle.
+- **Standards First:** Build pages, dynamic routes, and API endpoints with web platform APIs.
 
 ## Mental Model Comparison
 
@@ -20,19 +19,18 @@ React renders components in JavaScript using a virtual DOM and client-side runti
 | Named content areas  | Render props / Compound components         | Named slots (`data-bascik-slot="name"`)                 |
 | Scoped styles        | CSS Modules (`styles.foo`) / CSS-in-JS     | Paired `.css` files or inline `<style>` (auto-scoped)   |
 | Client interactivity | `useState`, `useEffect`, SyntheticEvents   | Standard vanilla DOM APIs in `<script>` tags            |
-| Build output         | JS bundles + Client hydration runtime      | Vanilla HTML, CSS, and optional scoped JS               |
 
 ## A Low-Risk First Step
 
-Migrate a simple static component (such as a card or navigation bar) to get familiar with Bascik's HTML component format:
+Migrate a static component, such as a navigation bar, to learn the HTML component format:
 
 1. Create a project with `npm create bascik my-site`.
-2. Extract your JSX markup into a standard HTML file in `src/components/site-nav/site-nav.html`.
-3. Move your CSS Module rules into `src/components/site-nav/site-nav.css`.
-4. Use `<site-nav />` inside `src/pages/index.html` without import statements.
+2. Move the JSX markup to `src/components/site-nav/site-nav.html`.
+3. Move the CSS Module rules to `src/components/site-nav/site-nav.css`.
+4. Use `<site-nav />` in `src/pages/index.html`. It needs no import.
 5. Run `npm run dev` to inspect the scoped output.
 
-To migrate a whole production site with coding agents, matching it at every breakpoint while reaching 100 in all five Lighthouse categories, follow [Migrating with Coding Agents](/how-to/agent-migration).
+To migrate a whole production site with coding agents, follow [Migrating with Coding Agents](/how-to/agent-migration).
 
 ## Component Syntax
 
@@ -60,13 +58,13 @@ export function SiteNav() {
 </nav>
 ```
 
-No import statement is needed to use this component. Bascik resolves `<site-nav />` to `src/components/site-nav/site-nav.html` automatically by tag name.
+Bascik resolves `<site-nav />` to `src/components/site-nav/site-nav.html` by its tag name.
 
 ## children → Default Slot
 
 React's `children` prop maps to Bascik's default slot. Add `data-bascik-slot` (no value) to any element inside the component where child content should appear.
 
-Fallback content goes inside that element and renders when the component is invoked with no children.
+Its own content is the fallback for a use with no children.
 
 ```jsx
 // Card.jsx (React - before)
@@ -92,7 +90,7 @@ export function Card({ children }) {
 
 ## Named Render Props / Slot Pattern → Named Slots
 
-React's named render props and compound component slot patterns map to Bascik's `data-bascik-slot="name"` attribute. Place a receiver element with `data-bascik-slot="name"` inside the component, then pass the content from the usage site using the same attribute.
+Named render props map to `data-bascik-slot="name"`. Place a receiver element with `data-bascik-slot="name"` inside the component, then pass the content from the usage site using the same attribute.
 
 ```jsx
 // PageLayout.jsx (React - before)
@@ -127,7 +125,7 @@ export function PageLayout({ header, children }) {
 
 ## String Props → data-bascik-prop-*
 
-React string props become `data-bascik-prop-*` attributes. Add the attribute (with no value) to the element inside the component that should receive the text, then supply the value at the usage site.
+Add a `data-bascik-prop-*` attribute (with no value) to the element inside the component that should receive the text, then supply the value at the usage site.
 
 ```jsx
 // AlertBox.jsx (React - before)
@@ -212,8 +210,6 @@ export function Counter() {
 
 Bascik rewrites both `id="count"` in the HTML and the `getElementById("count")` call in the script to the same unique scoped value.
 
-Two `<my-counter>` instances on the same page each maintain their own independent state.
-
 The script does the work React does on every render: it changes the DOM itself. There is no re-render, so a value that more than one element shows has to be written to each of them by your code.
 
 Keep the state in one variable, and put the code that applies it to the page in one function that you call after every change.
@@ -226,8 +222,6 @@ Keep the state in one variable, and put the code that applies it to the page in 
 
 Delete the `.module.css` file and create a vanilla `.css` file alongside the component HTML. Change all `className={styles.foo}` attributes to `class="foo"`.
 
-Bascik scopes every class name at build time with no configuration or tooling required.
-
 ```css
 /* src/components/site-nav/site-nav.css */
 .nav {
@@ -238,15 +232,6 @@ Bascik scopes every class name at build time with no configuration or tooling re
 
 .logo {
   font-weight: bold;
-  text-decoration: none;
-}
-
-.links {
-  list-style: none;
-  display: flex;
-  gap: 12px;
-  margin: 0;
-  padding: 0;
 }
 ```
 
@@ -294,15 +279,28 @@ Bascik props are text, so a callback cannot be passed. Invert the direction with
 
 Because the event is dispatched from an element inside the child and bubbles, the parent's listener on its own root element hears it, and only the parent that contains that child hears it.
 
-Two copies of the parent on one page filter independently.
-
 > **Plain fields can disagree with the state.** A controlled React input always shows its state. A plain input can show something else after the browser restores typed values on Back or on a reload. Report the fields again on `pageshow` so the script and the page agree.
 >
 > **Pressing Enter in a form.** A form with one text box submits when the user presses Enter, which reloads the page. Call `preventDefault()` in a `submit` listener if the form only drives a script.
 
-## Composing Components
+## Context and Stores → sessionStorage
 
-A component template can use another component, and the nested component resolves.
+A link loads a new page, so state in memory, such as a wishlist in a context, is lost. Keep it in one module that every component reads:
+
+```ts
+// src/lib/wishlist.ts
+const KEY = "wishlist";
+export const read = (): string[] =>
+  JSON.parse(sessionStorage.getItem(KEY) ?? "[]");
+export const save = (slugs: string[]): void => {
+  sessionStorage.setItem(KEY, JSON.stringify(slugs));
+  document.dispatchEvent(new Event("wishlist:change"));
+};
+```
+
+Render from `read()` on load, on `wishlist:change`, and on `pageshow`, because Back can restore a page as it was left. Use `localStorage` if the choice must outlive the tab.
+
+## Composing Components
 
 To pass the outer component's `children` through to the inner one, put a default slot marker between the inner component's tags. This is React's `<Inner>{children}</Inner>`:
 
@@ -323,21 +321,22 @@ Only the default slot is forwarded this way. A named wrapper written between the
 
 ## React Router → One .html File Per Route
 
-Replace client-side route definitions with files in `src/pages/`. There is no client-side navigation, every link triggers a full page load.
+Replace client-side route definitions with files in `src/pages/`. Every link is a full page load.
 
-- Static routes are one `.html` file per URL.
-- A parameterized route such as `/blog/:slug` is a [dynamic route](/scripts/dynamic-routes): one template with a bracketed folder name and a `<script data-bascik-routes>` block that returns the list of slugs.
+- Static routes are one `.html` file per URL. `about.html` serves `/about`, as React Router did; `about/index.html` would change it to `/about/`.
+- A parameterized route such as `/blog/:slug` is a [dynamic route](/scripts/dynamic-routes): one template with a bracketed name and a `<script data-bascik-routes>` block that returns the list of slugs.
 
 ```text
 Before (React Router)        After (Bascik)
 src/App.jsx                  src/pages/
   <Route path="/" />           index.html
-  <Route path="/about" />      about/index.html
-  <Route path="/blog/:slug" /> blog/[slug]/index.html
+  <Route path="/about" />      about.html
+  <Route path="/blog/:slug" /> blog/[slug].html
+  <Route path="*" />           404.html
 ```
 
 ```html
-<!-- src/pages/blog/[slug]/index.html -->
+<!-- src/pages/blog/[slug].html -->
 <!DOCTYPE html>
 <html lang="en">
   <head>
@@ -369,7 +368,7 @@ src/App.jsx                  src/pages/
 </html>
 ```
 
-That builds `/blog/my-first-post/` and `/blog/another-post/`.
+That builds `/blog/my-first-post` and `/blog/another-post`.
 
 - Do not write a script that generates page files into `src/pages/`.
 - A route parameter cannot contain `/`, so use one template per depth.
@@ -377,10 +376,10 @@ That builds `/blog/my-first-post/` and `/blog/another-post/`.
 
 ## Conditional Rendering
 
-Bascik has no build-time equivalent of `{condition && <Comp />}`. Choose one of two approaches:
+An optional text, such as `{badge && <span>{badge}</span>}`, is a prop on an element with a `.badge:empty { display: none }` rule. Optional markup is a named slot, which renders nothing when unfilled. Otherwise:
 
-- **Build-time decision:** Include the correct markup in each page's `.html` file directly. If two pages differ, they have different HTML. This is the right choice for things like per-page hero sections or feature flags.
-- **Runtime toggle:** Render both branches, then show or hide them with the `hidden` attribute, CSS (`display: none`), or vanilla JS toggling a `data-` attribute or class. An element with `hidden` is also removed from the accessibility tree.
+- **Build-time decision:** Include the correct markup in each page's `.html` file directly. If two pages differ, they have different HTML. Use it for per-page heroes or feature flags.
+- **Runtime toggle:** Render both branches, then toggle `hidden` in a script. An element whose own CSS sets `display` needs a `.grid[hidden] { display: none }` rule too.
 
 A React `.map()` that renders a list from data is the same split:
 
@@ -389,9 +388,7 @@ A React `.map()` that renders a list from data is the same split:
 
 ## useEffect for Data → `<script data-bascik-build>`
 
-Data fetched at component mount time in React becomes a `<script data-bascik-build>` block that runs as a Node.js ESM module at build time.
-
-The script exports a default callable function returning HTML that replaces the tag.
+Data a component fetches when it mounts becomes a `<script data-bascik-build>` block. It runs in Node.js at build time, and the HTML its default export returns replaces the tag.
 
 ```html
 <!-- src/pages/blog.html -->
@@ -493,5 +490,3 @@ export function SiteNav({ logo, children }) {
   <div data-bascik-slot="logo"><a href="/">Acme</a></div>
 </site-nav>
 ```
-
-The nav links are slotted in as static `<li>` elements, the logo uses a named slot, and the mobile toggle is vanilla JS that Bascik scopes automatically per instance.

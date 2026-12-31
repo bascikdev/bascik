@@ -1,10 +1,10 @@
 /**
  * Linear-time checks for TypeScript block diagnostics, which run on every keystroke in a page.
  *
- * A keystroke in one block of a page with four times the blocks may cost about four times as much (each block's
- * errors are asked for again), never sixteen: finding the blocks, keeping the unchanged ones' versions and mapping
- * offsets back must not rescan the page per block. The block scan itself must stay linear on half-typed markup:
- * script tags that never close, quotes that never end, and comments.
+ * The language server's own work for a keystroke in a page with four times the blocks may cost about four times as
+ * much, never sixteen: finding the blocks, keeping the unchanged ones' versions and mapping offsets back must not
+ * rescan the page per block. (TypeScript's own work can grow faster: see `pageOf`.) The block scan itself must stay
+ * linear on half-typed markup: script tags that never close, quotes that never end, and comments.
  */
 import { afterAll, describe, expect, it } from "vitest";
 import {
@@ -69,12 +69,20 @@ const scanGrowth = (
 const maxScanGrowth = (memoryBound = false) =>
   memoryBound ? MAX_GROWTH_OVER_READING : 8;
 
-/** A page of `count` client blocks, each with a little typed code. */
+/**
+ * A page of `count` client blocks, each with a little typed code that reads only its own names, on purpose. Where
+ * blocks read a name declared outside them, such as `document` or a `const` or `let` of an earlier block, a keystroke
+ * grows faster than the page: with `document.title = ...` in each block, 5 ms at 100 blocks, 17 at 400, 56 at 800,
+ * 175 at 1,600 and 590 at 3,200 (one Mac); with one shared `const`, 6, 22, 73, 218 and 649. That is TypeScript's own
+ * work: for each such read it walks back over the statements above it (`getTypeAtFlowNode`, about three quarters of
+ * the time at 3,200 blocks), and a plain `.ts` file with the same statements grows the same way. What the language
+ * server itself does stays in proportion to the page, and this page shows it.
+ */
 const pageOf = (count: number, edited: string) =>
   Array.from(
     { length: count },
     (_, index) =>
-      `<section>Milk frother ${index}</section>\n<script type="text/typescript">\n  const speed${index}: number = ${index === 0 ? edited : index};\n  document.title = String(speed${index});\n</script>\n`,
+      `<section>Milk frother ${index}</section>\n<script type="text/typescript">\n  const speed${index}: number = ${index === 0 ? edited : index};\n  const twice${index}: number = speed${index} * 2;\n</script>\n`,
   ).join("");
 
 describe("TypeScript block diagnostics: linear time", () => {
@@ -106,7 +114,11 @@ describe("TypeScript block diagnostics: linear time", () => {
             throw new Error("unexpected diagnostics");
         };
       };
-      expect(growthOf(keystrokeIn(10), keystrokeIn(40))).toBeLessThan(8);
+      // Linear reads 3.5 to 4.3 here. One more block scan of the page per block reads 14 to 17, and a lighter pass per
+      // block (a regular expression over the page) 7.7 to 9.3, so the limit is 6. At 100 and 400 blocks TypeScript's
+      // fixed cost hid the lighter one. Both sizes are past the 500 scripts `TypeScriptProject.classicScript` keeps:
+      // with only the larger past it, only its blocks are read again on each keystroke, and linear work reads higher.
+      expect(growthOf(keystrokeIn(1_000), keystrokeIn(4_000))).toBeLessThan(6);
     },
     LINEAR_TIME_TIMEOUT_MS,
   );
@@ -201,7 +213,10 @@ describe("TypeScript block diagnostics: linear time", () => {
             throw new Error("unexpected diagnostics");
         };
       };
-      expect(growthOf(keystrokeIn(50), keystrokeIn(200))).toBeLessThan(8);
+      // Linear reads 3.1 to 3.5 here, a regular expression over the page per script 5.7 to 6.7, and one more scan for
+      // scripts per script 16, so the limit is 5. At 200 and 800 scripts TypeScript's fixed cost hid the regular
+      // expression (2.9 to 3.3). Both sizes are past the 500 scripts `classicScript` keeps, as above.
+      expect(growthOf(keystrokeIn(1_000), keystrokeIn(4_000))).toBeLessThan(5);
     },
     LINEAR_TIME_TIMEOUT_MS,
   );

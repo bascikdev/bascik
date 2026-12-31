@@ -153,6 +153,7 @@ export const NAV: NavSection[] = [
         href: "/how-to/content-security-policy",
         label: "Content Security Policy",
       },
+      { href: "/how-to/sitemap-dates", label: "Sitemap Dates from Git" },
       { href: "/how-to/sharing-components", label: "Sharing Components" },
       { href: "/how-to/publishing-components", label: "Publishing Components" },
       { href: "/how-to/monorepos", label: "Monorepos" },

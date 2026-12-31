@@ -430,6 +430,8 @@ body {
   flex-direction: column;
   background: var(--bg);
   color: var(--text);
+  /* A word longer than its line, such as a long company name, breaks instead of widening the page. */
+  overflow-wrap: break-word;
   font-family: var(--sans);
   font-size: 1rem;
   line-height: 1.7;
@@ -520,7 +522,7 @@ ul.prose strong { color: var(--text); }
 
 /* ── Phone width ── */
 @media (max-width: 760px) {
-  .container { padding: 0 22px; }
+  .container { padding-inline: 22px; }
   .section { padding: 56px 0; }
   .contact-layout { grid-template-columns: minmax(0, 1fr); }
 }

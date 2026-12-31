@@ -17,7 +17,11 @@ import {
   getRelativePath,
 } from "./file-system.ts";
 import { scriptDirectiveFinder } from "./html-patterns.ts";
-import { getLiveReloadScript, nextLiveReloadVersion } from "./live-reload.ts";
+import {
+  getLiveReloadScript,
+  LIVE_RELOAD_PAGE_ATTR,
+  nextLiveReloadVersion,
+} from "./live-reload.ts";
 import { getHttpPath } from "./paths.ts";
 import { escapeHtml } from "./url-safety.ts";
 import {
@@ -81,6 +85,7 @@ import {
   resolveInlineStylesHtml,
   resolveScriptMinifier,
 } from "./page-minification.ts";
+import { styleText } from "./raw-text.ts";
 
 /**
  * The subset of a page result the disk writer needs. `distHtml` may already be
@@ -508,7 +513,7 @@ const transpileCountedPage = async (
   }
 
   const componentStyleBlock = formattedComponentCss
-    ? `\n    <style>\n    ${formattedComponentCss}\n    </style>`
+    ? `\n    <style>\n    ${styleText(formattedComponentCss)}\n    </style>`
     : "";
   let transpiledHead = `${transpiledHeadContent}${globalStylesHtml}${componentStyleBlock}`;
   // Compress the entire head (removes newlines, collapses whitespace in inline <style> tags too)
@@ -555,8 +560,10 @@ const transpileCountedPage = async (
     transpiledHtmlBody = `${transpiledHtmlBody}${getLiveReloadScript(
       withBasePath("/bascik-live-reload", BascikConfig.base),
       nextLiveReloadVersion(threadId),
-      sourceHashes &&
-        ` ${SOURCE_HASHES_ATTR}="${escapeHtml(JSON.stringify(sourceHashes))}"`,
+      ` ${LIVE_RELOAD_PAGE_ATTR}="${escapeHtml(getHttpPath(relativePagePath))}"` +
+        (sourceHashes
+          ? ` ${SOURCE_HASHES_ATTR}="${escapeHtml(JSON.stringify(sourceHashes))}"`
+          : ""),
     )}`;
     // Dev tools run on every author-compiled dev page, including custom 404
     // and 500 pages, but never on the boot placeholder.

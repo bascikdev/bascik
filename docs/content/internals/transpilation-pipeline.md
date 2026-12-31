@@ -16,7 +16,7 @@ Every time a source page or component file changes, `pageProcessing(filePath)` i
 
 Types and constants specific to each responsibility stay in that module.
 
-Build scripts (`<script data-bascik-build>`) run **first**, before component resolution, so their output can contain component tags. Body HTML minification runs _after_ component resolution so that whitespace-sensitive content from resolved components (e.g. `<pre>` blocks from `<code-block>`) is preserved intact.
+Build scripts (`<script data-bascik-build>`) run **first**, before component resolution, so their output can contain component tags. Body HTML is minified _after_ it (see **Minify** below).
 
 ## Lifecycle and Pipeline Ordering Guarantee
 
@@ -174,6 +174,10 @@ Bascik assigns every page a monotonically increasing **generation**. A job claim
 
 Because no job reads its inputs before it claims, the job that claimed last read the newest files, so a newer edit always supersedes an older one regardless of completion order. A job checks its generation again after every await before the store, the dev component manifest included, so nothing awaits between that check and the store.
 
+A job that fails follows the same rule: its error reaches the overlay only if its generation is still the latest, because the newer job reports for itself.
+
+An edit of a component or an imported file finds its pages by what their last build used, so it misses a page whose running build is the first to use it. When a job ends, stored or failed, it looks up again the edits that arrived after its claim and rebuilds the pages they missed.
+
 The disk-write queue is versioned:
 
 - A queued write carries its page's generation and is skipped if that generation is superseded.
@@ -260,11 +264,12 @@ The key is the SHA-256 hex digest of:
 6. The page route path (`BASCIK_PAGE_PATH`), so component build scripts that depend on page context use distinct cache entries on different pages.
 7. The site URL (`BASCIK_SITE_URL`), since it can influence output and changes rarely.
 8. The normalized deployment base (`BASCIK_BASE`), since scripts can emit base-aware output.
-9. The dynamic route payload (`BASCIK_ROUTE`), if applicable.
-10. The normalized path and full content of every detected local dependency. Relative ESM imports are followed recursively from each containing module, while generic quoted data paths are rooted at `process.cwd()`.
-11. The resolved package identity for every external (bare, scoped, subpath) package the script imports: resolved entry content and manifest, plus the bounded transitive package graph (`package-identity.ts`). A script with no package imports contributes nothing for this item.
-12. The content of the source file and page file, only when the script or one of its local dependencies names `BASCIK_SOURCE_FILE` or `BASCIK_PAGE_FILE`. A helper that reads its own page (for example to copy `<title>` into `og:title`) re-runs when that page changes. Both files are recorded as dependencies, so a dev edit drops the memoized output. Scripts that name neither variable keep their key across page edits.
-13. The script's language, only when it is TypeScript: `ts` for a `type="text/typescript"` tag or a `.ts` `src=`, `ts-compiler` when `scripts.typescript` names a compiler. The same text runs as different code in each, so a cached TypeScript run never answers the body once its marker is removed. JavaScript contributes nothing, so existing JavaScript entries keep their keys.
+9. The absolute path of the pages folder (`BASCIK_PAGES_DIR`).
+10. The dynamic route payload (`BASCIK_ROUTE`), if applicable.
+11. The normalized path and full content of every detected local dependency. Relative ESM imports are followed recursively from each containing module, while generic quoted data paths are rooted at `process.cwd()`.
+12. The resolved package identity for every external (bare, scoped, subpath) package the script or one of its local helpers imports: resolved entry content and manifest, plus the bounded transitive package graph (`package-identity.ts`). A helper's packages resolve from the helper, then from the project. Each importing file's identity is kept until the next `clearBuildScriptCaches()`, not computed per page. A script with no package imports contributes nothing for this item.
+13. The content of the source file and page file, only when the script or one of its local dependencies names `BASCIK_SOURCE_FILE` or `BASCIK_PAGE_FILE`. A helper that reads its own page (for example to copy `<title>` into `og:title`) re-runs when that page changes. Both files are recorded as dependencies, so a dev edit drops the memoized output. Scripts that name neither variable keep their key across page edits.
+14. The script's language, only when it is TypeScript: `ts` for a `type="text/typescript"` tag or a `.ts` `src=`, `ts-compiler` when `scripts.typescript` names a compiler. The same text runs as different code in each, so a cached TypeScript run never answers the body once its marker is removed. JavaScript contributes nothing, so existing JavaScript entries keep their keys.
 
 File references are extracted by `extractScriptDeps()` (exported from `build-scripts.ts`). It lexically identifies genuine relative and import-root (`@/`) ESM specifiers and path-like string arguments used in code, so editing an alias-imported helper invalidates the cache and triggers a dev rebuild. The following paths are illustrative examples, not an exhaustive list of supported directories or extensions:
 
@@ -275,11 +280,13 @@ File references are extracted by `extractScriptDeps()` (exported from `build-scr
 
 If the script contains no detectable references, items 1 through 9 still contribute to the key.
 
+A script that reads the clock (`readsClock` in `scanScript()`: `new Date()` or `Date()` with no argument, `Date.now`, `Temporal.Now`), itself or through a local module it reaches, gets a key that starts with `clock-`. Its output stays in memory and is never written to disk: pages of one build share it within each page worker, and the next build runs the script again. Every `clearBuildScriptCaches()` call drops it, so in the dev server any edit does, and the script runs again when its page is next compiled. A component's `data-bascik-build-once` output is also held in the component list, so that script runs again when the list is next loaded, after a component is saved. The time is not part of the key because an entry kept for the day, or the year, would still print an old hour or month.
+
 ### Invalidation
 
 Because the content of every referenced file is hashed into the key, editing a content file produces a new key for any script that references it, giving a cache miss. Scripts on other pages that do not reference that file keep their old keys and continue to hit the cache.
 
-The resolved package graph is also part of the key. Upgrading an npm package, editing a workspace/`file:`-linked package in place, or changing a transitive package a build script imports all produce a new key without any script edit or manual cache clear (see `package-identity.ts`). To bust the entire cache manually, for example after an unexpected external change, delete the cache directory:
+The resolved package graph is also part of the key. Upgrading an npm package, editing the entry file of a workspace/`file:`-linked package in place, or changing a transitive package a build script imports all produce a new key without any script edit or manual cache clear (see `package-identity.ts`). An edit to another file of a linked package, with its manifest unchanged, does not: only the entry file and the manifest are read. To clear the whole cache, delete its directory:
 
 ```sh
 rm -rf node_modules/.cache/bascik/script-cache

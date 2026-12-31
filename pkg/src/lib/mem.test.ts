@@ -398,10 +398,21 @@ describe("pages whose last build failed", () => {
     expect(mem.pagesWhoseLastBuildFailed()).toEqual([PAGE]);
   });
 
-  it("forgets the page when it is stored successfully", async () => {
+  it("keeps the error a page's newest build failed with until a build of its file has ended well", async () => {
+    mem.recordFailedPage("test-page", { message: "Broken" });
+    // An older job that fails later says nothing about the page as it is.
     mem.recordFailedPage("test-page");
+    mem.recordFailedPage(PAGE);
+    expect(mem.buildErrors()).toEqual([["test-page", { message: "Broken" }]]);
+    expect(mem.hasBuildError(resolve("test-page"))).toBe(true);
+    expect(mem.hasBuildError(PAGE)).toBe(false);
+    // One page of a template stored, or one it no longer makes, ends nothing.
     await storeSample("test-page");
-    expect(mem.pagesWhoseLastBuildFailed()).toEqual([]);
+    mem.removeByRelativePath("test-page");
+    expect(mem.hasBuildError("test-page")).toBe(true);
+    mem.forgetFailedPage(resolve("test-page"));
+    expect(mem.buildErrors()).toEqual([]);
+    expect(mem.pagesWhoseLastBuildFailed()).toEqual([PAGE]);
   });
 
   it("forgets a page that was never stored when it is removed", () => {
@@ -414,13 +425,6 @@ describe("pages whose last build failed", () => {
   it("treats relative and absolute spellings of a page as one", () => {
     mem.recordFailedPage(PAGE);
     mem.removePage(resolve(PAGE));
-    expect(mem.pagesWhoseLastBuildFailed()).toEqual([]);
-  });
-
-  it("forgets it on removal by relative path too", async () => {
-    await storeSample("test-page");
-    mem.recordFailedPage("test-page");
-    mem.removeByRelativePath("test-page");
     expect(mem.pagesWhoseLastBuildFailed()).toEqual([]);
   });
 });

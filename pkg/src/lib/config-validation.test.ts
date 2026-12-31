@@ -73,6 +73,39 @@ describe("unknown keys", () => {
     expect(errors[0].message).toContain("BASCIK_PIN_SERVER_URL=0");
   });
 
+  it.each([
+    ["the default export", { generate: { sitemapLastmod: true } }, {}, true],
+    [
+      "the build export",
+      {},
+      { build: { generate: { sitemapLastmod: false } } },
+      false,
+    ],
+    ["a flat override", {}, { generate: { sitemapLastmod: true } }, true],
+    [
+      "several exports",
+      { generate: { sitemapLastmod: false } },
+      {
+        dev: { generate: { sitemapLastmod: true } },
+        build: { generate: { sitemapLastmod: true } },
+      },
+      false,
+    ],
+  ])(
+    "accepts the retired generate.sitemapLastmod in %s and says once that it does nothing",
+    (_, config, overrides, value) => {
+      expect(validateUserConfig(config, overrides)).toEqual([]);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      initBascikConfig(config, overrides, { isBuild: true });
+      const lines = warn.mock.calls.map(([line]) => String(line));
+      warn.mockRestore();
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(`generate.sitemapLastmod ${value}: no longer`);
+      expect(lines[0]).toContain("https://bascik.dev/how-to/sitemap-dates");
+      expect(lines[0]).not.toContain("\n");
+    },
+  );
+
   it("does not suggest anything for an unrelated key", () => {
     const errors = validateConfigShape({ zzzzzz: true });
     expect(errors).toHaveLength(1);
@@ -410,8 +443,6 @@ describe("value types of boolean, cache and exec settings", () => {
 
   it.each([
     ["generate", "sitemap"],
-    ["generate", "robots"],
-    ["generate", "sitemapLastmod"],
     ["generate", "cspHashes"],
     ["generate", "manifest"],
     ["scoping", "scriptBlocks"],
@@ -432,6 +463,29 @@ describe("value types of boolean, cache and exec settings", () => {
     }
     expect(shape({ [section]: { [key]: false } })).toEqual([]);
     expect(shape({ [section]: { [key]: true } })).toEqual([]);
+  });
+
+  it.each([{}, { rules: [{ userAgent: "GPTBot", disallow: "/" }] }])(
+    "tells who gives generate.robots an object to write robots.txt: %j",
+    (robots) => {
+      expect(shape({ generate: { robots } })).toEqual([
+        {
+          key: "generate.robots",
+          value: robots,
+          message:
+            "expected true or false. To say which crawlers may visit, write src/pages/robots.txt",
+        },
+      ]);
+    },
+  );
+
+  it("accepts generate.robots as true or false, and nothing else", () => {
+    expect(shape({ generate: { robots: true } })).toEqual([]);
+    expect(shape({ generate: { robots: false } })).toEqual([]);
+    for (const robots of ["false", 0, null])
+      expect(shape({ generate: { robots } })).toMatchObject([
+        { key: "generate.robots", message: "expected true or false" },
+      ]);
   });
 
   it.each(["class", "id", "name"])(
@@ -1857,6 +1911,9 @@ describe("components.external", () => {
       validateConfigShape({
         components: { external: ["heading-anchors", "vendor-*", "*-widget"] },
       }),
+    ).toHaveLength(0);
+    expect(
+      validateConfigShape({ components: { external: ["crad", "plan_crad"] } }),
     ).toHaveLength(0);
     expect(validateConfigShape({ components: { external: [] } })).toHaveLength(
       0,

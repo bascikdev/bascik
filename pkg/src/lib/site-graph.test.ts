@@ -3,6 +3,7 @@ import {
   assertPageOwnsPlaceholders,
   splitDistPageIntoSegments,
   pageAliasesFor,
+  requestPathsFor,
   isPublicAssetPath,
   detectPublicCollisions,
   readSiteGraph,
@@ -223,6 +224,28 @@ describe("pageAliasesFor", () => {
       "/docs/index",
       "/docs/index.html",
     ]);
+  });
+});
+
+describe("requestPathsFor", () => {
+  it.each([
+    ["/about.html", ["/about.html"]],
+    ["/", ["/"]],
+    ["/blog/", ["/blog/"]],
+    ["/café", ["/caf%C3%A9"]],
+    ["/my books/", ["/my%20books/"]],
+    ["/q&a", ["/q&a", "/q%26a"]],
+    // Characters a URL would read as something else belong to the name.
+    ["/100%", ["/100%25"]],
+    ["/why?", ["/why%3F"]],
+    ["/c#", ["/c%23"]],
+    ["/a\\b", ["/a%5Cb"]],
+    ["/end ", ["/end%20"]],
+    // A route pattern's `*` stays a wildcard.
+    ["/café/*", ["/caf%C3%A9/*"]],
+    ["/api/[id]", ["/api/[id]", "/api/%5Bid%5D"]],
+  ])("%s", (path, expected) => {
+    expect(requestPathsFor(path)).toEqual(expected);
   });
 });
 

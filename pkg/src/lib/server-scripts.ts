@@ -56,7 +56,7 @@ import {
   type SpecifierEdit,
 } from "./module-specifiers.ts";
 import { getImportRoot } from "./import-root.ts";
-import { installDataUrlResolveHook } from "./data-url-resolve-hook.ts";
+import { installProjectPackagesHook } from "./project-packages-hook.ts";
 import { scriptJobOutput } from "./script-output-policy.ts";
 import { markScriptOutput } from "./element-origin.ts";
 import {
@@ -731,7 +731,7 @@ const invokeServerScriptJob = async (
   // script on two pages (at different positions) must stay one module with shared state.
   // Lines and columns are mapped when an error is reported instead.
   const runsFromFile = moduleFilePath !== undefined && !compiledFromFile;
-  if (!runsFromFile) installDataUrlResolveHook(process.cwd());
+  if (!runsFromFile) installProjectPackagesHook(process.cwd());
   const dataUri = `data:text/javascript;charset=utf-8,${encodeURIComponent(rewrittenCode)}`;
   const specifier = runsFromFile
     ? moduleFilePath!

@@ -74,6 +74,10 @@ import {
 } from "./source-file-markers.ts";
 import { numberInstanceSourceUrls } from "./script-source-lines.ts";
 import { stripPreserveDirectives } from "./shielding.ts";
+import {
+  holdBoundReferences,
+  releaseBoundReferences,
+} from "./style-attributes.ts";
 import type {
   BascikComponent,
   ComponentList,
@@ -323,11 +327,13 @@ const removeMarkerComments = (html: string, opener: string): string => {
  * (source-file-markers.ts): a marker-shaped comment printed by a build script
  * is text, and removing it would close the text around it up.
  */
-export const stripSourceFileComments = (html: string): string =>
-  removeMarkerComments(
+export const stripSourceFileComments = (html: string): string => {
+  __componentScanStatsForTests.textPassBytesScanned += html.length;
+  return removeMarkerComments(
     removeMarkerComments(html, sourceFileStartPrefix()),
     sourceFileEndPrefix(),
   );
+};
 
 /**
  * `text` as it is spliced in at `start` of `page`, with a `SEAM_SEPARATOR`
@@ -702,6 +708,7 @@ export const expandComponents = (
       masked,
       offsets,
     );
+    __componentScanStatsForTests.spliceBytesCopied += transpiledHtmlBody.length;
 
     // Mask the inserted template too. Without HTML minification (the dev server, or
     // `minify.html: false`) a template keeps its comments, and a component tag named in
@@ -899,7 +906,7 @@ export const expandComponents = (
         component.fileContent = injectPropAttributes(
           component.fileContent,
           props,
-          undefined,
+          holdBoundReferences,
           propWarn,
           opts.bindings,
         );
@@ -936,6 +943,8 @@ export const expandComponents = (
         continue;
       }
       component = scoped;
+      if (opts.injectAttrProps === "before-scope" && component.fileContent)
+        component.fileContent = releaseBoundReferences(component.fileContent);
       if (
         Object.keys(props).length > 0 ||
         (usage.innerContent ?? "").trim() !== ""
